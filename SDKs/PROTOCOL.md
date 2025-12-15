@@ -2,7 +2,7 @@
 
 What every SDK speaks to an Anteiku server. The Web SDK and the native SDK follow this page, a change to the protocol changes this page first.
 
-Version 1. This page covers HTTP, the connection every SDK starts on, the WebSocket and rooms over it. WebTransport and the TCP and UDP Self packets are written down here as the native SDK reaches them, until then the Web SDK is their reference (`SDKs/web/src/link.ts` and `webtransport.ts`).
+Version 1. This page covers HTTP, the connection every SDK starts on, the WebSocket, TCP and UDP Self, and rooms over all of them. WebTransport is written down here when the native SDK reaches it, until then the Web SDK is its reference (`SDKs/web/src/webtransport.ts`).
 
 ## A call
 
@@ -178,6 +178,51 @@ A binary frame is one packet, its first byte says what it is:
 A value starts with a tag: 0 nil, 1 false, 2 true, 3 int, 4 float, 5 text, 6 list, 7 map, 8 vector. An int is a zigzag varint (`n * 2` for zero and up, `-n * 2 - 1` below), a float is an f64, a text and a list start with their length as a varint, a map with its count and then text keys with their values, a vector is three f32. Numbers are little endian. Nothing goes deeper than 32 levels. JSON has no vector, the SDKs write one as `{ "$v": [x, y, z] }`.
 
 A state packet names a key once: its new names are a count and then `varint id, text name`, its set values a count and then `varint id, value`, its removed names a count of ids. A full state forgets every name before it. A state with a seq that isn't newer than the last one is old and dropped. A message the code sends goes through JSON on the server, a vector inside it arrives as `{ x, y, z }`, only the state keeps vectors.
+
+## TCP and UDP Self
+
+A module or a room template can ask for `tcp` or `udp`. Its packets are sealed with a key the client gets over TLS, the server refuses to hand one out over plain HTTP:
+
+```
+POST /api/link/session           { "module": "data" }      for a module or a lane
+POST /api/rooms/link             { "ticket": "<ticket>" }  for a room, with the ticket of rooms.join
+
+{ "sessionId": "<32 hex>", "key": "<hex>", "encryption": "chacha20_poly1305", "keyExchange": "tls", "mode": "udp", "tcpPort": 4103, "udpPort": 4104 }
+```
+
+Both need `X-Anteiku-Key`. The link goes to the same host as the call, on `tcpPort` or `udpPort`. A key exchange other than `tls` needs the public key of an ML-KEM pair in `publicKey`, the server answers `invalid_public_key` without one.
+
+| Encryption | Key | Cipher |
+| --- | --- | --- |
+| `chacha20_poly1305` | 32 bytes | ChaCha20-Poly1305 |
+| `aes_256_gcm` | 32 bytes | AES-256-GCM |
+| `aes_128_gcm` | 16 bytes | AES-128-GCM |
+| `aria_256_gcm` | 32 bytes | ARIA-256-GCM |
+| `aes_256_gcm_siv`, `aes_128_gcm_siv` | 32, 16 bytes | AES-GCM-SIV |
+
+The key may be longer than the cipher needs, its first bytes are the key.
+
+### A packet
+
+```
+header   version 1 (1 byte), session id (16 bytes), counter (8 bytes, big endian)
+sealed   kind (1 byte), id (4 bytes, big endian), body
+tag      16 bytes
+```
+
+The header is checked by the tag but not hidden. The nonce is 12 bytes: `00 00 00 00` and the counter for what the client sends, `01 00 00 00` and the counter for what the server sends. Each side counts its own packets from 1, the server refuses a counter it saw before, so a packet sent again is sealed again with the next counter.
+
+| Kind | Who sends it | Body |
+| --- | --- | --- |
+| 1, request | client | A call: `{ method, params, token }` like on a WebSocket, or a packet of the binary format of rooms |
+| 2, response | server | The answer to the request with the same id: `{ status, body, protocol, lane }`, or the reply packet of a room |
+| 3, push | server | A change or an event: JSON text, or a packet of a room when its first byte is `0x80` or more |
+
+Over TCP every packet goes after its length as 4 bytes big endian, the server takes frames up to 16 KB. Over UDP a packet is one datagram, nothing cuts a message into parts, so a call that doesn't fit in about 1400 bytes goes over HTTP. UDP may lose a request or its response: the client sends the request again every 250 milliseconds, sealed again, and the server answers the same id again without running the call twice.
+
+A room over a link speaks like on its socket: in the binary format the body of a request is the call packet and the response is the reply packet, in JSON a request is `{ method: <type>, params: { data } }`. Inputs and pongs are requests whose response nobody waits for.
+
+The server forgets a session that stayed quiet for five minutes. The realtime module pings every 5 seconds over UDP and every 20 over anything else, a router forgets a quiet UDP road too. A UDP link that gets no answer within the timeout is gone, the client opens a new session when it needs one.
 
 ## TLS
 

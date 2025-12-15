@@ -69,6 +69,7 @@ PLAN = [
     Step(games, games.test_sdk_access),
     Step(native, native.test_native_sdk),
     Step(native, native.test_native_rooms),
+    Step(native, native.test_native_links),
     Step(players, players.test_player_data),
     Step(realtime, realtime.test_realtime),
     Step(usage, usage.test_usage),
