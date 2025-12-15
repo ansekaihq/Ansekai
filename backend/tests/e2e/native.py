@@ -130,24 +130,45 @@ def test_native_links():
     game_id, game_key = native_game(owner, "Native Links")
     check(call("POST", "/api/game/realtime/rules", {"gameId": game_id, "defaultAccess": "public", "paths": {"rooms": "shared"}}, cookie=owner)[0] == 200, "shared rooms")
 
-    def modules(mode, encryption):
+    def modules(mode, encryption, exchange="tls"):
         for module in ("data", "realtime"):
-            body = {"gameId": game_id, "module": module, "mode": mode, "delivery": "reliable", "encryption": encryption, "keyExchange": "tls"}
+            body = {"gameId": game_id, "module": module, "mode": mode, "delivery": "reliable", "encryption": encryption, "keyExchange": exchange}
             check(call("POST", "/api/game/module", body, cookie=owner)[0] == 200, f"{module} on {mode} with {encryption}")
 
-    # Every cipher Mbed TLS has over both links, and one this client can't speak yet falls back to the WebSocket
-    for index, (mode, encryption, expected) in enumerate((
-        ("tcp", "chacha20_poly1305", "tcp"),
-        ("udp", "aes_256_gcm", "udp"),
-        ("udp", "aria_256_gcm", "udp"),
-        ("tcp", "aes_128_gcm", "tcp"),
-        ("udp", "aes_256_gcm_siv", "websocket"),
-    )):
-        modules(mode, encryption)
+    ciphers = ("chacha20_poly1305", "aes_256_gcm", "aes_128_gcm", "aria_256_gcm", "aes_256_gcm_siv", "aes_128_gcm_siv")
+
+    # Every cipher of the server over both links, and a key exchange this client can't do yet falls back to the WebSocket
+    runs = [(mode, encryption, "tls", mode) for encryption in ciphers for mode in ("tcp", "udp")]
+    runs.append(("udp", "chacha20_poly1305", "ml_kem_768", "websocket"))
+
+    for index, (mode, encryption, exchange, expected) in enumerate(runs):
+        modules(mode, encryption, exchange)
         done = subprocess.run([links, f"https://localhost:{TLS_PORT}", game_key, f"native.link{index}@example.com", "a good password", server_environment["ANTEIKU_TLS_CERT"], expected],
                               capture_output=True, text=True, timeout=120)
         output = (done.stdout + done.stderr).strip()
         check(done.returncode == 0 and output.endswith("ok"), f"modules over {mode} with {encryption}: {output}")
+
+
+def test_native_siv():
+    siv = program("siv")
+
+    if not siv:
+        return
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
+
+    # The first vector of RFC 8452, then fresh random ones of every length around the block size with both key sizes
+    lines = ["01" + "00" * 15 + " 03" + "00" * 11 + " - - dc20e2d83f25705bb49e439eca56de25"]
+    hex_of = lambda data: data.hex() if data else "-"
+
+    for size in (16, 32):
+        for length in list(range(70)) + [255, 1000, 1400]:
+            key, nonce, text, aad = os.urandom(size), os.urandom(12), os.urandom(length), os.urandom(length % 37)
+            lines.append(f"{hex_of(key)} {hex_of(nonce)} {hex_of(aad)} {hex_of(text)} {AESGCMSIV(key).encrypt(nonce, text, aad).hex()}")
+
+    done = subprocess.run([siv], input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=60)
+    output = (done.stdout + done.stderr).strip()
+    check(done.returncode == 0 and output.endswith("ok"), f"AES-GCM-SIV agrees with another implementation: {output}")
 
 
 def test_native_reconnect(admin, path):
