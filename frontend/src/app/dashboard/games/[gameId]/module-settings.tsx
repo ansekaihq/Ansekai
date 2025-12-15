@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import type { ModuleConfig } from "@/lib/auth";
-import { deliveries, encryptions, gameModules, keyExchanges, modes } from "@/lib/modules";
+import { browserModes, deliveries, encryptions, gameModules, keyExchanges, modes } from "@/lib/modules";
 
 import styles from "./game.module.css";
 import { ExclusiveSwitch } from "./exclusive-switch";
@@ -40,6 +40,17 @@ export function ModuleSettings({ gameId, module, config, webSdk, extra }: Module
 
   const allowed = gameModules.find((item) => item.id === module)?.deliveries ?? [];
   const overTls = selected.mode === "http" || selected.mode === "websocket" || selected.mode === "webtransport";
+  const overLink = selected.mode === "tcp" || selected.mode === "udp";
+  const browser = selected.browser ?? ["webtransport", "websocket"];
+
+  // One of them stays on, with both a browser tries WebTransport first
+  function toggleBrowser(mode: (typeof browser)[number]) {
+    const next = browser.includes(mode) ? browser.filter((item) => item !== mode) : [...browser, mode];
+
+    if (next.length > 0) {
+      save({ browser: browserModes.map((item) => item.id).filter((id) => next.includes(id)) });
+    }
+  }
 
   // The choice shows at once, saves wait for each other so the last click always wins
   function save(change: Partial<ModuleConfig>) {
@@ -53,7 +64,7 @@ export function ModuleSettings({ gameId, module, config, webSdk, extra }: Module
         const response = await fetch("/api/game/module", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ gameId, module, mode: next.mode, delivery: next.delivery, encryption: next.encryption, keyExchange: next.keyExchange, sdkAccess: next.sdkAccess }),
+          body: JSON.stringify({ gameId, module, mode: next.mode, delivery: next.delivery, encryption: next.encryption, keyExchange: next.keyExchange, sdkAccess: next.sdkAccess, browser: next.browser }),
         });
 
         if (!response.ok) {
@@ -145,6 +156,26 @@ export function ModuleSettings({ gameId, module, config, webSdk, extra }: Module
             saved.current = { ...saved.current, ...change };
             setChanged(true);
           }} />
+
+          <div className={`${styles.reveal} ${overLink ? styles.revealOpen : ""}`}>
+            <div>
+              <h3 className={styles.group}>Browsers</h3>
+              <p className={styles.hint}>A browser can&apos;t open {selected.mode === "udp" ? "UDP" : "TCP"}, the Web SDK takes these instead. With both on it tries WebTransport first and takes the WebSocket where UDP is blocked.</p>
+
+              <div className={`${styles.choices} ${styles.fourChoices}`} role="group" aria-label="Browsers">
+                {browserModes.map((item) => {
+                  const on = browser.includes(item.id);
+
+                  return (
+                    <button key={item.id} type="button" role="checkbox" aria-checked={on} disabled={on && browser.length === 1} onClick={() => toggleBrowser(item.id)}>
+                      <b>{item.label}</b>
+                      <small>{on && browser.length === 1 ? "The only one on, a browser needs one of them." : item.text}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
 
           <div className={`${styles.reveal} ${selected.mode === "udp" ? styles.revealOpen : ""}`}>
             <div>

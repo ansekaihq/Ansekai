@@ -1,6 +1,6 @@
 import { AnteikuError } from "./errors.js";
 import type { SessionStorage } from "./storage.js";
-import type { Protocol } from "./transport.js";
+import type { LiveProtocol, Protocol } from "./transport.js";
 
 export type HttpOptions = {
   url: string; // The server of the game, the home that holds it once it is known
@@ -68,12 +68,23 @@ type RequestOptions = {
   body?: unknown;
 };
 
+// The browser modes the server named, anything else it may name one day is skipped
+export function browserModes(value: unknown): LiveProtocol[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const modes = value.filter((mode): mode is LiveProtocol => mode === "webtransport" || mode === "websocket");
+
+  return modes.length > 0 ? modes : undefined;
+}
+
 // Every call to the server goes through here, modules only know paths and bodies
 export async function request<Result>(
   options: HttpOptions,
   path: string,
   call: RequestOptions,
-  onProtocol?: (protocol: Protocol) => void,
+  onProtocol?: (protocol: Protocol, browser: LiveProtocol[] | undefined) => void,
   onLane?: (lane: string) => void,
   retried = false,
 ): Promise<Result> {
@@ -109,7 +120,7 @@ export async function request<Result>(
   const protocol = response.headers.get("X-Anteiku-Protocol");
 
   if (protocol === "websocket" || protocol === "webtransport" || protocol === "tcp" || protocol === "udp") {
-    onProtocol?.(protocol);
+    onProtocol?.(protocol, browserModes(response.headers.get("X-Anteiku-Browser")?.split(",")));
   }
 
   const lane = response.headers.get("X-Anteiku-Lane");

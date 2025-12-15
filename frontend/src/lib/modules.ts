@@ -1,4 +1,4 @@
-import type { DataAccess, ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken, RealtimeAccess, StorageAccess } from "@/lib/auth";
+import type { BrowserMode, DataAccess, ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken, RealtimeAccess, StorageAccess } from "@/lib/auth";
 
 // Parts of the menu, a module names the one it sits in
 export const moduleGroups = [
@@ -25,6 +25,12 @@ export const modes: { id: ModuleMode; label: string; text: string }[] = [
   { id: "webtransport", label: "WebTransport", text: "UDP in browsers, the WebSocket where UDP is blocked." },
   { id: "tcp", label: "TCP", text: "A live connection that keeps the order." },
   { id: "udp", label: "UDP", text: "The lowest delay, for fast moving games." },
+];
+
+// A browser can't open TCP or UDP, these stand in for them
+export const browserModes: { id: BrowserMode; label: string; text: string }[] = [
+  { id: "webtransport", label: "WebTransport", text: "UDP in the browser, the closest to what native clients get." },
+  { id: "websocket", label: "WebSocket", text: "Works on every network, also where UDP is blocked." },
 ];
 
 export const encryptions: { id: ModuleEncryption; label: string; text: string }[] = [

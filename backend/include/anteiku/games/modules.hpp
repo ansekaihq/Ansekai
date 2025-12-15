@@ -21,6 +21,7 @@ namespace anteiku::games
         bool sdk_access = true;
         bool exclusive = false;      // Only this connection answers now
         std::string exclusive_from;  // When that starts, empty if it is off
+        std::vector<std::string> browser_modes{"webtransport", "websocket"}; // What a browser takes for TCP or UDP, in the order it tries them
     };
 
     // Everything that the panel shows about a game
@@ -68,6 +69,9 @@ namespace anteiku::games
     // Check a key exchange
     bool known_key_exchange(std::string_view key_exchange);
 
+    // Read what browsers take for TCP or UDP: one or both of webtransport and websocket, put in the order a browser tries them, empty when it is wrong
+    std::vector<std::string> browser_modes_of(const std::vector<std::string> &modes);
+
     // Check a sign in method of the auth module
     bool known_auth_method(std::string_view method);
 
@@ -75,9 +79,10 @@ namespace anteiku::games
     std::optional<GameDetail> find_game(db::Database &database, const std::string &owner_id, const std::string &game_id);
 
     // Set the settings of a module, exclusive_in turns Only this connection on after that many seconds, a negative one turns it off, empty keeps it, false means that the account has no such game
+    // Empty browser modes keep the ones the module has
     bool set_module(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
                     const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange, bool sdk_access,
-                    std::optional<int> exclusive_in);
+                    std::optional<int> exclusive_in, const std::vector<std::string> &browser_modes = {});
 
     // Set the rate limit rules and IP lists of a module, false means that the account has no such game
     bool set_module_limits(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,

@@ -322,6 +322,7 @@ namespace
         auto sdk_access = body.find("sdkAccess");
         auto exclusive = body.find("exclusive");
         auto exclusive_in = body.find("exclusiveIn");
+        auto browser = body.find("browser");
 
         if (!anteiku::games::known_module(module) && !(is_uuid(id) && anteiku::games::module_in_game(anteiku::db::thread_connection(), id, module)))
         {
@@ -364,6 +365,26 @@ namespace
             return error_response(400, "invalid_exclusive_in");
         }
 
+        // What browsers take while the module is on TCP or UDP, left out it stays as it is
+        std::vector<std::string> browser_modes;
+
+        if (browser != body.end())
+        {
+            std::vector<std::string> asked;
+
+            for (const auto &item : browser->is_array() ? *browser : json::array({nullptr}))
+            {
+                asked.push_back(item.is_string() ? item.get<std::string>() : "");
+            }
+
+            browser_modes = anteiku::games::browser_modes_of(asked);
+
+            if (browser_modes.empty())
+            {
+                return error_response(400, "invalid_browser");
+            }
+        }
+
         std::optional<int> exclusive_change;
 
         if (exclusive != body.end())
@@ -372,7 +393,7 @@ namespace
         }
 
         if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange, sdk_access == body.end() || sdk_access->get<bool>(),
-                                                                    exclusive_change))
+                                                                    exclusive_change, browser_modes))
         {
             return error_response(404, "game_not_found");
         }
@@ -696,6 +717,7 @@ json anteiku::games::module_json(const anteiku::games::ModuleConfig &config)
             {"sdkAccess", config.sdk_access},
             {"exclusive", config.exclusive},
             {"exclusiveFrom", config.exclusive_from.empty() ? json(nullptr) : json(config.exclusive_from)},
+            {"browser", config.browser_modes},
             {"limits", json::parse(config.limits)},
             {"settings", json::parse(config.settings)}};
 }

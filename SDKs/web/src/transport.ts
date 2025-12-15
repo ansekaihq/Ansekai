@@ -1,5 +1,5 @@
 import { AnteikuError } from "./errors.js";
-import { request, type HttpOptions } from "./http.js";
+import { browserModes, request, type HttpOptions } from "./http.js";
 
 export type Protocol = "http" | "websocket" | "webtransport" | "tcp" | "udp";
 export type LiveProtocol = Exclude<Protocol, "http">;
@@ -16,8 +16,10 @@ export type Call = {
 export type Answer = {
   body: unknown;
   protocol?: Protocol; // The connection that the module wants, set when this one is the wrong one
+  browser?: LiveProtocol[]; // What a browser takes when that is TCP or UDP, in the order it tries them
   lane?: string; // The call has a road of its own, set by the server
 };
+
 
 // What a connection that stays open tells its owner
 export type LiveEvents = {
@@ -36,13 +38,18 @@ export type Transport = {
 
 // What the server answers on a connection that stays open
 export function toAnswer(text: string): Answer {
-  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Protocol; lane?: string };
+  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Protocol; browser?: unknown; lane?: string };
+  const browser = browserModes(answer.browser);
 
   if (answer.status >= 400) {
     const error = new AnteikuError(answer.body.error ?? "server_error", answer.status, answer.body.retryAfter ?? 0);
 
     if (answer.protocol) {
       error.protocol = answer.protocol;
+    }
+
+    if (browser) {
+      error.browser = browser;
     }
 
     if (answer.lane) {
@@ -52,7 +59,7 @@ export function toAnswer(text: string): Answer {
     throw error;
   }
 
-  return { body: answer.body, ...(answer.protocol ? { protocol: answer.protocol } : {}), ...(answer.lane ? { lane: answer.lane } : {}) };
+  return { body: answer.body, ...(answer.protocol ? { protocol: answer.protocol } : {}), ...(browser ? { browser } : {}), ...(answer.lane ? { lane: answer.lane } : {}) };
 }
 
 type Route = { path: string; verb: "GET" | "POST" };
@@ -98,6 +105,7 @@ export function httpTransport(options: HttpOptions): Transport {
       }
 
       let protocol: Protocol | undefined;
+      let browser: LiveProtocol[] | undefined;
       let lane: string | undefined;
 
       try {
@@ -105,18 +113,23 @@ export function httpTransport(options: HttpOptions): Transport {
           options,
           route.path,
           { method: route.verb, token: call.token, body: route.verb === "POST" ? (call.params ?? {}) : undefined },
-          (value) => {
+          (value, modes) => {
             protocol = value;
+            browser = modes;
           },
           (value) => {
             lane = value;
           },
         );
 
-        return { body, ...(protocol ? { protocol } : {}), ...(lane ? { lane } : {}) };
+        return { body, ...(protocol ? { protocol } : {}), ...(browser ? { browser } : {}), ...(lane ? { lane } : {}) };
       } catch (error) {
         if (error instanceof AnteikuError && protocol) {
           error.protocol = protocol;
+        }
+
+        if (error instanceof AnteikuError && browser) {
+          error.browser = browser;
         }
 
         if (error instanceof AnteikuError && lane) {
@@ -141,6 +154,7 @@ export type LiveListener = {
 type Lane = {
   active: Transport;
   wanted: Protocol;
+  browser: LiveProtocol[] | undefined; // What the server said a browser takes for its TCP or UDP
   moving: Promise<void> | null;
   listener: LiveListener | null;
 };
@@ -183,7 +197,7 @@ export class Connection {
 
       // The road that the server named is the one whose wish this answer carries
       call.onLane?.(answer.lane ?? null);
-      this.follow(this.lane(answer.lane ?? module), answer.lane ?? module, answer.protocol ?? used);
+      this.follow(this.lane(answer.lane ?? module), answer.lane ?? module, answer.protocol ?? used, answer.browser);
 
       return answer.body;
     } catch (error) {
@@ -194,13 +208,13 @@ export class Connection {
         const road = this.lane(target);
 
         call.onLane?.(error.lane ?? null);
-        this.follow(road, target, wanted);
+        this.follow(road, target, wanted, error.browser);
 
-        // A module that only takes its own connection refused this one, the same call goes once more on the right one
+        // A module that only takes its own connection refused this one, the same call goes once more on the road it moved to
         if (error.code === "wrong_connection" && !again) {
           await road.moving;
 
-          if (road.active.protocol === wanted) {
+          if (road.active.protocol !== used) {
             return this.send({ ...call, lane: error.lane }, true);
           }
         }
@@ -222,13 +236,14 @@ export class Connection {
       return;
     }
 
-    const wanted = lane.wanted !== "http" && this.reachable.includes(lane.wanted) ? lane.wanted : "websocket";
+    const roads = lane.wanted !== "http" ? this.roads(lane.wanted, lane.browser) : [];
+    const wanted = roads.length > 0 ? roads : this.reachable.includes("websocket") ? (["websocket"] as LiveProtocol[]) : [];
 
-    if (!this.reachable.includes(wanted)) {
+    if (wanted.length === 0) {
       throw new AnteikuError("live_connection_needed");
     }
 
-    this.replace(lane, await this.open(wanted, module));
+    this.replace(lane, await this.openFirst(wanted, module));
   }
 
   // Leave the connection that hears changes
@@ -252,16 +267,47 @@ export class Connection {
     let lane = this.lanes.get(module);
 
     if (!lane) {
-      lane = { active: this.http, wanted: "http", moving: null, listener: null };
+      lane = { active: this.http, wanted: "http", browser: undefined, moving: null, listener: null };
       this.lanes.set(module, lane);
     }
 
     return lane;
   }
 
+  // Where this client can go for a wish, in order: WebTransport has the WebSocket behind it, a browser takes what the server named for TCP or UDP
+  private roads(protocol: LiveProtocol, browser: LiveProtocol[] | undefined): LiveProtocol[] {
+    const roads: LiveProtocol[] = this.reachable.includes(protocol) ? [protocol] : (protocol === "tcp" || protocol === "udp") ? (browser ?? []) : [];
+
+    if (protocol === "webtransport") {
+      roads.push("websocket");
+    }
+
+    return [...new Set(roads)].filter((road) => this.reachable.includes(road));
+  }
+
+  // The first road that opens, one that fails gives its place to the next
+  private async openFirst(roads: LiveProtocol[], module: string): Promise<Transport> {
+    let failure: unknown = new AnteikuError("network_error");
+
+    for (const road of roads) {
+      if (!this.reachable.includes(road)) {
+        continue;
+      }
+
+      try {
+        return await this.open(road, module);
+      } catch (error) {
+        failure = error;
+      }
+    }
+
+    throw failure;
+  }
+
   // A failed move changes nothing, the current connection keeps working
-  private follow(lane: Lane, module: string, protocol: Protocol) {
+  private follow(lane: Lane, module: string, protocol: Protocol, browser?: LiveProtocol[]) {
     lane.wanted = protocol;
+    lane.browser = browser ?? lane.browser;
 
     if (protocol === lane.active.protocol || lane.moving) {
       return;
@@ -276,11 +322,14 @@ export class Connection {
       return;
     }
 
-    if (!this.reachable.includes(protocol)) {
+    const roads = this.roads(protocol, lane.browser);
+
+    // Already on the best road this client has for the wish, or on none it can reach
+    if (roads.length === 0 || roads[0] === lane.active.protocol) {
       return;
     }
 
-    lane.moving = this.open(protocol, module)
+    lane.moving = this.openFirst(roads, module)
       .then((transport) => {
         this.replace(lane, transport);
         lane.listener?.moved();

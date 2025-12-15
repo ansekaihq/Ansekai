@@ -1,4 +1,4 @@
-import type { Protocol } from "./transport.js";
+import type { LiveProtocol, Protocol } from "./transport.js";
 
 const messages: Record<string, string> = {
   invalid_key: "The game key is wrong.",
@@ -60,6 +60,7 @@ export class AnteikuError extends Error {
   readonly status: number;
   readonly retryAfter: number; // Seconds, zero if the server didn't say
   protocol?: Protocol; // The connection that the module wants, a refused call can say this too
+  browser?: LiveProtocol[]; // What a browser takes for the TCP or UDP of the module, in order
   lane?: string; // The call has a road of its own, a refused call can say this too
 
   constructor(code: string, status = 0, retryAfter = 0) {

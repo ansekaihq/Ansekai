@@ -71,7 +71,7 @@ await anteiku.data.set("avatar", avatar.id);`;
       <section className={styles.card}>
         <h2>Web SDK</h2>
         <p className={styles.hint}>
-          For browser games and Node, it lives in SDKs/web until it is published. Every client starts on HTTP and moves to the connection of the module by itself, a browser can reach HTTP and WebSocket.
+          For browser games and Node, it lives in SDKs/web until it is published. Every client starts on HTTP and moves to the connection of the module by itself. A browser reaches HTTP, WebSocket and WebTransport, for a module on TCP or UDP it takes what the settings of that module name for browsers.
         </p>
         <pre className={styles.snippet}>
           <code>{web}</code>

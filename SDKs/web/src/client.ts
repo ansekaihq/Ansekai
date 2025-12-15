@@ -58,13 +58,13 @@ export class Anteiku {
         return openSocket(http, module);
       }
 
-      // A network that blocks UDP keeps the WebSocket, WebTransport isn't tried again by this client
+      // A network that blocks UDP keeps the WebSocket behind it, WebTransport isn't tried again by this client
       if (protocol === "webtransport") {
         try {
           return await openModules(http, module);
-        } catch {
+        } catch (error) {
           reachable.splice(reachable.indexOf("webtransport"), 1);
-          return openSocket(http, module);
+          throw error;
         }
       }
 

@@ -383,11 +383,31 @@ def test_exclusive_connections():
     check(game_detail(owner, game_id)["modules"]["data"]["exclusive"] is True, "the switch is saved")
     check(call("POST", "/api/data/get", {"key": "x"}, extra=player)[0] == 404, "the Web SDK keeps http open")
     answer = tcp.call("data.get", {"key": "x"}, token)
-    check(answer["status"] == 403 and answer["body"] == {"error": "wrong_connection", "protocol": "udp"} and answer["protocol"] == "udp", "tcp is refused and told where to go")
+    check(answer["status"] == 403 and answer["body"] == {"error": "wrong_connection", "protocol": "udp", "browser": ["webtransport", "websocket"]} and answer["protocol"] == "udp",
+          "tcp is refused and told where to go, and what a browser takes")
+    status, headers, _ = call("POST", "/api/data/get", {"key": "x"}, extra=player)
+    check(headers.get("X-Anteiku-Browser") == "webtransport,websocket", f"http names what a browser takes for udp, got {headers.get('X-Anteiku-Browser')}")
+
+    # What a browser takes for TCP or UDP stays open, both by default
+    check(game_detail(owner, game_id)["modules"]["data"]["browser"] == ["webtransport", "websocket"], "a module starts with both for browsers")
     socket_client = Socket(game_key, module="data")
     check(socket_client.status == 101, "a socket opens, every message is checked on its own")
-    check(socket_client.call("data.get", {"key": "x"}, token)["body"]["error"] == "wrong_connection", "a socket is refused")
+    answer = socket_client.call("data.get", {"key": "x"}, token)
+    check(answer["status"] == 404 and answer["browser"] == ["webtransport", "websocket"], f"a browser on the websocket is let in and still hears the wish, got {answer}")
+
+    def browsers(chosen):
+        body = {"gameId": game_id, "module": "data", "mode": "udp", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305", "keyExchange": "tls", "browser": chosen}
+        return call("POST", "/api/game/module", body, cookie=owner)[0]
+
+    check(browsers([]) == 400 and browsers(["tcp"]) == 400 and browsers(["websocket", "websocket"]) == 400 and browsers("websocket") == 400 and browsers([1]) == 400, "only one or both of the two")
+    check(browsers(["websocket", "webtransport"]) == 200 and game_detail(owner, game_id)["modules"]["data"]["browser"] == ["webtransport", "websocket"], "webtransport always goes first")
+    check(browsers(["webtransport"]) == 200 and game_detail(owner, game_id)["modules"]["data"]["exclusive"] is True, "only webtransport, the switch stays")
+    check(socket_client.call("data.get", {"key": "x"}, token)["body"]["error"] == "wrong_connection", "a socket is refused once browsers don't take it")
+    check(module("data", "udp", True, "reliable_unordered") == 200 and game_detail(owner, game_id)["modules"]["data"]["browser"] == ["webtransport"], "a change without the list keeps it")
     check(socket_client.call("auth.me", {}, token)["status"] == 200, "other modules keep their own rules")
+    check(browsers(["websocket"]) == 200, "browsers take the websocket")
+    check(socket_client.call("data.get", {"key": "x"}, token)["status"] == 404, "and the socket answers again")
+    check(browsers(["webtransport", "websocket"]) == 200, "back to both")
     udp = UdpLink(open_link(key, {"module": "data"}))
     check(udp.call("data.get", {"key": "x"}, token)["status"] == 404, "udp answers")
 

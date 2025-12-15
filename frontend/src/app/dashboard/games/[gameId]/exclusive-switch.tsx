@@ -76,8 +76,13 @@ export function ExclusiveSwitch({ gameId, module, config, webSdk, onSaved }: Exc
 
   let text = "Off: a client that arrives another way still gets an answer and is told to move here.";
 
+  // What browsers take for TCP or UDP keeps answering, a browser has nothing else
+  const browsers = (config.mode === "tcp" || config.mode === "udp") && (config.browser ?? []).length > 0
+    ? ` ${(config.browser ?? []).map((mode) => (mode === "webtransport" ? "WebTransport" : "WebSocket")).join(" and ")} stay open for browsers.`
+    : "";
+
   if (config.exclusive) {
-    text = config.mode !== "http" && webSdk ? `On: only ${name} answers, and HTTP too because the Web SDK is on. Turn the Web SDK off on the SDK page to close HTTP.` : `On: only ${name} answers, every other connection is refused.`;
+    text = (config.mode !== "http" && webSdk ? `On: only ${name} answers, and HTTP too because the Web SDK is on. Turn the Web SDK off on the SDK page to close HTTP.` : `On: only ${name} answers, every other connection is refused.`) + browsers;
   } else if (waiting && config.exclusiveFrom) {
     text = `Turns on ${fullDate(config.exclusiveFrom)}, ${timeAgo(config.exclusiveFrom).toLowerCase()}. Until then every connection answers and tells clients to move to ${name}.`;
   }
@@ -137,7 +142,7 @@ export function ExclusiveSwitch({ gameId, module, config, webSdk, onSaved }: Exc
       )}
 
       <p className={styles.exclusiveNote}>
-        There is no fallback. A player who is online on another connection fails one call: the answer names {name} and the next call goes there. The Anteiku SDKs send that call again by
+        There is no fallback{config.mode === "tcp" || config.mode === "udp" ? ", except what browsers take for it" : ""}. A player who is online on another connection fails one call: the answer names {name} and the next call goes there. The Anteiku SDKs send that call again by
         themselves, a client of your own has to read the protocol in the answer. Waiting a few hours gives online players time to move first.
       </p>
 

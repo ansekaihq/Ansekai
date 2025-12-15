@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <format>
+#include <ranges>
 
 /**
  * Usings
@@ -41,7 +42,8 @@ constexpr const char *kExpiredLife = "30 days";
 constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, false), COALESCE(m.mode, 'http'), "
                                           "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
                                           "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{{}}'), COALESCE(m.sdk_access, true), COALESCE(m.settings::text, '{{}}'), "
-                                          "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks), " ANTEIKU_GAME_STOPPED("g", "u") ", COALESCE(guest.enabled, false) "
+                                          "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks), " ANTEIKU_GAME_STOPPED("g", "u") ", COALESCE(guest.enabled, false), "
+                                          "array_to_string(COALESCE(m.browser_modes, '{{webtransport,websocket}}'), ',') "
                                           "FROM games g JOIN users u ON u.id = g.owner_id "
                                           "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
                                           "LEFT JOIN game_auth_methods guest ON guest.game_id = g.id AND guest.method = 'guest' "
@@ -95,6 +97,12 @@ namespace
         GameAccess access{*row[0], *row[1] == "t", *row[2], *row[3], *row[4], *row[5], *row[6], *row[7] == "t", module, *row[8], *row[9] == "t", *row[10] == "t", *row[11] == "t"};
 
         access.guest = *row[12] == "t";
+        access.browser_modes.clear();
+
+        for (auto part : std::views::split(*row[13], ','))
+        {
+            access.browser_modes.emplace_back(std::string_view(part));
+        }
 
         return access;
     }

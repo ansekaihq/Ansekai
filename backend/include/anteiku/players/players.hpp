@@ -35,6 +35,7 @@ namespace anteiku::players
         bool web_sdk = true;    // The game ships the Web SDK, which needs HTTP
         bool stopped = false;   // Deleted, or its account is held, every client is refused
         bool guest = false;     // Players can start without an account
+        std::vector<std::string> browser_modes{"webtransport", "websocket"}; // What a browser takes while the module is on TCP or UDP
     };
 
     // How a game makes its tokens

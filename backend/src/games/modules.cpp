@@ -41,26 +41,39 @@ namespace
         return !database.query(kOwnedGame, {game_id, owner_id}).empty();
     }
 
-    std::vector<std::string> sdks_of(const std::string &text)
+    // A list the database gave as text with commas
+    std::vector<std::string> list_of(const std::string &text)
     {
-        std::vector<std::string> sdks;
+        std::vector<std::string> items;
 
         for (auto part : std::views::split(text, ','))
         {
             if (!std::string_view(part).empty())
             {
-                sdks.emplace_back(std::string_view(part));
+                items.emplace_back(std::string_view(part));
             }
         }
 
-        return sdks;
+        return items;
+    }
+
+    std::string array_of(const std::vector<std::string> &items)
+    {
+        std::string list = "{";
+
+        for (const std::string &item : items)
+        {
+            list += (list.size() > 1 ? "," : "") + item;
+        }
+
+        return list + "}";
     }
 
     // A module that was never touched has no row, these are its defaults
     ModuleConfig module_config(Database &database, const std::string &game_id, const std::string &module)
     {
         auto rows = database.query("SELECT mode, delivery, encryption, key_exchange, limits::text, settings::text, sdk_access, COALESCE(exclusive_from <= now(), false), "
-                                   "COALESCE(to_char(exclusive_from AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') "
+                                   "COALESCE(to_char(exclusive_from AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), array_to_string(browser_modes, ',') "
                                    "FROM game_modules WHERE game_id = $1 AND module = $2",
                                    {game_id, module});
 
@@ -71,7 +84,7 @@ namespace
 
         const auto &row = rows.front();
 
-        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6] == "t", *row[7] == "t", *row[8]};
+        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6] == "t", *row[7] == "t", *row[8], list_of(*row[9])};
     }
 } // namespace
 
@@ -105,6 +118,36 @@ bool anteiku::games::known_encryption(std::string_view encryption)
 bool anteiku::games::known_key_exchange(std::string_view key_exchange)
 {
     return std::ranges::contains(kKeyExchanges, key_exchange);
+}
+
+/**
+ * Read what browsers take for TCP or UDP
+ */
+std::vector<std::string> anteiku::games::browser_modes_of(const std::vector<std::string> &modes)
+{
+    bool webtransport = std::ranges::contains(modes, "webtransport");
+    bool websocket = std::ranges::contains(modes, "websocket");
+
+    if (modes.empty() || modes.size() > 2 || std::ranges::count(modes, "webtransport") > 1 || std::ranges::count(modes, "websocket") > 1 ||
+        static_cast<std::size_t>(webtransport) + static_cast<std::size_t>(websocket) != modes.size())
+    {
+        return {};
+    }
+
+    // WebTransport goes first, a network that blocks UDP still has the WebSocket
+    std::vector<std::string> ordered;
+
+    if (webtransport)
+    {
+        ordered.emplace_back("webtransport");
+    }
+
+    if (websocket)
+    {
+        ordered.emplace_back("websocket");
+    }
+
+    return ordered;
 }
 
 /**
@@ -200,7 +243,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
     }
 
     return GameDetail{*row[0], *row[1], *row[2], *row[3], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"), module_config(database, game_id, "storage"), module_config(database, game_id, "cache"),
-                      tokens.type, tokens.days, public_key, *row[4] == "t", sdks_of(*row[5]), *row[6] == "t"};
+                      tokens.type, tokens.days, public_key, *row[4] == "t", list_of(*row[5]), *row[6] == "t"};
 }
 
 /**
@@ -208,20 +251,23 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
  */
 bool anteiku::games::set_module(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
                                 const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange, bool sdk_access,
-                                std::optional<int> exclusive_in)
+                                std::optional<int> exclusive_in, const std::vector<std::string> &browser_modes)
 {
     if (!owns_game(database, owner_id, game_id))
     {
         return false;
     }
 
-    database.query("INSERT INTO game_modules (game_id, module, mode, delivery, encryption, key_exchange, sdk_access, exclusive_from) "
-                   "VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8::int >= 0 THEN now() + $8::int * interval '1 second' END) "
+    database.query("INSERT INTO game_modules (game_id, module, mode, delivery, encryption, key_exchange, sdk_access, exclusive_from, browser_modes) "
+                   "VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8::int >= 0 THEN now() + $8::int * interval '1 second' END, "
+                   "COALESCE($9::text[], '{webtransport,websocket}')) "
                    "ON CONFLICT (game_id, module) DO UPDATE SET mode = EXCLUDED.mode, delivery = EXCLUDED.delivery, "
                    "encryption = EXCLUDED.encryption, key_exchange = EXCLUDED.key_exchange, sdk_access = EXCLUDED.sdk_access, "
-                   "exclusive_from = CASE WHEN $8::int IS NULL THEN game_modules.exclusive_from ELSE EXCLUDED.exclusive_from END",
+                   "exclusive_from = CASE WHEN $8::int IS NULL THEN game_modules.exclusive_from ELSE EXCLUDED.exclusive_from END, "
+                   "browser_modes = COALESCE($9::text[], game_modules.browser_modes)",
                    {game_id, module, mode, delivery, encryption, key_exchange, sdk_access ? "true" : "false",
-                    exclusive_in ? anteiku::db::Value(std::to_string(*exclusive_in)) : std::nullopt});
+                    exclusive_in ? anteiku::db::Value(std::to_string(*exclusive_in)) : std::nullopt,
+                    browser_modes.empty() ? std::nullopt : anteiku::db::Value(array_of(browser_modes))});
 
     return true;
 }
@@ -257,16 +303,7 @@ bool anteiku::games::known_sdk(std::string_view sdk)
  */
 bool anteiku::games::set_sdks(Database &database, const std::string &owner_id, const std::string &game_id, const std::vector<std::string> &sdks)
 {
-    std::string list = "{";
-
-    for (const std::string &sdk : sdks)
-    {
-        list += (list.size() > 1 ? "," : "") + sdk;
-    }
-
-    list += "}";
-
-    return !database.query("UPDATE games SET sdks = $1::text[] WHERE id = $2 AND owner_id = $3 AND deleted_at IS NULL RETURNING id", {list, game_id, owner_id}).empty();
+    return !database.query("UPDATE games SET sdks = $1::text[] WHERE id = $2 AND owner_id = $3 AND deleted_at IS NULL RETURNING id", {array_of(sdks), game_id, owner_id}).empty();
 }
 
 /**

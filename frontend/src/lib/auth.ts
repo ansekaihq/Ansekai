@@ -32,6 +32,7 @@ export type ModuleMode = "http" | "websocket" | "webtransport" | "tcp" | "udp";
 export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "unreliable";
 export type ModuleEncryption = "chacha20_poly1305" | "aes_256_gcm" | "aes_128_gcm" | "aes_256_gcm_siv" | "aes_128_gcm_siv" | "aria_256_gcm";
 export type ModuleKeyExchange = "tls" | "ml_kem_512" | "ml_kem_768" | "ml_kem_1024";
+export type BrowserMode = "webtransport" | "websocket";
 
 export type RateRule = {
   scope: "ip" | "any";
@@ -60,6 +61,7 @@ export type ModuleConfig = {
   sdkAccess: boolean;
   exclusive: boolean; // Only this connection answers now
   exclusiveFrom: string | null; // When that starts, it can be later than now
+  browser: BrowserMode[]; // What a browser takes while the module is on TCP or UDP, in the order it tries them
   limits: ModuleLimits;
 };
 

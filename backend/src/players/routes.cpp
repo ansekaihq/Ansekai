@@ -20,6 +20,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <exception>
 #include <format>
@@ -292,7 +293,7 @@ namespace
     Response with_cors(Response response)
     {
         response.headers.emplace_back("Access-Control-Allow-Origin", "*");
-        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Anteiku-Protocol, X-Anteiku-Lane, ETag, Content-Range, Content-Disposition, Accept-Ranges");
+        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Anteiku-Protocol, X-Anteiku-Browser, X-Anteiku-Lane, ETag, Content-Range, Content-Disposition, Accept-Ranges");
 
         return response;
     }
@@ -305,6 +306,24 @@ namespace
                                       {"Access-Control-Max-Age", "86400"}}});
     }
 
+    // A browser can't open TCP or UDP, a module on them names what it takes instead
+    bool over_link(const GameAccess &access)
+    {
+        return access.mode == "tcp" || access.mode == "udp";
+    }
+
+    std::string browser_list(const GameAccess &access)
+    {
+        std::string list;
+
+        for (const std::string &mode : access.browser_modes)
+        {
+            list += (list.empty() ? "" : ",") + mode;
+        }
+
+        return list;
+    }
+
     // Every connection reaches every module, a client on another one hears where the module wants it
     Response with_protocol(Response response, const GameAccess &access)
     {
@@ -313,14 +332,20 @@ namespace
             response.headers.emplace_back("X-Anteiku-Protocol", access.mode);
         }
 
+        if (over_link(access))
+        {
+            response.headers.emplace_back("X-Anteiku-Browser", browser_list(access));
+        }
+
         return response;
     }
 
     // Asked before anything costly, a flood must not reach the password hash
-    // The Web SDK starts every client on HTTP, so a game that ships it can't close HTTP
+    // The Web SDK starts every client on HTTP, so a game that ships it can't close HTTP, and browsers keep what they take for TCP or UDP
     bool wrong_connection(const GameAccess &access, std::string_view transport)
     {
-        return access.exclusive && !transport.empty() && transport != access.mode && !(transport == "http" && access.web_sdk);
+        return access.exclusive && !transport.empty() && transport != access.mode && !(transport == "http" && access.web_sdk) &&
+               !(over_link(access) && std::ranges::contains(access.browser_modes, transport));
     }
 
     Response refused(const GameAccess &access, std::string_view ip, std::string_view transport)
@@ -343,7 +368,14 @@ namespace
         {
             Response response = error_response(403, "wrong_connection");
 
-            response.body = json{{"error", "wrong_connection"}, {"protocol", access.mode}}.dump();
+            json body = {{"error", "wrong_connection"}, {"protocol", access.mode}};
+
+            if (over_link(access))
+            {
+                body["browser"] = access.browser_modes;
+            }
+
+            response.body = body.dump();
 
             return response;
         }
@@ -589,9 +621,10 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
 {
     anteiku::usage::cpu::Scope cpu(game_id);
     std::string protocol;
+    std::vector<std::string> browser;
     std::string lane;
 
-    auto reply = [&protocol, &lane](const Response &response)
+    auto reply = [&protocol, &browser, &lane](const Response &response)
     {
         json answer = {{"status", response.status}, {"body", json::parse(response.body)}};
 
@@ -599,6 +632,11 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (!protocol.empty())
         {
             answer["protocol"] = protocol;
+        }
+
+        if (!browser.empty())
+        {
+            answer["browser"] = browser;
         }
 
         if (!lane.empty())
@@ -649,9 +687,15 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
             lane = anteiku::plugins::lane_of(*access);
         }
 
+        // A browser on what it takes for TCP or UDP is on the right road already, it still hears the wish for a client that can do better
         if (access->mode != transport)
         {
             protocol = access->mode;
+
+            if (over_link(*access))
+            {
+                browser = access->browser_modes;
+            }
         }
 
         if (Response stop = refused(*access, ip, transport); stop.status != 0)

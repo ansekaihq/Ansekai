@@ -44,11 +44,12 @@ A status below 400 is a success and its body is the answer, JSON. A status of 40
 
 Errors that never reached the server are made by the SDK, with status 0: `network_error`, `timeout`, `certificate_error`, `tls_error` and `unknown_method`.
 
-Two headers can come with any answer:
+Three headers can come with any answer:
 
 | Header | Meaning |
 | --- | --- |
 | `X-Anteiku-Protocol` | The connection the module wants: `http`, `websocket`, `webtransport`, `tcp` or `udp`. The next calls of that module move there when the SDK can reach it, a call that can't move still works where it is |
+| `X-Anteiku-Browser` | Only with `tcp` or `udp`: what a client that can't open them takes instead, `webtransport`, `websocket` or both with commas, in the order to try them. A browser follows it, a client that reaches TCP and UDP ignores it. With Only this connection these stay open too |
 | `X-Anteiku-Lane` | The call has a road of its own, like a plugin with its own settings. Its next calls take that road and its protocol |
 
 ## The session
@@ -98,7 +99,7 @@ Every message is one JSON text. A call:
 { "id": 7, "reply": { "status": 200, "body": { "entry": { } }, "protocol": "http", "lane": "plugin:<id of the plugin>" } }
 ```
 
-`protocol` and `lane` mean what their headers mean over HTTP. The server runs the messages of one socket one at a time, in order, so a client can send several calls without waiting.
+`protocol`, `browser` (a list) and `lane` mean what their headers mean over HTTP. The server runs the messages of one socket one at a time, in order, so a client can send several calls without waiting.
 
 A message with `event` is a change the server sends by itself:
 
