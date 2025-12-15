@@ -20,6 +20,11 @@ def test_native_sdk():
     game_key = game_detail(owner, game_id)["apiKey"]
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for the native sdk")
 
+    # Players write shared paths, data asks for a WebSocket so the client moves it there
+    check(call("POST", "/api/game/realtime/rules", {"gameId": game_id, "defaultAccess": "public", "paths": {"rooms": "shared"}}, cookie=owner)[0] == 200, "shared rooms")
+    module = {"gameId": game_id, "module": "data", "mode": "websocket", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+    check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, "data on a socket")
+
     certificate = server_environment["ANTEIKU_TLS_CERT"]
 
     def smoke(url, email, *extra):

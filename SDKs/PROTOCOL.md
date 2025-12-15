@@ -2,7 +2,7 @@
 
 What every SDK speaks to an Anteiku server. The Web SDK and the native SDK follow this page, a change to the protocol changes this page first.
 
-Version 1. This page covers HTTP, the connection every SDK starts on. WebSocket, WebTransport, the TCP and UDP Self packets and the binary format of rooms are written down here as the native SDK reaches them, until then the Web SDK is their reference (`SDKs/web/src/websocket.ts`, `link.ts`, `webtransport.ts` and `wire.ts`).
+Version 1. This page covers HTTP, the connection every SDK starts on, and the WebSocket. WebTransport, the TCP and UDP Self packets and the binary format of rooms are written down here as the native SDK reaches them, until then the Web SDK is their reference (`SDKs/web/src/websocket.ts`, `link.ts`, `webtransport.ts` and `wire.ts`).
 
 ## A call
 
@@ -72,6 +72,54 @@ X-Anteiku-Key: <game key>
 The SDK remembers the home on the device and sends every call there. An older server without networks doesn't answer this, the calls then stay on the given address.
 
 A server that doesn't hold the game answers `421` with `{ "home": "<address>" }`, the SDK moves there and sends the same call once more. A remembered home that can't be reached may be a stale note: the SDK forgets it, asks the given address again and tries the call once more.
+
+## WebSocket
+
+A module that asks for `websocket` gets its own socket, and the Realtime Database always hears changes on one. The SDK opens it at the home of the game:
+
+```
+GET /api/socket?key=<game key>&module=<module or lane>
+Upgrade: websocket
+Sec-WebSocket-Version: 13
+```
+
+The key goes in the address because a browser can't add headers to a WebSocket. `module` is the road the socket carries, like `realtime`, `data` or a lane the server named. A refusal is an ordinary answer, like `401` with `{ "error": "invalid_key" }`. The socket is `wss` when the server is `https`.
+
+Every message is one JSON text. A call:
+
+```json
+{ "id": 7, "method": "data.set", "params": { "key": "level", "value": 3 }, "token": "<token>" }
+```
+
+`token` is left out when nobody is signed in. Its reply carries the same `id`, with what HTTP would answer inside it:
+
+```json
+{ "id": 7, "reply": { "status": 200, "body": { "entry": { } }, "protocol": "http", "lane": "plugin:<id of the plugin>" } }
+```
+
+`protocol` and `lane` mean what their headers mean over HTTP. The server runs the messages of one socket one at a time, in order, so a client can send several calls without waiting.
+
+A message with `event` is a change the server sends by itself:
+
+```json
+{ "event": "realtime", "path": "rooms/1", "value": { "open": true }, "deleted": false, "revision": 42 }
+```
+
+Client frames are masked as the WebSocket standard wants, the server answers a ping with a pong.
+
+### Hearing the Realtime Database
+
+Three methods only exist on a connection that stays open:
+
+| Method | Params | Answer |
+| --- | --- | --- |
+| `realtime.subscribe` | `{ path }` | The first page of what is there, `{ entries, next, revision }`, and from then on every change at and under the path |
+| `realtime.unsubscribe` | `{ path }` | `{}` |
+| `realtime.ping` | `{}` | `{ revision }`, the newest change the client may hear |
+
+An entry is `{ path, value, version, updatedAt, access }`. `next` is where `realtime.list` with `{ path, after: next }` continues, null on the last page. The empty path hears the whole game.
+
+A change can come twice, the SDK drops one whose `revision` isn't newer than the last it saw for that path. A pushed change can also be lost, so the SDK pings every 20 seconds: when the revision isn't the one it knows it calls `realtime.sync` with `{ since }` and gets `{ revision, reset, changes }`. `reset` means too much was missed, the SDK subscribes to every path again. After a sign in or a sign out it does the same, what a client may hear depends on who it is. A socket that breaks is opened again after a second, then waits twice as long each time up to 30 seconds, with a random part so a server that comes back isn't hit by every client at once.
 
 ## TLS
 
