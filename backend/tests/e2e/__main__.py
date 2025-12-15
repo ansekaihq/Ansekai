@@ -68,6 +68,7 @@ PLAN = [
     Step(players, players.test_player_actions),
     Step(games, games.test_sdk_access),
     Step(native, native.test_native_sdk),
+    Step(native, native.test_native_rooms),
     Step(players, players.test_player_data),
     Step(realtime, realtime.test_realtime),
     Step(usage, usage.test_usage),
@@ -85,6 +86,7 @@ PLAN = [
     Step(website, website.test_pre_registration, needs="admin"),
     Step(website, website.test_status, needs="admin"),
     Step(website, website.test_numbers, needs="admin"),
+    Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
 ]
 
