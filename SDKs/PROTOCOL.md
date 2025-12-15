@@ -2,7 +2,7 @@
 
 What every SDK speaks to an Anteiku server. The Web SDK and the native SDK follow this page, a change to the protocol changes this page first.
 
-Version 1. This page covers HTTP, the connection every SDK starts on, the WebSocket, TCP and UDP Self, and rooms over all of them. WebTransport is written down here when the native SDK reaches it, until then the Web SDK is its reference (`SDKs/web/src/webtransport.ts`).
+Version 1. This page covers HTTP, the connection every SDK starts on, the WebSocket, WebTransport, TCP and UDP Self, and rooms over all of them.
 
 ## A call
 
@@ -233,6 +233,27 @@ Over TCP every packet goes after its length as 4 bytes big endian, the server ta
 A room over a link speaks like on its socket: in the binary format the body of a request is the call packet and the response is the reply packet, in JSON a request is `{ method: <type>, params: { data } }`. Inputs and pongs are requests whose response nobody waits for.
 
 The server forgets a session that stayed quiet for five minutes. The realtime module pings every 5 seconds over UDP and every 20 over anything else, a router forgets a quiet UDP road too. A UDP link that gets no answer within the timeout is gone, the client opens a new session when it needs one.
+
+## WebTransport
+
+A module or a room template can ask for `webtransport`: HTTP/3 over QUIC on UDP, with the TLS 1.3 inside QUIC and the ALPN `h3`. It needs a server on `https`. A client that gets no session within 4 seconds takes the WebSocket, and stays on it, since the network lets no QUIC through.
+
+```
+GET /api/link/webtransport       { "webtransport": { "port": 4102, "certificateHash": "<64 hex>" or null } }, null when the server has none
+```
+
+The join of a room gives the same object as `webtransport`. The session is an extended CONNECT to the host of the server on that port, `:protocol` is `webtransport`:
+
+```
+/api/webtransport?key=<game key>&module=<module>    the modules, like /api/socket of the WebSocket
+/api/rooms/webtransport?ticket=<ticket>             a room, with the ticket of rooms.join
+```
+
+A refused session answers 401, 403, 404 or 503 and nothing more. After 200 the client opens one bidirectional stream that starts with the varint `0x41` and the id of the CONNECT stream, everything that must arrive goes on it both ways. A packet on the stream goes after its length as a varint of QUIC. A datagram starts with the varint of the id of the CONNECT stream divided by 4.
+
+The modules speak the JSON of the WebSocket on the stream: `{ id, method, params, token }` and its `{ id, reply }`, changes as `{ event, ... }`. A room speaks only the binary format: calls, replies and events on the stream, the state and the pings in datagrams when they fit. The client sends inputs, pongs and `0x83` acks as datagrams up to 1000 bytes, a bigger one on the stream. A state in a datagram may get lost, so the client acks the `seq` of every state it took and the room sends what changed since the newest one acked. `certificateHash` is for a browser that pins a short lived certificate, a native client checks the certificate like on HTTPS.
+
+The server drops a connection quiet for 30 seconds, the client keeps it alive every 10.
 
 ## TLS
 

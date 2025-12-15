@@ -97,13 +97,14 @@ anteiku.on("message", function(ctx, player, message)
 end)
 """
 
-    # One player is a match at once and players may open this one, the other waits for two, the rest ask for TCP and UDP, the last with ML-KEM
+    # One player is a match at once and players may open this one, the other waits for two, the rest ask for TCP, UDP and WebTransport, one with ML-KEM
     templates = (
         ("native_duel", 1, 0, {"mode": "websocket"}),
         ("native_pair", 2, 600, {"mode": "websocket"}),
         ("native_duel_tcp", 1, 0, {"mode": "tcp"}),
         ("native_duel_udp", 1, 0, {"mode": "udp"}),
         ("native_duel_kem", 1, 0, {"mode": "udp", "encryption": "aes_256_gcm_siv", "keyExchange": "ml_kem_768"}),
+        ("native_duel_wt", 1, 0, {"mode": "webtransport"}),
     )
 
     for name, size, wait, connection in templates:
@@ -122,11 +123,12 @@ end)
         (secure, "native.room.tcp@example.com", (certificate, "tcp", "native_duel_tcp"), "rooms over tcp"),
         (secure, "native.room.udp@example.com", (certificate, "udp", "native_duel_udp"), "rooms over udp"),
         (secure, "native.room.kem@example.com", (certificate, "udp", "native_duel_kem"), "rooms over udp with ml-kem and aes-gcm-siv"),
+        (secure, "native.room.wt@example.com", (certificate, "webtransport", "native_duel_wt"), "rooms over webtransport"),
         (BASE, "native.room.plain@example.com", ("-", "websocket", "native_duel_udp"), "a udp room without tls falls back to the websocket"),
     ):
         done = subprocess.run([rooms, url, game_key, email, "a good password", *extra], capture_output=True, text=True, timeout=180)
         output = (done.stdout + done.stderr).strip()
-        check(done.returncode == 0 and output.endswith("ok"), f"{name}: {output}")
+        check(done.returncode == 0 and output.endswith("ok"), f"{name}: {output or f'exit {done.returncode}'}")
 
 
 def test_native_links():
@@ -146,9 +148,10 @@ def test_native_links():
 
     ciphers = ("chacha20_poly1305", "aes_256_gcm", "aes_128_gcm", "aria_256_gcm", "aes_256_gcm_siv", "aes_128_gcm_siv")
 
-    # Every cipher of the server over both links with keys of TLS, then every level of ML-KEM
+    # Every cipher of the server over both links with keys of TLS, then every level of ML-KEM, then WebTransport whose TLS is the one of QUIC
     runs = [(mode, encryption, "tls", mode) for encryption in ciphers for mode in ("tcp", "udp")]
     runs += [("udp", "chacha20_poly1305", "ml_kem_512", "udp"), ("tcp", "aes_256_gcm_siv", "ml_kem_768", "tcp"), ("udp", "aria_256_gcm", "ml_kem_1024", "udp")]
+    runs += [("webtransport", "chacha20_poly1305", "tls", "webtransport")]
 
     for index, (mode, encryption, exchange, expected) in enumerate(runs):
         modules(mode, encryption, exchange)
