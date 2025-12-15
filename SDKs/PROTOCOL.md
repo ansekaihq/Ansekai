@@ -190,7 +190,17 @@ POST /api/rooms/link             { "ticket": "<ticket>" }  for a room, with the 
 { "sessionId": "<32 hex>", "key": "<hex>", "encryption": "chacha20_poly1305", "keyExchange": "tls", "mode": "udp", "tcpPort": 4103, "udpPort": 4104 }
 ```
 
-Both need `X-Anteiku-Key`. The link goes to the same host as the call, on `tcpPort` or `udpPort`. A key exchange other than `tls` needs the public key of an ML-KEM pair in `publicKey`, the server answers `invalid_public_key` without one.
+Both need `X-Anteiku-Key`. The link goes to the same host as the call, on `tcpPort` or `udpPort`.
+
+### ML-KEM
+
+A module or a template can ask for `ml_kem_512`, `ml_kem_768` or `ml_kem_1024` on top of TLS. The client makes a fresh pair of that level and sends its public key, raw and in hex, as `publicKey` in the same request. The answer then has a `ciphertext` too: the client opens it with its private key, gets a secret of 32 bytes, and the key of the link is
+
+```
+HKDF-SHA256(key = secret, salt = the key in the answer, info = "anteiku link key"), 32 bytes
+```
+
+so breaking TLS later, or ML-KEM, doesn't open the session alone. A request without a public key, or with one of another level, gets `400 { "error": "invalid_public_key", "keyExchange": "ml_kem_768" }`: a client that didn't know sends it again with the right one. A room names its key exchange in `room.connection.keyExchange` already.
 
 | Encryption | Key | Cipher |
 | --- | --- | --- |
@@ -198,7 +208,7 @@ Both need `X-Anteiku-Key`. The link goes to the same host as the call, on `tcpPo
 | `aes_256_gcm` | 32 bytes | AES-256-GCM |
 | `aes_128_gcm` | 16 bytes | AES-128-GCM |
 | `aria_256_gcm` | 32 bytes | ARIA-256-GCM |
-| `aes_256_gcm_siv`, `aes_128_gcm_siv` | 32, 16 bytes | AES-GCM-SIV |
+| `aes_256_gcm_siv`, `aes_128_gcm_siv` | 32, 16 bytes | AES-GCM-SIV of RFC 8452 |
 
 The key may be longer than the cipher needs, its first bytes are the key.
 

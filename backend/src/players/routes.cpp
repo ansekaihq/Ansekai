@@ -458,9 +458,10 @@ Response anteiku::players::link_session(const Config &config, SessionTable &sess
             encapsulation = anteiku::link::encapsulate(algorithm_of(access.key_exchange), *public_key);
         }
 
+        // The answer names the key exchange, a client learns which public key to send without trying them all
         if (!encapsulation)
         {
-            return error_response(400, "invalid_public_key");
+            return {.status = 400, .body = json{{"error", "invalid_public_key"}, {"keyExchange", access.key_exchange}}.dump()};
         }
     }
 

@@ -97,9 +97,17 @@ anteiku.on("message", function(ctx, player, message)
 end)
 """
 
-    # One player is a match at once and players may open this one, the other waits for two, the last two ask for TCP and UDP
-    for name, size, wait, mode in (("native_duel", 1, 0, "websocket"), ("native_pair", 2, 600, "websocket"), ("native_duel_tcp", 1, 0, "tcp"), ("native_duel_udp", 1, 0, "udp")):
-        status, created = panel("templates/create", {"name": name, "source": source, "tickRate": 16, "matchSize": size, "matchWait": wait, "connection": {"mode": mode}})
+    # One player is a match at once and players may open this one, the other waits for two, the rest ask for TCP and UDP, the last with ML-KEM
+    templates = (
+        ("native_duel", 1, 0, {"mode": "websocket"}),
+        ("native_pair", 2, 600, {"mode": "websocket"}),
+        ("native_duel_tcp", 1, 0, {"mode": "tcp"}),
+        ("native_duel_udp", 1, 0, {"mode": "udp"}),
+        ("native_duel_kem", 1, 0, {"mode": "udp", "encryption": "aes_256_gcm_siv", "keyExchange": "ml_kem_768"}),
+    )
+
+    for name, size, wait, connection in templates:
+        status, created = panel("templates/create", {"name": name, "source": source, "tickRate": 16, "matchSize": size, "matchWait": wait, "connection": connection})
         check(status == 201, f"template {name}, got {status} {created}")
         check(panel("templates/publish", {"templateId": created["id"]})[0] == 200, f"publish {name}")
         check(panel("templates/save", {"templateId": created["id"], "playersOpen": True})[0] == 200, f"players open {name}")
@@ -113,6 +121,7 @@ end)
         (secure, "native.room.tls@example.com", (certificate,), "rooms over a websocket with tls"),
         (secure, "native.room.tcp@example.com", (certificate, "tcp", "native_duel_tcp"), "rooms over tcp"),
         (secure, "native.room.udp@example.com", (certificate, "udp", "native_duel_udp"), "rooms over udp"),
+        (secure, "native.room.kem@example.com", (certificate, "udp", "native_duel_kem"), "rooms over udp with ml-kem and aes-gcm-siv"),
         (BASE, "native.room.plain@example.com", ("-", "websocket", "native_duel_udp"), "a udp room without tls falls back to the websocket"),
     ):
         done = subprocess.run([rooms, url, game_key, email, "a good password", *extra], capture_output=True, text=True, timeout=180)
@@ -137,9 +146,9 @@ def test_native_links():
 
     ciphers = ("chacha20_poly1305", "aes_256_gcm", "aes_128_gcm", "aria_256_gcm", "aes_256_gcm_siv", "aes_128_gcm_siv")
 
-    # Every cipher of the server over both links, and a key exchange this client can't do yet falls back to the WebSocket
+    # Every cipher of the server over both links with keys of TLS, then every level of ML-KEM
     runs = [(mode, encryption, "tls", mode) for encryption in ciphers for mode in ("tcp", "udp")]
-    runs.append(("udp", "chacha20_poly1305", "ml_kem_768", "websocket"))
+    runs += [("udp", "chacha20_poly1305", "ml_kem_512", "udp"), ("tcp", "aes_256_gcm_siv", "ml_kem_768", "tcp"), ("udp", "aria_256_gcm", "ml_kem_1024", "udp")]
 
     for index, (mode, encryption, exchange, expected) in enumerate(runs):
         modules(mode, encryption, exchange)

@@ -186,7 +186,8 @@ def test_links():
     for name, private, public, size in levels:
         set_auth(owner, game_id, mode="udp", keyExchange=name, delivery="reliable_unordered")
 
-        check(call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)[0] == 400, "kyber needs a public key")
+        status, _, text = call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)
+        check(status == 400 and json.loads(text) == {"error": "invalid_public_key", "keyExchange": name}, f"kyber needs a public key and says which, got {text}")
         check(call("POST", "/api/link/session", {"publicKey": "zz"}, extra=key, base=SECURE_BASE)[0] == 400, "public key is hex")
         check(call("POST", "/api/link/session", {"publicKey": "ab" * 10}, extra=key, base=SECURE_BASE)[0] == 400, "public key has a size")
 
