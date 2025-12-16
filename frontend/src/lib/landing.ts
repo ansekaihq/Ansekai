@@ -299,7 +299,7 @@ const english: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Your players will never see any of this", button: "Start building" },
-  footer: { visible: true, note: "The studios, the people and their words here are samples.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0), Warped City by Luis Zuno (public domain), Sushi Restaurant and Cyberpunk kits by Quaternius (CC0), Future City 27 by knekko (CC0)." },
+  footer: { visible: true, note: "The studios, the people and their words here are samples.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0), Warped City by Luis Zuno (public domain), Cyberpunk Game Kit by Quaternius (CC0), Future City 27 by knekko (CC0)." },
 };
 
 const turkish: LandingContent = {
@@ -509,7 +509,7 @@ const turkish: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Oyuncuların bunların hiçbirini görmeyecek", button: "Yapmaya başla" },
-  footer: { visible: true, note: "Buradaki stüdyolar, kişiler ve sözleri örnektir.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0), Luis Zuno'nun Warped City paketi (kamu malı), Quaternius'un Sushi Restaurant ve Cyberpunk kitleri (CC0), knekko'nun Future City 27 paketi (CC0)." },
+  footer: { visible: true, note: "Buradaki stüdyolar, kişiler ve sözleri örnektir.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0), Luis Zuno'nun Warped City paketi (kamu malı), Quaternius'un Cyberpunk Game Kit paketi (CC0), knekko'nun Future City 27 paketi (CC0)." },
 };
 
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
