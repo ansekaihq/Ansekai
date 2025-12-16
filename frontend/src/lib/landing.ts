@@ -176,7 +176,7 @@ const english: LandingContent = {
     text: "Jolt for 3D and Box2D for 2D are built into the server. Rooms, loops and plugins step their own worlds in Luau, so a ball, a car or a crate is where the server says, not where a client claims.",
     three: {
       title: "3D with Jolt Physics",
-      text: "Boxes, spheres, cylinders and capsules, raycasts, sensors and contacts, up to 4096 bodies in a world. A can that leaves the machine rolls where the street takes it.",
+      text: "Boxes, spheres, cylinders and capsules, raycasts, sensors and contacts, up to 4096 bodies in a world. When the wind comes, the crates on the roof tip over and slide on the snow.",
       engine: "Jolt Physics 5.3",
     },
     two: {
@@ -386,7 +386,7 @@ const turkish: LandingContent = {
     text: "3D için Jolt, 2D için Box2D sunucunun içinde. Odalar, döngüler ve eklentiler kendi dünyalarını Luau ile adım adım ilerletir; bir top, bir araba ya da bir kasa istemcinin dediği yerde değil, sunucunun dediği yerde olur.",
     three: {
       title: "Jolt Physics ile 3D",
-      text: "Kutular, küreler, silindirler ve kapsüller, raycast'ler, sensörler ve temaslar; bir dünyada 4096 cisme kadar. Otomattan düşen kutu, sokak onu nereye götürürse oraya yuvarlanır.",
+      text: "Kutular, küreler, silindirler ve kapsüller, raycast'ler, sensörler ve temaslar; bir dünyada 4096 cisme kadar. Rüzgâr gelince çatıdaki kasalar devrilir ve karın üstünde kayar.",
       engine: "Jolt Physics 5.3",
     },
     two: {
