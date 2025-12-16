@@ -470,7 +470,7 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
       {c.footer.visible && (
         <footer className={styles.footer}>
           <span>Anteiku</span>
-          <span>{c.footer.note}</span>
+          {c.footer.note && <span>{c.footer.note}</span>}
           <span>{c.footer.credit}</span>
         </footer>
       )}
