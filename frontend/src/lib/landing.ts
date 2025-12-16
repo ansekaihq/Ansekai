@@ -31,6 +31,15 @@ export type LandingContent = {
     ticks: Item<"title" | "text">;
     delta: Item<"title" | "text" | "json" | "binary">;
   };
+  physics: {
+    visible: boolean;
+    title: string;
+    text: string;
+    three: Item<"title" | "text" | "engine">;
+    two: Item<"title" | "text" | "engine">;
+    facts: Item<"title" | "text">[];
+    live: string;
+  };
   connections: {
     visible: boolean;
     title: string;
@@ -161,6 +170,28 @@ const english: LandingContent = {
       binary: "Binary",
     },
   },
+  physics: {
+    visible: true,
+    title: "Physics where the game is decided",
+    text: "Jolt for 3D and Box2D for 2D are built into the server. Rooms, loops and plugins step their own worlds in Luau, so a ball, a car or a crate is where the server says, not where a client claims.",
+    three: {
+      title: "3D with Jolt Physics",
+      text: "Boxes, spheres, cylinders and capsules, raycasts, sensors and contacts, up to 4096 bodies in a world. A can that leaves the machine rolls where the street takes it.",
+      engine: "Jolt Physics 5.3",
+    },
+    two: {
+      title: "2D with Box2D",
+      text: "For platformers and top down games: cars that push what is in their way, characters that never tip over, and bullets that never pass through a thin wall.",
+      engine: "Box2D 3.1",
+    },
+    facts: [
+      { title: "The same everywhere", text: "Built in cross platform deterministic mode, the same steps give the same world on every server." },
+      { title: "A thread of its own", text: "A world steps on the thread of its loop, a busy one never takes cores from other games." },
+      { title: "Memory you can see", text: "What Jolt and Box2D hold counts toward the memory of the loop and shows on the usage page." },
+      { title: "Any x86-64 server", text: "SSE4.2 and nothing newer, so it runs on the machines of the last decade." },
+    ],
+    live: "The two scenes above are Jolt and Box2D built for WebAssembly, running in your browser right now.",
+  },
   connections: {
     visible: true,
     title: "Pick the road for every module",
@@ -268,7 +299,7 @@ const english: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Your players will never see any of this", button: "Start building" },
-  footer: { visible: true, note: "Games, studios, people, code and figures here are samples, except the Kagune and Kakuhou numbers.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0), Warped City by Luis Zuno (public domain)." },
+  footer: { visible: true, note: "The studios, the people and their words here are samples.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0), Warped City by Luis Zuno (public domain), Sushi Restaurant and Cyberpunk kits by Quaternius (CC0), Future City 27 by knekko (CC0)." },
 };
 
 const turkish: LandingContent = {
@@ -348,6 +379,28 @@ const turkish: LandingContent = {
       json: "JSON",
       binary: "İkili",
     },
+  },
+  physics: {
+    visible: true,
+    title: "Fizik, oyunun karar verildiği yerde",
+    text: "3D için Jolt, 2D için Box2D sunucunun içinde. Odalar, döngüler ve eklentiler kendi dünyalarını Luau ile adım adım ilerletir; bir top, bir araba ya da bir kasa istemcinin dediği yerde değil, sunucunun dediği yerde olur.",
+    three: {
+      title: "Jolt Physics ile 3D",
+      text: "Kutular, küreler, silindirler ve kapsüller, raycast'ler, sensörler ve temaslar; bir dünyada 4096 cisme kadar. Otomattan düşen kutu, sokak onu nereye götürürse oraya yuvarlanır.",
+      engine: "Jolt Physics 5.3",
+    },
+    two: {
+      title: "Box2D ile 2D",
+      text: "Platform ve yukarıdan bakışlı oyunlar için: yolundakini iten arabalar, hiç devrilmeyen karakterler ve ince bir duvardan asla geçmeyen mermiler.",
+      engine: "Box2D 3.1",
+    },
+    facts: [
+      { title: "Her yerde aynı", text: "Platformlar arası deterministik modda derlenir, aynı adımlar her sunucuda aynı dünyayı verir." },
+      { title: "Kendi iş parçacığında", text: "Bir dünya kendi döngüsünün iş parçacığında ilerler, yoğun bir dünya başka oyunların çekirdeklerini almaz." },
+      { title: "Görünen bellek", text: "Jolt ve Box2D'nin tuttuğu bellek döngünün belleğine sayılır ve kullanım sayfasında görünür." },
+      { title: "Her x86-64 sunucu", text: "SSE4.2'den yenisi yok, son on yılın makinelerinde çalışır." },
+    ],
+    live: "Yukarıdaki iki sahne, WebAssembly için derlenmiş Jolt ve Box2D; şu an senin tarayıcında çalışıyor.",
   },
   connections: {
     visible: true,
@@ -456,13 +509,13 @@ const turkish: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Oyuncuların bunların hiçbirini görmeyecek", button: "Yapmaya başla" },
-  footer: { visible: true, note: "Buradaki oyunlar, stüdyolar, kişiler, kodlar ve rakamlar örnektir; Kagune ve Kakuhou rakamları hariç.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0), Luis Zuno'nun Warped City paketi (kamu malı)." },
+  footer: { visible: true, note: "Buradaki stüdyolar, kişiler ve sözleri örnektir.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0), Luis Zuno'nun Warped City paketi (kamu malı), Quaternius'un Sushi Restaurant ve Cyberpunk kitleri (CC0), knekko'nun Future City 27 paketi (CC0)." },
 };
 
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "marquee", "world", "games", "features", "rooms", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "marquee", "world", "games", "features", "rooms", "physics", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

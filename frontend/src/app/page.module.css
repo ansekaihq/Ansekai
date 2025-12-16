@@ -235,6 +235,103 @@
   font-size: 1.7rem;
 }
 
+/* Two small worlds side by side, a 3D one in the sky and a 2D one at night */
+.physicsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+
+.world {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 2rem;
+}
+
+/* Both worlds are night scenes, the cards go dark with them */
+.three {
+  background: #0c0f24;
+  color: #fff;
+}
+
+.two {
+  background: #0d1a20;
+  color: #fff;
+}
+
+.worldText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1.3rem 1.6rem 1.6rem;
+}
+
+.worldText h3 {
+  font-size: 1.7rem;
+}
+
+.worldText p {
+  max-width: 48ch;
+  color: var(--ink-soft);
+}
+
+.three .worldText p,
+.two .worldText p {
+  color: rgb(255 255 255 / 75%);
+}
+
+.engineTag {
+  align-self: flex-start;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 70%);
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.three .engineTag,
+.two .engineTag {
+  background: rgb(255 255 255 / 18%);
+  color: #fff;
+}
+
+.physicsLive {
+  margin-top: 0.8rem;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.physicsFacts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+  list-style: none;
+}
+
+.physicsFacts li > div {
+  height: 100%;
+  padding: 1.3rem 1.4rem;
+  border-radius: 1.6rem;
+  background: var(--card);
+}
+
+.physicsFacts b {
+  font-family: var(--display);
+  font-size: 1.15rem;
+}
+
+.physicsFacts p {
+  margin-top: 0.3rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
 .rewindCell {
   grid-column: span 4;
   grid-row: span 2;
@@ -703,6 +800,10 @@
 }
 
 @media (max-width: 560px) {
+  .physicsFacts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .store {
     padding: 1.6rem 1rem;
     border-radius: 2rem;
@@ -904,8 +1005,13 @@
   }
 
   .bento,
-  .roomsGrid {
+  .roomsGrid,
+  .physicsGrid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .physicsFacts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .rewindCell,

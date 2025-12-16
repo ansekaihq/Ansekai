@@ -1,0 +1,21 @@
+/* The worlds draw themselves, the card only gives them room */
+.scene {
+  display: block;
+  width: 100%;
+  height: 19rem;
+}
+
+.scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sky {
+  background: linear-gradient(180deg, #aedcf1, #e3f3f4);
+}
+
+.night {
+  background: #1d1838;
+  image-rendering: pixelated;
+}

@@ -15,6 +15,8 @@ import { Gauge } from "@/components/site/gauge";
 import { SaveSlots } from "@/components/site/save-slots";
 import { LaunchChart } from "@/components/site/launch-chart";
 import { NetworkStatus } from "@/components/site/network-status";
+import { Physics2d } from "@/components/site/physics-2d";
+import { Physics3d } from "@/components/site/physics-3d";
 import { RewindShot } from "@/components/site/rewind-shot";
 import { ServerBrowser } from "@/components/site/server-browser";
 import { StartLink } from "@/components/site/start-link";
@@ -220,6 +222,48 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
                 </div>
               </Reveal>
             </div>
+          </section>
+        )}
+
+        {c.physics.visible && (
+          <section id="physics" className={styles.section}>
+            <Reveal className={styles.lead}>
+              <h2 className={styles.title}>{c.physics.title}</h2>
+              <p>{c.physics.text}</p>
+            </Reveal>
+
+            <div className={styles.physicsGrid}>
+              {(
+                [
+                  [c.physics.three, styles.three, Physics3d],
+                  [c.physics.two, styles.two, Physics2d],
+                ] as const
+              ).map(([card, tone, Scene], index) => (
+                <Reveal key={index} delay={index * 90}>
+                  <div className={`${styles.world} ${tone}`}>
+                    <Scene label={card.title} />
+                    <div className={styles.worldText}>
+                      <span className={styles.engineTag}>{card.engine}</span>
+                      <h3>{card.title}</h3>
+                      <p>{card.text}</p>
+                    </div>
+                  </div>
+                </Reveal>
+              ))}
+            </div>
+
+            <p className={styles.physicsLive}>{c.physics.live}</p>
+
+            <ul className={styles.physicsFacts}>
+              {c.physics.facts.map((fact, index) => (
+                <li key={index}>
+                  <Reveal delay={index * 60}>
+                    <b>{fact.title}</b>
+                    <p>{fact.text}</p>
+                  </Reveal>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
 

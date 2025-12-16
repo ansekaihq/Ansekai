@@ -369,7 +369,7 @@ const english = {
     reset: "Back to the default",
     editing: "Editing the words in",
     fields: {
-      title: "Title", description: "Description", text: "Text", value: "Value", label: "Label", name: "Name", genre: "Genre", quote: "Quote", role: "Role", studio: "Studio",
+      title: "Title", description: "Description", three: "3D", two: "2D", facts: "Facts", live: "Live note", text: "Text", value: "Value", label: "Label", name: "Name", genre: "Genre", quote: "Quote", role: "Role", studio: "Studio",
       price: "Price", note: "Note", action: "Button", perks: "Perks", question: "Question", answer: "Answer", footnote: "Footnote", button: "Button",
       credit: "Credit", items: "Items", cards: "Cards", steps: "Steps", games: "Games", plans: "Plans", slots: "Slots", gauges: "Dials", tiers: "Tiers",
       matchmaking: "Matchmaking", regions: "Regions", saves: "Cloud saves", liveOps: "Live ops", economy: "Economy", closest: "Closest", online: "Online", servers: "Servers", server: "Server", measuring: "Measuring", connection: "Connection", jitter: "Jitter", webtransport: "WebTransport", ready: "Ready", missing: "Missing",
@@ -381,6 +381,7 @@ const english = {
     } as Record<string, string>,
     sections: {
       seo: "Search and sharing",
+      physics: "Physics",
       nav: "Top bar",
       hero: "Hero",
       stats: "Numbers",
@@ -786,7 +787,7 @@ const turkish: Dictionary = {
     reset: "Varsayılana dön",
     editing: "Düzenlenen dil",
     fields: {
-      title: "Başlık", description: "Açıklama", text: "Metin", value: "Değer", label: "Etiket", name: "Ad", genre: "Tür", quote: "Alıntı", role: "Görev", studio: "Stüdyo",
+      title: "Başlık", description: "Açıklama", three: "3D", two: "2D", facts: "Bilgiler", live: "Canlı notu", text: "Metin", value: "Değer", label: "Etiket", name: "Ad", genre: "Tür", quote: "Alıntı", role: "Görev", studio: "Stüdyo",
       price: "Fiyat", note: "Not", action: "Düğme", perks: "Özellikler", question: "Soru", answer: "Cevap", footnote: "Dipnot", button: "Düğme",
       credit: "Kaynak", items: "Öğeler", cards: "Kartlar", steps: "Adımlar", games: "Oyunlar", plans: "Planlar", slots: "Yuvalar", gauges: "Göstergeler", tiers: "Aşamalar",
       matchmaking: "Eşleştirme", regions: "Bölgeler", saves: "Bulut kayıtları", liveOps: "Canlı etkinlikler", economy: "Ekonomi", closest: "En yakın", online: "Çevrim içi", servers: "Sunucular", server: "Sunucu", measuring: "Ölçülüyor", connection: "Bağlantı", jitter: "Jitter", webtransport: "WebTransport", ready: "Hazır", missing: "Yok",
@@ -798,6 +799,7 @@ const turkish: Dictionary = {
     },
     sections: {
       seo: "Arama ve paylaşım",
+      physics: "Fizik",
       nav: "Üst çubuk",
       hero: "Giriş",
       stats: "Rakamlar",
