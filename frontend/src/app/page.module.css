@@ -248,6 +248,7 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+  isolation: isolate;
   border-radius: 2rem;
 }
 
