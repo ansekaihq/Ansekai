@@ -14,7 +14,8 @@ export function SmoothScroll() {
       return;
     }
 
-    const lenis = new Lenis({ lerp: 0.085, anchors: { offset: -90 } });
+    // A code block, a log or an editor that scrolls on its own takes the wheel first, the page goes on when it reaches its end
+    const lenis = new Lenis({ lerp: 0.085, anchors: { offset: -90 }, allowNestedScroll: true });
     let frame = 0;
 
     const step = (time: number) => {
