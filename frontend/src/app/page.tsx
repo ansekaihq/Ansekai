@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -23,7 +24,7 @@ import { ModelStage } from "@/components/world/model-stage";
 import { ScrollWorld } from "@/components/world/scroll-world";
 import { landingContent, type LandingContent } from "@/lib/landing";
 import { crew, panelChart, panelGames, plans } from "@/lib/site-data";
-import { getSite } from "@/lib/site";
+import { getSite, siteOrigin } from "@/lib/site";
 
 import styles from "./page.module.css";
 
@@ -437,10 +438,57 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
 const gaugeFills = [0.72, 0.9, 0.56];
 const slotScenes = ["meadow", "peaks", "lake"] as const;
 
+// The card a link to this site opens into on Discord, X or a search result, from the words of the admin
+export async function generateMetadata(): Promise<Metadata> {
+  const site = await getSite();
+  const origin = await siteOrigin();
+  const { seo } = landingContent(site.language, site.content);
+  const image = { url: `${origin}/share-image`, width: 1200, height: 630, alt: seo.title, type: "image/png" };
+
+  return {
+    metadataBase: new URL(origin),
+    title: { absolute: seo.title },
+    description: seo.description,
+    alternates: { canonical: "/" },
+    robots: site.public && seo.visible ? { index: true, follow: true } : { index: false, follow: false },
+    openGraph: { type: "website", url: "/", siteName: "Anteiku", title: seo.title, description: seo.description, locale: site.language === "tr" ? "tr_TR" : "en_US", images: [image] },
+    twitter: { card: "summary_large_image", title: seo.title, description: seo.description, images: [image] },
+  };
+}
+
+// What a search engine reads as facts about the site, the less it guesses the better it shows it
+async function StructuredData({ content }: { content: LandingContent }) {
+  const origin = await siteOrigin();
+  const data = {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "WebSite", name: "Anteiku", url: `${origin}/`, description: content.seo.description },
+      {
+        "@type": "SoftwareApplication",
+        name: "Anteiku",
+        url: `${origin}/`,
+        description: content.seo.description,
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Linux",
+        image: `${origin}/share-image`,
+      },
+    ],
+  };
+
+  // A < in a word of the admin must not close the script
+  return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }} />;
+}
+
 async function SiteLanding() {
   const site = await getSite();
+  const content = landingContent(site.language, site.content);
 
-  return <Landing content={landingContent(site.language, site.content)} docsUrl={site.docsUrl ?? ""} language={site.language} />;
+  return (
+    <>
+      <StructuredData content={content} />
+      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} />
+    </>
+  );
 }
 
 export default function LandingPage() {

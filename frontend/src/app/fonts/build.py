@@ -49,4 +49,9 @@ for weight in (300, 400, 500, 600, 700):
     font["post"].formatType = 3.0
     font.flavor = "woff2"
     font.save(f"{out}/fredoka-{weight}.woff2")
+
+    # The share image draws with satori, which reads woff but not woff2
+    if weight in (500, 700):
+        font.flavor = "woff"
+        font.save(f"{out}/fredoka-{weight}.woff")
     print(weight, "ok")

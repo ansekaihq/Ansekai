@@ -6,6 +6,8 @@ import type { Language } from "@/lib/i18n";
 type Item<Fields extends string> = Record<Fields, string>;
 
 export type LandingContent = {
+  // What search engines and shared links show, visible lets search engines list the site
+  seo: { visible: boolean; title: string; description: string };
   nav: { visible: boolean; games: string; features: string; rooms: string; panel: string; engine: string; developers: string; docs: string; pricing: string; faq: string; start: string; open: string };
   hero: { visible: boolean; title: string };
   stats: { visible: boolean; online: string; matches: string; games: string; uptime: string }; // The numbers come from the server, these are their words
@@ -82,6 +84,12 @@ export type SectionId = keyof LandingContent;
 export type StoredContent = Partial<Record<Language, Partial<LandingContent>>>;
 
 const english: LandingContent = {
+  seo: {
+    visible: true,
+    title: "Anteiku · Backend for multiplayer games",
+    description:
+      "Matchmaking, rooms with lag compensation, player accounts, cloud saves and realtime data for multiplayer games. Open source and on servers you run, with one SDK for the browser and Luau on the server.",
+  },
   nav: { visible: true, games: "Games", features: "Features", rooms: "Rooms", panel: "Panel", engine: "Engine", developers: "Developers", docs: "Docs", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
   hero: { visible: true, title: "One backend for every kind of world" },
   stats: {
@@ -264,6 +272,12 @@ const english: LandingContent = {
 };
 
 const turkish: LandingContent = {
+  seo: {
+    visible: true,
+    title: "Anteiku · Çok oyunculu oyunlar için backend",
+    description:
+      "Çok oyunculu oyunlar için eşleştirme, gecikme telafili odalar, oyuncu hesapları, bulut kayıtları ve gerçek zamanlı veri. Açık kaynak ve kendi sunucularında; tarayıcı için tek SDK, sunucuda Luau.",
+  },
   nav: { visible: true, games: "Oyunlar", features: "Özellikler", rooms: "Odalar", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", docs: "Dokümanlar", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
   hero: { visible: true, title: "Her türden dünya için tek bir backend" },
   stats: {
@@ -448,7 +462,7 @@ const turkish: LandingContent = {
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["nav", "hero", "stats", "marquee", "world", "games", "features", "rooms", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "marquee", "world", "games", "features", "rooms", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

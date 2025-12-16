@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { DM_Sans } from "next/font/google";
 import localFont from "next/font/local";
 import { Suspense } from "react";
@@ -28,6 +28,12 @@ const body = DM_Sans({
 export const metadata: Metadata = {
   title: "Anteiku",
   description: "Backend infrastructure and a web panel for multiplayer games",
+  applicationName: "Anteiku",
+};
+
+// The color of the browser bar on phones, Discord also paints the edge of a shared link with it
+export const viewport: Viewport = {
+  themeColor: "#5b4bff",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

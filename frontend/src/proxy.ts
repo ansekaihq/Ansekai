@@ -6,7 +6,7 @@ import { adminState, fetchSite } from "@/lib/site-fetch";
 const missing = "/_/missing";
 
 // The first part of every path that has its own page, any other single part could only be the admin side
-const pages = new Set(["", "dashboard", "login", "setup"]);
+const pages = new Set(["", "dashboard", "login", "setup", "share-image", "robots.txt", "sitemap.xml", "manifest.webmanifest"]);
 
 // The pages of the admin side below its home
 const adminPages = new Set(["setup", "landing", "docs", "network", "users", "pre-registrations", "incidents", "observe"]);

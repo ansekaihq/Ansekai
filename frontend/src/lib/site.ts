@@ -10,3 +10,15 @@ export { fallbackSite, fetchSite, type Site } from "@/lib/site-fetch";
 export async function getSite(): Promise<Site> {
   return fetchSite((await headers()).get("x-anteiku-client"));
 }
+
+// The address this site was opened on, links that leave the page like a shared card need all of it
+export async function siteOrigin(): Promise<string> {
+  return originOf(await headers());
+}
+
+export function originOf(list: Headers): string {
+  const host = list.get("x-forwarded-host") ?? list.get("host") ?? "localhost:3000";
+  const local = /^(localhost|127\.|\[::1\]|\d+\.\d+\.\d+\.\d+)/.test(host);
+
+  return `${list.get("x-forwarded-proto") ?? (local ? "http" : "https")}://${host}`;
+}
