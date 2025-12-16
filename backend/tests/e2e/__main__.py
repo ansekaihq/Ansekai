@@ -9,7 +9,7 @@ the tests it needs run before it. E2E_ONLY=test_x picks one like a name does.
 Usage of the network lives in ScyllaDB, the tests use the container of a developer:
     docker run -d --name anteiku-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
 
-WebTransport needs aioquic and is skipped without it, a real browser runs too with ANTEIKU_E2E_CHROMIUM and playwright-core in NODE_PATH.
+The native SDK runs when SDKs/native/build/anteiku_smoke is built. WebTransport needs aioquic and is skipped without it, a real browser runs too with ANTEIKU_E2E_CHROMIUM and playwright-core in NODE_PATH.
 """
 import http.server
 import os
@@ -23,6 +23,7 @@ import time
 import accounts
 import connections
 import games
+import native
 import network
 import players
 import realtime
@@ -66,6 +67,7 @@ PLAN = [
     Step(players, players.test_guests),
     Step(players, players.test_player_actions),
     Step(games, games.test_sdk_access),
+    Step(native, native.test_native_sdk),
     Step(players, players.test_player_data),
     Step(realtime, realtime.test_realtime),
     Step(usage, usage.test_usage),
