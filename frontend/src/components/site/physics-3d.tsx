@@ -20,33 +20,31 @@ type Post = {
 type Kit = { three: Three; jolt: Jolt; post: Post };
 
 const step = 1 / 60;
-const round = 22; // Seconds before the stack stands again
-const gusts = [5, 11, 16.5]; // When the wind comes in a round
-const gustLength = 1.6;
-const flakes = 1400;
-const night = 0x141a35;
+const dropEvery = 0.28;
+const maxLoot = 70;
+const fadeTime = 0.4;
 
-// Quaternius models, CC0, the machines that live on a roof
+// Quaternius models, CC0: the Pirate Kit and the Sushi Restaurant Kit
 const models = {
-  ac: "/models/rooftop/air-conditioner.glb",
-  stacked: "/models/rooftop/ac-stacked.glb",
-  antenna: "/models/rooftop/antenna.glb",
+  barrel: "/models/tavern/barrel.glb",
+  bottles: "/models/tavern/bottles.glb",
+  chest: "/models/tavern/chest-gold.glb",
+  coins: "/models/tavern/coins.glb",
+  counter: "/models/tavern/counter-straight.glb",
+  gemBlue: "/models/tavern/gem-blue.glb",
+  gemGreen: "/models/tavern/gem-green.glb",
+  gemPink: "/models/tavern/gem-pink.glb",
+  lute: "/models/tavern/lute.glb",
+  bottle: "/models/tavern/prop-bottle.glb",
+  stool: "/models/tavern/stool.glb",
+  table: "/models/tavern/table.glb",
+  shelves: "/models/tavern/wall-with-shelves.glb",
 } as const;
 
 type Models = Record<keyof typeof models, ThreeModule.Object3D>;
 
 const staticLayer = 0;
 const movingLayer = 1;
-
-function seeded(seed: number) {
-  let value = seed;
-
-  return () => {
-    value = (value * 1664525 + 1013904223) % 4294967296;
-
-    return value / 4294967296;
-  };
-}
 
 function canvasTexture(three: Three, width: number, height: number, paint: (context: CanvasRenderingContext2D) => void) {
   const canvas = document.createElement("canvas");
@@ -66,101 +64,129 @@ function canvasTexture(three: Three, width: number, height: number, paint: (cont
   return texture;
 }
 
-// Tokyo across the roofs: towers with a few lit windows, signs, and a red tower far away
-function skyline(three: Three) {
-  const random = seeded(17);
+// Two arched windows onto the deep blue sea, framed by round stones
+function paintWindows(context: CanvasRenderingContext2D, glowOnly: boolean) {
+  for (const center of [300, 760]) {
+    const left = center - 110;
+    const water = context.createLinearGradient(0, 120, 0, 470);
 
-  return canvasTexture(three, 1024, 512, (context) => {
-    const sky = context.createLinearGradient(0, 0, 0, 512);
-
-    sky.addColorStop(0, "#0b1030");
-    sky.addColorStop(0.6, "#262457");
-    sky.addColorStop(1, "#4a3a74");
-    context.fillStyle = sky;
-    context.fillRect(0, 0, 1024, 512);
-
-    // The tower: a lattice of red and white that thins to a point
-    context.strokeStyle = "#ff7a4a";
-    context.lineWidth = 3;
+    water.addColorStop(0, "#22c6f0");
+    water.addColorStop(0.55, "#1570c8");
+    water.addColorStop(1, "#122f86");
+    context.fillStyle = water;
     context.beginPath();
-    context.moveTo(700, 470);
-    context.lineTo(740, 150);
-    context.lineTo(780, 470);
-    context.moveTo(712, 380);
-    context.lineTo(768, 380);
-    context.moveTo(724, 280);
-    context.lineTo(756, 280);
-    context.moveTo(740, 150);
-    context.lineTo(740, 110);
-    context.stroke();
+    context.moveTo(left, 470);
+    context.lineTo(left, 230);
+    context.arc(center, 230, 110, Math.PI, 0);
+    context.lineTo(center + 110, 470);
+    context.closePath();
+    context.fill();
 
-    for (const [layer, color, tallest] of [
-      [0, "#1b1f45", 260],
-      [1, "#121533", 200],
-    ] as const) {
-      let x = -20;
+    // Light falls through the water in soft rays, a hill of rock far away
+    context.fillStyle = "rgb(255 255 255 / 10%)";
 
-      while (x < 1024) {
-        const width = 40 + random() * 70;
-        const height = 80 + random() * tallest;
-        const top = 512 - height;
+    for (const ray of [-60, 10, 70]) {
+      context.beginPath();
+      context.moveTo(center + ray, 120);
+      context.lineTo(center + ray + 26, 120);
+      context.lineTo(center + ray - 30, 470);
+      context.lineTo(center + ray - 70, 470);
+      context.fill();
+    }
 
-        context.fillStyle = color;
-        context.fillRect(x, top, width, height);
+    context.fillStyle = "#24407e";
+    context.beginPath();
+    context.ellipse(center + 40, 470, 90, 60, 0, Math.PI, 0);
+    context.fill();
 
-        for (let row = top + 10; row < 500; row += 12) {
-          for (let column = x + 6; column < x + width - 8; column += 10) {
-            const lit = random();
+    if (glowOnly) {
+      continue;
+    }
 
-            if (lit > 0.78 - layer * 0.1) {
-              context.fillStyle = lit > 0.95 ? "#9fd8ff" : "#ffd59a";
-              context.fillRect(column, row, 4, 5);
-            }
-          }
-        }
+    context.fillStyle = "#c3b6e8";
+    context.strokeStyle = "#8f80c4";
+    context.lineWidth = 4;
 
-        if (random() > 0.7) {
-          context.fillStyle = random() > 0.5 ? "#ff5ca8" : "#5ef2ff";
-          context.fillRect(x + width / 2 - 4, top + 14, 8, 30);
-        }
+    for (let stone = 0; stone <= 12; stone++) {
+      const angle = Math.PI + (stone / 12) * Math.PI;
+      const x = center + Math.cos(angle) * 128;
+      const y = 230 + Math.sin(angle) * 128;
 
-        x += width + 4;
+      context.beginPath();
+      context.roundRect(x - 22, y - 16, 44, 32, 12);
+      context.fill();
+      context.stroke();
+    }
+
+    for (let stone = 0; stone < 6; stone++) {
+      for (const side of [-1, 1]) {
+        context.beginPath();
+        context.roundRect(center + side * 128 - 22, 250 + stone * 38, 44, 32, 12);
+        context.fill();
+        context.stroke();
       }
     }
-  });
+  }
 }
 
-// A soft round dot for snowflakes and the far lights out of focus
-function dot(three: Three) {
-  return canvasTexture(three, 64, 64, (context) => {
-    const light = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+function wallTextures(three: Three) {
+  const color = canvasTexture(three, 1024, 512, (context) => {
+    const plaster = context.createLinearGradient(0, 0, 0, 512);
 
-    light.addColorStop(0, "rgb(255 255 255 / 100%)");
-    light.addColorStop(0.4, "rgb(255 255 255 / 60%)");
-    light.addColorStop(1, "rgb(255 255 255 / 0%)");
-    context.fillStyle = light;
-    context.fillRect(0, 0, 64, 64);
-  });
-}
+    plaster.addColorStop(0, "#9e5f74");
+    plaster.addColorStop(1, "#d9967f");
+    context.fillStyle = plaster;
+    context.fillRect(0, 0, 1024, 512);
 
-function crateTexture(three: Three) {
-  return canvasTexture(three, 64, 64, (context) => {
-    context.fillStyle = "#c08a55";
-    context.fillRect(0, 0, 64, 64);
-    context.fillStyle = "#a8763f";
+    // A few stones show through the plaster
+    context.fillStyle = "#b0a3d6";
 
-    for (let plank = 0; plank < 4; plank++) {
-      context.fillRect(6, 9 + plank * 13, 52, 2);
+    for (const [x, y, w, h] of [
+      [60, 120, 70, 40],
+      [90, 380, 60, 34],
+      [520, 300, 64, 38],
+      [940, 160, 56, 36],
+      [900, 420, 70, 40],
+    ]) {
+      context.beginPath();
+      context.roundRect(x, y, w, h, 14);
+      context.fill();
     }
 
-    context.strokeStyle = "#7e5530";
-    context.lineWidth = 7;
-    context.strokeRect(3, 3, 58, 58);
+    paintWindows(context, false);
   });
+  const glow = canvasTexture(three, 1024, 512, (context) => {
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, 1024, 512);
+    paintWindows(context, true);
+  });
+
+  return { color, glow };
 }
 
-// A model brought to a height, standing on the ground at its middle, with snow on top
-function place(three: Three, model: ThreeModule.Object3D, height: number, snow: ThreeModule.Material) {
+function floorTexture(three: Three) {
+  const texture = canvasTexture(three, 512, 512, (context) => {
+    for (let plank = 0; plank < 8; plank++) {
+      context.fillStyle = plank % 2 === 0 ? "#e8973f" : "#dc8a35";
+      context.fillRect(0, plank * 64, 512, 64);
+      context.fillStyle = "#a35a24";
+      context.fillRect(0, plank * 64 + 61, 512, 3);
+
+      const seam = ((plank * 197) % 400) + 40;
+
+      context.fillRect(seam, plank * 64, 3, 64);
+    }
+  });
+
+  texture.wrapS = three.RepeatWrapping;
+  texture.wrapT = three.RepeatWrapping;
+  texture.repeat.set(2, 1.4);
+
+  return texture;
+}
+
+// A model brought to a size, standing on the floor at its middle
+function place(three: Three, model: ThreeModule.Object3D, height: number) {
   const box = new three.Box3().setFromObject(model);
   const holder = new three.Group();
 
@@ -168,7 +194,6 @@ function place(three: Three, model: ThreeModule.Object3D, height: number, snow: 
   box.setFromObject(model);
 
   const center = box.getCenter(new three.Vector3());
-  const size = box.getSize(new three.Vector3());
 
   model.position.sub(new three.Vector3(center.x, box.min.y, center.z));
   model.traverse((part) => {
@@ -181,181 +206,145 @@ function place(three: Three, model: ThreeModule.Object3D, height: number, snow: 
   });
   holder.add(model);
 
-  const cap = new three.Mesh(new three.BoxGeometry(size.x * 1.02, 0.06, size.z * 1.02), snow);
-
-  cap.position.y = size.y + 0.03;
-  cap.receiveShadow = true;
-  holder.add(cap);
-
   return holder;
 }
 
-// A roof in Tokyo on a snowy night: paper lanterns sway, the wind now and then tips the crates and buckets over
+// A pirate tavern under the sea, warm inside: coins and gems pour into an open chest and pile up where they land
 function run(host: HTMLDivElement, { three, jolt, post }: Kit, loaded: Models) {
   const renderer = new three.WebGLRenderer({ antialias: true });
 
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
   renderer.toneMapping = three.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = three.PCFSoftShadowMap;
   host.appendChild(renderer.domElement);
 
   const scene = new three.Scene();
 
-  scene.background = new three.Color(night);
-  scene.fog = new three.FogExp2(night, 0.05);
+  scene.background = new three.Color(0x2a1f45);
 
-  const camera = new three.PerspectiveCamera(42, 1, 0.1, 80);
+  const camera = new three.PerspectiveCamera(40, 1, 0.1, 60);
 
-  scene.add(new three.HemisphereLight(0x8c9ae0, 0x1a1a2e, 0.9));
+  scene.add(new three.HemisphereLight(0xffc89a, 0x4a2a6a, 0.55));
 
-  const moon = new three.DirectionalLight(0xb8c6ff, 0.8);
+  // The warm light of the lanterns from the front, the blue of the sea from behind
+  const key = new three.DirectionalLight(0xffb878, 1.1);
 
-  moon.position.set(-3, 8, 4);
-  moon.castShadow = true;
-  moon.shadow.mapSize.set(1024, 1024);
-  moon.shadow.radius = 5;
-  Object.assign(moon.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 });
-  scene.add(moon);
+  key.position.set(-3, 6, 5);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.radius = 4;
+  Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 });
+  scene.add(key);
 
-  const warm = new three.PointLight(0xff9a55, 7, 7, 1.6);
+  const sea = new three.DirectionalLight(0x4fb3ff, 1.6);
 
-  warm.position.set(-0.5, 2.3, -1.4);
-  scene.add(warm);
+  sea.position.set(1, 3, -6);
+  scene.add(sea);
 
-  // Tokyo behind the railing, and its lights out of focus between
-  const city = new three.Mesh(new three.PlaneGeometry(64, 32), new three.MeshBasicMaterial({ map: skyline(three), fog: false }));
+  // The room: planks on the floor, a plaster wall with its windows, beams above
+  const floor = new three.Mesh(new three.BoxGeometry(10, 0.3, 7), new three.MeshStandardMaterial({ map: floorTexture(three), roughness: 0.75 }));
 
-  city.position.set(0, 9, -22);
-  scene.add(city);
+  floor.position.set(0, -0.15, 0.6);
+  floor.receiveShadow = true;
+  scene.add(floor);
 
-  const soft = dot(three);
-  const random = seeded(29);
-  const bokehCount = 40;
-  const bokehPlaces = new Float32Array(bokehCount * 3);
-  const bokehColors = new Float32Array(bokehCount * 3);
-  const palette = [new three.Color(0xffc27a), new three.Color(0xff5ca8), new three.Color(0x5ef2ff), new three.Color(0xffe1a8)];
-
-  for (let light = 0; light < bokehCount; light++) {
-    bokehPlaces.set([random() * 30 - 15, random() * 4 - 0.5, -8 - random() * 6], light * 3);
-    bokehColors.set(palette[light % palette.length].toArray(), light * 3);
-  }
-
-  const bokehGeometry = new three.BufferGeometry();
-
-  bokehGeometry.setAttribute("position", new three.BufferAttribute(bokehPlaces, 3));
-  bokehGeometry.setAttribute("color", new three.BufferAttribute(bokehColors, 3));
-  scene.add(
-    new three.Points(
-      bokehGeometry,
-      new three.PointsMaterial({ size: 0.9, map: soft, vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, blending: three.AdditiveBlending, fog: false }),
-    ),
+  const walls = wallTextures(three);
+  const back = new three.Mesh(
+    new three.PlaneGeometry(10, 5),
+    new three.MeshStandardMaterial({ map: walls.color, emissiveMap: walls.glow, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.9 }),
   );
 
-  // The roof: snow on concrete, a railing at its edge, a water tank and the machines
-  const snow = new three.MeshStandardMaterial({ color: 0xe8eeff, roughness: 0.95 });
-  const roof = new three.Mesh(new three.BoxGeometry(12, 0.4, 8), snow);
+  back.position.set(0, 2.5, -2.9);
+  back.receiveShadow = true;
+  scene.add(back);
 
-  roof.position.set(0, -0.2, 0);
-  roof.receiveShadow = true;
-  scene.add(roof);
+  const wood = new three.MeshStandardMaterial({ color: 0x7a3f2e, roughness: 0.8 });
 
-  const iron = new three.MeshStandardMaterial({ color: 0x3a4060, roughness: 0.6, metalness: 0.4 });
+  for (const x of [-4.6, 4.6]) {
+    const pillar = new three.Mesh(new three.BoxGeometry(0.5, 5, 0.5), wood);
 
-  for (let spot = -5.5; spot <= 5.5; spot += 1.1) {
-    const bar = new three.Mesh(new three.BoxGeometry(0.05, 1.1, 0.05), iron);
-
-    bar.position.set(spot, 0.55, -3);
-    scene.add(bar);
+    pillar.position.set(x, 2.5, -2.6);
+    pillar.castShadow = true;
+    scene.add(pillar);
   }
 
-  for (const height of [0.5, 1.08]) {
-    const rail = new three.Mesh(new three.BoxGeometry(11.1, 0.05, 0.05), iron);
+  for (const z of [-2.4, -0.6, 1.2]) {
+    const beam = new three.Mesh(new three.BoxGeometry(10, 0.32, 0.36), wood);
 
-    rail.position.set(0, height, -3);
-    scene.add(rail);
+    beam.position.set(0, 4.3, z);
+    scene.add(beam);
   }
 
-  const railSnow = new three.Mesh(new three.BoxGeometry(11.1, 0.04, 0.09), snow);
+  const props: [keyof typeof models, number, number, number, number, number][] = [
+    ["shelves", 2.2, -3.4, 0, -2.6, 0],
+    ["counter", 1.1, -1.4, 0, -1.9, 0],
+    ["counter", 1.1, 0.2, 0, -1.9, 0],
+    ["bottles", 0.42, -1.6, 1.1, -1.95, 0.3],
+    ["bottle", 0.42, -0.4, 1.1, -1.85, 0],
+    ["bottle", 0.36, 0.5, 1.1, -2, 0],
+    ["stool", 0.65, -1.9, 0, -0.9, 0.2],
+    ["stool", 0.65, -0.9, 0, -0.9, -0.1],
+    ["stool", 0.65, 0.1, 0, -0.9, 0.15],
+    ["barrel", 1.05, 2.6, 0, -2.1, 0.4],
+    ["barrel", 1.05, 3.6, 0, -1.7, 1.1],
+    ["table", 0.8, 3.1, 0, 0.6, 0.3],
+    ["lute", 0.7, 3, 0.8, 0.5, -0.6],
+    ["coins", 0.32, -0.3, 0, 1.2, 0.4],
+    ["chest", 1, 1, 0, 0.4, -0.35],
+  ];
+  const solids: ThreeModule.Box3[] = [];
 
-  railSnow.position.set(0, 1.12, -3);
-  scene.add(railSnow);
+  for (const [name, height, x, y, z, turn] of props) {
+    const holder = place(three, loaded[name].clone(), height);
 
-  const tank = new three.Group();
-  const shell = new three.Mesh(new three.CylinderGeometry(0.75, 0.75, 1.3, 20), new three.MeshStandardMaterial({ color: 0x5f6f99, roughness: 0.7 }));
-
-  shell.position.y = 1.35;
-  shell.castShadow = true;
-  tank.add(shell);
-
-  const lid = new three.Mesh(new three.CylinderGeometry(0.78, 0.78, 0.08, 20), snow);
-
-  lid.position.y = 2.04;
-  tank.add(lid);
-
-  for (const [x, z] of [
-    [-0.5, -0.5],
-    [0.5, -0.5],
-    [-0.5, 0.5],
-    [0.5, 0.5],
-  ]) {
-    const leg = new three.Mesh(new three.BoxGeometry(0.08, 0.7, 0.08), iron);
-
-    leg.position.set(x, 0.35, z);
-    tank.add(leg);
-  }
-
-  tank.position.set(4.4, 0, -2.2);
-  scene.add(tank);
-
-  for (const [name, height, x, z, turn] of [
-    ["stacked", 1.4, -3.6, -2.2, 0.3],
-    ["ac", 0.7, -2.2, -2.4, 0],
-    ["antenna", 1.7, -4.8, -2.5, 0],
-  ] as const) {
-    const holder = place(three, loaded[name], height, snow);
-
-    holder.position.set(x, 0, z);
+    holder.position.set(x, y, z);
     holder.rotation.y = turn;
     scene.add(holder);
+
+    if (y === 0 && name !== "coins") {
+      const box = new three.Box3().setFromObject(holder);
+
+      // Only the body of the chest stops things, its open lid stands behind and loot falls in
+      if (name === "chest") {
+        box.max.y = box.min.y + (box.max.y - box.min.y) * 0.42;
+      }
+
+      solids.push(box);
+    }
   }
 
-  // A string of paper lanterns across the roof, each one swings on its own
+  // Copper lanterns hang on chains and sway, each one lights the room around it
+  const copper = new three.MeshStandardMaterial({ color: 0xa8643a, metalness: 0.6, roughness: 0.4 });
+  const flame = new three.MeshStandardMaterial({ color: 0xffd36b, emissive: 0xffb02e, emissiveIntensity: 2.4 });
   const lanterns: ThreeModule.Group[] = [];
-  const paper = new three.MeshStandardMaterial({ color: 0xff7a45, emissive: 0xff6a35, emissiveIntensity: 1.8, roughness: 0.8 });
-  const capMaterial = new three.MeshStandardMaterial({ color: 0x1c1c26 });
-  const from = new three.Vector3(-4.5, 2.7, -2.4);
-  const to = new three.Vector3(4.2, 2.9, -1.2);
-  const wire = new three.CatmullRomCurve3(
-    Array.from({ length: 9 }, (_, index) => {
-      const along = index / 8;
-      const point = from.clone().lerp(to, along);
 
-      point.y -= Math.sin(along * Math.PI) * 0.45;
-
-      return point;
-    }),
-  );
-
-  scene.add(new three.Mesh(new three.TubeGeometry(wire, 40, 0.012, 4), capMaterial));
-
-  for (let index = 1; index <= 6; index++) {
+  for (const [x, z, drop] of [
+    [-2.8, -0.4, 1.2],
+    [0.6, 0.6, 1.5],
+    [3.4, -0.6, 1.1],
+  ]) {
     const lantern = new three.Group();
-    const body = new three.Mesh(new three.SphereGeometry(0.17, 16, 12), paper);
-    const top = new three.Mesh(new three.CylinderGeometry(0.08, 0.08, 0.05, 12), capMaterial);
-    const bottom = top.clone();
+    const chain = new three.Mesh(new three.CylinderGeometry(0.015, 0.015, drop, 6), copper);
+    const glass = new three.Mesh(new three.CylinderGeometry(0.16, 0.13, 0.32, 8), flame);
+    const hat = new three.Mesh(new three.ConeGeometry(0.24, 0.2, 8), copper);
+    const tip = new three.Mesh(new three.ConeGeometry(0.1, 0.16, 8), copper);
+    const light = new three.PointLight(0xffa64a, 9, 5.5, 1.5);
 
-    body.scale.y = 1.3;
-    body.position.y = -0.28;
-    top.position.y = -0.07;
-    bottom.position.y = -0.5;
-    lantern.add(body, top, bottom);
-    lantern.position.copy(wire.getPoint(index / 7));
+    chain.position.y = -drop / 2;
+    glass.position.y = -drop - 0.2;
+    hat.position.y = -drop - 0.02;
+    tip.position.y = -drop - 0.44;
+    tip.rotation.x = Math.PI;
+    light.position.y = -drop - 0.2;
+    lantern.add(chain, glass, hat, tip, light);
+    lantern.position.set(x, 4.15, z);
     scene.add(lantern);
     lanterns.push(lantern);
   }
 
-  // Jolt: the roof and its edges stand still, the crates and the buckets move
+  // Jolt: the room and its furniture stand still, the loot moves
   const settings = new jolt.JoltSettings();
   const pairs = new jolt.ObjectLayerPairFilterTable(2);
 
@@ -379,13 +368,13 @@ function run(host: HTMLDivElement, { three, jolt, post }: Kit, loaded: Models) {
   const rotation = new jolt.Quat(0, 0, 0, 1);
   const vector = new jolt.Vec3(0, 0, 0);
 
-  const addBody = (shape: InstanceType<Jolt["Shape"]>, x: number, y: number, z: number, motion: number, layer: number, friction: number) => {
+  const addBody = (shape: InstanceType<Jolt["Shape"]>, x: number, y: number, z: number, motion: number, layer: number) => {
     position.Set(x, y, z);
 
     const creation = new jolt.BodyCreationSettings(shape, position, rotation, motion, layer);
 
-    creation.mFriction = friction;
-    creation.mRestitution = 0.1;
+    creation.mFriction = 0.55;
+    creation.mRestitution = 0.25;
 
     const body = bodies.CreateBody(creation);
 
@@ -395,164 +384,162 @@ function run(host: HTMLDivElement, { three, jolt, post }: Kit, loaded: Models) {
     return body;
   };
 
-  const fixed = (halfX: number, halfY: number, halfZ: number, x: number, y: number, z: number) => {
-    vector.Set(halfX, halfY, halfZ);
-    addBody(new jolt.BoxShape(vector, 0.02), x, y, z, jolt.EMotionType_Static, staticLayer, 0.35);
+  const fixed = (box: ThreeModule.Box3) => {
+    const size = box.getSize(new three.Vector3());
+    const center = box.getCenter(new three.Vector3());
+
+    vector.Set(size.x / 2, size.y / 2, size.z / 2);
+    addBody(new jolt.BoxShape(vector, 0.02), center.x, center.y, center.z, jolt.EMotionType_Static, staticLayer);
   };
 
-  // Snow is slippery, what the wind tips over slides a little before it stops
-  fixed(6, 0.2, 4, 0, -0.2, 0);
-  fixed(6, 1, 0.1, 0, 1, -3);
-  fixed(0.1, 1, 4, -6, 1, 0);
-  fixed(0.1, 1, 4, 6, 1, 0);
-  fixed(0.8, 1, 0.8, 4.4, 1, -2.2);
+  fixed(new three.Box3(new three.Vector3(-5, -0.3, -3), new three.Vector3(5, 0, 4.1)));
+  fixed(new three.Box3(new three.Vector3(-5, 0, -3.2), new three.Vector3(5, 5, -2.9)));
+  solids.forEach(fixed);
 
-  vector.Set(0.3, 0.3, 0.3);
+  // A gem collides with its own shape, the corners of its picture make the hull
+  const hullOf = (model: ThreeModule.Object3D, height: number) => {
+    const holder = place(three, model.clone(), height);
+    const hull = new jolt.ConvexHullShapeSettings();
+    const point = new three.Vector3();
+    const center = new three.Box3().setFromObject(holder).getCenter(new three.Vector3());
 
-  const crateShape = new jolt.BoxShape(vector, 0.02);
-  const bucketShape = new jolt.CylinderShape(0.2, 0.2, 0.02);
-  const crateMaterial = new three.MeshStandardMaterial({ map: crateTexture(three), roughness: 0.85 });
-  const bucketMaterial = new three.MeshStandardMaterial({ color: 0x3f7fbf, roughness: 0.5, metalness: 0.2 });
+    holder.updateMatrixWorld(true);
+    holder.traverse((part) => {
+      const mesh = part as ThreeModule.Mesh;
 
-  type Thing = { body: InstanceType<Jolt["Body"]>; mesh: ThreeModule.Group; mass: number };
-
-  let things: Thing[] = [];
-  let time = 0;
-
-  const addThing = (bucket: boolean, x: number, y: number, z: number) => {
-    const body = addBody(bucket ? bucketShape : crateShape, x, y, z, jolt.EMotionType_Dynamic, movingLayer, 0.35);
-    const mesh = new three.Group();
-    const shape = bucket ? new three.Mesh(new three.CylinderGeometry(0.2, 0.17, 0.4, 16), bucketMaterial) : new three.Mesh(new three.BoxGeometry(0.6, 0.6, 0.6), crateMaterial);
-    const cap = bucket ? new three.Mesh(new three.CylinderGeometry(0.19, 0.19, 0.05, 16), snow) : new three.Mesh(new three.BoxGeometry(0.62, 0.06, 0.62), snow);
-
-    shape.castShadow = true;
-    shape.receiveShadow = true;
-    cap.position.y = bucket ? 0.2 : 0.32;
-    mesh.add(shape, cap);
-    scene.add(mesh);
-    things.push({ body, mesh, mass: bucket ? 50 : 216 });
-  };
-
-  // Three crates, two on them, one on top, and the buckets around
-  const build = () => {
-    for (const thing of things) {
-      bodies.RemoveBody(thing.body.GetID());
-      bodies.DestroyBody(thing.body.GetID());
-      scene.remove(thing.mesh);
-    }
-
-    things = [];
-
-    for (let row = 0; row < 3; row++) {
-      for (let column = 0; column < 3 - row; column++) {
-        addThing(false, -1.2 + (column - (2 - row) / 2) * 0.62, 0.32 + row * 0.62, -0.6);
+      if (!mesh.isMesh) {
+        return;
       }
-    }
 
-    addThing(true, -1.2, 2.18, -0.6);
-    addThing(true, 0.4, 0.22, -0.3);
-    addThing(true, 0.85, 0.22, 0.1);
+      const corners = mesh.geometry.attributes.position;
+
+      for (let index = 0; index < corners.count; index += Math.max(1, Math.floor(corners.count / 40))) {
+        point.fromBufferAttribute(corners, index).applyMatrix4(mesh.matrixWorld).sub(center);
+        vector.Set(point.x, point.y, point.z);
+        hull.mPoints.push_back(vector);
+      }
+    });
+
+    const shape = hull.Create().Get();
+
+    // The settings keep the shape alive only while they live, the gem keeps its own hold on it
+    shape.AddRef();
+    jolt.destroy(hull);
+
+    // The picture is moved so its middle is where the body is
+    holder.children[0].position.sub(center);
+
+    return { shape, picture: holder };
   };
 
-  build();
+  const gems = [hullOf(loaded.gemBlue, 0.32), hullOf(loaded.gemGreen, 0.26), hullOf(loaded.gemPink, 0.3)];
+  const coinShape = new jolt.CylinderShape(0.025, 0.11, 0.01);
+  const coinGeometry = new three.CylinderGeometry(0.11, 0.11, 0.05, 16);
+  const gold = new three.MeshStandardMaterial({ color: 0xffc23d, metalness: 0.75, roughness: 0.3, emissive: 0x2a1800 });
 
-  // Snow falls slowly and sways, the wind carries it along
-  const fall = new Float32Array(flakes * 3);
-  const sway = new Float32Array(flakes);
+  type Loot = { body: InstanceType<Jolt["Body"]>; mesh: ThreeModule.Object3D; leaving: number };
 
-  for (let flake = 0; flake < flakes; flake++) {
-    fall.set([random() * 14 - 7, random() * 7, random() * 9 - 5], flake * 3);
-    sway[flake] = random() * Math.PI * 2;
-  }
+  let loot: Loot[] = [];
+  let time = 0;
+  let nextDrop = 0.3;
+  let dropped = 0;
 
-  const snowGeometry = new three.BufferGeometry();
+  // Loot falls from above the chest, a little apart each time, turning as it falls
+  const drop = () => {
+    const gem = dropped % 3 === 2;
+    const angle = dropped * 2.39;
+    const spread = 0.25 + (dropped % 5) * 0.08;
+    const tilt = new three.Quaternion().setFromEuler(new three.Euler(angle, angle * 0.7, angle * 0.3));
 
-  snowGeometry.setAttribute("position", new three.BufferAttribute(fall, 3));
-  scene.add(new three.Points(snowGeometry, new three.PointsMaterial({ size: 0.07, map: soft, transparent: true, opacity: 0.9, depthWrite: false })));
+    rotation.Set(tilt.x, tilt.y, tilt.z, tilt.w);
 
-  const windAt = () => {
-    const into = gusts.map((at) => (time % round) - at).find((since) => since >= 0 && since < gustLength);
+    const kind = gems[Math.floor(dropped / 3) % gems.length];
+    const body = addBody(gem ? kind.shape : coinShape, 1 + Math.cos(angle) * spread, 3.4, 0.45 + Math.sin(angle) * spread, jolt.EMotionType_Dynamic, movingLayer);
 
-    return into === undefined ? 0 : Math.sin((into / gustLength) * Math.PI);
+    rotation.Set(0, 0, 0, 1);
+
+    const mesh = gem ? kind.picture.clone() : new three.Mesh(coinGeometry, gold);
+
+    mesh.traverse((part) => {
+      (part as ThreeModule.Mesh).castShadow = true;
+    });
+    scene.add(mesh);
+    loot.push({ body, mesh, leaving: 0 });
+    dropped++;
+
+    // The oldest piece shrinks away when the room has enough
+    const staying = loot.filter((piece) => piece.leaving === 0);
+
+    if (staying.length > maxLoot) {
+      staying[0].leaving = step;
+    }
   };
 
   const advance = () => {
-    const before = time % round;
-
     time += step;
 
-    if (time % round < before) {
-      build();
-    }
-
-    const wind = windAt();
-
-    // The wind pushes high on what stands tall, so it tips before it slides
-    if (wind > 0) {
-      for (const thing of things) {
-        const at = thing.body.GetPosition();
-
-        if (at.GetY() > 0.5) {
-          vector.Set(thing.mass * 7 * wind, 0, thing.mass * 1.5 * wind);
-          position.Set(at.GetX(), at.GetY() + 0.25, at.GetZ());
-          bodies.AddForce(thing.body.GetID(), vector, position, jolt.EActivation_Activate);
-        }
-      }
+    if (time >= nextDrop) {
+      nextDrop = time + dropEvery;
+      drop();
     }
 
     world.Step(step, 1);
 
-    for (let flake = 0; flake < flakes; flake++) {
-      const at = flake * 3;
-
-      fall[at] += (Math.sin(time * 0.9 + sway[flake]) * 0.15 + wind * 2.4) * step;
-      fall[at + 1] -= (0.45 + (flake % 5) * 0.06) * step;
-
-      if (fall[at + 1] < 0) {
-        fall[at] = random() * 14 - 7 - wind * 3;
-        fall[at + 1] = 7;
+    loot = loot.filter((piece) => {
+      if (piece.leaving === 0) {
+        return true;
       }
-    }
+
+      piece.leaving += step;
+
+      if (piece.leaving < fadeTime) {
+        return true;
+      }
+
+      bodies.RemoveBody(piece.body.GetID());
+      bodies.DestroyBody(piece.body.GetID());
+      scene.remove(piece.mesh);
+
+      return false;
+    });
   };
 
   const composer = new post.EffectComposer(renderer);
 
   composer.addPass(new post.RenderPass(scene, camera));
-  composer.addPass(new post.UnrealBloomPass(new three.Vector2(256, 256), 0.45, 0.6, 0.72));
+  composer.addPass(new post.UnrealBloomPass(new three.Vector2(256, 256), 0.45, 0.55, 0.9));
   composer.addPass(new post.OutputPass());
 
   const draw = () => {
-    for (const thing of things) {
-      const at = thing.body.GetPosition();
-      const turn = thing.body.GetRotation();
+    for (const piece of loot) {
+      const at = piece.body.GetPosition();
+      const turn = piece.body.GetRotation();
 
-      thing.mesh.position.set(at.GetX(), at.GetY(), at.GetZ());
-      thing.mesh.quaternion.set(turn.GetX(), turn.GetY(), turn.GetZ(), turn.GetW());
+      piece.mesh.position.set(at.GetX(), at.GetY(), at.GetZ());
+      piece.mesh.quaternion.set(turn.GetX(), turn.GetY(), turn.GetZ(), turn.GetW());
+      piece.mesh.scale.setScalar(piece.leaving === 0 ? 1 : Math.max(0.001, 1 - piece.leaving / fadeTime));
     }
 
-    const wind = windAt();
-
     lanterns.forEach((lantern, index) => {
-      lantern.rotation.z = Math.sin(time * 1.1 + index) * 0.06 - wind * 0.25;
-      lantern.rotation.x = Math.sin(time * 0.8 + index * 2) * 0.04;
+      lantern.rotation.z = Math.sin(time * 0.9 + index * 1.7) * 0.05;
+      lantern.rotation.x = Math.sin(time * 0.7 + index) * 0.03;
     });
 
-    snowGeometry.attributes.position.needsUpdate = true;
     composer.render();
   };
 
-  // A narrow card moves the camera back, so the stack and the lanterns fit
+  // A narrow card moves the camera back, so the chest and the counter fit
   const size = () => {
     const width = host.clientWidth;
     const height = host.clientHeight;
     const aspect = width / Math.max(height, 1);
-    const back = aspect < 1.7 ? 1.7 / aspect : 1;
+    const back = aspect < 1.9 ? 1.9 / aspect : 1;
 
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
     camera.aspect = aspect;
-    camera.position.set(2.6 * back, 1.6 + back * 0.5, 5.4 * back);
-    camera.lookAt(-0.4, 1.1, -1);
+    camera.position.set(0.6, 1.3 + back * 0.3, 4.9 * back);
+    camera.lookAt(0.4, 1.45, -1);
     camera.updateProjectionMatrix();
     draw();
   };
@@ -580,7 +567,7 @@ function run(host: HTMLDivElement, { three, jolt, post }: Kit, loaded: Models) {
   };
 
   if (still) {
-    for (let index = 0; index < 180; index++) {
+    for (let index = 0; index < 900; index++) {
       advance();
     }
   }
@@ -672,5 +659,5 @@ export function Physics3d({ label }: { label: string }) {
     };
   }, []);
 
-  return <div ref={host} className={`${styles.scene} ${styles.night}`} role="img" aria-label={label} />;
+  return <div ref={host} className={`${styles.scene} ${styles.tavern}`} role="img" aria-label={label} />;
 }

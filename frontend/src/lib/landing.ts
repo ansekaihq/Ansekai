@@ -176,7 +176,7 @@ const english: LandingContent = {
     text: "Jolt for 3D and Box2D for 2D are built into the server. Rooms, loops and plugins step their own worlds in Luau, so a ball, a car or a crate is where the server says, not where a client claims.",
     three: {
       title: "3D with Jolt Physics",
-      text: "Boxes, spheres, cylinders and capsules, raycasts, sensors and contacts, up to 4096 bodies in a world. When the wind comes, the crates on the roof tip over and slide on the snow.",
+      text: "Boxes, spheres, cylinders and capsules, raycasts, sensors and contacts, up to 4096 bodies in a world. Coins and gems pour into an open chest, each one bounces and turns until it settles.",
       engine: "Jolt Physics 5.3",
     },
     two: {
@@ -299,7 +299,7 @@ const english: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Your players will never see any of this", button: "Start building" },
-  footer: { visible: true, note: "The studios, the people and their words here are samples.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0), Warped City by Luis Zuno (public domain), Cyberpunk Game Kit by Quaternius (CC0), Future City 27 by knekko (CC0)." },
+  footer: { visible: true, note: "The studios, the people and their words here are samples.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0), Warped City by Luis Zuno (public domain), Pirate and Sushi Restaurant kits by Quaternius (CC0), Future City 27 by knekko (CC0)." },
 };
 
 const turkish: LandingContent = {
@@ -386,7 +386,7 @@ const turkish: LandingContent = {
     text: "3D için Jolt, 2D için Box2D sunucunun içinde. Odalar, döngüler ve eklentiler kendi dünyalarını Luau ile adım adım ilerletir; bir top, bir araba ya da bir kasa istemcinin dediği yerde değil, sunucunun dediği yerde olur.",
     three: {
       title: "Jolt Physics ile 3D",
-      text: "Kutular, küreler, silindirler ve kapsüller, raycast'ler, sensörler ve temaslar; bir dünyada 4096 cisme kadar. Rüzgâr gelince çatıdaki kasalar devrilir ve karın üstünde kayar.",
+      text: "Kutular, küreler, silindirler ve kapsüller, raycast'ler, sensörler ve temaslar; bir dünyada 4096 cisme kadar. Açık bir sandığa altınlar ve mücevherler dökülür, her biri sekip döner ve sonunda yerine oturur.",
       engine: "Jolt Physics 5.3",
     },
     two: {
@@ -509,7 +509,7 @@ const turkish: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Oyuncuların bunların hiçbirini görmeyecek", button: "Yapmaya başla" },
-  footer: { visible: true, note: "Buradaki stüdyolar, kişiler ve sözleri örnektir.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0), Luis Zuno'nun Warped City paketi (kamu malı), Quaternius'un Cyberpunk Game Kit paketi (CC0), knekko'nun Future City 27 paketi (CC0)." },
+  footer: { visible: true, note: "Buradaki stüdyolar, kişiler ve sözleri örnektir.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0), Luis Zuno'nun Warped City paketi (kamu malı), Quaternius'un Pirate ve Sushi Restaurant kitleri (CC0), knekko'nun Future City 27 paketi (CC0)." },
 };
 
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
