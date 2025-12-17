@@ -12,6 +12,11 @@
 #include <string>
 #include <vector>
 
+namespace anteiku::plugins::history
+{
+    class History;
+} // namespace anteiku::plugins::history
+
 namespace anteiku::plugins
 {
     struct Handler
@@ -108,6 +113,18 @@ namespace anteiku::plugins
 
         // End the room after this step, the result goes to the record of the room
         virtual void room_close(const std::string &result_json) = 0;
+
+        // The clock of the room in seconds since 1970, the SDK learns it from the pings of the room
+        virtual double room_time() const = 0;
+
+        // How long a message takes to a player and back in seconds, empty before its first ping came back
+        virtual std::optional<double> room_ping(const std::string &player) const = 0;
+
+        // The last second of the hit shapes, for shots that look back
+        virtual history::History *room_history()
+        {
+            return nullptr;
+        }
 
         // A room on another server than its game reaches the data of the game through the home of the game
         virtual bool remote() const

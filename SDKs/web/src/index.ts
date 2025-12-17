@@ -4,6 +4,7 @@ export { Room, Rooms, type MatchOptions, type RoomClosed, type RoomConnection, t
 export { Anteiku, createClient, type ClientOptions } from "./client.js";
 export { Data, type DataAccess, type DataEntry } from "./data.js";
 export { AnteikuError } from "./errors.js";
+export { Timeline, lerp, type Moment } from "./timeline.js";
 export { Storage, type FileAccess, type FileBody, type FilePage, type StoredFile, type StoredFolder } from "./files.js";
 export { Plugins } from "./plugins.js";
 export { Realtime, type RealtimeAccess, type RealtimeChange, type RealtimeNode } from "./realtime.js";

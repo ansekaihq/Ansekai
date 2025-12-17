@@ -3056,6 +3056,89 @@ end)
     check(panel("regions", {"regions": [regions["home"]]})[1]["active"] == [regions["home"]], "pick a region")
     check(panel("open", {"template": "duel", "region": "Mars"})[1]["error"] == "region_not_allowed", "the panel opens rooms in them too")
 
+    # A fast room has a thread of its own and the last second of hit shapes, a shot looks back to where the target was
+    make("range", """
+local start = 0
+local ticks = 0
+local counted = 0
+local speed = 20
+
+local function x_at(at)
+  return (at - start) * speed
+end
+
+anteiku.start(function(ctx)
+  start = anteiku.room.time()
+end)
+
+anteiku.tick(function(ctx, seconds)
+  ticks += 1
+  local x = x_at(anteiku.room.time())
+  anteiku.history.record("target", {
+    body = { capsule = { vector.create(x, 0, 10), vector.create(x, 1.2, 10) }, radius = 0.4 },
+    head = { sphere = vector.create(x, 1.7, 10), radius = 0.25 },
+  })
+  anteiku.history.record("wall", { side = { box = vector.create(0, 0, 40), size = vector.create(400, 10, 1) } })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  if message.kind == "count" then
+    counted = ticks
+    anteiku.room.send(player, { counted = true })
+  elseif message.kind == "rate" then
+    anteiku.room.send(player, { ticks = ticks - counted })
+  elseif message.kind == "shoot" then
+    local now = anteiku.room.time()
+    local at = now - message.back
+    local aim = vector.create(x_at(at), message.height, 10)
+    local options = message.player and { player = player } or nil
+    local hit = anteiku.history.raycast(at, vector.create(aim.x, aim.y, 0), vector.create(0, 0, 1), 100, options)
+    local past = anteiku.history.at(at, "target")
+    anteiku.room.send(player, {
+      hit = hit and hit.id, part = hit and hit.part, distance = hit and hit.distance, rewound = hit and (now - hit.at),
+      pastX = past and past.body.capsule[1].x, aimX = aim.x,
+      near = #anteiku.history.overlap(at, aim, 0.1, { ignore = "wall" }),
+      kept = anteiku.history.newest() - anteiku.history.oldest(),
+      ping = anteiku.room.ping(player),
+    })
+  end
+end)
+""", tickRate=128)
+
+    status, body = panel("open", {"template": "range"})
+    check(status == 201, f"open a fast room, got {status} {body}")
+    fast_room = body["id"]
+    shooter = enter(alice, fast_room)
+    check(say(shooter, "hello")["status"] == 200, "the shooter is in")
+
+    def ask(message):
+        say(shooter, "message", message)
+        return event(shooter, "room.message")["data"]
+
+    # The room pings, an answer gives the player a ping in the room
+    ping = event(shooter, "room.ping")
+    check(isinstance(ping["time"], float) and abs(ping["time"] - time.time()) < 5 and ping["rtt"] is None, f"a ping carries the clock of the room, got {ping}")
+    check(say(shooter, "pong", {"time": ping["time"] + 1})["status"] == 200, "a pong for a ping that wasn't sent is ignored")
+    check(say(shooter, "pong", {"time": ping["time"]})["status"] == 200, "answer the ping")
+    second = event(shooter, "room.ping")
+    check(second["rtt"] is not None and 0 <= second["rtt"] < 1, f"the next ping knows the ping, got {second}")
+
+    check(ask({"kind": "count"})["counted"], "start counting ticks")
+    time.sleep(1)
+    rate = ask({"kind": "rate"})["ticks"]
+    check(110 <= rate <= 140, f"a room of 128 Hz keeps its rate on its own thread, got {rate} ticks in a second")
+
+    shot = ask({"kind": "shoot", "back": 0.3, "height": 0.6})
+    check(shot["hit"] == "target" and shot["part"] == "body" and abs(shot["distance"] - 9.6) < 0.05, f"a shot hits where the target was 0.3 seconds ago, got {shot}")
+    check(abs(shot["pastX"] - shot["aimX"]) < 0.3 and shot["near"] == 1 and shot["kept"] >= 0.9, f"the history knows where it was, got {shot}")
+    check(ask({"kind": "shoot", "back": 0.3, "height": 1.7})["part"] == "head", "the head is a part of its own")
+    check(ask({"kind": "shoot", "back": 0.3, "height": 3})["hit"] == "wall", "above the target the wall is hit")
+    check(ask({"kind": "shoot", "back": 0, "height": 0.6})["hit"] == "target", "a shot of now hits now")
+    held = ask({"kind": "shoot", "back": 0.9, "height": 0.6, "player": True})
+    check(held["hit"] == "wall" and held["rewound"] < 0.4 and held["ping"] is not None, f"a player can't look back further than its ping allows, got {held}")
+    shooter.socket.close()
+    check(panel("close", {"roomId": fast_room})[0] == 200, "the fast room ends and its thread with it")
+
     check(any(line["template"] == "arena" for line in listing()["logs"]), "rooms keep logs")
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])
     check(usage is not None, "usage still reads")

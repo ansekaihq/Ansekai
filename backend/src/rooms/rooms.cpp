@@ -8,6 +8,7 @@
 #include "anteiku/logs/logs.hpp"
 #include "anteiku/players/players.hpp"
 #include "anteiku/players/routes.hpp"
+#include "anteiku/plugins/history.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/hub.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -63,6 +64,12 @@ constexpr std::chrono::milliseconds kQuietCheck(250); // A room that ticks once 
 constexpr std::chrono::seconds kTicketLife(60);
 constexpr std::size_t kMaxWaitingLogs = 2000;
 constexpr int kLogsInSecond = 20;
+constexpr int kOwnThreadRate = 128; // A room this fast gets a thread of its own, the pool can't keep its ticks on time
+constexpr std::chrono::microseconds kSpin(300); // The end of a wait for a tick of its own is spent awake, a sleep wakes too late
+constexpr std::chrono::seconds kPingEvery(1);
+constexpr std::size_t kPingsKept = 4;   // A pong may answer one of the last few pings
+constexpr double kMaxPing = 5.0;        // Seconds, an answer later than this tells nothing
+constexpr double kPingSmoothing = 0.2;  // How much a new answer moves the ping
 
 namespace
 {
@@ -118,6 +125,12 @@ namespace
         }
     }
 
+    // The clock rooms tell their players, seconds since 1970 so every server of the network says the same
+    double wall_seconds()
+    {
+        return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+
     struct Event
     {
         std::string phase; // join, leave or message
@@ -159,6 +172,8 @@ namespace
         Clock::time_point last_tick = Clock::now();
         Clock::time_point log_window = Clock::now();
         int log_lines = 0;
+        std::unique_ptr<anteiku::plugins::history::History> history; // Made with the rate when the room starts
+        Clock::time_point pinged_at{};
 
         std::atomic<bool> busy{false};
         std::atomic<bool> finished{false};
@@ -174,6 +189,8 @@ namespace
         bool closing = false;
         std::string close_reason;
         std::string close_result = "null";
+        std::map<std::string, double> pings;            // Seconds there and back by player
+        std::deque<double> ping_times;                  // The times the last pings carried
 
         std::string room_id() const override
         {
@@ -276,6 +293,75 @@ namespace
             return remote_room;
         }
 
+        double room_time() const override
+        {
+            return wall_seconds();
+        }
+
+        std::optional<double> room_ping(const std::string &player) const override
+        {
+            std::scoped_lock lock(mutex);
+            auto found = pings.find(player);
+
+            return found != pings.end() ? std::optional(found->second) : std::nullopt;
+        }
+
+        anteiku::plugins::history::History *room_history() override
+        {
+            return history.get();
+        }
+
+        // Every player gets the clock of the room with its own ping, it answers at once so the next answer measures the way there and back
+        void ping_players()
+        {
+            double now = wall_seconds();
+            std::vector<std::pair<std::shared_ptr<Channel>, json>> sends;
+
+            {
+                std::scoped_lock lock(mutex);
+
+                ping_times.push_back(now);
+
+                if (ping_times.size() > kPingsKept)
+                {
+                    ping_times.pop_front();
+                }
+
+                for (const auto &[player, link] : connected)
+                {
+                    if (auto channel = link.lock())
+                    {
+                        auto found = pings.find(player);
+
+                        sends.emplace_back(std::move(channel), json{{"event", "room.ping"}, {"time", now}, {"rtt", found != pings.end() ? json(found->second) : json(nullptr)}});
+                    }
+                }
+            }
+
+            for (const auto &[channel, message] : sends)
+            {
+                channel->send(message.dump());
+            }
+        }
+
+        // A pong carries the time of a ping that this room sent, anything else is ignored, the caller holds the mutex
+        void take_pong(const std::string &player, double time)
+        {
+            double sample = wall_seconds() - time;
+
+            if (std::ranges::find(ping_times, time) == ping_times.end() || sample < 0 || sample > kMaxPing)
+            {
+                return;
+            }
+
+            auto [entry, added] = pings.try_emplace(player, sample);
+
+            if (!added)
+            {
+                entry->second += (sample - entry->second) * kPingSmoothing;
+            }
+        }
+
         json call_home(const std::string &module, const std::string &name, const json &arguments) override
         {
             auto answer = anteiku::rooms::network::call(home, "/api/network/rooms/call", {{"room", id}, {"game", game_id}, {"module", module}, {"name", name}, {"arguments", arguments}});
@@ -355,6 +441,16 @@ namespace
             std::scoped_lock lock(mutex_);
 
             rooms_.insert_or_assign(room->id, room);
+
+            // Threads of rooms that ended are joined here, they already left their loops
+            std::erase_if(own_, [](const Own &own) { return own.room->finished.load(); });
+
+            if (room->rate >= kOwnThreadRate && own_.size() < max_own_)
+            {
+                own_.push_back({room, std::jthread([this, room](std::stop_token stop) { run_own(room, stop); })});
+                return;
+            }
+
             queue_.emplace(Clock::now(), std::move(room));
             wake_.notify_all();
         }
@@ -455,6 +551,14 @@ namespace
         }
 
     private:
+        // A fast room on a thread of its own, the pool and the other rooms can't push its ticks late
+        struct Own
+        {
+            std::shared_ptr<Room> room;
+            std::jthread thread;
+        };
+
+        void run_own(const std::shared_ptr<Room> &room, std::stop_token stop);
         void schedule(std::stop_token stop);
         void work(const std::shared_ptr<Room> &room);
         void step(const std::shared_ptr<Room> &room, const Tick &tick);
@@ -470,6 +574,8 @@ namespace
         std::vector<anteiku::logs::Line> logs_;
 
         anteiku::core::ThreadPool pool_;
+        std::vector<Own> own_;
+        std::size_t max_own_ = std::max(2u, std::thread::hardware_concurrency()); // More would fight for the cores, the rest share the pool
         std::jthread timer_;
     };
 
@@ -531,6 +637,40 @@ namespace
         }
     }
 
+    void Host::run_own(const std::shared_ptr<Room> &room, std::stop_token stop)
+    {
+        Clock::time_point next = Clock::now();
+
+        while (!stop.stop_requested() && !room->finished)
+        {
+            // Sleep through most of the wait and stay awake for its end, a sleep alone wakes up to a millisecond late
+            if (next - Clock::now() > kSpin)
+            {
+                std::this_thread::sleep_until(next - kSpin);
+            }
+
+            while (Clock::now() < next)
+            {
+                std::this_thread::yield();
+            }
+
+            if (!room->busy.exchange(true))
+            {
+                work(room);
+            }
+
+            Clock::duration period = period_of(*room);
+
+            next += period;
+
+            // Like the pool, a late room doesn't try to catch up
+            if (next < Clock::now())
+            {
+                next = Clock::now() + period;
+            }
+        }
+    }
+
     // One step is one transaction, like a step of a loop
     void Host::step(const std::shared_ptr<Room> &room, const Tick &tick)
     {
@@ -577,7 +717,7 @@ namespace
         {
             anteiku::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
         }
-        room->memory = room->machine->memory();
+        room->memory = room->machine->memory() + room->history->memory();
 
         if (Clock::now() - room->log_window >= std::chrono::seconds(1))
         {
@@ -688,6 +828,9 @@ namespace
             {
                 room->started = true;
 
+                // The history is there before the code, the code of the start can already record bodies
+                room->history = std::make_unique<anteiku::plugins::history::History>(room->rate);
+                room->history->begin(wall_seconds());
                 room->machine = std::make_unique<LoopMachine>(room->access, room->template_name, *room->bytecode, room.get());
 
                 if (!room->machine->error().empty())
@@ -698,7 +841,7 @@ namespace
                     return;
                 }
 
-                room->memory = room->machine->memory();
+                room->memory = room->machine->memory() + room->history->memory();
                 room->metered_at = clock_milliseconds();
                 log(*room, false, "opened");
                 step(room, {.phase = "start", .player = "", .message = "", .budget = kStartBudget});
@@ -716,6 +859,7 @@ namespace
                     if (entry->second.expired())
                     {
                         room->events.push_back({"leave", entry->first, ""});
+                        room->pings.erase(entry->first);
                         entry = room->connected.erase(entry);
                     }
                     else
@@ -788,6 +932,15 @@ namespace
                 room->busy = false;
                 return;
             }
+
+            if (Clock::now() - room->pinged_at >= kPingEvery)
+            {
+                room->pinged_at = Clock::now();
+                room->ping_players();
+            }
+
+            // Every tick has a frame of the history, a room without a tick gets one each time it looks at its players
+            room->history->begin(wall_seconds());
 
             if (room->machine && room->machine->has("tick"))
             {
@@ -1521,6 +1674,16 @@ namespace
         if (!room->connected.contains(player))
         {
             return status(409, {{"error", "say_hello_first"}});
+        }
+
+        if (type == "pong")
+        {
+            if (data && data->is_object() && data->contains("time") && (*data)["time"].is_number())
+            {
+                room->take_pong(player, (*data)["time"].get<double>());
+            }
+
+            return status(200, json::object());
         }
 
         if (type == "message")

@@ -49,9 +49,16 @@ type Pipe = {
 const assignedPollMs = 2000;
 const matchPollMs = 1000;
 const pingRounds = 3;
+const clockSmoothing = 0.2; // How much one ping of the room moves the clock
+const defaultDelay = 0.1; // Seconds behind the server that other players are drawn, the server allows a shot this far back
 const inNode = typeof process !== "undefined" && process.versions?.node !== undefined;
 
 type PipeEvents = { push(text: string): void; lost(): void };
+
+// A clock here that never jumps back, the clock of the computer can be set while a room runs
+function localSeconds(): number {
+  return (performance.timeOrigin + performance.now()) / 1000;
+}
 
 type Waiting = { resolve: (body: unknown) => void; reject: (error: AnteikuError) => void };
 
@@ -130,6 +137,8 @@ export class Room<Message = unknown> {
     lost: new Set(),
   };
   private ended = false;
+  private offset: number | null = null; // The clock of the room minus the one here, in seconds
+  private rtt: number | null = null;
 
   constructor(info: RoomInfo) {
     this.info = info;
@@ -142,6 +151,21 @@ export class Room<Message = unknown> {
   // The connection that this room really uses, a browser stays on the WebSocket
   get protocol() {
     return this.pipe?.protocol ?? "websocket";
+  }
+
+  // The clock of the room in seconds since 1970, the same as anteiku.room.time() in its code, learned from its pings
+  serverTime(): number {
+    return localSeconds() + (this.offset ?? 0);
+  }
+
+  // The moment of the room this player sees others at: they are drawn a delay behind, so a shot sends this as its time
+  renderTime(delay = defaultDelay): number {
+    return this.serverTime() - delay;
+  }
+
+  // Seconds a message takes to the room and back, null before the room measured it
+  get ping(): number | null {
+    return this.rtt;
   }
 
   // Listen to the room, the result stops listening
@@ -191,15 +215,26 @@ export class Room<Message = unknown> {
     return this.pipe.say(type, data);
   }
 
+  // A ping carries the clock of the room, it was sent half a ping ago, the answer goes at once so the room measures the next ping
+  private clock(time: number, rtt: number | null) {
+    const sample = time + (rtt ?? 0) / 2 - localSeconds();
+
+    this.rtt = rtt;
+    this.offset = this.offset === null ? sample : this.offset + (sample - this.offset) * clockSmoothing;
+    this.say("pong", { time }).catch(() => {});
+  }
+
   private end() {
     this.ended = true;
     this.pipe?.close();
   }
 
   private receive(text: string) {
-    const message = JSON.parse(text) as { event?: string; data?: Message; reason?: string; result?: unknown };
+    const message = JSON.parse(text) as { event?: string; data?: Message; reason?: string; result?: unknown; time?: number; rtt?: number | null };
 
-    if (message.event === "room.message") {
+    if (message.event === "room.ping" && typeof message.time === "number") {
+      this.clock(message.time, message.rtt ?? null);
+    } else if (message.event === "room.message") {
       this.listeners.message.forEach((listener) => listener(message.data as Message));
     } else if (message.event === "room.kicked") {
       this.end();

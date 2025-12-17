@@ -7,6 +7,7 @@
 #include "anteiku/logs/logs.hpp"
 #include "anteiku/players/players.hpp"
 #include "anteiku/players/routes.hpp"
+#include "anteiku/plugins/history.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/rooms/matching.hpp"
 #include "anteiku/rooms/network.hpp"
@@ -84,6 +85,25 @@ namespace
         void room_close(const std::string &) override
         {
         }
+
+        double room_time() const override
+        {
+            return 0;
+        }
+
+        std::optional<double> room_ping(const std::string &) const override
+        {
+            return std::nullopt;
+        }
+
+        // The code sees anteiku.history like in a real room
+        anteiku::plugins::history::History *room_history() override
+        {
+            return &history_;
+        }
+
+    private:
+        anteiku::plugins::history::History history_{1};
     };
 
     bool is_uuid(std::string_view text)

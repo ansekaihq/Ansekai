@@ -3,6 +3,7 @@
 #include "anteiku/cache/routes.hpp"
 #include "anteiku/data/data.hpp"
 #include "anteiku/db/database.hpp"
+#include "anteiku/plugins/history.hpp"
 #include "anteiku/plugins/physics.hpp"
 #include "anteiku/realtime/routes.hpp"
 #include "anteiku/rooms/rooms.hpp"
@@ -650,6 +651,22 @@ namespace
     int room_kick(lua_State *state)
     {
         lua_pushboolean(state, room_of(state).room_kick(text_argument(state, 1)) ? 1 : 0);
+
+        return 1;
+    }
+
+    int room_time(lua_State *state)
+    {
+        lua_pushnumber(state, room_of(state).room_time());
+
+        return 1;
+    }
+
+    int room_ping(lua_State *state)
+    {
+        auto ping = room_of(state).room_ping(text_argument(state, 1));
+
+        ping ? lua_pushnumber(state, *ping) : lua_pushnil(state);
 
         return 1;
     }
@@ -1334,7 +1351,7 @@ namespace
         // Only the code of a room has its room
         if (context.room != nullptr)
         {
-            lua_createtable(state, 0, 8);
+            lua_createtable(state, 0, 10);
             lua_pushstring(state, context.room->room_id().c_str());
             lua_setfield(state, -2, "id");
             push_json(state, json::parse(context.room->room_data(), nullptr, false));
@@ -1344,8 +1361,16 @@ namespace
             add_function(state, "broadcast", room_broadcast);
             add_function(state, "kick", room_kick);
             add_function(state, "close", room_close);
+            add_function(state, "time", room_time);
+            add_function(state, "ping", room_ping);
             lua_setreadonly(state, -1, 1);
             lua_setfield(state, -2, "room");
+
+            if (context.room->room_history() != nullptr)
+            {
+                anteiku::plugins::history::open(state, *context.room);
+                lua_setfield(state, -2, "history");
+            }
         }
 
         lua_setglobal(state, "anteiku");
