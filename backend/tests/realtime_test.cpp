@@ -132,7 +132,7 @@ namespace
     {
         Hub hub;
         std::vector<std::string> heard;
-        auto channel = hub.channel("game", [&heard](const std::string &text) { heard.push_back(text); });
+        auto channel = hub.channel("game", [&heard](const std::string &text, bool) { heard.push_back(text); });
 
         ANTEIKU_CHECK(channel->subscribe("events"));
         ANTEIKU_CHECK(channel->subscribe("events/summer"));
@@ -189,7 +189,7 @@ namespace
             {
                 for (int round = 0; round < 2000; round++)
                 {
-                    auto channel = hub.channel("game", [&heard](const std::string &) { heard++; });
+                    auto channel = hub.channel("game", [&heard](const std::string &, bool) { heard++; });
 
                     channel->subscribe("a");
                     hub.publish("game", "a/b", Reader::Anyone, "x");

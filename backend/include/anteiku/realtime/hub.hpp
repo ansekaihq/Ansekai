@@ -27,7 +27,7 @@ namespace anteiku::realtime
     class Channel : public std::enable_shared_from_this<Channel>
     {
     public:
-        using Push = std::function<void(const std::string &text)>;
+        using Push = std::function<void(const std::string &data, bool binary)>; // Binary only for clients of rooms that asked for it
 
         Channel(Hub &hub, uint64_t id, std::string game_id, Push push);
 
@@ -48,6 +48,9 @@ namespace anteiku::realtime
 
         // Send text to the client of this channel, a room talks to its players through here
         void send(const std::string &text);
+
+        // Send bytes of the binary format of rooms, a WebSocket gets a binary frame
+        void send_binary(const std::string &bytes);
 
         // Say if the client showed a good token now, it has to show one again before this runs out
         void set_player(bool signed_in);

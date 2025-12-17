@@ -69,6 +69,7 @@ namespace
         bool busy = false;    // A blocking request runs, responses must keep the order of requests
         std::string game_id = {}; // Filled in when this became a WebSocket
         std::string message = {}; // Frames of a message that isn't whole yet
+        bool binary = false;      // The message came in binary frames
         std::shared_ptr<anteiku::realtime::Channel> channel = nullptr; // Only a WebSocket has one
         std::shared_ptr<Exchange> exchange = nullptr; // A streaming request runs
         uint64_t body_left = 0;    // Bytes of its body that didn't go to it yet
@@ -594,9 +595,9 @@ namespace
                 }
 
                 connection.game_id = *game_id;
-                connection.channel = anteiku::realtime::hub().channel(*game_id, [&worker, id](const std::string &text)
+                connection.channel = anteiku::realtime::hub().channel(*game_id, [&worker, id](const std::string &text, bool binary)
                 {
-                    worker.loop.post([&worker, id, text] { send_socket(worker, id, Opcode::Text, text); });
+                    worker.loop.post([&worker, id, text, binary] { send_socket(worker, id, binary ? Opcode::Binary : Opcode::Text, text); });
                 });
 
                 if (send_bytes(worker, id, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + *answer + "\r\n\r\n"))
@@ -614,15 +615,15 @@ namespace
     }
 
     // Run a message on the thread pool, messages of a client run one at a time
-    void run_socket_message(Worker &worker, uint64_t id, std::string message)
+    void run_socket_message(Worker &worker, uint64_t id, std::string message, bool binary)
     {
         Connection &connection = worker.connections.at(id);
 
         connection.busy = true;
 
-        bool accepted = worker.blocking.submit([&worker, id, game_id = connection.game_id, peer = connection.peer, channel = connection.channel, message = std::move(message)]
+        bool accepted = worker.blocking.submit([&worker, id, game_id = connection.game_id, peer = connection.peer, channel = connection.channel, message = std::move(message), binary]
         {
-            auto answer = std::make_shared<std::string>(worker.sockets.message(game_id, peer, channel, message));
+            auto answer = std::make_shared<std::string>(worker.sockets.message(game_id, peer, channel, message, binary));
 
             worker.loop.post([&worker, id, answer]
             {
@@ -634,7 +635,11 @@ namespace
                 }
 
                 connection->second.busy = false;
-                send_socket(worker, id, Opcode::Text, *answer);
+
+                if (!answer->empty())
+                {
+                    send_socket(worker, id, static_cast<uint8_t>(answer->front()) >= 0x80 ? Opcode::Binary : Opcode::Text, *answer);
+                }
 
                 if (worker.connections.contains(id))
                 {
@@ -713,20 +718,25 @@ namespace
                 continue;
             }
 
-            // Only text and its continuation frames are left, a text frame can't start inside a message
-            bool first = frame.opcode == Opcode::Text;
+            // Only messages and their continuation frames are left, a message can't start inside another one
+            bool first = frame.opcode == Opcode::Text || frame.opcode == Opcode::Binary;
 
-            if (frame.opcode == Opcode::Binary || first != connection.message.empty() || connection.message.size() + frame.payload.size() > anteiku::http::kMaxSocketMessage)
+            if (first != connection.message.empty() || connection.message.size() + frame.payload.size() > anteiku::http::kMaxSocketMessage)
             {
                 worker.connections.erase(id);
                 return;
+            }
+
+            if (first)
+            {
+                connection.binary = frame.opcode == Opcode::Binary;
             }
 
             connection.message += frame.payload;
 
             if (frame.last)
             {
-                run_socket_message(worker, id, std::exchange(connection.message, {}));
+                run_socket_message(worker, id, std::exchange(connection.message, {}), connection.binary);
 
                 if (!worker.connections.contains(id))
                 {

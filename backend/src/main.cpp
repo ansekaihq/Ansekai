@@ -115,9 +115,9 @@ int main()
         // A socket with a ticket belongs to a room, the rest to the modules of a game
         server.set_sockets({[](const anteiku::http::Request &request, std::string &game_id)
                             { return request.query_value("ticket").empty() ? anteiku::players::socket_accept(request, game_id) : anteiku::rooms::socket_accept(request, game_id); },
-                            [](const std::string &game_id, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
+                            [](const std::string &game_id, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message, bool binary)
                             {
-                                return game_id.starts_with(anteiku::rooms::kSocketPrefix) ? anteiku::rooms::socket_message(game_id, channel, message)
+                                return game_id.starts_with(anteiku::rooms::kSocketPrefix) ? anteiku::rooms::socket_message(game_id, channel, message, binary)
                                                                                           : anteiku::players::socket_message(game_id, ip, channel, message);
                             },
                             [](const std::string &game_id)

@@ -19,6 +19,7 @@ import json
 import os
 import re
 import socket
+import shutil
 import socketserver
 import ssl
 import struct
@@ -2740,6 +2741,101 @@ end)
     check(abs(later - after) < 1e-9, f"a stopped loop pays nothing and nothing is counted twice, got {after} and {later}")
 
 
+class WireVector:
+    def __init__(self, x, y, z):
+        self.values = (x, y, z)
+
+
+def wire_varint(number):
+    out = bytearray()
+
+    while number >= 0x80:
+        out.append(number & 0x7f | 0x80)
+        number >>= 7
+
+    out.append(number)
+    return bytes(out)
+
+
+def wire_text(text):
+    data = text.encode()
+    return wire_varint(len(data)) + data
+
+
+# A value in the binary format of rooms, like the SDK writes it
+def wire_value(value):
+    if value is None:
+        return b"\x00"
+    if value is True or value is False:
+        return b"\x02" if value else b"\x01"
+    if isinstance(value, int):
+        return b"\x03" + wire_varint((value << 1) ^ (value >> 63) if value < 0 else value << 1)
+    if isinstance(value, float):
+        return b"\x04" + struct.pack("<d", value)
+    if isinstance(value, str):
+        return b"\x05" + wire_text(value)
+    if isinstance(value, WireVector):
+        return b"\x08" + struct.pack("<fff", *value.values)
+    if isinstance(value, list):
+        return b"\x06" + wire_varint(len(value)) + b"".join(wire_value(item) for item in value)
+    return b"\x07" + wire_varint(len(value)) + b"".join(wire_text(key) + wire_value(item) for key, item in value.items())
+
+
+def wire_read_varint(data, index):
+    number, shift = 0, 0
+
+    while True:
+        part = data[index]
+        index += 1
+        number |= (part & 0x7f) << shift
+        shift += 7
+
+        if part < 0x80:
+            return number, index
+
+
+def wire_read_text(data, index):
+    size, index = wire_read_varint(data, index)
+    return data[index:index + size].decode(), index + size
+
+
+def wire_read(data, index):
+    tag = data[index]
+    index += 1
+
+    if tag <= 2:
+        return [None, False, True][tag], index
+    if tag == 3:
+        raw, index = wire_read_varint(data, index)
+        return (raw >> 1) ^ -(raw & 1), index
+    if tag == 4:
+        return struct.unpack("<d", data[index:index + 8])[0], index + 8
+    if tag == 5:
+        return wire_read_text(data, index)
+    if tag == 8:
+        x, y, z = struct.unpack("<fff", data[index:index + 12])
+        return {"x": x, "y": y, "z": z}, index + 12
+
+    count, index = wire_read_varint(data, index)
+
+    if tag == 6:
+        items = []
+
+        for _ in range(count):
+            item, index = wire_read(data, index)
+            items.append(item)
+
+        return items, index
+
+    items = {}
+
+    for _ in range(count):
+        key, index = wire_read_text(data, index)
+        items[key], index = wire_read(data, index)
+
+    return items, index
+
+
 def test_rooms():
     owner = new_account("room.owner@example.com")
     small = new_account("room.small@example.com")
@@ -3138,6 +3234,152 @@ end)
     check(held["hit"] == "wall" and held["rewound"] < 0.4 and held["ping"] is not None, f"a player can't look back further than its ping allows, got {held}")
     shooter.socket.close()
     check(panel("close", {"roomId": fast_room})[0] == 200, "the fast room ends and its thread with it")
+
+    # The state of a room goes to its players, each one gets only what changed, in JSON or in the binary format
+    make("board", """
+anteiku.on("join", function(ctx, player)
+  anteiku.room.state.set("players/" .. player, { hp = 100, at = vector.create(1, 2, 3) })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  local key = "players/" .. player
+  if message.kind == "hit" then
+    local me = anteiku.room.state.get(key)
+    me.hp -= message.damage
+    anteiku.room.state.set(key, me)
+  elseif message.kind == "echo" then
+    anteiku.room.send(player, { got = message.value, keys = anteiku.room.state.keys("players/"), at = anteiku.room.state.get(key).at.y })
+  end
+end)
+
+anteiku.tick(function(ctx, seconds)
+  anteiku.room.state.set("round", 1)
+end)
+""", tickRate=16)
+
+    status, body = panel("open", {"template": "board"})
+    check(status == 201, f"open a room with state, got {status} {body}")
+    board = body["id"]
+    viewer = enter(alice, board)
+    check(say(viewer, "hello")["status"] == 200, "a player of JSON is in")
+    first = event(viewer, "room.state")
+    check(first["full"] and first["set"][f"players/{alice_id}"] == {"hp": 100, "at": {"x": 1, "y": 2, "z": 3}} and first["set"]["round"] == 1, f"the whole state comes first, got {first}")
+    say(viewer, "message", {"kind": "hit", "damage": 30})
+    change = event(viewer, "room.state")
+    check(not change["full"] and change["set"] == {f"players/{alice_id}": {"hp": 70, "at": {"x": 1, "y": 2, "z": 3}}} and change["seq"] > first["seq"], f"then only what changed, got {change}")
+
+    binary = enter(bob, board)
+    calls = iter(range(1, 1000))
+
+    def packet(kind, *parts):
+        return bytes([kind]) + b"".join(parts)
+
+    def call_binary(kind, data=None):
+        number = next(calls)
+        binary.socket.sendall(binary.frame(2, packet(0x81, wire_varint(number), wire_text(kind), wire_value(data))))
+
+        while True:
+            opcode, payload = binary.read_frame()
+
+            if opcode == 2 and payload[0] == 0x91:
+                index, (got, status, reply) = 1, (None, None, None)
+                got, index = wire_read_varint(payload, index)
+                status, index = wire_read_varint(payload, index)
+                reply, index = wire_read(payload, index)
+
+                if got == number:
+                    return status, reply
+            elif opcode == 2:
+                binary.events.append(payload)
+
+    def next_binary(kind):
+        ending = time.time() + 5
+
+        while time.time() < ending:
+            payload = binary.events.pop(0) if binary.events else binary.read_frame()[1]
+
+            if payload and payload[0] == kind:
+                return payload
+
+        check(False, f"no binary packet {kind:#x}")
+
+    names = {}
+
+    def read_state(payload):
+        index = 1
+        seq, index = wire_read_varint(payload, index)
+        full = payload[index]
+        index += 9
+        count, index = wire_read_varint(payload, index)
+        defined = []
+
+        for _ in range(count):
+            number, index = wire_read_varint(payload, index)
+            name, index = wire_read_text(payload, index)
+            names[number] = name
+            defined.append(name)
+
+        count, index = wire_read_varint(payload, index)
+        changes = {}
+
+        for _ in range(count):
+            number, index = wire_read_varint(payload, index)
+            changes[names[number]], index = wire_read(payload, index)
+
+        count, index = wire_read_varint(payload, index)
+        check(index + count <= len(payload), "a state packet is whole")
+        return seq, full, defined, changes
+
+    status, reply = call_binary("hello")
+    check(status == 200 and sorted(reply["players"]) == sorted([alice_id, bob_id]), f"a binary player says hello, got {status} {reply}")
+    seq, full, defined, changes = read_state(next_binary(0x93))
+    check(full == 1 and changes[f"players/{bob_id}"] == {"hp": 100, "at": {"x": 1, "y": 2, "z": 3}} and changes[f"players/{alice_id}"]["hp"] == 70 and changes["round"] == 1,
+          f"the binary player gets the whole state with names, got {changes}")
+    binary.socket.sendall(binary.frame(2, packet(0x82, wire_value({"kind": "hit", "damage": 5}))))
+    seq, full, defined, changes = read_state(next_binary(0x93))
+    check(full == 0 and defined == [] and changes == {f"players/{bob_id}": {"hp": 95, "at": {"x": 1, "y": 2, "z": 3}}}, f"an input without a reply, then only the change by number, got {defined} {changes}")
+    binary.socket.sendall(binary.frame(2, packet(0x83, wire_varint(seq))))
+
+    call_binary("message", {"kind": "echo", "value": WireVector(4, 5, 6)})
+    echoed = next_binary(0x92)
+    name, index = wire_read_text(echoed, 1)
+    data, _ = wire_read(echoed, index)
+    check(name == "room.message" and data["got"] == {"x": 4, "y": 5, "z": 6} and data["at"] == 2 and sorted(data["keys"]) == sorted([f"players/{alice_id}", f"players/{bob_id}"]),
+          f"a vector travels both ways, got {name} {data}")
+
+    ping = next_binary(0x94)
+    sent = struct.unpack("<d", ping[1:9])[0]
+    check(abs(sent - time.time()) < 5, "a binary ping has the clock of the room")
+    binary.socket.sendall(binary.frame(2, packet(0x84, struct.pack("<d", sent))))
+    rtt = struct.unpack("<d", next_binary(0x94)[9:17])[0]
+    check(0 <= rtt < 1, f"a binary pong gives a ping, got {rtt}")
+    viewer.socket.close()
+    binary.socket.close()
+
+    # The Web SDK in the same room, it needs Node and a built SDK
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk_room.mjs")
+    built = os.path.join(os.path.dirname(script), "..", "..", "SDKs", "web", "dist", "index.js")
+
+    if shutil.which("node") and os.path.exists(built):
+        board_source = json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={next(item['id'] for item in listing()['templates'] if item['name'] == 'board')}", cookie=owner)[2])["template"]["source"]
+        make("board_tcp", board_source, tickRate=16, connection={"mode": "tcp"})
+        over_tcp = panel("open", {"template": "board_tcp"})[1]["id"]
+
+        # The keys of TCP come over TLS, the certificate of the test is made for this run only
+        for room_id, base, format in ((board, BASE, "binary"), (board, BASE, "json"), (over_tcp, SECURE_BASE, "binary")):
+            run = subprocess.run(["node", script, base, key["X-Anteiku-Key"], "room.carol@example.com", room_id, format], capture_output=True, text=True, timeout=30,
+                                 env={**os.environ, "NODE_TLS_REJECT_UNAUTHORIZED": "0"})
+            check(run.returncode == 0, f"the SDK plays in {format}, got {run.stderr[-500:]}")
+            seen = json.loads(run.stdout.strip().splitlines()[-1])
+            check(seen["protocol"] == ("tcp" if room_id == over_tcp else "websocket"), f"the SDK takes the connection of the template, got {seen['protocol']}")
+            check(seen["format"] == format and seen["first"]["hp"] == 100 and seen["first"]["at"] == {"x": 1, "y": 2, "z": 3} and seen["hit"]["hp"] == 90, f"the SDK keeps the state in {format}, got {seen}")
+            check(seen["echo"]["got"] == {"x": 7, "y": 8, "z": 9} and seen["round"] == 1 and 0 <= seen["ping"] < 1 and abs(seen["clock"]) < 1, f"the SDK talks to the room in {format}, got {seen}")
+
+        check(panel("close", {"roomId": over_tcp})[0] == 200, "close the room over TCP")
+    else:
+        print("skipped the SDK in a room: no node or no SDKs/web/dist")
+
+    check(panel("close", {"roomId": board})[0] == 200, "close the room with state")
 
     check(any(line["template"] == "arena" for line in listing()["logs"]), "rooms keep logs")
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])

@@ -9,6 +9,7 @@
 #include "anteiku/players/players.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/history.hpp"
+#include "anteiku/plugins/replica.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/hub.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -16,6 +17,7 @@
 #include "anteiku/site/site.hpp"
 #include "anteiku/usage/cpu.hpp"
 #include "anteiku/usage/usage.hpp"
+#include "anteiku/wire/wire.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -131,6 +133,18 @@ namespace
         return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
+    // An event in the binary format, a player that said hello in binary gets these
+    std::string event_bytes(std::string_view name, const json &data)
+    {
+        anteiku::wire::Writer writer;
+
+        writer.byte(anteiku::plugins::replica::kEvent);
+        writer.text(name);
+        writer.json(data);
+
+        return writer.take();
+    }
+
     struct Event
     {
         std::string phase; // join, leave or message
@@ -192,6 +206,17 @@ namespace
         std::map<std::string, double> pings;            // Seconds there and back by player
         std::deque<double> ping_times;                  // The times the last pings carried
 
+        // How a player talks to the room and what it has of the state, under the mutex
+        struct Seat
+        {
+            bool binary = false;
+            uint32_t acked = 0; // The newest change it said it has
+            anteiku::plugins::replica::Viewer viewer;
+        };
+
+        std::map<std::string, Seat> seats;
+        anteiku::plugins::replica::Replica replica; // Only the job that holds busy touches it
+
         std::string room_id() const override
         {
             return id;
@@ -218,6 +243,7 @@ namespace
         bool room_send(const std::string &player, const std::string &text) override
         {
             std::shared_ptr<Channel> channel;
+            bool binary = false;
 
             {
                 std::scoped_lock lock(mutex);
@@ -229,11 +255,12 @@ namespace
                 }
 
                 channel = found->second.lock();
+                binary = seats[player].binary;
             }
 
             if (channel)
             {
-                channel->send(R"({"event":"room.message","data":)" + text + "}");
+                binary ? channel->send_binary(event_bytes("room.message", json::parse(text))) : channel->send(R"({"event":"room.message","data":)" + text + "}");
             }
 
             return channel != nullptr;
@@ -241,15 +268,28 @@ namespace
 
         void room_broadcast(const std::string &text) override
         {
-            for (const auto &channel : channels())
+            std::string json_text;
+            std::string bytes;
+
+            for (const auto &[channel, binary] : targets())
             {
-                channel->send(R"({"event":"room.message","data":)" + text + "}");
+                if (binary)
+                {
+                    bytes = bytes.empty() ? event_bytes("room.message", json::parse(text)) : bytes;
+                    channel->send_binary(bytes);
+                }
+                else
+                {
+                    json_text = json_text.empty() ? R"({"event":"room.message","data":)" + text + "}" : json_text;
+                    channel->send(json_text);
+                }
             }
         }
 
         bool room_kick(const std::string &player) override
         {
             std::shared_ptr<Channel> channel;
+            bool binary = false;
 
             {
                 std::scoped_lock lock(mutex);
@@ -261,14 +301,16 @@ namespace
                 }
 
                 channel = found->second.lock();
+                binary = seats[player].binary;
                 connected.erase(found);
+                seats.erase(player);
                 kicked.insert(player);
                 events.push_back({"leave", player, ""});
             }
 
             if (channel)
             {
-                channel->send(R"({"event":"room.kicked"})");
+                binary ? channel->send_binary(event_bytes("room.kicked", nullptr)) : channel->send(R"({"event":"room.kicked"})");
             }
 
             drop_sessions(id, {player});
@@ -311,11 +353,71 @@ namespace
             return history.get();
         }
 
+        anteiku::plugins::replica::Replica *room_state() override
+        {
+            return &replica;
+        }
+
+        // The open channels of the players with the format each one asked for
+        std::vector<std::pair<std::shared_ptr<Channel>, bool>> targets() const
+        {
+            std::scoped_lock lock(mutex);
+            std::vector<std::pair<std::shared_ptr<Channel>, bool>> live;
+
+            for (const auto &[player, channel] : connected)
+            {
+                if (auto open = channel.lock())
+                {
+                    auto seat = seats.find(player);
+
+                    live.emplace_back(std::move(open), seat != seats.end() && seat->second.binary);
+                }
+            }
+
+            return live;
+        }
+
+        // Every player gets what it is missing of the state, the job that holds busy calls this after its steps
+        void sync_state()
+        {
+            replica.flush();
+
+            double time = wall_seconds();
+            std::vector<std::tuple<std::shared_ptr<Channel>, bool, std::string>> sends;
+
+            {
+                std::scoped_lock lock(mutex);
+
+                for (auto &[player, seat] : seats)
+                {
+                    auto found = connected.find(player);
+                    auto channel = found != connected.end() ? found->second.lock() : nullptr;
+
+                    if (!channel)
+                    {
+                        continue;
+                    }
+
+                    replica.ack(seat.viewer, seat.acked);
+
+                    if (std::string packet = replica.delta(seat.viewer, time, seat.binary); !packet.empty())
+                    {
+                        sends.emplace_back(std::move(channel), seat.binary, std::move(packet));
+                    }
+                }
+            }
+
+            for (const auto &[channel, binary, packet] : sends)
+            {
+                binary ? channel->send_binary(packet) : channel->send(packet);
+            }
+        }
+
         // Every player gets the clock of the room with its own ping, it answers at once so the next answer measures the way there and back
         void ping_players()
         {
             double now = wall_seconds();
-            std::vector<std::pair<std::shared_ptr<Channel>, json>> sends;
+            std::vector<std::tuple<std::shared_ptr<Channel>, bool, std::string>> sends;
 
             {
                 std::scoped_lock lock(mutex);
@@ -332,15 +434,28 @@ namespace
                     if (auto channel = link.lock())
                     {
                         auto found = pings.find(player);
+                        auto seat = seats.find(player);
 
-                        sends.emplace_back(std::move(channel), json{{"event", "room.ping"}, {"time", now}, {"rtt", found != pings.end() ? json(found->second) : json(nullptr)}});
+                        if (seat != seats.end() && seat->second.binary)
+                        {
+                            anteiku::wire::Writer writer;
+
+                            writer.byte(anteiku::plugins::replica::kPing);
+                            writer.f64(now);
+                            writer.f64(found != pings.end() ? found->second : std::nan(""));
+                            sends.emplace_back(std::move(channel), true, writer.take());
+                            continue;
+                        }
+
+                        sends.emplace_back(std::move(channel), false,
+                                           json{{"event", "room.ping"}, {"time", now}, {"rtt", found != pings.end() ? json(found->second) : json(nullptr)}}.dump());
                     }
                 }
             }
 
-            for (const auto &[channel, message] : sends)
+            for (const auto &[channel, binary, message] : sends)
             {
-                channel->send(message.dump());
+                binary ? channel->send_binary(message) : channel->send(message);
             }
         }
 
@@ -717,7 +832,7 @@ namespace
         {
             anteiku::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
         }
-        room->memory = room->machine->memory() + room->history->memory();
+        room->memory = room->machine->memory() + room->history->memory() + room->replica.memory();
 
         if (Clock::now() - room->log_window >= std::chrono::seconds(1))
         {
@@ -761,11 +876,13 @@ namespace
     // The players hear it, the record says why, and the room is gone from this server
     void Host::finish(const std::shared_ptr<Room> &room, const std::string &reason, const std::string &result)
     {
-        std::string text = json{{"event", "room.closed"}, {"reason", reason}, {"result", json::parse(result, nullptr, false)}}.dump();
+        json closed = {{"reason", reason}, {"result", json::parse(result, nullptr, false)}};
+        std::string text = json{{"event", "room.closed"}, {"reason", reason}, {"result", closed["result"]}}.dump();
+        std::string bytes = event_bytes("room.closed", closed);
 
-        for (const auto &channel : room->channels())
+        for (const auto &[channel, binary] : room->targets())
         {
-            channel->send(text);
+            binary ? channel->send_binary(bytes) : channel->send(text);
         }
 
         drop_sessions(room->id, room->room_players());
@@ -841,7 +958,7 @@ namespace
                     return;
                 }
 
-                room->memory = room->machine->memory() + room->history->memory();
+                room->memory = room->machine->memory() + room->history->memory() + room->replica.memory();
                 room->metered_at = clock_milliseconds();
                 log(*room, false, "opened");
                 step(room, {.phase = "start", .player = "", .message = "", .budget = kStartBudget});
@@ -860,6 +977,7 @@ namespace
                     {
                         room->events.push_back({"leave", entry->first, ""});
                         room->pings.erase(entry->first);
+                        room->seats.erase(entry->first);
                         entry = room->connected.erase(entry);
                     }
                     else
@@ -954,6 +1072,8 @@ namespace
                             .rate = room->rate,
                             .budget = std::min(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::duration<double>(0.5 / room->rate)), kMaxTickBudget)});
             }
+
+            room->sync_state();
         }
         catch (const std::exception &error)
         {
@@ -1632,7 +1752,7 @@ Response anteiku::rooms::socket_accept(const Request &request, std::string &sock
 namespace
 {
     // What a player says to its room, the same on every connection: hello, message or leave
-    json answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, const std::string &type, const json *data)
+    json answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, const std::string &type, const json *data, bool binary)
     {
         auto status = [](int code, json body) { return json{{"status", code}, {"body", std::move(body)}}; };
         auto target = socket_target(socket_game);
@@ -1656,6 +1776,9 @@ namespace
         {
             auto [entry, added] = room->connected.insert_or_assign(player, channel);
 
+            // A new socket starts the state over, it gets the whole state with the next change
+            room->seats[player] = {.binary = binary, .acked = 0, .viewer = {}};
+
             if (added)
             {
                 room->events.push_back({"join", player, ""});
@@ -1674,6 +1797,18 @@ namespace
         if (!room->connected.contains(player))
         {
             return status(409, {{"error", "say_hello_first"}});
+        }
+
+        if (type == "ack")
+        {
+            if (data && data->is_object() && data->contains("seq") && (*data)["seq"].is_number_unsigned())
+            {
+                auto &seat = room->seats[player];
+
+                seat.acked = std::max(seat.acked, static_cast<uint32_t>(std::min<uint64_t>((*data)["seq"].get<uint64_t>(), UINT32_MAX)));
+            }
+
+            return status(200, json::object());
         }
 
         if (type == "pong")
@@ -1709,6 +1844,7 @@ namespace
         if (type == "leave")
         {
             room->connected.erase(player);
+            room->seats.erase(player);
             room->events.push_back({"leave", player, ""});
 
             return status(200, json::object());
@@ -1716,19 +1852,79 @@ namespace
 
         return status(404, {{"error", "unknown_type"}});
     }
+
+    // A packet of the binary format: a call gets a reply, an input, an ack and a pong get nothing
+    std::string binary_answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
+    {
+        using namespace anteiku::plugins::replica;
+
+        anteiku::wire::Reader reader(message);
+        uint8_t kind = 0;
+
+        if (!reader.byte(kind))
+        {
+            return "";
+        }
+
+        if (kind == kCall)
+        {
+            uint64_t id = 0;
+            std::string type;
+            json data;
+
+            if (!reader.varint(id) || !reader.text(type) || !reader.json(data))
+            {
+                return "";
+            }
+
+            json reply = answer(socket_game, channel, type, data.is_null() ? nullptr : &data, true);
+            anteiku::wire::Writer writer;
+
+            writer.byte(kReply);
+            writer.varint(id);
+            writer.varint(reply["status"].get<uint64_t>());
+            writer.json(reply["body"]);
+
+            return writer.take();
+        }
+
+        json data;
+
+        if (kind == kInput && reader.json(data))
+        {
+            answer(socket_game, channel, "message", &data, true);
+        }
+        else if (uint64_t seq = 0; kind == kAck && reader.varint(seq))
+        {
+            data = {{"seq", seq}};
+            answer(socket_game, channel, "ack", &data, true);
+        }
+        else if (double time = 0; kind == kPong && reader.f64(time))
+        {
+            data = {{"time", time}};
+            answer(socket_game, channel, "pong", &data, true);
+        }
+
+        return "";
+    }
 } // namespace
 
 /**
  * Run a message of a WebSocket of a room
  */
-std::string anteiku::rooms::socket_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
+std::string anteiku::rooms::socket_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message, bool binary)
 {
+    if (binary)
+    {
+        return binary_answer(socket_game, channel, message);
+    }
+
     json body = json::parse(message, nullptr, false);
     json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
     std::string type = body.is_object() ? body.value("type", std::string()) : "";
     auto data = body.is_object() ? body.find("data") : body.end();
 
-    return json{{"id", id}, {"reply", answer(socket_game, channel, type, body.is_object() && data != body.end() ? &*data : nullptr)}}.dump();
+    return json{{"id", id}, {"reply", answer(socket_game, channel, type, body.is_object() && data != body.end() ? &*data : nullptr, false)}}.dump();
 }
 
 /**
@@ -1736,12 +1932,18 @@ std::string anteiku::rooms::socket_message(const std::string &socket_game, const
  */
 std::string anteiku::rooms::link_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
 {
+    // JSON starts with a brace, the binary format with a byte from 0x80
+    if (!message.empty() && static_cast<uint8_t>(message.front()) >= 0x80)
+    {
+        return binary_answer(socket_game, channel, message);
+    }
+
     json body = json::parse(message, nullptr, false);
     std::string type = body.is_object() ? body.value("method", std::string()) : "";
     auto params = body.is_object() ? body.find("params") : body.end();
     bool given = body.is_object() && params != body.end() && params->is_object() && params->contains("data");
 
-    return answer(socket_game, channel, type, given ? &(*params)["data"] : nullptr).dump();
+    return answer(socket_game, channel, type, given ? &(*params)["data"] : nullptr, false).dump();
 }
 
 /**

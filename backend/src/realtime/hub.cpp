@@ -173,7 +173,7 @@ int Hub::publish(const std::string &game_id, std::string_view path, Reader reade
     {
         if (reader == Reader::Anyone || channel->is_player())
         {
-            channel->push_(text);
+            channel->push_(text, false);
             reached++;
         }
     }
@@ -228,5 +228,10 @@ Hub &anteiku::realtime::hub()
  */
 void Channel::send(const std::string &text)
 {
-    push_(text);
+    push_(text, false);
+}
+
+void Channel::send_binary(const std::string &bytes)
+{
+    push_(bytes, true);
 }

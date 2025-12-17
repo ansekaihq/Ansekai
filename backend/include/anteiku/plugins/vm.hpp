@@ -17,6 +17,11 @@ namespace anteiku::plugins::history
     class History;
 } // namespace anteiku::plugins::history
 
+namespace anteiku::plugins::replica
+{
+    class Replica;
+} // namespace anteiku::plugins::replica
+
 namespace anteiku::plugins
 {
     struct Handler
@@ -122,6 +127,12 @@ namespace anteiku::plugins
 
         // The last second of the hit shapes, for shots that look back
         virtual history::History *room_history()
+        {
+            return nullptr;
+        }
+
+        // The state its players see, only what changed goes to them
+        virtual replica::Replica *room_state()
         {
             return nullptr;
         }

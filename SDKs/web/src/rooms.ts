@@ -2,6 +2,7 @@ import type { Auth } from "./auth.js";
 import { AnteikuError } from "./errors.js";
 import { locate, request, type HttpOptions } from "./http.js";
 import type { Transport } from "./transport.js";
+import { packets, WireReader, WireWriter } from "./wire.js";
 
 export type RoomInfo = {
   id: string;
@@ -24,8 +25,15 @@ export type MatchOptions = {
 
 export type RoomClosed = { reason: string; result: unknown };
 
+// What changed in the state of the room, a full change replaces everything that was there
+export type StateChange = { set: Record<string, unknown>; removed: string[]; full: boolean; time: number };
+
+// Binary is smaller and carries Vector3, JSON is easier to read in the tools of a browser
+export type RoomFormat = "binary" | "json";
+
 type Events<Message> = {
   message: (message: Message) => void; // What the code of the room sent with send or broadcast
+  state: (change: StateChange) => void; // The code wrote anteiku.room.state, room.state has it already
   closed: (closed: RoomClosed) => void; // The room ended, the socket is closed
   kicked: () => void; // The code sent this player out, it can join again
   lost: () => void; // The connection dropped without the room ending
@@ -42,7 +50,10 @@ export type RoomConnection = {
 // The line between a player and its room, a WebSocket or a link of TCP or UDP
 type Pipe = {
   readonly protocol: "websocket" | "tcp" | "udp";
+  readonly format: RoomFormat;
   say(type: string, data?: unknown): Promise<unknown>;
+  input(data: unknown): void; // No reply, the room hears it as a message
+  pong(time: number): void;
   close(): void;
 };
 
@@ -53,7 +64,7 @@ const clockSmoothing = 0.2; // How much one ping of the room moves the clock
 const defaultDelay = 0.1; // Seconds behind the server that other players are drawn, the server allows a shot this far back
 const inNode = typeof process !== "undefined" && process.versions?.node !== undefined;
 
-type PipeEvents = { push(text: string): void; lost(): void };
+type PipeEvents = { push(text: string): void; packet(bytes: Uint8Array): void; lost(): void };
 
 // A clock here that never jumps back, the clock of the computer can be set while a room runs
 function localSeconds(): number {
@@ -94,8 +105,9 @@ function socketPipe(socket: WebSocket, events: PipeEvents): Pipe {
     events.lost();
   });
 
-  return {
+  const pipe: Pipe = {
     protocol: "websocket",
+    format: "json",
     say(type, data) {
       if (socket.readyState !== WebSocket.OPEN) {
         return Promise.reject(new AnteikuError("room_not_found"));
@@ -108,21 +120,128 @@ function socketPipe(socket: WebSocket, events: PipeEvents): Pipe {
         socket.send(JSON.stringify({ id, type, ...(data === undefined ? {} : { data }) }));
       });
     },
+    input: (data) => void pipe.say("message", data).catch(() => {}),
+    pong: (time) => void pipe.say("pong", { time }).catch(() => {}),
+    close: () => socket.close(),
+  };
+
+  return pipe;
+}
+
+// A reply of the binary format: the id it answers, its status and its body
+function readReply(bytes: Uint8Array): { id: number; status: number; body: { error?: string } } {
+  const reader = new WireReader(bytes);
+
+  reader.byte();
+
+  return { id: reader.varint(), status: reader.varint(), body: (reader.value() ?? {}) as { error?: string } };
+}
+
+function settle(entry: Waiting | undefined, reply: { status: number; body: { error?: string } }) {
+  if (reply.status >= 400) {
+    entry?.reject(new AnteikuError(reply.body.error ?? "room_error", reply.status));
+  } else {
+    entry?.resolve(reply.body);
+  }
+}
+
+// The same WebSocket in binary frames, a call has an id and the reply names it
+function binarySocketPipe(socket: WebSocket, events: PipeEvents): Pipe {
+  const waiting = new Map<number, Waiting>();
+  let nextId = 0;
+
+  socket.binaryType = "arraybuffer";
+  socket.addEventListener("message", (event) => {
+    if (typeof event.data === "string") {
+      events.push(event.data);
+      return;
+    }
+
+    const bytes = new Uint8Array(event.data as ArrayBuffer);
+
+    if (bytes[0] !== packets.reply) {
+      events.packet(bytes);
+      return;
+    }
+
+    const reply = readReply(bytes);
+    const entry = waiting.get(reply.id);
+
+    waiting.delete(reply.id);
+    settle(entry, reply);
+  });
+
+  socket.addEventListener("close", () => {
+    for (const entry of waiting.values()) {
+      entry.reject(new AnteikuError("network_error"));
+    }
+
+    waiting.clear();
+    events.lost();
+  });
+
+  const send = (bytes: Uint8Array<ArrayBuffer>) => {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(bytes);
+    }
+  };
+
+  return {
+    protocol: "websocket",
+    format: "binary",
+    say(type, data) {
+      if (socket.readyState !== WebSocket.OPEN) {
+        return Promise.reject(new AnteikuError("room_not_found"));
+      }
+
+      const id = ++nextId;
+
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        send(new WireWriter().byte(packets.call).varint(id).text(type).value(data).bytes());
+      });
+    },
+    input: (data) => send(new WireWriter().byte(packets.input).value(data).bytes()),
+    pong: (time) => send(new WireWriter().byte(packets.pong).f64(time).bytes()),
     close: () => socket.close(),
   };
 }
 
-// A link calls like the modules do, the type goes as the method
-function linkPipe(link: Transport, events: PipeEvents): Pipe {
-  link.listen?.({ push: (text) => events.push(text), lost: () => events.lost() });
+// A link calls like the modules do, the type goes as the method, in the binary format the packet goes as it is
+function linkPipe(link: Transport, events: PipeEvents, format: RoomFormat): Pipe {
+  link.listen?.({ push: (text) => events.push(text), pushBytes: (bytes) => events.packet(bytes), lost: () => events.lost() });
 
-  return {
+  const send = (bytes: Uint8Array) => void link.sendBytes?.(bytes).catch(() => {});
+  let nextId = 0;
+
+  if (format === "binary" && link.sendBytes) {
+    return {
+      protocol: link.protocol as "tcp" | "udp",
+      format: "binary",
+      async say(type, data) {
+        const id = ++nextId;
+        const reply = readReply(await link.sendBytes!(new WireWriter().byte(packets.call).varint(id).text(type).value(data).bytes()));
+
+        return new Promise((resolve, reject) => settle({ resolve, reject }, reply));
+      },
+      input: (data) => send(new WireWriter().byte(packets.input).value(data).bytes()),
+      pong: (time) => send(new WireWriter().byte(packets.pong).f64(time).bytes()),
+      close: () => link.close(),
+    };
+  }
+
+  const pipe: Pipe = {
     protocol: link.protocol as "tcp" | "udp",
+    format: "json",
     async say(type, data) {
       return (await link.send({ method: type, params: data === undefined ? {} : { data } })).body;
     },
+    input: (data) => void pipe.say("message", data).catch(() => {}),
+    pong: (time) => void pipe.say("pong", { time }).catch(() => {}),
     close: () => link.close(),
   };
+
+  return pipe;
 }
 
 // One room that this player is in, its connection stays open until the room or the player leaves
@@ -132,6 +251,7 @@ export class Room<Message = unknown> {
   private pipe: Pipe | null = null;
   private readonly listeners: { [Name in keyof Events<Message>]: Set<Events<Message>[Name]> } = {
     message: new Set(),
+    state: new Set(),
     closed: new Set(),
     kicked: new Set(),
     lost: new Set(),
@@ -139,6 +259,9 @@ export class Room<Message = unknown> {
   private ended = false;
   private offset: number | null = null; // The clock of the room minus the one here, in seconds
   private rtt: number | null = null;
+  private readonly names = new Map<number, string>(); // Keys of the state by their number, the binary format sends a key once
+  // What the code wrote with anteiku.room.state, changes come by themselves
+  readonly state = new Map<string, unknown>();
 
   constructor(info: RoomInfo) {
     this.info = info;
@@ -151,6 +274,10 @@ export class Room<Message = unknown> {
   // The connection that this room really uses, a browser stays on the WebSocket
   get protocol() {
     return this.pipe?.protocol ?? "websocket";
+  }
+
+  get format(): RoomFormat {
+    return this.pipe?.format ?? "json";
   }
 
   // The clock of the room in seconds since 1970, the same as anteiku.room.time() in its code, learned from its pings
@@ -176,8 +303,16 @@ export class Room<Message = unknown> {
   }
 
   // Send anything JSON can hold to the code of the room, it hears it in anteiku.on("message")
+  // In the binary format a Vector3 goes too, the code gets it as a table with x, y and z
   async send(message: unknown): Promise<void> {
     await this.say("message", message);
+  }
+
+  // The same without waiting for the room to take it, for inputs of every frame
+  input(message: unknown): void {
+    if (!this.ended) {
+      this.pipe?.input(message);
+    }
   }
 
   // Leave the room, its code hears leave
@@ -194,6 +329,7 @@ export class Room<Message = unknown> {
   async attach(open: (events: PipeEvents) => Promise<Pipe>): Promise<void> {
     this.pipe = await open({
       push: (text) => this.receive(text),
+      packet: (bytes) => this.receivePacket(bytes),
       lost: () => {
         if (!this.ended) {
           this.ended = true;
@@ -221,7 +357,92 @@ export class Room<Message = unknown> {
 
     this.rtt = rtt;
     this.offset = this.offset === null ? sample : this.offset + (sample - this.offset) * clockSmoothing;
-    this.say("pong", { time }).catch(() => {});
+    this.pipe?.pong(time);
+  }
+
+  private changeState(change: StateChange) {
+    if (change.full) {
+      this.state.clear();
+    }
+
+    for (const key of change.removed) {
+      this.state.delete(key);
+    }
+
+    for (const [key, value] of Object.entries(change.set)) {
+      this.state.set(key, value);
+    }
+
+    this.listeners.state.forEach((listener) => listener(change));
+  }
+
+  private event(name: string, data: unknown, reason?: string, result?: unknown) {
+    if (name === "room.message") {
+      this.listeners.message.forEach((listener) => listener(data as Message));
+    } else if (name === "room.kicked") {
+      this.end();
+      this.listeners.kicked.forEach((listener) => listener());
+    } else if (name === "room.closed") {
+      this.end();
+      this.listeners.closed.forEach((listener) => listener({ reason: reason ?? "", result: result ?? null }));
+    }
+  }
+
+  private receivePacket(bytes: Uint8Array) {
+    const reader = new WireReader(bytes);
+    const kind = reader.byte();
+
+    if (kind === packets.event) {
+      const name = reader.text();
+      const data = reader.value() as { reason?: string; result?: unknown } | null;
+
+      this.event(name, data, data?.reason, data?.result);
+    } else if (kind === packets.ping) {
+      const time = reader.f64();
+      const rtt = reader.f64();
+
+      this.clock(time, Number.isNaN(rtt) ? null : rtt);
+    } else if (kind === packets.state) {
+      reader.varint();
+
+      const full = reader.byte() === 1;
+      const time = reader.f64();
+
+      if (full) {
+        this.names.clear();
+      }
+
+      for (let count = reader.varint(); count > 0; count--) {
+        const id = reader.varint();
+
+        this.names.set(id, reader.text());
+      }
+
+      const set: Record<string, unknown> = {};
+      const removed: string[] = [];
+
+      for (let count = reader.varint(); count > 0; count--) {
+        const key = this.names.get(reader.varint());
+        const value = reader.value();
+
+        if (key !== undefined) {
+          set[key] = value;
+        }
+      }
+
+      for (let count = reader.varint(); count > 0; count--) {
+        const id = reader.varint();
+        const key = this.names.get(id);
+
+        this.names.delete(id);
+
+        if (key !== undefined) {
+          removed.push(key);
+        }
+      }
+
+      this.changeState({ set, removed, full, time });
+    }
   }
 
   private end() {
@@ -230,18 +451,24 @@ export class Room<Message = unknown> {
   }
 
   private receive(text: string) {
-    const message = JSON.parse(text) as { event?: string; data?: Message; reason?: string; result?: unknown; time?: number; rtt?: number | null };
+    const message = JSON.parse(text) as {
+      event?: string;
+      data?: Message;
+      reason?: string;
+      result?: unknown;
+      time?: number;
+      rtt?: number | null;
+      set?: Record<string, unknown>;
+      removed?: string[];
+      full?: boolean;
+    };
 
     if (message.event === "room.ping" && typeof message.time === "number") {
       this.clock(message.time, message.rtt ?? null);
-    } else if (message.event === "room.message") {
-      this.listeners.message.forEach((listener) => listener(message.data as Message));
-    } else if (message.event === "room.kicked") {
-      this.end();
-      this.listeners.kicked.forEach((listener) => listener());
-    } else if (message.event === "room.closed") {
-      this.end();
-      this.listeners.closed.forEach((listener) => listener({ reason: message.reason ?? "", result: message.result ?? null }));
+    } else if (message.event === "room.state") {
+      this.changeState({ set: message.set ?? {}, removed: message.removed ?? [], full: message.full ?? false, time: message.time ?? 0 });
+    } else if (message.event) {
+      this.event(message.event, message.data, message.reason, message.result);
     }
   }
 }
@@ -331,7 +558,9 @@ export class Rooms {
   }
 
   // Join an open room, the connection opens and the room hears join
-  async join<Message = unknown>(roomId: string): Promise<Room<Message>> {
+  // Binary is the format unless JSON is asked for
+  async join<Message = unknown>(roomId: string, options: { format?: RoomFormat } = {}): Promise<Room<Message>> {
+    const format = options.format ?? "binary";
     const answer = (await this.call("/api/rooms/join", { room: roomId })) as { ticket: string; url: string; room: RoomInfo };
     const room = new Room<Message>(answer.room);
 
@@ -348,7 +577,7 @@ export class Rooms {
         const { openSession, linkCipher } = await import(/* webpackIgnore: true */ /* @vite-ignore */ "./link.js");
 
         if (linkCipher(encryption)) {
-          return linkPipe(await openSession(target, mode, "/api/rooms/link", { ticket: answer.ticket }), events);
+          return linkPipe(await openSession(target, mode, "/api/rooms/link", { ticket: answer.ticket }), events, format);
         }
       }
 
@@ -359,7 +588,7 @@ export class Rooms {
         socket.addEventListener("error", () => reject(new AnteikuError("network_error")), { once: true });
       });
 
-      return socketPipe(socket, events);
+      return format === "binary" ? binarySocketPipe(socket, events) : socketPipe(socket, events);
     });
 
     return room;

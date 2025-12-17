@@ -32,6 +32,7 @@ const ciphers: Record<string, { name: string; keySize: number }> = {
 
 type Pending = {
   resolve: (answer: Answer) => void;
+  raw?: (bytes: Uint8Array) => void; // A packet of the binary format of rooms, its answer stays bytes
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
   resend?: ReturnType<typeof setInterval>;
@@ -55,7 +56,7 @@ class Sealer {
     this.cipher = cipher.name;
   }
 
-  seal(id: number, text: string): Buffer {
+  seal(id: number, text: string | Uint8Array): Buffer {
     const header = Buffer.alloc(headerSize);
 
     header[0] = 1;
@@ -76,7 +77,7 @@ class Sealer {
   }
 
   // A packet that fails the tag gives nothing
-  open(packet: Buffer): { kind: number; id: number; text: string } | null {
+  open(packet: Buffer): { kind: number; id: number; body: Buffer } | null {
     if (packet.length < headerSize + tagSize + 5) {
       return null;
     }
@@ -93,7 +94,7 @@ class Sealer {
 
       const message = Buffer.concat([cipher.update(sealed), cipher.final()]);
 
-      return { kind: message[0] ?? 0, id: message.readUInt32BE(1), text: message.subarray(5).toString() };
+      return { kind: message[0] ?? 0, id: message.readUInt32BE(1), body: message.subarray(5) };
     } catch {
       return null;
     }
@@ -125,23 +126,26 @@ abstract class LinkTransport implements Transport {
   }
 
   send(call: Call): Promise<Answer> {
-    const id = this.nextId++;
     const text = JSON.stringify({ method: call.method, params: call.params ?? {}, token: call.token });
 
-    return new Promise((resolve, reject) => {
-      const entry: Pending = {
-        resolve,
-        reject,
-        timer: setTimeout(() => this.settle(id, () => reject(new AnteikuError("timeout"))), this.timeoutMs),
-      };
+    return new Promise((resolve, reject) => this.request(text, { resolve, reject }));
+  }
 
-      if (this.resends) {
-        entry.resend = setInterval(() => this.write(this.sealer.seal(id, text)), resendMs);
-      }
+  // A packet of the binary format of rooms, the answer comes back as bytes
+  sendBytes(data: Uint8Array): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => this.request(data, { resolve: () => {}, raw: resolve, reject }));
+  }
 
-      this.pending.set(id, entry);
-      this.write(this.sealer.seal(id, text));
-    });
+  private request(data: string | Uint8Array, entry: Omit<Pending, "timer" | "resend">) {
+    const id = this.nextId++;
+    const pending: Pending = { ...entry, timer: setTimeout(() => this.settle(id, () => entry.reject(new AnteikuError("timeout"))), this.timeoutMs) };
+
+    if (this.resends) {
+      pending.resend = setInterval(() => this.write(this.sealer.seal(id, data)), resendMs);
+    }
+
+    this.pending.set(id, pending);
+    this.write(this.sealer.seal(id, data));
   }
 
   protected take(packet: Buffer) {
@@ -151,8 +155,14 @@ abstract class LinkTransport implements Transport {
       return;
     }
 
+    // JSON starts with a brace, the binary format of rooms with a byte from 0x80
     if (message.kind === pushKind) {
-      this.events?.push(message.text);
+      if ((message.body[0] ?? 0) >= 0x80) {
+        this.events?.pushBytes?.(message.body);
+      } else {
+        this.events?.push(message.body.toString());
+      }
+
       return;
     }
 
@@ -167,8 +177,13 @@ abstract class LinkTransport implements Transport {
     }
 
     this.settle(message.id, () => {
+      if (entry.raw) {
+        entry.raw(message.body);
+        return;
+      }
+
       try {
-        entry.resolve(toAnswer(message.text));
+        entry.resolve(toAnswer(message.body.toString()));
       } catch (error) {
         entry.reject(error as Error);
       }

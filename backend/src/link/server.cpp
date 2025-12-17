@@ -211,7 +211,8 @@ namespace
     // The push runs on any thread, the session is only touched on the thread of the loop
     std::shared_ptr<anteiku::realtime::Channel> open_channel(State &state, const std::shared_ptr<Session> &session)
     {
-        return anteiku::realtime::hub().channel(session->game_id, [&state, weak = std::weak_ptr<Session>(session)](const std::string &text)
+        // A push of bytes goes like one of text, the client tells them apart by the first byte
+        return anteiku::realtime::hub().channel(session->game_id, [&state, weak = std::weak_ptr<Session>(session)](const std::string &text, bool)
         {
             state.loop.post([&state, weak, text]
             {

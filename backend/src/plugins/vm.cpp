@@ -5,6 +5,7 @@
 #include "anteiku/db/database.hpp"
 #include "anteiku/plugins/history.hpp"
 #include "anteiku/plugins/physics.hpp"
+#include "anteiku/plugins/replica.hpp"
 #include "anteiku/realtime/routes.hpp"
 #include "anteiku/rooms/rooms.hpp"
 #include "anteiku/storage/routes.hpp"
@@ -1351,7 +1352,7 @@ namespace
         // Only the code of a room has its room
         if (context.room != nullptr)
         {
-            lua_createtable(state, 0, 10);
+            lua_createtable(state, 0, 11);
             lua_pushstring(state, context.room->room_id().c_str());
             lua_setfield(state, -2, "id");
             push_json(state, json::parse(context.room->room_data(), nullptr, false));
@@ -1363,6 +1364,13 @@ namespace
             add_function(state, "close", room_close);
             add_function(state, "time", room_time);
             add_function(state, "ping", room_ping);
+
+            if (context.room->room_state() != nullptr)
+            {
+                anteiku::plugins::replica::open(state, *context.room);
+                lua_setfield(state, -2, "state");
+            }
+
             lua_setreadonly(state, -1, 1);
             lua_setfield(state, -2, "room");
 

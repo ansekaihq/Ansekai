@@ -115,7 +115,8 @@ namespace anteiku::rooms
 
     // A WebSocket for a room: the upgrade shows a ticket that the join gave out
     http::Response socket_accept(const http::Request &request, std::string &socket_game);
-    std::string socket_message(const std::string &socket_game, const std::shared_ptr<realtime::Channel> &channel, std::string_view message);
+    // A binary message is a packet of the binary format of rooms, its answer is binary too and empty when it has none
+    std::string socket_message(const std::string &socket_game, const std::shared_ptr<realtime::Channel> &channel, std::string_view message, bool binary);
     bool socket_closed(const std::string &socket_game);
 
     // The same over TCP or UDP: a ticket gets a key over TLS, then the link server brings the messages

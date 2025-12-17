@@ -1,6 +1,7 @@
 export { Auth, type Player } from "./auth.js";
 export { Cache, type CacheEntry, type CacheTier } from "./cache.js";
-export { Room, Rooms, type MatchOptions, type RoomClosed, type RoomConnection, type RoomInfo, type RoomRegion } from "./rooms.js";
+export { Room, Rooms, type MatchOptions, type RoomClosed, type RoomConnection, type RoomFormat, type RoomInfo, type RoomRegion, type StateChange } from "./rooms.js";
+export { Vector3 } from "./wire.js";
 export { Anteiku, createClient, type ClientOptions } from "./client.js";
 export { Data, type DataAccess, type DataEntry } from "./data.js";
 export { AnteikuError } from "./errors.js";

@@ -22,6 +22,7 @@ export type Answer = {
 // What a connection that stays open tells its owner
 export type LiveEvents = {
   push(text: string): void;
+  pushBytes?(bytes: Uint8Array): void; // A packet of the binary format of rooms
   lost(): void;
 };
 
@@ -30,6 +31,7 @@ export type Transport = {
   send(call: Call): Promise<Answer>;
   close(): void;
   listen?(events: LiveEvents | null): void; // Only a connection that can hear changes has this
+  sendBytes?(data: Uint8Array): Promise<Uint8Array>; // Only TCP and UDP, for rooms that talk in the binary format
 };
 
 // What the server answers on a connection that stays open

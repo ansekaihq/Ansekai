@@ -33,8 +33,10 @@ namespace anteiku::http
         // Answer an upgrade, status zero with the game filled in means yes
         std::function<Response(const Request &request, std::string &game_id)> accept;
 
-        // Run a message and give the text to send back
-        std::function<std::string(const std::string &game_id, std::string_view ip, const std::shared_ptr<realtime::Channel> &channel, std::string_view message)> message;
+        // Run a message and give what to send back, nothing goes back when it is empty
+        // A binary message is one of a room, an answer to it that starts with a byte from 0x80 goes back binary too
+        std::function<std::string(const std::string &game_id, std::string_view ip, const std::shared_ptr<realtime::Channel> &channel, std::string_view message, bool binary)>
+            message;
 
         // Should the WebSockets of a game close now, like when it was deleted, the workers look every few seconds
         std::function<bool(const std::string &game_id)> closed = nullptr;
