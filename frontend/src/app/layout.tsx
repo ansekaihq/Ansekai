@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { DM_Sans, Fredoka } from "next/font/google";
+import { DM_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import { Suspense } from "react";
 
 import { IrisTransition } from "@/components/motion/iris-transition";
@@ -7,9 +8,16 @@ import { SmoothScroll } from "@/components/motion/smooth-scroll";
 
 import "./globals.css";
 
-const display = Fredoka({
+// Fredoka has no ş, ğ or İ, these files add them from its own cedilla, breve and dot (fonts/build.py)
+const display = localFont({
   variable: "--font-display",
-  subsets: ["latin", "latin-ext"],
+  src: [
+    { path: "./fonts/fredoka-300.woff2", weight: "300" },
+    { path: "./fonts/fredoka-400.woff2", weight: "400" },
+    { path: "./fonts/fredoka-500.woff2", weight: "500" },
+    { path: "./fonts/fredoka-600.woff2", weight: "600" },
+    { path: "./fonts/fredoka-700.woff2", weight: "700" },
+  ],
 });
 
 const body = DM_Sans({
