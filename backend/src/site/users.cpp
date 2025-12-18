@@ -4,11 +4,13 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/games/games.hpp"
 #include "anteiku/loops/loops.hpp"
+#include "anteiku/mail/mail.hpp"
 #include "anteiku/network/homes.hpp"
 #include "anteiku/players/stopped.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <cctype>
 #include <string_view>
 
 /**
@@ -134,6 +136,8 @@ namespace
             return error_response(400, "cannot_hold_admin");
         }
 
+        bool was_held = *database.query("SELECT status FROM users WHERE id::text = $1", {user}).front()[0] != "active";
+
         database.query("UPDATE users SET status = $2, status_until = CASE WHEN $3 = '' THEN NULL ELSE now() + ($3 || ' days')::interval END, status_reason = $4, "
                        "account_revision = account_revision + 1 WHERE id::text = $1",
                        {user, status, status == "active" || forever ? "" : std::to_string(days), status == "active" ? "" : reason});
@@ -152,6 +156,18 @@ namespace
         anteiku::players::follow_hold(database, user);
 
         anteiku::network::homes::push_user(database, user);
+
+        // The owner learns why its games stopped, and when they run again
+        if (status != "active")
+        {
+            auto until = database.query("SELECT COALESCE(to_char(status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '') FROM users WHERE id::text = $1", {user});
+
+            anteiku::mail::send_to_user(database, user, anteiku::mail::templates::kAccountHeld, {{"status", status}, {"until", *until.front()[0]}, {"reason", reason}});
+        }
+        else if (was_held)
+        {
+            anteiku::mail::send_to_user(database, user, anteiku::mail::templates::kAccountReleased);
+        }
 
         return {.body = json{{"user", user_row(database.query("SELECT " ANTEIKU_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
     }
@@ -189,6 +205,11 @@ namespace
 
         anteiku::loops::apply_plan(user);
         anteiku::network::homes::push_user(database, user);
+
+        std::string plan = body["plan"].get<std::string>();
+
+        plan[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(plan[0])));
+        anteiku::mail::send_to_user(database, user, anteiku::mail::templates::kPlanChanged, {{"plan", plan}});
 
         return {.body = json{{"user", user_row(database.query("SELECT " ANTEIKU_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
     }

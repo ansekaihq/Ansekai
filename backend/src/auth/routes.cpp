@@ -3,6 +3,7 @@
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/google.hpp"
+#include "anteiku/mail/mail.hpp"
 #include "anteiku/auth/plans.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/network/homes.hpp"
@@ -10,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <format>
 #include <string>
 
@@ -77,6 +79,15 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
+    // The owner hears about every sign in, a stranger in the account shows up in the inbox
+    void tell_sign_in(const User &user, const Request &request)
+    {
+        auto now = std::chrono::floor<std::chrono::minutes>(std::chrono::system_clock::now());
+
+        anteiku::mail::send(anteiku::db::thread_connection(), user.email, anteiku::mail::templates::kSignedIn,
+                            {{"name", user.display_name}, {"time", std::format("{:%Y-%m-%d %H:%M}", now)}, {"address", anteiku::mail::client_address(request)}});
+    }
+
     Response register_user(const Config &config, const Request &request)
     {
         if (!config.login_enabled)
@@ -133,6 +144,8 @@ namespace
             return error_response(409, "email_taken");
         }
 
+        anteiku::mail::send(anteiku::db::thread_connection(), user->email, anteiku::mail::templates::kWelcome, {{"name", user->display_name}});
+
         return anteiku::auth::signed_in(config, *user, 201);
     }
 
@@ -176,6 +189,8 @@ namespace
         {
             return error_response(403, "login_disabled");
         }
+
+        tell_sign_in(*user, request);
 
         return anteiku::auth::signed_in(config, *user, 200);
     }
@@ -288,6 +303,8 @@ namespace
         {
             return failed("account_banned");
         }
+
+        tell_sign_in(user, request);
 
         std::string token = anteiku::auth::create_session(database, user.id);
 

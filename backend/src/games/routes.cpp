@@ -2,6 +2,7 @@
 
 #include "anteiku/auth/plans.hpp"
 #include "anteiku/loops/loops.hpp"
+#include "anteiku/mail/mail.hpp"
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/cache/cache.hpp"
 #include "anteiku/db/database.hpp"
@@ -120,6 +121,26 @@ namespace
         return {.body = json{{"games", games}}.dump()};
     }
 
+    // How players of a game sign in or keep their tokens changed, the owner hears it
+    void tell_security_change(const std::string &user_id, const std::string &game_id, json values)
+    {
+        auto &database = anteiku::db::thread_connection();
+        auto rows = database.query("SELECT name FROM games WHERE id = $1", {game_id});
+
+        values["game"] = rows.empty() ? "" : *rows.front()[0];
+        anteiku::mail::send_to_user(database, user_id, anteiku::mail::templates::kSecurityChanged, values);
+    }
+
+    std::string plan_name(std::string id)
+    {
+        if (!id.empty())
+        {
+            id[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(id[0])));
+        }
+
+        return id;
+    }
+
     Response create(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -180,6 +201,8 @@ namespace
         {
             game.state = "ready";
         }
+
+        anteiku::mail::send_to_user(database, user->id, anteiku::mail::templates::kGameCreated, {{"game", game.name}, {"region", game.region}});
 
         return {.status = game.state == "ready" ? 201 : 202, .body = json{{"game", game_json(game)}}.dump()};
     }
@@ -268,6 +291,8 @@ namespace
             anteiku::players::stop_clients(id);
             anteiku::cache::drop_game(id);
         }
+
+        anteiku::mail::send_to_user(database, user->id, anteiku::mail::templates::kGameDeleted, {{"game", *rows.front()[0]}, {"purge", deleted.front()[1]->substr(0, 10)}});
 
         return {.body = json{{"deletedAt", *deleted.front()[0]}, {"purgeAt", *deleted.front()[1]}}.dump()};
     }
@@ -522,6 +547,8 @@ namespace
             return error_response(404, "game_not_found");
         }
 
+        tell_security_change(user->id, id, {{"change", "tokens"}, {"type", type}, {"days", days->get<int>()}});
+
         return {.body = "{}"};
     }
 
@@ -554,6 +581,8 @@ namespace
         {
             return error_response(404, "game_not_found");
         }
+
+        tell_security_change(user->id, id, {{"change", "auth_method"}, {"method", method}, {"enabled", enabled->get<bool>()}});
 
         return {.body = "{}"};
     }
@@ -649,6 +678,7 @@ namespace
 
         anteiku::loops::apply_plan(user->id);
         anteiku::network::homes::push_user(anteiku::db::thread_connection(), user->id);
+        anteiku::mail::send_to_user(anteiku::db::thread_connection(), user->id, anteiku::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
 
         return {.body = json{{"plan", plan}}.dump()};
     }

@@ -100,6 +100,18 @@ anteiku::core::Config anteiku::core::load_config()
     config.scylla_keyspace = env_or("ANTEIKU_SCYLLA_KEYSPACE", "anteiku");
     config.scylla_replication = std::stoi(env_or("ANTEIKU_SCYLLA_REPLICATION", "1"));
     config.scylla_datacenter = env_or("ANTEIKU_SCYLLA_DATACENTER", "");
+    config.smtp_host = env_or("ANTEIKU_SMTP_HOST", "");
+    config.smtp_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_SMTP_PORT", "587")));
+    config.smtp_security = env_or("ANTEIKU_SMTP_SECURITY", "starttls");
+    config.smtp_username = env_or("ANTEIKU_SMTP_USERNAME", "");
+    config.smtp_password = env_or("ANTEIKU_SMTP_PASSWORD", "");
+    config.mail_from = env_or("ANTEIKU_MAIL_FROM", "Anteiku <no-reply@anteiku.app>");
+    config.mail_reply_to = env_or("ANTEIKU_MAIL_REPLY_TO", "");
+
+    if (config.smtp_security != "starttls" && config.smtp_security != "tls" && config.smtp_security != "none")
+    {
+        throw std::runtime_error("ANTEIKU_SMTP_SECURITY is starttls, tls or none");
+    }
 
     if (config.database_url.empty())
     {

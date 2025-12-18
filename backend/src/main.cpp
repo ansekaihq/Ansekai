@@ -15,6 +15,7 @@
 #include "anteiku/players/stopped.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/mail/mail.hpp"
 #include "anteiku/rooms/network.hpp"
 #include "anteiku/rooms/rooms.hpp"
 #include "anteiku/scylla/scylla.hpp"
@@ -163,6 +164,10 @@ int main()
 
         anteiku::loops::resume(anteiku::db::thread_connection());
         anteiku::rooms::forget_lost(anteiku::db::thread_connection());
+
+        // Mails to accounts go out in the background, none while the mail server isn't set
+        anteiku::mail::configure(config);
+        std::jthread mail_thread([](std::stop_token stop) { anteiku::mail::run(stop); });
 
         // Matching, and rooms that run on other servers than their games
         std::jthread rooms_thread([](std::stop_token stop) { anteiku::rooms::network::run(stop); });

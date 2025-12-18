@@ -38,6 +38,13 @@ namespace anteiku::core
         std::string scylla_keyspace;
         int scylla_replication;      // Copies of every row in each datacenter, 3 for a real cluster
         std::string scylla_datacenter; // The datacenter near this server, empty lets the driver pick
+        std::string smtp_host;       // Mail server of the mails to accounts, empty sends none
+        uint16_t smtp_port;
+        std::string smtp_security;   // starttls, tls or none
+        std::string smtp_username;
+        std::string smtp_password;
+        std::string mail_from;       // Like Anteiku <no-reply@anteiku.app>
+        std::string mail_reply_to;   // Where answers go, empty leaves them at the sender
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine

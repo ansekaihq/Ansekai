@@ -9,6 +9,8 @@ Usage of the network lives in ScyllaDB, the tests use the container of a develop
 import base64
 from datetime import datetime, timezone
 import ctypes
+import email
+import email.policy
 import hashlib
 import hmac
 import http.client
@@ -17,6 +19,7 @@ import json
 import os
 import re
 import socket
+import socketserver
 import ssl
 import struct
 import subprocess
@@ -40,6 +43,7 @@ TLS_PORT = 4102
 TCP_PORT = 4103
 UDP_PORT = 4104
 GOSSIP_PORT = 4105
+SMTP_PORT = 4106  # A mail server of the tests, it keeps every mail it gets
 SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
 SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "anteiku-scylla-dev")  # Usage of the network lives in this ScyllaDB
 SCYLLA_KEYSPACE = "anteiku_test"
@@ -58,6 +62,75 @@ google_claims = {}
 def jwt(claims):
     payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
     return f"e30.{payload}.signature"
+
+
+mails = []
+mails_lock = threading.Lock()
+
+
+class FakeSmtp(socketserver.StreamRequestHandler):
+    """Speaks just enough SMTP for curl and keeps what arrives."""
+
+    def reply(self, line):
+        self.wfile.write(line.encode() + b"\r\n")
+
+    def handle(self):
+        self.reply("220 tests")
+        recipients = []
+
+        while True:
+            line = self.rfile.readline()
+
+            if not line:
+                return
+
+            command = line.decode(errors="replace").strip()
+            verb = command.split(" ")[0].upper()
+
+            if verb in ("EHLO", "HELO"):
+                self.wfile.write(b"250-tests\r\n250 8BITMIME\r\n")
+            elif verb == "RCPT":
+                recipients.append(command.split("<", 1)[1].rstrip(">"))
+                self.reply("250 OK")
+            elif verb == "DATA":
+                self.reply("354 go on")
+                data = b""
+
+                while not data.endswith(b"\r\n.\r\n"):
+                    data += self.rfile.readline()
+
+                message = email.message_from_bytes(data[:-5], policy=email.policy.default)
+
+                with mails_lock:
+                    mails.append({"to": recipients[:], "kind": message["X-Anteiku-Mail"], "subject": str(message["Subject"]), "message": message})
+
+                recipients.clear()
+                self.reply("250 kept")
+            elif verb == "QUIT":
+                self.reply("221 bye")
+                return
+            else:
+                self.reply("250 OK")
+
+
+def mail_to(address, kind, seconds=10):
+    # The outbox is read every few seconds, a mail takes a moment
+    ending = time.time() + seconds
+
+    while time.time() < ending:
+        with mails_lock:
+            found = [mail for mail in mails if address in mail["to"] and mail["kind"] == kind]
+
+        if found:
+            return found[-1]
+
+        time.sleep(0.2)
+
+    return None
+
+
+def mail_text(mail):
+    return mail["message"].get_body(preferencelist=("plain",)).get_content()
 
 
 class FakeGoogle(http.server.BaseHTTPRequestHandler):
@@ -138,6 +211,42 @@ def wait_for_server(port=PORT):
             time.sleep(0.05)
 
     check(False, "server starts")
+
+
+def test_mails():
+    # Mails to an account: the sign up, every sign in, games and changes of how players sign in
+    address = "mail.owner@example.com"
+    status, headers, _ = call("POST", "/api/auth/register", {"email": address, "password": "a good password", "displayName": "Mira"})
+    owner = session_cookie(headers)
+    check(status == 201, "an account for mails")
+    welcome = mail_to(address, "welcome")
+    check(welcome is not None and welcome["subject"] == "Welcome to Anteiku", f"a welcome mail, got {welcome and welcome['subject']}")
+    message = welcome["message"]
+    check(message["From"] == "Anteiku <no-reply@anteiku.test>" and message["Reply-To"] == "support@anteiku.test", "it comes from the address of the config")
+    check("Hi Mira," in mail_text(welcome) and "Open the panel" in mail_text(welcome) and "<h1" in message.get_body(preferencelist=("html",)).get_content(), "text and HTML")
+
+    # The frontend tells the address of its visitor, this machine before the setup
+    call("POST", "/api/auth/login", {"email": address, "password": "a good password"}, extra={"X-Anteiku-Client": "127.0.0.9"})
+    signed = mail_to(address, "signed_in")
+    check(signed is not None and "127.0.0.9" in mail_text(signed), f"a sign in is told with the address the frontend saw, got {signed and mail_text(signed)}")
+    check(call("POST", "/api/auth/login", {"email": address, "password": "wrong password"})[0] == 401, "a wrong password")
+
+    game_id = json.loads(create_game(owner, "Mail Game")[2])["game"]["id"]
+    created = mail_to(address, "game_created")
+    check(created is not None and created["subject"] == "Mail Game is ready", "a new game is told")
+    call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)
+    changed = mail_to(address, "security_changed")
+    check(changed is not None and "Guest was turned on" in mail_text(changed), f"a change of sign in is told, got {changed and mail_text(changed)}")
+    call("POST", "/api/game/tokens", {"gameId": game_id, "type": "jwt_hs256", "days": 7}, cookie=owner)
+    ending = time.time() + 10
+
+    while time.time() < ending and not any(mail["kind"] == "security_changed" and "last 7 days" in mail_text(mail) for mail in list(mails)):
+        time.sleep(0.2)
+
+    check(any(mail["kind"] == "security_changed" and "last 7 days" in mail_text(mail) for mail in list(mails)), "so is a change of tokens")
+    call("POST", "/api/game/delete", {"gameId": game_id, "name": "Mail Game"}, cookie=owner)
+    deleted = mail_to(address, "game_deleted")
+    check(deleted is not None and "go for good on" in mail_text(deleted), "a deleted game is told with the day it goes")
 
 
 def test_accounts():
@@ -4078,6 +4187,7 @@ def test_pre_registration(admin, path):
     status, body, headers = register("wait.one@example.com")
     check(status == 202 and body["preRegistration"] == {"email": "wait.one@example.com", "status": "pending"} and "Set-Cookie" not in headers, f"a sign up waits, got {status} {body}")
     check(register("wait.one@example.com", name="Again")[0] == 202, "asking again only waits")
+    check(mail_to("wait.one@example.com", "pre_registered") is not None, "a pre-registration is told")
     check(register("bad", )[0] == 400 and register("short@example.com", password="x")[0] == 400, "the form is checked like a sign up")
     check(login("wait.one@example.com") == (403, {"error": "pre_registration_pending"}), "the one who asked learns that it waits")
     check(login("wait.one@example.com", "wrong password")[1]["error"] == "invalid_credentials", "a wrong password learns nothing")
@@ -4096,6 +4206,7 @@ def test_pre_registration(admin, path):
 
     # Letting in makes the account with the password of the form
     check(decide(first, "approve")[0] == 200, "approve")
+    check(mail_to("wait.one@example.com", "pre_approved") is not None, "approval is told")
     status, body = login("wait.one@example.com")
     check(status == 200 and body["user"]["displayName"] == "Again", f"the account opens with its own password, got {status} {body}")
     check(requests("approved")["requests"][0]["email"] == "wait.one@example.com" and requests()["counts"]["approved"] == 1, "it moves to approved")
@@ -4103,9 +4214,20 @@ def test_pre_registration(admin, path):
 
     # Turning away keeps the request so it can't ask again, the admin can still change its mind
     check(decide(second, "reject")[0] == 200, "reject")
+    check(mail_to("wait.two@example.com", "pre_rejected") is not None, "a rejection is told")
     check(login("wait.two@example.com") == (403, {"error": "pre_registration_rejected"}), "the one turned away learns it")
     check(register("wait.two@example.com")[1].get("error") == "pre_registration_rejected", "and can't ask again")
     check(decide(second, "approve")[0] == 200 and login("wait.two@example.com")[0] == 200, "the admin changes its mind")
+
+    # The admin gives a plan and holds an account, the owner hears both
+    user_id = login("wait.one@example.com")[1]["user"]["id"]
+    check(call("POST", "/api/admin/users/plan", {"userId": user_id, "plan": "studio"}, cookie=admin, extra=head)[0] == 200, "give a plan")
+    check(mail_to("wait.one@example.com", "plan_changed") is not None, "a new plan is told")
+    check(call("POST", "/api/admin/users/hold", {"userId": user_id, "status": "suspended", "days": 3, "reason": "checking"}, cookie=admin, extra=head)[0] == 200, "hold it")
+    held = mail_to("wait.one@example.com", "account_held")
+    check(held is not None and "checking" in mail_text(held), "a hold is told with its reason")
+    check(call("POST", "/api/admin/users/hold", {"userId": user_id, "status": "active", "days": None, "reason": ""}, cookie=admin, extra=head)[0] == 200, "lift it")
+    check(mail_to("wait.one@example.com", "account_released") is not None, "and so is the end of it")
 
     # Off again, sign ups make accounts at once
     check(settings(preRegistration=False) == 200, "turn pre-registration off")
@@ -4885,6 +5007,10 @@ def main():
 
     google = http.server.ThreadingHTTPServer(("127.0.0.1", GOOGLE_PORT), FakeGoogle)
     threading.Thread(target=google.serve_forever, daemon=True).start()
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    smtp = socketserver.ThreadingTCPServer(("127.0.0.1", SMTP_PORT), FakeSmtp)
+    smtp.daemon_threads = True
+    threading.Thread(target=smtp.serve_forever, daemon=True).start()
 
     environment = {
         **os.environ,
@@ -4896,6 +5022,14 @@ def main():
         "GOOGLE_CLIENT_SECRET": "test-secret",
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
         "ANTEIKU_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
+        # Mails go to the server of the tests, never to the real one a developer put in .env
+        "ANTEIKU_SMTP_HOST": "127.0.0.1",
+        "ANTEIKU_SMTP_PORT": str(SMTP_PORT),
+        "ANTEIKU_SMTP_SECURITY": "none",
+        "ANTEIKU_SMTP_USERNAME": "",
+        "ANTEIKU_SMTP_PASSWORD": "",
+        "ANTEIKU_MAIL_FROM": "Anteiku <no-reply@anteiku.test>",
+        "ANTEIKU_MAIL_REPLY_TO": "support@anteiku.test",
     }
 
     certificate = tempfile.TemporaryDirectory()
@@ -4941,6 +5075,7 @@ def main():
             return
 
         test_accounts()
+        test_mails()
         test_sql_injection()
         test_google()
         test_order()

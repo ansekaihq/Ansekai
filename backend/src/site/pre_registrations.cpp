@@ -3,6 +3,7 @@
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/mail/mail.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -153,6 +154,7 @@ namespace
 
             // The password stays, the admin can still change its mind and let it in later
             database.query("UPDATE pre_registrations SET status = 'rejected', decided_at = now() WHERE id = $1", {text_field(body, "id")});
+            anteiku::mail::send(database, *row[0], anteiku::mail::templates::kPreRejected, {{"name", *row[1]}});
 
             return {.body = "{}"};
         }
@@ -193,6 +195,7 @@ namespace
         }
 
         database.query("UPDATE pre_registrations SET status = 'approved', password_hash = NULL, decided_at = now() WHERE id = $1", {text_field(body, "id")});
+        anteiku::mail::send(database, *row[0], anteiku::mail::templates::kPreApproved, {{"name", *row[1]}});
 
         return {.body = "{}"};
     }
@@ -219,6 +222,7 @@ Response anteiku::site::pre_register(Database &database, const std::string &emai
     database.query("INSERT INTO pre_registrations (email, display_name, password_hash) VALUES ($1, $2, $3) "
                    "ON CONFLICT (email) DO UPDATE SET display_name = $2, password_hash = $3, status = 'pending', created_at = now(), decided_at = NULL",
                    {email, display_name, anteiku::auth::hash_password(password)});
+    anteiku::mail::send(database, email, anteiku::mail::templates::kPreRegistered, {{"name", display_name}});
 
     return waiting(email);
 }
@@ -238,6 +242,7 @@ std::string anteiku::site::pre_register_google(Database &database, const std::st
     database.query("INSERT INTO pre_registrations (email, display_name, google_id) VALUES ($1, $2, $3) "
                    "ON CONFLICT (email) DO UPDATE SET display_name = $2, google_id = $3, status = 'pending', decided_at = NULL",
                    {email, display_name, google_id});
+    anteiku::mail::send(database, email, anteiku::mail::templates::kPreRegistered, {{"name", display_name}});
 
     return "pending";
 }
