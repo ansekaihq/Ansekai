@@ -240,13 +240,13 @@ def test_mails():
     call("POST", "/api/game/tokens", {"gameId": game_id, "type": "jwt_hs256", "days": 7}, cookie=owner)
     ending = time.time() + 10
 
-    while time.time() < ending and not any(mail["kind"] == "security_changed" and "last 7 days" in mail_text(mail) for mail in list(mails)):
+    while time.time() < ending and not any(mail["kind"] == "security_changed" and "7 days" in mail_text(mail) for mail in list(mails)):
         time.sleep(0.2)
 
-    check(any(mail["kind"] == "security_changed" and "last 7 days" in mail_text(mail) for mail in list(mails)), "so is a change of tokens")
+    check(any(mail["kind"] == "security_changed" and "7 days" in mail_text(mail) for mail in list(mails)), "so is a change of tokens")
     call("POST", "/api/game/delete", {"gameId": game_id, "name": "Mail Game"}, cookie=owner)
     deleted = mail_to(address, "game_deleted")
-    check(deleted is not None and "go for good on" in mail_text(deleted), "a deleted game is told with the day it goes")
+    check(deleted is not None and "Gone for good on" in mail_text(deleted), "a deleted game is told with the day it goes")
 
 
 def test_accounts():
