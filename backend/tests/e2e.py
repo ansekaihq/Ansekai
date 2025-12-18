@@ -224,6 +224,10 @@ def test_mails():
     message = welcome["message"]
     check(message["From"] == "Anteiku <no-reply@anteiku.test>" and message["Reply-To"] == "support@anteiku.test", "it comes from the address of the config")
     check("Hi Mira," in mail_text(welcome) and "Open the panel" in mail_text(welcome) and "<h1" in message.get_body(preferencelist=("html",)).get_content(), "text and HTML")
+    pictures = [part for part in message.walk() if part["Content-ID"]]
+    html = message.get_body(preferencelist=("html",)).get_content()
+    check({part["Content-ID"] for part in pictures} == {"<logo@anteiku>", "<login@anteiku>"} and "cid:login@anteiku" in html and "/mail/" not in html,
+          "the pictures travel inside the mail")
 
     # The frontend tells the address of its visitor, this machine before the setup
     call("POST", "/api/auth/login", {"email": address, "password": "a good password"}, extra={"X-Anteiku-Client": "127.0.0.9"})

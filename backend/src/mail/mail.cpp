@@ -11,6 +11,9 @@
 #include <condition_variable>
 #include <ctime>
 #include <format>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -367,7 +370,7 @@ namespace
 
     // A rounded card in the colors of the site, with a character on its colored top
     // Tables and inline styles, mail apps ignore most of CSS, the fonts of the site come where the app allows them
-    std::string html_of(const Content &content, bool tr, const std::string &site, const std::string &reply_to)
+    std::string html_of(const Content &content, bool tr, const std::string &site, const std::string &reply_to, bool logo, bool with_character)
     {
         const std::string body_font = "'DM Sans',Helvetica,Arial,sans-serif";
         const std::string display_font = "'Fredoka','DM Sans',Helvetica,Arial,sans-serif";
@@ -383,11 +386,11 @@ namespace
 
         if (!content.facts.empty())
         {
-            facts = "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:6px 0 18px;border-radius:18px;background:#f6f3ee\">";
+            facts = "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:6px 0 18px;border-radius:18px;background:rgba(23,21,31,0.045);border-collapse:separate\">";
 
             for (std::size_t index = 0; index < content.facts.size(); index++)
             {
-                std::string border = index + 1 < content.facts.size() ? "border-bottom:2px solid #ffffff;" : "";
+                std::string border = index + 1 < content.facts.size() ? "border-bottom:1px solid rgba(23,21,31,0.07);" : "";
 
                 facts += "<tr><td style=\"padding:13px 18px;" + border + "font-family:" + body_font + ";font-size:13px;color:#7a7585;width:38%\">" + escape(content.facts[index].first) +
                          "</td><td style=\"padding:13px 18px;" + border + "font-family:" + body_font + ";font-size:15px;font-weight:700;color:#17151f\">" + escape(content.facts[index].second) +
@@ -403,12 +406,12 @@ namespace
                                                           ";font-size:16px;font-weight:600;color:#ffffff;text-decoration:none\">" + escape(content.button) + " &rarr;</a></td></tr></table>";
 
         std::string note = content.note.empty() ? ""
-                                                : "<p style=\"margin:18px 0 0;padding:14px 16px;border-radius:16px;background:#faf8f5;font-family:" + body_font +
+                                                : "<p style=\"margin:18px 0 0;padding:14px 16px;border-radius:16px;background:rgba(23,21,31,0.035);font-family:" + body_font +
                                                       ";font-size:14px;line-height:1.55;color:#5d5966\">" + escape(content.note) + "</p>";
 
-        std::string character = content.character.empty() ? ""
-                                                          : "<img src=\"" + escape(site + "/mail/" + content.character + ".png") +
-                                                                "\" width=\"120\" alt=\"\" style=\"display:block;width:120px;height:auto;border:0\">";
+        std::string character = !with_character ? ""
+                                                : "<img src=\"cid:" + content.character + "@anteiku\" width=\"120\" alt=\"\" style=\"display:block;width:120px;height:auto;border:0\">";
+        std::string mark = !logo ? "" : "<td style=\"vertical-align:middle;padding-right:9px\"><img src=\"cid:logo@anteiku\" width=\"28\" height=\"28\" alt=\"\" style=\"display:block;border:0\"></td>";
 
         std::string footer = tr ? "Bu maili Anteiku hesabınla ilgili olduğu için aldın." : "You get this mail because it is about your Anteiku account.";
         std::string host = site.substr(site.find("://") == std::string::npos ? 0 : site.find("://") + 3);
@@ -417,24 +420,23 @@ namespace
         return "<!doctype html><html lang=\"" + std::string(tr ? "tr" : "en") +
                "\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light\">"
                "<link href=\"https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Fredoka:wght@600&display=swap\" rel=\"stylesheet\"></head>"
-               "<body style=\"margin:0;padding:0;background:#f6f3ee\">"
+               "<body style=\"margin:0;padding:0\">"
                "<div style=\"display:none;max-height:0;overflow:hidden\">" + escape(content.lines.size() > 1 ? content.lines[1] : content.title) + "</div>"
-               "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#f6f3ee\"><tr><td align=\"center\" style=\"padding:32px 14px 40px\">"
+               "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td align=\"center\" style=\"padding:24px 14px 32px\">"
                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:540px\">"
                // The name of the site on top, like the header of the site
-               "<tr><td style=\"padding:0 6px 18px\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>"
-               "<td style=\"vertical-align:middle\"><img src=\"" + escape(site + "/mail/logo.png") + "\" width=\"30\" height=\"30\" alt=\"\" style=\"display:block;border:0\"></td>"
-               "<td style=\"vertical-align:middle;padding-left:9px;font-family:" + display_font + ";font-size:22px;font-weight:600;color:#17151f\">Anteiku</td>"
+               "<tr><td style=\"padding:0 6px 18px\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>" +
+               mark + "<td style=\"vertical-align:middle;font-family:" + display_font + ";font-size:22px;font-weight:600;color:#17151f\">Anteiku</td>"
                "</tr></table></td></tr>"
                // The card: a colored top with the title and a character, then the text
-               "<tr><td style=\"border-radius:30px;background:#ffffff;overflow:hidden\">"
+               "<tr><td>"
                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>"
-               "<td style=\"padding:30px 0 0 32px;background:" + content.tone.band + ";border-radius:30px 0 0 0;vertical-align:bottom\">"
+               "<td style=\"padding:30px 0 0 32px;background:" + content.tone.band + ";border-radius:28px 0 0 28px;vertical-align:bottom\">"
                "<p style=\"margin:0 0 8px;font-family:" + body_font + ";font-size:13px;font-weight:700;color:" + content.tone.accent + "\">" + escape(content.kicker) + "</p>"
                "<h1 style=\"margin:0 0 28px;font-family:" + display_font + ";font-size:28px;line-height:1.12;font-weight:600;color:#17151f\">" + escape(content.title) + "</h1></td>"
-               "<td width=\"150\" style=\"padding:18px 22px 0 0;background:" + content.tone.band + ";border-radius:0 30px 0 0;vertical-align:bottom\" align=\"right\">" + character + "</td>"
+               "<td width=\"150\" style=\"padding:18px 22px 0 0;background:" + content.tone.band + ";border-radius:0 28px 28px 0;vertical-align:bottom\" align=\"right\">" + character + "</td>"
                "</tr></table>"
-               "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td style=\"padding:28px 32px 32px\">" +
+               "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td style=\"padding:26px 32px 8px\">" +
                paragraphs + facts + button + note +
                "</td></tr></table></td></tr>"
                // What the mail is about and where to ask
@@ -463,6 +465,30 @@ namespace
         return content.note.empty() ? text : text + content.note + "\n";
     }
 
+    // The pictures go inside the mail, a mail app shows them without reaching the site, a server on localhost too
+    const std::string &picture(const std::string &name)
+    {
+        static std::mutex pictures_mutex;
+        static std::map<std::string, std::string> pictures;
+        std::scoped_lock lock(pictures_mutex);
+        auto found = pictures.find(name);
+
+        if (found == pictures.end())
+        {
+            std::ifstream file(std::string(ANTEIKU_SOURCE_DIR "/mail/") + name + ".png", std::ios::binary);
+
+            found = pictures.emplace(name, std::string(std::istreambuf_iterator<char>(file), {})).first;
+        }
+
+        return found->second;
+    }
+
+    std::string attachment(const std::string &boundary, const std::string &name)
+    {
+        return "--" + boundary + "\r\nContent-Type: image/png; name=\"" + name + ".png\"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <" + name +
+               "@anteiku>\r\nContent-Disposition: inline; filename=\"" + name + ".png\"\r\n\r\n" + wrapped(base64(picture(name)));
+    }
+
     std::string message_of(const anteiku::core::Config &config, const std::string &to, const std::string &template_name, const Content &content, bool tr)
     {
         std::string boundary = "anteiku-" + anteiku::auth::random_token(12);
@@ -481,7 +507,17 @@ namespace
                               "Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n\r\n";
 
         message += "--" + boundary + "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + wrapped(base64(plain_of(content)));
-        message += "--" + boundary + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + wrapped(base64(html_of(content, tr, config.public_url, address_of(config.mail_reply_to))));
+        // The HTML and its pictures belong together, a mail app that only reads text skips all of them
+        std::string related = "anteiku-" + anteiku::auth::random_token(12);
+        bool logo = !picture("logo").empty();
+        bool character = !content.character.empty() && !picture(content.character).empty();
+
+        message += "--" + boundary + "\r\nContent-Type: multipart/related; boundary=\"" + related + "\"\r\n\r\n";
+        message += "--" + related + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+                   wrapped(base64(html_of(content, tr, config.public_url, address_of(config.mail_reply_to), logo, character)));
+        message += logo ? attachment(related, "logo") : "";
+        message += character ? attachment(related, content.character) : "";
+        message += "--" + related + "--\r\n";
         message += "--" + boundary + "--\r\n";
 
         return message;
