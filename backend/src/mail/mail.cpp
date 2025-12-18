@@ -325,7 +325,6 @@ namespace
     std::string html_of(const Content &content, bool tr, const std::string &site, const std::string &reply_to, bool logo)
     {
         const std::string body_font = "'DM Sans',Helvetica,Arial,sans-serif";
-        // Fredoka misses some Turkish letters, it only writes the name of the site
         const std::string display_font = "'Fredoka','DM Sans',Helvetica,Arial,sans-serif";
         std::string paragraphs;
 
@@ -355,8 +354,8 @@ namespace
 
         std::string button = content.button.empty() ? ""
                                                     : "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:8px 0 4px\"><tr><td style=\"border-radius:999px;background:#17151f\">"
-                                                      "<a href=\"" + escape(content.link) + "\" style=\"display:inline-block;padding:14px 28px;font-family:" + body_font +
-                                                          ";font-size:16px;font-weight:700;color:#ffffff;text-decoration:none\">" + escape(content.button) + " &rarr;</a></td></tr></table>";
+                                                      "<a href=\"" + escape(content.link) + "\" style=\"display:inline-block;padding:14px 28px;font-family:" + display_font +
+                                                          ";font-size:16px;font-weight:600;color:#ffffff;text-decoration:none\">" + escape(content.button) + " &rarr;</a></td></tr></table>";
 
         std::string note = content.note.empty() ? ""
                                                 : "<p style=\"margin:18px 0 0;padding:14px 16px;border-radius:16px;background:rgba(23,21,31,0.035);font-family:" + body_font +
