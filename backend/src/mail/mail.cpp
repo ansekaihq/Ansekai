@@ -41,25 +41,11 @@ namespace
     std::mutex mutex;
     std::optional<anteiku::core::Config> server; // Only the mail fields count
 
-    // How a mail looks: its color, the character on top and what it says
-    struct Tone
-    {
-        const char *band;   // The soft color behind the title
-        const char *accent; // The color of the small word above the title
-    };
-
-    constexpr Tone kHappy = {"#e9e5ff", "#5b4bff"};
-    constexpr Tone kGood = {"#dcf2e5", "#1f7a4a"};
-    constexpr Tone kCareful = {"#fbefd2", "#94650c"};
-    constexpr Tone kSad = {"#f9e1e1", "#a83434"};
-
+    // What a mail says, the subject names it and the card shows the rest
     struct Content
     {
         std::string subject;
-        Tone tone = kHappy;
-        std::string character; // A file in /mail of the site, a character of Anteiku
-        std::string kicker;    // A short word above the title
-        std::string title;
+        std::string title; // The first line of the text part
         std::vector<std::string> lines;
         std::vector<std::pair<std::string, std::string>> facts; // Shown in a box, like the time and the address of a sign in
         std::string button;
@@ -186,13 +172,10 @@ namespace
 
         if (template_name == anteiku::mail::templates::kWelcome)
         {
-            content.tone = kHappy;
-            content.character = "login";
 
             if (tr)
             {
                 content.subject = "Anteiku'ya hoş geldin";
-                content.kicker = "Hesabın hazır";
                 content.title = "Hoş geldin!";
                 content.lines.push_back("Hesabın açıldı. İlk oyununu oluştur, SDK sayfasındaki anahtarla birkaç dakikada ilk çağrını yap.");
                 content.button = "Panele git";
@@ -200,7 +183,6 @@ namespace
             else
             {
                 content.subject = "Welcome to Anteiku";
-                content.kicker = "Your account is ready";
                 content.title = "Welcome aboard!";
                 content.lines.push_back("Your account is open. Create your first game and make your first call with the key on its SDK page in a few minutes.");
                 content.button = "Open the panel";
@@ -210,10 +192,7 @@ namespace
         }
         else if (template_name == anteiku::mail::templates::kSignedIn)
         {
-            content.tone = kCareful;
-            content.character = "dashboard";
             content.subject = tr ? "Hesabına giriş yapıldı" : "New sign in to your account";
-            content.kicker = tr ? "Güvenlik" : "Security";
             content.title = tr ? "Yeni bir giriş" : "A new sign in";
             content.lines.push_back(tr ? "Anteiku hesabına az önce giriş yapıldı." : "Someone just signed in to your Anteiku account.");
             content.facts = {{tr ? "Zaman" : "When", text_of(values, "time") + " UTC"}, {tr ? "Adres" : "Address", text_of(values, "address")}};
@@ -221,20 +200,14 @@ namespace
         }
         else if (template_name == anteiku::mail::templates::kPreRegistered)
         {
-            content.tone = kHappy;
-            content.character = "adventure";
             content.subject = tr ? "Ön kaydını aldık" : "We got your pre-registration";
-            content.kicker = tr ? "Ön kayıt" : "Pre-registration";
             content.title = tr ? "Listedesin" : "You're on the list";
             content.lines.push_back(tr ? "Ön kaydını aldık. Admin onayladığında sana yine yazacağız, sonra seçtiğin şifreyle giriş yapabilirsin."
                                        : "We got your pre-registration. We'll write again once it is approved, then sign in with the password you picked.");
         }
         else if (template_name == anteiku::mail::templates::kPreApproved)
         {
-            content.tone = kGood;
-            content.character = "action";
             content.subject = tr ? "Ön kaydın onaylandı" : "Your pre-registration was approved";
-            content.kicker = tr ? "Onaylandı" : "Approved";
             content.title = tr ? "İçeridesin!" : "You're in!";
             content.lines.push_back(tr ? "Ön kaydın onaylandı ve hesabın açıldı. Kayıtta seçtiğin şifreyle giriş yapabilirsin."
                                        : "Your pre-registration was approved and your account is open. Sign in with the password you picked.");
@@ -243,19 +216,13 @@ namespace
         }
         else if (template_name == anteiku::mail::templates::kPreRejected)
         {
-            content.tone = kSad;
-            content.character = "empty";
             content.subject = tr ? "Ön kaydın hakkında" : "About your pre-registration";
-            content.kicker = tr ? "Ön kayıt" : "Pre-registration";
             content.title = tr ? "Bu sefer olmadı" : "Not this time";
             content.lines.push_back(tr ? "Üzgünüz, ön kaydın şu an için onaylanmadı." : "We're sorry, your pre-registration wasn't approved for now.");
         }
         else if (template_name == anteiku::mail::templates::kGameCreated)
         {
-            content.tone = kHappy;
-            content.character = "rpg";
             content.subject = tr ? game + " oluşturuldu" : game + " is ready";
-            content.kicker = tr ? "Yeni oyun" : "New game";
             content.title = game;
             content.lines.push_back(tr ? "Oyunun hazır. Oyun anahtarı panelde SDK sayfasında." : "Your game is ready. Its game key is on the SDK page of the panel.");
             content.facts = {{tr ? "Oyun" : "Game", game}};
@@ -270,10 +237,7 @@ namespace
         }
         else if (template_name == anteiku::mail::templates::kGameDeleted)
         {
-            content.tone = kSad;
-            content.character = "empty";
             content.subject = tr ? game + " silindi" : game + " was deleted";
-            content.kicker = tr ? "Oyun silindi" : "Game deleted";
             content.title = game;
             content.lines.push_back(tr ? "Oyun silindi. Oyuncuları giriş yapamaz ve döngüleri durdu." : "The game was deleted. Its players can't sign in and its loops stopped.");
             content.facts = {{tr ? "Tamamen silinir" : "Gone for good on", text_of(values, "purge")}};
@@ -302,10 +266,7 @@ namespace
                 change = tr ? "Oyuncu token ayarları değişti." : "The token settings of players changed.";
             }
 
-            content.tone = kCareful;
-            content.character = "survival";
             content.subject = tr ? game + " için güvenlik ayarı değişti" : "A security setting of " + game + " changed";
-            content.kicker = game;
             content.title = tr ? "Bir güvenlik ayarı değişti" : "A security setting changed";
             content.lines.push_back(change);
             content.facts.insert(content.facts.begin(), {tr ? "Oyun" : "Game", game});
@@ -317,10 +278,7 @@ namespace
         {
             std::string plan = text_of(values, "plan");
 
-            content.tone = kGood;
-            content.character = "action";
             content.subject = tr ? "Planın değişti" : "Your plan changed";
-            content.kicker = tr ? "Plan" : "Plan";
             content.title = tr ? "Yeni planın " + plan : "Your plan is now " + plan;
             content.lines.push_back(tr ? "Bütün oyunların yeni limitleri hemen kullanıyor." : "Every game of yours uses its limits right away.");
             content.button = tr ? "Panele git" : "Open the panel";
@@ -332,10 +290,7 @@ namespace
             std::string until = text_of(values, "until");
             std::string reason = text_of(values, "reason");
 
-            content.tone = kSad;
-            content.character = "empty";
             content.subject = tr ? "Hesabın hakkında" : "About your account";
-            content.kicker = tr ? "Hesap" : "Account";
             content.title = banned ? (tr ? "Hesabın kapatıldı" : "Your account was banned") : (tr ? "Hesabın askıya alındı" : "Your account was suspended");
             content.lines.push_back(tr ? "Oyunların durdu, oyuncuları şu an bağlanamıyor. Hesabından hiçbir şey silinmedi."
                                        : "Your games stopped and their players can't connect now. Nothing of your account was deleted.");
@@ -350,10 +305,7 @@ namespace
         }
         else if (template_name == anteiku::mail::templates::kAccountReleased)
         {
-            content.tone = kGood;
-            content.character = "login";
             content.subject = tr ? "Hesabın yeniden açıldı" : "Your account is open again";
-            content.kicker = tr ? "Hesap" : "Account";
             content.title = tr ? "Tekrar hoş geldin" : "Welcome back";
             content.lines.push_back(tr ? "Hesabın yeniden açıldı, oyunların çalışıyor." : "Your account is open again and your games run.");
             content.button = tr ? "Panele git" : "Open the panel";
@@ -368,11 +320,12 @@ namespace
         return content;
     }
 
-    // A rounded card in the colors of the site, with a character on its colored top
+    // The name of the site on top and the text under it, nothing between them
     // Tables and inline styles, mail apps ignore most of CSS, the fonts of the site come where the app allows them
-    std::string html_of(const Content &content, bool tr, const std::string &site, const std::string &reply_to, bool logo, bool with_character)
+    std::string html_of(const Content &content, bool tr, const std::string &site, const std::string &reply_to, bool logo)
     {
         const std::string body_font = "'DM Sans',Helvetica,Arial,sans-serif";
+        // Fredoka misses some Turkish letters, it only writes the name of the site
         const std::string display_font = "'Fredoka','DM Sans',Helvetica,Arial,sans-serif";
         std::string paragraphs;
 
@@ -402,15 +355,13 @@ namespace
 
         std::string button = content.button.empty() ? ""
                                                     : "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:8px 0 4px\"><tr><td style=\"border-radius:999px;background:#17151f\">"
-                                                      "<a href=\"" + escape(content.link) + "\" style=\"display:inline-block;padding:14px 28px;font-family:" + display_font +
-                                                          ";font-size:16px;font-weight:600;color:#ffffff;text-decoration:none\">" + escape(content.button) + " &rarr;</a></td></tr></table>";
+                                                      "<a href=\"" + escape(content.link) + "\" style=\"display:inline-block;padding:14px 28px;font-family:" + body_font +
+                                                          ";font-size:16px;font-weight:700;color:#ffffff;text-decoration:none\">" + escape(content.button) + " &rarr;</a></td></tr></table>";
 
         std::string note = content.note.empty() ? ""
                                                 : "<p style=\"margin:18px 0 0;padding:14px 16px;border-radius:16px;background:rgba(23,21,31,0.035);font-family:" + body_font +
                                                       ";font-size:14px;line-height:1.55;color:#5d5966\">" + escape(content.note) + "</p>";
 
-        std::string character = !with_character ? ""
-                                                : "<img src=\"cid:" + content.character + "@anteiku\" width=\"120\" alt=\"\" style=\"display:block;width:120px;height:auto;border:0\">";
         std::string mark = !logo ? "" : "<td style=\"vertical-align:middle;padding-right:9px\"><img src=\"cid:logo@anteiku\" width=\"28\" height=\"28\" alt=\"\" style=\"display:block;border:0\"></td>";
 
         std::string footer = tr ? "Bu maili Anteiku hesabınla ilgili olduğu için aldın." : "You get this mail because it is about your Anteiku account.";
@@ -425,18 +376,11 @@ namespace
                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td align=\"center\" style=\"padding:24px 14px 32px\">"
                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:540px\">"
                // The name of the site on top, like the header of the site
-               "<tr><td style=\"padding:0 6px 18px\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>" +
+               "<tr><td style=\"padding:0 6px 16px;border-bottom:1px solid rgba(23,21,31,0.1)\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>" +
                mark + "<td style=\"vertical-align:middle;font-family:" + display_font + ";font-size:22px;font-weight:600;color:#17151f\">Anteiku</td>"
                "</tr></table></td></tr>"
-               // The card: a colored top with the title and a character, then the text
                "<tr><td>"
-               "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>"
-               "<td style=\"padding:30px 0 0 32px;background:" + content.tone.band + ";border-radius:28px 0 0 28px;vertical-align:bottom\">"
-               "<p style=\"margin:0 0 8px;font-family:" + body_font + ";font-size:13px;font-weight:700;color:" + content.tone.accent + "\">" + escape(content.kicker) + "</p>"
-               "<h1 style=\"margin:0 0 28px;font-family:" + display_font + ";font-size:28px;line-height:1.12;font-weight:600;color:#17151f\">" + escape(content.title) + "</h1></td>"
-               "<td width=\"150\" style=\"padding:18px 22px 0 0;background:" + content.tone.band + ";border-radius:0 28px 28px 0;vertical-align:bottom\" align=\"right\">" + character + "</td>"
-               "</tr></table>"
-               "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td style=\"padding:26px 32px 8px\">" +
+               "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td style=\"padding:22px 6px 8px\">" +
                paragraphs + facts + button + note +
                "</td></tr></table></td></tr>"
                // What the mail is about and where to ask
@@ -510,13 +454,11 @@ namespace
         // The HTML and its pictures belong together, a mail app that only reads text skips all of them
         std::string related = "anteiku-" + anteiku::auth::random_token(12);
         bool logo = !picture("logo").empty();
-        bool character = !content.character.empty() && !picture(content.character).empty();
 
         message += "--" + boundary + "\r\nContent-Type: multipart/related; boundary=\"" + related + "\"\r\n\r\n";
         message += "--" + related + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
-                   wrapped(base64(html_of(content, tr, config.public_url, address_of(config.mail_reply_to), logo, character)));
+                   wrapped(base64(html_of(content, tr, config.public_url, address_of(config.mail_reply_to), logo)));
         message += logo ? attachment(related, "logo") : "";
-        message += character ? attachment(related, content.character) : "";
         message += "--" + related + "--\r\n";
         message += "--" + boundary + "--\r\n";
 
