@@ -120,6 +120,12 @@ namespace
             name = email.substr(0, email.find('@'));
         }
 
+        // With pre-registration on the admin lets every new account in by hand
+        if (anteiku::site::settings()->pre_registration)
+        {
+            return anteiku::site::pre_register(anteiku::db::thread_connection(), email, name, password);
+        }
+
         auto user = anteiku::auth::create_user(anteiku::db::thread_connection(), email, name, password);
 
         if (!user)
@@ -154,7 +160,10 @@ namespace
 
         if (!user)
         {
-            return error_response(401, "invalid_credentials");
+            // Someone who only left a request learns where it stands instead of a wrong password
+            std::string state = anteiku::site::pre_registration_state(anteiku::db::thread_connection(), email, password);
+
+            return error_response(state.empty() ? 401 : 403, state.empty() ? "invalid_credentials" : "pre_registration_" + state);
         }
 
         if (user->hold == "banned")
@@ -261,6 +270,13 @@ namespace
         if (!anteiku::site::settings()->sign_up && database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty())
         {
             return failed("signup_disabled");
+        }
+
+        // A new Google account waits like any other sign up when the admin lets accounts in by hand
+        if (anteiku::site::settings()->pre_registration && database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty() &&
+            database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
+        {
+            return failed(anteiku::site::pre_register_google(database, profile->id, email, name) == "rejected" ? "pre_registration_rejected" : "pre_registration_pending");
         }
 
         if (anteiku::auth::google_user(database, profile->id, email, name, user) == anteiku::auth::GoogleLogin::EmailTaken)

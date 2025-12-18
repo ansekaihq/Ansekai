@@ -33,6 +33,7 @@ namespace anteiku::site
         std::string certificate;    // JSON, signed by the main
         std::string member_secret;  // Only on a node, it proves to the main who this server is
         bool unlimited = false;     // Everyone has the unlimited plan, nobody pays
+        bool pre_registration = false; // A sign up waits for the admin instead of making an account
     };
 
     // Read the settings from the database, it runs at start and after every change
@@ -53,6 +54,18 @@ namespace anteiku::site
 
     // Add the routes of /api/site, /api/setup and /api/admin, the config must live as long as the router
     void add_routes(http::Router &router, const core::Config &config);
+
+    // With pre-registration on, a sign up leaves a request for the admin, the answer tells it so
+    http::Response pre_register(db::Database &database, const std::string &email, const std::string &display_name, const std::string &password);
+
+    // The same for someone who came with Google, the result is the state of its request: pending or rejected
+    std::string pre_register_google(db::Database &database, const std::string &google_id, const std::string &email, const std::string &display_name);
+
+    // Where the request of a password that matches it stands, empty when there is none, a sign in that failed tells it
+    std::string pre_registration_state(db::Database &database, const std::string &email, const std::string &password);
+
+    // Add the routes of the pre-registrations on the admin side: the list, letting someone in and turning someone away
+    void add_pre_registration_routes(http::Router &router);
 
     // Add the routes of the docs: the published ones for the docs site, and writing them on the admin side
     void add_doc_routes(http::Router &router);

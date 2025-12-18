@@ -13,6 +13,7 @@ export type Site = {
   content: unknown;
   role: "main" | "node"; // A node has no site, every page of it is missing
   unlimited?: boolean; // Everyone has every limit lifted, there are no plans to buy
+  preRegistration?: boolean; // A sign up leaves a request that the admin lets in
 };
 
 export const backendUrl = process.env.ANTEIKU_BACKEND_URL ?? "http://127.0.0.1:4000";

@@ -85,6 +85,7 @@ namespace
                 {"signUp", settings.sign_up},
                 {"role", settings.role},
                 {"unlimited", settings.unlimited},
+                {"preRegistration", settings.pre_registration},
                 {"content", json::parse(settings.content, nullptr, false)}};
     }
 
@@ -241,11 +242,19 @@ namespace
         }
 
         bool everyone = unlimited != body.end() ? unlimited->get<bool>() : was_unlimited;
+        auto pre_registration = body.find("preRegistration");
+
+        if (pre_registration != body.end() && !pre_registration->is_boolean())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        bool waitlist = pre_registration != body.end() ? pre_registration->get<bool>() : anteiku::site::settings()->pre_registration;
         auto flag = [&body](const char *name) { return std::string(body[name].get<bool>() ? "true" : "false"); };
         auto &database = anteiku::db::thread_connection();
 
-        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5, unlimited = $6",
-                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp"), everyone ? "true" : "false"});
+        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5, unlimited = $6, pre_registration = $7",
+                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp"), everyone ? "true" : "false", waitlist ? "true" : "false"});
         anteiku::site::load(database);
 
         if (everyone != was_unlimited)
@@ -295,7 +304,7 @@ namespace
  */
 void anteiku::site::load(db::Database &database)
 {
-    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited "
+    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration "
                                "FROM site_settings");
 
     if (rows.empty())
@@ -308,6 +317,7 @@ void anteiku::site::load(db::Database &database)
                                                            *row[8], *row[9], *row[10], *row[11], *row[12], *row[13], *row[14], *row[15], *row[16], *row[17]});
 
     loaded->unlimited = *row[18] == "t";
+    loaded->pre_registration = *row[19] == "t";
 
     // Only the main decides it, a node learns the plan of every account from the main
     anteiku::auth::set_everyone_unlimited(loaded->unlimited && loaded->role == "main");

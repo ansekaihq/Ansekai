@@ -12,8 +12,9 @@ import styles from "./login.module.css";
 
 type Mode = "signin" | "signup";
 
-export function AuthForm({ words, signUpOpen }: { words: Dictionary["login"]; signUpOpen: boolean }) {
+export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictionary["login"]; signUpOpen: boolean; preRegistration: boolean }) {
   const redirectError = useSearchParams().get("error");
+  const waitingFromGoogle = redirectError === "pre_registration_pending";
 
   const [mode, setMode] = useState<Mode>("signin");
   const [displayName, setDisplayName] = useState("");
@@ -23,8 +24,9 @@ export function AuthForm({ words, signUpOpen }: { words: Dictionary["login"]; si
   const [pending, setPending] = useState(false);
   const [typingPassword, setTypingPassword] = useState(false);
   const [error, setError] = useState<string | null>(
-    redirectError ? (words.errors[redirectError] ?? words.fallback) : null,
+    redirectError && !waitingFromGoogle ? (words.errors[redirectError] ?? words.fallback) : null,
   );
+  const [waitingFor, setWaitingFor] = useState<string | null>(null); // The email of a pre-registration that just went in
 
   const signingUp = mode === "signup";
 
@@ -44,6 +46,14 @@ export function AuthForm({ words, signUpOpen }: { words: Dictionary["login"]; si
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password, displayName }),
       });
+
+      // With pre-registration on a sign up only leaves a request, there is no session to go on with
+      if (response.status === 202) {
+        setWaitingFor(email);
+        setPassword("");
+        setPending(false);
+        return;
+      }
 
       if (response.ok) {
         irisNavigate("/dashboard");
@@ -72,14 +82,42 @@ export function AuthForm({ words, signUpOpen }: { words: Dictionary["login"]; si
       />
 
       <div className={styles.card}>
-      <h1 className={styles.title}>{signingUp ? words.joinTitle : words.backTitle}</h1>
+      {waitingFor ? (
+        <div className={styles.done} role="status">
+          <span className={styles.doneMark} aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m5 12.5 4.5 4.5L19 7.5" />
+            </svg>
+          </span>
+          <h1 className={styles.title}>{words.preDoneTitle}</h1>
+          <p>{words.preDoneText.replace("{email}", waitingFor)}</p>
+          <button
+            className={`button ${styles.submit}`}
+            type="button"
+            onClick={() => {
+              setWaitingFor(null);
+              changeMode("signin");
+            }}
+          >
+            {words.preBack}
+          </button>
+        </div>
+      ) : (
+      <>
+      <h1 className={styles.title}>{signingUp ? (preRegistration ? words.preTitle : words.joinTitle) : words.backTitle}</h1>
+
+      {waitingFromGoogle && (
+        <p className={styles.notice} role="status">
+          {words.errors.pre_registration_pending}
+        </p>
+      )}
 
       <div className={styles.tabs} data-mode={mode} role="group" aria-label={words.tabs}>
         <button type="button" aria-pressed={!signingUp} onClick={() => changeMode("signin")}>
           {words.signIn}
         </button>
         <button type="button" aria-pressed={signingUp} disabled={!signUpOpen} title={signUpOpen ? undefined : words.closedSignUp} onClick={() => changeMode("signup")}>
-          {words.create}
+          {preRegistration ? words.preRegister : words.create}
         </button>
       </div>
 
@@ -100,6 +138,8 @@ export function AuthForm({ words, signUpOpen }: { words: Dictionary["login"]; si
       </p>
 
       <form className={styles.form} onSubmit={submit}>
+        {signingUp && preRegistration && <p className={styles.hint}>{words.preHint}</p>}
+
         <div className={styles.collapse} data-open={signingUp}>
           <label className={styles.field}>
             <span>{words.name}</span>
@@ -160,9 +200,11 @@ export function AuthForm({ words, signUpOpen }: { words: Dictionary["login"]; si
         </p>
 
         <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
-          {pending ? words.wait : signingUp ? words.create : words.signIn}
+          {pending ? words.wait : signingUp ? (preRegistration ? words.preSend : words.create) : words.signIn}
         </button>
       </form>
+      </>
+      )}
       </div>
     </div>
   );

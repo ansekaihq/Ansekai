@@ -4040,6 +4040,76 @@ def test_docs(admin, path):
     check(change("delete", {"id": created})[0] == 404, "once")
 
 
+def test_pre_registration(admin, path):
+    head = {"X-Anteiku-Admin": path}
+
+    def site():
+        return json.loads(call("GET", "/api/site")[2])
+
+    def settings(**values):
+        now = site()
+        body = {key: now[key] for key in ("public", "landing", "signIn", "signUp", "language")}
+        return call("POST", "/api/admin/settings", {**body, **values}, cookie=admin, extra=head)[0]
+
+    def register(email, password="a good password", name="Waiting One"):
+        status, headers, text = call("POST", "/api/auth/register", {"email": email, "password": password, "displayName": name})
+        return status, json.loads(text) if text else {}, headers
+
+    def login(email, password="a good password"):
+        status, _, text = call("POST", "/api/auth/login", {"email": email, "password": password})
+        return status, json.loads(text) if text else {}
+
+    def requests(status="pending"):
+        status_code, _, text = call("GET", f"/api/admin/pre-registrations?status={status}", cookie=admin, extra=head)
+        return json.loads(text) if status_code == 200 else None
+
+    def decide(request_id, decision, cookie=admin, extra=head):
+        status, _, text = call("POST", "/api/admin/pre-registrations/decide", {"id": request_id, "decision": decision}, cookie=cookie, extra=extra)
+        return status, json.loads(text) if text else {}
+
+    check(site()["preRegistration"] is False and settings(signIn=True, signUp=True) == 200, "pre-registration starts off")
+    check(settings(preRegistration="yes") == 400, "pre-registration is a boolean")
+    check(settings(preRegistration=True) == 200 and site()["preRegistration"] is True, "turn pre-registration on")
+    check(settings() == 200 and site()["preRegistration"] is True, "a setting left out stays")
+
+    # A sign up only leaves a request, nobody is signed in
+    status, body, headers = register("wait.one@example.com")
+    check(status == 202 and body["preRegistration"] == {"email": "wait.one@example.com", "status": "pending"} and "Set-Cookie" not in headers, f"a sign up waits, got {status} {body}")
+    check(register("wait.one@example.com", name="Again")[0] == 202, "asking again only waits")
+    check(register("bad", )[0] == 400 and register("short@example.com", password="x")[0] == 400, "the form is checked like a sign up")
+    check(login("wait.one@example.com") == (403, {"error": "pre_registration_pending"}), "the one who asked learns that it waits")
+    check(login("wait.one@example.com", "wrong password")[1]["error"] == "invalid_credentials", "a wrong password learns nothing")
+    check(register("site.user@example.com")[1].get("error") == "email_taken", "an account that is there")
+
+    # Only the admin sees and decides
+    check(call("GET", "/api/admin/pre-registrations", cookie=admin)[0] == 404, "the list needs the path of the admin side")
+    listed = requests()
+    check(listed["counts"]["pending"] == 1 and [(item["email"], item["displayName"], item["method"]) for item in listed["requests"]] == [("wait.one@example.com", "Again", "email")],
+          f"the admin sees the request, got {listed}")
+    first = listed["requests"][0]["id"]
+    register("wait.two@example.com", name="Waiting Two")
+    second = next(item["id"] for item in requests()["requests"] if item["email"] == "wait.two@example.com")
+    check(decide(first, "maybe")[0] == 400 and decide("00000000-0000-0000-0000-000000000000", "approve")[0] == 404, "a decision is approve or reject")
+    check(decide(first, "approve", extra={})[0] == 404, "only the admin decides")
+
+    # Letting in makes the account with the password of the form
+    check(decide(first, "approve")[0] == 200, "approve")
+    status, body = login("wait.one@example.com")
+    check(status == 200 and body["user"]["displayName"] == "Again", f"the account opens with its own password, got {status} {body}")
+    check(requests("approved")["requests"][0]["email"] == "wait.one@example.com" and requests()["counts"]["approved"] == 1, "it moves to approved")
+    check(decide(first, "reject")[1].get("error") == "already_approved", "an account that is in stays in")
+
+    # Turning away keeps the request so it can't ask again, the admin can still change its mind
+    check(decide(second, "reject")[0] == 200, "reject")
+    check(login("wait.two@example.com") == (403, {"error": "pre_registration_rejected"}), "the one turned away learns it")
+    check(register("wait.two@example.com")[1].get("error") == "pre_registration_rejected", "and can't ask again")
+    check(decide(second, "approve")[0] == 200 and login("wait.two@example.com")[0] == 200, "the admin changes its mind")
+
+    # Off again, sign ups make accounts at once
+    check(settings(preRegistration=False) == 200, "turn pre-registration off")
+    status, _, headers = register("open.again@example.com")
+    check(status == 201 and "Set-Cookie" in headers, "a sign up makes an account again")
+
 def test_network(admin, path):
     def network(extra=None):
         status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Anteiku-Admin": path, **(extra or {})})
@@ -4861,6 +4931,8 @@ def main():
                 test_network(*test_site())  # The network needs the setup of the main first
             elif os.environ["E2E_ONLY"] == "test_docs":
                 test_docs(*test_site())
+            elif os.environ["E2E_ONLY"] == "test_pre_registration":
+                test_pre_registration(*test_site())
             else:
                 globals()[os.environ["E2E_ONLY"]]()
             print("ok")
@@ -4895,6 +4967,7 @@ def main():
         test_plugin_settings()
         admin, path = test_site()
         test_docs(admin, path)
+        test_pre_registration(admin, path)
         test_network(admin, path)  # Last, the setup changes what every request sees
         print("ok")
     finally:

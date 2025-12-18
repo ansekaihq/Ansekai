@@ -9,7 +9,7 @@ const missing = "/_/missing";
 const pages = new Set(["", "dashboard", "login", "setup"]);
 
 // The pages of the admin side below its home
-const adminPages = new Set(["setup", "landing", "docs", "network", "users", "observe"]);
+const adminPages = new Set(["setup", "landing", "docs", "network", "users", "pre-registrations", "observe"]);
 
 // Decides before any page renders: setup first, then who may see the site at all
 export async function proxy(request: NextRequest) {

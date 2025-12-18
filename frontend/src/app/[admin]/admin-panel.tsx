@@ -21,8 +21,9 @@ import { DashboardNav } from "../dashboard/dashboard-nav";
 import { SignOutButton } from "../dashboard/sign-out-button";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
+import { PreRegistrations } from "./pre-registrations";
 
-type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "observe";
+type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "observe";
 
 type Observed = {
   server: { name: string; role: string; region: string; software: string; format: number; uptime: number };
@@ -826,7 +827,7 @@ function Observe({ adminPath, words, language }: { adminPath: string; words: Wor
 }
 
 export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Tab; network?: NetworkState }) {
-  const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, unlimited: state.unlimited ?? false, language: state.language });
+  const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, unlimited: state.unlimited ?? false, preRegistration: state.preRegistration ?? false, language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
   const [editing, setEditing] = useState<Language>(state.language);
   const [content, setContent] = useState<LandingContent>(() => landingContent(state.language, state.content));
@@ -921,6 +922,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                 items: [
                   { href: `/${state.adminPath}/network`, icon: "network", label: words.network },
                   { href: `/${state.adminPath}/users`, icon: "users", label: words.users },
+                  { href: `/${state.adminPath}/pre-registrations`, icon: "waitlist", label: words.preRegistrations },
                   { href: `/${state.adminPath}/observe`, icon: "observe", label: words.observe },
                 ],
               },
@@ -928,10 +930,11 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
           />
 
           <div className={styles.content}>
-            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : words.site}</h1>
-            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : words.text}</p>
+            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : words.site}</h1>
+            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : words.text}</p>
 
             {tab === "docs" && <DocsEditor adminPath={state.adminPath} words={words.docsWords} language={settings.language} />}
+            {tab === "pre-registrations" && <PreRegistrations adminPath={state.adminPath} words={words.preWords} language={settings.language} open={settings.preRegistration} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
 
@@ -988,6 +991,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                   [
                     ["signIn", words.signIn, words.signInText],
                     ["signUp", words.signUp, words.signUpText],
+                    ["preRegistration", words.preRegistration, words.preRegistrationText],
                     ["unlimited", words.unlimited, words.unlimitedText],
                   ] as const
                 ).map(([key, label, text]) => (

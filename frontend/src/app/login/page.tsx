@@ -27,7 +27,7 @@ async function LeaveIfSignedIn() {
 async function Form() {
   const site = await getSite();
 
-  return <AuthForm words={dictionaries[site.language].login} signUpOpen={site.signUp} />;
+  return <AuthForm words={dictionaries[site.language].login} signUpOpen={site.signUp} preRegistration={Boolean(site.preRegistration)} />;
 }
 
 export default function LoginPage() {
