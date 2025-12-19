@@ -1,0 +1,151 @@
+#include "anteiku/site/site.hpp"
+
+#include "anteiku/auth/routes.hpp"
+#include "anteiku/loops/loops.hpp"
+#include "anteiku/network/homes.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <string_view>
+
+/**
+ * Usings
+ */
+using anteiku::http::error_response;
+using anteiku::http::Request;
+using anteiku::http::Response;
+using anteiku::http::RouteMode;
+using anteiku::http::Router;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr int kUsersPerPage = 50;
+constexpr int kMaxHoldDays = 3650;
+constexpr std::size_t kMaxReason = 300;
+
+#define ANTEIKU_ISO(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+
+// Columns of a row of the list, the counts leave deleted games apart
+#define ANTEIKU_USER_ROW                                                                                                                   \
+    "u.id, COALESCE(u.email, ''), u.display_name, COALESCE(u.username, ''), u.plan, u.is_admin, " ANTEIKU_ISO("u.created_at") ", "       \
+    "CASE WHEN u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now()) THEN u.status ELSE 'active' END, "            \
+    "COALESCE(" ANTEIKU_ISO("u.status_until") ", ''), u.status_reason, "                                                                \
+    "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NULL), "                                                \
+    "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NOT NULL)"
+
+namespace
+{
+    json user_row(const anteiku::db::Row &row)
+    {
+        return {{"id", *row[0]},
+                {"email", *row[1]},
+                {"displayName", *row[2]},
+                {"username", *row[3]},
+                {"plan", *row[4]},
+                {"isAdmin", *row[5] == "t"},
+                {"createdAt", *row[6]},
+                {"status", *row[7]},
+                {"statusUntil", row[8]->empty() || *row[7] == "active" ? json(nullptr) : json(*row[8])},
+                {"statusReason", *row[7] == "active" ? "" : *row[9]},
+                {"games", std::stoll(*row[10])},
+                {"deletedGames", std::stoll(*row[11])}};
+    }
+
+    // Every account with its games, newest first, a word looks in emails, names and usernames
+    Response list(const Request &request)
+    {
+        if (!anteiku::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        std::string search = request.query_value("search");
+        int page = std::max(0, std::atoi(request.query_value("page").c_str()));
+        auto &database = anteiku::db::thread_connection();
+        std::string where = "WHERE $1 = '' OR u.email ILIKE '%' || $1 || '%' OR u.display_name ILIKE '%' || $1 || '%' OR u.username ILIKE '%' || $1 || '%'";
+        json users = json::array();
+
+        for (const auto &row : database.query("SELECT " ANTEIKU_USER_ROW " FROM users u " + where + " ORDER BY u.created_at DESC LIMIT $2 OFFSET $3",
+                                              {search, std::to_string(kUsersPerPage), std::to_string(page * kUsersPerPage)}))
+        {
+            users.push_back(user_row(row));
+        }
+
+        auto total = database.query("SELECT count(*) FROM users u " + where, {search});
+
+        return {.body = json{{"users", users}, {"total", std::stoll(*total.front()[0])}, {"perPage", kUsersPerPage}}.dump()};
+    }
+
+    // Suspend or ban an account for some days or for good, or lift it, nothing of the account is deleted
+    // A suspended account looks at its panel and changes nothing, a banned one can't sign in, the games of both stop everywhere
+    Response hold(const Request &request)
+    {
+        if (!anteiku::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("status") ||
+            !body["status"].is_string())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string user = body["userId"].get<std::string>();
+        std::string status = body["status"].get<std::string>();
+        std::string reason = body.contains("reason") && body["reason"].is_string() ? body["reason"].get<std::string>() : "";
+        bool forever = !body.contains("days") || body["days"].is_null();
+        int days = !forever && body["days"].is_number_integer() ? body["days"].get<int>() : 0;
+
+        if ((status != "active" && status != "suspended" && status != "banned") || (!forever && (days < 1 || days > kMaxHoldDays)) || reason.size() > kMaxReason)
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        auto target = database.query("SELECT is_admin FROM users WHERE id::text = $1", {user});
+
+        if (target.empty())
+        {
+            return error_response(404, "user_not_found");
+        }
+
+        // The admin is the one who lifts holds, it can't hold itself out
+        if (*target.front()[0] == "t")
+        {
+            return error_response(400, "cannot_hold_admin");
+        }
+
+        database.query("UPDATE users SET status = $2, status_until = CASE WHEN $3 = '' THEN NULL ELSE now() + ($3 || ' days')::interval END, status_reason = $4 "
+                       "WHERE id::text = $1",
+                       {user, status, status == "active" || forever ? "" : std::to_string(days), status == "active" ? "" : reason});
+
+        if (status == "banned")
+        {
+            database.query("DELETE FROM sessions WHERE user_id::text = $1", {user});
+        }
+
+        // Games here stop now, the homes of the others hear it with the account, a home that is down hears it with the next change
+        if (status != "active")
+        {
+            anteiku::loops::stop_games_of(user);
+        }
+
+        anteiku::network::homes::push_user(database, user);
+
+        return {.body = json{{"user", user_row(database.query("SELECT " ANTEIKU_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
+    }
+} // namespace
+
+/**
+ * Add the routes of the accounts on the admin side
+ */
+void anteiku::site::add_user_routes(Router &router)
+{
+    router.add("GET", "/api/admin/users", [](const Request &request) { return list(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/users/hold", [](const Request &request) { return hold(request); }, RouteMode::Blocking);
+}

@@ -75,11 +75,20 @@ int main()
         server.router().set_gate(anteiku::site::gate);
 
         anteiku::site::add_routes(server.router(), config);
+        anteiku::site::add_user_routes(server.router());
         anteiku::network::add_routes(server.router(), config);
         anteiku::network::homes::add_routes(server.router());
 
         // The panel of the main reaches games on other servers through their homes
-        server.router().set_forward(anteiku::network::homes::forward);
+        server.router().set_forward([](const Request &request)
+        {
+            if (auto held = anteiku::auth::refuse_held(request))
+            {
+                return held;
+            }
+
+            return anteiku::network::homes::forward(request);
+        });
         anteiku::auth::add_routes(server.router(), config);
         anteiku::games::add_routes(server.router());
         anteiku::players::add_routes(server.router(), config, sessions);

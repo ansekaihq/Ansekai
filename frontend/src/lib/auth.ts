@@ -13,6 +13,7 @@ export type User = {
   gameLimit: number | null; // Null means no limit
   isAdmin: boolean;
   adminPath?: string; // Only the admin gets it
+  hold: { status: "suspended" | "banned"; until: string | null } | null; // The admin held the account, until null means for good
 };
 
 export type Game = {

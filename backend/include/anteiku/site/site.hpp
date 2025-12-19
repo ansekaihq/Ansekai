@@ -52,4 +52,7 @@ namespace anteiku::site
 
     // Add the routes of /api/site, /api/setup and /api/admin, the config must live as long as the router
     void add_routes(http::Router &router, const core::Config &config);
+
+    // Add the routes of the accounts on the admin side: the list with their games, suspending and banning
+    void add_user_routes(http::Router &router);
 } // namespace anteiku::site

@@ -46,12 +46,18 @@ namespace
                            config.secure_cookies ? "; Secure" : "");
     }
 
+    Response banned(const User &user)
+    {
+        return {.status = 403, .body = json{{"error", "account_banned"}, {"until", user.hold_until.empty() ? json(nullptr) : json(user.hold_until)}}.dump()};
+    }
+
     json user_json(const User &user)
     {
         auto limit = anteiku::auth::find_plan(user.plan)->game_limit;
 
         json body = {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", user.plan},
-                     {"gameLimit", limit ? json(*limit) : json(nullptr)}, {"isAdmin", user.is_admin}};
+                     {"gameLimit", limit ? json(*limit) : json(nullptr)}, {"isAdmin", user.is_admin},
+                     {"hold", user.hold.empty() ? json(nullptr) : json{{"status", user.hold}, {"until", user.hold_until.empty() ? json(nullptr) : json(user.hold_until)}}}};
 
         // Only the admin learns where its side is
         if (user.is_admin)
@@ -149,6 +155,11 @@ namespace
         if (!user)
         {
             return error_response(401, "invalid_credentials");
+        }
+
+        if (user->hold == "banned")
+        {
+            return banned(*user);
         }
 
         // Closed sign in never locks the admin out, it is the one who opens it again
@@ -257,6 +268,11 @@ namespace
             return failed("email_taken");
         }
 
+        if (user.hold == "banned")
+        {
+            return failed("account_banned");
+        }
+
         std::string token = anteiku::auth::create_session(database, user.id);
 
         Response response = redirect_response(config.public_url + "/dashboard");
@@ -308,7 +324,8 @@ std::optional<User> anteiku::auth::request_user(const Request &request)
 
         const auto &row = rows.front();
 
-        return User{*row[0], *row[1], *row[2], *row[3], *row[4], false};
+        // The main already turned away what a held account may not do, the node only needs who it is
+        return User{*row[0], *row[1], *row[2], *row[3], *row[4], false, "", ""};
     }
 
     std::string_view token = request.cookie(kSessionCookie);
@@ -332,4 +349,26 @@ void anteiku::auth::add_routes(Router &router, const Config &config)
     router.add("GET", "/api/auth/me", [](const Request &request) { return me(request); }, RouteMode::Blocking);
     router.add("GET", "/api/auth/google", [&config](const Request &) { return google_start(config); });
     router.add("GET", "/api/auth/google/callback", [&config](const Request &request) { return google_callback(config, request); }, RouteMode::Blocking);
+}
+
+/**
+ * Refuse a change of the panel from an account the admin suspended
+ */
+std::optional<Response> anteiku::auth::refuse_held(const Request &request)
+{
+    bool panel = request.path == "/api/games" || request.path == "/api/plan" || request.path == "/api/game" || request.path.starts_with("/api/game/");
+
+    if (request.method == "GET" || !panel)
+    {
+        return std::nullopt;
+    }
+
+    auto user = request_user(request);
+
+    if (!user || user->hold != "suspended")
+    {
+        return std::nullopt;
+    }
+
+    return Response{.status = 403, .body = json{{"error", "account_suspended"}, {"until", user->hold_until.empty() ? json(nullptr) : json(user->hold_until)}}.dump()};
 }

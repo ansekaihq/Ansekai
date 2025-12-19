@@ -14,6 +14,9 @@ namespace anteiku::auth
     // Get the user of the session cookie, it runs a query so it needs a blocking route
     std::optional<User> request_user(const http::Request &request);
 
+    // A suspended account looks at its panel but changes nothing, empty means that the request can go on
+    std::optional<http::Response> refuse_held(const http::Request &request);
+
     // Answer with the user and start a session in the cookie
     http::Response signed_in(const core::Config &config, const User &user, int status);
 

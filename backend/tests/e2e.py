@@ -3222,6 +3222,7 @@ def test_network(admin, path):
         homes = test_homes(admin, node_url)
         test_quotas(admin, node_url, homes)
         test_delete_games(admin, node_url)
+        test_holds(admin, path, node_url)
 
         # The node remembers what it is after a restart
         stop_node(node)
@@ -3629,6 +3630,59 @@ def test_delete_games(admin, node_url):
     check(node_sql(f"SELECT count(*) FROM players WHERE game_id = '{far}'") == "0", "its players are gone")
     check(node_sql(f"SELECT count(*) FROM games WHERE id = '{far}'") == "1" and main_sql(f"SELECT name FROM games WHERE id = '{far}'") == "Doomed Far",
           "the record of the game stays")
+
+
+def test_holds(admin, path, node_url):
+    held = new_account("held.owner@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=held)[0] == 200, "a plan for the account that will be held")
+    status, _, text = call("POST", "/api/games", {"name": "Held Game", "region": "Europe"}, cookie=held)
+    game = json.loads(text)["game"]["id"]
+    key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={game}", cookie=held)[2])["game"]["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=held)[0] == 200, "its game takes players")
+    account = {"email": "player.of.held@example.com", "password": "a good password"}
+    check(call("POST", "/api/players/register", account, extra=key, base=node_url)[0] == 201, "a player on the home of the game")
+    user = json.loads(call("GET", "/api/auth/me", cookie=held)[2])["user"]["id"]
+    admin_id = json.loads(call("GET", "/api/auth/me", cookie=admin)[2])["user"]["id"]
+
+    def hold(target, status, days=None, reason=""):
+        status_code, _, text = call("POST", "/api/admin/users/hold", {"userId": target, "status": status, "days": days, "reason": reason}, cookie=admin,
+                                    extra={"X-Anteiku-Admin": path})
+        return status_code, json.loads(text)
+
+    def player_login():
+        status_code, _, text = call("POST", "/api/players/login", account, extra=key, base=node_url)
+        return status_code, json.loads(text)
+
+    status, _, text = call("GET", "/api/admin/users?search=held.owner", cookie=admin, extra={"X-Anteiku-Admin": path})
+    listed = json.loads(text)
+    check(status == 200 and listed["total"] == 1 and listed["users"][0]["games"] == 1 and listed["users"][0]["status"] == "active", "the admin sees the account and its games")
+    check(call("GET", "/api/admin/users", cookie=held, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin sees the accounts")
+    check(hold(admin_id, "banned")[1].get("error") == "cannot_hold_admin", "the admin can't hold itself out")
+
+    # Suspended: the games stop everywhere, the panel looks but changes nothing
+    status, body = hold(user, "suspended", 7, "unpaid bill")
+    check(status == 200 and body["user"]["status"] == "suspended" and body["user"]["statusUntil"] and body["user"]["statusReason"] == "unpaid bill", "suspend for a week")
+    check(player_login()[1].get("error") == "game_stopped", "the home stops the games of a suspended account")
+    check(call("GET", f"/api/game?id={game}", cookie=held)[0] == 200, "a suspended account still sees its panel")
+    status, _, text = call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": False}, cookie=held)
+    check(status == 403 and json.loads(text)["error"] == "account_suspended", "but changes nothing")
+    check(json.loads(call("GET", "/api/auth/me", cookie=held)[2])["user"]["hold"]["status"] == "suspended", "and learns why")
+
+    check(hold(user, "active")[0] == 200 and player_login()[0] == 200, "lifting the hold starts the games again")
+
+    # Banned for good: no sign in, no session, the games stop
+    check(hold(user, "banned", None, "cheating")[1]["user"]["statusUntil"] is None, "ban for good")
+    check(call("GET", "/api/auth/me", cookie=held)[0] == 401, "a banned account is signed out")
+    status, _, text = call("POST", "/api/auth/login", {"email": "held.owner@example.com", "password": "a good password"})
+    check(status == 403 and json.loads(text)["error"] == "account_banned", "and can't sign in")
+    check(player_login()[1].get("error") == "game_stopped", "its games stop")
+
+    # A hold whose time passed counts as none, everywhere at once
+    for run in (main_sql, node_sql):
+        run(f"UPDATE users SET status_until = now() - interval '1 minute' WHERE id = '{user}'")
+
+    check(player_login()[0] == 200, "a hold that ran out starts the games again")
+    check(call("POST", "/api/auth/login", {"email": "held.owner@example.com", "password": "a good password"})[0] == 200, "and lets the account in")
 
 
 def start_node_again(process, index):

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Logo } from "@/components/logo";
 import { Segmented } from "@/components/ui/segmented";
@@ -12,7 +12,24 @@ import type { AdminState, NetworkState } from "@/lib/site-fetch";
 
 import styles from "./admin.module.css";
 
-type Tab = "setup" | "site" | "landing" | "network";
+type Tab = "setup" | "site" | "landing" | "network" | "users";
+
+type Account = {
+  id: string;
+  email: string;
+  displayName: string;
+  username: string;
+  plan: string;
+  isAdmin: boolean;
+  createdAt: string;
+  status: "active" | "suspended" | "banned";
+  statusUntil: string | null;
+  statusReason: string;
+  games: number;
+  deletedGames: number;
+};
+
+const holdDays = [1, 7, 30, null] as const; // Null holds for good
 
 // The first words of a section, so a closed row still tells what it holds
 function previewOf(value: Json): string {
@@ -268,6 +285,178 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   );
 }
 
+// Every account with its games, the admin suspends or bans one for a while or for good
+function Users({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [list, setList] = useState<{ users: Account[]; total: number; perPage: number } | null>(null);
+  const [version, setVersion] = useState(0);
+  const [holding, setHolding] = useState<{ account: Account; status: "suspended" | "banned" } | null>(null);
+  const [days, setDays] = useState<number | null>(7);
+  const [reason, setReason] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      fetch(`/api/admin/users?${new URLSearchParams({ search, page: String(page) })}`, { headers: { "X-Anteiku-Admin": adminPath }, signal: controller.signal })
+        .then((response) => (response.ok ? (response.json() as Promise<{ users: Account[]; total: number; perPage: number }>) : null))
+        .then((body) => body && setList(body))
+        .catch(() => {});
+    }, 200);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [adminPath, search, page, version]);
+
+  async function change(account: Account, status: Account["status"], holdFor: number | null, why: string) {
+    setFailed(false);
+
+    try {
+      const response = await fetch("/api/admin/users/hold", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        body: JSON.stringify({ userId: account.id, status, days: holdFor, reason: why }),
+      });
+
+      if (!response.ok) {
+        setFailed(true);
+        return;
+      }
+
+      modal.current?.close();
+      setVersion((known) => known + 1);
+    } catch {
+      setFailed(true);
+    }
+  }
+
+  function startHold(account: Account, status: "suspended" | "banned") {
+    setHolding({ account, status });
+    setDays(status === "suspended" ? 7 : null);
+    setReason("");
+    setFailed(false);
+    modal.current?.showModal();
+  }
+
+  const pages = list ? Math.max(1, Math.ceil(list.total / list.perPage)) : 1;
+
+  return (
+    <>
+      <input className={styles.search} type="search" value={search} placeholder={words.searchUsers} aria-label={words.searchUsers} onChange={(event) => {
+        setSearch(event.target.value);
+        setPage(0);
+      }} />
+
+      {list && list.users.length === 0 && <p className={styles.note}>{words.noUsers}</p>}
+
+      {list && list.users.length > 0 && (
+        <ul className={styles.sections}>
+          {list.users.map((account) => (
+            <li key={account.id} className={`${styles.section} ${styles.member}`}>
+              <div>
+                <b>{account.displayName || account.username}</b>
+                <small>
+                  {account.email || account.username} · {account.plan} · {words.gamesCount.replace("{count}", String(account.games))}
+                  {account.deletedGames > 0 ? ` · ${words.deletedCount.replace("{count}", String(account.deletedGames))}` : ""}
+                </small>
+                {account.status !== "active" && (
+                  <small className={styles.problem}>
+                    {words.userStatuses[account.status]}{" "}
+                    {account.statusUntil
+                      ? words.holdUntil.replace("{date}", new Date(account.statusUntil).toLocaleDateString(language))
+                      : words.holdForGood}
+                    {account.statusReason ? ` · ${account.statusReason}` : ""}
+                  </small>
+                )}
+              </div>
+
+              <span className={styles.badges}>
+                <span className={styles.health} data-status={account.status === "active" ? "alive" : account.status === "suspended" ? "suspect" : "dead"}>
+                  {words.userStatuses[account.status]}
+                </span>
+                {!account.isAdmin && account.status === "active" && (
+                  <>
+                    <button className={styles.userAction} type="button" onClick={() => startHold(account, "suspended")}>
+                      {words.suspend}
+                    </button>
+                    <button className={styles.removeMember} type="button" onClick={() => startHold(account, "banned")}>
+                      {words.ban}
+                    </button>
+                  </>
+                )}
+                {account.status !== "active" && (
+                  <button className={styles.userAction} type="button" onClick={() => void change(account, "active", null, "")}>
+                    {words.lift}
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {pages > 1 && (
+        <div className={styles.pager}>
+          <button className={styles.add} type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
+            {words.previous}
+          </button>
+          <span>
+            {page + 1} / {pages}
+          </span>
+          <button className={styles.add} type="button" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
+            {words.next}
+          </button>
+        </div>
+      )}
+
+      <dialog ref={modal} className={styles.holdModal} aria-labelledby="hold-title">
+        {holding && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void change(holding.account, holding.status, days, reason);
+            }}
+          >
+            <h3 id="hold-title">{words.holdTitle[holding.status].replace("{name}", holding.account.displayName || holding.account.email)}</h3>
+            <p className={styles.hint}>{words.holdText[holding.status]}</p>
+
+            <b>{words.duration}</b>
+            <Segmented
+              label={words.duration}
+              value={String(days)}
+              options={holdDays.map((count) => ({
+                id: String(count),
+                label: count === null ? words.forGood : count === 1 ? words.oneDay : words.days.replace("{count}", String(count)),
+              }))}
+              onChange={(value) => setDays(value === "null" ? null : Number(value))}
+            />
+
+            <label className={styles.field}>
+              <span>{words.reason}</span>
+              <input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
+            </label>
+
+            {failed && <p className={styles.problem}>{words.failed}</p>}
+
+            <div className={styles.saveRow}>
+              <button className={styles.add} type="button" onClick={() => modal.current?.close()}>
+                {words.cancel}
+              </button>
+              <button className="button" type="submit">
+                {holding.status === "banned" ? words.ban : words.suspend}
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
+    </>
+  );
+}
+
 export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Tab; network?: NetworkState }) {
   const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
@@ -355,6 +544,9 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
           <Link href={`/${state.adminPath}/network`} aria-current={tab === "network" ? "page" : undefined}>
             {words.network}
           </Link>
+          <Link href={`/${state.adminPath}/users`} aria-current={tab === "users" ? "page" : undefined}>
+            {words.users}
+          </Link>
         </nav>
         <Link className={styles.back} href="/dashboard">
           {dictionaries[settings.language].dashboard.games}
@@ -362,8 +554,10 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
       </header>
 
       <main className={styles.main}>
-        <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : words.title}</h1>
-        <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : words.text}</p>
+        <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : words.title}</h1>
+        <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : words.text}</p>
+
+        {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
 
         {tab === "setup" && (
           <section className={styles.card}>

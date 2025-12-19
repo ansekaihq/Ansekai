@@ -19,11 +19,16 @@ constexpr std::size_t kMaxEmailSize = 254;
 constexpr std::size_t kTokenSize = 32;
 constexpr const char *kSessionLifetime = "30 days";
 
+// The hold of an account as two columns: what it is now and until when, a hold whose time passed reads as none
+#define ANTEIKU_HOLD(prefix)                                                                                                            \
+    "CASE WHEN " prefix "status <> 'active' AND (" prefix "status_until IS NULL OR " prefix "status_until > now()) THEN " prefix "status ELSE '' END, " \
+    "COALESCE(to_char(" prefix "status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '')"
+
 namespace
 {
     User user_from(const anteiku::db::Row &row)
     {
-        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5] == "t"};
+        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5] == "t", *row[6], *row[7]};
     }
 } // namespace
 
@@ -56,7 +61,7 @@ std::optional<User> anteiku::auth::create_user(Database &database, const std::st
     try
     {
         auto rows = database.query("INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) "
-                                   "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin",
+                                   "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANTEIKU_HOLD(""),
                                    {email, display_name, hash_password(password)});
 
         return user_from(rows.front());
@@ -77,17 +82,17 @@ std::optional<User> anteiku::auth::create_user(Database &database, const std::st
  */
 std::optional<User> anteiku::auth::verify_login(Database &database, const std::string &name, const std::string &password)
 {
-    auto rows = database.query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, password_hash FROM users "
+    auto rows = database.query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANTEIKU_HOLD("") ", password_hash FROM users "
                                "WHERE email = $1 OR username = $1",
                                {name});
 
-    if (rows.empty() || !rows.front()[6])
+    if (rows.empty() || !rows.front()[8])
     {
         waste_password_check(password);
         return std::nullopt;
     }
 
-    if (!verify_password(password, *rows.front()[6]))
+    if (!verify_password(password, *rows.front()[8]))
     {
         return std::nullopt;
     }
@@ -103,7 +108,7 @@ std::optional<User> anteiku::auth::create_admin(Database &database, const std::s
     try
     {
         auto rows = database.query("INSERT INTO users (username, display_name, password_hash, is_admin, plan) VALUES ($1, $1, $2, true, 'live') "
-                                   "RETURNING id, '', display_name, plan, username, is_admin",
+                                   "RETURNING id, '', display_name, plan, username, is_admin, '', ''",
                                    {username, hash_password(password)});
 
         return user_from(rows.front());
@@ -125,7 +130,7 @@ std::optional<User> anteiku::auth::create_admin(Database &database, const std::s
 anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const std::string &google_id,
                                                       const std::string &email, const std::string &display_name, User &user)
 {
-    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin FROM identities i "
+    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin, " ANTEIKU_HOLD("u.") " FROM identities i "
                                "JOIN users u ON u.id = i.user_id "
                                "WHERE i.provider = 'google' AND i.provider_user_id = $1",
                                {google_id});
@@ -141,7 +146,7 @@ anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const 
     try
     {
         rows = database.query("INSERT INTO users (email, display_name) VALUES ($1, $2) "
-                              "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin",
+                              "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANTEIKU_HOLD(""),
                               {email, display_name});
 
         user = user_from(rows.front());
@@ -184,12 +189,13 @@ std::string anteiku::auth::create_session(Database &database, const std::string 
  */
 std::optional<User> anteiku::auth::session_user(Database &database, std::string_view token)
 {
-    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin FROM sessions s "
+    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin, " ANTEIKU_HOLD("u.") " FROM sessions s "
                                "JOIN users u ON u.id = s.user_id "
                                "WHERE s.token_hash = $1 AND s.expires_at > now()",
                                {sha256_hex(token)});
 
-    if (rows.empty())
+    // A banned account is signed out everywhere, a suspended one still looks around
+    if (rows.empty() || *rows.front()[6] == "banned")
     {
         return std::nullopt;
     }

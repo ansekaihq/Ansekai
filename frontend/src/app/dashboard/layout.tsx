@@ -22,6 +22,24 @@ async function Chrome() {
   );
 }
 
+// A suspended account sees why nothing changes, a banned one never gets this far
+async function HeldNotice() {
+  const [site, user] = await Promise.all([getSite(), getCurrentUser()]);
+
+  if (!user?.hold) {
+    return null;
+  }
+
+  const words = dictionaries[site.language].dashboard;
+  const until = user.hold.until ? words.until.replace("{date}", new Date(user.hold.until).toLocaleDateString(site.language)) : words.forGood;
+
+  return (
+    <p className={styles.held} role="status">
+      {words.suspended.replace("{until}", until)}
+    </p>
+  );
+}
+
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
   return (
     <div className={styles.page}>
@@ -32,7 +50,12 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
         </Suspense>
       </header>
 
-      <main className={styles.main}>{children}</main>
+      <main className={styles.main}>
+        <Suspense fallback={null}>
+          <HeldNotice />
+        </Suspense>
+        {children}
+      </main>
     </div>
   );
 }

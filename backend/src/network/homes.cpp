@@ -200,7 +200,9 @@ namespace
     // The account as a node keeps it, without its password, nobody signs in on a node
     json user_json(Database &database, const std::string &user_id)
     {
-        auto rows = database.query("SELECT id, email, display_name, username, plan FROM users WHERE id = $1", {user_id});
+        auto rows = database.query("SELECT id, email, display_name, username, plan, status, "
+                                   "to_char(status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), status_reason FROM users WHERE id = $1",
+                                   {user_id});
 
         if (rows.empty())
         {
@@ -210,16 +212,23 @@ namespace
         const auto &row = rows.front();
         auto text = [](const anteiku::db::Value &value) { return value ? json(*value) : json(nullptr); };
 
-        return {{"id", *row[0]}, {"email", text(row[1])}, {"displayName", *row[2]}, {"username", text(row[3])}, {"plan", *row[4]}};
+        // The hold goes along, a node stops the games of a held account by itself
+        return {{"id", *row[0]},         {"email", text(row[1])},       {"displayName", *row[2]}, {"username", text(row[3])},
+                {"plan", *row[4]},       {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]}};
     }
 
     void store_user(Database &database, const json &user)
     {
         auto text = [&user](const char *name) { return user.contains(name) && user[name].is_string() ? anteiku::db::Value(user[name].get<std::string>()) : std::nullopt; };
 
-        database.query("INSERT INTO users (id, email, display_name, username, plan) VALUES ($1, $2, $3, $4, $5) "
-                       "ON CONFLICT (id) DO UPDATE SET email = $2, display_name = $3, username = $4, plan = $5",
-                       {text("id"), text("email"), text("displayName"), text("username"), text("plan")});
+        std::string status = user.contains("status") && user["status"].is_string() ? user["status"].get<std::string>() : "active";
+
+        database.query("INSERT INTO users (id, email, display_name, username, plan, status, status_until, status_reason) "
+                       "VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, COALESCE($8, '')) "
+                       "ON CONFLICT (id) DO UPDATE SET email = $2, display_name = $3, username = $4, plan = $5, status = $6, status_until = $7::timestamptz, "
+                       "status_reason = COALESCE($8, '')",
+                       {text("id"), text("email"), text("displayName"), text("username"), text("plan"),
+                        status == "suspended" || status == "banned" ? status : "active", text("statusUntil"), text("statusReason")});
     }
 
     // The main calls these on a node, each with a ticket for exactly what it does
@@ -312,8 +321,16 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        store_user(anteiku::db::thread_connection(), body);
+        auto &database = anteiku::db::thread_connection();
+
+        store_user(database, body);
         anteiku::loops::apply_plan(ticket->user);
+
+        // A held account: its clients are refused by the access check, its loops stop here
+        if (database.query("SELECT 1 FROM users u WHERE u.id = $1 AND u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now())", {ticket->user}).empty() == false)
+        {
+            anteiku::loops::stop_games_of(ticket->user);
+        }
 
         return {.body = "{}"};
     }

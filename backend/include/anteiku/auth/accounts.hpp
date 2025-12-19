@@ -16,6 +16,8 @@ namespace anteiku::auth
         std::string plan;
         std::string username; // Only the admin has one
         bool is_admin = false;
+        std::string hold;       // Empty, suspended or banned, a hold whose time passed is empty
+        std::string hold_until; // ISO 8601 in UTC, empty while held means for good
     };
 
     // Result of a Google login
