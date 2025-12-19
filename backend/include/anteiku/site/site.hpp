@@ -55,4 +55,7 @@ namespace anteiku::site
 
     // Add the routes of the accounts on the admin side: the list with their games, suspending and banning
     void add_user_routes(http::Router &router);
+
+    // Add the route of the observation page: the health, calls and counts of the network as this server sees them
+    void add_observe_routes(http::Router &router);
 } // namespace anteiku::site

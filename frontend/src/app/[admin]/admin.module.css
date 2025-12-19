@@ -250,6 +250,56 @@
   font-weight: 600;
 }
 
+.observeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.8rem;
+}
+
+.observeCard {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  padding: 1.2rem 1.3rem;
+  border-radius: 1.5rem;
+  background: var(--card);
+}
+
+.observeCard h2 {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.observeCard .hint {
+  margin-top: 0;
+}
+
+.observeBig {
+  font-family: var(--display);
+  font-size: 1.8rem;
+}
+
+.observeNumbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.8rem;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.observeNumbers b {
+  color: var(--ink);
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.member div small + small {
+  margin-top: 0.05rem;
+}
+
 .search {
   width: 100%;
   margin-bottom: 0.8rem;

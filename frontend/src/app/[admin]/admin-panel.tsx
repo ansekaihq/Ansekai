@@ -12,7 +12,24 @@ import type { AdminState, NetworkState } from "@/lib/site-fetch";
 
 import styles from "./admin.module.css";
 
-type Tab = "setup" | "site" | "landing" | "network" | "users";
+type Tab = "setup" | "site" | "landing" | "network" | "users" | "observe";
+
+type Observed = {
+  server: { name: string; role: string; region: string; software: string; format: number; uptime: number };
+  games: { active: number; pending: number; deleted: number; purged: number; held: number; homeNotTold: number };
+  accounts: { total: number; suspended: number; banned: number };
+  scylla: { enabled: boolean; connected: boolean; lastShared: number };
+  members: {
+    name: string;
+    role: string;
+    region: string;
+    self: boolean;
+    status: string;
+    software: string;
+    games: number;
+    calls?: { total: number; failed: number; averageMs: number; inFlight: number; leftAlone: number; lastFailure: number };
+  }[];
+};
 
 type Account = {
   id: string;
@@ -457,6 +474,142 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   );
 }
 
+// Numbers of this server and of every member, asked again every few seconds
+function Observe({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+  const [seen, setSeen] = useState<Observed | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    let active = true;
+
+    const load = () =>
+      fetch("/api/admin/observe", { headers: { "X-Anteiku-Admin": adminPath }, cache: "no-store" })
+        .then((response) => (response.ok ? (response.json() as Promise<Observed>) : null))
+        .then((body) => {
+          if (active && body) {
+            setSeen(body);
+            setNow(Date.now());
+          }
+        })
+        .catch(() => {});
+
+    void load();
+
+    const timer = window.setInterval(() => void load(), 5000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [adminPath]);
+
+  if (!seen) {
+    return null;
+  }
+
+  const format = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+  const ago = (time: number) => {
+    const seconds = Math.max(0, Math.round((now - time) / 1000));
+
+    return seconds < 60 ? format.format(-seconds, "second") : format.format(-Math.round(seconds / 60), "minute");
+  };
+  const uptime = seen.server.uptime < 3600 ? `${Math.floor(seen.server.uptime / 60)} min` : `${Math.floor(seen.server.uptime / 3600)} h ${Math.floor((seen.server.uptime % 3600) / 60)} min`;
+  const numbers = (pairs: [number, string][]) =>
+    pairs.map(([value, label]) => (
+      <span key={label}>
+        <b>{value}</b> {label}
+      </span>
+    ));
+
+  return (
+    <>
+      <div className={styles.observeGrid}>
+        <section className={styles.observeCard}>
+          <h2>{words.thisServerCard}</h2>
+          <p className={styles.observeBig}>v{seen.server.software}</p>
+          <p className={styles.hint}>
+            {words.roles[seen.server.role] ?? seen.server.role} · {seen.server.region} · {words.uptime.replace("{time}", uptime)} ·{" "}
+            {words.format.replace("{format}", String(seen.server.format))}
+          </p>
+        </section>
+
+        <section className={styles.observeCard}>
+          <h2>{words.gamesCard}</h2>
+          <div className={styles.observeNumbers}>
+            {numbers([
+              [seen.games.active, words.active],
+              [seen.games.pending, words.pending],
+              [seen.games.deleted, words.deleted],
+              [seen.games.purged, words.purged],
+              [seen.games.held, words.heldGames],
+              [seen.games.homeNotTold, words.notTold],
+            ])}
+          </div>
+        </section>
+
+        <section className={styles.observeCard}>
+          <h2>{words.accountsCard}</h2>
+          <div className={styles.observeNumbers}>
+            {numbers([
+              [seen.accounts.total, words.total],
+              [seen.accounts.suspended, words.suspendedCount],
+              [seen.accounts.banned, words.bannedCount],
+            ])}
+          </div>
+        </section>
+
+        <section className={styles.observeCard}>
+          <h2>{words.scyllaCard}</h2>
+          {seen.scylla.enabled ? (
+            <>
+              <span className={styles.health} data-status={seen.scylla.connected ? "alive" : "dead"}>
+                {seen.scylla.connected ? words.connected : words.notConnected}
+              </span>
+              {seen.scylla.lastShared > 0 && <p className={styles.hint}>{words.shared.replace("{time}", ago(seen.scylla.lastShared))}</p>}
+            </>
+          ) : (
+            <p className={styles.hint}>{words.off}</p>
+          )}
+        </section>
+      </div>
+
+      <h2 className={styles.subtitle}>{words.members}</h2>
+      <ul className={styles.sections}>
+        {seen.members.map((member) => (
+          <li key={member.name} className={`${styles.section} ${styles.member}`}>
+            <div>
+              <b>{member.name}</b>
+              <small>
+                {member.region} · {words.gamesOn.replace("{count}", String(member.games))}
+                {member.software ? ` · v${member.software}` : ""}
+                {member.self ? ` · ${words.thisServer}` : ""}
+              </small>
+              {!member.self && (
+                <small>
+                  {member.calls
+                    ? words.callsOf
+                        .replace("{calls}", String(member.calls.total))
+                        .replace("{failed}", String(member.calls.failed))
+                        .replace("{average}", String(member.calls.averageMs))
+                    : words.noCalls}
+                </small>
+              )}
+              {member.calls && member.calls.leftAlone > 0 && (
+                <small className={styles.problem}>{words.leftAlone.replace("{seconds}", String(member.calls.leftAlone))}</small>
+              )}
+            </div>
+            <span className={styles.badges}>
+              <span className={styles.health} data-status={member.status}>
+                {words.statuses[member.status] ?? member.status}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Tab; network?: NetworkState }) {
   const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
@@ -547,6 +700,9 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
           <Link href={`/${state.adminPath}/users`} aria-current={tab === "users" ? "page" : undefined}>
             {words.users}
           </Link>
+          <Link href={`/${state.adminPath}/observe`} aria-current={tab === "observe" ? "page" : undefined}>
+            {words.observe}
+          </Link>
         </nav>
         <Link className={styles.back} href="/dashboard">
           {dictionaries[settings.language].dashboard.games}
@@ -554,10 +710,11 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
       </header>
 
       <main className={styles.main}>
-        <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : words.title}</h1>
-        <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : words.text}</p>
+        <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : words.title}</h1>
+        <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : words.text}</p>
 
         {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
+        {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
 
         {tab === "setup" && (
           <section className={styles.card}>

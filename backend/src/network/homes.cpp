@@ -68,7 +68,16 @@ namespace
         int in_flight = 0;
         int failures = 0;
         Clock::time_point open_until = {};
+        int64_t calls = 0;          // Since this process started, the observation page shows them
+        int64_t failed = 0;         // Calls that got no answer, or were refused here because the member was left alone or busy
+        int64_t milliseconds = 0;   // Of the calls that got an answer
+        int64_t last_failure = 0;   // Milliseconds since 1970
     };
+
+    int64_t wall_ms()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    }
 
     std::mutex breakers_mutex;
     std::map<std::string, Breaker> breakers;
@@ -478,6 +487,14 @@ std::expected<Answer, Response> anteiku::network::homes::call_member(const std::
         std::scoped_lock lock(breakers_mutex);
         Breaker &breaker = breakers[home];
 
+        breaker.calls++;
+
+        if (Clock::now() < breaker.open_until || breaker.in_flight >= kMaxInFlight)
+        {
+            breaker.failed++;
+            breaker.last_failure = wall_ms();
+        }
+
         if (Clock::now() < breaker.open_until)
         {
             return std::unexpected(node_down(home));
@@ -491,6 +508,7 @@ std::expected<Answer, Response> anteiku::network::homes::call_member(const std::
         breaker.in_flight++;
     }
 
+    auto started = Clock::now();
     Answer answer = call(method, anteiku::network::url_of(home) + std::string(path), body, content_type, ticket);
     std::scoped_lock lock(breakers_mutex);
     Breaker &breaker = breakers[home];
@@ -500,8 +518,12 @@ std::expected<Answer, Response> anteiku::network::homes::call_member(const std::
     if (answer.status != 0)
     {
         breaker.failures = 0;
+        breaker.milliseconds += std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
         return answer;
     }
+
+    breaker.failed++;
+    breaker.last_failure = wall_ms();
 
     if (++breaker.failures >= kFailuresToOpen)
     {
@@ -763,6 +785,30 @@ std::optional<Response> anteiku::network::homes::open_remote(Database &database,
     database.query("UPDATE games SET state = 'ready' WHERE id = $1", {game_id});
 
     return std::nullopt;
+}
+
+/**
+ * What the calls to every member did
+ */
+std::map<std::string, anteiku::network::homes::CallStats> anteiku::network::homes::call_stats()
+{
+    std::map<std::string, CallStats> stats;
+    std::scoped_lock lock(breakers_mutex);
+    auto now = Clock::now();
+
+    for (const auto &[home, breaker] : breakers)
+    {
+        int64_t answered = breaker.calls - breaker.failed;
+
+        stats[home] = {breaker.calls,
+                       breaker.failed,
+                       answered > 0 ? breaker.milliseconds / answered : 0,
+                       breaker.in_flight,
+                       now < breaker.open_until ? std::chrono::duration_cast<std::chrono::seconds>(breaker.open_until - now).count() + 1 : 0,
+                       breaker.last_failure};
+    }
+
+    return stats;
 }
 
 /**

@@ -3682,6 +3682,16 @@ def test_holds(admin, path, node_url):
         run(f"UPDATE users SET status_until = now() - interval '1 minute' WHERE id = '{user}'")
 
     check(player_login()[0] == 200, "a hold that ran out starts the games again")
+
+    # The observation page shows the network, the games and the accounts as the main sees them
+    status, _, text = call("GET", "/api/admin/observe", cookie=admin, extra={"X-Anteiku-Admin": path})
+    seen = json.loads(text)
+    home = next(member for member in seen["members"] if member["name"] == node_url)
+    check(status == 200 and seen["server"]["software"] == "0.1.0" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
+          "the observation page shows this server and ScyllaDB")
+    check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, "and every member with the calls of the main to it")
+    check(seen["games"]["purged"] >= 1 and seen["accounts"]["total"] >= 3, "and the games and accounts")
+    check(call("GET", "/api/admin/observe", cookie=held, extra={"X-Anteiku-Admin": path})[0] == 404, "only for the admin")
     check(call("POST", "/api/auth/login", {"email": "held.owner@example.com", "password": "a good password"})[0] == 200, "and lets the account in")
 
 

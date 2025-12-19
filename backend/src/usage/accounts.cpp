@@ -5,6 +5,7 @@
 #include "anteiku/site/site.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <iostream>
@@ -41,6 +42,7 @@ namespace
 
     std::mutex mutex;
     std::map<std::string, Elsewhere> elsewhere;
+    std::atomic<int64_t> shared_at = 0;
 
     AccountBytes local_bytes(Database &database, const std::string &user_id)
     {
@@ -79,8 +81,11 @@ namespace
     }
 
     // Read the rows of every account with games here, on the main of every account, a hundred at a time
-    void learn(Database &database, const std::string &self, const std::map<std::string, AccountBytes> &here)
+    // False when ScyllaDB didn't answer for some of them
+    bool learn(Database &database, const std::string &self, const std::map<std::string, AccountBytes> &here)
     {
+        bool answered = true;
+
         std::vector<std::string> accounts;
 
         for (const auto &row : database.query("SELECT DISTINCT owner_id::text FROM games"))
@@ -104,6 +109,7 @@ namespace
 
             if (!rows)
             {
+                answered = false;
                 continue;
             }
 
@@ -138,6 +144,8 @@ namespace
                 elsewhere[account] = numbers;
             }
         }
+
+        return answered;
     }
 
     // The months of the bill, this one and the last one, so a server that was away tells its month when it is back
@@ -235,6 +243,14 @@ AccountBytes anteiku::usage::account_totals(Database &database, const std::strin
 }
 
 /**
+ * When a round of sharing last went through
+ */
+int64_t anteiku::usage::last_shared()
+{
+    return shared_at;
+}
+
+/**
  * Tell and learn, until the stop
  */
 void anteiku::usage::share(std::stop_token stop)
@@ -258,7 +274,10 @@ void anteiku::usage::share(std::stop_token stop)
                 bool everything = Clock::now() - rewritten >= kRewritePeriod;
                 auto here = tell(database, self, written, everything);
 
-                learn(database, self, here);
+                if (learn(database, self, here))
+                {
+                    shared_at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                }
 
                 if (everything)
                 {

@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <expected>
+#include <map>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -39,6 +40,20 @@ namespace anteiku::network::homes
     // A member that stopped answering is left alone for a while, and only a few calls wait on one member at once
     std::expected<Answer, http::Response> call_member(const std::string &home, std::string_view method, std::string_view path, std::string_view body,
                                                       std::string_view content_type, const std::string &ticket);
+
+    // What the calls of this server to a member did since it started
+    struct CallStats
+    {
+        int64_t calls;
+        int64_t failed;
+        int64_t average_ms;   // Of the calls that got an answer
+        int64_t in_flight;
+        int64_t left_alone;   // Seconds until this server tries the member again, 0 when it does now
+        int64_t last_failure; // Milliseconds since 1970, 0 when none failed
+    };
+
+    // The calls to every member by its name
+    std::map<std::string, CallStats> call_stats();
 
     // Sign a ticket for a member, only the main has the private key
     std::string ticket(const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life);

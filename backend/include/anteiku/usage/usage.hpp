@@ -89,6 +89,9 @@ namespace anteiku::usage
     // Tell the network what the accounts keep here and learn what they keep elsewhere, on the current thread until the stop
     void share(std::stop_token stop);
 
+    // When a round of sharing last went through, milliseconds since 1970, 0 when none did yet
+    int64_t last_shared();
+
     // Add the route of /api/game/usage
     void add_routes(http::Router &router);
 } // namespace anteiku::usage
