@@ -98,10 +98,12 @@ Games don't notice any of this, they never depended on the main.
 
 | Main database | Node database |
 | --- | --- |
-| Developer accounts, sessions, Google identities | Players, player sessions, token keys |
+| Developer accounts, sessions, Google identities, holds | Players, player sessions, token keys |
 | Plans and billing | Player Data, Realtime Database |
-| Games: id, name, owner, key, home node | Files of Storage (Kakuhou), plugins, loops |
-| Site settings, landing page, network members | Module settings, usage counters |
+| Games: id, name, owner, key, region, home node, deleted | Files of Storage (Kakuhou), plugins, loops |
+| Site settings, landing page, network members | Module settings, usage counters, a copy of the account without its password |
+
+In short: the main knows **account → games** and **game → home**, the home keeps **everything of the game**. The main has a row for every game, also for games on other servers, but only to know its owner, key, region and home; what the game does lives on its home.
 
 | ScyllaDB, shared by every server |
 | --- |
@@ -133,6 +135,30 @@ Usage of the whole network lives in **ScyllaDB**, every server is a client of th
 A server without `ANTEIKU_SCYLLA_HOSTS` keeps usage and logs for itself, which is all a single server needs.
 
 The first version had the main ask every node over HTTP and hand out shares of each plan. It is gone: it made the main special and needed care to never hand out too much.
+
+## Deleting a game
+
+A developer deletes a game by typing its name again. It stops at once: its clients get `game_stopped` and its loops stop, on its home too. A home that is down hears it when it is back, the main tries again every 10 seconds.
+
+Its players, saves, realtime values, files, plugins and loops stay for **60 days** and then go, every server deletes them for its own games. The record of the game and its usage of every month stay for good, so a deleted game stays on the bills. The name of a deleted game is free again.
+
+## Holding an account
+
+The admin can **suspend** or **ban** an account for 1, 7 or 30 days or for good, and lift it. Nothing of the account is deleted.
+
+- Suspended: the account signs in and looks at its panel, every change is refused with `account_suspended`.
+- Banned: the account can't sign in and is signed out everywhere.
+- Both stop every game of the account, on every server: the hold travels with the copy of the account to the homes of its games, the clients of the games get `game_stopped` and the loops stop. A hold whose time passed counts as none everywhere at once. Loops don't start by themselves after a hold, the developer starts them again.
+
+The admin can't be held. The users page shows every account with its plan, games and deleted games.
+
+## Observing
+
+The observation page of the admin side shows what the main sees, every few seconds: its build and uptime, games that are active, opening, deleted or stopped by a hold, accounts that are held, whether ScyllaDB answers and when usage was last shared, and for every member its health, its games and the calls of the main to it: how many, how many failed, how long they take and whether the main leaves it alone now.
+
+## Backups (waiting)
+
+The standby of the main and backups of the nodes wait: they will be done on the server side by replicating every database. The plan of step 5 below stays as it is until then.
 
 ## Rooms (later)
 
@@ -176,5 +202,5 @@ ScyllaDB is shared, two builds read and write the same tables. A change there fo
 2. **Gossip over UDP, health of members, the network page of the admin side.** *(done)*
 3. **Games placed on nodes by region, the main forwards the panel to them, the SDK finds homes.** *(done)*
 4. **Usage and logs in ScyllaDB, every server writes its own row, soft limits.** *(done)*
-5. Standby main with witnesses, epochs and DNS takeover.
+5. Standby main and backups of nodes, done on the server side by replicating every database. *(waiting)*
 6. Rooms and relays.
