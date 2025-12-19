@@ -70,6 +70,20 @@ namespace anteiku::usage
     // Does a write fit the plan, it runs after the write inside its transaction, a write that makes things smaller always fits
     bool fits_plan(db::Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes);
 
+    // Bytes an account keeps, or may keep
+    struct AccountBytes
+    {
+        int64_t storage; // Player Data and Realtime Database
+        int64_t files;   // Files of Storage
+    };
+
+    // What an account may keep on this server: the plan, or the share of it that the main gave this server
+    // when the games of the account are on many servers
+    AccountBytes account_limits(db::Database &database, const std::string &user_id, std::string_view plan);
+
+    // What an account keeps: here, and on the main also what the other members reported last
+    AccountBytes account_totals(db::Database &database, const std::string &user_id);
+
     // Add the route of /api/game/usage
     void add_routes(http::Router &router);
 } // namespace anteiku::usage

@@ -102,10 +102,11 @@ namespace
 
         double megabyte_minutes = static_cast<double>(std::stoll(*row[13]) + pending.loop_byte_seconds) / kBytesInMegabyte / kSecondsInMinute;
 
+        anteiku::usage::AccountBytes account = anteiku::usage::account_totals(database, user->id);
         json body = {{"storage",
                       {{"playerData", std::stoll(*row[0])},
                        {"realtime", std::stoll(*row[1])},
-                       {"accountUsed", std::stoll(*row[2])},
+                       {"accountUsed", account.storage},
                        {"accountLimit", anteiku::auth::find_plan(*row[3])->storage_bytes},
                        {"plan", *row[3]}}},
                      {"realtime",
@@ -134,7 +135,7 @@ namespace
                        {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}},
                      {"files",
                       {{"gameBytes", std::stoll(*row[14])},
-                       {"accountBytes", std::stoll(*row[15])},
+                       {"accountBytes", account.files},
                        {"accountLimit", anteiku::auth::find_plan(*row[3])->file_bytes},
                        {"maxFileSize", anteiku::auth::find_plan(*row[3])->max_file_size},
                        {"downloadBytes", downloads},
@@ -316,9 +317,39 @@ bool anteiku::usage::fits_plan(Database &database, const std::string &game_id, i
     }
 
     // The trigger of the write holds the row of the account, so nobody else can move this number now
-    const auto row = database.query("SELECT u.storage_bytes, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
+    const auto row = database.query("SELECT u.storage_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
 
-    return std::stoll(*row[0]) <= anteiku::auth::find_plan(*row[1])->storage_bytes;
+    return std::stoll(*row[0]) <= account_limits(database, *row[2], *row[1]).storage;
+}
+
+/**
+ * What an account may keep on this server
+ */
+anteiku::usage::AccountBytes anteiku::usage::account_limits(Database &database, const std::string &user_id, std::string_view plan_id)
+{
+    const auto plan = *anteiku::auth::find_plan(plan_id);
+    auto rows = database.query("SELECT storage_bytes, file_bytes FROM account_limits WHERE user_id = $1", {user_id});
+
+    if (rows.empty())
+    {
+        return {plan.storage_bytes, plan.file_bytes};
+    }
+
+    // A share is never more than the plan, a plan that just got smaller counts at once
+    return {std::min<int64_t>(plan.storage_bytes, std::stoll(*rows.front()[0])), std::min<int64_t>(plan.file_bytes, std::stoll(*rows.front()[1]))};
+}
+
+/**
+ * What an account keeps
+ */
+anteiku::usage::AccountBytes anteiku::usage::account_totals(Database &database, const std::string &user_id)
+{
+    const auto row = database.query("SELECT u.storage_bytes + COALESCE(sum(n.storage_bytes), 0), u.file_bytes + COALESCE(sum(n.file_bytes), 0) "
+                                    "FROM users u LEFT JOIN node_usage n ON n.user_id = u.id WHERE u.id = $1 GROUP BY u.id",
+                                    {user_id})
+                         .front();
+
+    return {std::stoll(*row[0]), std::stoll(*row[1])};
 }
 
 /**

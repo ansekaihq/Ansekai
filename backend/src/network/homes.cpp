@@ -5,6 +5,7 @@
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/quotas.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/site/site.hpp"
 
@@ -30,6 +31,7 @@ using anteiku::http::Request;
 using anteiku::http::Response;
 using anteiku::http::RouteMode;
 using anteiku::http::Router;
+using anteiku::network::homes::Answer;
 using anteiku::network::homes::Placement;
 using anteiku::network::homes::Ticket;
 using json = nlohmann::json;
@@ -124,13 +126,6 @@ namespace
         }
     }
 
-    struct Answer
-    {
-        long status = 0; // 0 means that nothing answered
-        std::string content_type;
-        std::string body;
-    };
-
     std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
     {
         static_cast<std::string *>(output)->append(data, size * count);
@@ -194,49 +189,6 @@ namespace
     Response node_down(const std::string &home)
     {
         return {.status = 503, .body = json{{"error", "node_down"}, {"node", home}}.dump()};
-    }
-
-    // Every call from the main to a member goes through here
-    // A member that stopped answering is left alone for a while, and only a few calls wait on one member at once
-    std::expected<Answer, Response> call_member(const std::string &home, std::string_view method, std::string_view path, std::string_view body,
-                                                std::string_view content_type, const std::string &ticket)
-    {
-        {
-            std::scoped_lock lock(breakers_mutex);
-            Breaker &breaker = breakers[home];
-
-            if (Clock::now() < breaker.open_until)
-            {
-                return std::unexpected(node_down(home));
-            }
-
-            if (breaker.in_flight >= kMaxInFlight)
-            {
-                return std::unexpected(Response{.status = 503, .body = json{{"error", "node_busy"}, {"node", home}}.dump()});
-            }
-
-            breaker.in_flight++;
-        }
-
-        Answer answer = call(method, anteiku::network::url_of(home) + std::string(path), body, content_type, ticket);
-        std::scoped_lock lock(breakers_mutex);
-        Breaker &breaker = breakers[home];
-
-        breaker.in_flight--;
-
-        if (answer.status != 0)
-        {
-            breaker.failures = 0;
-            return answer;
-        }
-
-        if (++breaker.failures >= kFailuresToOpen)
-        {
-            breaker.failures = 0;
-            breaker.open_until = Clock::now() + kOpenFor;
-        }
-
-        return std::unexpected(node_down(home));
     }
 
     // The account as a node keeps it, without its password, nobody signs in on a node
@@ -450,12 +402,56 @@ namespace
                 forget_key(*row[2]);
 
                 // The home may have written it after all, then it goes there too
-                (void)call_member(*row[1], "POST", "/api/network/games/drop", "", "", anteiku::network::homes::ticket(*row[3], *row[0], *row[1], kForwardTicket));
+                (void)anteiku::network::homes::call_member(*row[1], "POST", "/api/network/games/drop", "", "", anteiku::network::homes::ticket(*row[3], *row[0], *row[1], kForwardTicket));
                 std::cerr << "game " << *row[0] << " was dropped, " << *row[1] << " never took it" << std::endl;
             }
         }
     }
 } // namespace
+
+/**
+ * Call a member from the main
+ */
+std::expected<Answer, Response> anteiku::network::homes::call_member(const std::string &home, std::string_view method, std::string_view path, std::string_view body,
+                                                                 std::string_view content_type, const std::string &ticket)
+{
+    {
+        std::scoped_lock lock(breakers_mutex);
+        Breaker &breaker = breakers[home];
+
+        if (Clock::now() < breaker.open_until)
+        {
+            return std::unexpected(node_down(home));
+        }
+
+        if (breaker.in_flight >= kMaxInFlight)
+        {
+            return std::unexpected(Response{.status = 503, .body = json{{"error", "node_busy"}, {"node", home}}.dump()});
+        }
+
+        breaker.in_flight++;
+    }
+
+    Answer answer = call(method, anteiku::network::url_of(home) + std::string(path), body, content_type, ticket);
+    std::scoped_lock lock(breakers_mutex);
+    Breaker &breaker = breakers[home];
+
+    breaker.in_flight--;
+
+    if (answer.status != 0)
+    {
+        breaker.failures = 0;
+        return answer;
+    }
+
+    if (++breaker.failures >= kFailuresToOpen)
+    {
+        breaker.failures = 0;
+        breaker.open_until = Clock::now() + kOpenFor;
+    }
+
+    return std::unexpected(node_down(home));
+}
 
 /**
  * Sign a ticket for a member
@@ -571,6 +567,12 @@ std::optional<Response> anteiku::network::homes::forward(const Request &request)
     if (!answer)
     {
         return answer.error();
+    }
+
+    // The home knows what the account keeps there, the main knows it everywhere
+    if (request.path == "/api/game/usage" && answer->status == 200)
+    {
+        anteiku::network::quotas::patch_usage(anteiku::db::thread_connection(), user->id, answer->body);
     }
 
     return Response{.status = static_cast<int>(answer->status), .content_type = answer->content_type, .body = std::move(answer->body)};
@@ -748,9 +750,10 @@ void anteiku::network::homes::run(std::stop_token stop)
     {
         try
         {
-            if (anteiku::site::settings()->role == "main")
+            if (anteiku::site::settings()->role == "main" && !anteiku::site::settings()->network_id.empty())
             {
                 sweep_pending(anteiku::db::thread_connection());
+                anteiku::network::quotas::balance(anteiku::db::thread_connection());
             }
         }
         catch (const std::exception &error)

@@ -3165,6 +3165,7 @@ def test_network(admin, path):
         check([member["name"] for member in network()[1]["members"]] == [PUBLIC, node_url], "the main knows the node")
 
         homes = test_homes(admin, node_url)
+        test_quotas(admin, node_url, homes)
 
         # The node remembers what it is after a restart
         stop_node(node)
@@ -3330,6 +3331,76 @@ def test_homes(admin, node_url):
                content_type="text/plain", base=node_url)[0] == 404, "its files too")
 
     return {"local": local, "remote": remote}
+
+
+def node_sql(text):
+    return subprocess.run(["psql", *ADMIN, "-d", NODE_DATABASES[0], "-tAc", text], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def main_sql(text):
+    return subprocess.run(["psql", *ADMIN, "-d", DATABASE, "-tAc", text], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_quotas(admin, node_url, homes):
+    remote = homes["remote"]
+    user = json.loads(call("GET", "/api/auth/me", cookie=admin)[2])["user"]["id"]
+    limit = 10 * 1000 * 1000 * 1000  # Storage of the live plan
+    key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={remote}", cookie=admin)[2])["game"]["apiKey"]}
+    token = json.loads(call("POST", "/api/players/login", {"email": "far@example.com", "password": "a good password"}, extra=key, base=node_url)[2])["token"]
+    player = {**key, "Authorization": f"Bearer {token}"}
+
+    def write(value):
+        return call("POST", "/api/data/set", {"key": "save", "value": value}, extra=player, base=node_url)
+
+    check(write("x" * 5000)[0] == 200, "a save on the home of the game")
+
+    def wait_until(condition, name, seconds=25):
+        deadline = time.time() + seconds
+
+        while time.time() < deadline:
+            if condition():
+                return
+
+            time.sleep(0.25)
+
+        check(False, name)
+
+    def shares():
+        node_share = node_sql(f"SELECT storage_bytes FROM account_limits WHERE user_id = '{user}'")
+        main_share = main_sql(f"SELECT storage_bytes FROM account_limits WHERE user_id = '{user}'")
+        return int(node_share or 0), int(main_share or 0)
+
+    node_used = int(node_sql(f"SELECT storage_bytes FROM users WHERE id = '{user}'"))
+    main_used = int(main_sql(f"SELECT storage_bytes FROM users WHERE id = '{user}'"))
+    check(node_used >= 5000, "the home counts the save")
+
+    # The main hears what the home keeps and splits what is left of the plan between the two servers of the account
+    wait_until(lambda: int(main_sql(f"SELECT COALESCE(sum(storage_bytes), 0) FROM node_usage WHERE user_id = '{user}'")) == node_used, "the main hears the usage of the home")
+    wait_until(lambda: limit - 1 <= sum(shares()) <= limit, "the shares of the servers add up to the plan")
+    node_share, main_share = shares()
+    left = (limit - node_used - main_used) // 2
+    check(node_share == node_used + left and main_share == main_used + left, "what is left is split evenly")
+
+    status, _, text = call("GET", f"/api/game/usage?id={remote}", cookie=admin)
+    check(status == 200 and json.loads(text)["storage"]["accountUsed"] == node_used + main_used, "the panel shows what the account keeps everywhere")
+    # An upload of a player is counted on the home for the month, the main keeps it for the bill
+    status, _, text = call("POST", "/api/storage/upload?name=month.txt", "a few bytes for the bill", content_type="text/plain", extra=player, base=node_url)
+    check(status == 201, "a player uploads on the home")
+    wait_until(lambda: int(main_sql(f"SELECT COALESCE(sum(upload_bytes), 0) FROM node_monthly WHERE user_id = '{user}'") or 0) > 0, "the main keeps the month of the home for the bill")
+
+    # The home refuses a write over its share by itself, it doesn't ask the main
+    node_sql(f"UPDATE account_limits SET storage_bytes = {node_used} WHERE user_id = '{user}'")
+    status, _, text = write("x" * 9000)
+    check(status == 403 and json.loads(text)["error"] == "storage_full", "a server stops at its share")
+    check(write("y" * 100)[0] == 200, "a smaller save still fits")
+
+    # The next round gives the share back
+    wait_until(lambda: shares()[0] > node_used + 1000, "the main gives the share back")
+    check(write("x" * 9000)[0] == 200, "and the save fits again")
+
+    # A share is in the table of the node, it holds while the main is away and never goes over the plan
+    check(call("GET", "/api/network/usage", base=node_url)[0] == 404, "only the main reads the usage of a node")
+    check(call("POST", "/api/network/limits", {"limits": []}, base=node_url)[0] == 404, "and gives out shares")
 
 
 def start_node_again(process, index):

@@ -3,6 +3,7 @@
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/plans.hpp"
 #include "anteiku/players/players.hpp"
+#include "anteiku/usage/usage.hpp"
 
 #include "kagune/kagune.hpp"
 #include "kakuhou/kakuhou.hpp"
@@ -472,9 +473,9 @@ Commit anteiku::storage::commit_file(Database &database, const NewFile &file, in
     result = file_from(rows.front());
 
     // The trigger holds the row of the account now, nobody else can move this number
-    const auto used = database.query("SELECT u.file_bytes, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {file.game_id}).front();
+    const auto used = database.query("SELECT u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {file.game_id}).front();
 
-    if (std::stoll(*used[0]) > anteiku::auth::find_plan(*used[1])->file_bytes)
+    if (std::stoll(*used[0]) > anteiku::usage::account_limits(database, *used[2], *used[1]).files)
     {
         return Commit::StorageFull;
     }

@@ -1,6 +1,7 @@
 #include "anteiku/games/games.hpp"
 
 #include "anteiku/auth/plans.hpp"
+#include "anteiku/usage/usage.hpp"
 
 #include <algorithm>
 #include <array>
@@ -127,10 +128,11 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
     }
 
     // The row of the account is locked, no write can slip in here
-    const auto used = database.query("SELECT storage_bytes, file_bytes FROM users WHERE id = $1", {owner_id}).front();
+    // Games on other servers count too, with what their servers reported last
+    const auto used = anteiku::usage::account_totals(database, owner_id);
     const auto plan = *anteiku::auth::find_plan(plan_id);
 
-    if (std::stoll(*used[0]) > plan.storage_bytes || std::stoll(*used[1]) > plan.file_bytes)
+    if (used.storage > plan.storage_bytes || used.files > plan.file_bytes)
     {
         return ChangePlan::TooMuchData;
     }

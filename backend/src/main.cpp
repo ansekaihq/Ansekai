@@ -9,6 +9,7 @@
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/quotas.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -73,6 +74,7 @@ int main()
         anteiku::site::add_routes(server.router(), config);
         anteiku::network::add_routes(server.router());
         anteiku::network::homes::add_routes(server.router());
+        anteiku::network::quotas::add_routes(server.router());
 
         // The panel of the main reaches games on other servers through their homes
         server.router().set_forward(anteiku::network::homes::forward);

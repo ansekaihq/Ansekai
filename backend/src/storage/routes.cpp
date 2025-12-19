@@ -724,9 +724,9 @@ namespace
         }
 
         // A look before the bytes come, the commit checks again inside its transaction
-        const auto used = database.query("SELECT u.file_bytes, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {caller->game_id}).front();
+        const auto used = database.query("SELECT u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {caller->game_id}).front();
 
-        if (std::stoll(*used[0]) - old_size + static_cast<int64_t>(body_size) > anteiku::auth::find_plan(*used[1])->file_bytes)
+        if (std::stoll(*used[0]) - old_size + static_cast<int64_t>(body_size) > anteiku::usage::account_limits(database, *used[2], *used[1]).files)
         {
             return refuse(error_response(403, "storage_full"));
         }

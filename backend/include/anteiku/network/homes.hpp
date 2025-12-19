@@ -8,6 +8,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 
 namespace anteiku::network::homes
 {
@@ -25,6 +26,19 @@ namespace anteiku::network::homes
         std::string user;
         std::string game;
     };
+
+    // The answer of a member
+    struct Answer
+    {
+        long status = 0;
+        std::string content_type;
+        std::string body;
+    };
+
+    // Call a member from the main, the error is the answer for the panel when the member doesn't answer or is too busy
+    // A member that stopped answering is left alone for a while, and only a few calls wait on one member at once
+    std::expected<Answer, http::Response> call_member(const std::string &home, std::string_view method, std::string_view path, std::string_view body,
+                                                      std::string_view content_type, const std::string &ticket);
 
     // Sign a ticket for a member, only the main has the private key
     std::string ticket(const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life);
@@ -58,7 +72,7 @@ namespace anteiku::network::homes
     // Is the home of a game down as far as gossip knows
     bool down(const std::string &home);
 
-    // The jobs of the main on the current thread until the stop: games that stayed pending
+    // The jobs of the main on the current thread until the stop: games that stayed pending, usage and shares of the members
     void run(std::stop_token stop);
 
     // Add /api/regions, /api/game/ticket and the routes that members call on each other
