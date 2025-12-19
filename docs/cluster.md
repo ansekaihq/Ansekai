@@ -62,6 +62,8 @@ Every server has a **region**, a name like `Europe` or `Türkiye`. The setup ask
 
 A new game picks a region in the panel. The main gives it to the healthy server of that region with the fewest games and writes that server as its **home**. The game never moves: its region and its home stay for life, there is no route that changes them. A game made without a region opens in the region of the main.
 
+The main writes a game for another server as **pending** and lets the account go before it calls the home, so a slow home never holds the next game of the account. When the home takes it the game is ready. A home that doesn't answer leaves it pending: the main tries again every 10 seconds, and after 2 minutes it drops the game and tells the home to drop it too, in case the home wrote it and only the answer was lost.
+
 ## Finding the home of a game
 
 The client of a player looks in two places, none of them central:
@@ -103,15 +105,23 @@ The main database is copied to the standby by **PostgreSQL streaming replication
 
 ## The panel and games on other nodes
 
-The panel always opens on the main. When it needs data of a game, the main checks that the developer owns the game, finds its home and forwards the request with a short **service ticket**: *user U, until time T*, signed with the gossip key of the network. The node checks the signature and never looks for developers itself, it keeps a copy of the account without its password so the checks of every module work as they do on the main. A new plan is sent to the nodes that hold games of the account.
+The panel always opens on the main. When it needs data of a game, the main checks that the developer owns the game, finds its home and forwards the request with a short **service ticket**: *user U on game G of member M, until time T*. The node checks it and never looks for developers itself, it keeps a copy of the account without its password so the checks of every module work as they do on the main. A new plan is sent to the nodes that hold games of the account.
 
-Files are the one thing the main can't carry, an upload or a download is a stream. The file browser of the panel asks the main for a ticket that lives 15 minutes and talks to the home itself with it.
+Files are the one thing the main can't carry, an upload or a download is a stream. The file browser of the panel asks the main for a ticket of 5 minutes for that one game and talks to the home itself with it.
+
+Calls of the main to a member wait 3 seconds for a connection and 15 for an answer. At most 16 wait on one member at once, the next ones get *busy* at once. After 3 calls in a row without an answer the main leaves the member alone for 10 seconds. So a slow member slows down only the pages of its own games. Connections stay open between calls.
 
 When the home is down the panel shows *"This node has a problem, we are working on it"* in the list of games and on the pages of the game.
 
 ## Usage, limits and money
 
-Every node keeps the counters of its own games, a lost main loses no money. The main asks the nodes for totals every few seconds and adds up each account. When an account is full it tells the nodes, which remember it and refuse new writes. With the main gone the nodes keep the last answer, so a limit can be passed by a little for a short time. Bills are made from what the nodes report at the end of the month, a node that was down is asked when it comes back.
+Every node keeps the counters of its own games, a lost main loses no money. Every 10 seconds the main asks each node what every account keeps there and what it used this month and the last one.
+
+The plan of an account is shared between the servers that hold its games. What is left of the plan is split evenly: each server may keep what it keeps now and its part of the rest. A server checks writes against its own share, it never asks the main for a write. Shares are spread again every round, so a game that grows takes the room that the quiet ones don't use. The cost: until the next round a game can be full on its server while the account still has room elsewhere.
+
+With the main gone the nodes keep their last shares, so an account can never pass its plan, not even for a moment. An account with all of its games on one server simply uses its plan.
+
+The panel shows what the account keeps everywhere, and moving to a smaller plan counts the games on other servers. Bills are made from the months the nodes reported, a node that was down reports its month when it is back.
 
 ## Rooms (later)
 
@@ -125,6 +135,8 @@ Match rooms will run close to the players in any region and keep nothing:
 
 - Members talk over TLS, the network key admits new members.
 - Any member can admit a new one. If a member is taken over, the key is too, so the key can be rotated from the admin side.
+- Tickets are signed with an **Ed25519 key that only the main has**, members get its public half when they join. A member that is taken over can't sign a ticket, and a ticket opens one game on one member for a short time.
+- Gossip packets are signed with the gossip key that every member has. A member that is taken over can lie about who is alive, it can't reach games of other members.
 - A stricter version where a new member needs the signature of several others can come later.
 
 ## Order of work
@@ -132,6 +144,6 @@ Match rooms will run close to the players in any region and keep nothing:
 1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(done)*
 2. **Gossip over UDP, health of members, the network page of the admin side.** *(done)*
 3. **Games placed on nodes by region, the main forwards the panel to them, the SDK finds homes.** *(done)*
-4. Usage and limits gathered from nodes.
+4. **Usage and limits gathered from nodes, each server gets its share of a plan.** *(done)*
 5. Standby main with witnesses, epochs and DNS takeover.
 6. Rooms and relays.
