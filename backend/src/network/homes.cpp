@@ -2,6 +2,7 @@
 
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/games/games.hpp"
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/network.hpp"
@@ -54,6 +55,7 @@ constexpr std::chrono::seconds kOpenFor(10);
 constexpr std::chrono::seconds kJobPeriod(10);
 constexpr uint64_t kKeyRounds = 6; // A node asks the main for the key of gossip every minute
 constexpr const char *kPendingGiveUp = "2 minutes";   // A home that didn't take a new game for this long loses it
+constexpr const char *kPurgeAfter = "60 days";        // What a deleted game kept stays this long, its record and bills stay for good
 
 namespace
 {
@@ -269,6 +271,32 @@ namespace
         return {.body = "{}"};
     }
 
+    // The main deleted a game of this node, its clients and loops stop now, what it kept goes after a while
+    Response node_stop(const Request &request)
+    {
+        auto ticket = anteiku::network::homes::read_ticket(request);
+
+        if (anteiku::site::settings()->role != "node" || !ticket || !is_uuid(ticket->game))
+        {
+            return error_response(404, "not_found");
+        }
+
+        anteiku::db::thread_connection().query("UPDATE games SET deleted_at = COALESCE(deleted_at, now()) WHERE id = $1 AND owner_id = $2", {ticket->game, ticket->user});
+        anteiku::loops::stop_game(ticket->game);
+
+        return {.body = "{}"};
+    }
+
+    // Games deleted long enough ago lose what they kept, on every server for its own games
+    void purge_deleted(Database &database)
+    {
+        for (const auto &row : database.query("SELECT id FROM games WHERE purged_at IS NULL AND deleted_at < now() - $1::interval", {kPurgeAfter}))
+        {
+            anteiku::loops::stop_game(*row[0]);
+            anteiku::games::purge_game(database, *row[0]);
+        }
+    }
+
     Response node_user(const Request &request)
     {
         auto ticket = anteiku::network::homes::read_ticket(request);
@@ -343,7 +371,7 @@ namespace
         }
 
         std::string game = body.is_object() ? text_field(body, "gameId") : "";
-        auto rows = is_uuid(game) ? anteiku::db::thread_connection().query("SELECT home, state FROM games WHERE id = $1 AND owner_id = $2", {game, user->id})
+        auto rows = is_uuid(game) ? anteiku::db::thread_connection().query("SELECT home, state FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {game, user->id})
                                   : anteiku::db::Rows{};
 
         if (rows.empty())
@@ -543,7 +571,8 @@ std::optional<Response> anteiku::network::homes::forward(const Request &request)
 {
     auto settings = anteiku::site::settings();
 
-    if (settings->role != "main" || (request.path != "/api/game" && !request.path.starts_with("/api/game/")) || request.path == "/api/game/ticket")
+    if (settings->role != "main" || (request.path != "/api/game" && !request.path.starts_with("/api/game/")) || request.path == "/api/game/ticket" ||
+        request.path == "/api/game/delete")
     {
         return std::nullopt;
     }
@@ -556,7 +585,7 @@ std::optional<Response> anteiku::network::homes::forward(const Request &request)
         return std::nullopt;
     }
 
-    auto rows = anteiku::db::thread_connection().query("SELECT home, state FROM games WHERE id = $1 AND owner_id = $2", {game, user->id});
+    auto rows = anteiku::db::thread_connection().query("SELECT home, state FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {game, user->id});
 
     if (rows.empty() || rows.front()[0]->empty() || *rows.front()[0] == settings->node_name)
     {
@@ -720,6 +749,23 @@ std::optional<Response> anteiku::network::homes::open_remote(Database &database,
 }
 
 /**
+ * Tell the home of a deleted game to stop it
+ */
+bool anteiku::network::homes::stop_remote(Database &database, const std::string &home, const std::string &game_id, const std::string &owner_id)
+{
+    auto answer = call_member(home, "POST", "/api/network/games/stop", "", "", ticket(owner_id, game_id, home, kForwardTicket));
+
+    if (!answer || answer->status != 200)
+    {
+        return false;
+    }
+
+    database.query("UPDATE games SET home_stopped = true WHERE id = $1", {game_id});
+
+    return true;
+}
+
+/**
  * Tell the members with games of an account about it
  */
 void anteiku::network::homes::push_user(Database &database, const std::string &user_id)
@@ -762,6 +808,17 @@ void anteiku::network::homes::run(std::stop_token stop)
             if (anteiku::site::settings()->role == "main" && !anteiku::site::settings()->network_id.empty())
             {
                 sweep_pending(anteiku::db::thread_connection());
+
+                // A home that was down when its game was deleted hears it now
+                for (const auto &row : anteiku::db::thread_connection().query("SELECT home, id, owner_id FROM games WHERE deleted_at IS NOT NULL AND NOT home_stopped"))
+                {
+                    stop_remote(anteiku::db::thread_connection(), *row[0], *row[1], *row[2]);
+                }
+            }
+
+            if (anteiku::site::settings()->setup_done)
+            {
+                purge_deleted(anteiku::db::thread_connection());
             }
 
             // A node that was away when the main changed the key of gossip asks for it, once a minute
@@ -789,6 +846,7 @@ void anteiku::network::homes::add_routes(Router &router)
     router.add("POST", "/api/game/ticket", [](const Request &request) { return panel_ticket(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/games", [](const Request &request) { return node_create(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/games/drop", [](const Request &request) { return node_drop(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/network/games/stop", [](const Request &request) { return node_stop(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/users", [](const Request &request) { return node_user(request); }, RouteMode::Blocking);
     anteiku::players::add_client_route(router, "GET", "/api/network/home", [](const Request &request) { return home_of(request); });
 

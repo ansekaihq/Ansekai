@@ -4,7 +4,9 @@
 #include "anteiku/usage/usage.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <format>
 
 /**
  * Usings
@@ -34,7 +36,7 @@ namespace
     {
         plan_id = *database.query("SELECT plan FROM users WHERE id = $1 FOR UPDATE", {owner_id}).front()[0];
 
-        std::string text = *database.query("SELECT count(*) FROM games WHERE owner_id = $1", {owner_id}).front()[0];
+        std::string text = *database.query("SELECT count(*) FROM games WHERE owner_id = $1 AND deleted_at IS NULL", {owner_id}).front()[0];
         int count = 0;
 
         std::from_chars(text.data(), text.data() + text.size(), count);
@@ -48,7 +50,7 @@ namespace
  */
 std::vector<Game> anteiku::games::list_games(Database &database, const std::string &owner_id)
 {
-    auto rows = database.query("SELECT " ANTEIKU_GAME_COLUMNS " FROM games WHERE owner_id = $1 ORDER BY created_at DESC", {owner_id});
+    auto rows = database.query("SELECT " ANTEIKU_GAME_COLUMNS " FROM games WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC", {owner_id});
 
     std::vector<Game> games;
 
@@ -128,4 +130,24 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
     transaction.commit();
 
     return ChangePlan::Done;
+}
+
+/**
+ * Delete what a game kept
+ */
+void anteiku::games::purge_game(Database &database, const std::string &game_id)
+{
+    // Children first, the usage of every month and the counters of the game stay
+    static constexpr std::array<std::string_view, 15> kTables = {"storage_files", "storage_folders", "player_data", "players", "realtime_changes",
+                                                                "realtime_nodes", "realtime_games", "plugin_handlers", "plugin_logs", "plugins",
+                                                                "loop_logs", "loops", "game_modules", "game_auth_methods", "game_tokens"};
+    Transaction transaction(database);
+
+    for (std::string_view table : kTables)
+    {
+        database.query(std::format("DELETE FROM {} WHERE game_id = $1", table), {game_id});
+    }
+
+    database.query("UPDATE games SET purged_at = now() WHERE id = $1", {game_id});
+    transaction.commit();
 }

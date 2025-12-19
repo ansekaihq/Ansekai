@@ -216,6 +216,58 @@ namespace
         return {.body = json{{"game", body}}.dump()};
     }
 
+    // A deleted game stops at once: its clients are refused and its loops stop, on its home too
+    // Its players, data and files go after 60 days, its record and its usage stay for the bills
+    Response delete_game(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = text_field(body, "gameId");
+        auto &database = anteiku::db::thread_connection();
+        auto rows = is_uuid(id) ? database.query("SELECT name, home FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {id, user->id}) : anteiku::db::Rows{};
+
+        if (rows.empty())
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        // The name typed again, a game isn't deleted by a slip
+        if (text_field(body, "name") != *rows.front()[0])
+        {
+            return error_response(400, "name_mismatch");
+        }
+
+        const std::string &home = *rows.front()[1];
+        bool remote = !home.empty() && home != anteiku::site::settings()->node_name;
+        auto deleted = database.query("UPDATE games SET deleted_at = now(), home_stopped = $2 WHERE id = $1 "
+                                      "RETURNING to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), "
+                                      "to_char((deleted_at + interval '60 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+                                      {id, remote ? "false" : "true"});
+
+        if (remote)
+        {
+            anteiku::network::homes::stop_remote(database, home, id, user->id);
+        }
+        else
+        {
+            anteiku::loops::stop_game(id);
+        }
+
+        return {.body = json{{"deletedAt", *deleted.front()[0]}, {"purgeAt", *deleted.front()[1]}}.dump()};
+    }
+
     Response change_module(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -611,6 +663,7 @@ void anteiku::games::add_routes(Router &router)
     router.add("GET", "/api/game", [](const Request &request) { return detail(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/players", [](const Request &request) { return player_list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/module", [](const Request &request) { return change_module(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/delete", [](const Request &request) { return delete_game(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/sdks", [](const Request &request) { return change_sdks(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/limits", [](const Request &request) { return change_limits(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/player/delete", [](const Request &request)

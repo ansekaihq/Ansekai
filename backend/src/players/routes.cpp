@@ -260,6 +260,12 @@ namespace
     {
         static anteiku::limits::Limiter limiter;
 
+        // Deleted, or its account is held by the admin
+        if (access.stopped)
+        {
+            return error_response(403, "game_stopped");
+        }
+
         if (!access.sdk_access)
         {
             return error_response(403, "sdk_disabled");

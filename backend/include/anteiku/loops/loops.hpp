@@ -16,6 +16,12 @@ namespace anteiku::loops
     // Stop what a plan doesn't allow anymore, it runs after a plan change
     void apply_plan(const std::string &owner_id);
 
+    // Stop every running loop of a game that was deleted or whose account is held, the developer starts them again later
+    void stop_game(const std::string &game_id);
+
+    // The same for every game of an account
+    void stop_games_of(const std::string &owner_id);
+
     // Count the memory that running loops held since the last time
     void meter_memory();
 

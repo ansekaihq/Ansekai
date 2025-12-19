@@ -3108,3 +3108,37 @@ p.ownSettings {
 .downCard p {
   color: var(--ink-soft);
 }
+
+/* The end of the page of a game, away from everything else */
+.danger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2rem;
+  padding: 1.3rem 1.5rem;
+  border-radius: 1.75rem;
+  background: var(--card);
+}
+
+.danger h2 {
+  font-size: 1.1rem;
+}
+
+.danger p {
+  max-width: 34rem;
+  margin-top: 0.2rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.deleteNote {
+  color: var(--ink-soft);
+}
+
+.deleteError {
+  margin-top: 0.6rem;
+  color: #c2334d;
+  font-weight: 600;
+}

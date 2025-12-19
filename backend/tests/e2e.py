@@ -3221,6 +3221,7 @@ def test_network(admin, path):
 
         homes = test_homes(admin, node_url)
         test_quotas(admin, node_url, homes)
+        test_delete_games(admin, node_url)
 
         # The node remembers what it is after a restart
         stop_node(node)
@@ -3573,6 +3574,61 @@ def test_gossip_attacks(network, node_url):
             pass
     finally:
         pinger.close()
+
+
+def test_delete_games(admin, node_url):
+    def create(name, region=None):
+        status, _, text = call("POST", "/api/games", {"name": name, **({"region": region} if region else {})}, cookie=admin)
+        game = json.loads(text)["game"]
+        detail = json.loads(call("GET", f"/api/game?id={game['id']}", cookie=admin)[2])["game"]
+        call("POST", "/api/game/auth-method", {"gameId": game["id"], "method": "email_password", "enabled": True}, cookie=admin)
+        return game["id"], {"X-Anteiku-Key": detail["apiKey"]}
+
+    def wait_until(condition, name, seconds=25):
+        deadline = time.time() + seconds
+
+        while time.time() < deadline:
+            if condition():
+                return
+
+            time.sleep(0.25)
+
+        check(False, name)
+
+    far, far_key = create("Doomed Far", "Europe")
+    here, here_key = create("Doomed Here")
+    account = {"email": "doomed@example.com", "password": "a good password"}
+    check(call("POST", "/api/players/register", account, extra=far_key, base=node_url)[0] == 201, "a player of a game that will be deleted")
+    check(call("POST", "/api/players/register", account, extra=here_key)[0] == 201, "and of one on the main")
+
+    def delete(game, name):
+        status, _, text = call("POST", "/api/game/delete", {"gameId": game, "name": name}, cookie=admin)
+        return status, json.loads(text)
+
+    check(delete(far, "Wrong Name")[1].get("error") == "name_mismatch", "a game is deleted only with its name typed again")
+    check(delete(far, "Doomed Far")[1].get("error") is None, "delete a game on another server")
+    status, body = delete(here, "Doomed Here")
+    check(status == 200 and body["purgeAt"] > body["deletedAt"], "delete a game on the main, what it kept goes in 60 days")
+
+    # Every client stops at once, on the home too, and the panel forgets the game
+    status, _, text = call("POST", "/api/players/login", account, extra=far_key, base=node_url)
+    check(status == 403 and json.loads(text)["error"] == "game_stopped", "the home refuses the clients of a deleted game")
+    check(json.loads(call("POST", "/api/players/login", account, extra=here_key)[2])["error"] == "game_stopped", "so does the main")
+    check(call("GET", f"/api/game?id={far}", cookie=admin)[0] == 404, "a deleted game has no panel")
+    listed = [game["id"] for game in json.loads(call("GET", "/api/games", cookie=admin)[2])["games"]]
+    check(far not in listed and here not in listed, "nor a place in the list")
+    check(delete(far, "Doomed Far")[0] == 404, "a game is deleted once")
+    again, _ = create("Doomed Here")
+    check(again != here, "the name of a deleted game is free again")
+
+    # After 60 days its players, saves and files go, the record of the game and its usage stay for the bills
+    node_sql(f"UPDATE games SET deleted_at = now() - interval '61 days' WHERE id = '{far}'")
+    main_sql(f"UPDATE games SET deleted_at = now() - interval '61 days' WHERE id = '{here}'")
+    wait_until(lambda: node_sql(f"SELECT purged_at IS NOT NULL FROM games WHERE id = '{far}'") == "t", "the home purges a deleted game after 60 days")
+    wait_until(lambda: main_sql(f"SELECT purged_at IS NOT NULL FROM games WHERE id = '{here}'") == "t", "so does the main")
+    check(node_sql(f"SELECT count(*) FROM players WHERE game_id = '{far}'") == "0", "its players are gone")
+    check(node_sql(f"SELECT count(*) FROM games WHERE id = '{far}'") == "1" and main_sql(f"SELECT name FROM games WHERE id = '{far}'") == "Doomed Far",
+          "the record of the game stays")
 
 
 def start_node_again(process, index):

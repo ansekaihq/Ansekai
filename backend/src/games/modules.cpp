@@ -32,7 +32,7 @@ constexpr std::array<std::string_view, 6> kEncryptions = {"chacha20_poly1305", "
 constexpr std::array<std::string_view, 4> kKeyExchanges = {"tls", "ml_kem_512", "ml_kem_768", "ml_kem_1024"};
 
 // Only the owner reaches a row, the same query answers for a game of someone else and for no game
-constexpr const char *kOwnedGame = "SELECT 1 FROM games WHERE id = $1 AND owner_id = $2";
+constexpr const char *kOwnedGame = "SELECT 1 FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"; // A deleted game has no panel
 
 namespace
 {
@@ -180,7 +180,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
                                "COALESCE(a.enabled, false), array_to_string(g.sdks, ',') "
                                "FROM games g "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
-                               "WHERE g.id = $1 AND g.owner_id = $2",
+                               "WHERE g.id = $1 AND g.owner_id = $2 AND g.deleted_at IS NULL",
                                {game_id, owner_id});
 
     if (rows.empty())
@@ -265,7 +265,7 @@ bool anteiku::games::set_sdks(Database &database, const std::string &owner_id, c
 
     list += "}";
 
-    return !database.query("UPDATE games SET sdks = $1::text[] WHERE id = $2 AND owner_id = $3 RETURNING id", {list, game_id, owner_id}).empty();
+    return !database.query("UPDATE games SET sdks = $1::text[] WHERE id = $2 AND owner_id = $3 AND deleted_at IS NULL RETURNING id", {list, game_id, owner_id}).empty();
 }
 
 /**

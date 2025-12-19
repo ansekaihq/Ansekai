@@ -1,6 +1,7 @@
 #include "anteiku/players/players.hpp"
 
 #include "anteiku/auth/crypto.hpp"
+#include "anteiku/games/games.hpp"
 
 #include <chrono>
 #include <format>
@@ -39,8 +40,8 @@ constexpr const char *kExpiredLife = "30 days";
 constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, false), COALESCE(m.mode, 'http'), "
                                           "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
                                           "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{{}}'), COALESCE(m.sdk_access, true), COALESCE(m.settings::text, '{{}}'), "
-                                          "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks) "
-                                          "FROM games g "
+                                          "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks), " ANTEIKU_GAME_STOPPED("g", "u") " "
+                                          "FROM games g JOIN users u ON u.id = g.owner_id "
                                           "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
                                           "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = $2 "
                                           "WHERE {}";
@@ -85,7 +86,7 @@ namespace
 
         const Row &row = rows.front();
 
-        return GameAccess{*row[0], *row[1] == "t", *row[2], *row[3], *row[4], *row[5], *row[6], *row[7] == "t", module, *row[8], *row[9] == "t", *row[10] == "t"};
+        return GameAccess{*row[0], *row[1] == "t", *row[2], *row[3], *row[4], *row[5], *row[6], *row[7] == "t", module, *row[8], *row[9] == "t", *row[10] == "t", *row[11] == "t"};
     }
 } // namespace
 

@@ -66,6 +66,9 @@ namespace anteiku::network::homes
     // A home that didn't answer leaves it pending, the jobs of run() try again and drop it after a while
     std::optional<http::Response> open_remote(db::Database &database, const std::string &home, const std::string &game_id);
 
+    // Tell the home of a deleted game to stop it, false leaves it to the jobs of run() to try again
+    bool stop_remote(db::Database &database, const std::string &home, const std::string &game_id, const std::string &owner_id);
+
     // Tell the members with games of an account about its new plan, a member that is down hears it with the next change
     void push_user(db::Database &database, const std::string &user_id);
 

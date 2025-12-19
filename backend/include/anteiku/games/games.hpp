@@ -6,6 +6,11 @@
 #include <string_view>
 #include <vector>
 
+// A game is stopped when it was deleted or its account is held, a hold whose time passed counts as active
+// The arguments are the names of the games and users tables in the query
+#define ANTEIKU_GAME_STOPPED(game, user)                                                                                                  \
+    "(" game ".deleted_at IS NOT NULL OR (" user ".status <> 'active' AND (" user ".status_until IS NULL OR " user ".status_until > now())))"
+
 namespace anteiku::games
 {
     struct Game
@@ -40,6 +45,10 @@ namespace anteiku::games
     // Create a game if the plan of the account has room for it
     CreateGame create_game(db::Database &database, const std::string &owner_id, const std::string &name,
                            Game &game);
+
+    // Delete what a game kept: players, saves, realtime values, files, plugins and loops
+    // The record of the game and its usage stay for the bills, files go to the trash of Storage
+    void purge_game(db::Database &database, const std::string &game_id);
 
     // Move an account to a plan, the plan must exist
     ChangePlan change_plan(db::Database &database, const std::string &owner_id, std::string_view plan_id);
