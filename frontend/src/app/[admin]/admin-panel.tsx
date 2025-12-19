@@ -215,6 +215,21 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
         </div>
       </section>
 
+      {network.format < network.newestFormat && (
+        <p className={styles.behind} role="status">
+          {words.behind
+            .replace("{format}", String(network.format))
+            .replace("{newest}", String(network.newestFormat))
+            .replace(
+              "{members}",
+              network.members
+                .filter((member) => (member.protocol?.[1] ?? 1) < network.newestFormat)
+                .map((member) => member.name)
+                .join(", "),
+            )}
+        </p>
+      )}
+
       <h2 className={styles.subtitle}>{words.members}</h2>
       {note && (
         <p className={styles.hint} role="status">
@@ -230,6 +245,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
                 {member.region ? `${member.region} · ` : ""}
                 {member.name === network.name ? `${words.thisServer} · ` : ""}
                 {words.joined} {new Date(member.joinedAt).toLocaleDateString(language)}
+                {member.software ? ` · v${member.software}` : ""}
                 {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
               </small>
               {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}

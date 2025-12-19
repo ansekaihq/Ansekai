@@ -4,6 +4,7 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/homes.hpp"
+#include "anteiku/network/protocol.hpp"
 #include "anteiku/site/site.hpp"
 
 #include <curl/curl.h>
@@ -101,6 +102,33 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
+    // The build of this server and the formats it reads, both sides of a join check that they share one
+    json protocol_json()
+    {
+        return {{"software", anteiku::network::protocol::kSoftware}, {"oldest", anteiku::network::protocol::kOldest}, {"newest", anteiku::network::protocol::kNewest}};
+    }
+
+    // A side that says nothing is from before formats had numbers and reads the first one
+    bool shares_format(const json &body)
+    {
+        if (!body.is_object() || !body.contains("protocol") || !body["protocol"].is_object())
+        {
+            return anteiku::network::protocol::readable(1);
+        }
+
+        const json &protocol = body["protocol"];
+        int oldest = protocol.contains("oldest") && protocol["oldest"].is_number_integer() ? protocol["oldest"].get<int>() : 1;
+        int newest = protocol.contains("newest") && protocol["newest"].is_number_integer() ? protocol["newest"].get<int>() : 1;
+
+        return anteiku::network::protocol::overlaps(oldest, newest);
+    }
+
+    Response no_shared_format()
+    {
+        return {.status = 426,
+                .body = json{{"error", "protocol_unsupported"}, {"protocol", protocol_json()}}.dump()};
+    }
+
     // A domain, or an address with its scheme and port when there is no domain yet
     bool valid_name(std::string_view name)
     {
@@ -181,7 +209,9 @@ namespace
     std::pair<long, std::string> post_json(const std::string &url, const std::string &body)
     {
         std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(nullptr, "Content-Type: application/json"), curl_slist_free_all);
+        std::string format = std::string(anteiku::network::protocol::kHeader) + ": " + std::to_string(anteiku::network::protocol::sending());
+        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(curl_slist_append(nullptr, "Content-Type: application/json"), format.c_str()),
+                                                                            curl_slist_free_all);
         std::string answer;
 
         curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
@@ -208,7 +238,7 @@ namespace
     std::expected<json, Response> join_through(const std::vector<std::string> &seeds, const Key &key, const std::string &name, const std::string &region,
                                                uint16_t gossip_port)
     {
-        std::string request = json{{"key", key_text(key.id, key.secret)}, {"name", name}, {"region", region}, {"gossipPort", gossip_port}}.dump();
+        std::string request = json{{"key", key_text(key.id, key.secret)}, {"name", name}, {"region", region}, {"gossipPort", gossip_port}, {"protocol", protocol_json()}}.dump();
 
         for (const auto &seed : seeds)
         {
@@ -231,6 +261,11 @@ namespace
             if (status == 409)
             {
                 return std::unexpected(error_response(409, "name_taken"));
+            }
+
+            if (status == 426 || (status == 200 && answer.is_object() && !shares_format(answer)))
+            {
+                return std::unexpected(error_response(426, "protocol_unsupported"));
             }
 
             if (status == 400)
@@ -333,6 +368,12 @@ namespace
             return error_response(400, "insecure_name");
         }
 
+        // A node too old or too new for this build is told so, instead of joining and never understanding the others
+        if (!shares_format(body))
+        {
+            return no_shared_format();
+        }
+
         std::string region = text_field(body, "region").empty() ? kDefaultRegion : anteiku::network::clean_region(text_field(body, "region"));
 
         if (region.empty())
@@ -374,6 +415,7 @@ namespace
                              {"ticketKey", settings->ticket_public},
                              {"certificate", json::parse(certificate)},
                              {"memberSecret", secret},
+                             {"protocol", protocol_json()},
                              {"members", members_json(database)}}
                             .dump()};
     }
@@ -390,7 +432,8 @@ namespace
         json members = members_json(anteiku::db::thread_connection());
 
         // This server answers, so it is alive, then what gossip heard now, a member it hasn't heard of yet waits as unknown
-        health[settings->node_name] = {"alive", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()};
+        health[settings->node_name] = {"alive", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(),
+                                       std::string(anteiku::network::protocol::kSoftware), anteiku::network::protocol::kOldest, anteiku::network::protocol::kNewest};
 
         for (auto &member : members)
         {
@@ -398,14 +441,19 @@ namespace
 
             member["status"] = found != health.end() ? found->second.status : "unknown";
             member["lastSeen"] = found != health.end() ? found->second.last_seen : 0;
+            member["software"] = found != health.end() ? found->second.software : "";
+            member["protocol"] = found != health.end() && found->second.newest != 0 ? json::array({found->second.oldest, found->second.newest}) : json(nullptr);
             member.erase("gossipPort");
             member.erase("certificate");
         }
 
+        // The network speaks the newest format every member reads, an old member holds everyone back until it is updated
         return {.body = json{{"network", settings->network_id},
                              {"key", key_text(settings->network_id, settings->network_secret)},
                              {"name", settings->node_name},
                              {"region", settings->region},
+                             {"format", anteiku::network::protocol::sending()},
+                             {"newestFormat", anteiku::network::protocol::kNewest},
                              {"members", members}}
                             .dump()};
     }

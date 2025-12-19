@@ -5,6 +5,7 @@
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/protocol.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/site/site.hpp"
 
@@ -147,6 +148,9 @@ namespace
     {
         CURL *curl = handle();
         curl_slist *list = curl_slist_append(nullptr, ("X-Anteiku-Ticket: " + ticket).c_str());
+        std::string format = std::string(anteiku::network::protocol::kHeader) + ": " + std::to_string(anteiku::network::protocol::sending());
+
+        list = curl_slist_append(list, format.c_str());
 
         if (!content_type.empty())
         {

@@ -57,9 +57,20 @@ export async function adminState(path: string, cookie: string, client: string | 
 export type AdminState = Site & { adminPath: string; region: string; nodeName: string; nameLocked: boolean };
 
 // What gossip heard of a member, lastSeen is in milliseconds and 0 means never
-export type NetworkMember = { name: string; role: string; region: string; joinedAt: string; status: "alive" | "suspect" | "dead" | "unknown"; lastSeen: number };
+// Software is the build a member runs and protocol the formats it reads, both empty until it said so
+export type NetworkMember = {
+  name: string;
+  role: string;
+  region: string;
+  joinedAt: string;
+  status: "alive" | "suspect" | "dead" | "unknown";
+  lastSeen: number;
+  software: string;
+  protocol: [number, number] | null;
+};
 
-export type NetworkState = { network: string; key: string; name: string; members: NetworkMember[] };
+// Format is what the network speaks now, newestFormat what this build could speak if every member read it
+export type NetworkState = { network: string; key: string; name: string; members: NetworkMember[]; format: number; newestFormat: number };
 
 // The network page of the admin side, behind the same check as the rest of it
 export async function adminNetwork(path: string, cookie: string, client: string | null): Promise<NetworkState | null> {

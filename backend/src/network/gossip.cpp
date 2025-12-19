@@ -2,6 +2,7 @@
 
 #include "anteiku/db/database.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/protocol.hpp"
 #include "anteiku/site/site.hpp"
 
 #include "kagune/kagune.hpp"
@@ -81,6 +82,9 @@ namespace
         bool resolving = false;
         std::string certificate;                            // JSON, the main signed its name, role and region
         std::map<std::string, Clock::time_point> accusers;  // Members that said it is down, and when
+        std::string software;                               // The build it runs and the formats it reads, as it told
+        int oldest = 0;
+        int newest = 0;
     };
 
     // One fact about a member, the newest one wins
@@ -93,6 +97,9 @@ namespace
         Status status;
         uint64_t incarnation;
         std::string certificate = {}; // Empty when the receiver is expected to know the member already
+        std::string software = {};    // Only a member itself tells its build and the formats it reads
+        int oldest = 0;
+        int newest = 0;
     };
 
     struct Broadcast
@@ -240,6 +247,11 @@ namespace
             value["c"] = json::parse(update.certificate, nullptr, false);
         }
 
+        if (update.newest != 0)
+        {
+            value["v"] = {{"software", update.software}, {"oldest", update.oldest}, {"newest", update.newest}};
+        }
+
         return value;
     }
 
@@ -263,13 +275,24 @@ namespace
         }
 
         std::string certificate = value.contains("c") && value["c"].is_object() ? value["c"].dump() : "";
+        Update update{value["n"].get<std::string>(), role, region, static_cast<uint16_t>(port), *status, value["i"].get<uint64_t>(), certificate};
 
-        return Update{value["n"].get<std::string>(), role, region, static_cast<uint16_t>(port), *status, value["i"].get<uint64_t>(), certificate};
+        if (value.contains("v") && value["v"].is_object())
+        {
+            const json &build = value["v"];
+
+            update.software = build.value("software", "");
+            update.oldest = build.contains("oldest") && build["oldest"].is_number_integer() ? build["oldest"].get<int>() : 0;
+            update.newest = build.contains("newest") && build["newest"].is_number_integer() ? build["newest"].get<int>() : 0;
+        }
+
+        return update;
     }
 
     Update self_update(const State &state, uint16_t port)
     {
-        return {state.name, state.role, state.region, port, Status::Alive, state.incarnation, state.certificate};
+        return {state.name,        state.role, state.region, port, Status::Alive, state.incarnation, state.certificate, std::string(anteiku::network::protocol::kSoftware),
+                anteiku::network::protocol::kOldest, anteiku::network::protocol::kNewest};
     }
 
     // The host part of a name like n1.example.com, http://10.0.0.5:4000 or https://[::1]:4000
@@ -320,6 +343,22 @@ namespace
         return std::string(reinterpret_cast<char *>(out), kMacSize);
     }
 
+    // The newest format this server and every member it hears from read, a member that never said reads only the first one
+    int format_of(const State &state)
+    {
+        int format = anteiku::network::protocol::kNewest;
+
+        for (const auto &[name, member] : state.members)
+        {
+            if (member.status != Status::Dead)
+            {
+                format = std::min(format, member.newest == 0 ? 1 : member.newest);
+            }
+        }
+
+        return std::max(format, anteiku::network::protocol::kOldest);
+    }
+
     // Every packet tells who sent it and its own state first, news fills the rest of the room
     void send(State &state, uint16_t port, const Address &to, json message, const std::string &target, bool news)
     {
@@ -368,8 +407,10 @@ namespace
 
         message["u"] = std::move(updates);
 
+        // The first byte tells the format, it is signed with the rest so nobody on the way can lower it
+        std::string format(1, static_cast<char>(format_of(state)));
         std::string body = message.dump();
-        auto packet = std::make_shared<std::string>(mac(state, body, state.key) + body);
+        auto packet = std::make_shared<std::string>(format + mac(state, format + body, state.key) + body);
 
         state.socket.send_to(*packet, to, [packet](kagune::net::udp::SendResult) {});
     }
@@ -409,10 +450,11 @@ namespace
 
         for (const auto &[name, member] : state.members)
         {
-            health[name] = {status_text(member.status), member.last_seen};
+            health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest};
         }
 
-        health[state.name] = {"alive", now_ms()};
+        health[state.name] = {"alive", now_ms(), std::string(anteiku::network::protocol::kSoftware), anteiku::network::protocol::kOldest,
+                              anteiku::network::protocol::kNewest};
 
         std::scoped_lock lock(shared_mutex);
 
@@ -529,6 +571,14 @@ namespace
         if (!update.certificate.empty() && (added || certified(state, update)))
         {
             member.certificate = update.certificate;
+        }
+
+        // Only the member itself tells its build, a newer word of it replaces an older one even when nothing else changed
+        if (update.newest != 0 && (added || update.incarnation >= member.incarnation))
+        {
+            member.software = update.software;
+            member.oldest = update.oldest;
+            member.newest = update.newest;
         }
 
         if (!added)
@@ -816,13 +866,22 @@ namespace
     {
         std::string_view data = packet.data.data();
 
-        if (!state.ready || packet.truncated || data.size() <= kMacSize)
+        if (!state.ready || packet.truncated || data.size() <= kMacSize + 1)
         {
             return;
         }
 
-        std::string_view body = data.substr(kMacSize);
-        auto opens = [&](const std::string &key) { return !key.empty() && CRYPTO_memcmp(mac(state, body, key).data(), data.data(), kMacSize) == 0; };
+        // A format this build doesn't read is left alone, the sender waits for this server to catch up and sends an older one
+        auto format = static_cast<unsigned char>(data[0]);
+
+        if (!anteiku::network::protocol::readable(format))
+        {
+            return;
+        }
+
+        std::string_view body = data.substr(1 + kMacSize);
+        std::string signed_part = std::string(data.substr(0, 1)) + std::string(body);
+        auto opens = [&](const std::string &key) { return !key.empty() && CRYPTO_memcmp(mac(state, signed_part, key).data(), data.data() + 1, kMacSize) == 0; };
         auto now = Clock::now();
 
         // Packets that were on their way when the key changed still count for a short while
@@ -832,7 +891,7 @@ namespace
         }
 
         // The same packet twice is a replay, a member never sends one packet twice
-        std::string tag(data.substr(0, kMacSize));
+        std::string tag(data.substr(0, 1 + kMacSize));
 
         while (!state.seen_order.empty() && (now - state.seen_order.front().first > std::chrono::milliseconds(kMaxSkew) * 2 || state.seen_order.size() > kMaxSeen))
         {

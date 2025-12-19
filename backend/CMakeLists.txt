@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(anteiku LANGUAGES CXX)
+project(anteiku VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -60,6 +60,7 @@ target_include_directories(anteiku_core PUBLIC include)
 target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler)
 target_compile_options(anteiku_core PRIVATE -Wall -Wextra)
 target_compile_definitions(anteiku_core PRIVATE ANTEIKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(anteiku_core PUBLIC ANTEIKU_VERSION="${PROJECT_VERSION}") # Members tell each other which build they run
 
 add_executable(anteiku src/main.cpp)
 

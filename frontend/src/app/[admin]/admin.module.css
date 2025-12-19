@@ -239,6 +239,17 @@
   font-weight: 600;
 }
 
+/* An old member holds the network on an older format until it is updated */
+.behind {
+  margin-top: 1rem;
+  padding: 0.8rem 1.1rem;
+  border-radius: 1.2rem;
+  background: #fbefd2;
+  color: #7a5308;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
 .removeMember {
   padding: 0.25rem 0.7rem;
   border: 0;

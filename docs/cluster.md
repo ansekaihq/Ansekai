@@ -152,6 +152,24 @@ Match rooms will run close to the players in any region and keep nothing:
 - **The admin can take a member out.** Its name is never admitted again, everyone else gets a new key of gossip at once, and a member that was away asks the main for it with the secret of its join. The member that is out never gets it. Its games stay on it and can't be reached.
 - Gossip packets are signed but not encrypted, someone on the path can see the map of the network: names, regions and ports.
 
+## Versions
+
+Servers are never updated at the same moment, for a while a network runs two builds. What servers **send each other** has a format with a number: gossip packets, calls between servers, tickets and certificates. What each server keeps for itself, its PostgreSQL, changes with migrations and is no concern of the others.
+
+- Every build reads a range of formats (`kOldest` to `kNewest` in `network/protocol.hpp`) and tells it in gossip together with its version, the network page shows both.
+- A server **sends in the newest format that every member reads**. A gossip packet carries its format in its first byte, signed with the rest, a call between servers in `X-Anteiku-Protocol`.
+- A packet in a format a build doesn't read is left alone, a call gets `426 protocol_unsupported`. A node that shares no format with the main can't join, it learns why.
+
+A change of a format takes **two releases**:
+
+1. The first reads the old and the new format and still sends the old one. Updating servers one by one breaks nothing.
+2. When every member runs it, the network moves to the new format by itself. The network page tells which members hold it back.
+3. A later release stops reading the old format.
+
+Update the nodes first and the main last: the main is the one that starts sending a new ticket or certificate.
+
+ScyllaDB is shared, two builds read and write the same tables. A change there follows the same rule: add a column that both read, stop using the old one, drop it only when no server uses it.
+
 ## Order of work
 
 1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(done)*

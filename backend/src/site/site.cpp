@@ -5,6 +5,7 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/protocol.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
@@ -345,6 +346,15 @@ std::optional<Response> anteiku::site::gate(const Request &request)
     auto current = settings();
     bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
     bool network = request.path.starts_with("/api/network/");
+
+    // A call between servers in a format this build doesn't read gets a clear answer, not a guess at what it meant
+    if ((network || !request.header("X-Anteiku-Ticket").empty()) && !anteiku::network::protocol::readable(anteiku::network::protocol::of(request)))
+    {
+        return anteiku::http::Response{.status = 426,
+                                       .body = json{{"error", "protocol_unsupported"},
+                                                    {"protocol", {{"oldest", anteiku::network::protocol::kOldest}, {"newest", anteiku::network::protocol::kNewest}}}}
+                                                   .dump()};
+    }
 
     // A node runs games and talks to its network, there is no panel on it even for this machine
     // Only the panel of the main reaches the routes of games here, with a ticket it signed

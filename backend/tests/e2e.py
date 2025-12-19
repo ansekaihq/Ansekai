@@ -3170,6 +3170,15 @@ def test_network(admin, path):
     check(join({"key": key, "name": "bad name"})[0] == 400, "a name is a domain or an address")
     check(join({"key": key, "name": MAIN_NAME})[0] == 409, "nobody joins under the name of the main")
 
+    # Servers that share no format are told so instead of joining and never understanding each other
+    status, body = join({"key": key, "name": "n7.example.com", "protocol": {"software": "9.0.0", "oldest": 5, "newest": 6}})
+    check(status == 426 and body["error"] == "protocol_unsupported" and body["protocol"]["newest"] == 1, "a node of a far newer build can't join")
+    status, _, text = call("POST", "/api/network/join", {"key": key, "name": "n7.example.com"}, extra={"X-Anteiku-Protocol": "9"})
+    check(status == 426 and json.loads(text)["error"] == "protocol_unsupported", "a call in a format this build doesn't read is refused")
+    status, body = network()
+    check(body["format"] == 1 and body["newestFormat"] == 1 and body["members"][0]["software"] == "0.1.0" and body["members"][0]["protocol"] == [1, 1],
+          "the network page shows the build and the formats of every member")
+
     # The join carries the keys of the network, a server outside a machine of a developer refuses plain HTTP
     strict, strict_url = start_node(1, ANTEIKU_INSECURE_NETWORK="false")
 
@@ -3504,12 +3513,13 @@ def test_quotas(admin, node_url, homes):
     check(call("GET", "/api/network/usage", base=node_url)[0] == 404, "the main doesn't collect usage over HTTP anymore")
 
 
-def gossip_packet(message):
-    # Signed as a member signs it, with the key of gossip and the time
+def gossip_packet(message, packet_format=1):
+    # Signed as a member signs it: the byte of the format, then the key of gossip over the format and the body with its time
     network_id = main_sql("SELECT network_id FROM site_settings")
     gossip_key = main_sql("SELECT gossip_key FROM site_settings")
     body = json.dumps({**message, "ts": int(time.time() * 1000)}).encode()
-    return hmac.new(gossip_key.encode(), network_id.encode() + body, hashlib.sha256).digest()[:16] + body
+    head = bytes([packet_format])
+    return head + hmac.new(gossip_key.encode(), network_id.encode() + head + body, hashlib.sha256).digest()[:16] + body
 
 
 def test_gossip_attacks(network, node_url):
@@ -3543,12 +3553,22 @@ def test_gossip_attacks(network, node_url):
     try:
         ping = gossip_packet({"t": "ping", "q": 7, "f": "http://evil.test"})
         pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
-        check(json.loads(pinger.recvfrom(2048)[0][16:])["t"] == "ack", "a signed ping gets an answer")
+        answer = pinger.recvfrom(2048)[0]
+        check(answer[0] == 1 and json.loads(answer[17:])["t"] == "ack", "a signed ping gets an answer in the first format")
         pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
 
         try:
             pinger.recvfrom(2048)
             check(False, "a replayed packet is ignored")
+        except socket.timeout:
+            pass
+
+        # A format this build doesn't read is left alone, the member that sent it has to fall back to one both read
+        pinger.sendto(gossip_packet({"t": "ping", "q": 8, "f": "http://evil.test"}, packet_format=9), ("127.0.0.1", GOSSIP_PORT))
+
+        try:
+            pinger.recvfrom(2048)
+            check(False, "a packet in an unknown format is ignored")
         except socket.timeout:
             pass
     finally:
