@@ -28,6 +28,8 @@ namespace anteiku::site
         std::string node_name;
         std::string gossip_key;
         std::string region;
+        std::string ticket_public;
+        std::string ticket_private; // Only the main has it
     };
 
     // Read the settings from the database, it runs at start and after every change

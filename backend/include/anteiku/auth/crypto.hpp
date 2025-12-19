@@ -20,4 +20,20 @@ namespace anteiku::auth
 
     // Costs as much as a real check, so the time of a login doesn't tell if an email has an account
     void waste_password_check(std::string_view password);
+
+    // An Ed25519 pair as hex text, whoever has the public half can check what the private half signed
+    struct SigningKeys
+    {
+        std::string private_key;
+        std::string public_key;
+    };
+
+    // Make a new pair
+    SigningKeys signing_keys();
+
+    // Sign the data, the signature is hex text
+    std::string sign(std::string_view private_key, std::string_view data);
+
+    // Check a signature from sign, a key or a signature that isn't hex fails the check
+    bool verify_signature(std::string_view public_key, std::string_view data, std::string_view signature);
 } // namespace anteiku::auth

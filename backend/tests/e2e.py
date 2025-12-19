@@ -3168,7 +3168,24 @@ def test_network(admin, path):
 
         # The node remembers what it is after a restart
         stop_node(node)
+
+        # A game made while its home doesn't answer waits, and opens when the home is back
+        status, _, text = call("POST", "/api/games", {"name": "Late Game", "genre": "RPG", "region": "Europe"}, cookie=admin)
+        late = json.loads(text)["game"]
+        check(status == 202 and late["pending"] is True, "a game whose home didn't answer is pending")
+        check(json.loads(call("GET", f"/api/game?id={late['id']}", cookie=admin)[2])["error"] == "game_pending", "its pages wait")
+
         node, _ = start_node_again(node, 0)
+        deadline = time.time() + 20
+
+        def late_pending():
+            return next(game for game in json.loads(call("GET", "/api/games", cookie=admin)[2])["games"] if game["id"] == late["id"])["pending"]
+
+        while time.time() < deadline and late_pending():
+            time.sleep(0.25)
+
+        check(not late_pending(), "the main opens it when the home is back")
+        check(call("GET", f"/api/game?id={late['id']}", cookie=admin)[0] == 200, "and its pages open")
         _, _, text = call("GET", "/api/site", base=node_url)
         check(json.loads(text)["role"] == "node", "a node stays a node")
 
@@ -3292,7 +3309,7 @@ def test_homes(admin, node_url):
     # The file browser talks to the home itself with a short ticket
     status, _, text = call("POST", "/api/game/ticket", {"gameId": remote}, cookie=admin)
     ticket = json.loads(text)
-    check(status == 200 and ticket["url"] == node_url and ticket["ticket"].startswith("t1."), "a ticket for the home")
+    check(status == 200 and ticket["url"] == node_url and ticket["ticket"].startswith("t2."), "a ticket for the home")
     check(json.loads(call("POST", "/api/game/ticket", {"gameId": local}, cookie=admin)[2]) == {"url": "", "ticket": ""}, "no ticket for a game of the main")
     query = urllib.parse.urlencode({"id": remote, "ticket": ticket["ticket"]})
     check(call("GET", f"/api/game/storage?{query}", base=node_url)[0] == 200, "the home takes the ticket")
@@ -3303,6 +3320,14 @@ def test_homes(admin, node_url):
     check(status == 201 and json.loads(text)["file"]["name"] == "a.txt", "the panel uploads to the home with its ticket")
     forged = ticket["ticket"][:-1] + ("0" if ticket["ticket"][-1] != "0" else "1")
     check(call("GET", f"/api/game/storage?{urllib.parse.urlencode({'id': remote, 'ticket': forged})}", base=node_url)[0] == 404, "nor with a forged one")
+
+    # A ticket opens one game, another game of the same account on the same server stays closed
+    status, body = create("Euro Two", "Europe")
+    other = body["game"]["id"]
+    check(status == 201, "a second game in the region")
+    check(call("GET", f"/api/game/storage?{urllib.parse.urlencode({'id': other, 'ticket': ticket['ticket']})}", base=node_url)[0] == 404, "a ticket opens only its game")
+    check(call("POST", f"/api/storage/upload?{urllib.parse.urlencode({'gameId': other, 'name': 'b.txt', 'ticket': ticket['ticket']})}", None,
+               content_type="text/plain", base=node_url)[0] == 404, "its files too")
 
     return {"local": local, "remote": remote}
 

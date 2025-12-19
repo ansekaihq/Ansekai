@@ -104,6 +104,9 @@ int main()
             }
         });
 
+        // The main finishes games whose home didn't answer at once
+        std::jthread network_jobs([](std::stop_token stop) { anteiku::network::homes::run(stop); });
+
         // Members of the network watch each other, a server that isn't in one yet waits inside
         std::jthread gossip_thread([&config]
         {

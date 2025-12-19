@@ -6,6 +6,7 @@
 #include <chrono>
 #include <expected>
 #include <optional>
+#include <stop_token>
 #include <string>
 
 namespace anteiku::network::homes
@@ -17,11 +18,23 @@ namespace anteiku::network::homes
         std::string region;
     };
 
-    // A note signed with the key of gossip: this user is signed in on the main, for a short time
-    std::string ticket(const std::string &user_id, std::chrono::seconds life);
+    // What a ticket of the main allows: one user on one game of one member, for a short time
+    // A dash in place of the user or the game is a ticket of the main itself, like asking for usage
+    struct Ticket
+    {
+        std::string user;
+        std::string game;
+    };
 
-    // The user of a valid ticket in the X-Anteiku-Ticket header or the ticket query, it doesn't block
-    std::optional<std::string> ticket_user(const http::Request &request);
+    // Sign a ticket for a member, only the main has the private key
+    std::string ticket(const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life);
+
+    // The ticket of a request in the X-Anteiku-Ticket header or the ticket query, checked against the public key of the main
+    // A ticket for another member or an old one is no ticket, it doesn't block
+    std::optional<Ticket> read_ticket(const http::Request &request);
+
+    // The game a request of the panel is about: the id or gameId of the query, or the gameId of a JSON body
+    std::string request_game(const http::Request &request);
 
     // On the main: a request of the panel for a game on another member goes there, empty means that it runs here
     std::optional<http::Response> forward(const http::Request &request);
@@ -35,14 +48,18 @@ namespace anteiku::network::homes
     // Pick the healthy member of a region with the fewest games, empty region means the region of this server
     std::expected<Placement, http::Response> place(db::Database &database, const std::string &region);
 
-    // Make a game that the main just wrote on its home, inside the transaction of the main, empty means that it worked
-    std::optional<http::Response> create_remote(db::Database &database, const std::string &home, const std::string &game_id);
+    // A game the main wrote as pending is written on its home, then it is ready, empty means that it worked
+    // A home that didn't answer leaves it pending, the jobs of run() try again and drop it after a while
+    std::optional<http::Response> open_remote(db::Database &database, const std::string &home, const std::string &game_id);
 
     // Tell the members with games of an account about its new plan, a member that is down hears it with the next change
     void push_user(db::Database &database, const std::string &user_id);
 
     // Is the home of a game down as far as gossip knows
     bool down(const std::string &home);
+
+    // The jobs of the main on the current thread until the stop: games that stayed pending
+    void run(std::stop_token stop);
 
     // Add /api/regions, /api/game/ticket and the routes that members call on each other
     void add_routes(http::Router &router);

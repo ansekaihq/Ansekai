@@ -8,6 +8,8 @@
 #include <openssl/rand.h>
 
 #include <charconv>
+#include <memory>
+#include <optional>
 #include <cstdint>
 #include <format>
 #include <sstream>
@@ -25,6 +27,12 @@ constexpr std::size_t kHashSize = 32;
 
 namespace
 {
+    using KeyPointer = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+    using DigestPointer = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+
+    constexpr std::size_t kEdKeySize = 32;
+    constexpr std::size_t kEdSignatureSize = 64;
+
     std::string to_hex(const unsigned char *data, std::size_t size)
     {
         static constexpr char kDigits[] = "0123456789abcdef";
@@ -39,6 +47,31 @@ namespace
         }
 
         return text;
+    }
+
+    std::optional<std::string> from_hex(std::string_view text)
+    {
+        if (text.size() % 2 != 0)
+        {
+            return std::nullopt;
+        }
+
+        std::string data(text.size() / 2, '\0');
+
+        for (std::size_t index = 0; index < data.size(); index++)
+        {
+            unsigned value = 0;
+            auto [end, error] = std::from_chars(text.data() + index * 2, text.data() + index * 2 + 2, value, 16);
+
+            if (error != std::errc{} || end != text.data() + index * 2 + 2)
+            {
+                return std::nullopt;
+            }
+
+            data[index] = static_cast<char>(value);
+        }
+
+        return data;
     }
 
     bool from_hex(std::string_view text, std::vector<unsigned char> &bytes)
@@ -182,4 +215,66 @@ void anteiku::auth::waste_password_check(std::string_view password)
     static const std::string hash = hash_password("placeholder");
 
     verify_password(password, hash);
+}
+
+/**
+ * Make a new Ed25519 pair
+ */
+anteiku::auth::SigningKeys anteiku::auth::signing_keys()
+{
+    KeyPointer pair(EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519"), EVP_PKEY_free);
+    unsigned char private_key[kEdKeySize];
+    unsigned char public_key[kEdKeySize];
+    std::size_t private_size = kEdKeySize;
+    std::size_t public_size = kEdKeySize;
+
+    if (!pair || EVP_PKEY_get_raw_private_key(pair.get(), private_key, &private_size) != 1 ||
+        EVP_PKEY_get_raw_public_key(pair.get(), public_key, &public_size) != 1)
+    {
+        throw std::runtime_error("signing key failed");
+    }
+
+    return {to_hex(private_key, private_size), to_hex(public_key, public_size)};
+}
+
+/**
+ * Sign the data
+ */
+std::string anteiku::auth::sign(std::string_view private_key, std::string_view data)
+{
+    auto raw = from_hex(private_key);
+    KeyPointer key(raw ? EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(raw->data()), raw->size()) : nullptr,
+                   EVP_PKEY_free);
+    DigestPointer context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    unsigned char signature[kEdSignatureSize];
+    std::size_t size = kEdSignatureSize;
+
+    if (!key || !context || EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr, key.get()) != 1 ||
+        EVP_DigestSign(context.get(), signature, &size, reinterpret_cast<const unsigned char *>(data.data()), data.size()) != 1)
+    {
+        throw std::runtime_error("signing failed");
+    }
+
+    return to_hex(signature, size);
+}
+
+/**
+ * Check a signature
+ */
+bool anteiku::auth::verify_signature(std::string_view public_key, std::string_view data, std::string_view signature)
+{
+    auto raw = from_hex(public_key);
+    auto bytes = from_hex(signature);
+
+    if (!raw || !bytes || raw->size() != kEdKeySize || bytes->size() != kEdSignatureSize)
+    {
+        return false;
+    }
+
+    KeyPointer key(EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(raw->data()), raw->size()), EVP_PKEY_free);
+    DigestPointer context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+
+    return key && context && EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, key.get()) == 1 &&
+           EVP_DigestVerify(context.get(), reinterpret_cast<const unsigned char *>(bytes->data()), bytes->size(),
+                            reinterpret_cast<const unsigned char *>(data.data()), data.size()) == 1;
 }

@@ -40,6 +40,7 @@ constexpr std::size_t kIdBytes = 6;                      // 12 letters of hex
 constexpr std::size_t kSecretBytes = 24;                 // 48 letters of hex
 constexpr std::size_t kGossipKeyBytes = 32;
 constexpr std::size_t kMaxRegion = 40;
+constexpr std::size_t kTicketKeySize = 64; // An Ed25519 public key as hex
 constexpr const char *kDefaultRegion = "Default";
 constexpr std::size_t kMaxName = 253;                    // The longest domain
 constexpr long kTimeoutSeconds = 10;
@@ -203,7 +204,7 @@ namespace
             json answer = json::parse(text, nullptr, false);
 
             if (status == 200 && answer.is_object() && answer.value("network", "") == key.id && answer.contains("members") && answer["members"].is_array() &&
-                answer.value("gossipKey", "").size() == kGossipKeyBytes * 2)
+                answer.value("gossipKey", "").size() == kGossipKeyBytes * 2 && answer.value("ticketKey", "").size() == kTicketKeySize)
             {
                 return answer;
             }
@@ -235,8 +236,8 @@ namespace
         Transaction transaction(database);
 
         auto rows = database.query("UPDATE site_settings SET setup_done = true, role = 'node', language = $1, network_id = $2, network_secret = $3, node_name = $4, "
-                                   "gossip_key = $5, region = $6 WHERE setup_done = false RETURNING id",
-                                   {language, key.id, key.secret, name, answer["gossipKey"].get<std::string>(), region});
+                                   "gossip_key = $5, region = $6, ticket_public = $7 WHERE setup_done = false RETURNING id",
+                                   {language, key.id, key.secret, name, answer["gossipKey"].get<std::string>(), region, answer["ticketKey"].get<std::string>()});
 
         if (rows.empty())
         {
@@ -318,7 +319,8 @@ namespace
         anteiku::network::gossip::admit(name, "node", region, gossip_port);
 
         // The answer goes only to a server that showed the key, the key of gossip lets it talk to the others
-        return {.body = json{{"network", settings->network_id}, {"gossipKey", settings->gossip_key}, {"members", members_json(database)}}.dump()};
+        return {.body = json{{"network", settings->network_id}, {"gossipKey", settings->gossip_key}, {"ticketKey", settings->ticket_public}, {"members", members_json(database)}}
+                            .dump()};
     }
 
     Response admin_network(const Request &request)
@@ -420,6 +422,15 @@ void anteiku::network::start(Database &database, const Config &config)
         std::string region = anteiku::network::clean_region(config.region);
 
         database.query("UPDATE site_settings SET gossip_key = $1 WHERE gossip_key = ''", {anteiku::auth::random_token(kGossipKeyBytes)});
+
+        // A main from before tickets makes its pair, only it ever signs
+        if (settings->role == "main" && settings->ticket_private.empty())
+        {
+            auto keys = anteiku::auth::signing_keys();
+
+            database.query("UPDATE site_settings SET ticket_private = $1, ticket_public = $2", {keys.private_key, keys.public_key});
+        }
+
         database.query("UPDATE site_settings SET region = $1 WHERE region = ''", {region.empty() ? kDefaultRegion : region});
         database.query("UPDATE network_members SET gossip_port = $2::int, status = 'alive', region = (SELECT region FROM site_settings) WHERE name = $1",
                        {settings->node_name, std::to_string(config.gossip_port)});
@@ -471,8 +482,12 @@ void anteiku::network::create(Database &database, const Config &config, const st
         chosen = kDefaultRegion;
     }
 
-    database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4, region = $5 WHERE network_id = ''",
-                   {anteiku::auth::random_token(kIdBytes), anteiku::auth::random_token(kSecretBytes), name, anteiku::auth::random_token(kGossipKeyBytes), chosen});
+    auto keys = anteiku::auth::signing_keys();
+
+    database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4, region = $5, ticket_private = $6, ticket_public = $7 "
+                   "WHERE network_id = ''",
+                   {anteiku::auth::random_token(kIdBytes), anteiku::auth::random_token(kSecretBytes), name, anteiku::auth::random_token(kGossipKeyBytes), chosen,
+                    keys.private_key, keys.public_key});
     database.query("INSERT INTO network_members (name, role, gossip_port, region) VALUES ($1, 'main', $2::int, $3) "
                    "ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int, region = $3",
                    {name, std::to_string(config.gossip_port), chosen});

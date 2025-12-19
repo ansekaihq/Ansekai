@@ -160,7 +160,8 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
                     Created {createdOn(game.createdAt)}
                     {game.region ? ` · ${game.region}` : ""}
                   </small>
-                  {game.down && <small className={styles.down}>This node has a problem, we are working on it.</small>}
+                  {game.pending && <small>Opening on a server of {game.region}…</small>}
+                  {game.down && !game.pending && <small className={styles.down}>This node has a problem, we are working on it.</small>}
                 </span>
                 <span className={styles.genre}>{game.genre}</span>
               </Link>

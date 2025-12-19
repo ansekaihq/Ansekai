@@ -1,5 +1,6 @@
 #include "anteiku/network/homes.hpp"
 
+#include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/gossip.hpp"
@@ -9,12 +10,10 @@
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
-#include <openssl/crypto.h>
-#include <openssl/evp.h>
-#include <openssl/hmac.h>
 
 #include <cctype>
 #include <charconv>
+#include <condition_variable>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -32,21 +31,42 @@ using anteiku::http::Response;
 using anteiku::http::RouteMode;
 using anteiku::http::Router;
 using anteiku::network::homes::Placement;
+using anteiku::network::homes::Ticket;
 using json = nlohmann::json;
+using Clock = std::chrono::steady_clock;
 
 /**
  * Constants
  */
 constexpr std::string_view kTicketHeader = "X-Anteiku-Ticket";
-constexpr std::string_view kTicketPrefix = "t1.";
+constexpr std::string_view kTicketPrefix = "t2";
+constexpr std::string_view kMainTicket = "-";        // In place of a user or a game, the main itself asks
+constexpr std::size_t kNodeHashSize = 16;             // A ticket names its member by the start of a hash, a name can be long
 constexpr std::chrono::seconds kForwardTicket(60);
-constexpr std::chrono::minutes kPanelTicket(15); // The file browser of the panel talks to the home itself for this long
+constexpr std::chrono::minutes kPanelTicket(5);       // The file browser asks for a new one before this ends
+constexpr long kConnectSeconds = 3;
 constexpr long kTimeoutSeconds = 15;
+constexpr int kMaxInFlight = 16;                      // Calls to one member at once, a slow member can't take every worker of the main
+constexpr int kFailuresToOpen = 3;                    // Calls that got no answer in a row before the main stops trying for a while
+constexpr std::chrono::seconds kOpenFor(10);
+constexpr std::chrono::seconds kJobPeriod(10);
+constexpr const char *kPendingGiveUp = "2 minutes";   // A home that didn't take a new game for this long loses it
 
 namespace
 {
     std::mutex keys_mutex;
     std::map<std::string, std::string, std::less<>> remote_keys; // Key of a game on another member, the name of that member
+
+    // What the main knows about calling one member
+    struct Breaker
+    {
+        int in_flight = 0;
+        int failures = 0;
+        Clock::time_point open_until = {};
+    };
+
+    std::mutex breakers_mutex;
+    std::map<std::string, Breaker> breakers;
 
     int64_t now_seconds()
     {
@@ -80,26 +100,28 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
-    std::string sign(std::string_view text)
+    std::string node_hash(const std::string &name)
     {
-        auto settings = anteiku::site::settings();
-        std::string signed_part = settings->network_id + ":" + std::string(text);
-        unsigned char out[EVP_MAX_MD_SIZE];
-        unsigned int size = 0;
-        static constexpr char kHex[] = "0123456789abcdef";
+        return anteiku::auth::sha256_hex(name).substr(0, kNodeHashSize);
+    }
 
-        HMAC(EVP_sha256(), settings->gossip_key.data(), static_cast<int>(settings->gossip_key.size()),
-             reinterpret_cast<const unsigned char *>(signed_part.data()), signed_part.size(), out, &size);
+    std::vector<std::string_view> split(std::string_view text, char separator)
+    {
+        std::vector<std::string_view> parts;
 
-        std::string hex;
-
-        for (unsigned int index = 0; index < size; index++)
+        for (std::size_t start = 0;;)
         {
-            hex += kHex[out[index] >> 4];
-            hex += kHex[out[index] & 15];
-        }
+            std::size_t end = text.find(separator, start);
 
-        return hex;
+            parts.push_back(text.substr(start, end == std::string_view::npos ? end : end - start));
+
+            if (end == std::string_view::npos)
+            {
+                return parts;
+            }
+
+            start = end + 1;
+        }
     }
 
     struct Answer
@@ -116,9 +138,19 @@ namespace
         return size * count;
     }
 
+    // One handle for each worker, it keeps its connections open so a call to a member doesn't pay for TLS every time
+    CURL *handle()
+    {
+        thread_local std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+
+        curl_easy_reset(curl.get());
+
+        return curl.get();
+    }
+
     Answer call(std::string_view method, const std::string &url, std::string_view body, std::string_view content_type, const std::string &ticket)
     {
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+        CURL *curl = handle();
         curl_slist *list = curl_slist_append(nullptr, ("X-Anteiku-Ticket: " + ticket).c_str());
 
         if (!content_type.empty())
@@ -130,29 +162,30 @@ namespace
         std::string method_text(method);
         Answer answer;
 
-        curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
-        curl_easy_setopt(curl.get(), CURLOPT_CUSTOMREQUEST, method_text.c_str());
-        curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, kTimeoutSeconds);
-        curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, collect);
-        curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &answer.body);
+        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method_text.c_str());
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, kConnectSeconds);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, kTimeoutSeconds);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &answer.body);
 
         if (method != "GET")
         {
-            curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, body.data());
-            curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.data());
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
         }
 
-        if (curl_easy_perform(curl.get()) != CURLE_OK)
+        if (curl_easy_perform(curl) != CURLE_OK)
         {
             return {};
         }
 
         char *type = nullptr;
 
-        curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &answer.status);
-        curl_easy_getinfo(curl.get(), CURLINFO_CONTENT_TYPE, &type);
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &answer.status);
+        curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &type);
         answer.content_type = type != nullptr ? type : "application/json";
 
         return answer;
@@ -161,6 +194,49 @@ namespace
     Response node_down(const std::string &home)
     {
         return {.status = 503, .body = json{{"error", "node_down"}, {"node", home}}.dump()};
+    }
+
+    // Every call from the main to a member goes through here
+    // A member that stopped answering is left alone for a while, and only a few calls wait on one member at once
+    std::expected<Answer, Response> call_member(const std::string &home, std::string_view method, std::string_view path, std::string_view body,
+                                                std::string_view content_type, const std::string &ticket)
+    {
+        {
+            std::scoped_lock lock(breakers_mutex);
+            Breaker &breaker = breakers[home];
+
+            if (Clock::now() < breaker.open_until)
+            {
+                return std::unexpected(node_down(home));
+            }
+
+            if (breaker.in_flight >= kMaxInFlight)
+            {
+                return std::unexpected(Response{.status = 503, .body = json{{"error", "node_busy"}, {"node", home}}.dump()});
+            }
+
+            breaker.in_flight++;
+        }
+
+        Answer answer = call(method, anteiku::network::url_of(home) + std::string(path), body, content_type, ticket);
+        std::scoped_lock lock(breakers_mutex);
+        Breaker &breaker = breakers[home];
+
+        breaker.in_flight--;
+
+        if (answer.status != 0)
+        {
+            breaker.failures = 0;
+            return answer;
+        }
+
+        if (++breaker.failures >= kFailuresToOpen)
+        {
+            breaker.failures = 0;
+            breaker.open_until = Clock::now() + kOpenFor;
+        }
+
+        return std::unexpected(node_down(home));
     }
 
     // The account as a node keeps it, without its password, nobody signs in on a node
@@ -188,20 +264,20 @@ namespace
                        {text("id"), text("email"), text("displayName"), text("username"), text("plan")});
     }
 
-    // Members call these on a node, only with a ticket of the network
+    // The main calls these on a node, each with a ticket for exactly what it does
     Response node_create(const Request &request)
     {
         auto settings = anteiku::site::settings();
-        auto user = anteiku::network::homes::ticket_user(request);
+        auto ticket = anteiku::network::homes::read_ticket(request);
         json body = json::parse(request.body, nullptr, false);
 
-        if (settings->role != "node" || !user)
+        if (settings->role != "node" || !ticket)
         {
             return error_response(404, "not_found");
         }
 
         if (!body.is_object() || !body.contains("game") || !body["game"].is_object() || !body.contains("owner") || !body["owner"].is_object() ||
-            text_field(body["owner"], "id") != *user)
+            text_field(body["owner"], "id") != ticket->user || text_field(body["game"], "id") != ticket->game)
         {
             return error_response(400, "invalid_request");
         }
@@ -215,30 +291,45 @@ namespace
         // A retry after a lost answer finds the game already here
         database.query("INSERT INTO games (id, owner_id, name, genre, created_at, api_key, home, region) VALUES ($1, $2, $3, $4, $5::timestamptz, $6, $7, $8) "
                        "ON CONFLICT (id) DO NOTHING",
-                       {text_field(game, "id"), *user, text_field(game, "name"), text_field(game, "genre"), text_field(game, "createdAt"),
+                       {ticket->game, ticket->user, text_field(game, "name"), text_field(game, "genre"), text_field(game, "createdAt"),
                         text_field(game, "apiKey"), settings->node_name, text_field(game, "region")});
         transaction.commit();
 
         return {.status = 201, .body = "{}"};
     }
 
-    Response node_user(const Request &request)
+    // A game the main gave up on, nobody ever saw it ready
+    Response node_drop(const Request &request)
     {
-        auto user = anteiku::network::homes::ticket_user(request);
-        json body = json::parse(request.body, nullptr, false);
+        auto ticket = anteiku::network::homes::read_ticket(request);
 
-        if (anteiku::site::settings()->role != "node" || !user)
+        if (anteiku::site::settings()->role != "node" || !ticket || !is_uuid(ticket->game))
         {
             return error_response(404, "not_found");
         }
 
-        if (!body.is_object() || text_field(body, "id") != *user)
+        anteiku::db::thread_connection().query("DELETE FROM games WHERE id = $1 AND owner_id = $2", {ticket->game, ticket->user});
+
+        return {.body = "{}"};
+    }
+
+    Response node_user(const Request &request)
+    {
+        auto ticket = anteiku::network::homes::read_ticket(request);
+        json body = json::parse(request.body, nullptr, false);
+
+        if (anteiku::site::settings()->role != "node" || !ticket || ticket->game != kMainTicket)
+        {
+            return error_response(404, "not_found");
+        }
+
+        if (!body.is_object() || text_field(body, "id") != ticket->user)
         {
             return error_response(400, "invalid_request");
         }
 
         store_user(anteiku::db::thread_connection(), body);
-        anteiku::loops::apply_plan(*user);
+        anteiku::loops::apply_plan(ticket->user);
 
         return {.body = "{}"};
     }
@@ -286,7 +377,7 @@ namespace
         }
 
         std::string game = body.is_object() ? text_field(body, "gameId") : "";
-        auto rows = is_uuid(game) ? anteiku::db::thread_connection().query("SELECT home FROM games WHERE id = $1 AND owner_id = $2", {game, user->id})
+        auto rows = is_uuid(game) ? anteiku::db::thread_connection().query("SELECT home, state FROM games WHERE id = $1 AND owner_id = $2", {game, user->id})
                                   : anteiku::db::Rows{};
 
         if (rows.empty())
@@ -301,12 +392,12 @@ namespace
             return {.body = json{{"url", ""}, {"ticket", ""}}.dump()};
         }
 
-        if (anteiku::network::homes::down(home))
+        if (*rows.front()[1] == "pending" || anteiku::network::homes::down(home))
         {
             return node_down(home);
         }
 
-        return {.body = json{{"url", anteiku::network::url_of(home)}, {"ticket", anteiku::network::homes::ticket(user->id, kPanelTicket)}}.dump()};
+        return {.body = json{{"url", anteiku::network::url_of(home)}, {"ticket", anteiku::network::homes::ticket(user->id, game, home, kPanelTicket)}}.dump()};
     }
 
     // Any member answers where a game lives, the SDK asks here once and remembers it
@@ -334,23 +425,61 @@ namespace
 
         return {.body = json{{"home", url}, {"region", *rows.front()[1]}}.dump()};
     }
+
+    void forget_key(const std::string &key)
+    {
+        std::scoped_lock lock(keys_mutex);
+
+        remote_keys.erase(key);
+    }
+
+    // Games whose home didn't take them yet, each one is tried again and dropped when it waited too long
+    void sweep_pending(Database &database)
+    {
+        auto rows = database.query("SELECT id, home, api_key, owner_id, created_at < now() - $1::interval FROM games WHERE state = 'pending'", {kPendingGiveUp});
+
+        for (const auto &row : rows)
+        {
+            if (!anteiku::network::homes::open_remote(database, *row[1], *row[0]))
+            {
+                continue;
+            }
+
+            if (*row[4] == "t" && !database.query("DELETE FROM games WHERE id = $1 AND state = 'pending' RETURNING id", {*row[0]}).empty())
+            {
+                forget_key(*row[2]);
+
+                // The home may have written it after all, then it goes there too
+                (void)call_member(*row[1], "POST", "/api/network/games/drop", "", "", anteiku::network::homes::ticket(*row[3], *row[0], *row[1], kForwardTicket));
+                std::cerr << "game " << *row[0] << " was dropped, " << *row[1] << " never took it" << std::endl;
+            }
+        }
+    }
 } // namespace
 
 /**
- * A ticket for a user
+ * Sign a ticket for a member
  */
-std::string anteiku::network::homes::ticket(const std::string &user_id, std::chrono::seconds life)
+std::string anteiku::network::homes::ticket(const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life)
 {
-    std::string text = user_id + "." + std::to_string(now_seconds() + life.count());
+    auto settings = anteiku::site::settings();
 
-    return std::string(kTicketPrefix) + text + "." + sign(text);
+    if (settings->ticket_private.empty())
+    {
+        throw std::runtime_error("only the main signs tickets");
+    }
+
+    std::string text = std::string(kTicketPrefix) + "." + user_id + "." + game_id + "." + node_hash(home) + "." + std::to_string(now_seconds() + life.count());
+
+    return text + "." + anteiku::auth::sign(settings->ticket_private, text);
 }
 
 /**
- * The user of a valid ticket
+ * The ticket of a request
  */
-std::optional<std::string> anteiku::network::homes::ticket_user(const Request &request)
+std::optional<Ticket> anteiku::network::homes::read_ticket(const Request &request)
 {
+    auto settings = anteiku::site::settings();
     std::string ticket(request.header(kTicketHeader));
 
     if (ticket.empty())
@@ -358,33 +487,43 @@ std::optional<std::string> anteiku::network::homes::ticket_user(const Request &r
         ticket = request.query_value("ticket");
     }
 
-    if (!ticket.starts_with(kTicketPrefix) || anteiku::site::settings()->gossip_key.empty())
+    auto parts = split(ticket, '.');
+
+    if (parts.size() != 6 || parts[0] != kTicketPrefix || settings->ticket_public.empty())
     {
         return std::nullopt;
     }
 
-    std::string_view rest = std::string_view(ticket).substr(kTicketPrefix.size());
-    std::size_t first = rest.find('.');
-    std::size_t second = first == std::string_view::npos ? first : rest.find('.', first + 1);
-
-    if (second == std::string_view::npos)
-    {
-        return std::nullopt;
-    }
-
-    std::string_view user = rest.substr(0, first);
-    std::string_view expires = rest.substr(first + 1, second - first - 1);
-    std::string expected = sign(rest.substr(0, second));
-    std::string_view signature = rest.substr(second + 1);
+    auto who = [](std::string_view text) { return text == kMainTicket || is_uuid(text); };
     int64_t until = 0;
+    std::string_view signed_part = std::string_view(ticket).substr(0, ticket.rfind('.'));
 
-    if (!is_uuid(user) || std::from_chars(expires.data(), expires.data() + expires.size(), until).ec != std::errc{} || until < now_seconds() ||
-        signature.size() != expected.size() || CRYPTO_memcmp(signature.data(), expected.data(), expected.size()) != 0)
+    if (!who(parts[1]) || !who(parts[2]) || parts[3] != node_hash(settings->node_name) ||
+        std::from_chars(parts[4].data(), parts[4].data() + parts[4].size(), until).ec != std::errc{} || until < now_seconds() ||
+        !anteiku::auth::verify_signature(settings->ticket_public, signed_part, parts[5]))
     {
         return std::nullopt;
     }
 
-    return std::string(user);
+    return Ticket{std::string(parts[1]), std::string(parts[2])};
+}
+
+/**
+ * The game a request of the panel is about
+ */
+std::string anteiku::network::homes::request_game(const Request &request)
+{
+    for (const char *name : {"id", "gameId"})
+    {
+        if (std::string game = request.query_value(name); !game.empty())
+        {
+            return game;
+        }
+    }
+
+    json body = json::parse(request.body, nullptr, false);
+
+    return body.is_object() ? text_field(body, "gameId") : "";
 }
 
 /**
@@ -399,16 +538,7 @@ std::optional<Response> anteiku::network::homes::forward(const Request &request)
         return std::nullopt;
     }
 
-    // Reading pages put the game in the query, changes put it in the body
-    std::string game = request.query_value("id");
-
-    if (game.empty())
-    {
-        json body = json::parse(request.body, nullptr, false);
-
-        game = body.is_object() ? text_field(body, "gameId") : "";
-    }
-
+    std::string game = request_game(request);
     auto user = is_uuid(game) ? anteiku::auth::request_user(request) : std::nullopt;
 
     if (!user)
@@ -416,7 +546,7 @@ std::optional<Response> anteiku::network::homes::forward(const Request &request)
         return std::nullopt;
     }
 
-    auto rows = anteiku::db::thread_connection().query("SELECT home FROM games WHERE id = $1 AND owner_id = $2", {game, user->id});
+    auto rows = anteiku::db::thread_connection().query("SELECT home, state FROM games WHERE id = $1 AND owner_id = $2", {game, user->id});
 
     if (rows.empty() || rows.front()[0]->empty() || *rows.front()[0] == settings->node_name)
     {
@@ -425,20 +555,25 @@ std::optional<Response> anteiku::network::homes::forward(const Request &request)
 
     const std::string &home = *rows.front()[0];
 
+    if (*rows.front()[1] == "pending")
+    {
+        return Response{.status = 503, .body = json{{"error", "game_pending"}, {"node", home}}.dump()};
+    }
+
     if (down(home))
     {
         return node_down(home);
     }
 
-    std::string url = anteiku::network::url_of(home) + std::string(request.path) + (request.query.empty() ? "" : "?" + std::string(request.query));
-    Answer answer = call(request.method, url, request.body, request.header("Content-Type"), ticket(user->id, kForwardTicket));
+    std::string path = std::string(request.path) + (request.query.empty() ? "" : "?" + std::string(request.query));
+    auto answer = call_member(home, request.method, path, request.body, request.header("Content-Type"), ticket(user->id, game, home, kForwardTicket));
 
-    if (answer.status == 0)
+    if (!answer)
     {
-        return node_down(home);
+        return answer.error();
     }
 
-    return Response{.status = static_cast<int>(answer.status), .content_type = answer.content_type, .body = std::move(answer.body)};
+    return Response{.status = static_cast<int>(answer->status), .content_type = answer->content_type, .body = std::move(answer->body)};
 }
 
 /**
@@ -538,27 +673,38 @@ std::expected<Placement, Response> anteiku::network::homes::place(Database &data
 }
 
 /**
- * Make a game on its home
+ * Write a pending game on its home
  */
-std::optional<Response> anteiku::network::homes::create_remote(Database &database, const std::string &home, const std::string &game_id)
+std::optional<Response> anteiku::network::homes::open_remote(Database &database, const std::string &home, const std::string &game_id)
 {
     auto rows = database.query("SELECT id, name, genre, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), api_key, region, owner_id "
                                "FROM games WHERE id = $1",
                                {game_id});
-    const auto &row = rows.front();
-    json body = {{"game", {{"id", *row[0]}, {"name", *row[1]}, {"genre", *row[2]}, {"createdAt", *row[3]}, {"apiKey", *row[4]}, {"region", *row[5]}}},
-                 {"owner", user_json(database, *row[6])}};
-    Answer answer = call("POST", anteiku::network::url_of(home) + "/api/network/games", body.dump(), "application/json", ticket(*row[6], kForwardTicket));
 
-    if (answer.status != 201)
+    if (rows.empty())
     {
-        std::cerr << "creating game " << game_id << " on " << home << " failed, status " << answer.status << std::endl;
-        return node_down(home);
+        return error_response(404, "game_not_found");
     }
 
-    std::scoped_lock lock(keys_mutex);
+    const auto &row = rows.front();
 
-    remote_keys.emplace(*row[4], home);
+    // A client of the game can't reach the main for it, even while it waits
+    {
+        std::scoped_lock lock(keys_mutex);
+        remote_keys.emplace(*row[4], home);
+    }
+
+    json body = {{"game", {{"id", *row[0]}, {"name", *row[1]}, {"genre", *row[2]}, {"createdAt", *row[3]}, {"apiKey", *row[4]}, {"region", *row[5]}}},
+                 {"owner", user_json(database, *row[6])}};
+    auto answer = call_member(home, "POST", "/api/network/games", body.dump(), "application/json", ticket(*row[6], game_id, home, kForwardTicket));
+
+    if (!answer || answer->status != 201)
+    {
+        std::cerr << "opening game " << game_id << " on " << home << " failed, status " << (answer ? answer->status : 0) << std::endl;
+        return answer ? node_down(home) : answer.error();
+    }
+
+    database.query("UPDATE games SET state = 'ready' WHERE id = $1", {game_id});
 
     return std::nullopt;
 }
@@ -574,7 +720,7 @@ void anteiku::network::homes::push_user(Database &database, const std::string &u
     {
         if (!down(*row[0]))
         {
-            call("POST", anteiku::network::url_of(*row[0]) + "/api/network/users", user.dump(), "application/json", ticket(user_id, kForwardTicket));
+            (void)call_member(*row[0], "POST", "/api/network/users", user.dump(), "application/json", ticket(user_id, std::string(kMainTicket), *row[0], kForwardTicket));
         }
     }
 }
@@ -591,6 +737,33 @@ bool anteiku::network::homes::down(const std::string &home)
 }
 
 /**
+ * The jobs of the main
+ */
+void anteiku::network::homes::run(std::stop_token stop)
+{
+    std::mutex mutex;
+    std::condition_variable_any wake;
+
+    while (!stop.stop_requested())
+    {
+        try
+        {
+            if (anteiku::site::settings()->role == "main")
+            {
+                sweep_pending(anteiku::db::thread_connection());
+            }
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "network jobs failed: " << error.what() << std::endl;
+        }
+
+        std::unique_lock lock(mutex);
+        wake.wait_for(lock, stop, kJobPeriod, [] { return false; });
+    }
+}
+
+/**
  * Add the routes
  */
 void anteiku::network::homes::add_routes(Router &router)
@@ -598,6 +771,7 @@ void anteiku::network::homes::add_routes(Router &router)
     router.add("GET", "/api/regions", [](const Request &request) { return regions(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/ticket", [](const Request &request) { return panel_ticket(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/games", [](const Request &request) { return node_create(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/network/games/drop", [](const Request &request) { return node_drop(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/users", [](const Request &request) { return node_user(request); }, RouteMode::Blocking);
     anteiku::players::add_client_route(router, "GET", "/api/network/home", [](const Request &request) { return home_of(request); });
 }

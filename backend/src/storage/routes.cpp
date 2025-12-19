@@ -5,8 +5,10 @@
 #include "anteiku/core/thread_pool.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
+#include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
 #include "anteiku/players/routes.hpp"
+#include "anteiku/site/site.hpp"
 #include "anteiku/storage/storage.hpp"
 #include "anteiku/usage/usage.hpp"
 
@@ -588,6 +590,12 @@ namespace
         if (!user)
         {
             return std::unexpected(error_response(401, "invalid_key"));
+        }
+
+        // On a node the ticket of the main names the one game it opens
+        if (auto ticket = anteiku::network::homes::read_ticket(request); anteiku::site::settings()->role == "node" && (!ticket || ticket->game != panel_game))
+        {
+            return std::unexpected(error_response(404, "game_not_found"));
         }
 
         auto detail = is_uuid(panel_game) ? anteiku::games::find_game(database, user->id, panel_game) : std::nullopt;

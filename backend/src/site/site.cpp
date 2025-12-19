@@ -270,7 +270,7 @@ namespace
  */
 void anteiku::site::load(db::Database &database)
 {
-    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region "
+    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private "
                                "FROM site_settings");
 
     if (rows.empty())
@@ -280,7 +280,7 @@ void anteiku::site::load(db::Database &database)
 
     const auto &row = rows.front();
     auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7],
-                                                           *row[8], *row[9], *row[10], *row[11], *row[12], *row[13]});
+                                                           *row[8], *row[9], *row[10], *row[11], *row[12], *row[13], *row[14], *row[15]});
 
     std::scoped_lock lock(mutex);
 
@@ -345,7 +345,9 @@ std::optional<Response> anteiku::site::gate(const Request &request)
     // Only the panel of the main reaches the routes of games here, with a ticket it signed
     if (current->setup_done && current->role == "node")
     {
-        bool panel = (request.path == "/api/game" || request.path.starts_with("/api/game/")) && anteiku::network::homes::ticket_user(request);
+        auto ticket = anteiku::network::homes::read_ticket(request);
+        bool panel = (request.path == "/api/game" || request.path.starts_with("/api/game/")) && ticket &&
+                     ticket->game == anteiku::network::homes::request_game(request);
 
         return game || network || panel || request.path == "/api/site" ? std::nullopt : std::optional(error_response(404, "not_found"));
     }

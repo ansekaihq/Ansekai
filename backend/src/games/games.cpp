@@ -23,13 +23,13 @@ using anteiku::games::Game;
 constexpr std::array<std::string_view, 12> kGenres = {"Action",  "Adventure", "Battle royale", "Card game", "Fighting", "MMO",
                                                       "Racing",  "RPG",       "Sandbox",       "Strategy",  "Survival", "Other"};
 
-#define ANTEIKU_GAME_COLUMNS "id, name, genre, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region"
+#define ANTEIKU_GAME_COLUMNS "id, name, genre, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region, state"
 
 namespace
 {
     Game game_from(const Row &row)
     {
-        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5]};
+        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6]};
     }
 
     // Lock the account and count its games, two requests can't both take the last free place

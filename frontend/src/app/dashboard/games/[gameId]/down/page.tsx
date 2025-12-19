@@ -28,8 +28,17 @@ async function Down({ params }: { params: Promise<{ gameId: string }> }) {
       </p>
 
       <div className={styles.downCard} role="status">
-        <b>This node has a problem, we are working on it.</b>
-        <p>The server in {game.region} that holds this game stopped answering. Nothing of the game is lost, its pages come back with the server.</p>
+        {game.pending ? (
+          <>
+            <b>This game is still opening.</b>
+            <p>The server in {game.region} picked for it didn&apos;t answer yet. Anteiku keeps trying for two minutes, if the server doesn&apos;t come back the game is dropped and you can create it again.</p>
+          </>
+        ) : (
+          <>
+            <b>This node has a problem, we are working on it.</b>
+            <p>The server in {game.region} that holds this game stopped answering. Nothing of the game is lost, its pages come back with the server.</p>
+          </>
+        )}
         <Link className="button" href={`/dashboard/games/${game.id}`}>
           Try again
         </Link>

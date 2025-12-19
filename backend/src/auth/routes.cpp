@@ -295,9 +295,11 @@ std::optional<User> anteiku::auth::request_user(const Request &request)
     // A node has no sessions, the main signs who the user is
     if (anteiku::site::settings()->role == "node")
     {
-        auto id = anteiku::network::homes::ticket_user(request);
-        auto rows = id ? anteiku::db::thread_connection().query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), false FROM users WHERE id = $1", {*id})
-                       : anteiku::db::Rows{};
+        auto ticket = anteiku::network::homes::read_ticket(request);
+        auto rows = ticket && ticket->user != "-"
+                        ? anteiku::db::thread_connection().query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), false FROM users WHERE id = $1",
+                                                                 {ticket->user})
+                        : anteiku::db::Rows{};
 
         if (rows.empty())
         {

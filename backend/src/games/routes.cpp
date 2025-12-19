@@ -55,7 +55,7 @@ namespace
         bool remote = !game.home.empty() && game.home != anteiku::site::settings()->node_name;
 
         return {{"id", game.id}, {"name", game.name}, {"genre", game.genre}, {"createdAt", game.created_at}, {"region", game.region},
-                {"down", remote && anteiku::network::homes::down(game.home)}};
+                {"pending", game.state == "pending"}, {"down", remote && anteiku::network::homes::down(game.home)}};
     }
 
     // A bad id can't reach the database, it would fail as a wrong type there
@@ -169,22 +169,23 @@ namespace
             break;
         }
 
-        database.query("UPDATE games SET home = $1, region = $2 WHERE id = $3", {home->name, home->region, game.id});
+        bool remote = home->name != anteiku::site::settings()->node_name;
+
         game.home = home->name;
         game.region = home->region;
+        game.state = remote ? "pending" : "ready";
+        database.query("UPDATE games SET home = $1, region = $2, state = $3 WHERE id = $4", {game.home, game.region, game.state, game.id});
 
-        // The home writes it too, a home that can't takes the whole game back
-        if (home->name != anteiku::site::settings()->node_name)
-        {
-            if (auto failed = anteiku::network::homes::create_remote(database, home->name, game.id))
-            {
-                return *failed;
-            }
-        }
-
+        // The account is free again before the home is asked, a slow home doesn't hold the next game of the account
         transaction.commit();
 
-        return {.status = 201, .body = json{{"game", game_json(game)}}.dump()};
+        // A home that doesn't answer leaves the game pending, the main tries again for a while and drops it if it never comes
+        if (remote && !anteiku::network::homes::open_remote(database, home->name, game.id))
+        {
+            game.state = "ready";
+        }
+
+        return {.status = game.state == "ready" ? 201 : 202, .body = json{{"game", game_json(game)}}.dump()};
     }
 
 

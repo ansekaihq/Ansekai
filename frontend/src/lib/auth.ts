@@ -22,6 +22,7 @@ export type Game = {
   createdAt: string;
   region: string; // Picked once, the game stays on a server of it
   down: boolean; // The server that holds it stopped answering
+  pending: boolean; // Its server didn't take it yet, the main keeps trying for a while
 };
 
 export type Region = { name: string; servers: number; healthy: number };
@@ -162,7 +163,7 @@ export async function getGame(id: string): Promise<GameDetail | null> {
     return null;
   }
 
-  // The server of the game is down, its pages wait on one page that says so
+  // The server of the game is down or didn't take it yet, its pages wait on one page that says so
   if (response.status === 503) {
     redirect(`/dashboard/games/${encodeURIComponent(id)}/down`);
   }
