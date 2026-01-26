@@ -1,0 +1,272 @@
+import { createCipheriv, createDecipheriv, type CipherGCMTypes } from "node:crypto";
+import { createSocket, type Socket as UdpSocket } from "node:dgram";
+import { connect, type Socket as TcpSocket } from "node:net";
+
+import { AnteikuError } from "./errors.js";
+import { request, type HttpOptions } from "./http.js";
+import type { Answer, Call, Transport } from "./transport.js";
+
+// The Self protocol, only Node loads this file because a browser has no TCP or UDP sockets
+
+type Session = {
+  sessionId: string;
+  key: string;
+  encryption: string;
+  tcpPort: number;
+  udpPort: number;
+};
+
+const headerSize = 25;
+const tagSize = 16;
+const requestKind = 1;
+const responseKind = 2;
+const resendMs = 250;
+
+const ciphers: Record<string, { name: string; keySize: number }> = {
+  chacha20_poly1305: { name: "chacha20-poly1305", keySize: 32 },
+  aes_256_gcm: { name: "aes-256-gcm", keySize: 32 },
+  aes_128_gcm: { name: "aes-128-gcm", keySize: 16 },
+  aria_256_gcm: { name: "aria-256-gcm", keySize: 32 },
+};
+
+type Pending = {
+  resolve: (answer: Answer) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  resend?: ReturnType<typeof setInterval>;
+};
+
+class Sealer {
+  private readonly id: Buffer;
+  private readonly key: Buffer;
+  private readonly cipher: string;
+  private counter = 0n;
+
+  constructor(session: Session) {
+    const cipher = ciphers[session.encryption];
+
+    if (!cipher) {
+      throw new AnteikuError("unsupported_encryption");
+    }
+
+    this.id = Buffer.from(session.sessionId, "hex");
+    this.key = Buffer.from(session.key, "hex").subarray(0, cipher.keySize);
+    this.cipher = cipher.name;
+  }
+
+  seal(id: number, text: string): Buffer {
+    const header = Buffer.alloc(headerSize);
+
+    header[0] = 1;
+    this.id.copy(header, 1);
+    header.writeBigUInt64BE(++this.counter, 17);
+
+    const nonce = Buffer.concat([Buffer.alloc(4), header.subarray(17)]);
+    const message = Buffer.alloc(5);
+
+    message[0] = requestKind;
+    message.writeUInt32BE(id, 1);
+
+    const cipher = createCipheriv(this.cipher as CipherGCMTypes, this.key, nonce, { authTagLength: tagSize });
+
+    cipher.setAAD(header);
+
+    return Buffer.concat([header, cipher.update(message), cipher.update(text), cipher.final(), cipher.getAuthTag()]);
+  }
+
+  // A packet that fails the tag gives nothing
+  open(packet: Buffer): { id: number; text: string } | null {
+    if (packet.length < headerSize + tagSize + 5) {
+      return null;
+    }
+
+    const header = packet.subarray(0, headerSize);
+    const nonce = Buffer.concat([Buffer.from([1, 0, 0, 0]), header.subarray(17)]);
+    const sealed = packet.subarray(headerSize, packet.length - tagSize);
+
+    try {
+      const cipher = createDecipheriv(this.cipher as CipherGCMTypes, this.key, nonce, { authTagLength: tagSize });
+
+      cipher.setAAD(header);
+      cipher.setAuthTag(packet.subarray(packet.length - tagSize));
+
+      const message = Buffer.concat([cipher.update(sealed), cipher.final()]);
+
+      return message[0] === responseKind ? { id: message.readUInt32BE(1), text: message.subarray(5).toString() } : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function toAnswer(text: string): Answer {
+  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Answer["protocol"] };
+
+  if (answer.status >= 400) {
+    throw new AnteikuError(answer.body.error ?? "server_error", answer.status, answer.body.retryAfter ?? 0);
+  }
+
+  return answer.protocol ? { body: answer.body, protocol: answer.protocol } : { body: answer.body };
+}
+
+abstract class LinkTransport implements Transport {
+  abstract readonly protocol: "tcp" | "udp";
+
+  protected readonly sealer: Sealer;
+  protected readonly pending = new Map<number, Pending>();
+  private readonly timeoutMs: number;
+  private nextId = 1;
+
+  constructor(session: Session, timeoutMs: number) {
+    this.sealer = new Sealer(session);
+    this.timeoutMs = timeoutMs;
+  }
+
+  protected abstract write(packet: Buffer): void;
+  protected abstract shut(): void;
+
+  // UDP can lose a message, TCP can't
+  protected readonly resends: boolean = false;
+
+  send(call: Call): Promise<Answer> {
+    const id = this.nextId++;
+    const text = JSON.stringify({ method: call.method, params: call.params ?? {}, token: call.token });
+
+    return new Promise((resolve, reject) => {
+      const entry: Pending = {
+        resolve,
+        reject,
+        timer: setTimeout(() => this.settle(id, () => reject(new AnteikuError("timeout"))), this.timeoutMs),
+      };
+
+      if (this.resends) {
+        entry.resend = setInterval(() => this.write(this.sealer.seal(id, text)), resendMs);
+      }
+
+      this.pending.set(id, entry);
+      this.write(this.sealer.seal(id, text));
+    });
+  }
+
+  protected take(packet: Buffer) {
+    const message = this.sealer.open(packet);
+
+    if (!message) {
+      return;
+    }
+
+    const entry = this.pending.get(message.id);
+
+    if (!entry) {
+      return;
+    }
+
+    this.settle(message.id, () => {
+      try {
+        entry.resolve(toAnswer(message.text));
+      } catch (error) {
+        entry.reject(error as Error);
+      }
+    });
+  }
+
+  private settle(id: number, finish: () => void) {
+    const entry = this.pending.get(id);
+
+    if (!entry) {
+      return;
+    }
+
+    clearTimeout(entry.timer);
+    clearInterval(entry.resend);
+    this.pending.delete(id);
+    finish();
+  }
+
+  close() {
+    for (const [id, entry] of this.pending) {
+      this.settle(id, () => entry.reject(new AnteikuError("network_error")));
+    }
+
+    this.shut();
+  }
+}
+
+class UdpTransport extends LinkTransport {
+  readonly protocol = "udp";
+  protected override readonly resends = true;
+  private readonly socket: UdpSocket;
+
+  constructor(session: Session, host: string, timeoutMs: number) {
+    super(session, timeoutMs);
+
+    this.socket = createSocket(host.includes(":") ? "udp6" : "udp4");
+    this.socket.on("message", (packet) => this.take(packet));
+    this.socket.on("error", () => {});
+    this.socket.connect(session.udpPort, host);
+    this.socket.unref();
+  }
+
+  protected write(packet: Buffer) {
+    // The socket connects in the background, the resend covers the first packet
+    try {
+      this.socket.send(packet);
+    } catch {
+      return;
+    }
+  }
+
+  protected shut() {
+    this.socket.close();
+  }
+}
+
+class TcpTransport extends LinkTransport {
+  readonly protocol = "tcp";
+  private readonly socket: TcpSocket;
+  private buffered = Buffer.alloc(0);
+
+  constructor(session: Session, host: string, timeoutMs: number) {
+    super(session, timeoutMs);
+
+    this.socket = connect(session.tcpPort, host);
+    this.socket.on("data", (data) => this.read(data));
+    this.socket.on("error", () => {});
+    this.socket.unref();
+  }
+
+  private read(data: Buffer) {
+    this.buffered = Buffer.concat([this.buffered, data]);
+
+    while (this.buffered.length >= 4) {
+      const size = this.buffered.readUInt32BE(0);
+
+      if (this.buffered.length < 4 + size) {
+        return;
+      }
+
+      this.take(this.buffered.subarray(4, 4 + size));
+      this.buffered = this.buffered.subarray(4 + size);
+    }
+  }
+
+  protected write(packet: Buffer) {
+    const size = Buffer.alloc(4);
+
+    size.writeUInt32BE(packet.length, 0);
+    this.socket.write(Buffer.concat([size, packet]));
+  }
+
+  protected shut() {
+    this.socket.destroy();
+  }
+}
+
+// Get a key over TLS and open the connection, the server refuses this without TLS
+export async function openLink(http: HttpOptions, protocol: "tcp" | "udp"): Promise<Transport> {
+  // AES-GCM-SIV and ML-KEM need more than Node 22 has, those games stay on HTTP
+  const session = await request<Session>(http, "/api/link/session", { method: "POST", body: {} });
+  const host = new URL(http.url).hostname.replace(/^\[|\]$/g, "");
+
+  return protocol === "tcp" ? new TcpTransport(session, host, http.timeoutMs) : new UdpTransport(session, host, http.timeoutMs);
+}

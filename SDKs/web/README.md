@@ -23,7 +23,18 @@ try {
 }
 ```
 
-The Auth module of the game must use the HTTP connection and have the email and password method on.
+The Auth module of the game must have the email and password method on.
+
+## Connections
+
+Every module answers on every connection. A client starts on HTTP, and when the server says that a module wants TCP or UDP the next calls move there by themselves. `anteiku.protocol` is the connection in use, `anteiku.preferredProtocol` is the one the module asked for.
+
+| Runs on | HTTP | TCP | UDP |
+| --- | --- | --- | --- |
+| Browser | Yes | No | No |
+| Node | Yes | Yes | Yes |
+
+A browser can't open TCP or UDP sockets, so it stays on HTTP. Node needs an `https` url, keys only leave over TLS. A game with AES-GCM-SIV or ML-KEM stays on HTTP in Node too, for now. A failed move never breaks a call, the client keeps the connection it has. In Node, call `anteiku.close()` when you are done.
 
 ## Auth
 
@@ -42,4 +53,4 @@ Everything throws `AnteikuError` with `code`, `status`, `retryAfter` in seconds 
 
 ## Tests
 
-`npm test` runs without a server. `ANTEIKU_URL` and `ANTEIKU_KEY` add a run against a real one.
+`npm test` runs without a server. `ANTEIKU_URL` and `ANTEIKU_KEY` add a run against a real one. `test/move.mjs` follows the connection setting of a real game.

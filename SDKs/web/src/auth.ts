@@ -1,6 +1,6 @@
 import { AnteikuError } from "./errors.js";
-import { request, type HttpOptions } from "./http.js";
 import type { SessionStorage } from "./storage.js";
+import type { Connection } from "./transport.js";
 
 export type Player = {
   id: string;
@@ -17,27 +17,27 @@ type AuthListener = (player: Player | null) => void;
 
 // The Auth module, one instance belongs to one game
 export class Auth {
-  private readonly http: HttpOptions;
+  private readonly connection: Connection;
   private readonly storage: SessionStorage;
   private readonly storageKey: string;
   private readonly listeners = new Set<AuthListener>();
   private session: Session | null = null;
   private restoring: Promise<void> | null = null;
 
-  constructor(http: HttpOptions, storage: SessionStorage) {
-    this.http = http;
+  constructor(connection: Connection, gameKey: string, storage: SessionStorage) {
+    this.connection = connection;
     this.storage = storage;
-    this.storageKey = `anteiku.${http.gameKey}.session`;
+    this.storageKey = `anteiku.${gameKey}.session`;
   }
 
   // Create a player and sign them in
   async register(email: string, password: string): Promise<Player> {
-    return this.start(await request<SignedIn>(this.http, "/api/players/register", { method: "POST", body: { email, password } }));
+    return this.start((await this.connection.send({ method: "auth.register", params: { email, password } })) as SignedIn);
   }
 
   // Sign a player in
   async login(email: string, password: string): Promise<Player> {
-    return this.start(await request<SignedIn>(this.http, "/api/players/login", { method: "POST", body: { email, password } }));
+    return this.start((await this.connection.send({ method: "auth.login", params: { email, password } })) as SignedIn);
   }
 
   // Sign out, the player is gone from this device even if the server can't be reached
@@ -49,7 +49,7 @@ export class Auth {
     await this.finish();
 
     if (token) {
-      await request(this.http, "/api/players/logout", { method: "POST", token, body: {} });
+      await this.connection.send({ method: "auth.logout", token });
     }
   }
 
@@ -62,7 +62,7 @@ export class Auth {
     }
 
     try {
-      const answer = await request<{ player: Player }>(this.http, "/api/players/me", { method: "GET", token: this.session.token });
+      const answer = (await this.connection.send({ method: "auth.me", token: this.session.token })) as { player: Player };
 
       return answer.player;
     } catch (error) {

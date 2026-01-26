@@ -1,4 +1,5 @@
 import { AnteikuError } from "./errors.js";
+import type { Protocol } from "./transport.js";
 
 export type HttpOptions = {
   url: string;
@@ -14,7 +15,12 @@ type RequestOptions = {
 };
 
 // Every call to the server goes through here, modules only know paths and bodies
-export async function request<Result>(options: HttpOptions, path: string, call: RequestOptions): Promise<Result> {
+export async function request<Result>(
+  options: HttpOptions,
+  path: string,
+  call: RequestOptions,
+  onProtocol?: (protocol: Protocol) => void,
+): Promise<Result> {
   const headers: Record<string, string> = { "X-Anteiku-Key": options.gameKey };
 
   if (call.body !== undefined) {
@@ -36,6 +42,12 @@ export async function request<Result>(options: HttpOptions, path: string, call: 
     });
   } catch (error) {
     throw new AnteikuError(error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network_error");
+  }
+
+  const protocol = response.headers.get("X-Anteiku-Protocol");
+
+  if (protocol === "tcp" || protocol === "udp") {
+    onProtocol?.(protocol);
   }
 
   const body = (await response.json().catch(() => null)) as { error?: string; retryAfter?: number } | null;

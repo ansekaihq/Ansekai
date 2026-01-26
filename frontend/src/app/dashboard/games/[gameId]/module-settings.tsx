@@ -107,7 +107,7 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
           </div>
 
           <div className={styles.tabPanel} role="tabpanel" aria-label="Connection" hidden={tab !== "connection"}>
-            <p className={styles.hint}>How game clients reach this module. The other connections stay closed for it.</p>
+            <p className={styles.hint}>Where this module wants its clients. A client that arrives another way still gets an answer and is told to move here.</p>
 
             <div className={styles.choices} role="radiogroup" aria-label="Connection">
               {modes.map((item) => (

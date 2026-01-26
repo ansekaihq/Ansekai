@@ -5,7 +5,6 @@ const messages: Record<string, string> = {
   invalid_credentials: "Wrong email or password.",
   email_taken: "This email already has an account in this game.",
   method_disabled: "This sign in method is off for this game.",
-  wrong_mode: "The Auth module of this game doesn't use HTTP, change it in the panel.",
   not_signed_in: "No player is signed in.",
   rate_limited: "Too many requests, wait and try again.",
   ip_blocked: "This address can't reach the module.",

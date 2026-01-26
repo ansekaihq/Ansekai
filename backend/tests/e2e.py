@@ -582,8 +582,7 @@ def test_links():
 
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for link tests")
 
-    status, _, text = call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)
-    check(status == 403 and "wrong_mode" in text, "http games get no link")
+    check(call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)[0] == 201, "every game can open a link")
 
     set_auth(owner, game_id, mode="udp")
 
@@ -591,16 +590,17 @@ def test_links():
     check(status == 403 and "tls_required" in text, "keys never leave without tls")
     check(call("POST", "/api/link/session", {}, base=SECURE_BASE)[0] == 401, "link needs a key")
 
-    status, _, text = call("POST", "/api/players/login", account, extra=key)
-    check(status == 403 and "wrong_mode" in text, "http is closed in udp mode")
+    status, headers, _ = call("POST", "/api/players/login", {"email": "ghost@example.com", "password": "a good password"}, extra=key)
+    check(status == 401 and headers["X-Anteiku-Protocol"] == "udp", "http still answers and names the road of the module")
 
     # UDP
     session = open_link(key)
-    check(session["port"] == UDP_PORT and session["encryption"] == "chacha20_poly1305", "udp session")
+    check(session["udpPort"] == UDP_PORT and session["tcpPort"] == TCP_PORT and session["encryption"] == "chacha20_poly1305", "session names the ports")
     link = UdpLink(session)
 
     answer = link.call("auth.register", account)
     check(answer["status"] == 201 and answer["body"]["player"]["email"] == account["email"], "register over udp")
+    check("protocol" not in answer, "the right road adds nothing")
     token = answer["body"]["token"]
 
     answer = link.call("auth.me", token=token)
@@ -727,7 +727,6 @@ def test_links():
     # TCP
     set_auth(owner, game_id, mode="tcp")
     session = open_link(key)
-    check(session["port"] == TCP_PORT, "tcp session")
     stream = TcpLink(session)
 
     answer = stream.call("auth.login", account)
@@ -752,11 +751,16 @@ def test_links():
     crossed = UdpLink(session)
     crossed.counter = stream.counter
     crossed.message = stream.message
-    check(crossed.call("auth.me", token="nothing")["status"] == 403, "tcp mode refuses udp")
+    answer = crossed.call("auth.me", token="nothing")
+    check(answer["status"] == 401 and answer["protocol"] == "tcp", "udp answers a tcp module and names its road")
 
-    # Back to http
+    # Back to http, the link still works and points home
     set_auth(owner, game_id)
-    check(call("POST", "/api/players/login", account, extra=key)[0] == 200, "http works again")
+    status, headers, _ = call("POST", "/api/players/login", account, extra=key)
+    check(status == 200 and "X-Anteiku-Protocol" not in headers, "http is the road again")
+    stream.counter = crossed.counter
+    stream.message = crossed.message
+    check(stream.call("auth.login", account)["protocol"] == "http", "tcp names http as the road")
 
 
 def set_limits(owner, game_id, **limits):
@@ -882,6 +886,7 @@ def test_cors():
     check(headers["Access-Control-Allow-Origin"] == "*", "preflight allows browser games")
     check("X-Anteiku-Key" in headers["Access-Control-Allow-Headers"], "preflight allows the key")
     check("Authorization" in headers["Access-Control-Allow-Headers"], "preflight allows the token")
+    check("X-Anteiku-Protocol" in headers["Access-Control-Expose-Headers"], "browser games can read the road")
 
     status, headers, _ = call("POST", "/api/players/login", {})
     check(status == 401 and headers["Access-Control-Allow-Origin"] == "*", "errors reach browser games too")

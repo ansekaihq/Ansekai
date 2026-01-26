@@ -51,15 +51,15 @@ await anteiku.auth.login("player@example.com", "a good password");`;
         <code className={styles.key}>{game.apiKey}</code>
       </section>
 
-      {mode === "http" && (
-        <section className={styles.card}>
-          <h2>Web SDK</h2>
-          <p className={styles.hint}>For browser games and Node, it lives in SDKs/web until it is published.</p>
-          <pre className={styles.snippet}>
-            <code>{web}</code>
-          </pre>
-        </section>
-      )}
+      <section className={styles.card}>
+        <h2>Web SDK</h2>
+        <p className={styles.hint}>
+          For browser games and Node, it lives in SDKs/web until it is published. Every client starts on HTTP and moves to the connection of the module by itself, a browser stays on HTTP.
+        </p>
+        <pre className={styles.snippet}>
+          <code>{web}</code>
+        </pre>
+      </section>
 
       <section className={styles.card}>
         <h2>{mode === "http" ? "Any other game" : "Open a session"}</h2>

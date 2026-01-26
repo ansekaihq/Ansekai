@@ -6,7 +6,7 @@ import { AnteikuError, createClient, memoryStorage } from "../dist/index.js";
 const player = { id: "1", email: "hero@example.com" };
 
 // A server in memory, every test says what it answers
-function fakeServer(answers) {
+function fakeServer(answers, headers = {}) {
   const calls = [];
 
   const fetch = async (url, init) => {
@@ -18,7 +18,7 @@ function fakeServer(answers) {
       throw answer;
     }
 
-    return new Response(JSON.stringify(answer?.body ?? {}), { status: answer?.status ?? 200 });
+    return new Response(JSON.stringify(answer?.body ?? {}), { status: answer?.status ?? 200, headers });
   };
 
   return { fetch, calls };
@@ -160,4 +160,28 @@ test("the url can end with a slash", async () => {
 
 test("a client needs a url and a key", () => {
   assert.throws(() => createClient({ url: "", gameKey: "key" }), AnteikuError);
+});
+
+test("a client that can't move stays on http and remembers the wish", async () => {
+  const server = fakeServer({ "/api/players/login": { body: { player, token: "t" } } }, { "X-Anteiku-Protocol": "udp" });
+  const anteiku = createClient({ url: "http://game.test", gameKey: "key", fetch: server.fetch });
+
+  await anteiku.auth.login("a@b.co", "x");
+
+  // The session call fails here, a failed move must not break the login
+  await anteiku.auth.token();
+  await new Promise((done) => setTimeout(done, 20));
+
+  assert.equal(anteiku.preferredProtocol, "udp");
+  assert.equal(anteiku.protocol, "http");
+  assert.deepEqual(anteiku.auth.currentPlayer, player);
+});
+
+test("no header means http is the right road", async () => {
+  const { anteiku } = client({ "/api/players/login": { body: { player, token: "t" } } });
+
+  await anteiku.auth.login("a@b.co", "x");
+
+  assert.equal(anteiku.preferredProtocol, "http");
+  assert.equal(anteiku.protocol, "http");
 });

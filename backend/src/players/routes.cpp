@@ -200,6 +200,7 @@ namespace
     Response with_cors(Response response)
     {
         response.headers.emplace_back("Access-Control-Allow-Origin", "*");
+        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Anteiku-Protocol");
 
         return response;
     }
@@ -209,8 +210,18 @@ namespace
         return with_cors({.status = 204,
                           .headers = {{"Access-Control-Allow-Methods", "GET, POST, OPTIONS"},
                                       {"Access-Control-Allow-Headers", "Content-Type, Authorization, X-Anteiku-Key"},
-                                      {"Access-Control-Expose-Headers", "Retry-After"},
                                       {"Access-Control-Max-Age", "86400"}}});
+    }
+
+    // Every connection reaches every module, a client on another one hears where the module wants it
+    Response with_protocol(Response response, const GameAccess &access)
+    {
+        if (access.mode != "http")
+        {
+            response.headers.emplace_back("X-Anteiku-Protocol", access.mode);
+        }
+
+        return response;
     }
 
     // Asked before anything costly, a flood must not reach the password hash
@@ -254,17 +265,12 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        if (access->mode != "http")
-        {
-            return error_response(403, "wrong_mode");
-        }
-
         if (Response stop = refused(*access, request.peer); stop.status != 0)
         {
-            return stop;
+            return with_protocol(std::move(stop), *access);
         }
 
-        return run(*access, body);
+        return with_protocol(run(*access, body), *access);
     }
 
     Response http_token_call(const Request &request, const std::function<Response(const GameAccess &, std::string_view)> &run)
@@ -276,17 +282,12 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        if (access->mode != "http")
-        {
-            return error_response(403, "wrong_mode");
-        }
-
         if (Response stop = refused(*access, request.peer); stop.status != 0)
         {
-            return stop;
+            return with_protocol(std::move(stop), *access);
         }
 
-        return run(*access, bearer_token(request));
+        return with_protocol(run(*access, bearer_token(request)), *access);
     }
 
     // Keys of the TCP and UDP ports travel inside TLS, nothing else on this server hands out secrets
@@ -302,11 +303,6 @@ namespace
         if (!access)
         {
             return error_response(401, "invalid_key");
-        }
-
-        if (access->mode == "http")
-        {
-            return error_response(403, "wrong_mode");
         }
 
         if (Response stop = refused(*access, request.peer); stop.status != 0)
@@ -344,7 +340,8 @@ namespace
                        {"encryption", access->encryption},
                        {"keyExchange", access->key_exchange},
                        {"mode", access->mode},
-                       {"port", access->mode == "tcp" ? config.tcp_port : config.udp_port}};
+                       {"tcpPort", config.tcp_port},
+                       {"udpPort", config.udp_port}};
 
         if (encapsulation)
         {
@@ -381,9 +378,19 @@ void anteiku::players::add_routes(Router &router, const Config &config, SessionT
  */
 std::string anteiku::players::link_call(const std::string &game_id, std::string_view transport, std::string_view ip, std::string_view message)
 {
-    auto reply = [](const Response &response)
+    std::string protocol;
+
+    auto reply = [&protocol](const Response &response)
     {
-        return json{{"status", response.status}, {"body", json::parse(response.body)}}.dump();
+        json answer = {{"status", response.status}, {"body", json::parse(response.body)}};
+
+        // Only said when the client is on the wrong road, so the usual packet stays small
+        if (!protocol.empty())
+        {
+            answer["protocol"] = protocol;
+        }
+
+        return answer.dump();
     };
 
     try
@@ -404,7 +411,7 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
 
         if (access->mode != transport)
         {
-            return reply(error_response(403, "wrong_mode"));
+            protocol = access->mode;
         }
 
         if (Response stop = refused(*access, ip); stop.status != 0)
