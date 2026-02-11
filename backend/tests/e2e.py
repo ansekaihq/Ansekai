@@ -876,6 +876,20 @@ def test_limits():
     set_auth(owner, game_id)
 
 
+def test_cors():
+    status, headers, _ = call("OPTIONS", "/api/players/login")
+    check(status == 204, "preflight answers")
+    check(headers["Access-Control-Allow-Origin"] == "*", "preflight allows browser games")
+    check("X-Anteiku-Key" in headers["Access-Control-Allow-Headers"], "preflight allows the key")
+    check("Authorization" in headers["Access-Control-Allow-Headers"], "preflight allows the token")
+
+    status, headers, _ = call("POST", "/api/players/login", {})
+    check(status == 401 and headers["Access-Control-Allow-Origin"] == "*", "errors reach browser games too")
+
+    check(call("GET", "/api/players/me", extra={"X-Anteiku-Key": "wrong"})[1]["Access-Control-Allow-Origin"] == "*", "get has cors")
+    check("Access-Control-Allow-Origin" not in call("GET", "/api/auth/me")[1], "the panel stays closed to other sites")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -1003,6 +1017,7 @@ def main():
         test_tls()
         test_links()
         test_limits()
+        test_cors()
         print("ok")
     finally:
         server.terminate()

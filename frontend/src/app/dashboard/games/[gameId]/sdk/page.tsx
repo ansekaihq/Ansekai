@@ -26,6 +26,15 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
   -H "X-Anteiku-Key: ${game.apiKey}" \\
   -d '{"email":"player@example.com","password":"a good password"}'`;
 
+  const web = `import { createClient } from "@anteiku/web";
+
+const anteiku = createClient({
+  url: "https://your-server",
+  gameKey: "${game.apiKey}",
+});
+
+await anteiku.auth.login("player@example.com", "a good password");`;
+
   const link = `curl -X POST https://$ANTEIKU_HOST:4443/api/link/session \\
   -H "Content-Type: application/json" \\
   -H "X-Anteiku-Key: ${game.apiKey}" \\
@@ -42,8 +51,18 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
         <code className={styles.key}>{game.apiKey}</code>
       </section>
 
+      {mode === "http" && (
+        <section className={styles.card}>
+          <h2>Web SDK</h2>
+          <p className={styles.hint}>For browser games and Node, it lives in SDKs/web until it is published.</p>
+          <pre className={styles.snippet}>
+            <code>{web}</code>
+          </pre>
+        </section>
+      )}
+
       <section className={styles.card}>
-        <h2>{mode === "http" ? "Sign in a player" : "Open a session"}</h2>
+        <h2>{mode === "http" ? "Any other game" : "Open a session"}</h2>
         <p className={styles.hint}>
           {mode === "http"
             ? "Engine SDKs aren't out yet, any game can call the API over HTTP."

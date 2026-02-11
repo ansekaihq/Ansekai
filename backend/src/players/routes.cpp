@@ -17,6 +17,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 
 /**
  * Usings
@@ -195,6 +196,23 @@ namespace
         return {.body = "{}"};
     }
 
+    // Browser games run on other addresses, and a game key is public so any page can use these routes
+    Response with_cors(Response response)
+    {
+        response.headers.emplace_back("Access-Control-Allow-Origin", "*");
+
+        return response;
+    }
+
+    Response preflight(const Request &)
+    {
+        return with_cors({.status = 204,
+                          .headers = {{"Access-Control-Allow-Methods", "GET, POST, OPTIONS"},
+                                      {"Access-Control-Allow-Headers", "Content-Type, Authorization, X-Anteiku-Key"},
+                                      {"Access-Control-Expose-Headers", "Retry-After"},
+                                      {"Access-Control-Max-Age", "86400"}}});
+    }
+
     // Asked before anything costly, a flood must not reach the password hash
     Response refused(const GameAccess &access, std::string_view ip)
     {
@@ -345,11 +363,17 @@ namespace
  */
 void anteiku::players::add_routes(Router &router, const Config &config, SessionTable &sessions)
 {
-    router.add("POST", "/api/players/register", [](const Request &request) { return http_call(request, register_player); }, RouteMode::Blocking);
-    router.add("POST", "/api/players/login", [](const Request &request) { return http_call(request, login); }, RouteMode::Blocking);
-    router.add("POST", "/api/players/logout", [](const Request &request) { return http_token_call(request, logout); }, RouteMode::Blocking);
-    router.add("GET", "/api/players/me", [](const Request &request) { return http_token_call(request, me); }, RouteMode::Blocking);
-    router.add("POST", "/api/link/session", [&config, &sessions](const Request &request) { return open_link(config, sessions, request); }, RouteMode::Blocking);
+    auto add = [&router](const char *method, const char *path, anteiku::http::Handler handler)
+    {
+        router.add(method, path, [handler = std::move(handler)](const Request &request) { return with_cors(handler(request)); }, RouteMode::Blocking);
+        router.add("OPTIONS", path, preflight);
+    };
+
+    add("POST", "/api/players/register", [](const Request &request) { return http_call(request, register_player); });
+    add("POST", "/api/players/login", [](const Request &request) { return http_call(request, login); });
+    add("POST", "/api/players/logout", [](const Request &request) { return http_token_call(request, logout); });
+    add("GET", "/api/players/me", [](const Request &request) { return http_token_call(request, me); });
+    add("POST", "/api/link/session", [&config, &sessions](const Request &request) { return open_link(config, sessions, request); });
 }
 
 /**
