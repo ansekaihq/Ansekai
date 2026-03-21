@@ -11,6 +11,10 @@ namespace anteiku::http
     // Most bytes of a request, bigger ones are refused
     inline constexpr std::size_t kMaxRequestSize = 16 * 1024;
 
+    // The code of a plugin is the only thing that needs more, only the routes under this path take it
+    inline constexpr std::size_t kMaxLargeRequestSize = 128 * 1024;
+    inline constexpr std::string_view kLargeRequestPath = "/api/game/plugins";
+
     enum class ParseStatus
     {
         Done,       // A whole request is ready

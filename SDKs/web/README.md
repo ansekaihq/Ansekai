@@ -57,6 +57,7 @@ A browser can't open TCP or UDP sockets, so it stays on HTTP or moves to WebSock
 | `realtime.subscribe(path, listener)` | Calls the listener with what is there now and with every change at and under the path, the result stops it |
 | `realtime.set(path, value)` | Saves a value on a `shared` path, it takes `{ version }` like `data.set` |
 | `realtime.delete(path)` | Deletes a value on a `shared` path |
+| `plugins.call(name, params)` | Runs a function of a plugin on the server, `anteiku.fail("code")` arrives as an error with that code |
 
 ## Errors
 

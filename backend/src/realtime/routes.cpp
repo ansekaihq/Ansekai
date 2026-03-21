@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 /**
  * Usings
@@ -30,6 +32,7 @@ using anteiku::realtime::Access;
 using anteiku::realtime::Change;
 using anteiku::realtime::Channel;
 using anteiku::realtime::Child;
+using anteiku::realtime::HeldChanges;
 using anteiku::realtime::Missed;
 using anteiku::realtime::Node;
 using anteiku::realtime::Rules;
@@ -124,15 +127,32 @@ namespace
         return access == Access::Public || (signed_in && access != Access::Server);
     }
 
-    // Listeners hear it only after the write is safe, a module that is closed to clients stays quiet
-    void announce(const std::string &game_id, const Rules &rules, bool sdk_access, const Change &change)
-    {
-        if (sdk_access)
-        {
-            std::string text = anteiku::realtime::change_text(change);
-            int reached = anteiku::realtime::hub().publish(game_id, change.path, anteiku::realtime::reader_of(rules.access_of(change.path)), text);
+    thread_local std::vector<std::function<void()>> *t_held = nullptr;
+    thread_local std::vector<std::function<void()>> t_held_changes;
 
-            anteiku::usage::meter().add_read(game_id, static_cast<int64_t>(text.size()) * reached);
+    // Listeners hear it only after the write is safe, a module that is closed to clients stays quiet
+    void announce(const std::string &game_id, const Rules &rules, bool sdk_access, const Change &change, int64_t written)
+    {
+        auto tell = [game_id, rules, sdk_access, change, written]
+        {
+            anteiku::usage::meter().add_write(game_id, written);
+
+            if (sdk_access)
+            {
+                std::string text = anteiku::realtime::change_text(change);
+                int reached = anteiku::realtime::hub().publish(game_id, change.path, anteiku::realtime::reader_of(rules.access_of(change.path)), text);
+
+                anteiku::usage::meter().add_read(game_id, static_cast<int64_t>(text.size()) * reached);
+            }
+        };
+
+        if (t_held != nullptr)
+        {
+            t_held->push_back(std::move(tell));
+        }
+        else
+        {
+            tell();
         }
     }
 
@@ -173,8 +193,7 @@ namespace
             break;
         }
 
-        anteiku::usage::meter().add_write(game_id, static_cast<int64_t>(path.size() + node.value.size()));
-        announce(game_id, rules, sdk_access, {node.version, path, text});
+        announce(game_id, rules, sdk_access, {node.version, path, text}, static_cast<int64_t>(path.size() + node.value.size()));
 
         return {.body = json{{"node", node_json(node, rules.access_of(path))}}.dump()};
     }
@@ -195,7 +214,7 @@ namespace
             return error_response(version ? 409 : 404, version ? "version_conflict" : "path_not_found");
         }
 
-        announce(game_id, rules, sdk_access, {*revision, path, std::nullopt});
+        announce(game_id, rules, sdk_access, {*revision, path, std::nullopt}, 0);
 
         return {.body = "{}"};
     }
@@ -523,6 +542,73 @@ namespace
         return {.body = "{}"};
     }
 } // namespace
+
+HeldChanges::HeldChanges()
+{
+    t_held_changes.clear();
+    t_held = &t_held_changes;
+}
+
+/**
+ * Destructor
+ */
+HeldChanges::~HeldChanges()
+{
+    t_held = nullptr;
+    t_held_changes.clear();
+}
+
+/**
+ * Tell the listeners
+ */
+void HeldChanges::release()
+{
+    t_held = nullptr;
+
+    for (const auto &tell : t_held_changes)
+    {
+        tell();
+    }
+
+    t_held_changes.clear();
+}
+
+/**
+ * Run a call of a plugin
+ */
+Response anteiku::realtime::server_call(const GameAccess &access, std::string_view method, const json &params)
+{
+    Rules rules = parse_rules(access.settings);
+    std::string path = text_field(params, "path");
+
+    if (method == "realtime.list")
+    {
+        if (!valid_prefix(path))
+        {
+            return error_response(400, "invalid_path");
+        }
+
+        Rules open;
+
+        open.default_access = Access::Shared;
+
+        return {.body = read_page(access.game_id, open, path, "", kMaxPage, true).dump()};
+    }
+
+    if (!valid_path(path))
+    {
+        return error_response(400, "invalid_path");
+    }
+
+    if (method == "realtime.get")
+    {
+        auto node = get_node(anteiku::db::thread_connection(), access.game_id, path);
+
+        return node ? Response{.body = json{{"node", node_json(*node, rules.access_of(path))}}.dump()} : error_response(404, "path_not_found");
+    }
+
+    return method == "realtime.set" ? write_value(access.game_id, rules, access.sdk_access, path, params) : remove_value(access.game_id, rules, access.sdk_access, path, params);
+}
 
 /**
  * Run a call of a game client

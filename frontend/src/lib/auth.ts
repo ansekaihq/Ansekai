@@ -68,7 +68,7 @@ export type RealtimeSettings = {
 
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings } };
+  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig };
   authMethods: { emailPassword: boolean };
 };
 

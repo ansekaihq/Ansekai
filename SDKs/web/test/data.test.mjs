@@ -83,3 +83,26 @@ test("every module keeps its own wish", async () => {
   assert.equal(anteiku.preferredProtocolOf("auth"), "http");
   anteiku.close();
 });
+
+test("a plugin call sends the token and gives the result", async () => {
+  const { anteiku, calls } = client({ "/api/plugins/call": { body: { result: { gold: 5 } } } });
+
+  await anteiku.auth.login("hero@example.com", "a good password");
+
+  assert.deepEqual(await anteiku.plugins.call("buy", { item: "sword" }), { gold: 5 });
+  assert.deepEqual(calls.at(-1).body, { name: "buy", params: { item: "sword" } });
+  assert.equal(calls.at(-1).headers.Authorization, "Bearer abc");
+});
+
+test("a fail of a plugin arrives as an error with its code", async () => {
+  const { anteiku } = client({ "/api/plugins/call": { status: 422, body: { error: "not_enough_gold" } } });
+
+  await assert.rejects(anteiku.plugins.call("buy"), { code: "not_enough_gold", status: 422 });
+});
+
+test("a public plugin works without a player", async () => {
+  const { anteiku, calls } = client({ "/api/plugins/call": { body: { result: 1 } } });
+
+  assert.equal(await anteiku.plugins.call("open"), 1);
+  assert.equal(calls.at(-1).headers.Authorization, undefined);
+});

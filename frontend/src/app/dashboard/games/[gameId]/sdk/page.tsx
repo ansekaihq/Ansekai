@@ -41,7 +41,9 @@ const hero = await anteiku.data.get("hero");
 
 anteiku.realtime.subscribe("config/version", (change) => {
   console.log("New version", change.value);
-});`;
+});
+
+const answer = await anteiku.plugins.call("buySword");`;
 
   const link = `curl -X POST https://$ANTEIKU_HOST:4443/api/link/session \\
   -H "Content-Type: application/json" \\

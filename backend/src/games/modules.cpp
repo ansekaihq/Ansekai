@@ -16,7 +16,7 @@ using anteiku::games::ModuleConfig;
 /**
  * Constants
  */
-constexpr std::array<std::string_view, 3> kModules = {"auth", "data", "realtime"};
+constexpr std::array<std::string_view, 4> kModules = {"auth", "data", "realtime", "plugins"};
 
 // A lost login or save can't be fixed by the next message, so these modules only take the guarantees that always arrive
 constexpr std::array<std::string_view, 2> kSafeDeliveries = {"reliable", "reliable_unordered"};
@@ -130,7 +130,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
         public_key += std::format("{:02x}", byte);
     }
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"),
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"),
                       tokens.type, tokens.days, public_key, *row[5] == "t"};
 }
 

@@ -215,6 +215,15 @@ std::string Request::query_value(std::string_view name) const
     return {};
 }
 
+namespace
+{
+    // Only a plain POST line reaches the bigger limit
+    std::size_t size_limit(std::string_view data)
+    {
+        return data.substr(0, 5) == "POST " && data.substr(5).starts_with(anteiku::http::kLargeRequestPath) ? anteiku::http::kMaxLargeRequestSize : anteiku::http::kMaxRequestSize;
+    }
+} // namespace
+
 /**
  * Read the first request of the bytes
  */
@@ -224,7 +233,7 @@ ParseResult anteiku::http::parse_request(std::string_view data, Request &request
 
     if (header_end == std::string_view::npos)
     {
-        return {data.size() > kMaxRequestSize ? ParseStatus::TooLarge : ParseStatus::Incomplete, 0};
+        return {data.size() > size_limit(data) ? ParseStatus::TooLarge : ParseStatus::Incomplete, 0};
     }
 
     std::string_view head = data.substr(0, header_end);
@@ -263,7 +272,9 @@ ParseResult anteiku::http::parse_request(std::string_view data, Request &request
 
     std::size_t body_start = header_end + kHeaderEnd.size();
 
-    if (body_size > kMaxRequestSize - std::min(body_start, kMaxRequestSize))
+    std::size_t limit = size_limit(data);
+
+    if (body_size > limit - std::min(body_start, limit))
     {
         return {ParseStatus::TooLarge, 0};
     }

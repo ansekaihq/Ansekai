@@ -33,7 +33,6 @@ using json = nlohmann::json;
 /**
  * Constants
  */
-constexpr std::size_t kMaxValueSize = 12 * 1024; // A request has 16 KB, this leaves room for the rest of it
 constexpr std::size_t kMaxRules = 200;
 
 namespace
@@ -200,7 +199,7 @@ namespace
 
             std::string text = value->dump();
 
-            if (text.size() > kMaxValueSize)
+            if (text.size() > anteiku::data::kMaxValueSize)
             {
                 return error_response(413, "value_too_large");
             }
@@ -348,7 +347,7 @@ namespace
 
             std::string text = value->dump();
 
-            if (text.size() > kMaxValueSize)
+            if (text.size() > anteiku::data::kMaxValueSize)
             {
                 return error_response(413, "value_too_large");
             }

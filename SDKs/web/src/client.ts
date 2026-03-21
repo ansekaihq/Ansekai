@@ -1,6 +1,7 @@
 import { Auth } from "./auth.js";
 import { Data } from "./data.js";
 import { AnteikuError } from "./errors.js";
+import { Plugins } from "./plugins.js";
 import { Realtime } from "./realtime.js";
 import { browserStorage, memoryStorage, type SessionStorage } from "./storage.js";
 import { Connection, httpTransport, type LiveProtocol, type Protocol } from "./transport.js";
@@ -20,6 +21,7 @@ export class Anteiku {
   readonly auth: Auth;
   readonly data: Data;
   readonly realtime: Realtime;
+  readonly plugins: Plugins;
   private readonly connection: Connection;
 
   constructor(options: ClientOptions) {
@@ -58,6 +60,7 @@ export class Anteiku {
     this.auth = new Auth(this.connection, options.gameKey, options.storage ?? (inBrowser ? browserStorage() : memoryStorage()));
     this.data = new Data(this.auth);
     this.realtime = new Realtime(this.connection, this.auth);
+    this.plugins = new Plugins(this.auth);
   }
 
   // The connection that the calls of auth use now

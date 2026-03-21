@@ -5,9 +5,10 @@ A small game that uses every module of the web SDK. It needs no build tool.
 | File | What it shows |
 | --- | --- |
 | `app.js` | Connecting, sign in, sign up, sign out, a saved session and the connection of each module |
-| `save.js` | Player Data: `list`, `set` with a version, `increment`, `delete` and the public keys of another player |
+| `save.js` | Player Data: `list`, `set` with a version, `delete`, the public keys of another player, and `plugins.call` for digging and the shop |
 | `world.js` | Realtime Database: `subscribe` before anyone signs in, `get` and `list` with pages |
 | `lobby.js` | A shared path that players write to themselves, `set`, `delete` and live messages |
+| `mine.luau` | The Plugins module: rules that run on the server, a hook, a job and two writes in one transaction |
 | `ui.js` | Errors of the SDK and the activity list |
 
 ## Run it
@@ -24,15 +25,17 @@ A small game that uses every module of the web SDK. It needs no build tool.
 | `config/maintenance` | `false` |
 | `events/double-gold` | `true` |
 
-5. Copy the game key from the SDK page.
-6. Run this in `SDKs/web`:
+5. In **Plugins**, create a plugin called `mine`, paste `mine.luau` into it and press Publish.
+6. In **Player Data**, add `gold` as a **Server** rule on the Keys tab, so only the plugin can change it.
+7. Copy the game key from the SDK page.
+8. Run this in `SDKs/web`:
 
 ```sh
 npm install
 npm run example
 ```
 
-7. Open the address it prints and paste the game key.
+9. Open the address it prints and paste the game key.
 
 The port is 5173, `PORT=8080 npm run example` changes it.
 
@@ -42,7 +45,9 @@ The port is 5173, `PORT=8080 npm run example` changes it.
 - Set `config/maintenance` to `true`, add or delete an event, nobody has to refresh.
 - Open the site in two browsers with two players and talk in the lobby.
 - Open the same player in two tabs and save the hero in both, the second one is refused with `version_conflict`.
-- Add `gold` as a **Server** rule on the Keys tab of Player Data, digging now fails with `read_only_key`.
+- Try to cheat from the browser console: `gold` is a Server key, so `data.set` fails with `read_only_key`.
+- Change the prices in the plugin and publish, the shop follows without a new client. Go back to the old version with one click.
+- Make the plugin crash on purpose, the error shows up in the logs of the panel and the player's gold stays right.
 - Add a rule on the Keys tab that makes `hero` **Public**, then visit that player with the other one.
 - Move a module to **WebSocket** in the panel and watch the Connections card.
 - Look at the Home page of the game in the panel, your traffic and saved bytes are counted there.

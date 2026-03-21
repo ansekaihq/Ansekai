@@ -31,6 +31,7 @@ namespace anteiku::games
         ModuleConfig auth;
         ModuleConfig data;
         ModuleConfig realtime;
+        ModuleConfig plugins;
         std::string token_type;
         int token_days = 0;
         std::string token_public_key; // Hex

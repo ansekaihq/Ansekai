@@ -6,6 +6,8 @@ import { busy, element, log, say } from "./ui.js";
 const page = {
   gold: document.querySelector("#gold"),
   dig: document.querySelector("#dig"),
+  buyTorch: document.querySelector("#buy-torch"),
+  buyPickaxe: document.querySelector("#buy-pickaxe"),
   heroForm: document.querySelector("#hero-form"),
   heroSave: document.querySelector("#hero-save"),
   keys: document.querySelector("#keys"),
@@ -68,17 +70,44 @@ export function startSave(client) {
   anteiku = client;
 }
 
+// The rules live in mine.luau on the server, the client only asks
 page.dig.addEventListener("click", () => {
   busy(page.dig, async () => {
     say("");
 
-    // One step on the server, two tabs digging at once can't lose a coin
-    const entry = await anteiku.data.increment("gold", 1);
+    const answer = await anteiku.plugins.call("dig");
 
-    page.gold.textContent = entry.value;
-    log(`data.increment("gold") is ${entry.value} now`);
+    page.gold.textContent = answer.gold;
+    log(`plugins.call("dig") gave ${answer.gold} gold`);
   });
 });
+
+function buy(button, item) {
+  button.addEventListener("click", () => {
+    busy(button, async () => {
+      say("");
+
+      try {
+        const answer = await anteiku.plugins.call("buy", { item });
+
+        log(`plugins.call("buy") sold a ${item}`);
+        say(`You bought a ${item}.`, "good");
+        page.gold.textContent = answer.gold;
+        await loadSave();
+      } catch (error) {
+        // What the plugin passed to anteiku.fail is the code here
+        if (!(error instanceof AnteikuError) || error.code !== "not_enough_gold") {
+          throw error;
+        }
+
+        say("You need more gold.", "bad");
+      }
+    });
+  });
+}
+
+buy(page.buyTorch, "torch");
+buy(page.buyPickaxe, "pickaxe");
 
 page.heroForm.addEventListener("submit", (event) => {
   event.preventDefault();

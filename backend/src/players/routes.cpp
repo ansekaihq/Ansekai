@@ -5,6 +5,7 @@
 #include "anteiku/data/routes.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
+#include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
 #include "anteiku/limits/limits.hpp"
 #include "anteiku/link/cipher.hpp"
@@ -151,6 +152,8 @@ namespace
             return error_response(409, "email_taken");
         }
 
+        anteiku::plugins::fire(access.game_id, "player.registered", player->id);
+
         return signed_in(*player, 201);
     }
 
@@ -176,6 +179,8 @@ namespace
         {
             return error_response(401, "invalid_credentials");
         }
+
+        anteiku::plugins::fire(access.game_id, "player.signed_in", player->id);
 
         return signed_in(*player, 200);
     }
@@ -468,7 +473,8 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         std::string module = method.substr(0, method.find('.'));
         bool data_call = module == "data";
         bool realtime_call = module == "realtime";
-        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call || realtime_call ? module : "auth");
+        bool plugin_call = module == "plugins";
+        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call || realtime_call || plugin_call ? module : "auth");
 
         if (!access)
         {
@@ -503,6 +509,11 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (realtime_call)
         {
             return reply(anteiku::realtime::client_call(*access, method, values, token, channel));
+        }
+
+        if (plugin_call)
+        {
+            return reply(anteiku::plugins::client_call(*access, method, values, token));
         }
 
         if (method == "auth.register")

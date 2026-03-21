@@ -70,10 +70,12 @@ namespace
         }
 
         const auto row = database.query("SELECT COALESCE(s.data_bytes, 0), COALESCE(s.realtime_bytes, 0), u.storage_bytes, u.plan, "
-                                        "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM') "
+                                        "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), "
+                                        "COALESCE(p.runs, 0), COALESCE(p.errors, 0), COALESCE(p.micros, 0) "
                                         "FROM games g JOIN users u ON u.id = g.owner_id "
                                         "LEFT JOIN game_storage s ON s.game_id = g.id "
                                         "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                        "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
                                         "WHERE g.id = $1",
                                         {id})
                              .front();
@@ -98,7 +100,11 @@ namespace
                        {"writeDollars", write_cost},
                        {"totalDollars", read_cost + write_cost},
                        {"readDollarsPerGb", kReadDollarsPerGb},
-                       {"writeDollarsPerGb", kWriteDollarsPerGb}}}};
+                       {"writeDollarsPerGb", kWriteDollarsPerGb}}},
+                     {"plugins",
+                      {{"runs", std::stoll(*row[7]) + pending.runs},
+                       {"errors", std::stoll(*row[8]) + pending.errors},
+                       {"micros", std::stoll(*row[9]) + pending.micros}}}};
 
         return {.body = body.dump()};
     }
@@ -122,6 +128,19 @@ void Meter::add_write(const std::string &game_id, int64_t bytes)
     std::scoped_lock lock(mutex_);
 
     games_[game_id].write += bytes;
+}
+
+/**
+ * Count a run of a plugin
+ */
+void Meter::add_run(const std::string &game_id, bool failed, int64_t micros)
+{
+    std::scoped_lock lock(mutex_);
+    Traffic &game = games_[game_id];
+
+    game.runs++;
+    game.errors += failed ? 1 : 0;
+    game.micros += micros;
 }
 
 /**
@@ -160,6 +179,12 @@ void Meter::flush(Database &database)
                            "ON CONFLICT (game_id, month) DO UPDATE SET read_bytes = realtime_usage.read_bytes + EXCLUDED.read_bytes, "
                            "write_bytes = realtime_usage.write_bytes + EXCLUDED.write_bytes",
                            {game->first, std::to_string(game->second.read), std::to_string(game->second.write)});
+
+            database.query("INSERT INTO plugin_usage (game_id, month, runs, errors, micros) "
+                           "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint, $4::bigint FROM games WHERE id = $1 "
+                           "ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs, "
+                           "errors = plugin_usage.errors + EXCLUDED.errors, micros = plugin_usage.micros + EXCLUDED.micros",
+                           {game->first, std::to_string(game->second.runs), std::to_string(game->second.errors), std::to_string(game->second.micros)});
         }
         catch (...)
         {
@@ -170,6 +195,9 @@ void Meter::flush(Database &database)
             {
                 games_[game->first].read += game->second.read;
                 games_[game->first].write += game->second.write;
+                games_[game->first].runs += game->second.runs;
+                games_[game->first].errors += game->second.errors;
+                games_[game->first].micros += game->second.micros;
             }
 
             throw;

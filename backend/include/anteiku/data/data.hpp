@@ -13,6 +13,8 @@
 
 namespace anteiku::data
 {
+    inline constexpr std::size_t kMaxValueSize = 12 * 1024; // A request has 16 KB, this leaves room for the rest of it
+
     // Who reaches a key from a game client, the panel and server side code reach everything
     enum class Access
     {

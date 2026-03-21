@@ -190,7 +190,7 @@ namespace
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", auth}, {"data", module_json(game->data)}, {"realtime", module_json(game->realtime)}}},
+                     {"modules", {{"auth", auth}, {"data", module_json(game->data)}, {"realtime", module_json(game->realtime)}, {"plugins", module_json(game->plugins)}}},
                      {"authMethods", {{"emailPassword", game->email_password}}}};
 
         return {.body = json{{"game", body}}.dump()};

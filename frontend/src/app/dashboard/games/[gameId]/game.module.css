@@ -599,6 +599,143 @@
   color: var(--ink-soft);
 }
 
+.editorFrame {
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 1.1rem;
+  background: var(--page);
+  transition: border-color 160ms ease;
+}
+
+.editorFrame:focus-within {
+  border-color: var(--brand);
+}
+
+.editorBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.8rem;
+}
+
+.editorBar .pushLeft {
+  margin-right: auto;
+}
+
+.codeError {
+  margin-top: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.9rem;
+  background: #fbdde2;
+  color: #9d2239;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.88rem;
+  white-space: pre-wrap;
+}
+
+.testGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+
+.testGrid label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.testGrid input,
+.testGrid select {
+  width: 100%;
+  height: 2.6rem;
+  padding: 0 0.8rem;
+  border: 2px solid transparent;
+  border-radius: 0.9rem;
+  background: var(--page);
+  color: inherit;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.88rem;
+}
+
+.testGrid input:focus,
+.testGrid select:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.testResult {
+  margin-top: 0.7rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 0.9rem;
+  background: var(--page);
+  font-size: 0.9rem;
+}
+
+.testResult pre {
+  overflow-x: auto;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.86rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.logList {
+  display: grid;
+  gap: 0.2rem;
+  max-height: 22rem;
+  margin-top: 0.5rem;
+  overflow-y: auto;
+  font-size: 0.86rem;
+  list-style: none;
+}
+
+.logList li {
+  display: grid;
+  grid-template-columns: 5.5rem 7rem minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.6rem;
+}
+
+.logList time,
+.logList span {
+  color: var(--ink-soft);
+}
+
+.logList code {
+  overflow-wrap: anywhere;
+}
+
+.logFailed {
+  background: #fbdde2;
+}
+
+.versions {
+  display: grid;
+  gap: 0.2rem;
+  margin-top: 0.5rem;
+  list-style: none;
+}
+
+.versions li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.4rem 0.6rem;
+  border-radius: 0.8rem;
+  background: var(--page);
+  font-size: 0.92rem;
+}
+
+.versions small {
+  flex: 1;
+  color: var(--ink-soft);
+}
+
 .dataGrid {
   display: grid;
   grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
@@ -642,6 +779,7 @@
 }
 
 .playerPick .dataRow {
+  text-decoration: none;
   display: grid;
   grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto;
   gap: 0.85rem;
@@ -713,6 +851,10 @@
   color: #7a5200;
 }
 
+.smallModal form .deliveries {
+  margin-top: 0.6rem;
+}
+
 .smallModal textarea {
   width: 100%;
   min-height: 11rem;
@@ -741,8 +883,14 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .traffic {
+  .traffic,
+  .testGrid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .logList li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
 
   .playerPick .dataRow {

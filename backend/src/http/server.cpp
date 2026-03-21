@@ -44,7 +44,7 @@ using kagune::net::tcp::WriteResult;
  */
 constexpr unsigned kEntries = 256;
 constexpr unsigned kMaxWorkers = 16;
-constexpr std::size_t kMaxPending = 2 * anteiku::http::kMaxRequestSize; // Bytes that wait while a request runs
+constexpr std::size_t kMaxPending = 2 * anteiku::http::kMaxLargeRequestSize; // Bytes that wait while a request runs
 constexpr std::string_view kSocketPath = "/api/socket";
 constexpr std::string_view kSocketVersion = "13";
 

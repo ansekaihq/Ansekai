@@ -2,6 +2,7 @@
 
 #include <libpq-fe.h>
 
+#include <format>
 #include <memory>
 #include <utility>
 
@@ -148,9 +149,10 @@ void anteiku::db::configure(std::string url)
 /**
  * Begin
  */
-Transaction::Transaction(Database &database) : database_(database)
+Transaction::Transaction(Database &database) : database_(database), depth_(database.transaction_depth)
 {
-    database_.execute("BEGIN");
+    database_.execute(depth_ == 0 ? "BEGIN" : std::format("SAVEPOINT anteiku_{}", depth_));
+    database_.transaction_depth++;
 }
 
 /**
@@ -163,10 +165,12 @@ Transaction::~Transaction()
         return;
     }
 
+    database_.transaction_depth--;
+
     // A lost connection undoes the work by itself
     try
     {
-        database_.execute("ROLLBACK");
+        database_.execute(depth_ == 0 ? "ROLLBACK" : std::format("ROLLBACK TO SAVEPOINT anteiku_{}", depth_));
     }
     catch (const DatabaseError &)
     {
@@ -178,7 +182,8 @@ Transaction::~Transaction()
  */
 void Transaction::commit()
 {
-    database_.execute("COMMIT");
+    database_.execute(depth_ == 0 ? "COMMIT" : std::format("RELEASE SAVEPOINT anteiku_{}", depth_));
+    database_.transaction_depth--;
     finished_ = true;
 }
 

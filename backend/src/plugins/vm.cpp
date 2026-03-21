@@ -1,0 +1,918 @@
+#include "anteiku/plugins/vm.hpp"
+
+#include "anteiku/data/data.hpp"
+#include "anteiku/db/database.hpp"
+#include "anteiku/realtime/routes.hpp"
+
+#include "Luau/Compiler.h"
+#include "lua.h"
+#include "lualib.h"
+
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+/**
+ * Usings
+ */
+using anteiku::db::DatabaseError;
+using anteiku::plugins::Compiled;
+using anteiku::plugins::Handler;
+using anteiku::plugins::Inspection;
+using anteiku::plugins::Outcome;
+using anteiku::plugins::Run;
+using anteiku::plugins::RunResult;
+using Clock = std::chrono::steady_clock;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr std::size_t kMaxMemory = 8 * 1024 * 1024;
+constexpr std::chrono::milliseconds kMaxCodeTime(100);
+constexpr std::chrono::seconds kMaxTotalTime(5); // The database has its own waits, this ends a run that only waits
+constexpr int kMaxApiCalls = 100;
+constexpr std::size_t kMaxLogs = 20;
+constexpr std::size_t kMaxLogSize = 500;
+constexpr std::size_t kMaxResultSize = 64 * 1024;
+constexpr int kMaxDepth = 32;
+constexpr int kMinEverySeconds = 60;
+constexpr int kMaxEverySeconds = 30 * 24 * 60 * 60;
+constexpr double kMaxSafeInteger = 9007199254740992.0;
+constexpr std::size_t kMaxCodeSize = 64;
+constexpr std::array<std::string_view, 2> kHooks = {"player.registered", "player.signed_in"};
+
+namespace
+{
+    // An error for the code of the plugin, it can catch this one with pcall
+    struct ApiError : std::runtime_error
+    {
+        using std::runtime_error::runtime_error;
+    };
+
+    struct Context
+    {
+        const Run *request = nullptr; // Empty while the top of the code runs
+        std::size_t memory = 0;
+        Clock::time_point deadline;
+        Clock::time_point give_up;
+        Clock::duration waited = Clock::duration::zero(); // Time in the calls to the server
+        bool timed_out = false;
+        bool database_failed = false;
+        int api_calls = 0;
+        std::optional<std::string> failure; // What anteiku.fail said, a pcall can't hide it
+        std::vector<Handler> handlers;
+        std::map<std::string, int> references; // Functions of the handlers
+        std::optional<anteiku::players::GameAccess> realtime; // Its rules, read once when a run needs them
+        std::vector<std::string> logs;
+    };
+
+    Context &context_of(lua_State *state)
+    {
+        return *static_cast<Context *>(lua_callbacks(state)->userdata);
+    }
+
+    // Every byte of the machine passes through here, a table that grows too much gets an error and not the whole server
+    void *allocate(void *data, void *pointer, std::size_t old_size, std::size_t new_size)
+    {
+        auto *context = static_cast<Context *>(data);
+
+        if (new_size == 0)
+        {
+            std::free(pointer);
+            context->memory -= old_size;
+
+            return nullptr;
+        }
+
+        if (context->memory - old_size + new_size > kMaxMemory)
+        {
+            return nullptr;
+        }
+
+        void *moved = std::realloc(pointer, new_size);
+
+        if (moved != nullptr)
+        {
+            context->memory += new_size - old_size;
+        }
+
+        return moved;
+    }
+
+    // Runs in every loop and every call, this is what ends a loop that never ends
+    void interrupt(lua_State *state, int garbage_collector)
+    {
+        // The collector can't take an error at this moment, the next check comes soon
+        if (garbage_collector >= 0)
+        {
+            return;
+        }
+
+        Context &context = context_of(state);
+        Clock::time_point now = Clock::now();
+
+        if (now > context.deadline || now > context.give_up)
+        {
+            context.timed_out = true;
+            luaL_errorL(state, "the plugin ran out of time");
+        }
+    }
+
+    bool valid_name(std::string_view name)
+    {
+        return name.size() <= kMaxCodeSize && anteiku::data::valid_key(name);
+    }
+
+    bool valid_code(std::string_view code)
+    {
+        if (code.empty() || code.size() > kMaxCodeSize)
+        {
+            return false;
+        }
+
+        for (char letter : code)
+        {
+            if (!((letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9') || letter == '_'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    json read_json(lua_State *state, int index, int depth);
+
+    json read_table(lua_State *state, int index, int depth)
+    {
+        if (depth > kMaxDepth)
+        {
+            throw ApiError("this table is too deep");
+        }
+
+        int absolute = lua_absindex(state, index);
+        int length = lua_objlen(state, absolute);
+        int count = 0;
+        json object = json::object();
+
+        luaL_checkstack(state, 4, "this table is too deep");
+        lua_pushnil(state);
+
+        while (lua_next(state, absolute) != 0)
+        {
+            count++;
+
+            std::string key;
+
+            if (lua_type(state, -2) == LUA_TSTRING)
+            {
+                key = lua_tostring(state, -2);
+            }
+            else if (lua_type(state, -2) == LUA_TNUMBER)
+            {
+                key = json(lua_tonumber(state, -2)).dump();
+                key = key.ends_with(".0") ? key.substr(0, key.size() - 2) : key;
+            }
+            else
+            {
+                lua_pop(state, 2);
+                throw ApiError("only strings and numbers can be keys");
+            }
+
+            object[key] = read_json(state, -1, depth + 1);
+            lua_pop(state, 1);
+        }
+
+        // An empty table can't say what it is, a list is the safer guess for a save
+        if (count != length)
+        {
+            return object;
+        }
+
+        json list = json::array();
+
+        for (int position = 1; position <= length; position++)
+        {
+            list.push_back(std::move(object[std::to_string(position)]));
+        }
+
+        return list;
+    }
+
+    json read_json(lua_State *state, int index, int depth)
+    {
+        switch (lua_type(state, index))
+        {
+        case LUA_TNIL:
+            return nullptr;
+        case LUA_TBOOLEAN:
+            return lua_toboolean(state, index) != 0;
+        case LUA_TSTRING:
+        {
+            std::size_t size = 0;
+            const char *text = lua_tolstring(state, index, &size);
+
+            return std::string(text, size);
+        }
+        case LUA_TNUMBER:
+        {
+            double number = lua_tonumber(state, index);
+
+            if (!std::isfinite(number))
+            {
+                throw ApiError("this number can't be saved");
+            }
+
+            if (number == std::floor(number) && std::abs(number) < kMaxSafeInteger)
+            {
+                return static_cast<int64_t>(number);
+            }
+
+            return number;
+        }
+        case LUA_TTABLE:
+            return read_table(state, index, depth);
+        default:
+            throw ApiError("functions and threads can't be saved");
+        }
+    }
+
+    void push_json(lua_State *state, const json &value)
+    {
+        luaL_checkstack(state, 3, "this value is too deep");
+
+        if (value.is_boolean())
+        {
+            lua_pushboolean(state, value.get<bool>() ? 1 : 0);
+        }
+        else if (value.is_number())
+        {
+            lua_pushnumber(state, value.get<double>());
+        }
+        else if (value.is_string())
+        {
+            const auto &text = value.get_ref<const std::string &>();
+
+            lua_pushlstring(state, text.data(), text.size());
+        }
+        else if (value.is_array())
+        {
+            lua_createtable(state, static_cast<int>(value.size()), 0);
+
+            int position = 1;
+
+            for (const json &item : value)
+            {
+                push_json(state, item);
+                lua_rawseti(state, -2, position++);
+            }
+        }
+        else if (value.is_object())
+        {
+            lua_createtable(state, 0, static_cast<int>(value.size()));
+
+            for (const auto &[key, item] : value.items())
+            {
+                push_json(state, item);
+                lua_setfield(state, -2, key.c_str());
+            }
+        }
+        else
+        {
+            lua_pushnil(state);
+        }
+    }
+
+    std::string text_argument(lua_State *state, int index)
+    {
+        std::size_t size = 0;
+        const char *text = luaL_checklstring(state, index, &size);
+
+        return std::string(text, size);
+    }
+
+    std::optional<int64_t> version_argument(lua_State *state, int index)
+    {
+        if (lua_isnoneornil(state, index))
+        {
+            return std::nullopt;
+        }
+
+        return static_cast<int64_t>(luaL_checknumber(state, index));
+    }
+
+    // A plugin belongs to one game, a player id from another game must not open a door there
+    std::string player_argument(lua_State *state, Context &context, int index)
+    {
+        std::string player = text_argument(state, index);
+
+        bool found = false;
+
+        // The id comes from the code, PostgreSQL would stop the run with an error on a bad one
+        if (player.size() == 36)
+        {
+            found = !anteiku::db::thread_connection().query("SELECT 1 FROM players WHERE id::text = $1 AND game_id = $2", {player, context.request->access.game_id}).empty();
+        }
+
+        if (!found)
+        {
+            throw ApiError("no such player in this game");
+        }
+
+        return player;
+    }
+
+    std::string key_argument(lua_State *state, int index)
+    {
+        std::string key = text_argument(state, index);
+
+        if (!anteiku::data::valid_key(key))
+        {
+            throw ApiError("invalid_key_name");
+        }
+
+        return key;
+    }
+
+    void check_write(anteiku::data::Write result)
+    {
+        switch (result)
+        {
+        case anteiku::data::Write::VersionConflict:
+            throw ApiError("version_conflict");
+        case anteiku::data::Write::TooManyKeys:
+            throw ApiError("too_many_keys");
+        case anteiku::data::Write::NotANumber:
+            throw ApiError("not_a_number");
+        case anteiku::data::Write::StorageFull:
+            throw ApiError("storage_full");
+        case anteiku::data::Write::Done:
+            break;
+        }
+    }
+
+    int data_get(lua_State *state, Context &context)
+    {
+        std::string player = player_argument(state, context, 1);
+        auto entry = anteiku::data::get_entry(anteiku::db::thread_connection(), context.request->access.game_id, player, key_argument(state, 2));
+
+        if (!entry)
+        {
+            lua_pushnil(state);
+            return 1;
+        }
+
+        push_json(state, json::parse(entry->value));
+
+        return 1;
+    }
+
+    int data_list(lua_State *state, Context &context)
+    {
+        std::string player = player_argument(state, context, 1);
+        json values = json::object();
+
+        for (const auto &entry : anteiku::data::list_entries(anteiku::db::thread_connection(), context.request->access.game_id, player))
+        {
+            values[entry.key] = json::parse(entry.value);
+        }
+
+        push_json(state, values);
+
+        return 1;
+    }
+
+    int data_set(lua_State *state, Context &context)
+    {
+        std::string player = player_argument(state, context, 1);
+        std::string key = key_argument(state, 2);
+        json value = read_json(state, 3, 0);
+        std::string text = value.dump();
+
+        if (!anteiku::data::storable(value) || text.size() > anteiku::data::kMaxValueSize)
+        {
+            throw ApiError("value_too_large");
+        }
+
+        anteiku::data::Entry entry;
+
+        check_write(anteiku::data::set_entry(anteiku::db::thread_connection(), context.request->access.game_id, player, key, text, version_argument(state, 4), entry));
+
+        return 0;
+    }
+
+    int data_delete(lua_State *state, Context &context)
+    {
+        std::string player = player_argument(state, context, 1);
+
+        lua_pushboolean(state, anteiku::data::delete_entry(anteiku::db::thread_connection(), context.request->access.game_id, player, key_argument(state, 2), std::nullopt) ? 1 : 0);
+
+        return 1;
+    }
+
+    int data_increment(lua_State *state, Context &context)
+    {
+        std::string player = player_argument(state, context, 1);
+        std::string key = key_argument(state, 2);
+        double amount = luaL_optnumber(state, 3, 1);
+
+        if (!std::isfinite(amount))
+        {
+            throw ApiError("invalid_amount");
+        }
+
+        anteiku::data::Entry entry;
+
+        check_write(anteiku::data::increment_entry(anteiku::db::thread_connection(), context.request->access.game_id, player, key, json(amount).dump(), entry));
+        push_json(state, json::parse(entry.value));
+
+        return 1;
+    }
+
+    json realtime_call(Context &context, std::string_view method, const json &params)
+    {
+        if (!context.realtime)
+        {
+            context.realtime = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), context.request->access.game_id, "realtime");
+        }
+
+        auto answer = anteiku::realtime::server_call(*context.realtime, method, params);
+        json body = json::parse(answer.body);
+
+        if (answer.status >= 400 && body.value("error", "") != "path_not_found")
+        {
+            throw ApiError(body.value("error", "server_error"));
+        }
+
+        return body;
+    }
+
+    int realtime_get(lua_State *state, Context &context)
+    {
+        json body = realtime_call(context, "realtime.get", {{"path", text_argument(state, 1)}});
+
+        if (body.contains("node"))
+        {
+            push_json(state, body["node"]["value"]);
+        }
+        else
+        {
+            lua_pushnil(state);
+        }
+
+        return 1;
+    }
+
+    int realtime_list(lua_State *state, Context &context)
+    {
+        json body = realtime_call(context, "realtime.list", {{"path", std::string(luaL_optstring(state, 1, ""))}});
+        json values = json::object();
+
+        for (const json &entry : body["entries"])
+        {
+            values[entry["path"].get<std::string>()] = entry["value"];
+        }
+
+        push_json(state, values);
+
+        return 1;
+    }
+
+    int realtime_set(lua_State *state, Context &context)
+    {
+        json params = {{"path", text_argument(state, 1)}, {"value", read_json(state, 2, 0)}};
+
+        if (auto version = version_argument(state, 3))
+        {
+            params["version"] = *version;
+        }
+
+        realtime_call(context, "realtime.set", params);
+
+        return 0;
+    }
+
+    int realtime_delete(lua_State *state, Context &context)
+    {
+        json body = realtime_call(context, "realtime.delete", {{"path", text_argument(state, 1)}});
+
+        lua_pushboolean(state, body.contains("error") ? 0 : 1);
+
+        return 1;
+    }
+
+    // Every call into the server passes here, the time spent waiting for the database isn't the code's fault
+    template <int (*Function)(lua_State *, Context &)>
+    int api_call(lua_State *state)
+    {
+        Context &context = context_of(state);
+
+        if (context.request == nullptr)
+        {
+            luaL_errorL(state, "data can only be used inside a handler");
+        }
+
+        if (++context.api_calls > kMaxApiCalls)
+        {
+            luaL_errorL(state, "too many calls in one run");
+        }
+
+        std::string problem;
+        int results = 0;
+        Clock::time_point start = Clock::now();
+
+        try
+        {
+            results = Function(state, context);
+        }
+        catch (const ApiError &error)
+        {
+            problem = error.what();
+        }
+        catch (const DatabaseError &)
+        {
+            // The transaction is broken now, a pcall in the code must not turn this into a success
+            context.database_failed = true;
+            problem = "the database refused this";
+        }
+
+        context.deadline += Clock::now() - start;
+        context.waited += Clock::now() - start;
+
+        if (!problem.empty())
+        {
+            luaL_errorL(state, "%s", problem.c_str());
+        }
+
+        return results;
+    }
+
+    int add_rpc(lua_State *state)
+    {
+        Context &context = context_of(state);
+        std::string name = text_argument(state, 1);
+
+        luaL_checktype(state, 2, LUA_TFUNCTION);
+
+        bool public_call = false;
+
+        if (lua_istable(state, 3))
+        {
+            lua_getfield(state, 3, "public");
+            public_call = lua_toboolean(state, -1) != 0;
+            lua_pop(state, 1);
+        }
+
+        if (!valid_name(name))
+        {
+            luaL_errorL(state, "this rpc name can't be used");
+        }
+
+        context.handlers.push_back({"rpc", name, public_call, 0});
+        context.references["rpc:" + name] = lua_ref(state, 2);
+
+        return 0;
+    }
+
+    int add_hook(lua_State *state)
+    {
+        Context &context = context_of(state);
+        std::string name = text_argument(state, 1);
+
+        luaL_checktype(state, 2, LUA_TFUNCTION);
+
+        bool known = false;
+
+        for (std::string_view hook : kHooks)
+        {
+            known = known || hook == name;
+        }
+
+        if (!known)
+        {
+            luaL_errorL(state, "there is no hook with this name");
+        }
+
+        context.handlers.push_back({"hook", name, false, 0});
+        context.references["hook:" + name] = lua_ref(state, 2);
+
+        return 0;
+    }
+
+    int add_job(lua_State *state)
+    {
+        Context &context = context_of(state);
+        std::string name = text_argument(state, 1);
+        double seconds = luaL_checknumber(state, 2);
+
+        luaL_checktype(state, 3, LUA_TFUNCTION);
+
+        if (!valid_name(name))
+        {
+            luaL_errorL(state, "this job name can't be used");
+        }
+
+        if (seconds < kMinEverySeconds || seconds > kMaxEverySeconds)
+        {
+            luaL_errorL(state, "a job runs every 60 seconds at most and every 30 days at least");
+        }
+
+        context.handlers.push_back({"job", name, false, static_cast<int>(seconds)});
+        context.references["job:" + name] = lua_ref(state, 3);
+
+        return 0;
+    }
+
+    int stop_with(lua_State *state)
+    {
+        Context &context = context_of(state);
+        std::string code = text_argument(state, 1);
+
+        if (!valid_code(code))
+        {
+            luaL_errorL(state, "a fail code uses small letters, digits and _");
+        }
+
+        context.failure = code;
+        luaL_errorL(state, "fail: %s", code.c_str());
+    }
+
+    int write_log(lua_State *state)
+    {
+        Context &context = context_of(state);
+        std::string line;
+
+        for (int index = 1; index <= lua_gettop(state); index++)
+        {
+            std::size_t size = 0;
+            const char *text = luaL_tolstring(state, index, &size);
+
+            line += (index > 1 ? " " : "") + std::string(text, size);
+            lua_pop(state, 1);
+        }
+
+        if (context.logs.size() < kMaxLogs)
+        {
+            context.logs.push_back(line.substr(0, kMaxLogSize));
+        }
+
+        return 0;
+    }
+
+    void add_function(lua_State *state, const char *name, lua_CFunction function)
+    {
+        lua_pushcfunction(state, function, name);
+        lua_setfield(state, -2, name);
+    }
+
+    // Open a machine with the libraries that can't reach outside of it, then lock everything the code could change for later code
+    lua_State *open_machine(Context &context)
+    {
+        lua_State *state = lua_newstate(allocate, &context);
+
+        if (state == nullptr)
+        {
+            throw std::bad_alloc();
+        }
+
+        lua_callbacks(state)->userdata = &context;
+
+        luaL_openlibs(state);
+
+        lua_pushnil(state);
+        lua_setglobal(state, "debug");
+
+        lua_pushcfunction(state, write_log, "print");
+        lua_setglobal(state, "print");
+
+        lua_createtable(state, 0, 8);
+        add_function(state, "rpc", add_rpc);
+        add_function(state, "on", add_hook);
+        add_function(state, "every", add_job);
+        add_function(state, "fail", stop_with);
+        add_function(state, "log", write_log);
+
+        lua_createtable(state, 0, 5);
+        add_function(state, "get", api_call<data_get>);
+        add_function(state, "list", api_call<data_list>);
+        add_function(state, "set", api_call<data_set>);
+        add_function(state, "delete", api_call<data_delete>);
+        add_function(state, "increment", api_call<data_increment>);
+        lua_setreadonly(state, -1, 1); // The sandbox only locks the first level
+        lua_setfield(state, -2, "data");
+
+        lua_createtable(state, 0, 4);
+        add_function(state, "get", api_call<realtime_get>);
+        add_function(state, "list", api_call<realtime_list>);
+        add_function(state, "set", api_call<realtime_set>);
+        add_function(state, "delete", api_call<realtime_delete>);
+        lua_setreadonly(state, -1, 1);
+        lua_setfield(state, -2, "realtime");
+
+        lua_setglobal(state, "anteiku");
+
+        luaL_sandbox(state);
+
+        lua_callbacks(state)->interrupt = interrupt;
+
+        return state;
+    }
+
+    // Closes the machine at the end of a scope, whatever the code did
+    struct Machine
+    {
+        lua_State *state;
+
+        ~Machine()
+        {
+            lua_close(state);
+        }
+    };
+
+    // Load the code in a thread with its own globals, and run its top
+    lua_State *load_code(lua_State *state, Context &context, const std::string &name, const std::string &bytecode, std::string &error)
+    {
+        lua_State *thread = lua_newthread(state);
+
+        luaL_sandboxthread(thread);
+
+        std::string chunk = "=" + name;
+
+        Clock::time_point start = Clock::now();
+
+        context.deadline = start + kMaxCodeTime;
+        context.give_up = start + kMaxTotalTime;
+
+        if (luau_load(thread, chunk.c_str(), bytecode.data(), bytecode.size(), 0) != 0 || lua_pcall(thread, 0, 0, 0) != LUA_OK)
+        {
+            error = lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "the code failed";
+            return nullptr;
+        }
+
+        return thread;
+    }
+} // namespace
+
+/**
+ * Turn source into bytecode
+ */
+Compiled anteiku::plugins::compile(const std::string &source)
+{
+    std::string bytecode = Luau::compile(source);
+
+    // The first byte of a failure is zero and the rest is the message
+    if (!bytecode.empty() && bytecode.front() == 0)
+    {
+        return {"", bytecode.substr(1)};
+    }
+
+    return {std::move(bytecode), ""};
+}
+
+/**
+ * Run the top of the code to learn what it offers
+ */
+Inspection anteiku::plugins::inspect(const std::string &name, const std::string &bytecode)
+{
+    Context context;
+    Machine machine{open_machine(context)};
+    Inspection result;
+
+    load_code(machine.state, context, name, bytecode, result.error);
+
+    if (context.timed_out)
+    {
+        result.error = "the top of the code ran out of time";
+    }
+
+    if (context.memory >= kMaxMemory)
+    {
+        result.error = "the top of the code ran out of memory";
+    }
+
+    std::set<std::string> names;
+
+    for (const Handler &handler : context.handlers)
+    {
+        if (!names.insert(handler.kind + ":" + handler.name).second)
+        {
+            result.error = handler.name + " is there twice";
+        }
+    }
+
+    result.handlers = std::move(context.handlers);
+
+    return result;
+}
+
+/**
+ * Run a handler in a fresh machine
+ */
+RunResult anteiku::plugins::run(const Run &request)
+{
+    Context context;
+    RunResult result;
+    Clock::time_point start = Clock::now();
+
+    try
+    {
+        Machine machine{open_machine(context)};
+        std::string error;
+        lua_State *thread = load_code(machine.state, context, request.plugin, request.bytecode, error);
+
+        auto finish = [&](Outcome outcome, std::string message)
+        {
+            result.outcome = outcome;
+            result.error = std::move(message);
+        };
+
+        if (thread == nullptr)
+        {
+            finish(context.timed_out ? Outcome::TimedOut : Outcome::Crashed, error);
+        }
+        else if (auto handler = context.references.find(request.kind + ":" + request.name); handler == context.references.end())
+        {
+            finish(Outcome::Crashed, "the code doesn't offer " + request.name);
+        }
+        else
+        {
+            context.request = &request;
+
+            lua_getref(thread, handler->second);
+
+            lua_createtable(thread, 0, 2);
+
+            if (request.player_id)
+            {
+                lua_pushlstring(thread, request.player_id->data(), request.player_id->size());
+                lua_setfield(thread, -2, "player");
+            }
+
+            lua_pushstring(thread, request.plugin.c_str());
+            lua_setfield(thread, -2, "plugin");
+
+            push_json(thread, request.params);
+
+            int status = lua_pcall(thread, 2, 1, 0);
+
+            // These come first, a pcall inside the code can't turn them into a success
+            if (context.failure)
+            {
+                result.outcome = Outcome::Failed;
+                result.code = *context.failure;
+            }
+            else if (context.timed_out)
+            {
+                finish(Outcome::TimedOut, "the plugin ran out of time");
+            }
+            else if (context.database_failed)
+            {
+                finish(Outcome::Crashed, "the database refused a call");
+            }
+            else if (status == LUA_ERRMEM)
+            {
+                finish(Outcome::OutOfMemory, "the plugin ran out of memory");
+            }
+            else if (status != LUA_OK)
+            {
+                finish(Outcome::Crashed, lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "the code failed");
+            }
+            else
+            {
+                result.value = read_json(thread, -1, 0);
+
+                if (result.value.dump().size() > kMaxResultSize)
+                {
+                    finish(Outcome::Crashed, "the result is too large");
+                    result.value = nullptr;
+                }
+                else
+                {
+                    result.outcome = Outcome::Done;
+                }
+            }
+        }
+    }
+    catch (const std::bad_alloc &)
+    {
+        result.outcome = Outcome::OutOfMemory;
+        result.error = "the plugin ran out of memory";
+    }
+    catch (const std::exception &error)
+    {
+        result.outcome = Outcome::Crashed;
+        result.error = error.what();
+    }
+
+    result.micros = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start - context.waited).count();
+    result.logs = std::move(context.logs);
+
+    return result;
+}

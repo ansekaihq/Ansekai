@@ -1852,6 +1852,399 @@ def test_usage():
     check(usage()["realtime"]["readBytes"] == cost["readBytes"], "nothing is counted twice")
 
 
+def test_plugins():
+    owner = new_account("plugin.owner@example.com")
+    stranger = new_account("plugin.stranger@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for plugin tests")
+    game_id = json.loads(create_game(owner, "Plugin Game")[2])["game"]["id"]
+    other_game = json.loads(create_game(owner, "Plugin Other")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    other_key = {"X-Anteiku-Key": game_detail(owner, other_game)["apiKey"]}
+    key = {"X-Anteiku-Key": game_key}
+
+    for game in (game_id, other_game):
+        check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for plugin tests")
+
+    def player(email, game_key_header=key):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=game_key_header)[2])
+        return {**game_key_header, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+
+    alice, alice_id = player("plug.alice@example.com")
+    bob, bob_id = player("plug.bob@example.com")
+    carol, carol_id = player("plug.carol@example.com", other_key)
+
+    def panel(path, body, cookie=owner):
+        status, _, text = call("POST", f"/api/game/plugins/{path}", {"gameId": game_id, **body}, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def create(name, source):
+        status, body = panel("create", {"name": name, "source": source})
+        check(status == 201, f"create {name}, got {status} {body}")
+        return body["id"]
+
+    def publish(plugin, source=None):
+        if source is not None:
+            check(panel("save", {"pluginId": plugin, "source": source})[0] == 200, "save a draft")
+
+        return panel("publish", {"pluginId": plugin})
+
+    def install(name, source):
+        plugin = create(name, source)
+        status, body = publish(plugin)
+        check(status == 200, f"publish {name}, got {status} {body}")
+        return plugin
+
+    def rpc(name, params=None, who=alice):
+        status, _, text = call("POST", "/api/plugins/call", {"name": name, "params": params or {}}, extra=who)
+        return status, json.loads(text) if text else {}
+
+    def data(path, body, who=alice):
+        return json.loads(call("POST", f"/api/data/{path}", body, extra=who)[2])
+
+    def logs():
+        return json.loads(call("GET", f"/api/game/plugins?id={game_id}", cookie=owner)[2])["logs"]
+
+    # Writing and publishing
+    check(panel("create", {"name": "first"}, stranger)[0] == 404, "the game of someone else")
+    check(panel("create", {"name": "bad name"})[0] == 400, "a bad name")
+    check(panel("create", {"name": "big", "source": "x" * 70000})[0] == 413, "a big plugin")
+    plugin = create("first", "")
+    check(panel("create", {"name": "first"})[0] == 409, "a name is once")
+    check(panel("publish", {"pluginId": plugin}, stranger)[0] == 404, "the plugin of someone else")
+    check(call("GET", f"/api/game/plugin?id={other_game}&pluginId={plugin}", cookie=owner)[0] == 404, "a plugin stays in its game")
+
+    status, body = publish(plugin, "local x = \n\n)")
+    check(status == 400 and body["error"] == "code_error" and ":3:" in body["message"], "a syntax error says its line")
+    status, body = publish(plugin, "error('boom')")
+    check(status == 400 and "boom" in body["message"], "an error at the top stops the publish")
+    status, body = publish(plugin, "anteiku.data.get('x', 'y')")
+    check(status == 400 and "inside a handler" in body["message"], "the top can't touch data")
+    status, body = publish(plugin, "anteiku.on('moon', function() end)")
+    check(status == 400 and "no hook" in body["message"], "an unknown hook")
+    status, body = publish(plugin, "anteiku.every('fast', 5, function() end)")
+    check(status == 400, "a job can't run that often")
+    status, body = publish(plugin, "anteiku.rpc('a', function() end)\nanteiku.rpc('a', function() end)")
+    check(status == 400 and "twice" in body["message"], "a name twice")
+    status, body = publish(plugin, "while true do end")
+    check(status == 400 and "time" in body["message"], "an endless top can't be published")
+    check(rpc("hello")[0] == 404, "a draft isn't live")
+
+    long_comment = "-- " + "x" * 30000 + "\n"
+    status, body = publish(plugin, long_comment + """
+anteiku.rpc("hello", function(ctx, params)
+  anteiku.log("hello from", ctx.player)
+  return { who = ctx.player, plugin = ctx.plugin, twice = params.n * 2, list = { 1, 2, 3 }, nothing = nil }
+end)
+
+anteiku.rpc("open", function(ctx)
+  return { player = ctx.player ~= nil }
+end, { public = true })
+
+anteiku.rpc("broken", function()
+  local nothing = nil
+  return nothing.field
+end)
+
+anteiku.rpc("no", function()
+  anteiku.fail("not_enough_gold")
+end)
+""")
+    check(status == 200 and body["liveVersion"] == 1 and len(body["handlers"]) == 4, "a plugin bigger than a normal request")
+    check(call("POST", "/api/game/limits", {"gameId": game_id, "module": "auth", "x": "y" * 20000}, cookie=owner)[0] != 200, "other routes keep the small limit")
+
+    status, body = rpc("hello", {"n": 21})
+    check(status == 200 and body["result"] == {"who": alice_id, "plugin": "first", "twice": 42, "list": [1, 2, 3]}, f"an rpc, got {body}")
+    check(rpc("hello", {"n": 1}, key)[1]["error"] == "not_signed_in", "an rpc needs a player")
+    check(rpc("open", who=key)[1]["result"] == {"player": False}, "a public rpc works without one")
+    check(rpc("open")[1]["result"] == {"player": True}, "and it knows a player")
+    check(rpc("nothing")[1]["error"] == "rpc_not_found", "an unknown rpc")
+    check(call("POST", "/api/plugins/call", {"name": "open"}, extra=other_key)[0] == 404, "an rpc stays in its game")
+    status, body = rpc("no")
+    check(status == 422 and body["error"] == "not_enough_gold", "a fail code reaches the client")
+    status, body = rpc("broken")
+    check(status == 500 and body == {"error": "plugin_error"}, "a crash shows nothing to the client")
+    check(any(line["failed"] and "first:" in line["message"] for line in logs()), "the owner sees the crash with its line")
+    check(any("hello from" in line["message"] for line in logs()), "the owner sees the logs")
+
+    # The fence
+    fence = install("fence", """
+local escapes = {
+  os_exit = function() return os.exit end,
+  os_execute = function() return os.execute end,
+  os_getenv = function() return os.getenv end,
+  io = function() return io end,
+  debug = function() return debug end,
+  load = function() return load end,
+  loadstring = function() return loadstring end,
+  dofile = function() return dofile end,
+  require = function() return require end,
+  package = function() return package end,
+}
+
+anteiku.rpc("escape", function()
+  local found = {}
+  for name, read in escapes do
+    if read() ~= nil then table.insert(found, name) end
+  end
+  return found
+end)
+
+anteiku.rpc("locked", function()
+  local tries = {
+    function() string.rep = nil end,
+    function() anteiku.data = nil end,
+    function() anteiku.data.get = nil end,
+    function() math.pi = 3 end,
+    function() setmetatable(string, {}) end,
+    function() getmetatable("").__index = {} end,
+  }
+  local broke = 0
+  for _, try in tries do
+    if pcall(try) then broke += 1 end
+  end
+  return broke
+end)
+
+count = 0
+local kept = {}
+
+anteiku.rpc("memory", function()
+  count += 1
+  table.insert(kept, 1)
+  return { count, #kept }
+end)
+""")
+    check(rpc("escape")[1]["result"] == [], "nothing reaches outside")
+    check(rpc("locked")[1]["result"] == 0, "the libraries are locked")
+    rpc("memory")
+    check(rpc("memory")[1]["result"] == [1, 1], "nothing stays between runs")
+
+    # Code that wants to hurt the server
+    bombs = {
+        "loop": ("plugin_timeout", "while true do end"),
+        "catcher": ("plugin_timeout", "while true do pcall(function() while true do end end) end"),
+        "wrapped": ("plugin_timeout", "coroutine.wrap(function() while true do end end)()"),
+        "pattern": ("plugin_timeout", "return string.match(string.rep('a', 5000), string.rep('a-', 12) .. 'b')"),
+        "gsub": ("plugin_timeout", "return string.gsub(string.rep('a', 5000), string.rep('.-', 12) .. 'x', '')"),
+        "sort": ("plugin_timeout", "local t = {} for i = 1, 100000 do t[i] = i end while true do table.sort(t, function(a, b) return a > b end) end"),
+        "growth": ("plugin_out_of_memory", "local t = {} while true do table.insert(t, string.rep('x', 1000) .. #t) end"),
+        "rep": ("plugin_out_of_memory", "return string.rep('x', 1000000000)"),
+        "create": ("plugin_error", "return table.create(1000000000, 0)"),
+        "buffer": ("plugin_out_of_memory", "return buffer.create(1000000000)"),
+        "recursion": ("plugin_error", "local function f() return 1 + f() end return f()"),
+        "result": ("plugin_error", "return string.rep('x', 100000)"),
+        "self": ("plugin_error", "local t = {} t.t = t return t"),
+        "function": ("plugin_error", "return print"),
+        "yield": ("plugin_error", "coroutine.yield(1) return 2"),
+        "calls": ("plugin_error", "for i = 1, 1000 do anteiku.realtime.get('x') end"),
+    }
+
+    install("bombs", "\n".join(f'anteiku.rpc("bomb_{name}", function() {code} end)' for name, (_, code) in bombs.items()))
+
+    for name, (expected, _) in bombs.items():
+        started = time.time()
+        status, body = rpc(f"bomb_{name}")
+        spent = time.time() - started
+        check(status == 500 and body["error"] == expected, f"bomb {name} gave {status} {body}")
+        check(spent < 2, f"bomb {name} took {spent} seconds")
+
+    threads = [threading.Thread(target=lambda: rpc("bomb_loop")) for _ in range(16)]
+
+    for thread in threads:
+        thread.start()
+
+    check(call("GET", "/api/hello")[0] == 200, "the server answers during an attack")
+
+    for thread in threads:
+        thread.join()
+
+    # One run is one transaction
+    bank = install("bank", """
+anteiku.rpc("give", function(ctx, params)
+  anteiku.data.set(ctx.player, "gold", params.gold)
+  return anteiku.data.get(ctx.player, "gold")
+end)
+
+anteiku.rpc("buy", function(ctx)
+  local gold = anteiku.data.get(ctx.player, "gold") or 0
+  if gold < 100 then anteiku.fail("not_enough_gold") end
+  anteiku.data.set(ctx.player, "gold", gold - 100)
+  anteiku.data.set(ctx.player, "sword", true)
+  return gold - 100
+end)
+
+anteiku.rpc("buy_then_crash", function(ctx)
+  anteiku.data.set(ctx.player, "gold", 1)
+  anteiku.realtime.set("shop/news", "sold")
+  error("late crash")
+end)
+
+anteiku.rpc("buy_then_fail", function(ctx)
+  anteiku.data.increment(ctx.player, "gold", -50)
+  anteiku.fail("changed_my_mind")
+end)
+
+anteiku.rpc("hide_fail", function(ctx)
+  anteiku.data.set(ctx.player, "gold", 2)
+  pcall(function() anteiku.fail("hidden") end)
+  return "fine"
+end)
+
+anteiku.rpc("hide_timeout", function(ctx)
+  anteiku.data.set(ctx.player, "gold", 3)
+  pcall(function() while true do end end)
+  return "fine"
+end)
+
+anteiku.rpc("news", function(ctx, params)
+  anteiku.realtime.set("shop/news", params.text)
+  return anteiku.realtime.get("shop/news")
+end)
+
+anteiku.rpc("steal", function(ctx, params)
+  return anteiku.data.get(params.player, "secret")
+end)
+
+anteiku.rpc("write_stolen", function(ctx, params)
+  anteiku.data.set(params.player, "gold", 1)
+end)
+
+anteiku.rpc("check_error", function(ctx, params)
+  local good, message = pcall(function() anteiku.data.get(params.player, "x") end)
+  return { good, tostring(message) }
+end)
+
+anteiku.rpc("types", function(ctx, params)
+  anteiku.data.set(ctx.player, "shape", { a = 1, b = { 1, 2 }, c = "x", d = true, e = 1.5 })
+  return anteiku.data.list(ctx.player).shape
+end)
+
+anteiku.rpc("save_function", function(ctx)
+  anteiku.data.set(ctx.player, "bad", print)
+end)
+""")
+
+    check(rpc("give", {"gold": 150})[1]["result"] == 150, "a write")
+    check(rpc("buy")[1]["result"] == 50, "a purchase")
+    check(data("get", {"key": "gold"})["entry"]["value"] == 50 and data("get", {"key": "sword"})["entry"]["value"] is True, "both writes stay")
+    check(rpc("buy")[1]["error"] == "not_enough_gold", "no money")
+    check(data("get", {"key": "gold"})["entry"]["value"] == 50, "nothing changed")
+
+    listener = Socket(game_key)
+    listener.call("realtime.subscribe", {"path": "shop"})
+
+    check(rpc("buy_then_crash")[0] == 500, "a crash")
+    check(data("get", {"key": "gold"})["entry"]["value"] == 50, "a crash undoes the writes")
+    check(call("POST", "/api/realtime/get", {"path": "shop/news"}, extra=key)[0] == 404, "and the realtime writes")
+    check(listener.quiet(), "nobody heard a change that was undone")
+
+    check(rpc("buy_then_fail")[1]["error"] == "changed_my_mind", "a fail")
+    check(data("get", {"key": "gold"})["entry"]["value"] == 50, "a fail undoes the writes")
+    check(rpc("hide_fail")[1]["error"] == "hidden", "pcall can't hide a fail")
+    check(data("get", {"key": "gold"})["entry"]["value"] == 50, "a hidden fail undoes the writes")
+    check(rpc("hide_timeout")[1]["error"] == "plugin_timeout", "pcall can't hide a timeout")
+    check(data("get", {"key": "gold"})["entry"]["value"] == 50, "a hidden timeout undoes the writes")
+
+    check(rpc("news", {"text": "open"})[1]["result"] == "open", "a plugin reads its own write")
+    check(listener.wait_event()["value"] == "open", "a kept change reaches listeners")
+
+    # The rules are for clients, the walls between games stay
+    check(call("POST", "/api/game/data/rules", {"gameId": game_id, "defaultAccess": "private", "keys": {"gold": "server"}}, cookie=owner)[0] == 200, "gold is for the server")
+    check(call("POST", "/api/data/set", {"key": "gold", "value": 999999}, extra=alice)[0] == 403, "a client can't cheat")
+    check(rpc("give", {"gold": 70})[1]["result"] == 70, "a plugin writes a server key")
+
+    data("set", {"key": "secret", "value": "bob"}, bob)
+    check(rpc("steal", {"player": bob_id})[1]["result"] == "bob", "a plugin reads players of its game")
+    data("set", {"key": "secret", "value": "carol"}, carol)
+    check(rpc("steal", {"player": carol_id})[0] == 500, "a player of another game can't be read")
+    check(rpc("write_stolen", {"player": carol_id})[0] == 500, "or written")
+    check(rpc("steal", {"player": "' OR 1=1 --"})[0] == 500, "a bad id is only a bad id")
+    check(rpc("check_error", {"player": carol_id})[1]["result"][1].endswith("no such player in this game"), "a plugin can catch that")
+    check(json.loads(call("POST", "/api/data/list", {}, extra=carol)[2])["entries"][0]["value"] == "carol", "the other game is untouched")
+    check(rpc("types")[1]["result"] == {"a": 1, "b": [1, 2], "c": "x", "d": True, "e": 1.5}, "json goes both ways")
+    check(rpc("save_function")[0] == 500, "a function can't be saved")
+
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE users SET storage_bytes = 10000000000 WHERE email = 'plugin.owner@example.com'"], check=True, capture_output=True)
+    check(rpc("give", {"gold": 123456789})[0] == 500, "a plugin hits the wall of the plan too")
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE users SET storage_bytes = 100 WHERE email = 'plugin.owner@example.com'"], check=True, capture_output=True)
+
+    # A test in the panel changes nothing
+    source = 'anteiku.rpc("dry", function(ctx) anteiku.data.set(ctx.player, "dry", 1) anteiku.log("in the test") return 7 end)'
+    status, body = panel("test", {"pluginId": bank, "source": source, "name": "dry", "playerId": alice_id})
+    check(status == 200 and body["outcome"] == "done" and body["value"] == 7 and body["logs"] == ["in the test"], f"a test shows the result, got {body}")
+    check(call("POST", "/api/data/get", {"key": "dry"}, extra=alice)[0] == 404, "a test undoes its writes")
+    check(rpc("dry")[0] == 404, "a test publishes nothing")
+    check(panel("test", {"pluginId": bank, "source": "x x", "name": "dry"})[0] == 400, "a test shows syntax errors")
+    check(panel("test", {"pluginId": bank, "source": source, "name": "dry"})[1]["outcome"] == "crashed", "a player is only there if one is picked")
+    check(panel("test", {"pluginId": bank, "source": source, "name": "dry", "playerId": carol_id})[0] == 404, "a test can't use another game")
+
+    # Versions
+    versions = install("versions", 'anteiku.rpc("version", function() return 1 end)')
+    check(publish(versions, 'anteiku.rpc("version", function() return 2 end)')[1]["liveVersion"] == 2, "a second version")
+    check(rpc("version")[1]["result"] == 2, "the new code runs at once")
+    check(panel("rollback", {"pluginId": versions, "version": 9})[0] == 404, "an unknown version")
+    check(panel("rollback", {"pluginId": versions, "version": 1})[1]["liveVersion"] == 1, "go back")
+    check(rpc("version")[1]["result"] == 1, "the old code runs")
+    detail = json.loads(call("GET", f"/api/game/plugin?id={game_id}&pluginId={versions}", cookie=owner)[2])["plugin"]
+    check("return 2" in detail["source"] and [item["version"] for item in detail["versions"]] == [2, 1] and detail["liveVersion"] == 1, "the draft stays, the versions are listed")
+
+    taken = create("taken", 'anteiku.rpc("version", function() end)')
+    check(publish(taken)[1]["error"] == "rpc_taken", "an rpc name belongs to one plugin")
+    check(rpc("version")[1]["result"] == 1, "a refused publish changes nothing")
+
+    check(panel("enable", {"pluginId": versions, "enabled": False})[0] == 200, "turn off")
+    check(rpc("version")[1]["error"] == "rpc_not_found", "an off plugin doesn't answer")
+    check(panel("enable", {"pluginId": versions, "enabled": True})[0] == 200, "turn on")
+    check(rpc("version")[0] == 200, "an on plugin answers")
+    check(panel("delete", {"pluginId": versions})[0] == 200, "delete")
+    check(rpc("version")[0] == 404, "a deleted plugin is gone")
+
+    # Hooks and jobs
+    install("events", """
+anteiku.on("player.registered", function(ctx, event)
+  anteiku.data.set(event.player, "starter", 500)
+end)
+
+anteiku.on("player.signed_in", function(ctx)
+  anteiku.data.increment(ctx.player, "visits", 1)
+end)
+
+anteiku.every("tick", 60, function()
+  anteiku.realtime.set("clock/ticks", (anteiku.realtime.get("clock/ticks") or 0) + 1)
+end)
+""")
+    dave, _ = player("plug.dave@example.com")
+    time.sleep(0.5)
+    check(data("get", {"key": "starter"}, dave)["entry"]["value"] == 500, "a hook runs after a sign up")
+    call("POST", "/api/players/login", {"email": "plug.dave@example.com", "password": "a good password"}, extra=key)
+    time.sleep(0.5)
+    check(data("get", {"key": "visits"}, dave)["entry"]["value"] == 1, "a hook runs after a sign in")
+
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE plugin_handlers SET next_run = now() - interval '1 second' WHERE kind = 'job'"], check=True, capture_output=True)
+    time.sleep(5.5)
+    check(json.loads(call("POST", "/api/realtime/get", {"path": "clock/ticks"}, extra=key)[2])["node"]["value"] == 1, "a job runs when its time comes")
+    time.sleep(5.5)
+    check(json.loads(call("POST", "/api/realtime/get", {"path": "clock/ticks"}, extra=key)[2])["node"]["value"] == 1, "and it runs once")
+
+    # Every connection and the settings of the module
+    module = {"gameId": game_id, "module": "plugins", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+    token = alice["Authorization"].split(" ")[1]
+    socket_client = Socket(game_key, module="plugins")
+    check(socket_client.call("plugins.call", {"name": "hello", "params": {"n": 2}}, token)["body"]["result"]["twice"] == 4, "an rpc on a socket")
+    link = TcpLink(open_link(key, {"module": "plugins"}))
+    check(link.call("plugins.call", {"name": "hello", "params": {"n": 3}}, token)["body"]["result"]["twice"] == 6, "an rpc over tcp")
+    link = UdpLink(open_link(key, {"module": "plugins"}))
+    check(link.call("plugins.call", {"name": "no"}, token)["body"]["error"] == "not_enough_gold", "an rpc over udp")
+
+    check(call("POST", "/api/game/module", {**module, "mode": "http", "sdkAccess": False}, cookie=owner)[0] == 200, "close plugins")
+    check(rpc("open", who=key)[1]["error"] == "sdk_disabled", "a closed module refuses")
+    check(call("POST", "/api/game/module", {**module, "mode": "http"}, cookie=owner)[0] == 200, "open plugins")
+
+    time.sleep(5.2)
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["plugins"]
+    check(usage["runs"] > 40 and usage["errors"] > 10 and usage["micros"] > 0, f"runs are counted, got {usage}")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -1987,6 +2380,7 @@ def main():
         test_player_data()
         test_realtime()
         test_usage()
+        test_plugins()
         print("ok")
     finally:
         server.terminate()

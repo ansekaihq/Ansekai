@@ -63,6 +63,7 @@ const routes: Record<string, Route> = {
   "realtime.set": { path: "/api/realtime/set", verb: "POST" },
   "realtime.delete": { path: "/api/realtime/delete", verb: "POST" },
   "realtime.sync": { path: "/api/realtime/sync", verb: "POST" },
+  "plugins.call": { path: "/api/plugins/call", verb: "POST" },
 };
 
 export function httpTransport(options: HttpOptions): Transport {

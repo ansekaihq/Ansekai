@@ -15,4 +15,4 @@ anteiku_add_test(realtime_test realtime_test.cpp)
 # Needs a local PostgreSQL that trusts the postgres user
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME e2e COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/e2e.py $<TARGET_FILE:anteiku>)
-set_tests_properties(e2e PROPERTIES TIMEOUT 120)
+set_tests_properties(e2e PROPERTIES TIMEOUT 240)

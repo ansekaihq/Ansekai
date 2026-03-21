@@ -48,11 +48,15 @@ namespace anteiku::db
         // Run many statements without values
         void execute(std::string_view sql);
 
+        // Transactions that are open now, one inside another becomes a savepoint
+        int transaction_depth = 0;
+
     private:
         pg_conn *connection_;
     };
 
     // Everything until commit() happens at once, leaving the scope without it undoes the work
+    // One inside another only undoes its own part, the outer one decides about the rest
     class Transaction
     {
     public:
@@ -70,6 +74,7 @@ namespace anteiku::db
 
     private:
         Database &database_;
+        int depth_;
         bool finished_ = false;
     };
 

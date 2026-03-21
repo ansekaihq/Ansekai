@@ -16,6 +16,7 @@ type Usage = {
     readDollarsPerGb: number;
     writeDollarsPerGb: number;
   };
+  plugins: { runs: number; errors: number; micros: number };
 };
 
 const refreshMs = 15000;
@@ -97,7 +98,8 @@ export function UsagePanel({ gameId }: { gameId: string }) {
     return failed ? <p className={styles.error}>Couldn&apos;t load the usage. Try again.</p> : null;
   }
 
-  const { storage, realtime } = usage;
+  const { storage, realtime, plugins } = usage;
+  const average = plugins.runs > 0 ? plugins.micros / plugins.runs / 1000 : 0;
   const game = storage.playerData + storage.realtime;
   const others = Math.max(storage.accountUsed - game, 0);
   const full = (storage.accountUsed / storage.accountLimit) * 100;
@@ -187,6 +189,28 @@ export function UsagePanel({ gameId }: { gameId: string }) {
         <p className={styles.hint}>
           ${realtime.readDollarsPerGb.toFixed(2)} for each GB read and ${realtime.writeDollarsPerGb.toFixed(2)} for each GB written. Billing isn&apos;t connected yet, so nothing is charged.
         </p>
+      </section>
+
+      <section className={styles.card} aria-label="Plugin runs">
+        <div className={styles.cardHead}>
+          <h2>Plugin runs</h2>
+          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
+        </div>
+
+        <dl className={styles.traffic}>
+          <div>
+            <dt>Runs</dt>
+            <dd>{plugins.runs.toLocaleString("en-US")}</dd>
+          </div>
+          <div>
+            <dt>Errors</dt>
+            <dd>{plugins.errors.toLocaleString("en-US")}</dd>
+          </div>
+          <div>
+            <dt>Average time</dt>
+            <dd>{average.toFixed(2)} ms</dd>
+          </div>
+        </dl>
       </section>
     </>
   );

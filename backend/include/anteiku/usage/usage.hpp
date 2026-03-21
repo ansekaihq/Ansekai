@@ -14,6 +14,9 @@ namespace anteiku::usage
     {
         int64_t read = 0;
         int64_t write = 0;
+        int64_t runs = 0;   // Runs of plugins
+        int64_t errors = 0;
+        int64_t micros = 0; // Time inside the code of plugins
     };
 
     // Counts in memory, a change reaches many listeners and each of them can't cost a database write
@@ -25,6 +28,9 @@ namespace anteiku::usage
 
         // Count bytes that were written
         void add_write(const std::string &game_id, int64_t bytes);
+
+        // Count a run of a plugin
+        void add_run(const std::string &game_id, bool failed, int64_t micros);
 
         // Get what isn't in the database yet
         Traffic pending(const std::string &game_id);

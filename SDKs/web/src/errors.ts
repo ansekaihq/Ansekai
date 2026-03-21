@@ -30,6 +30,10 @@ const messages: Record<string, string> = {
   too_many_subscriptions: "A connection can listen to 32 paths at most.",
   live_connection_needed: "This needs a WebSocket, TCP or UDP connection.",
   storage_full: "The cloud saves of this game's plan are full.",
+  rpc_not_found: "No live plugin offers this function.",
+  plugin_error: "The plugin failed, the logs in the panel say why.",
+  plugin_timeout: "The plugin ran out of time.",
+  plugin_out_of_memory: "The plugin ran out of memory.",
   network_error: "Can't reach the server.",
   timeout: "The server took too long to answer.",
 };
