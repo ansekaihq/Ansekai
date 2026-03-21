@@ -16,9 +16,11 @@ using anteiku::auth::waste_password_check;
 using anteiku::db::Database;
 using anteiku::db::DatabaseError;
 using anteiku::db::Row;
+using anteiku::db::Transaction;
 using anteiku::players::GameAccess;
 using anteiku::players::NewSession;
 using anteiku::players::Player;
+using anteiku::players::PlayerPage;
 using anteiku::players::SessionState;
 using anteiku::players::TokenCheck;
 using anteiku::players::TokenKeys;
@@ -27,6 +29,8 @@ using anteiku::players::TokenSettings;
 /**
  * Constants
  */
+#define ANTEIKU_ISO_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+
 constexpr std::size_t kTokenSize = 32;
 constexpr std::size_t kSessionIdSize = 16;
 constexpr int64_t kSecondsInDay = 24 * 60 * 60;
@@ -183,6 +187,87 @@ void anteiku::players::set_token_settings(Database &database, const std::string 
 }
 
 /**
+ * Get a page of the players of a game
+ */
+PlayerPage anteiku::players::list_players(Database &database, const std::string &game_id, const std::string &search, int offset, int limit)
+{
+    // The words of a search are text, % and _ must not act as patterns
+    std::string pattern = "%";
+
+    for (char letter : search)
+    {
+        if (letter == '%' || letter == '_' || letter == '\\')
+        {
+            pattern += '\\';
+        }
+
+        pattern += letter;
+    }
+
+    pattern += '%';
+
+    PlayerPage page;
+
+    page.total = std::stoi(*database.query("SELECT count(*) FROM players WHERE game_id = $1 AND email ILIKE $2", {game_id, pattern}).front()[0]);
+
+    auto rows = database.query("SELECT p.id, p.email, " ANTEIKU_ISO_TIME("p.created_at") ", " ANTEIKU_ISO_TIME("p.last_sign_in_at") ", "
+                               "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND s.expires_at > now()) "
+                               "FROM players p WHERE p.game_id = $1 AND p.email ILIKE $2 "
+                               "ORDER BY p.created_at DESC, p.id LIMIT $3 OFFSET $4",
+                               {game_id, pattern, std::to_string(limit), std::to_string(offset)});
+
+    for (const Row &row : rows)
+    {
+        page.players.push_back({*row[0], *row[1], *row[2], row[3].value_or(""), std::stoi(*row[4])});
+    }
+
+    return page;
+}
+
+/**
+ * Delete a player and all sessions
+ */
+bool anteiku::players::delete_player(Database &database, const std::string &game_id, const std::string &player_id)
+{
+    return !database.query("DELETE FROM players WHERE id = $1 AND game_id = $2 RETURNING id", {player_id, game_id}).empty();
+}
+
+/**
+ * Close all sessions of a player
+ */
+bool anteiku::players::reset_sessions(Database &database, const std::string &game_id, const std::string &player_id)
+{
+    if (database.query("SELECT 1 FROM players WHERE id = $1 AND game_id = $2", {player_id, game_id}).empty())
+    {
+        return false;
+    }
+
+    database.query("DELETE FROM player_sessions WHERE player_id = $1", {player_id});
+
+    return true;
+}
+
+/**
+ * Set a new password and close all sessions
+ */
+bool anteiku::players::reset_password(Database &database, const std::string &game_id, const std::string &player_id, const std::string &password)
+{
+    std::string hash = hash_password(password);
+
+    Transaction transaction(database);
+
+    if (database.query("UPDATE players SET password_hash = $1 WHERE id = $2 AND game_id = $3 RETURNING id", {hash, player_id, game_id}).empty())
+    {
+        return false;
+    }
+
+    database.query("DELETE FROM player_sessions WHERE player_id = $1", {player_id});
+    transaction.commit();
+
+    return true;
+}
+
+/**
  * Open a session in the way that the game chose
  */
 NewSession anteiku::players::create_session(Database &database, const Player &player)
@@ -203,6 +288,8 @@ NewSession anteiku::players::create_session(Database &database, const Player &pl
                                "VALUES ($1, $2, to_timestamp($3)) "
                                "RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
                                {sha256_hex(token), player.id, std::to_string(expires)});
+
+    database.query("UPDATE players SET last_sign_in_at = now() WHERE id = $1", {player.id});
 
     return {token, *rows.front()[0]};
 }

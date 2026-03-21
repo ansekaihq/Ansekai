@@ -1016,6 +1016,114 @@ def test_tokens():
     check(status == 401 and "not_signed_in" in text, "unknown token isn't expired")
 
 
+def test_player_list():
+    owner = new_account("list.owner@example.com")
+    stranger = new_account("list.stranger@example.com")
+    game_id = json.loads(create_game(owner, "List Game")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    path = f"/api/game/players?id={game_id}"
+    password = "a good password"
+
+    def listing(query="", cookie=owner):
+        status, _, text = call("GET", path + query, cookie=cookie)
+        check(status == 200, f"list players, got {status} {text}")
+
+        return json.loads(text)
+
+    check(call("GET", path)[0] == 401, "list needs a session")
+    check(call("GET", path, cookie=stranger)[0] == 404, "list of someone else")
+    check(call("GET", "/api/game/players?id=nothing", cookie=owner)[0] == 404, "list of a bad id")
+    check(call("GET", path + "&page=0", cookie=owner)[0] == 400, "page starts at one")
+    check(call("GET", path + "&page=abc", cookie=owner)[0] == 400, "page is a number")
+    check(call("GET", path + "&search=" + "x" * 255, cookie=owner)[0] == 400, "search has a limit")
+    check(listing() == {"players": [], "total": 0, "page": 1, "perPage": 25}, "no players at first")
+
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for list tests")
+
+    names = ["alpha", "beta_one", "betaxone", "100%real"] + [f"filler{index:02}" for index in range(24)]
+
+    for name in names:
+        check(call("POST", "/api/players/register", {"email": f"{name}@example.com", "password": password}, extra=key)[0] == 201, f"register {name}")
+
+    first = listing()
+    check(first["total"] == 28 and len(first["players"]) == 25, "first page")
+    check(first["players"][0]["email"] == "filler23@example.com", "newest first")
+    check(len(listing("&page=2")["players"]) == 3, "second page")
+    check(listing("&page=3")["players"] == [], "past the end")
+
+    row = listing("&search=ALPHA")["players"][0]
+    check(sorted(row) == ["activeSessions", "createdAt", "email", "id", "lastSignInAt"], "a row has only these fields")
+    check(row["activeSessions"] == 1 and row["lastSignInAt"].endswith("Z"), "register counts as a sign in")
+
+    check(listing("&search=beta_")["total"] == 1, "underscore is a letter in a search")
+    check(listing("&search=100%25")["total"] == 1, "percent is a letter in a search")
+    check(listing("&search=%25")["total"] == 1, "a lone percent matches only itself")
+    check(listing("&search=" + urllib.parse.quote("' OR 1=1 --"))["total"] == 0, "injection is only a search")
+
+    account = {"email": "alpha@example.com", "password": password}
+    token = json.loads(call("POST", "/api/players/login", account, extra=key)[2])["token"]
+    check(listing("&search=alpha")["players"][0]["activeSessions"] == 2, "second session counts")
+    call("POST", "/api/players/logout", extra={**key, "Authorization": f"Bearer {token}"})
+    check(listing("&search=alpha")["players"][0]["activeSessions"] == 1, "signing out leaves the count")
+
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE player_sessions SET expires_at = now() - interval '1 second' FROM players p WHERE player_id = p.id AND p.email = 'alpha@example.com'"], check=True, capture_output=True)
+    check(listing("&search=alpha")["players"][0]["activeSessions"] == 0, "expired sessions don't count")
+
+    other = new_account("list.other@example.com")
+    other_game = json.loads(create_game(other, "Other List")[2])["game"]["id"]
+    check(json.loads(call("GET", f"/api/game/players?id={other_game}", cookie=other)[2])["total"] == 0, "lists stay in their game")
+
+
+def test_player_actions():
+    owner = new_account("action.owner@example.com")
+    stranger = new_account("action.stranger@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for action tests")
+    game_id = json.loads(create_game(owner, "Action Game")[2])["game"]["id"]
+    other_id = json.loads(create_game(owner, "Other Action")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    password = "a good password"
+    account = {"email": "acted@example.com", "password": password}
+
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for action tests")
+
+    first = json.loads(call("POST", "/api/players/register", account, extra=key)[2])
+    second = json.loads(call("POST", "/api/players/login", account, extra=key)[2])
+    player_id = first["player"]["id"]
+    target = {"gameId": game_id, "playerId": player_id}
+
+    def alive(session):
+        return call("GET", "/api/players/me", extra={**key, "Authorization": f"Bearer {session['token']}"})[0] == 200
+
+    for path in ("delete", "reset-sessions", "reset-password"):
+        body = {**target, "password": "another good password"}
+        check(call("POST", f"/api/game/player/{path}", body)[0] == 401, f"{path} needs a session")
+        check(call("POST", f"/api/game/player/{path}", body, cookie=stranger)[0] == 404, f"{path} of someone else")
+        check(call("POST", f"/api/game/player/{path}", {**body, "gameId": other_id}, cookie=owner)[0] == 404, f"{path} through another game")
+        check(call("POST", f"/api/game/player/{path}", {**body, "playerId": "nothing"}, cookie=owner)[0] == 404, f"{path} of a bad id")
+        check(call("POST", f"/api/game/player/{path}", body, cookie=owner, content_type="text/plain")[0] == 400, f"{path} from other sites")
+
+    check(alive(first) and alive(second), "refused actions change nothing")
+
+    check(call("POST", "/api/game/player/reset-sessions", target, cookie=owner)[0] == 200, "reset sessions")
+    check(not alive(first) and not alive(second), "every session is closed")
+    check(call("POST", "/api/players/login", account, extra=key)[0] == 200, "the password still works")
+
+    session = json.loads(call("POST", "/api/players/login", account, extra=key)[2])
+    check(call("POST", "/api/game/player/reset-password", {**target, "password": "short"}, cookie=owner)[0] == 400, "short new password")
+    check(call("POST", "/api/game/player/reset-password", {**target, "password": "x" * 129}, cookie=owner)[0] == 400, "long new password")
+    check(call("POST", "/api/game/player/reset-password", {**target, "password": "a new good password"}, cookie=owner)[0] == 200, "reset password")
+    check(not alive(session), "a new password closes the sessions")
+    check(call("POST", "/api/players/login", account, extra=key)[0] == 401, "the old password is gone")
+    fresh = json.loads(call("POST", "/api/players/login", {**account, "password": "a new good password"}, extra=key)[2])
+    check(alive(fresh), "the new password works")
+
+    check(call("POST", "/api/game/player/delete", target, cookie=owner)[0] == 200, "delete")
+    check(not alive(fresh), "a deleted player has no session")
+    check(call("POST", "/api/game/player/delete", target, cookie=owner)[0] == 404, "delete twice")
+    check(json.loads(call("GET", f"/api/game/players?id={game_id}", cookie=owner)[2])["total"] == 0, "the list is empty")
+    check(call("POST", "/api/players/register", account, extra=key)[0] == 201, "the email is free again")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -1145,6 +1253,8 @@ def main():
         test_limits()
         test_cors()
         test_tokens()
+        test_player_list()
+        test_player_actions()
         print("ok")
     finally:
         server.terminate()

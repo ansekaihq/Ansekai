@@ -6,12 +6,15 @@
 #include "anteiku/games/games.hpp"
 #include "anteiku/games/modules.hpp"
 #include "anteiku/limits/limits.hpp"
+#include "anteiku/players/players.hpp"
 #include "anteiku/players/tokens.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <functional>
 #include <string>
 
 /**
@@ -33,6 +36,11 @@ using json = nlohmann::json;
  */
 constexpr std::size_t kMaxNameSize = 60;
 constexpr int kMaxTokenDays = 3650;
+constexpr int kPlayersPerPage = 25;
+constexpr std::size_t kMinPlayerPassword = 8;
+constexpr std::size_t kMaxPlayerPassword = 128;
+constexpr int kMaxPlayerPage = 1000000;
+constexpr std::size_t kMaxSearchSize = 254;
 
 namespace
 {
@@ -267,6 +275,99 @@ namespace
         return {.body = "{}"};
     }
 
+    Response player_list(const Request &request)
+    {
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = request.query_value("id");
+        auto &database = anteiku::db::thread_connection();
+
+        if (!is_uuid(id) || !anteiku::games::find_game(database, user->id, id))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        std::string search = request.query_value("search");
+        std::string page_text = request.query_value("page");
+        int page_number = 1;
+        auto parsed = std::from_chars(page_text.data(), page_text.data() + page_text.size(), page_number);
+
+        if (search.size() > kMaxSearchSize || (!page_text.empty() && (parsed.ec != std::errc() || parsed.ptr != page_text.data() + page_text.size())) || page_number < 1 || page_number > kMaxPlayerPage)
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto page = anteiku::players::list_players(database, id, search, (page_number - 1) * kPlayersPerPage, kPlayersPerPage);
+
+        json rows = json::array();
+
+        for (const auto &row : page.players)
+        {
+            rows.push_back({{"id", row.id},
+                            {"email", row.email},
+                            {"createdAt", row.created_at},
+                            {"lastSignInAt", row.last_sign_in_at.empty() ? json(nullptr) : json(row.last_sign_in_at)},
+                            {"activeSessions", row.active_sessions}});
+        }
+
+        return {.body = json{{"players", rows}, {"total", page.total}, {"page", page_number}, {"perPage", kPlayersPerPage}}.dump()};
+    }
+
+    // The three actions on a player share these checks, only the owner of the game reaches them
+    Response player_action(const Request &request, const std::function<bool(anteiku::db::Database &, const std::string &, const std::string &, const json &)> &run)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string game = text_field(body, "gameId");
+        std::string player = text_field(body, "playerId");
+        auto &database = anteiku::db::thread_connection();
+
+        if (!is_uuid(game) || !anteiku::games::find_game(database, user->id, game))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        if (!is_uuid(player) || !run(database, game, player, body))
+        {
+            return error_response(404, "player_not_found");
+        }
+
+        return {.body = "{}"};
+    }
+
+    Response change_player_password(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+        std::string password = body.is_object() ? text_field(body, "password") : "";
+
+        if (password.size() < kMinPlayerPassword || password.size() > kMaxPlayerPassword)
+        {
+            return error_response(400, "invalid_password");
+        }
+
+        return player_action(request, [&password](anteiku::db::Database &database, const std::string &game, const std::string &player, const json &)
+        {
+            return anteiku::players::reset_password(database, game, player, password);
+        });
+    }
+
     Response change_tokens(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -373,8 +474,24 @@ void anteiku::games::add_routes(Router &router)
     router.add("GET", "/api/games", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/games", [](const Request &request) { return create(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game", [](const Request &request) { return detail(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/game/players", [](const Request &request) { return player_list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/module", [](const Request &request) { return change_module(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/limits", [](const Request &request) { return change_limits(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/player/delete", [](const Request &request)
+    {
+        return player_action(request, [](anteiku::db::Database &database, const std::string &game, const std::string &player, const json &)
+        {
+            return anteiku::players::delete_player(database, game, player);
+        });
+    }, RouteMode::Blocking);
+    router.add("POST", "/api/game/player/reset-sessions", [](const Request &request)
+    {
+        return player_action(request, [](anteiku::db::Database &database, const std::string &game, const std::string &player, const json &)
+        {
+            return anteiku::players::reset_sessions(database, game, player);
+        });
+    }, RouteMode::Blocking);
+    router.add("POST", "/api/game/player/reset-password", [](const Request &request) { return change_player_password(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/tokens", [](const Request &request) { return change_tokens(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/auth-method", [](const Request &request) { return change_auth_method(request); }, RouteMode::Blocking);
     router.add("POST", "/api/plan", [](const Request &request) { return set_plan(request); }, RouteMode::Blocking);

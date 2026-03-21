@@ -30,7 +30,7 @@ export function GameMenu({ gameId }: { gameId: string }) {
         <small>Modules</small>
 
         {modules.map((module) => (
-          <Link key={module.href} href={module.href} aria-current={pathname === module.href ? "page" : undefined}>
+          <Link key={module.href} href={module.href} aria-current={pathname.startsWith(module.href) ? "page" : undefined}>
             {module.label}
           </Link>
         ))}

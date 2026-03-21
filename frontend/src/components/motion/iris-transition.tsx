@@ -56,7 +56,8 @@ export function IrisTransition() {
       const href = link?.getAttribute("href");
       const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey;
 
-      if (!href?.startsWith("/") || href.startsWith("/api") || !plain || closed.current || reduced()) {
+      // Tabs inside a page change in place, data-iris="off" marks them
+      if (!href?.startsWith("/") || href.startsWith("/api") || !plain || closed.current || reduced() || link?.dataset.iris === "off") {
         return;
       }
 

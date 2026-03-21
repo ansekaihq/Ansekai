@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace anteiku::players
 {
@@ -43,6 +44,22 @@ namespace anteiku::players
         std::string expires_at; // ISO 8601 in UTC
     };
 
+    // A row of the list in the panel, nothing about the password
+    struct PlayerRow
+    {
+        std::string id;
+        std::string email;
+        std::string created_at;
+        std::string last_sign_in_at; // Empty if the player never signed in
+        int active_sessions = 0;
+    };
+
+    struct PlayerPage
+    {
+        std::vector<PlayerRow> players;
+        int total = 0; // All matches, not only this page
+    };
+
     enum class SessionState
     {
         Active,
@@ -69,6 +86,18 @@ namespace anteiku::players
 
     // Set the type and the life of new tokens
     void set_token_settings(db::Database &database, const std::string &game_id, const std::string &type, int days);
+
+    // Get a page of the players of a game from the newest, search looks inside the emails
+    PlayerPage list_players(db::Database &database, const std::string &game_id, const std::string &search, int offset, int limit);
+
+    // Delete a player and all sessions, false means that the game has no such player
+    bool delete_player(db::Database &database, const std::string &game_id, const std::string &player_id);
+
+    // Close all sessions of a player, false means that the game has no such player
+    bool reset_sessions(db::Database &database, const std::string &game_id, const std::string &player_id);
+
+    // Set a new password and close all sessions, false means that the game has no such player
+    bool reset_password(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &password);
 
     // Open a session in the way that the game chose
     NewSession create_session(db::Database &database, const Player &player);

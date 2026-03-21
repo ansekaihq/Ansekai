@@ -139,6 +139,268 @@
   font-size: 1.05rem;
 }
 
+.subnav {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.subnav a {
+  padding: 0.45rem 1rem;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background 180ms ease,
+    color 180ms ease;
+}
+
+.subnav a:hover {
+  color: var(--ink);
+}
+
+.subnav a[aria-current="page"] {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.search {
+  width: 100%;
+  height: 2.75rem;
+  margin-bottom: 0.9rem;
+  padding: 0 0.95rem;
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+}
+
+.search:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.tableFrame {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 40rem;
+  border-collapse: collapse;
+  font-size: 0.94rem;
+}
+
+.table th {
+  padding: 0.45rem 0.6rem;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 0.6rem;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.table .number {
+  text-align: right;
+}
+
+.table code {
+  color: var(--ink-soft);
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.8rem;
+}
+
+.table tbody tr:hover {
+  background: var(--page);
+}
+
+.menuColumn {
+  width: 2.5rem;
+  text-align: right;
+}
+
+.hiddenText {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.rowMenu {
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rowMenu:hover {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.rowActions {
+  position: fixed;
+  z-index: 50;
+  display: grid;
+  min-width: 13rem;
+  padding: 0.35rem;
+  border-radius: 1.1rem;
+  background: var(--card);
+  box-shadow: 0 16px 44px rgba(23, 21, 31, 0.2);
+  animation: appear 140ms ease;
+}
+
+.rowActions button {
+  padding: 0.55rem 0.8rem;
+  border: 0;
+  border-radius: 0.8rem;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.94rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rowActions button:hover,
+.rowActions button:focus-visible {
+  background: var(--page);
+  outline: none;
+}
+
+.rowActions .danger {
+  color: #c2334d;
+}
+
+.rowActions hr {
+  margin: 0.25rem 0.4rem;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.smallModal {
+  width: min(calc(100% - 2rem), 27rem);
+  margin: auto;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: 1.75rem;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 30px 80px rgba(23, 21, 31, 0.25);
+}
+
+.smallModal[open] {
+  animation: rise 260ms var(--ease-out);
+}
+
+.smallModal::backdrop {
+  background: rgba(23, 21, 31, 0.45);
+}
+
+.smallModal h3 {
+  margin-bottom: 0.4rem;
+  font-size: 1.3rem;
+}
+
+.smallModal input {
+  width: 100%;
+  height: 2.75rem;
+  margin-top: 0.3rem;
+  padding: 0 0.9rem;
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  background: var(--page);
+  color: inherit;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.92rem;
+}
+
+.smallModal input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.modalActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.1rem;
+}
+
+.quietButton,
+.dangerButton {
+  padding: 0.6rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dangerButton {
+  background: #c2334d;
+  color: #fff;
+}
+
+.quietButton:disabled,
+.dangerButton:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.notice {
+  margin-top: 0.75rem;
+  color: #118150;
+  font-weight: 600;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.pager div {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.pager button {
+  padding: 0.4rem 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pager button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .card {
   padding: 1.5rem;
   border-radius: 2rem;
@@ -660,6 +922,22 @@
   .choices,
   .lists {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The email and the menu stay on a narrow screen */
+  .table {
+    min-width: 0;
+  }
+
+  .table th:nth-child(2),
+  .table th:nth-child(3),
+  .table td:nth-child(2),
+  .table td:nth-child(3) {
+    display: none;
+  }
+
+  .table td:first-child {
+    overflow-wrap: anywhere;
   }
 
   .modal {
