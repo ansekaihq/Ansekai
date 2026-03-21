@@ -1,0 +1,184 @@
+:root {
+  --page: #f6f3ee;
+  --card: #ffffff;
+  --ink: #17151f;
+  --soft: #5d5966;
+  --brand: #5b4bff;
+  --bad: #c2334d;
+  --good: #118150;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 1rem;
+  background: var(--page);
+  color: var(--ink);
+  font: 17px/1.5 system-ui, sans-serif;
+}
+
+main {
+  width: min(100%, 26rem);
+}
+
+h1 {
+  font-size: 2rem;
+  line-height: 1.1;
+}
+
+h2 {
+  font-size: 1.25rem;
+}
+
+.lead,
+.hint,
+dt {
+  color: var(--soft);
+}
+
+.lead {
+  margin-bottom: 1.25rem;
+}
+
+.hint {
+  font-size: 0.92rem;
+}
+
+section {
+  padding: 1.5rem;
+  border-radius: 1.5rem;
+  background: var(--card);
+}
+
+form {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1rem;
+}
+
+label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+input {
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 2px solid transparent;
+  border-radius: 0.9rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+
+input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+button {
+  padding: 0.75rem 1.2rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+button.quiet {
+  background: var(--page);
+  color: var(--ink);
+}
+
+button.link {
+  display: block;
+  margin: 0.75rem auto 0;
+  padding: 0.25rem;
+  background: none;
+  color: var(--soft);
+  font-size: 0.92rem;
+  font-weight: 400;
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.2rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--page);
+}
+
+.tabs button {
+  padding: 0.5rem;
+  background: none;
+  color: var(--soft);
+}
+
+.tabs button[aria-pressed="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+
+.email {
+  overflow-wrap: anywhere;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+dl {
+  display: grid;
+  gap: 0.6rem;
+  margin: 1rem 0;
+}
+
+dt {
+  font-size: 0.85rem;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+#message {
+  min-height: 1.5em;
+  margin-top: 0.75rem;
+  text-align: center;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+#message.bad {
+  color: var(--bad);
+}
+
+#message.good {
+  color: var(--good);
+}

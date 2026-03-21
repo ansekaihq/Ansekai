@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Anteiku example</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Anteiku example</h1>
+      <p class="lead">A small site that signs players in with the web SDK.</p>
+
+      <section id="setup" hidden>
+        <h2>Connect your game</h2>
+        <p class="hint">The game key is on the SDK page of the panel. Add the email and password method in the Auth module first.</p>
+
+        <form id="setup-form">
+          <label>Server <input name="url" type="url" value="http://127.0.0.1:4000" required /></label>
+          <label>Game key <input name="gameKey" required autocomplete="off" spellcheck="false" /></label>
+          <button type="submit">Connect</button>
+        </form>
+      </section>
+
+      <section id="sign-in" hidden>
+        <div class="tabs" role="group" aria-label="Sign in or create an account">
+          <button id="show-login" type="button" aria-pressed="true">Sign in</button>
+          <button id="show-register" type="button" aria-pressed="false">Create account</button>
+        </div>
+
+        <form id="auth-form">
+          <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
+          <button id="auth-submit" type="submit">Sign in</button>
+        </form>
+      </section>
+
+      <section id="player" hidden>
+        <p class="hint">Signed in as</p>
+        <p id="player-email" class="email"></p>
+
+        <dl>
+          <div>
+            <dt>Player id</dt>
+            <dd id="player-id"></dd>
+          </div>
+          <div>
+            <dt>Session ends</dt>
+            <dd id="player-expires"></dd>
+          </div>
+          <div>
+            <dt>Connection</dt>
+            <dd id="player-protocol"></dd>
+          </div>
+        </dl>
+
+        <div class="actions">
+          <button id="check" type="button">Ask the server</button>
+          <button id="logout" class="quiet" type="button">Sign out</button>
+        </div>
+      </section>
+
+      <p id="message" role="status"></p>
+
+      <button id="forget" class="link" type="button" hidden>Use another game</button>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

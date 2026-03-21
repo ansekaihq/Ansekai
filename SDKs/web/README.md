@@ -52,6 +52,10 @@ A browser can't open TCP or UDP sockets, so it stays on HTTP. Node needs an `htt
 
 Everything throws `AnteikuError` with `code`, `status`, `retryAfter` in seconds and a `message` for people.
 
+## Example
+
+`examples/basic-site` is a small site with sign in, sign up and sign out, `npm run example` starts it.
+
 ## Tests
 
 `npm test` runs without a server. `ANTEIKU_URL` and `ANTEIKU_KEY` add a run against a real one. `test/move.mjs` follows the connection setting of a real game.
