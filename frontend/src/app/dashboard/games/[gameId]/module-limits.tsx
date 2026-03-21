@@ -102,7 +102,7 @@ export function ModuleLimitsEditor({ gameId, module, limits, view, onSaved }: Mo
 
       </div>
 
-      <div className={`${styles.tabPanel} ${styles.tabPanelSaved}`} role="tabpanel" aria-label="Access" hidden={view !== "access"}>
+      <div className={`${styles.tabPanel} ${styles.tabPanelSaved} ${styles.accessPanel}`} role="tabpanel" aria-label="Access" hidden={view !== "access"}>
         <p className={styles.hint}>One address or range on each line, like 203.0.113.7 or 10.0.0.0/8.</p>
 
         <div className={styles.lists}>

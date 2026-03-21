@@ -516,30 +516,41 @@
   background: #ede8df;
 }
 
+/* Both lists fill the tab together, so they always line up */
+.accessPanel {
+  display: flex;
+  flex-direction: column;
+}
+
 .lists {
   display: grid;
+  flex: 1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
+  gap: 0.75rem;
 }
 
 .lists label {
-  display: grid;
-  gap: 0.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
   font-size: 0.92rem;
   font-weight: 600;
 }
 
 .lists textarea {
   width: 100%;
-  padding: 0.6rem 0.8rem;
+  padding: 0.7rem 0.9rem;
   border: 2px solid transparent;
   border-radius: 1rem;
   background: var(--page);
   color: inherit;
   font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  flex: 1;
+  min-height: 8rem;
   font-size: 0.86rem;
   font-weight: 400;
-  resize: vertical;
+  line-height: 1.5;
+  resize: none;
 }
 
 .saveRow {
