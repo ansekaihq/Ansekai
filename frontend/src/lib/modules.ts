@@ -1,8 +1,9 @@
-import type { ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken } from "@/lib/auth";
+import type { DataAccess, ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken } from "@/lib/auth";
 
 // The menu of a game, every new module adds a line here
 export const gameModules: { id: string; label: string; path: string; deliveries: ModuleDelivery[] }[] = [
   { id: "auth", label: "Auth", path: "/auth", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "data", label: "Player Data", path: "/data", deliveries: ["reliable", "reliable_unordered"] },
 ];
 
 export const modes: { id: ModuleMode; label: string; text: string }[] = [
@@ -39,6 +40,12 @@ export const deliveries: { id: ModuleDelivery; label: string; text: string }[] =
   { id: "reliable_unordered", label: "Reliable unordered", text: "Always arrives, the order can change." },
   { id: "sequenced", label: "Sequenced", text: "Only the newest message counts, old ones are dropped." },
   { id: "unreliable", label: "Unreliable", text: "The fastest, but a message can be lost." },
+];
+
+export const dataAccess: { id: DataAccess; label: string; text: string }[] = [
+  { id: "private", label: "Private", text: "Only the player reads and writes it." },
+  { id: "public", label: "Public", text: "Every player reads it, only its player writes." },
+  { id: "server", label: "Server", text: "The player only reads it. For gold, ranks and anything players could cheat." },
 ];
 
 // Methods that are not ready show up in the list but can not be added

@@ -28,6 +28,11 @@ const routes: Record<string, Route> = {
   "auth.login": { path: "/api/players/login", verb: "POST" },
   "auth.logout": { path: "/api/players/logout", verb: "POST" },
   "auth.me": { path: "/api/players/me", verb: "GET" },
+  "data.get": { path: "/api/data/get", verb: "POST" },
+  "data.list": { path: "/api/data/list", verb: "POST" },
+  "data.set": { path: "/api/data/set", verb: "POST" },
+  "data.delete": { path: "/api/data/delete", verb: "POST" },
+  "data.increment": { path: "/api/data/increment", verb: "POST" },
 };
 
 export function httpTransport(options: HttpOptions): Transport {
@@ -57,53 +62,70 @@ export function httpTransport(options: HttpOptions): Transport {
   };
 }
 
-type Opener = (protocol: "tcp" | "udp") => Promise<Transport>;
+type Opener = (protocol: "tcp" | "udp", module: string) => Promise<Transport>;
 
-// Calls go through one connection, when the server names another one the next calls move there
+type Lane = {
+  active: Transport;
+  wanted: Protocol;
+  moving: Promise<void> | null;
+};
+
+// Every module has its own road, when the server names another one the next calls of that module move there
 export class Connection {
-  private active: Transport;
   private readonly http: Transport;
   private readonly open: Opener | null;
-  private wanted: Protocol = "http";
-  private moving: Promise<void> | null = null;
+  private readonly lanes = new Map<string, Lane>();
 
   // Without an opener the client stays on HTTP, a browser can't open TCP or UDP
   constructor(http: Transport, open: Opener | null) {
     this.http = http;
-    this.active = http;
     this.open = open;
   }
 
-  // The connection that calls use now
-  get protocol(): Protocol {
-    return this.active.protocol;
+  // The connection that the calls of a module use now
+  protocolOf(module: string): Protocol {
+    return this.lane(module).active.protocol;
   }
 
-  // The connection that the module asked for
-  get preferredProtocol(): Protocol {
-    return this.wanted;
+  // The connection that a module asked for
+  preferredProtocolOf(module: string): Protocol {
+    return this.lane(module).wanted;
   }
 
   async send(call: Call): Promise<unknown> {
-    await this.moving;
+    const module = call.method.split(".")[0] ?? "";
+    const lane = this.lane(module);
 
-    const answer = await this.active.send(call);
+    await lane.moving;
 
-    this.follow(answer.protocol ?? this.active.protocol);
+    const answer = await lane.active.send(call);
+
+    this.follow(lane, module, answer.protocol ?? lane.active.protocol);
 
     return answer.body;
   }
 
-  // A failed move changes nothing, the current connection keeps working
-  private follow(protocol: Protocol) {
-    this.wanted = protocol;
+  private lane(module: string): Lane {
+    let lane = this.lanes.get(module);
 
-    if (protocol === this.active.protocol || this.moving) {
+    if (!lane) {
+      lane = { active: this.http, wanted: "http", moving: null };
+      this.lanes.set(module, lane);
+    }
+
+    return lane;
+  }
+
+  // A failed move changes nothing, the current connection keeps working
+  private follow(lane: Lane, module: string, protocol: Protocol) {
+    lane.wanted = protocol;
+
+    if (protocol === lane.active.protocol || lane.moving) {
       return;
     }
 
     if (protocol === "http") {
-      this.replace(this.http);
+      this.replace(lane, this.http);
       return;
     }
 
@@ -111,18 +133,18 @@ export class Connection {
       return;
     }
 
-    this.moving = this.open(protocol)
-      .then((transport) => this.replace(transport))
+    lane.moving = this.open(protocol, module)
+      .then((transport) => this.replace(lane, transport))
       .catch(() => {})
       .finally(() => {
-        this.moving = null;
+        lane.moving = null;
       });
   }
 
-  private replace(transport: Transport) {
-    const old = this.active;
+  private replace(lane: Lane, transport: Transport) {
+    const old = lane.active;
 
-    this.active = transport;
+    lane.active = transport;
 
     if (old !== this.http) {
       old.close();
@@ -130,6 +152,8 @@ export class Connection {
   }
 
   close() {
-    this.replace(this.http);
+    for (const lane of this.lanes.values()) {
+      this.replace(lane, this.http);
+    }
   }
 }

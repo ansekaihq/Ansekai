@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { AnteikuError, createClient, memoryStorage } from "../dist/index.js";
+
+const session = { token: "abc", player: { id: "1", email: "hero@example.com" }, expiresAt: null };
+const entry = { key: "gold", value: 5, version: 2, updatedAt: "2026-03-21T10:00:00Z", access: "private" };
+
+function client(answers) {
+  const calls = [];
+
+  const fetch = async (url, init) => {
+    const path = new URL(url).pathname;
+
+    calls.push({ path, body: init.body ? JSON.parse(init.body) : undefined, headers: init.headers });
+
+    const answer = path === "/api/players/login" ? { body: session } : answers[path];
+
+    return new Response(JSON.stringify(answer?.body ?? {}), { status: answer?.status ?? 200, headers: answer?.headers ?? {} });
+  };
+
+  return { anteiku: createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch }), calls };
+}
+
+test("data needs a player", async () => {
+  const { anteiku, calls } = client({});
+
+  await assert.rejects(anteiku.data.get("gold"), { code: "not_signed_in" });
+  assert.equal(calls.length, 0);
+});
+
+test("a read sends the token and gives the entry", async () => {
+  const { anteiku, calls } = client({ "/api/data/get": { body: { entry } } });
+
+  await anteiku.auth.login("hero@example.com", "a good password");
+
+  assert.deepEqual(await anteiku.data.get("gold"), entry);
+  assert.equal(calls.at(-1).headers.Authorization, "Bearer abc");
+  assert.deepEqual(calls.at(-1).body, { key: "gold" });
+});
+
+test("a missing key is null, other errors stay errors", async () => {
+  const { anteiku } = client({ "/api/data/get": { status: 404, body: { error: "key_not_found" } }, "/api/data/set": { status: 409, body: { error: "version_conflict" } } });
+
+  await anteiku.auth.login("hero@example.com", "a good password");
+
+  assert.equal(await anteiku.data.get("gold"), null);
+  await assert.rejects(anteiku.data.set("gold", 1, { version: 1 }), { code: "version_conflict", status: 409 });
+});
+
+test("the version and the other player go to the server", async () => {
+  const { anteiku, calls } = client({ "/api/data/set": { body: { entry } }, "/api/data/list": { body: { entries: [entry] } }, "/api/data/increment": { body: { entry } } });
+
+  await anteiku.auth.login("hero@example.com", "a good password");
+
+  await anteiku.data.set("gold", 5, { version: 0 });
+  assert.deepEqual(calls.at(-1).body, { key: "gold", value: 5, version: 0 });
+
+  assert.deepEqual(await anteiku.data.list({ playerId: "2" }), [entry]);
+  assert.deepEqual(calls.at(-1).body, { playerId: "2" });
+
+  await anteiku.data.increment("gold");
+  assert.deepEqual(calls.at(-1).body, { key: "gold", by: 1 });
+});
+
+test("a session that the server ended signs the player out", async () => {
+  const { anteiku } = client({ "/api/data/list": { status: 401, body: { error: "token_expired" } } });
+
+  await anteiku.auth.login("hero@example.com", "a good password");
+
+  await assert.rejects(anteiku.data.list(), AnteikuError);
+  assert.equal(anteiku.auth.currentPlayer, null);
+});
+
+test("every module keeps its own wish", async () => {
+  const { anteiku } = client({ "/api/data/get": { body: { entry }, headers: { "X-Anteiku-Protocol": "udp" } }, "/api/players/me": { body: { player: session.player } } });
+
+  await anteiku.auth.login("hero@example.com", "a good password");
+  await anteiku.data.get("gold");
+  await anteiku.auth.me();
+
+  assert.equal(anteiku.preferredProtocolOf("data"), "udp");
+  assert.equal(anteiku.preferredProtocolOf("auth"), "http");
+  anteiku.close();
+});

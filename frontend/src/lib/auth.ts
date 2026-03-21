@@ -52,9 +52,16 @@ export type ModuleConfig = {
   limits: ModuleLimits;
 };
 
+export type DataAccess = "private" | "public" | "server";
+
+export type DataSettings = {
+  defaultAccess?: DataAccess;
+  keys?: Record<string, DataAccess>;
+};
+
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: ModuleConfig & { token: ModuleToken } };
+  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings } };
   authMethods: { emailPassword: boolean };
 };
 

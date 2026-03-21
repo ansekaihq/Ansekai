@@ -2,7 +2,9 @@
 
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/data/routes.hpp"
 #include "anteiku/db/database.hpp"
+#include "anteiku/games/modules.hpp"
 #include "anteiku/limits/limits.hpp"
 #include "anteiku/link/cipher.hpp"
 #include "anteiku/link/kem.hpp"
@@ -99,11 +101,11 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
-    std::optional<GameAccess> access_of(const Request &request)
+    std::optional<GameAccess> access_of(const Request &request, const std::string &module = "auth")
     {
         std::string_view key = request.header("X-Anteiku-Key");
 
-        return key.empty() ? std::nullopt : anteiku::players::find_access(anteiku::db::thread_connection(), key);
+        return key.empty() ? std::nullopt : anteiku::players::find_access(anteiku::db::thread_connection(), key, module);
     }
 
     // Get the token after Bearer, it is empty if the header has another form
@@ -240,7 +242,7 @@ namespace
         }
 
         auto policy = anteiku::limits::parse_policy(json::parse(access.limits));
-        auto verdict = limiter.check(access.game_id + "|auth", policy.value_or(anteiku::limits::Policy{}), ip);
+        auto verdict = limiter.check(access.game_id + "|" + access.module, policy.value_or(anteiku::limits::Policy{}), ip);
 
         if (verdict.status == 0)
         {
@@ -308,7 +310,15 @@ namespace
             return error_response(403, "tls_required");
         }
 
-        auto access = access_of(request);
+        json wanted = json::parse(request.body, nullptr, false);
+        std::string module = wanted.is_object() ? wanted.value("module", "auth") : "auth";
+
+        if (!anteiku::games::known_module(module))
+        {
+            return error_response(400, "invalid_module");
+        }
+
+        auto access = access_of(request, module);
 
         if (!access)
         {
@@ -366,14 +376,54 @@ namespace
 } // namespace
 
 /**
+ * Add a route for game clients
+ */
+void anteiku::players::add_client_route(Router &router, const char *method, const char *path, anteiku::http::Handler handler)
+{
+    router.add(method, path, [handler = std::move(handler)](const Request &request) { return with_cors(handler(request)); }, RouteMode::Blocking);
+    router.add("OPTIONS", path, preflight);
+}
+
+/**
+ * Get what the key of a request says about a module of its game
+ */
+std::optional<GameAccess> anteiku::players::request_access(const Request &request, const std::string &module)
+{
+    return access_of(request, module);
+}
+
+/**
+ * Get the token of a request
+ */
+std::string_view anteiku::players::request_token(const Request &request)
+{
+    return bearer_token(request);
+}
+
+/**
+ * Ask if a client can reach a module
+ */
+Response anteiku::players::check_gate(const GameAccess &access, std::string_view ip)
+{
+    return refused(access, ip);
+}
+
+/**
+ * Tell a client on another connection where the module wants it
+ */
+Response anteiku::players::name_protocol(Response response, const GameAccess &access)
+{
+    return with_protocol(std::move(response), access);
+}
+
+/**
  * Add the routes of /api/players and /api/link
  */
 void anteiku::players::add_routes(Router &router, const Config &config, SessionTable &sessions)
 {
     auto add = [&router](const char *method, const char *path, anteiku::http::Handler handler)
     {
-        router.add(method, path, [handler = std::move(handler)](const Request &request) { return with_cors(handler(request)); }, RouteMode::Blocking);
-        router.add("OPTIONS", path, preflight);
+        anteiku::players::add_client_route(router, method, path, std::move(handler));
     };
 
     add("POST", "/api/players/register", [](const Request &request) { return http_call(request, register_player); });
@@ -412,7 +462,9 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
             return reply(error_response(400, "invalid_request"));
         }
 
-        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id);
+        std::string method = text_field(body, "method");
+        bool data_call = method.starts_with("data.");
+        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call ? "data" : "auth");
 
         if (!access)
         {
@@ -429,10 +481,14 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
             return reply(stop);
         }
 
-        std::string method = text_field(body, "method");
         std::string token = text_field(body, "token");
         auto params = body.find("params");
         json values = params != body.end() && params->is_object() ? *params : json::object();
+
+        if (data_call)
+        {
+            return reply(anteiku::data::client_call(*access, method, values, token));
+        }
 
         if (method == "auth.register")
         {

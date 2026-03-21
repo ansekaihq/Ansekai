@@ -11,14 +11,15 @@
  */
 using anteiku::db::Database;
 using anteiku::games::GameDetail;
+using anteiku::games::ModuleConfig;
 
 /**
  * Constants
  */
-constexpr std::array<std::string_view, 1> kModules = {"auth"};
+constexpr std::array<std::string_view, 2> kModules = {"auth", "data"};
 
-// A lost login means a player who can't get in, so auth only takes the guarantees that always arrive
-constexpr std::array<std::string_view, 2> kAuthDeliveries = {"reliable", "reliable_unordered"};
+// A lost login or save can't be fixed by the next message, so these modules only take the guarantees that always arrive
+constexpr std::array<std::string_view, 2> kSafeDeliveries = {"reliable", "reliable_unordered"};
 
 constexpr std::array<std::string_view, 1> kAuthMethods = {"email_password"};
 constexpr std::array<std::string_view, 3> kModes = {"http", "tcp", "udp"};
@@ -34,6 +35,23 @@ namespace
     bool owns_game(Database &database, const std::string &owner_id, const std::string &game_id)
     {
         return !database.query(kOwnedGame, {game_id, owner_id}).empty();
+    }
+
+    // A module that was never touched has no row, these are its defaults
+    ModuleConfig module_config(Database &database, const std::string &game_id, const std::string &module)
+    {
+        auto rows = database.query("SELECT mode, delivery, encryption, key_exchange, limits::text, settings::text, sdk_access "
+                                   "FROM game_modules WHERE game_id = $1 AND module = $2",
+                                   {game_id, module});
+
+        if (rows.empty())
+        {
+            return {"http", "reliable", "chacha20_poly1305", "tls", R"({"rules":[],"allow":[],"block":[]})", "{}", true};
+        }
+
+        const auto &row = rows.front();
+
+        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6] == "t"};
     }
 } // namespace
 
@@ -74,7 +92,7 @@ bool anteiku::games::known_key_exchange(std::string_view key_exchange)
  */
 bool anteiku::games::allowed_delivery(std::string_view module, std::string_view delivery)
 {
-    return module == "auth" && std::ranges::contains(kAuthDeliveries, delivery);
+    return known_module(module) && std::ranges::contains(kSafeDeliveries, delivery);
 }
 
 /**
@@ -91,10 +109,8 @@ bool anteiku::games::known_auth_method(std::string_view method)
 std::optional<GameDetail> anteiku::games::find_game(Database &database, const std::string &owner_id, const std::string &game_id)
 {
     auto rows = database.query("SELECT g.id, g.name, g.genre, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
-                               "COALESCE(m.mode, 'http'), COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
-                               "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{\"rules\":[],\"allow\":[],\"block\":[]}'), COALESCE(a.enabled, false), COALESCE(m.sdk_access, true) "
+                               "COALESCE(a.enabled, false) "
                                "FROM games g "
-                               "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = 'auth' "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
                                "WHERE g.id = $1 AND g.owner_id = $2",
                                {game_id, owner_id});
@@ -114,7 +130,8 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
         public_key += std::format("{:02x}", byte);
     }
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8], *row[9], tokens.type, tokens.days, public_key, *row[10] == "t", *row[11] == "t"};
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], module_config(database, game_id, "auth"), module_config(database, game_id, "data"),
+                      tokens.type, tokens.days, public_key, *row[5] == "t"};
 }
 
 /**
@@ -150,6 +167,24 @@ bool anteiku::games::set_module_limits(Database &database, const std::string &ow
     database.query("INSERT INTO game_modules (game_id, module, limits) VALUES ($1, $2, $3::jsonb) "
                    "ON CONFLICT (game_id, module) DO UPDATE SET limits = EXCLUDED.limits",
                    {game_id, module, limits});
+
+    return true;
+}
+
+/**
+ * Set what only this module has
+ */
+bool anteiku::games::set_module_settings(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
+                                         const std::string &settings)
+{
+    if (!owns_game(database, owner_id, game_id))
+    {
+        return false;
+    }
+
+    database.query("INSERT INTO game_modules (game_id, module, settings) VALUES ($1, $2, $3::jsonb) "
+                   "ON CONFLICT (game_id, module) DO UPDATE SET settings = EXCLUDED.settings",
+                   {game_id, module, settings});
 
     return true;
 }

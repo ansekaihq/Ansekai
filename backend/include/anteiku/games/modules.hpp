@@ -8,6 +8,18 @@
 
 namespace anteiku::games
 {
+    // The settings of one module of a game
+    struct ModuleConfig
+    {
+        std::string mode;
+        std::string delivery;
+        std::string encryption;
+        std::string key_exchange;
+        std::string limits;   // JSON
+        std::string settings; // JSON, what only this module has
+        bool sdk_access = true;
+    };
+
     // Everything that the panel shows about a game
     struct GameDetail
     {
@@ -16,16 +28,12 @@ namespace anteiku::games
         std::string genre;
         std::string created_at;
         std::string api_key;
-        std::string auth_mode;
-        std::string auth_delivery;
-        std::string auth_encryption;
-        std::string auth_key_exchange;
-        std::string auth_limits; // JSON
+        ModuleConfig auth;
+        ModuleConfig data;
         std::string token_type;
         int token_days = 0;
         std::string token_public_key; // Hex
         bool email_password = false;
-        bool auth_sdk_access = true;
     };
 
     // Check a module against the list of modules
@@ -59,6 +67,10 @@ namespace anteiku::games
 
     // Set how the tokens of a game work, false means that the account has no such game
     bool set_token_settings(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &type, int days);
+
+    // Set what only this module has, false means that the account has no such game
+    bool set_module_settings(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
+                             const std::string &settings);
 
     // Turn a sign in method on or off, false means that the account has no such game
     bool set_auth_method(db::Database &database, const std::string &owner_id, const std::string &game_id,

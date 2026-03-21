@@ -33,7 +33,10 @@ const anteiku = createClient({
   gameKey: "${game.apiKey}",
 });
 
-await anteiku.auth.login("player@example.com", "a good password");`;
+await anteiku.auth.login("player@example.com", "a good password");
+
+await anteiku.data.set("hero", { level: 3 });
+const hero = await anteiku.data.get("hero");`;
 
   const link = `curl -X POST https://$ANTEIKU_HOST:4443/api/link/session \\
   -H "Content-Type: application/json" \\

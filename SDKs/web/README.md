@@ -47,6 +47,11 @@ A browser can't open TCP or UDP sockets, so it stays on HTTP. Node needs an `htt
 | `auth.expiresAt` | When the session ends, `null` if it never ends |
 | `auth.currentPlayer` | The player of this device, without asking the server |
 | `auth.onChange(listener)` | Calls the listener now and on every change, the result stops it |
+| `data.get(key)` | Reads a key, `null` if it isn't there. `{ playerId }` reads a public key of another player |
+| `data.list()` | Reads every key of the player. `{ playerId }` reads the public keys of another player |
+| `data.set(key, value)` | Saves any JSON value. `{ version }` refuses the write if the key changed, `version: 0` only creates |
+| `data.delete(key)` | Deletes a key, it takes `{ version }` too |
+| `data.increment(key, by)` | Adds to a number in one step, two devices can't lose each other's change |
 
 ## Errors
 

@@ -263,9 +263,9 @@ class TcpTransport extends LinkTransport {
 }
 
 // Get a key over TLS and open the connection, the server refuses this without TLS
-export async function openLink(http: HttpOptions, protocol: "tcp" | "udp"): Promise<Transport> {
+export async function openLink(http: HttpOptions, protocol: "tcp" | "udp", module: string): Promise<Transport> {
   // AES-GCM-SIV and ML-KEM need more than Node 22 has, those games stay on HTTP
-  const session = await request<Session>(http, "/api/link/session", { method: "POST", body: {} });
+  const session = await request<Session>(http, "/api/link/session", { method: "POST", body: { module } });
   const host = new URL(http.url).hostname.replace(/^\[|\]$/g, "");
 
   return protocol === "tcp" ? new TcpTransport(session, host, http.timeoutMs) : new UdpTransport(session, host, http.timeoutMs);

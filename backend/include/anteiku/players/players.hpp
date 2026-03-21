@@ -28,6 +28,8 @@ namespace anteiku::players
         std::string key_exchange;
         std::string limits; // JSON
         bool sdk_access = true;
+        std::string module;
+        std::string settings; // JSON, what only this module has
     };
 
     // How a game makes its tokens
@@ -72,10 +74,10 @@ namespace anteiku::players
     };
 
     // Get the game of a key, empty means that the key is wrong
-    std::optional<GameAccess> find_access(db::Database &database, std::string_view api_key);
+    std::optional<GameAccess> find_access(db::Database &database, std::string_view api_key, const std::string &module = "auth");
 
     // Get the same for a game that a session already knows
-    std::optional<GameAccess> find_access_by_id(db::Database &database, const std::string &game_id);
+    std::optional<GameAccess> find_access_by_id(db::Database &database, const std::string &game_id, const std::string &module = "auth");
 
     // Create a player of a game, empty means that the email is taken in this game
     std::optional<Player> create_player(db::Database &database, const std::string &game_id, const std::string &email,

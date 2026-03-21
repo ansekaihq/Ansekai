@@ -1,5 +1,6 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/core/config.hpp"
+#include "anteiku/data/routes.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/db/migrations.hpp"
 #include "anteiku/games/routes.hpp"
@@ -48,6 +49,7 @@ int main()
         anteiku::auth::add_routes(server.router(), config);
         anteiku::games::add_routes(server.router());
         anteiku::players::add_routes(server.router(), config, sessions);
+        anteiku::data::add_routes(server.router());
 
         anteiku::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
                                    sessions, anteiku::players::link_call);

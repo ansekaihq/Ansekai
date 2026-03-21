@@ -153,6 +153,17 @@ namespace
         return {.status = 201, .body = json{{"game", game_json(game)}}.dump()};
     }
 
+    json module_json(const anteiku::games::ModuleConfig &config)
+    {
+        return {{"mode", config.mode},
+                {"delivery", config.delivery},
+                {"encryption", config.encryption},
+                {"keyExchange", config.key_exchange},
+                {"sdkAccess", config.sdk_access},
+                {"limits", json::parse(config.limits)},
+                {"settings", json::parse(config.settings)}};
+    }
+
     Response detail(const Request &request)
     {
         auto user = anteiku::auth::request_user(request);
@@ -170,12 +181,16 @@ namespace
             return error_response(404, "game_not_found");
         }
 
+        json auth = module_json(game->auth);
+
+        auth["token"] = {{"type", game->token_type}, {"days", game->token_days}, {"publicKey", game->token_public_key}};
+
         json body = {{"id", game->id},
                      {"name", game->name},
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", {{"mode", game->auth_mode}, {"delivery", game->auth_delivery}, {"encryption", game->auth_encryption}, {"keyExchange", game->auth_key_exchange}, {"sdkAccess", game->auth_sdk_access}, {"limits", json::parse(game->auth_limits)}, {"token", {{"type", game->token_type}, {"days", game->token_days}, {"publicKey", game->token_public_key}}}}}}},
+                     {"modules", {{"auth", auth}, {"data", module_json(game->data)}}},
                      {"authMethods", {{"emailPassword", game->email_password}}}};
 
         return {.body = json{{"game", body}}.dump()};

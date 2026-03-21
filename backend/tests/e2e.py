@@ -1187,6 +1187,169 @@ def test_sdk_access():
     check(call("GET", "/api/players/me", extra=token)[0] == 200, "sessions survive a closed module")
 
 
+def test_player_data():
+    owner = new_account("data.owner@example.com")
+    stranger = new_account("data.stranger@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for data tests")
+    game_id = json.loads(create_game(owner, "Data Game")[2])["game"]["id"]
+    other_game = json.loads(create_game(owner, "Other Data")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    other_key = {"X-Anteiku-Key": game_detail(owner, other_game)["apiKey"]}
+    settings = game_detail(owner, game_id)["modules"]["data"]
+    check(settings["sdkAccess"] is True and settings["settings"] == {}, "data starts open and private")
+
+    for game in (game_id, other_game):
+        check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for data tests")
+
+    def player(name, game_key=key):
+        session = json.loads(call("POST", "/api/players/register", {"email": f"{name}@example.com", "password": "a good password"}, extra=game_key)[2])
+        return {**game_key, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+
+    alice, alice_id = player("alice")
+    bob, bob_id = player("bob")
+
+    def data(path, body, who):
+        status, _, text = call("POST", f"/api/data/{path}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    check(data("get", {"key": "x"}, key)[0] == 401, "data needs a token")
+    check(data("get", {"key": "bad key!"}, alice)[0] == 400, "bad key name")
+    check(data("get", {"key": "nothing"}, alice)[0] == 404, "missing key")
+    check(call("POST", "/api/data/set", {"key": "a", "value": 1}, extra=alice, content_type="text/plain")[0] == 400, "data from other sites")
+
+    status, body = data("set", {"key": "inventory", "value": {"sword": 1, "items": [1, 2]}}, alice)
+    check(status == 200 and body["entry"]["version"] == 1 and body["entry"]["access"] == "private", "first write")
+    check(data("get", {"key": "inventory"}, alice)[1]["entry"]["value"] == {"sword": 1, "items": [1, 2]}, "read it back")
+
+    for value in ("text", 7, 1.5, True, None, [1]):
+        check(data("set", {"key": "any", "value": value}, alice)[1]["entry"]["value"] == value, f"value {value!r}")
+
+    check(data("set", {"key": "missing"}, alice)[0] == 400, "a write needs a value")
+    check(data("set", {"key": "zero", "value": "a\x00b"}, alice)[0] == 400, "a zero character can't be stored")
+    check(data("set", {"key": "zero", "value": {"a\x00": 1}}, alice)[0] == 400, "not in a name either")
+    deep = 1
+
+    for _ in range(40):
+        deep = [deep]
+
+    check(data("set", {"key": "deep", "value": deep}, alice)[0] == 400, "values have a depth")
+    check(data("set", {"key": "large", "value": "x" * 12288}, alice)[0] == 413, "values have a size")
+
+    # Two devices with the same version, the second one must not win silently
+    version = data("get", {"key": "inventory"}, alice)[1]["entry"]["version"]
+    check(data("set", {"key": "inventory", "value": {"sword": 2}, "version": version}, alice)[0] == 200, "write with the right version")
+    status, body = data("set", {"key": "inventory", "value": {"sword": 9}, "version": version}, alice)
+    check(status == 409 and body["error"] == "version_conflict", "old version is refused")
+    check(data("get", {"key": "inventory"}, alice)[1]["entry"]["value"] == {"sword": 2}, "the newer value stays")
+    check(data("set", {"key": "once", "value": 1, "version": 0}, alice)[0] == 200, "version zero creates")
+    check(data("set", {"key": "once", "value": 2, "version": 0}, alice)[0] == 409, "version zero doesn't overwrite")
+    check(data("set", {"key": "once", "value": 2, "version": -1}, alice)[0] == 400, "negative version")
+
+    check(data("increment", {"key": "gold", "by": 10}, alice)[1]["entry"]["value"] == 10, "increment creates")
+    check(data("increment", {"key": "gold", "by": 2.5}, alice)[1]["entry"]["value"] == 12.5, "increment adds")
+    check(data("increment", {"key": "gold", "by": "1"}, alice)[0] == 400, "amount is a number")
+    check(data("increment", {"key": "inventory", "by": 1}, alice)[1]["error"] == "not_a_number", "only numbers increment")
+
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(data("increment", {"key": "race", "by": 1}, alice)[0])) for _ in range(20)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join()
+
+    check(results.count(200) == 20 and data("get", {"key": "race"}, alice)[1]["entry"]["value"] == 20, "no increment is lost")
+
+    # Other players
+    check(data("get", {"key": "inventory", "playerId": alice_id}, bob)[0] == 404, "private stays hidden")
+    check(data("list", {"playerId": alice_id}, bob)[1]["entries"] == [], "private stays out of the list")
+    check(data("set", {"key": "gold", "value": 0, "playerId": alice_id}, bob)[0] == 403, "no writing for others")
+    check(data("get", {"key": "gold", "playerId": "nothing"}, bob)[0] == 400, "bad player id")
+
+    def rules(default, keys, cookie=owner):
+        return call("POST", "/api/game/data/rules", {"gameId": game_id, "defaultAccess": default, "keys": keys}, cookie=cookie)[0]
+
+    check(rules("private", {}, stranger) == 404, "rules of someone else")
+    check(rules("smoke", {}) == 400, "unknown default")
+    check(rules("private", {"a b": "public"}) == 400, "rule with a bad key")
+    check(rules("private", {"gold": "moon"}) == 400, "rule with a bad access")
+
+    check(rules("private", {"gold": "server", "inventory": "public"}) == 200, "save rules")
+    check(game_detail(owner, game_id)["modules"]["data"]["settings"]["keys"]["gold"] == "server", "rules are saved")
+    check(data("get", {"key": "inventory", "playerId": alice_id}, bob)[1]["entry"]["access"] == "public", "public can be read")
+    check(data("set", {"key": "inventory", "value": 1, "playerId": alice_id}, bob)[0] == 403, "public isn't writable by others")
+    check([entry["key"] for entry in data("list", {"playerId": alice_id}, bob)[1]["entries"]] == ["inventory"], "the list shows only public keys")
+
+    check(data("get", {"key": "gold"}, alice)[1]["entry"]["access"] == "server", "server keys can be read")
+
+    for path, body in (("set", {"key": "gold", "value": 999999}), ("increment", {"key": "gold", "by": 1000}), ("delete", {"key": "gold"})):
+        status, answer = data(path, body, alice)
+        check(status == 403 and answer["error"] == "read_only_key", f"{path} can't touch a server key")
+
+    check(rules("public", {"gold": "server"}) == 200, "public by default")
+    check(data("get", {"key": "once", "playerId": alice_id}, bob)[0] == 200, "the default applies")
+    check(rules("private", {}) == 200, "back to private")
+
+    # The panel isn't bound by the rules
+    target = {"gameId": game_id, "playerId": alice_id}
+    check(rules("private", {"gold": "server"}) == 200, "server rule for the panel")
+    check(call("POST", "/api/game/data/set", {**target, "key": "gold", "value": 500}, cookie=stranger)[0] == 404, "panel write of someone else")
+    check(call("POST", "/api/game/data/set", {**target, "key": "gold", "value": 500}, cookie=owner)[0] == 200, "the panel writes a server key")
+    check(data("get", {"key": "gold"}, alice)[1]["entry"]["value"] == 500, "the player sees it")
+    entries = json.loads(call("GET", f"/api/game/data?id={game_id}&playerId={alice_id}", cookie=owner)[2])["entries"]
+    check("gold" in [entry["key"] for entry in entries], "the panel lists keys")
+    check(call("GET", f"/api/game/data?id={game_id}&playerId={alice_id}", cookie=stranger)[0] == 404, "panel list of someone else")
+    check(call("GET", f"/api/game/data?id={other_game}&playerId={alice_id}", cookie=owner)[0] == 404, "player of another game")
+    check(call("POST", "/api/game/data/delete", {**target, "key": "any"}, cookie=owner)[0] == 200, "the panel deletes")
+    check(data("get", {"key": "any"}, alice)[0] == 404, "the key is gone")
+
+    # Two games don't meet
+    carol, _ = player("carol", other_key)
+    check(data("get", {"key": "x", "playerId": alice_id}, carol)[0] == 404, "another game finds nothing")
+    check(call("POST", "/api/data/get", {"key": "once"}, extra={**other_key, "Authorization": alice["Authorization"]})[0] == 401, "a token stays in its game")
+
+    # Limits and switches work here too, apart from auth
+    check(data("delete", {"key": "once", "version": 99}, alice)[0] == 409, "delete with an old version")
+    check(data("delete", {"key": "once"}, alice)[0] == 200, "delete")
+    check(data("delete", {"key": "once"}, alice)[0] == 404, "delete twice")
+
+    for index in range(101):
+        last = data("set", {"key": f"filler{index}", "value": index}, bob)
+
+    check(last[0] == 403 and last[1]["error"] == "too_many_keys", "keys have a limit")
+    check(data("set", {"key": "filler0", "value": "new"}, bob)[0] == 200, "a full player can still change a key")
+
+    module = {"gameId": game_id, "module": "data", "mode": "http", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+    check(call("POST", "/api/game/module", {**module, "sdkAccess": False}, cookie=owner)[0] == 200, "close data")
+    status, answer = data("get", {"key": "gold"}, alice)
+    check(status == 403 and answer["error"] == "sdk_disabled", "closed data refuses clients")
+    check(call("GET", "/api/players/me", extra=alice)[0] == 200, "auth stays open")
+    check(call("POST", "/api/game/data/set", {**target, "key": "closed", "value": 1}, cookie=owner)[0] == 200, "the panel still writes")
+    check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, "open data")
+
+    check(call("POST", "/api/game/limits", {"gameId": game_id, "module": "data", "limits": {"rules": [{"scope": "ip", "windowSeconds": 60, "maxRequests": 1, "blockSeconds": 1}]}}, cookie=owner)[0] == 200, "limit data")
+    check(data("get", {"key": "gold"}, alice)[0] == 200, "under the data limit")
+    check(data("get", {"key": "gold"}, alice)[0] == 429, "over the data limit")
+    check(call("GET", "/api/players/me", extra=alice)[0] == 200, "auth has its own limit")
+    time.sleep(1.2)
+    check(call("POST", "/api/game/limits", {"gameId": game_id, "module": "data", "limits": {"rules": []}}, cookie=owner)[0] == 200, "clear the data limit")
+
+    # The same calls over UDP, the connection of data doesn't move auth
+    check(call("POST", "/api/game/module", {**module, "mode": "udp", "delivery": "reliable_unordered"}, cookie=owner)[0] == 200, "data on udp")
+    status, headers, _ = call("POST", "/api/data/get", {"key": "gold"}, extra=alice)
+    check(status == 200 and headers["X-Anteiku-Protocol"] == "udp", "http names the road of data")
+    check("X-Anteiku-Protocol" not in call("GET", "/api/players/me", extra=alice)[1], "auth keeps its own road")
+
+    session = open_link(key, {"module": "data"})
+    token = alice["Authorization"].split(" ")[1]
+    link = UdpLink(session)
+    answer = link.call("data.increment", {"key": "udp", "by": 3}, token)
+    check(answer["status"] == 200 and answer["body"]["entry"]["value"] == 3 and "protocol" not in answer, "data over udp")
+    check(link.call("data.get", {"key": "udp"}, "wrong")["status"] == 401, "udp needs a good token")
+    check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, "data back on http")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -1319,6 +1482,7 @@ def main():
         test_player_list()
         test_player_actions()
         test_sdk_access()
+        test_player_data()
         print("ok")
     finally:
         server.terminate()

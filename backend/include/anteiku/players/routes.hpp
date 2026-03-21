@@ -3,7 +3,9 @@
 #include "anteiku/core/config.hpp"
 #include "anteiku/http/router.hpp"
 #include "anteiku/link/sessions.hpp"
+#include "anteiku/players/players.hpp"
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -12,6 +14,21 @@ namespace anteiku::players
     // Add the routes of /api/players and /api/link, game clients call them with the key of their game
     // The config and the table must live as long as the router
     void add_routes(http::Router &router, const core::Config &config, link::SessionTable &sessions);
+
+    // Add a route for game clients, browser games on other addresses can reach it
+    void add_client_route(http::Router &router, const char *method, const char *path, http::Handler handler);
+
+    // Get what the key of a request says about a module of its game
+    std::optional<GameAccess> request_access(const http::Request &request, const std::string &module);
+
+    // Get the token of a request, empty if it has none
+    std::string_view request_token(const http::Request &request);
+
+    // Ask if a client can reach a module, status zero means yes, this comes before anything costly
+    http::Response check_gate(const GameAccess &access, std::string_view ip);
+
+    // Tell a client on another connection where the module wants it
+    http::Response name_protocol(http::Response response, const GameAccess &access);
 
     // Answer a message that came from the link server
     std::string link_call(const std::string &game_id, std::string_view transport, std::string_view ip, std::string_view message);

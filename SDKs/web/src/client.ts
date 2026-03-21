@@ -1,4 +1,5 @@
 import { Auth } from "./auth.js";
+import { Data } from "./data.js";
 import { AnteikuError } from "./errors.js";
 import { browserStorage, memoryStorage, type SessionStorage } from "./storage.js";
 import { Connection, httpTransport, type Protocol } from "./transport.js";
@@ -15,6 +16,7 @@ const defaultTimeoutMs = 10000;
 
 export class Anteiku {
   readonly auth: Auth;
+  readonly data: Data;
   private readonly connection: Connection;
 
   constructor(options: ClientOptions) {
@@ -34,28 +36,38 @@ export class Anteiku {
 
     // A browser has no TCP or UDP, it knows what the module wants and stays on HTTP
     const open = inNode
-      ? async (protocol: "tcp" | "udp") => {
+      ? async (protocol: "tcp" | "udp", module: string) => {
           const { openLink } = await import(/* webpackIgnore: true */ /* @vite-ignore */ "./link.js");
 
-          return openLink(http, protocol);
+          return openLink(http, protocol, module);
         }
       : null;
 
     this.connection = new Connection(httpTransport(http), open);
     this.auth = new Auth(this.connection, options.gameKey, options.storage ?? (inBrowser ? browserStorage() : memoryStorage()));
+    this.data = new Data(this.auth);
   }
 
-  // The connection that calls use now
+  // The connection that the calls of auth use now
   get protocol(): Protocol {
-    return this.connection.protocol;
+    return this.protocolOf("auth");
   }
 
-  // The connection that the modules asked for, a browser can stay behind it
+  // The connection that auth asked for, a browser can stay behind it
   get preferredProtocol(): Protocol {
-    return this.connection.preferredProtocol;
+    return this.preferredProtocolOf("auth");
   }
 
-  // Close the TCP or UDP connection, Node can then leave
+  // The same for any module, every module has its own connection
+  protocolOf(module: string): Protocol {
+    return this.connection.protocolOf(module);
+  }
+
+  preferredProtocolOf(module: string): Protocol {
+    return this.connection.preferredProtocolOf(module);
+  }
+
+  // Close the TCP and UDP connections, Node can then leave
   close() {
     this.connection.close();
   }
