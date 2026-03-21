@@ -3,17 +3,25 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Anteiku example</title>
+    <title>Ember Mine</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main>
-      <h1>Anteiku example</h1>
-      <p class="lead">A small site that signs players in with the web SDK.</p>
+      <header>
+        <div>
+          <h1>Ember Mine</h1>
+          <p class="lead">A small game that uses every module of the web SDK.</p>
+        </div>
 
-      <section id="setup" hidden>
+        <button id="forget" class="link" type="button" hidden>Use another game</button>
+      </header>
+
+      <p id="message" role="status"></p>
+
+      <section id="setup" class="narrow" hidden>
         <h2>Connect your game</h2>
-        <p class="hint">The game key is on the SDK page of the panel. Add the email and password method in the Auth module first.</p>
+        <p class="hint">The game key is on the SDK page of the panel. The README says what to add to the game first.</p>
 
         <form id="setup-form">
           <label>Server <input name="url" type="url" value="http://127.0.0.1:4000" required /></label>
@@ -22,47 +30,155 @@
         </form>
       </section>
 
-      <section id="sign-in" hidden>
-        <div class="tabs" role="group" aria-label="Sign in or create an account">
-          <button id="show-login" type="button" aria-pressed="true">Sign in</button>
-          <button id="show-register" type="button" aria-pressed="false">Create account</button>
+      <div id="game" hidden>
+        <p id="update" class="banner" hidden>A new version of Ember Mine is out, refresh when you can.</p>
+        <p id="maintenance" class="banner warning" hidden>The mine closes soon for maintenance.</p>
+
+        <div class="board">
+          <div class="column">
+            <section id="sign-in" hidden>
+              <h2>Join the mine</h2>
+
+              <div class="tabs" role="group" aria-label="Sign in or create an account">
+                <button id="show-login" type="button" aria-pressed="true">Sign in</button>
+                <button id="show-register" type="button" aria-pressed="false">Create account</button>
+              </div>
+
+              <form id="auth-form">
+                <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+                <label>Password <input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
+                <button id="auth-submit" type="submit">Sign in</button>
+              </form>
+            </section>
+
+            <section id="player" hidden>
+              <h2>Your account</h2>
+              <p id="player-email" class="email"></p>
+
+              <dl>
+                <div>
+                  <dt>Player id</dt>
+                  <dd id="player-id"></dd>
+                </div>
+                <div>
+                  <dt>Session ends</dt>
+                  <dd id="player-expires"></dd>
+                </div>
+              </dl>
+
+              <div class="actions">
+                <button id="check" type="button">Ask the server</button>
+                <button id="logout" class="quiet" type="button">Sign out</button>
+              </div>
+            </section>
+
+            <div id="mine" class="stack" hidden>
+              <section>
+                <h2>The mine</h2>
+                <p class="gold"><b id="gold">0</b> gold</p>
+                <button id="dig" type="button">Dig</button>
+              </section>
+
+              <section>
+                <h2>Your hero</h2>
+
+                <form id="hero-form">
+                  <label>Name <input name="name" maxlength="24" required /></label>
+                  <label>Level <input name="level" type="number" min="1" max="99" value="1" required /></label>
+                  <button id="hero-save" type="submit">Save hero</button>
+                </form>
+              </section>
+
+              <section>
+                <h2>Your save</h2>
+                <p class="hint">Keys are free, the Keys tab in the panel says who reaches them.</p>
+                <ul id="keys" class="keys"></ul>
+
+                <form id="key-form">
+                  <label>Key <input name="key" maxlength="128" placeholder="inventory" spellcheck="false" required /></label>
+                  <label>Value as JSON <input name="value" placeholder='["sword", "torch"]' spellcheck="false" required /></label>
+                  <button id="key-save" type="submit">Save key</button>
+                </form>
+              </section>
+
+              <section>
+                <h2>Visit a player</h2>
+                <p class="hint">Only their public keys show up.</p>
+
+                <form id="visit-form">
+                  <label>Player id <input name="player" spellcheck="false" required /></label>
+                  <button id="visit-open" type="submit">Visit</button>
+                </form>
+
+                <ul id="visit-keys" class="keys"></ul>
+              </section>
+            </div>
+          </div>
+
+          <div class="column">
+            <section>
+              <h2>The world</h2>
+              <p class="hint">This works before signing in, change these in the panel and watch.</p>
+              <p id="motd" class="motd"></p>
+
+              <dl>
+                <div>
+                  <dt>Your version</dt>
+                  <dd>1.0.0</dd>
+                </div>
+                <div>
+                  <dt>Newest version</dt>
+                  <dd id="world-version">Unknown</dd>
+                </div>
+              </dl>
+
+              <h3>Events</h3>
+              <ul id="events" class="plain"></ul>
+
+              <div class="actions">
+                <button id="world-read" class="quiet" type="button">Read the version once</button>
+                <button id="world-all" class="quiet" type="button">Read everything</button>
+              </div>
+            </section>
+
+            <section>
+              <h2>Lobby</h2>
+              <p class="hint">Players write here themselves, this needs a shared rule on lobby.</p>
+              <ul id="lobby" class="lobby"></ul>
+
+              <form id="lobby-form" class="inline">
+                <input name="text" aria-label="Message" maxlength="200" placeholder="Say something" autocomplete="off" />
+                <button id="lobby-send" type="submit">Send</button>
+              </form>
+            </section>
+
+            <section>
+              <h2>Connections</h2>
+              <p class="hint">Change them in the panel, the SDK moves by itself.</p>
+
+              <dl>
+                <div>
+                  <dt>Auth</dt>
+                  <dd id="road-auth">http</dd>
+                </div>
+                <div>
+                  <dt>Player Data</dt>
+                  <dd id="road-data">http</dd>
+                </div>
+                <div>
+                  <dt>Realtime Database</dt>
+                  <dd id="road-realtime">http</dd>
+                </div>
+              </dl>
+            </section>
+
+            <section>
+              <h2>Activity</h2>
+              <ol id="activity" class="activity"></ol>
+            </section>
+          </div>
         </div>
-
-        <form id="auth-form">
-          <label>Email <input name="email" type="email" autocomplete="email" required /></label>
-          <label>Password <input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
-          <button id="auth-submit" type="submit">Sign in</button>
-        </form>
-      </section>
-
-      <section id="player" hidden>
-        <p class="hint">Signed in as</p>
-        <p id="player-email" class="email"></p>
-
-        <dl>
-          <div>
-            <dt>Player id</dt>
-            <dd id="player-id"></dd>
-          </div>
-          <div>
-            <dt>Session ends</dt>
-            <dd id="player-expires"></dd>
-          </div>
-          <div>
-            <dt>Connection</dt>
-            <dd id="player-protocol"></dd>
-          </div>
-        </dl>
-
-        <div class="actions">
-          <button id="check" type="button">Ask the server</button>
-          <button id="logout" class="quiet" type="button">Sign out</button>
-        </div>
-      </section>
-
-      <p id="message" role="status"></p>
-
-      <button id="forget" class="link" type="button" hidden>Use another game</button>
+      </div>
     </main>
 
     <script type="module" src="./app.js"></script>

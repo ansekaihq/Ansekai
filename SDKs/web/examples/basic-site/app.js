@@ -1,50 +1,43 @@
-import { AnteikuError, createClient } from "/dist/index.js";
+import { createClient } from "/dist/index.js";
 
+import { setLobbyPlayer, startLobby } from "./lobby.js";
+import { loadSave, startSave } from "./save.js";
+import { busy, log, say, sayError } from "./ui.js";
+import { startWorld } from "./world.js";
+
+// Auth and the connection, the other modules live in their own files
 const settingsKey = "anteiku.example";
+const modules = ["auth", "data", "realtime"];
+const statusMs = 1000;
 
 const page = {
   setup: document.querySelector("#setup"),
   setupForm: document.querySelector("#setup-form"),
+  game: document.querySelector("#game"),
   signIn: document.querySelector("#sign-in"),
   authForm: document.querySelector("#auth-form"),
   authSubmit: document.querySelector("#auth-submit"),
   showLogin: document.querySelector("#show-login"),
   showRegister: document.querySelector("#show-register"),
   player: document.querySelector("#player"),
+  mine: document.querySelector("#mine"),
   email: document.querySelector("#player-email"),
   id: document.querySelector("#player-id"),
   expires: document.querySelector("#player-expires"),
-  protocol: document.querySelector("#player-protocol"),
   check: document.querySelector("#check"),
   logout: document.querySelector("#logout"),
   forget: document.querySelector("#forget"),
-  message: document.querySelector("#message"),
+  roads: Object.fromEntries(modules.map((module) => [module, document.querySelector(`#road-${module}`)])),
 };
 
 let anteiku = null;
-let stopListening = () => {};
+let stops = [];
 let registering = false;
 
-function say(text, tone = "") {
-  page.message.textContent = text;
-  page.message.className = tone;
-}
-
-// The SDK writes a message for people, a wait from the rate limit is added here
-function sayError(error) {
-  if (!(error instanceof AnteikuError)) {
-    say("Something went wrong.", "bad");
-    return;
-  }
-
-  say(error.retryAfter > 0 ? `${error.message} Try in ${error.retryAfter} seconds.` : error.message, "bad");
-}
-
-function show(section) {
-  page.setup.hidden = section !== "setup";
-  page.signIn.hidden = section !== "sign-in";
-  page.player.hidden = section !== "player";
-  page.forget.hidden = section === "setup";
+function showConnected(connected) {
+  page.setup.hidden = connected;
+  page.game.hidden = !connected;
+  page.forget.hidden = !connected;
 }
 
 function chooseForm(register) {
@@ -57,36 +50,53 @@ function chooseForm(register) {
 }
 
 function showPlayer(player) {
+  page.signIn.hidden = player !== null;
+  page.player.hidden = player === null;
+  page.mine.hidden = player === null;
+
+  setLobbyPlayer(player?.id ?? null);
+
   if (!player) {
-    show("sign-in");
     return;
   }
 
   page.email.textContent = player.email;
   page.id.textContent = player.id;
   page.expires.textContent = anteiku.auth.expiresAt?.toLocaleString() ?? "Never";
-  page.protocol.textContent = anteiku.protocol.toUpperCase();
-  show("player");
+
+  loadSave().catch(sayError);
 }
 
-// Run a call with its button off, so a double click can't send it twice
-async function busy(button, call) {
-  button.disabled = true;
+// Every module has its own road, this shows what the SDK did by itself
+function showRoads() {
+  for (const module of modules) {
+    const now = anteiku.protocolOf(module);
+    const wanted = anteiku.preferredProtocolOf(module);
 
-  try {
-    await call();
-  } catch (error) {
-    sayError(error);
+    page.roads[module].textContent = now === wanted || wanted === "http" ? now : `${now} (wants ${wanted})`;
   }
+}
 
-  button.disabled = false;
+function disconnect() {
+  stops.forEach((stop) => stop());
+  stops = [];
+  anteiku?.close();
+  anteiku = null;
 }
 
 function connect(settings) {
-  stopListening();
+  disconnect();
 
   anteiku = createClient(settings);
-  stopListening = anteiku.auth.onChange(showPlayer);
+
+  startSave(anteiku);
+
+  const timer = setInterval(showRoads, statusMs);
+
+  stops = [anteiku.auth.onChange(showPlayer), startWorld(anteiku), startLobby(anteiku), () => clearInterval(timer)];
+
+  showConnected(true);
+  log(`Connected to ${settings.url}`);
 }
 
 page.setupForm.addEventListener("submit", (event) => {
@@ -115,6 +125,7 @@ page.authForm.addEventListener("submit", (event) => {
 
     await (registering ? anteiku.auth.register(email, password) : anteiku.auth.login(email, password));
 
+    log(registering ? "auth.register()" : "auth.login()");
     page.authForm.reset();
     say(registering ? "Welcome!" : "Welcome back!", "good");
   });
@@ -125,6 +136,8 @@ page.check.addEventListener("click", () => {
     say("");
 
     const player = await anteiku.auth.me();
+
+    log("auth.me()");
 
     if (player) {
       say("The server knows this player.", "good");
@@ -138,22 +151,24 @@ page.logout.addEventListener("click", () => {
 
     await anteiku.auth.logout();
 
+    log("auth.logout()");
     say("Signed out.");
   });
 });
 
 page.forget.addEventListener("click", () => {
-  stopListening();
+  disconnect();
   localStorage.removeItem(settingsKey);
-  anteiku = null;
   say("");
-  show("setup");
+  showConnected(false);
 });
+
+chooseForm(false);
 
 const saved = localStorage.getItem(settingsKey);
 
 if (saved) {
   connect(JSON.parse(saved));
 } else {
-  show("setup");
+  showConnected(false);
 }
