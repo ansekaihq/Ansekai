@@ -85,6 +85,21 @@ h3 {
   font-size: 2.4rem;
 }
 
+.result {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  overflow-x: auto;
+  border-radius: 0.8rem;
+  background: var(--page);
+  font-size: 0.88rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.result.failed {
+  color: var(--bad);
+}
+
 .motd {
   margin-top: 0.5rem;
   font-weight: 600;

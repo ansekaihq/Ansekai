@@ -1,6 +1,7 @@
 import { createClient } from "/dist/index.js";
 
 import { setLobbyPlayer, startLobby } from "./lobby.js";
+import { startRunner } from "./runner.js";
 import { loadSave, startSave } from "./save.js";
 import { busy, log, say, sayError } from "./ui.js";
 import { startWorld } from "./world.js";
@@ -90,6 +91,7 @@ function connect(settings) {
   anteiku = createClient(settings);
 
   startSave(anteiku);
+  startRunner(anteiku);
 
   const timer = setInterval(showRoads, statusMs);
 

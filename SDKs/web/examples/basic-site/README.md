@@ -9,6 +9,7 @@ A small game that uses every module of the web SDK. It needs no build tool.
 | `world.js` | Realtime Database: `subscribe` before anyone signs in, `get` and `list` with pages |
 | `lobby.js` | A shared path that players write to themselves, `set`, `delete` and live messages |
 | `mine.luau` | The Plugins module: rules that run on the server, a hook, a job and two writes in one transaction |
+| `runner.js` | Runs any function of a live plugin as the signed in player, the changes stay |
 | `ui.js` | Errors of the SDK and the activity list |
 
 ## Run it
@@ -41,6 +42,7 @@ The port is 5173, `PORT=8080 npm run example` changes it.
 
 ## Things to try
 
+- Open **Run a plugin** and call `buy` with `{"item": "torch"}`. Try it in the panel undoes its changes, this one keeps them, so the gold changes in **Player Data** too.
 - Change `config/version` to `"1.1.0"` in the panel, the update banner shows up at once.
 - Set `config/maintenance` to `true`, add or delete an event, nobody has to refresh.
 - Open the site in two browsers with two players and talk in the lobby.

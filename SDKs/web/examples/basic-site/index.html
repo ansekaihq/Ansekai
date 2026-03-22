@@ -85,6 +85,19 @@
               </section>
 
               <section>
+                <h2>Run a plugin</h2>
+                <p class="hint">Calls a live plugin as this player. This is real, unlike Try it in the panel the changes stay.</p>
+
+                <form id="run-form">
+                  <label>Function <input name="name" placeholder="buy" spellcheck="false" required /></label>
+                  <label>Params as JSON <input name="params" placeholder='{"item": "torch"}' spellcheck="false" /></label>
+                  <button id="run-button" type="submit">Run</button>
+                </form>
+
+                <pre id="run-result" class="result" hidden></pre>
+              </section>
+
+              <section>
                 <h2>Your hero</h2>
 
                 <form id="hero-form">
