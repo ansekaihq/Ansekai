@@ -24,11 +24,25 @@ export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "
 export type ModuleEncryption = "chacha20_poly1305" | "aes_256_gcm" | "aes_128_gcm" | "aes_256_gcm_siv" | "aes_128_gcm_siv" | "aria_256_gcm";
 export type ModuleKeyExchange = "tls" | "ml_kem_512" | "ml_kem_768" | "ml_kem_1024";
 
+export type RateRule = {
+  scope: "ip" | "any";
+  windowSeconds: number;
+  maxRequests: number;
+  blockSeconds: number;
+};
+
+export type ModuleLimits = {
+  rules: RateRule[];
+  allow: string[];
+  block: string[];
+};
+
 export type ModuleConfig = {
   mode: ModuleMode;
   delivery: ModuleDelivery;
   encryption: ModuleEncryption;
   keyExchange: ModuleKeyExchange;
+  limits: ModuleLimits;
 };
 
 export type GameDetail = Game & {

@@ -3,6 +3,7 @@
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/db/database.hpp"
+#include "anteiku/limits/limits.hpp"
 #include "anteiku/link/cipher.hpp"
 #include "anteiku/link/kem.hpp"
 #include "anteiku/players/players.hpp"
@@ -194,6 +195,30 @@ namespace
         return {.body = "{}"};
     }
 
+    // Asked before anything costly, a flood must not reach the password hash
+    Response refused(const GameAccess &access, std::string_view ip)
+    {
+        static anteiku::limits::Limiter limiter;
+
+        auto policy = anteiku::limits::parse_policy(json::parse(access.limits));
+        auto verdict = limiter.check(access.game_id + "|auth", policy.value_or(anteiku::limits::Policy{}), ip);
+
+        if (verdict.status == 0)
+        {
+            return {.status = 0};
+        }
+
+        Response response = error_response(verdict.status, verdict.code);
+
+        if (verdict.retry_after > 0)
+        {
+            response.body = json{{"error", verdict.code}, {"retryAfter", verdict.retry_after}}.dump();
+            response.headers.emplace_back("Retry-After", std::to_string(verdict.retry_after));
+        }
+
+        return response;
+    }
+
     // Every transport ends here, so all of them follow the same rules
     Response http_call(const Request &request, const std::function<Response(const GameAccess &, const json &)> &run)
     {
@@ -216,6 +241,11 @@ namespace
             return error_response(403, "wrong_mode");
         }
 
+        if (Response stop = refused(*access, request.peer); stop.status != 0)
+        {
+            return stop;
+        }
+
         return run(*access, body);
     }
 
@@ -231,6 +261,11 @@ namespace
         if (access->mode != "http")
         {
             return error_response(403, "wrong_mode");
+        }
+
+        if (Response stop = refused(*access, request.peer); stop.status != 0)
+        {
+            return stop;
         }
 
         return run(*access, bearer_token(request));
@@ -254,6 +289,11 @@ namespace
         if (access->mode == "http")
         {
             return error_response(403, "wrong_mode");
+        }
+
+        if (Response stop = refused(*access, request.peer); stop.status != 0)
+        {
+            return stop;
         }
 
         std::optional<anteiku::link::Encapsulation> encapsulation;
@@ -315,7 +355,7 @@ void anteiku::players::add_routes(Router &router, const Config &config, SessionT
 /**
  * Answer a message that came from the link server
  */
-std::string anteiku::players::link_call(const std::string &game_id, std::string_view transport, std::string_view message)
+std::string anteiku::players::link_call(const std::string &game_id, std::string_view transport, std::string_view ip, std::string_view message)
 {
     auto reply = [](const Response &response)
     {
@@ -341,6 +381,11 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (access->mode != transport)
         {
             return reply(error_response(403, "wrong_mode"));
+        }
+
+        if (Response stop = refused(*access, ip); stop.status != 0)
+        {
+            return reply(stop);
         }
 
         std::string method = text_field(body, "method");

@@ -44,6 +44,7 @@ namespace anteiku::link
         Transport via = Transport::Udp;
         uint64_t connection = 0;
         kagune::net::Address peer;
+        std::string ip;
 
         std::chrono::steady_clock::time_point last_seen = std::chrono::steady_clock::now();
 

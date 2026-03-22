@@ -1,5 +1,6 @@
 #include "anteiku/link/server.hpp"
 
+#include "anteiku/http/server.hpp"
 #include "anteiku/link/cipher.hpp"
 
 #include "kagune/kagune.hpp"
@@ -58,6 +59,7 @@ namespace
     struct Connection
     {
         Stream stream;
+        std::string ip;
         std::string pending = {};
     };
 
@@ -78,6 +80,7 @@ namespace
         Transport via;
         uint64_t connection;
         Address peer;
+        std::string ip;
     };
 
     void put_number(std::string &out, uint64_t value, int size)
@@ -211,9 +214,9 @@ namespace
 
         const char *transport = session->via == Transport::Tcp ? "tcp" : "udp";
 
-        bool accepted = state.blocking.submit([&state, session, id, transport, text = std::move(text)]
+        bool accepted = state.blocking.submit([&state, session, id, transport, ip = session->ip, text = std::move(text)]
         {
-            auto answer = std::make_shared<std::string>(state.handler(session->game_id, transport, text));
+            auto answer = std::make_shared<std::string>(state.handler(session->game_id, transport, ip, text));
 
             state.loop.post([&state, session, id, answer]
             {
@@ -304,6 +307,7 @@ namespace
         session->via = route.via;
         session->connection = route.connection;
         session->peer = route.peer;
+        session->ip = route.ip;
 
         take_message(state, session, *message);
     }
@@ -332,7 +336,7 @@ namespace
 
             done += kFrameHeaderSize + size;
 
-            take_packet(state, packet, {Transport::Tcp, id, {}});
+            take_packet(state, packet, {Transport::Tcp, id, {}, connection.ip});
 
             // A failed write can close the connection
             if (!state.connections.contains(id))
@@ -371,7 +375,8 @@ void Server::run()
         }
 
         uint64_t id = state.next_connection++;
-        auto &connection = state.connections.emplace(id, Connection{std::move(*accepted)}).first->second;
+        std::string ip = anteiku::http::peer_address(accepted->fd());
+        auto &connection = state.connections.emplace(id, Connection{std::move(*accepted), std::move(ip)}).first->second;
 
         connection.stream.on_recv([&state, id](kagune::net::tcp::RecvResult data)
         {
@@ -405,7 +410,7 @@ void Server::run()
 
         if (!packet->truncated)
         {
-            take_packet(state, packet->data.data(), {Transport::Udp, 0, packet->from});
+            take_packet(state, packet->data.data(), {Transport::Udp, 0, packet->from, packet->from.ip()});
         }
     });
 

@@ -366,6 +366,56 @@
   font-size: 1.1rem;
 }
 
+.tabs {
+  display: flex;
+  gap: 0.2rem;
+  margin-bottom: 1.1rem;
+  padding: 0.25rem;
+  overflow-x: auto;
+  border-radius: 999px;
+  background: var(--page);
+}
+
+.tabs button {
+  flex: 1 0 auto;
+  padding: 0.5rem 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 200ms ease,
+    color 200ms ease;
+}
+
+.tabs button:hover {
+  color: var(--ink);
+}
+
+.tabs button[aria-selected="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+
+/* The modal keeps one size, tabs change without it jumping */
+.tabPanel {
+  min-height: 28.75rem;
+  animation: appear 240ms ease;
+}
+
+.tabPanelSaved {
+  min-height: 25.15rem;
+}
+
+.tabPanel[hidden],
+.saveRow[hidden] {
+  display: none;
+}
+
 .subgroup {
   margin: 0.75rem 0 0.35rem;
   font-family: var(--body);
@@ -373,7 +423,8 @@
   font-weight: 600;
 }
 
-.group + .hint {
+.group + .hint,
+.tabPanel > .hint {
   margin: 0 0 0.6rem;
 }
 
@@ -391,6 +442,122 @@
   background: color-mix(in srgb, var(--brand) 9%, var(--card));
 }
 
+.rules {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+  list-style: none;
+}
+
+.rules li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 1.1rem;
+  background: var(--page);
+  font-size: 0.92rem;
+  animation: rise 260ms var(--ease-out);
+}
+
+.rules span {
+  color: var(--ink-soft);
+}
+
+.rules select,
+.rules input {
+  height: 2.2rem;
+  padding: 0 0.55rem;
+  border: 2px solid transparent;
+  border-radius: 0.75rem;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+}
+
+.rules input {
+  width: 4.6rem;
+}
+
+.rules select:focus,
+.rules input:focus,
+.lists textarea:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.ruleRemove {
+  width: 2rem;
+  height: 2rem;
+  margin-left: auto;
+  border: 0;
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.addRule {
+  padding: 0.5rem 0.95rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.addRule:hover {
+  background: #ede8df;
+}
+
+.lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.lists label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.lists textarea {
+  width: 100%;
+  padding: 0.6rem 0.8rem;
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  background: var(--page);
+  color: inherit;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.86rem;
+  font-weight: 400;
+  resize: vertical;
+}
+
+.saveRow {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin-top: 0.75rem;
+}
+
+.saveRow .error {
+  margin: 0;
+}
+
+.ok {
+  color: #118150;
+  font-weight: 600;
+}
+
 .error {
   margin-top: 0.75rem;
   color: #c2334d;
@@ -401,6 +568,13 @@
   from {
     opacity: 0;
     transform: translate3d(0, 1rem, 0) scale(0.97);
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0.35rem, 0);
   }
 }
 
@@ -436,7 +610,8 @@
 
   .options,
   .deliveries,
-  .choices {
+  .choices,
+  .lists {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -461,7 +636,13 @@
   }
 
   .modal[open],
-  .modal::backdrop {
+  .modal::backdrop,
+  .rules li,
+  .tabPanel {
     animation: none;
+  }
+
+  .tabs button {
+    transition: none;
   }
 }

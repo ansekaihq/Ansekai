@@ -759,6 +759,123 @@ def test_links():
     check(call("POST", "/api/players/login", account, extra=key)[0] == 200, "http works again")
 
 
+def set_limits(owner, game_id, **limits):
+    body = {"gameId": game_id, "module": "auth", "limits": {"rules": [], "allow": [], "block": [], **limits}}
+    status, _, text = call("POST", "/api/game/limits", body, cookie=owner)
+    check(status == 200, f"save limits, got {status} {text}")
+
+
+def rule(scope, window, requests, block):
+    return {"scope": scope, "windowSeconds": window, "maxRequests": requests, "blockSeconds": block}
+
+
+def udp_from(source, session):
+    link = UdpLink(session)
+    link.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    link.socket.bind((source, 0))
+    link.socket.connect(("127.0.0.1", UDP_PORT))
+    link.socket.settimeout(0.25)
+
+    return link
+
+
+def test_limits():
+    owner = new_account("limit.owner@example.com")
+    stranger = new_account("limit.stranger@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for limit tests")
+    game_id = json.loads(create_game(owner, "Limit Game")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    account = {"email": "limited@example.com", "password": "a good password"}
+
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for limit tests")
+    check(call("POST", "/api/players/register", account, extra=key)[0] == 201, "player for limit tests")
+
+    def post_limits(limits, cookie=owner):
+        return call("POST", "/api/game/limits", {"gameId": game_id, "module": "auth", "limits": limits}, cookie=cookie)[0]
+
+    check(game_detail(owner, game_id)["modules"]["auth"]["limits"] == {"rules": [], "allow": [], "block": []}, "no limits at first")
+    check(post_limits({"rules": []}, stranger) == 404, "limits of someone else")
+    check(call("POST", "/api/game/limits", {"gameId": game_id, "module": "auth", "limits": {}})[0] == 401, "limits need a session")
+    check(post_limits({"rules": [rule("moon", 1, 1, 1)]}) == 400, "unknown scope")
+    check(post_limits({"rules": [rule("ip", 0, 1, 1)]}) == 400, "empty window")
+    check(post_limits({"allow": ["999.0.0.1"]}) == 400, "bad address")
+    check(post_limits({"rules": [rule("ip", 60, 1, 1)] * 11}) == 400, "too many rules")
+    check(post_limits("nothing") == 400, "limits are an object")
+
+    # N requests in a window block for a while, on every route
+    set_limits(owner, game_id, rules=[rule("ip", 60, 3, 2)])
+    check(game_detail(owner, game_id)["modules"]["auth"]["limits"]["rules"][0]["maxRequests"] == 3, "rules are saved")
+
+    statuses = [call("POST", "/api/players/login", {**account, "password": "wrong password"}, extra=key)[0] for _ in range(3)]
+    check(statuses == [401, 401, 401], "requests under the limit pass")
+
+    status, headers, text = call("POST", "/api/players/login", account, extra=key)
+    check(status == 429 and "rate_limited" in text and headers["Retry-After"] == "2", "the limit stops a good password too")
+    check(call("GET", "/api/players/me", extra=key)[0] == 429, "the block covers the module")
+
+    other_key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={json.loads(create_game(owner, 'Other Limit Game')[2])['game']['id']}", cookie=owner)[2])["game"]["apiKey"]}
+    check(call("GET", "/api/players/me", extra=other_key)[0] == 401, "another game doesn't feel it")
+    check(call("GET", "/api/auth/me", cookie=owner)[0] == 200, "the panel doesn't feel it")
+
+    time.sleep(2.2)
+    set_limits(owner, game_id)
+    check(call("POST", "/api/players/login", account, extra=key)[0] == 200, "no rules, no limit")
+
+    # Only some addresses reach the module
+    set_limits(owner, game_id, allow=["10.0.0.0/8"])
+    status, _, text = call("POST", "/api/players/login", account, extra=key)
+    check(status == 403 and "ip_blocked" in text, "allow list stops others")
+    check(call("GET", "/api/game?id=" + game_id, cookie=owner)[0] == 200, "the panel still reaches a closed module")
+
+    set_limits(owner, game_id, allow=["127.0.0.1", "2001:db8::/32"])
+    check(call("POST", "/api/players/login", account, extra=key)[0] == 200, "allow list lets the address in")
+
+    set_limits(owner, game_id, allow=["127.0.0.0/8"], block=["127.0.0.1"])
+    check(call("POST", "/api/players/login", account, extra=key)[0] == 403, "block list wins")
+
+    # The same rules on UDP, two client addresses show the scopes
+    set_limits(owner, game_id)
+    set_auth(owner, game_id, mode="udp", delivery="reliable_unordered")
+    session = open_link(key)
+    first = udp_from("127.0.0.2", session)
+    check(first.call("auth.login", account)["status"] == 200, "udp before limits")
+
+    set_limits(owner, game_id, rules=[rule("ip", 60, 2, 0)])
+    check(first.call("auth.login", account)["status"] == 200, "first request of an address")
+    check(first.call("auth.login", account)["status"] == 200, "second request of an address")
+    answer = first.call("auth.login", account)
+    check(answer["status"] == 429 and answer["body"]["error"] == "rate_limited" and answer["body"]["retryAfter"] > 0, "udp is limited")
+
+    second = udp_from("127.0.0.3", session)
+    second.counter = first.counter
+    second.message = first.message
+    check(second.call("auth.login", account)["status"] == 200, "same ip rule counts addresses apart")
+
+    set_limits(owner, game_id, rules=[rule("any", 60, 1, 0)])
+    check(second.call("auth.login", account)["status"] == 200, "shared count starts")
+    first.counter = second.counter
+    first.message = second.message
+    check(first.call("auth.login", account)["status"] == 429, "any ip rule counts all addresses")
+
+    set_limits(owner, game_id, block=["127.0.0.2"])
+    first.counter = max(first.counter, second.counter)
+    first.message = max(first.message, second.message)
+    check(first.call("auth.login", account)["status"] == 403, "udp address is blocked")
+
+    # Keys don't leave for a blocked address, TCP follows too
+    set_limits(owner, game_id, allow=["10.0.0.0/8"])
+    check(call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)[0] == 403, "blocked address gets no key")
+
+    set_limits(owner, game_id)
+    set_auth(owner, game_id, mode="tcp")
+    stream = TcpLink(open_link(key))
+    set_limits(owner, game_id, allow=["10.0.0.0/8"])
+    check(stream.call("auth.login", account)["status"] == 403, "tcp address is blocked")
+
+    set_limits(owner, game_id)
+    set_auth(owner, game_id)
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -885,6 +1002,7 @@ def main():
         test_players(*test_modules())
         test_tls()
         test_links()
+        test_limits()
         print("ok")
     finally:
         server.terminate()

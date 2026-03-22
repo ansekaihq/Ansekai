@@ -20,6 +20,7 @@ namespace anteiku::games
         std::string auth_delivery;
         std::string auth_encryption;
         std::string auth_key_exchange;
+        std::string auth_limits; // JSON
         bool email_password = false;
     };
 
@@ -47,6 +48,10 @@ namespace anteiku::games
     // Set the settings of a module, false means that the account has no such game
     bool set_module(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
                     const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange);
+
+    // Set the rate limit rules and IP lists of a module, false means that the account has no such game
+    bool set_module_limits(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
+                           const std::string &limits);
 
     // Turn a sign in method on or off, false means that the account has no such game
     bool set_auth_method(db::Database &database, const std::string &owner_id, const std::string &game_id,

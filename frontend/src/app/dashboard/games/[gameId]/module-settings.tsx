@@ -7,6 +7,7 @@ import type { ModuleConfig } from "@/lib/auth";
 import { deliveries, encryptions, gameModules, keyExchanges, modes } from "@/lib/modules";
 
 import styles from "./game.module.css";
+import { ModuleLimitsEditor } from "./module-limits";
 
 type ModuleSettingsProps = {
   gameId: string;
@@ -14,11 +15,21 @@ type ModuleSettingsProps = {
   config: ModuleConfig;
 };
 
+const tabs = [
+  { id: "connection", label: "Connection" },
+  { id: "security", label: "Security" },
+  { id: "rate", label: "Rate limit" },
+  { id: "access", label: "Access" },
+] as const;
+
+type Tab = (typeof tabs)[number]["id"];
+
 // The gear next to the name of a module opens its settings
 export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) {
   const router = useRouter();
   const [selected, setSelected] = useState(config);
   const [error, setError] = useState(false);
+  const [tab, setTab] = useState<Tab>("connection");
   const dialog = useRef<HTMLDialogElement>(null);
   const saving = useRef(Promise.resolve());
   const saved = useRef(config);
@@ -38,7 +49,7 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
         const response = await fetch("/api/game/module", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ gameId, module, ...next }),
+          body: JSON.stringify({ gameId, module, mode: next.mode, delivery: next.delivery, encryption: next.encryption, keyExchange: next.keyExchange }),
         });
 
         if (!response.ok) {
@@ -87,16 +98,24 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
             </button>
           </div>
 
-          <h3 className={styles.group}>Connection</h3>
-          <p className={styles.hint}>How game clients reach this module. The other connections stay closed for it.</p>
-
-          <div className={styles.choices} role="radiogroup" aria-label="Connection">
-            {modes.map((item) => (
-              <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.mode} onClick={() => item.id !== selected.mode && save({ mode: item.id })}>
-                <b>{item.label}</b>
-                <small>{item.text}</small>
+          <div className={styles.tabs} role="tablist" aria-label="Settings">
+            {tabs.map((item) => (
+              <button key={item.id} type="button" role="tab" aria-selected={item.id === tab} onClick={() => setTab(item.id)}>
+                {item.label}
               </button>
             ))}
+          </div>
+
+          <div className={styles.tabPanel} role="tabpanel" aria-label="Connection" hidden={tab !== "connection"}>
+            <p className={styles.hint}>How game clients reach this module. The other connections stay closed for it.</p>
+
+            <div className={styles.choices} role="radiogroup" aria-label="Connection">
+              {modes.map((item) => (
+                <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.mode} onClick={() => item.id !== selected.mode && save({ mode: item.id })}>
+                  <b>{item.label}</b>
+                  <small>{item.text}</small>
+                </button>
+              ))}
           </div>
 
           <div className={`${styles.reveal} ${selected.mode === "udp" ? styles.revealOpen : ""}`}>
@@ -119,12 +138,13 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
             </div>
           </div>
 
-          <h3 className={styles.group}>Security</h3>
+          </div>
 
-          <div className={`${styles.reveal} ${selected.mode === "http" ? styles.revealOpen : ""}`}>
-            <div>
-              <p className={styles.hint}>HTTP is protected by TLS on the HTTPS port of your server, with a quantum safe key when the client supports it.</p>
-            </div>
+          <div className={styles.tabPanel} role="tabpanel" aria-label="Security" hidden={tab !== "security"}>
+            <div className={`${styles.reveal} ${selected.mode === "http" ? styles.revealOpen : ""}`}>
+              <div>
+                <p className={styles.hint}>HTTP is protected by TLS on the HTTPS port of your server, with a quantum safe key when the client supports it.</p>
+              </div>
           </div>
 
           <div className={`${styles.reveal} ${selected.mode === "http" ? "" : styles.revealOpen}`}>
@@ -152,6 +172,10 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
               </div>
             </div>
           </div>
+
+          </div>
+
+          <ModuleLimitsEditor gameId={gameId} module={module} limits={config.limits} view={tab === "rate" || tab === "access" ? tab : null} onSaved={() => (changed.current = true)} />
 
           {error && <p className={styles.error}>Couldn&apos;t save that. Try again.</p>}
         </div>

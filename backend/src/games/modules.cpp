@@ -89,7 +89,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
 {
     auto rows = database.query("SELECT g.id, g.name, g.genre, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
                                "COALESCE(m.mode, 'http'), COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
-                               "COALESCE(m.key_exchange, 'tls'), COALESCE(a.enabled, false) "
+                               "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{\"rules\":[],\"allow\":[],\"block\":[]}'), COALESCE(a.enabled, false) "
                                "FROM games g "
                                "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = 'auth' "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
@@ -103,7 +103,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
 
     const auto &row = rows.front();
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8], *row[9] == "t"};
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8], *row[9], *row[10] == "t"};
 }
 
 /**
@@ -121,6 +121,24 @@ bool anteiku::games::set_module(Database &database, const std::string &owner_id,
                    "ON CONFLICT (game_id, module) DO UPDATE SET mode = EXCLUDED.mode, delivery = EXCLUDED.delivery, "
                    "encryption = EXCLUDED.encryption, key_exchange = EXCLUDED.key_exchange",
                    {game_id, module, mode, delivery, encryption, key_exchange});
+
+    return true;
+}
+
+/**
+ * Set the rate limit rules and IP lists of a module
+ */
+bool anteiku::games::set_module_limits(Database &database, const std::string &owner_id, const std::string &game_id,
+                                       const std::string &module, const std::string &limits)
+{
+    if (!owns_game(database, owner_id, game_id))
+    {
+        return false;
+    }
+
+    database.query("INSERT INTO game_modules (game_id, module, limits) VALUES ($1, $2, $3::jsonb) "
+                   "ON CONFLICT (game_id, module) DO UPDATE SET limits = EXCLUDED.limits",
+                   {game_id, module, limits});
 
     return true;
 }

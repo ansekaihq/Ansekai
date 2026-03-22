@@ -1,0 +1,346 @@
+#include "anteiku/limits/limits.hpp"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstring>
+#include <format>
+
+/**
+ * Usings
+ */
+using anteiku::limits::Clock;
+using anteiku::limits::Limiter;
+using anteiku::limits::Policy;
+using anteiku::limits::Rule;
+using anteiku::limits::Scope;
+using anteiku::limits::Verdict;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr std::size_t kMaxRules = 10;
+constexpr std::size_t kMaxNetworks = 100;
+constexpr int kMaxWindow = 7 * 24 * 60 * 60;
+constexpr int kMaxBlock = 30 * 24 * 60 * 60;
+constexpr int kMaxRequests = 1000000;
+constexpr std::size_t kMaxCounters = 200000; // One shard, an attacker with many addresses can't fill the memory
+constexpr std::chrono::hours kCounterLife(1);
+
+namespace
+{
+    struct Address
+    {
+        int family = 0;
+        std::array<unsigned char, 16> bytes{};
+    };
+
+    std::optional<Address> parse_address(std::string_view text)
+    {
+        std::string copy(text);
+        Address address;
+
+        if (inet_pton(AF_INET, copy.c_str(), address.bytes.data()) == 1)
+        {
+            address.family = AF_INET;
+            return address;
+        }
+
+        if (inet_pton(AF_INET6, copy.c_str(), address.bytes.data()) != 1)
+        {
+            return std::nullopt;
+        }
+
+        // An IPv4 client on a dual socket looks like ::ffff:1.2.3.4
+        constexpr std::array<unsigned char, 12> kMapped = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+
+        if (std::equal(kMapped.begin(), kMapped.end(), address.bytes.begin()))
+        {
+            std::memmove(address.bytes.data(), address.bytes.data() + kMapped.size(), 4);
+            address.family = AF_INET;
+            return address;
+        }
+
+        address.family = AF_INET6;
+        return address;
+    }
+
+    struct Network
+    {
+        Address address;
+        int prefix = 0;
+    };
+
+    std::optional<Network> parse_network(std::string_view text)
+    {
+        std::size_t slash = text.find('/');
+        auto address = parse_address(text.substr(0, slash));
+
+        if (!address)
+        {
+            return std::nullopt;
+        }
+
+        int longest = address->family == AF_INET ? 32 : 128;
+        int prefix = longest;
+
+        if (slash != std::string_view::npos)
+        {
+            std::string_view digits = text.substr(slash + 1);
+            auto result = std::from_chars(digits.data(), digits.data() + digits.size(), prefix);
+
+            if (digits.empty() || result.ec != std::errc() || result.ptr != digits.data() + digits.size() || prefix < 0 || prefix > longest)
+            {
+                return std::nullopt;
+            }
+        }
+
+        return Network{*address, prefix};
+    }
+
+    bool same_prefix(const Address &first, const Address &second, int prefix)
+    {
+        int whole = prefix / 8;
+        int rest = prefix % 8;
+
+        if (std::memcmp(first.bytes.data(), second.bytes.data(), static_cast<std::size_t>(whole)) != 0)
+        {
+            return false;
+        }
+
+        if (rest == 0)
+        {
+            return true;
+        }
+
+        int mask = 0xff << (8 - rest) & 0xff;
+
+        return (first.bytes[static_cast<std::size_t>(whole)] & mask) == (second.bytes[static_cast<std::size_t>(whole)] & mask);
+    }
+
+    bool read_number(const json &rule, const char *name, int low, int high, int &out)
+    {
+        auto field = rule.find(name);
+
+        if (field == rule.end() || !field->is_number_integer())
+        {
+            return false;
+        }
+
+        auto value = field->get<int64_t>();
+
+        if (value < low || value > high)
+        {
+            return false;
+        }
+
+        out = static_cast<int>(value);
+        return true;
+    }
+
+    bool read_networks(const json &value, const char *name, std::vector<std::string> &out)
+    {
+        auto field = value.find(name);
+
+        if (field == value.end())
+        {
+            return true;
+        }
+
+        if (!field->is_array() || field->size() > kMaxNetworks)
+        {
+            return false;
+        }
+
+        for (const json &item : *field)
+        {
+            if (!item.is_string() || !anteiku::limits::valid_network(item.get<std::string>()))
+            {
+                return false;
+            }
+
+            out.push_back(item.get<std::string>());
+        }
+
+        return true;
+    }
+
+    int seconds_until(Clock::time_point now, Clock::time_point moment)
+    {
+        return static_cast<int>(std::ceil(std::chrono::duration<double>(moment - now).count()));
+    }
+} // namespace
+
+/**
+ * Read a policy
+ */
+std::optional<Policy> anteiku::limits::parse_policy(const json &value)
+{
+    if (!value.is_object())
+    {
+        return std::nullopt;
+    }
+
+    Policy policy;
+    auto rules = value.find("rules");
+
+    if (rules != value.end())
+    {
+        if (!rules->is_array() || rules->size() > kMaxRules)
+        {
+            return std::nullopt;
+        }
+
+        for (const json &item : *rules)
+        {
+            Rule rule{};
+            auto scope = item.is_object() ? item.find("scope") : json::const_iterator();
+
+            if (!item.is_object() || scope == item.end() || !scope->is_string() ||
+                (*scope != "ip" && *scope != "any") ||
+                !read_number(item, "windowSeconds", 1, kMaxWindow, rule.window_seconds) ||
+                !read_number(item, "maxRequests", 1, kMaxRequests, rule.max_requests) ||
+                !read_number(item, "blockSeconds", 0, kMaxBlock, rule.block_seconds))
+            {
+                return std::nullopt;
+            }
+
+            rule.scope = *scope == "ip" ? Scope::SameIp : Scope::AnyIp;
+            policy.rules.push_back(rule);
+        }
+    }
+
+    if (!read_networks(value, "allow", policy.allow) || !read_networks(value, "block", policy.block))
+    {
+        return std::nullopt;
+    }
+
+    return policy;
+}
+
+/**
+ * Is the text a valid network
+ */
+bool anteiku::limits::valid_network(std::string_view network)
+{
+    return parse_network(network).has_value();
+}
+
+/**
+ * Is the address inside a network
+ */
+bool anteiku::limits::network_contains(std::string_view network, std::string_view ip)
+{
+    auto parsed = parse_network(network);
+    auto address = parse_address(ip);
+
+    return parsed && address && parsed->address.family == address->family && same_prefix(parsed->address, *address, parsed->prefix);
+}
+
+/**
+ * Is the address allowed to reach a module
+ */
+bool anteiku::limits::address_allowed(const Policy &policy, std::string_view ip)
+{
+    auto contains = [ip](const std::string &network) { return network_contains(network, ip); };
+
+    if (std::ranges::any_of(policy.block, contains))
+    {
+        return false;
+    }
+
+    return policy.allow.empty() || std::ranges::any_of(policy.allow, contains);
+}
+
+/**
+ * Count a request against one rule
+ */
+Verdict Limiter::check_rule(const std::string &key, const Rule &rule, Clock::time_point now)
+{
+    Shard &shard = shards_[std::hash<std::string>{}(key) % shards_.size()];
+
+    std::scoped_lock lock(shard.mutex);
+
+    // Old counters only go when the table is full, a quiet server has nothing to clean
+    if (shard.counters.size() >= kMaxCounters)
+    {
+        std::erase_if(shard.counters, [now](const auto &entry) { return now - entry.second.last_seen > kCounterLife; });
+
+        if (shard.counters.size() >= kMaxCounters)
+        {
+            shard.counters.clear();
+        }
+    }
+
+    Counter &counter = shard.counters[key];
+    counter.last_seen = now;
+
+    if (counter.blocked_until > now)
+    {
+        return {429, "rate_limited", seconds_until(now, counter.blocked_until)};
+    }
+
+    double passed = std::chrono::duration<double>(now.time_since_epoch()).count();
+    double window = rule.window_seconds;
+    auto bucket = static_cast<int64_t>(std::floor(passed / window));
+    double into_bucket = passed / window - std::floor(passed / window);
+
+    if (bucket != counter.bucket)
+    {
+        counter.previous = bucket == counter.bucket + 1 ? counter.current : 0;
+        counter.current = 0;
+        counter.bucket = bucket;
+    }
+
+    // The window slides, the last bucket counts as much as it still overlaps
+    double seen = counter.previous * (1.0 - into_bucket) + counter.current;
+
+    if (seen + 1 > rule.max_requests)
+    {
+        if (rule.block_seconds > 0)
+        {
+            counter.blocked_until = now + std::chrono::seconds(rule.block_seconds);
+            return {429, "rate_limited", rule.block_seconds};
+        }
+
+        return {429, "rate_limited", std::max(1, static_cast<int>(std::ceil((1.0 - into_bucket) * window)))};
+    }
+
+    counter.current += 1;
+
+    return {};
+}
+
+/**
+ * Decide about a request and count it
+ */
+Verdict Limiter::check(std::string_view owner, const Policy &policy, std::string_view ip, Clock::time_point now)
+{
+    if (!address_allowed(policy, ip))
+    {
+        return {403, "ip_blocked", 0};
+    }
+
+    Verdict worst;
+
+    for (const Rule &rule : policy.rules)
+    {
+        std::string key = std::format("{}|{}|{}|{}|{}", owner, rule.scope == Scope::SameIp ? ip : "*", rule.window_seconds,
+                                      rule.max_requests, rule.block_seconds);
+
+        Verdict verdict = check_rule(key, rule, now);
+
+        if (verdict.status != 0 && verdict.retry_after > worst.retry_after)
+        {
+            worst = verdict;
+        }
+    }
+
+    return worst;
+}

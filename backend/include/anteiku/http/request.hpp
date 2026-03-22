@@ -29,6 +29,7 @@ namespace anteiku::http
         std::string_view body;
         std::vector<std::pair<std::string_view, std::string_view>> headers;
         bool secure = false; // It came through TLS, the server sets this after parsing
+        std::string peer = {}; // Address of the client, the server sets this after parsing too
 
         // Get the value of a header, names are not case sensitive
         std::string_view header(std::string_view name) const;

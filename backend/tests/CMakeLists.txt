@@ -8,6 +8,7 @@ endfunction()
 
 anteiku_add_test(http_test http_test.cpp)
 anteiku_add_test(auth_test auth_test.cpp)
+anteiku_add_test(limits_test limits_test.cpp)
 
 # Needs a local PostgreSQL that trusts the postgres user
 find_package(Python3 COMPONENTS Interpreter REQUIRED)

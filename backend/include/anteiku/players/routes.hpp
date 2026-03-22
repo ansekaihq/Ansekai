@@ -14,5 +14,5 @@ namespace anteiku::players
     void add_routes(http::Router &router, const core::Config &config, link::SessionTable &sessions);
 
     // Answer a message that came from the link server
-    std::string link_call(const std::string &game_id, std::string_view transport, std::string_view message);
+    std::string link_call(const std::string &game_id, std::string_view transport, std::string_view ip, std::string_view message);
 } // namespace anteiku::players

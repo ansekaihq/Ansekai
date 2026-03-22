@@ -5,6 +5,7 @@
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/games.hpp"
 #include "anteiku/games/modules.hpp"
+#include "anteiku/limits/limits.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -164,7 +165,7 @@ namespace
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", {{"mode", game->auth_mode}, {"delivery", game->auth_delivery}, {"encryption", game->auth_encryption}, {"keyExchange", game->auth_key_exchange}}}}},
+                     {"modules", {{"auth", {{"mode", game->auth_mode}, {"delivery", game->auth_delivery}, {"encryption", game->auth_encryption}, {"keyExchange", game->auth_key_exchange}, {"limits", json::parse(game->auth_limits)}}}}},
                      {"authMethods", {{"emailPassword", game->email_password}}}};
 
         return {.body = json{{"game", body}}.dump()};
@@ -219,6 +220,44 @@ namespace
         }
 
         if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        return {.body = "{}"};
+    }
+
+    Response change_limits(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = text_field(body, "gameId");
+        std::string module = text_field(body, "module");
+        auto limits = body.find("limits");
+
+        if (!anteiku::games::known_module(module))
+        {
+            return error_response(400, "invalid_module");
+        }
+
+        if (limits == body.end() || !anteiku::limits::parse_policy(*limits))
+        {
+            return error_response(400, "invalid_limits");
+        }
+
+        if (!is_uuid(id) || !anteiku::games::set_module_limits(anteiku::db::thread_connection(), user->id, id, module, limits->dump()))
         {
             return error_response(404, "game_not_found");
         }
@@ -300,6 +339,7 @@ void anteiku::games::add_routes(Router &router)
     router.add("POST", "/api/games", [](const Request &request) { return create(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game", [](const Request &request) { return detail(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/module", [](const Request &request) { return change_module(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/limits", [](const Request &request) { return change_limits(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/auth-method", [](const Request &request) { return change_auth_method(request); }, RouteMode::Blocking);
     router.add("POST", "/api/plan", [](const Request &request) { return set_plan(request); }, RouteMode::Blocking);
 }

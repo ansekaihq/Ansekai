@@ -11,7 +11,7 @@
 namespace anteiku::link
 {
     // Runs a message of a client and gives its answer, it runs on the thread pool
-    using Handler = std::function<std::string(const std::string &game_id, std::string_view transport, std::string_view message)>;
+    using Handler = std::function<std::string(const std::string &game_id, std::string_view transport, std::string_view ip, std::string_view message)>;
 
     struct ServerOptions
     {

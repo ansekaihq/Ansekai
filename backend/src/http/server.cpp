@@ -2,6 +2,8 @@
 
 #include "kagune/kagune.hpp"
 
+#include <sys/socket.h>
+
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -44,6 +46,7 @@ namespace
     struct Connection
     {
         Stream stream;
+        std::string peer;
         std::unique_ptr<anteiku::tls::Session> tls = nullptr; // Empty on the plain port
         std::string pending = {};
         bool closing = false; // The last response is going out, more bytes mean nothing
@@ -140,11 +143,12 @@ namespace
 
         connection.busy = true;
 
-        bool accepted = worker.blocking.submit([&worker, id, copy, secure]
+        bool accepted = worker.blocking.submit([&worker, id, copy, secure, peer = connection.peer]
         {
             Request request;
             anteiku::http::parse_request(*copy, request);
             request.secure = secure;
+            request.peer = peer;
 
             auto response = std::make_shared<Response>(worker.router.handle(request));
             bool keep_alive = request.keep_alive();
@@ -220,6 +224,7 @@ namespace
             bool keep_alive = request.keep_alive();
 
             request.secure = connection.tls != nullptr;
+            request.peer = connection.peer;
 
             respond(worker, id, worker.router.handle(request), keep_alive);
 
@@ -235,6 +240,22 @@ namespace
         connection.pending.erase(0, done);
     }
 } // namespace
+
+/**
+ * Get the address of the other side of a socket
+ */
+std::string anteiku::http::peer_address(int fd)
+{
+    sockaddr_storage address{};
+    socklen_t size = sizeof(address);
+
+    if (getpeername(fd, reinterpret_cast<sockaddr *>(&address), &size) != 0)
+    {
+        return "";
+    }
+
+    return kagune::net::Address(reinterpret_cast<const sockaddr *>(&address), size).ip();
+}
 
 Server::Server(ServerOptions options)
     : options_(std::move(options)), blocking_(options_.blocking_threads, options_.blocking_queue)
@@ -301,7 +322,8 @@ void Server::work()
         }
 
         uint64_t id = worker.next_id++;
-        auto &connection = worker.connections.emplace(id, Connection{std::move(*accepted)}).first->second;
+        std::string peer = anteiku::http::peer_address(accepted->fd());
+        auto &connection = worker.connections.emplace(id, Connection{std::move(*accepted), std::move(peer)}).first->second;
 
         if (tls != nullptr)
         {

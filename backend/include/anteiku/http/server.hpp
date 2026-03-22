@@ -24,6 +24,9 @@ namespace anteiku::http
         uint16_t tls_port = 4443;
     };
 
+    // Get the address of the other side of a socket, empty if the system doesn't know
+    std::string peer_address(int fd);
+
     // HTTP server on Kagune, every worker has its own loop
     class Server
     {
