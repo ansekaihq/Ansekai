@@ -92,7 +92,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
 {
     auto rows = database.query("SELECT g.id, g.name, g.genre, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
                                "COALESCE(m.mode, 'http'), COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
-                               "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{\"rules\":[],\"allow\":[],\"block\":[]}'), COALESCE(a.enabled, false) "
+                               "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{\"rules\":[],\"allow\":[],\"block\":[]}'), COALESCE(a.enabled, false), COALESCE(m.sdk_access, true) "
                                "FROM games g "
                                "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = 'auth' "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
@@ -114,24 +114,24 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
         public_key += std::format("{:02x}", byte);
     }
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8], *row[9], tokens.type, tokens.days, public_key, *row[10] == "t"};
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8], *row[9], tokens.type, tokens.days, public_key, *row[10] == "t", *row[11] == "t"};
 }
 
 /**
  * Set the settings of a module
  */
 bool anteiku::games::set_module(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
-                                const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange)
+                                const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange, bool sdk_access)
 {
     if (!owns_game(database, owner_id, game_id))
     {
         return false;
     }
 
-    database.query("INSERT INTO game_modules (game_id, module, mode, delivery, encryption, key_exchange) VALUES ($1, $2, $3, $4, $5, $6) "
+    database.query("INSERT INTO game_modules (game_id, module, mode, delivery, encryption, key_exchange, sdk_access) VALUES ($1, $2, $3, $4, $5, $6, $7) "
                    "ON CONFLICT (game_id, module) DO UPDATE SET mode = EXCLUDED.mode, delivery = EXCLUDED.delivery, "
-                   "encryption = EXCLUDED.encryption, key_exchange = EXCLUDED.key_exchange",
-                   {game_id, module, mode, delivery, encryption, key_exchange});
+                   "encryption = EXCLUDED.encryption, key_exchange = EXCLUDED.key_exchange, sdk_access = EXCLUDED.sdk_access",
+                   {game_id, module, mode, delivery, encryption, key_exchange, sdk_access ? "true" : "false"});
 
     return true;
 }

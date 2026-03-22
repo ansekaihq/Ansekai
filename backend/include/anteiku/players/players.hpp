@@ -27,6 +27,7 @@ namespace anteiku::players
         std::string encryption;
         std::string key_exchange;
         std::string limits; // JSON
+        bool sdk_access = true;
     };
 
     // How a game makes its tokens

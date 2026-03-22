@@ -1151,6 +1151,42 @@ def test_player_actions():
     check(call("POST", "/api/players/register", account, extra=key)[0] == 201, "the email is free again")
 
 
+def test_sdk_access():
+    owner = new_account("sdk.owner@example.com")
+    game_id = json.loads(create_game(owner, "Sdk Game")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    account = {"email": "client@example.com", "password": "a good password"}
+
+    check(game_detail(owner, game_id)["modules"]["auth"]["sdkAccess"] is True, "modules start open to the sdk")
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for sdk tests")
+
+    session = json.loads(call("POST", "/api/players/register", account, extra=key)[2])
+    token = {**key, "Authorization": f"Bearer {session['token']}"}
+
+    check(call("POST", "/api/game/module", {"gameId": game_id, "module": "auth", "mode": "http", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls", "sdkAccess": "no"}, cookie=owner)[0] == 400, "sdk access is a boolean")
+
+    set_auth(owner, game_id, sdkAccess=False)
+    check(game_detail(owner, game_id)["modules"]["auth"]["sdkAccess"] is False, "sdk access is saved")
+
+    for path, body in (("/api/players/login", account), ("/api/players/register", {**account, "email": "new@example.com"})):
+        status, _, text = call("POST", path, body, extra=key)
+        check(status == 403 and "sdk_disabled" in text, f"{path} is closed")
+
+    status, _, text = call("GET", "/api/players/me", extra=token)
+    check(status == 403 and "sdk_disabled" in text, "me is closed")
+    check(call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)[0] == 403, "no keys for a closed module")
+    check(json.loads(call("GET", f"/api/game/players?id={game_id}", cookie=owner)[2])["total"] == 1, "the panel still reaches the module")
+
+    set_auth(owner, game_id, mode="udp", sdkAccess=True)
+    link = UdpLink(open_link(key))
+    set_auth(owner, game_id, mode="udp", sdkAccess=False)
+    answer = link.call("auth.login", account)
+    check(answer["status"] == 403 and answer["body"]["error"] == "sdk_disabled", "udp is closed too")
+
+    set_auth(owner, game_id)
+    check(call("GET", "/api/players/me", extra=token)[0] == 200, "sessions survive a closed module")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -1282,6 +1318,7 @@ def main():
         test_tokens()
         test_player_list()
         test_player_actions()
+        test_sdk_access()
         print("ok")
     finally:
         server.terminate()

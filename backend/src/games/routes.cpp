@@ -175,7 +175,7 @@ namespace
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", {{"mode", game->auth_mode}, {"delivery", game->auth_delivery}, {"encryption", game->auth_encryption}, {"keyExchange", game->auth_key_exchange}, {"limits", json::parse(game->auth_limits)}, {"token", {{"type", game->token_type}, {"days", game->token_days}, {"publicKey", game->token_public_key}}}}}}},
+                     {"modules", {{"auth", {{"mode", game->auth_mode}, {"delivery", game->auth_delivery}, {"encryption", game->auth_encryption}, {"keyExchange", game->auth_key_exchange}, {"sdkAccess", game->auth_sdk_access}, {"limits", json::parse(game->auth_limits)}, {"token", {{"type", game->token_type}, {"days", game->token_days}, {"publicKey", game->token_public_key}}}}}}},
                      {"authMethods", {{"emailPassword", game->email_password}}}};
 
         return {.body = json{{"game", body}}.dump()};
@@ -203,6 +203,7 @@ namespace
         std::string delivery = text_field(body, "delivery");
         std::string encryption = text_field(body, "encryption");
         std::string key_exchange = text_field(body, "keyExchange");
+        auto sdk_access = body.find("sdkAccess");
 
         if (!anteiku::games::known_module(module))
         {
@@ -229,7 +230,12 @@ namespace
             return error_response(400, "invalid_key_exchange");
         }
 
-        if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange))
+        if (sdk_access != body.end() && !sdk_access->is_boolean())
+        {
+            return error_response(400, "invalid_sdk_access");
+        }
+
+        if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange, sdk_access == body.end() || sdk_access->get<bool>()))
         {
             return error_response(404, "game_not_found");
         }

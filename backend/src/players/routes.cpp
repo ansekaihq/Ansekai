@@ -234,6 +234,11 @@ namespace
     {
         static anteiku::limits::Limiter limiter;
 
+        if (!access.sdk_access)
+        {
+            return error_response(403, "sdk_disabled");
+        }
+
         auto policy = anteiku::limits::parse_policy(json::parse(access.limits));
         auto verdict = limiter.check(access.game_id + "|auth", policy.value_or(anteiku::limits::Policy{}), ip);
 

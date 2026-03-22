@@ -48,6 +48,7 @@ export type ModuleConfig = {
   delivery: ModuleDelivery;
   encryption: ModuleEncryption;
   keyExchange: ModuleKeyExchange;
+  sdkAccess: boolean;
   limits: ModuleLimits;
 };
 

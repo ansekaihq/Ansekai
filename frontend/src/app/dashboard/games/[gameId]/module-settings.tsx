@@ -50,7 +50,7 @@ export function ModuleSettings({ gameId, module, config, extra }: ModuleSettings
         const response = await fetch("/api/game/module", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ gameId, module, mode: next.mode, delivery: next.delivery, encryption: next.encryption, keyExchange: next.keyExchange }),
+          body: JSON.stringify({ gameId, module, mode: next.mode, delivery: next.delivery, encryption: next.encryption, keyExchange: next.keyExchange, sdkAccess: next.sdkAccess }),
         });
 
         if (!response.ok) {
@@ -114,6 +114,18 @@ export function ModuleSettings({ gameId, module, config, extra }: ModuleSettings
           </div>
 
           <div className={styles.tabPanel} role="tabpanel" aria-label="Connection" hidden={tab !== "connection"}>
+            <div className={styles.row}>
+              <span>
+                <b>SDK access</b>
+                <small>{selected.sdkAccess ? "Game clients can call this module." : "Game clients are refused, only the panel and server side code reach it."}</small>
+              </span>
+
+              <button className={styles.toggle} type="button" role="switch" aria-checked={selected.sdkAccess} aria-label="SDK access" onClick={() => save({ sdkAccess: !selected.sdkAccess })}>
+                <i />
+              </button>
+            </div>
+
+            <h3 className={styles.group}>Connection</h3>
             <p className={styles.hint}>Where this module wants its clients. A client that arrives another way still gets an answer and is told to move here.</p>
 
             <div className={styles.choices} role="radiogroup" aria-label="Connection">

@@ -25,6 +25,7 @@ namespace anteiku::games
         int token_days = 0;
         std::string token_public_key; // Hex
         bool email_password = false;
+        bool auth_sdk_access = true;
     };
 
     // Check a module against the list of modules
@@ -50,7 +51,7 @@ namespace anteiku::games
 
     // Set the settings of a module, false means that the account has no such game
     bool set_module(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
-                    const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange);
+                    const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange, bool sdk_access);
 
     // Set the rate limit rules and IP lists of a module, false means that the account has no such game
     bool set_module_limits(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,

@@ -9,6 +9,7 @@ const messages: Record<string, string> = {
   token_expired: "The session of this player is over, sign in again.",
   rate_limited: "Too many requests, wait and try again.",
   ip_blocked: "This address can't reach the module.",
+  sdk_disabled: "This module is closed to game clients.",
   network_error: "Can't reach the server.",
   timeout: "The server took too long to answer.",
 };
