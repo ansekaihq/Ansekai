@@ -600,6 +600,8 @@
 }
 
 .accessTag {
+  flex: none;
+  white-space: nowrap;
   padding: 0.15rem 0.6rem;
   border-radius: 999px;
   background: #efeaf8;
@@ -948,7 +950,7 @@
 
 .treeName {
   flex: none;
-  max-width: 45%;
+  max-width: 40%;
   overflow: hidden;
   border: 0;
   background: none;
@@ -964,6 +966,8 @@ button.treeName {
 }
 
 .treeValue {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   padding: 0.05rem 0.35rem;
   border: 0;
