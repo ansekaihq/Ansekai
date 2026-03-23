@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type MouseEvent } from "react";
 
 import type { ModuleConfig } from "@/lib/auth";
-import { deliveries, encryptions, gameModules, modes } from "@/lib/modules";
+import { deliveries, encryptions, gameModules, keyExchanges, modes } from "@/lib/modules";
 
 import styles from "./game.module.css";
 
@@ -123,17 +123,28 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
 
           <div className={`${styles.reveal} ${selected.mode === "http" ? styles.revealOpen : ""}`}>
             <div>
-              <p className={styles.hint}>HTTP is protected by TLS on the HTTPS port of your server.</p>
+              <p className={styles.hint}>HTTP is protected by TLS on the HTTPS port of your server, with a quantum safe key when the client supports it.</p>
             </div>
           </div>
 
           <div className={`${styles.reveal} ${selected.mode === "http" ? "" : styles.revealOpen}`}>
             <div>
-              <p className={styles.hint}>How messages are encrypted. New sessions use this method.</p>
+              <p className={styles.hint}>New sessions use these settings.</p>
 
-              <div className={styles.deliveries} role="radiogroup" aria-label="Encryption">
+              <h4 className={styles.subgroup}>Encryption</h4>
+              <div className={styles.choices} role="radiogroup" aria-label="Encryption">
                 {encryptions.map((item) => (
                   <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.encryption} onClick={() => item.id !== selected.encryption && save({ encryption: item.id })}>
+                    <b>{item.label}</b>
+                    <small>{item.text}</small>
+                  </button>
+                ))}
+              </div>
+
+              <h4 className={styles.subgroup}>Key exchange</h4>
+              <div className={styles.deliveries} role="radiogroup" aria-label="Key exchange">
+                {keyExchanges.map((item) => (
+                  <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.keyExchange} onClick={() => item.id !== selected.keyExchange && save({ keyExchange: item.id })}>
                     <b>{item.label}</b>
                     <small>{item.text}</small>
                   </button>

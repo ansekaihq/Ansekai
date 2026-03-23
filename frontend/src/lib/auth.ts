@@ -21,12 +21,14 @@ export type Game = {
 
 export type ModuleMode = "http" | "tcp" | "udp";
 export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "unreliable";
-export type ModuleEncryption = "chacha20_poly1305" | "aes_256_gcm";
+export type ModuleEncryption = "chacha20_poly1305" | "aes_256_gcm" | "aes_128_gcm" | "aes_256_gcm_siv" | "aes_128_gcm_siv" | "aria_256_gcm";
+export type ModuleKeyExchange = "tls" | "ml_kem_512" | "ml_kem_768" | "ml_kem_1024";
 
 export type ModuleConfig = {
   mode: ModuleMode;
   delivery: ModuleDelivery;
   encryption: ModuleEncryption;
+  keyExchange: ModuleKeyExchange;
 };
 
 export type GameDetail = Game & {

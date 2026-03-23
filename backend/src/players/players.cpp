@@ -25,7 +25,8 @@ constexpr std::size_t kTokenSize = 32;
 constexpr const char *kSessionLifetime = "30 days";
 
 constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, false), COALESCE(m.mode, 'http'), "
-                                          "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305') "
+                                          "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
+                                          "COALESCE(m.key_exchange, 'tls') "
                                           "FROM games g "
                                           "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
                                           "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = 'auth' "
@@ -47,7 +48,7 @@ namespace
 
         const Row &row = rows.front();
 
-        return GameAccess{*row[0], *row[1] == "t", *row[2], *row[3], *row[4]};
+        return GameAccess{*row[0], *row[1] == "t", *row[2], *row[3], *row[4], *row[5]};
     }
 } // namespace
 

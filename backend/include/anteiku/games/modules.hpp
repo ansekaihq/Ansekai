@@ -19,6 +19,7 @@ namespace anteiku::games
         std::string auth_mode;
         std::string auth_delivery;
         std::string auth_encryption;
+        std::string auth_key_exchange;
         bool email_password = false;
     };
 
@@ -34,6 +35,9 @@ namespace anteiku::games
     // Check an encryption method, a module of accounts always needs one
     bool known_encryption(std::string_view encryption);
 
+    // Check a key exchange
+    bool known_key_exchange(std::string_view key_exchange);
+
     // Check a sign in method of the auth module
     bool known_auth_method(std::string_view method);
 
@@ -42,7 +46,7 @@ namespace anteiku::games
 
     // Set the settings of a module, false means that the account has no such game
     bool set_module(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
-                    const std::string &mode, const std::string &delivery, const std::string &encryption);
+                    const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange);
 
     // Turn a sign in method on or off, false means that the account has no such game
     bool set_auth_method(db::Database &database, const std::string &owner_id, const std::string &game_id,

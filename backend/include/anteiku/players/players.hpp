@@ -23,6 +23,7 @@ namespace anteiku::players
         std::string mode;
         std::string delivery;
         std::string encryption;
+        std::string key_exchange;
     };
 
     // Get the game of a key, empty means that the key is wrong

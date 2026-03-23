@@ -4,14 +4,17 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/link/cipher.hpp"
+#include "anteiku/link/kem.hpp"
 #include "anteiku/players/players.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <charconv>
 #include <exception>
 #include <format>
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <string>
 
 /**
@@ -47,6 +50,39 @@ namespace
         }
 
         return text;
+    }
+
+    // Empty means that the text is not hex
+    std::optional<std::string> from_hex(std::string_view text)
+    {
+        if (text.size() % 2 != 0)
+        {
+            return std::nullopt;
+        }
+
+        std::string bytes;
+
+        for (std::size_t index = 0; index < text.size(); index += 2)
+        {
+            unsigned value = 0;
+            auto end = text.data() + index + 2;
+            auto result = std::from_chars(text.data() + index, end, value, 16);
+
+            if (result.ec != std::errc() || result.ptr != end)
+            {
+                return std::nullopt;
+            }
+
+            bytes.push_back(static_cast<char>(value));
+        }
+
+        return bytes;
+    }
+
+    // Turn a key exchange setting into the name of its algorithm
+    std::string algorithm_of(std::string_view key_exchange)
+    {
+        return key_exchange == "ml_kem_512" ? "ML-KEM-512" : key_exchange == "ml_kem_768" ? "ML-KEM-768" : "ML-KEM-1024";
     }
 
     json player_json(const Player &player)
@@ -220,6 +256,24 @@ namespace
             return error_response(403, "wrong_mode");
         }
 
+        std::optional<anteiku::link::Encapsulation> encapsulation;
+
+        if (access->key_exchange != "tls")
+        {
+            json body = json::parse(request.body, nullptr, false);
+            auto public_key = body.is_object() ? from_hex(text_field(body, "publicKey")) : std::nullopt;
+
+            if (public_key)
+            {
+                encapsulation = anteiku::link::encapsulate(algorithm_of(access->key_exchange), *public_key);
+            }
+
+            if (!encapsulation)
+            {
+                return error_response(400, "invalid_public_key");
+            }
+        }
+
         auto session = sessions.create(access->game_id, anteiku::link::cipher_from(access->encryption), access->delivery == "reliable");
 
         if (!session)
@@ -227,13 +281,22 @@ namespace
             return error_response(503, "busy");
         }
 
-        return {.status = 201,
-                .body = json{{"sessionId", to_hex(session->id)},
-                             {"key", to_hex(session->key)},
-                             {"encryption", access->encryption},
-                             {"mode", access->mode},
-                             {"port", access->mode == "tcp" ? config.tcp_port : config.udp_port}}
-                            .dump()};
+        json answer = {{"sessionId", to_hex(session->id)},
+                       {"key", to_hex(session->key)},
+                       {"encryption", access->encryption},
+                       {"keyExchange", access->key_exchange},
+                       {"mode", access->mode},
+                       {"port", access->mode == "tcp" ? config.tcp_port : config.udp_port}};
+
+        if (encapsulation)
+        {
+            answer["ciphertext"] = to_hex(encapsulation->ciphertext);
+
+            // Nothing can use the session yet, its id only leaves with this answer
+            session->key = anteiku::link::derive_key(encapsulation->secret, session->key);
+        }
+
+        return {.status = 201, .body = answer.dump()};
     }
 } // namespace
 

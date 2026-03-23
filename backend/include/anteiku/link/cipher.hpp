@@ -10,7 +10,11 @@ namespace anteiku::link
     enum class Cipher
     {
         ChaCha20Poly1305,
-        Aes256Gcm
+        Aes256Gcm,
+        Aes128Gcm,
+        Aes256GcmSiv, // A repeated nonce doesn't break them, so they cost more
+        Aes128GcmSiv,
+        Aria256Gcm
     };
 
     inline constexpr std::size_t kKeySize = 32;

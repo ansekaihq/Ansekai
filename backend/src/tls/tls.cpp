@@ -18,6 +18,9 @@ using Session = anteiku::tls::Session;
  */
 constexpr std::size_t kChunkSize = 16 * 1024;
 
+// A client that knows the hybrid groups gets a key that a quantum computer can't open later
+constexpr const char *kGroups = "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:secp256r1:secp384r1";
+
 /**
  * Load PEM files
  */
@@ -29,6 +32,7 @@ Context::Context(const std::string &certificate, const std::string &private_key)
     }
 
     SSL_CTX_set_min_proto_version(context_, TLS1_2_VERSION);
+    SSL_CTX_set1_groups_list(context_, kGroups);
 
     if (SSL_CTX_use_certificate_chain_file(context_, certificate.c_str()) != 1 ||
         SSL_CTX_use_PrivateKey_file(context_, private_key.c_str(), SSL_FILETYPE_PEM) != 1 ||

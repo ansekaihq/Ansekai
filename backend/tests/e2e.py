@@ -4,6 +4,7 @@
 Usage: e2e.py path/to/anteiku
 """
 import base64
+import ctypes
 import http.server
 import json
 import os
@@ -20,7 +21,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 PORT = 4100
 GOOGLE_PORT = 4101
@@ -252,7 +256,7 @@ def test_modules():
     stranger = new_account("module.stranger@example.com")
     game_id = json.loads(create_game(owner, "Module Game")[2])["game"]["id"]
     method = {"gameId": game_id, "method": "email_password", "enabled": True}
-    delivery = {"gameId": game_id, "module": "auth", "mode": "http", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305"}
+    delivery = {"gameId": game_id, "module": "auth", "mode": "http", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
 
     check(call("GET", f"/api/game?id={game_id}")[0] == 401, "game needs a session")
     check(call("GET", f"/api/game?id={game_id}", cookie=stranger)[0] == 404, "game of someone else")
@@ -275,6 +279,7 @@ def test_modules():
     check(call("POST", "/api/game/module", {**delivery, "module": "magic"}, cookie=owner)[0] == 400, "unknown module")
     check(call("POST", "/api/game/module", {**delivery, "mode": "pigeon"}, cookie=owner)[0] == 400, "unknown mode")
     check(call("POST", "/api/game/module", {**delivery, "encryption": "none"}, cookie=owner)[0] == 400, "auth stays encrypted")
+    check(call("POST", "/api/game/module", {**delivery, "keyExchange": "ml_kem_9000"}, cookie=owner)[0] == 400, "unknown key exchange")
     check(call("POST", "/api/game/auth-method", {**method, "method": "pigeon"}, cookie=owner)[0] == 400, "unknown method")
     check(call("POST", "/api/game/auth-method", {**method, "enabled": "yes"}, cookie=owner)[0] == 400, "enabled is a boolean")
 
@@ -342,13 +347,84 @@ def test_players(owner, game_id):
     check(player("login", account)[0] == 403, "turning off stops logins")
 
 
+def aead_for(encryption, key):
+    if encryption == "chacha20_poly1305":
+        return ChaCha20Poly1305(key)
+
+    if encryption == "aes_256_gcm":
+        return AESGCM(key)
+
+    if encryption == "aes_128_gcm":
+        return AESGCM(key[:16])
+
+    if encryption == "aes_256_gcm_siv":
+        return AESGCMSIV(key)
+
+    if encryption == "aes_128_gcm_siv":
+        return AESGCMSIV(key[:16])
+
+    return Aria(key)
+
+
+class Aria:
+    """The test client has no ARIA, so it asks libcrypto directly."""
+
+    library = ctypes.CDLL("libcrypto.so.3")
+
+    def __init__(self, key):
+        self.key = key
+        self.library.EVP_CIPHER_fetch.restype = ctypes.c_void_p
+        self.library.EVP_CIPHER_fetch.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        self.library.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
+        self.library.EVP_EncryptInit_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        self.library.EVP_DecryptInit_ex.argtypes = self.library.EVP_EncryptInit_ex.argtypes
+        update = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int]
+        self.library.EVP_EncryptUpdate.argtypes = update
+        self.library.EVP_DecryptUpdate.argtypes = update
+        final = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+        self.library.EVP_EncryptFinal_ex.argtypes = final
+        self.library.EVP_DecryptFinal_ex.argtypes = final
+        self.library.EVP_CIPHER_CTX_ctrl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        self.library.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
+        self.cipher = self.library.EVP_CIPHER_fetch(None, b"ARIA-256-GCM", None)
+
+    def encrypt(self, nonce, data, aad):
+        context = self.library.EVP_CIPHER_CTX_new()
+        size = ctypes.c_int()
+        out = ctypes.create_string_buffer(len(data))
+        tag = ctypes.create_string_buffer(16)
+        self.library.EVP_EncryptInit_ex(context, self.cipher, None, self.key, nonce)
+        self.library.EVP_EncryptUpdate(context, None, ctypes.byref(size), aad, len(aad))
+        self.library.EVP_EncryptUpdate(context, out, ctypes.byref(size), data, len(data))
+        self.library.EVP_EncryptFinal_ex(context, tag, ctypes.byref(size))
+        self.library.EVP_CIPHER_CTX_ctrl(context, 0x10, 16, tag)
+        self.library.EVP_CIPHER_CTX_free(context)
+
+        return out.raw + tag.raw
+
+    def decrypt(self, nonce, sealed, aad):
+        context = self.library.EVP_CIPHER_CTX_new()
+        size = ctypes.c_int()
+        out = ctypes.create_string_buffer(len(sealed))
+        self.library.EVP_DecryptInit_ex(context, self.cipher, None, self.key, nonce)
+        self.library.EVP_CIPHER_CTX_ctrl(context, 0x11, 16, ctypes.create_string_buffer(sealed[-16:], 16))
+        self.library.EVP_DecryptUpdate(context, None, ctypes.byref(size), aad, len(aad))
+        self.library.EVP_DecryptUpdate(context, out, ctypes.byref(size), sealed[:-16], len(sealed) - 16)
+        written = size.value
+        status = self.library.EVP_DecryptFinal_ex(context, out, ctypes.byref(size))
+        self.library.EVP_CIPHER_CTX_free(context)
+        check(status == 1, "aria tag")
+
+        return out.raw[:written]
+
+
 class Link:
     """A game client of the Self protocol, it talks like an SDK would."""
 
     def __init__(self, session):
         self.id = bytes.fromhex(session["sessionId"])
         self.key = bytes.fromhex(session["key"])
-        self.aead = ChaCha20Poly1305(self.key) if session["encryption"] == "chacha20_poly1305" else AESGCM(self.key)
+        self.aead = aead_for(session["encryption"], self.key)
         self.counter = 0
         self.message = 0
 
@@ -433,15 +509,44 @@ class TcpLink(Link):
         return self.receive()[1]
 
 
-def open_link(key):
-    status, _, text = call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)
+def open_link(key, body=None):
+    status, _, text = call("POST", "/api/link/session", body or {}, extra=key, base=SECURE_BASE)
     check(status == 201, f"open a link, got {status} {text}")
 
     return json.loads(text)
 
 
+class CliKem:
+    """ML-KEM-512 isn't in the test client, the openssl tool holds the private key."""
+
+    def __init__(self, folder, algorithm, public_size):
+        self.key = f"{folder}/{algorithm}.pem"
+        self.folder = folder
+        subprocess.run(["openssl", "genpkey", "-algorithm", algorithm, "-out", self.key], check=True, stderr=subprocess.DEVNULL)
+        der = subprocess.run(["openssl", "pkey", "-in", self.key, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+        self.public = der[-public_size:]
+
+    def decapsulate(self, ciphertext):
+        with open(f"{self.folder}/wrapped", "wb") as file:
+            file.write(ciphertext)
+
+        subprocess.run(["openssl", "pkeyutl", "-decap", "-inkey", self.key, "-in", f"{self.folder}/wrapped", "-out", f"{self.folder}/secret"],
+                       check=True, stderr=subprocess.DEVNULL)
+
+        with open(f"{self.folder}/secret", "rb") as file:
+            return file.read()
+
+
+def kem_link(key, private, public):
+    session = open_link(key, {"publicKey": public.hex()})
+    secret = private(bytes.fromhex(session["ciphertext"]))
+    derived = HKDF(algorithm=SHA256(), length=32, salt=bytes.fromhex(session["key"]), info=b"anteiku link key").derive(secret)
+
+    return {**session, "key": derived.hex()}
+
+
 def set_auth(owner, game_id, **settings):
-    body = {"gameId": game_id, "module": "auth", "mode": "http", "delivery": "reliable", "encryption": "chacha20_poly1305", **settings}
+    body = {"gameId": game_id, "module": "auth", "mode": "http", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls", **settings}
     check(call("POST", "/api/game/module", body, cookie=owner)[0] == 200, "save auth settings")
 
 
@@ -452,6 +557,10 @@ def test_tls():
     check(status == 201, "blocking route over https")
     cookie = session_cookie(headers)
     check(call("GET", "/api/auth/me", cookie=cookie, base=SECURE_BASE)[0] == 200, "session over https")
+
+    hybrid = subprocess.run(["openssl", "s_client", "-connect", f"127.0.0.1:{TLS_PORT}", "-tls1_3", "-groups", "X25519MLKEM768"],
+                            input=b"", capture_output=True, timeout=5)
+    check(b"X25519MLKEM768" in hybrid.stdout + hybrid.stderr, "tls agrees on the hybrid group")
 
     plain = socket.create_connection(("127.0.0.1", TLS_PORT), timeout=2)
     plain.sendall(b"GET /api/hello HTTP/1.1\r\nHost: x\r\n\r\n")
@@ -573,6 +682,47 @@ def test_links():
         check(False, "wrong cipher gets no answer")
     except TimeoutError:
         pass
+
+    # Every cipher over UDP
+    for encryption in ["chacha20_poly1305", "aes_256_gcm", "aes_128_gcm", "aes_256_gcm_siv", "aes_128_gcm_siv", "aria_256_gcm"]:
+        set_auth(owner, game_id, mode="udp", encryption=encryption, delivery="reliable_unordered")
+        check(UdpLink(open_link(key)).call("auth.login", account)["status"] == 200, f"login with {encryption}")
+
+    # Every Kyber level, with a key that only the client can open
+    folder = tempfile.TemporaryDirectory()
+    small = CliKem(folder.name, "ML-KEM-512", 800)
+    medium = MLKEM768PrivateKey.generate()
+    large = MLKEM1024PrivateKey.generate()
+    levels = [("ml_kem_512", small.decapsulate, small.public, 768),
+              ("ml_kem_768", medium.decapsulate, medium.public_key().public_bytes_raw(), 1088),
+              ("ml_kem_1024", large.decapsulate, large.public_key().public_bytes_raw(), 1568)]
+
+    for name, private, public, size in levels:
+        set_auth(owner, game_id, mode="udp", keyExchange=name, delivery="reliable_unordered")
+
+        check(call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)[0] == 400, "kyber needs a public key")
+        check(call("POST", "/api/link/session", {"publicKey": "zz"}, extra=key, base=SECURE_BASE)[0] == 400, "public key is hex")
+        check(call("POST", "/api/link/session", {"publicKey": "ab" * 10}, extra=key, base=SECURE_BASE)[0] == 400, "public key has a size")
+
+        session = kem_link(key, private, public)
+        check(session["keyExchange"] == name and len(session["ciphertext"]) == size * 2, f"{name} ciphertext")
+        check(UdpLink(session).call("auth.login", account)["status"] == 200, f"login with {name}")
+
+        # The key that came over TLS alone isn't enough, this is the point of Kyber here
+        raw = open_link(key, {"publicKey": public.hex()})
+        tls_only = UdpLink(raw)
+        tls_only.socket.settimeout(0.3)
+        message_id, text = tls_only.request("auth.login", account)
+        tls_only.send(tls_only.seal(1, message_id, text))
+
+        try:
+            tls_only.receive()
+            check(False, "tls key alone opens nothing")
+        except TimeoutError:
+            pass
+
+    set_auth(owner, game_id, mode="tcp", keyExchange="ml_kem_1024", encryption="aes_256_gcm_siv")
+    check(TcpLink(kem_link(key, large.decapsulate, large.public_key().public_bytes_raw())).call("auth.login", account)["status"] == 200, "kyber over tcp")
 
     # TCP
     set_auth(owner, game_id, mode="tcp")

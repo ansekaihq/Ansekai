@@ -19,7 +19,9 @@ constexpr std::array<std::string_view, 2> kAuthDeliveries = {"reliable", "reliab
 
 constexpr std::array<std::string_view, 1> kAuthMethods = {"email_password"};
 constexpr std::array<std::string_view, 3> kModes = {"http", "tcp", "udp"};
-constexpr std::array<std::string_view, 2> kEncryptions = {"chacha20_poly1305", "aes_256_gcm"};
+constexpr std::array<std::string_view, 6> kEncryptions = {"chacha20_poly1305", "aes_256_gcm",     "aes_128_gcm",
+                                                         "aes_256_gcm_siv",   "aes_128_gcm_siv", "aria_256_gcm"};
+constexpr std::array<std::string_view, 4> kKeyExchanges = {"tls", "ml_kem_512", "ml_kem_768", "ml_kem_1024"};
 
 // Only the owner reaches a row, the same query answers for a game of someone else and for no game
 constexpr const char *kOwnedGame = "SELECT 1 FROM games WHERE id = $1 AND owner_id = $2";
@@ -57,6 +59,14 @@ bool anteiku::games::known_encryption(std::string_view encryption)
 }
 
 /**
+ * Check a key exchange
+ */
+bool anteiku::games::known_key_exchange(std::string_view key_exchange)
+{
+    return std::ranges::contains(kKeyExchanges, key_exchange);
+}
+
+/**
  * Check a delivery guarantee that a module can ask for
  */
 bool anteiku::games::allowed_delivery(std::string_view module, std::string_view delivery)
@@ -79,7 +89,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
 {
     auto rows = database.query("SELECT g.id, g.name, g.genre, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
                                "COALESCE(m.mode, 'http'), COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
-                               "COALESCE(a.enabled, false) "
+                               "COALESCE(m.key_exchange, 'tls'), COALESCE(a.enabled, false) "
                                "FROM games g "
                                "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = 'auth' "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
@@ -93,24 +103,24 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
 
     const auto &row = rows.front();
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8] == "t"};
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8], *row[9] == "t"};
 }
 
 /**
  * Set the settings of a module
  */
 bool anteiku::games::set_module(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
-                                const std::string &mode, const std::string &delivery, const std::string &encryption)
+                                const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange)
 {
     if (!owns_game(database, owner_id, game_id))
     {
         return false;
     }
 
-    database.query("INSERT INTO game_modules (game_id, module, mode, delivery, encryption) VALUES ($1, $2, $3, $4, $5) "
-                   "ON CONFLICT (game_id, module) DO UPDATE SET "
-                   "mode = EXCLUDED.mode, delivery = EXCLUDED.delivery, encryption = EXCLUDED.encryption",
-                   {game_id, module, mode, delivery, encryption});
+    database.query("INSERT INTO game_modules (game_id, module, mode, delivery, encryption, key_exchange) VALUES ($1, $2, $3, $4, $5, $6) "
+                   "ON CONFLICT (game_id, module) DO UPDATE SET mode = EXCLUDED.mode, delivery = EXCLUDED.delivery, "
+                   "encryption = EXCLUDED.encryption, key_exchange = EXCLUDED.key_exchange",
+                   {game_id, module, mode, delivery, encryption, key_exchange});
 
     return true;
 }

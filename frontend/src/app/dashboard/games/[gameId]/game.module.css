@@ -109,7 +109,7 @@
 }
 
 .modal {
-  width: min(calc(100% - 2rem), 42rem);
+  width: min(calc(100% - 2rem), 46rem);
   max-height: calc(100dvh - 2rem);
   margin: auto;
   padding: 0;
@@ -364,6 +364,13 @@
 .group {
   margin: 1.25rem 0 0.1rem;
   font-size: 1.1rem;
+}
+
+.subgroup {
+  margin: 0.75rem 0 0.35rem;
+  font-family: var(--body);
+  font-size: 0.92rem;
+  font-weight: 600;
 }
 
 .group + .hint {

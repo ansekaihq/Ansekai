@@ -18,7 +18,8 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
     redirect("/dashboard");
   }
 
-  const mode = game.modules.auth.mode;
+  const { mode, keyExchange } = game.modules.auth;
+  const quantum = keyExchange !== "tls";
 
   const login = `curl -X POST $ANTEIKU_URL/api/players/login \\
   -H "Content-Type: application/json" \\
@@ -28,7 +29,7 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
   const link = `curl -X POST https://$ANTEIKU_HOST:4443/api/link/session \\
   -H "Content-Type: application/json" \\
   -H "X-Anteiku-Key: ${game.apiKey}" \\
-  -d '{}'`;
+  -d '${quantum ? '{"publicKey":"<ML-KEM public key as hex>"}' : "{}"}'`;
 
   return (
     <>
@@ -46,7 +47,7 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
         <p className={styles.hint}>
           {mode === "http"
             ? "Engine SDKs aren't out yet, any game can call the API over HTTP."
-            : `Engine SDKs aren't out yet. This call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.`}
+            : `Engine SDKs aren't out yet. This call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.${quantum ? " Open the ciphertext with your private key and join it to the key with HKDF-SHA256." : ""}`}
         </p>
         <pre className={styles.snippet}>
           <code>{mode === "http" ? login : link}</code>

@@ -1,4 +1,4 @@
-import type { ModuleDelivery, ModuleEncryption, ModuleMode } from "@/lib/auth";
+import type { ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode } from "@/lib/auth";
 
 // The menu of a game, every new module adds a line here
 export const gameModules: { id: string; label: string; path: string; deliveries: ModuleDelivery[] }[] = [
@@ -14,6 +14,17 @@ export const modes: { id: ModuleMode; label: string; text: string }[] = [
 export const encryptions: { id: ModuleEncryption; label: string; text: string }[] = [
   { id: "chacha20_poly1305", label: "ChaCha20-Poly1305", text: "The default, fast on every device." },
   { id: "aes_256_gcm", label: "AES-256-GCM", text: "Fast on chips with AES support." },
+  { id: "aes_128_gcm", label: "AES-128-GCM", text: "A little faster, a shorter key." },
+  { id: "aes_256_gcm_siv", label: "AES-256-GCM-SIV", text: "Stays safe if a nonce ever repeats." },
+  { id: "aes_128_gcm_siv", label: "AES-128-GCM-SIV", text: "The same with a shorter key." },
+  { id: "aria_256_gcm", label: "ARIA-256-GCM", text: "The Korean standard, for local rules." },
+];
+
+export const keyExchanges: { id: ModuleKeyExchange; label: string; text: string }[] = [
+  { id: "tls", label: "TLS", text: "The key travels inside TLS, nothing more to do." },
+  { id: "ml_kem_512", label: "ML-KEM-512 (Kyber512)", text: "Level 1, the smallest messages." },
+  { id: "ml_kem_768", label: "ML-KEM-768 (Kyber768)", text: "Level 3, the recommended balance." },
+  { id: "ml_kem_1024", label: "ML-KEM-1024 (Kyber1024)", text: "Level 5, the strongest." },
 ];
 
 export const deliveries: { id: ModuleDelivery; label: string; text: string }[] = [

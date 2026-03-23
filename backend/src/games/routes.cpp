@@ -164,7 +164,7 @@ namespace
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", {{"mode", game->auth_mode}, {"delivery", game->auth_delivery}, {"encryption", game->auth_encryption}}}}},
+                     {"modules", {{"auth", {{"mode", game->auth_mode}, {"delivery", game->auth_delivery}, {"encryption", game->auth_encryption}, {"keyExchange", game->auth_key_exchange}}}}},
                      {"authMethods", {{"emailPassword", game->email_password}}}};
 
         return {.body = json{{"game", body}}.dump()};
@@ -191,6 +191,7 @@ namespace
         std::string mode = text_field(body, "mode");
         std::string delivery = text_field(body, "delivery");
         std::string encryption = text_field(body, "encryption");
+        std::string key_exchange = text_field(body, "keyExchange");
 
         if (!anteiku::games::known_module(module))
         {
@@ -212,7 +213,12 @@ namespace
             return error_response(400, "invalid_encryption");
         }
 
-        if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption))
+        if (!anteiku::games::known_key_exchange(key_exchange))
+        {
+            return error_response(400, "invalid_key_exchange");
+        }
+
+        if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange))
         {
             return error_response(404, "game_not_found");
         }
