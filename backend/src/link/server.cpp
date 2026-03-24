@@ -47,6 +47,7 @@ constexpr std::size_t kMaxFrame = 16 * 1024;
 
 constexpr uint8_t kRequest = 1;
 constexpr uint8_t kResponse = 2;
+constexpr uint8_t kPush = 3;
 constexpr uint8_t kFromClient = 0;
 constexpr uint8_t kFromServer = 1;
 
@@ -153,13 +154,13 @@ namespace
         connection->second.stream.write(std::move(*buffer));
     }
 
-    void send_message(State &state, Session &session, uint32_t id, std::string_view text)
+    void send_message(State &state, Session &session, uint8_t kind, uint32_t id, std::string_view text)
     {
         std::string header(1, static_cast<char>(kVersion));
         header += session.id;
         put_number(header, ++session.send_counter, 8);
 
-        std::string message(1, static_cast<char>(kResponse));
+        std::string message(1, static_cast<char>(kind));
         put_number(message, id, 4);
         message += text;
 
@@ -195,7 +196,7 @@ namespace
             session->next_id = id + 1;
         }
 
-        send_message(state, *session, id, answer);
+        send_message(state, *session, kResponse, id, answer);
 
         session->responses.insert_or_assign(id, std::move(answer));
 
@@ -207,16 +208,36 @@ namespace
         run_waiting(state, session);
     }
 
+    // The push runs on any thread, the session is only touched on the thread of the loop
+    std::shared_ptr<anteiku::realtime::Channel> open_channel(State &state, const std::shared_ptr<Session> &session)
+    {
+        return anteiku::realtime::hub().channel(session->game_id, [&state, weak = std::weak_ptr<Session>(session)](const std::string &text)
+        {
+            state.loop.post([&state, weak, text]
+            {
+                if (auto session = weak.lock())
+                {
+                    send_message(state, *session, kPush, 0, text);
+                }
+            });
+        });
+    }
+
     // Run the message on the thread pool, the answer comes back to the thread of the loop
     void run_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, std::string text)
     {
         session->running.insert(id);
 
+        if (!session->channel)
+        {
+            session->channel = open_channel(state, session);
+        }
+
         const char *transport = session->via == Transport::Tcp ? "tcp" : "udp";
 
-        bool accepted = state.blocking.submit([&state, session, id, transport, ip = session->ip, text = std::move(text)]
+        bool accepted = state.blocking.submit([&state, session, id, transport, ip = session->ip, channel = session->channel, text = std::move(text)]
         {
-            auto answer = std::make_shared<std::string>(state.handler(session->game_id, transport, ip, text));
+            auto answer = std::make_shared<std::string>(state.handler(session->game_id, transport, ip, channel, text));
 
             state.loop.post([&state, session, id, answer]
             {
@@ -244,7 +265,7 @@ namespace
         // The answer of this one was lost
         if (auto answer = session->responses.find(id); answer != session->responses.end())
         {
-            send_message(state, *session, id, answer->second);
+            send_message(state, *session, kResponse, id, answer->second);
             return;
         }
 

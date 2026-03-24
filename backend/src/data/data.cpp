@@ -25,6 +25,7 @@ using json = nlohmann::json;
  */
 constexpr std::size_t kMaxKeySize = 128;
 constexpr int kMaxKeysPerPlayer = 100;
+constexpr int kMaxValueDepth = 32;
 
 #define ANTEIKU_ENTRY_COLUMNS "key, value::text, version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
@@ -71,6 +72,45 @@ bool anteiku::data::valid_key(std::string_view key)
     {
         return std::isalnum(letter) != 0 || letter == '_' || letter == '-' || letter == '.' || letter == ':';
     });
+}
+
+/**
+ * Can PostgreSQL keep this JSON
+ */
+bool anteiku::data::storable(const json &value, int depth)
+{
+    if (depth > kMaxValueDepth)
+    {
+        return false;
+    }
+
+    if (value.is_string())
+    {
+        return !value.get_ref<const std::string &>().contains('\0');
+    }
+
+    if (value.is_object())
+    {
+        for (const auto &[key, item] : value.items())
+        {
+            if (key.contains('\0') || !storable(item, depth + 1))
+            {
+                return false;
+            }
+        }
+    }
+    else if (value.is_array())
+    {
+        for (const json &item : value)
+        {
+            if (!storable(item, depth + 1))
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 /**

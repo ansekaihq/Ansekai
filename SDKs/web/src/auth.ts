@@ -97,15 +97,15 @@ export class Auth {
   }
 
   // Other modules call through here, a session that the server ended is gone everywhere
-  async call(method: string, params: Record<string, unknown>): Promise<unknown> {
+  async call(method: string, params: Record<string, unknown>, needsPlayer = true): Promise<unknown> {
     const token = await this.token();
 
-    if (!token) {
+    if (!token && needsPlayer) {
       throw new AnteikuError("not_signed_in");
     }
 
     try {
-      return await this.connection.send({ method, params, token });
+      return await this.connection.send({ method, params, token: token ?? undefined });
     } catch (error) {
       if (error instanceof AnteikuError && (error.code === "not_signed_in" || error.code === "token_expired")) {
         await this.finish();

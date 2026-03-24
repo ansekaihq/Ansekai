@@ -5,6 +5,7 @@
 #include "anteiku/data/routes.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
+#include "anteiku/realtime/routes.hpp"
 #include "anteiku/limits/limits.hpp"
 #include "anteiku/link/cipher.hpp"
 #include "anteiku/link/kem.hpp"
@@ -436,7 +437,8 @@ void anteiku::players::add_routes(Router &router, const Config &config, SessionT
 /**
  * Answer a message that came from the link server
  */
-std::string anteiku::players::link_call(const std::string &game_id, std::string_view transport, std::string_view ip, std::string_view message)
+std::string anteiku::players::link_call(const std::string &game_id, std::string_view transport, std::string_view ip,
+                                        const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
 {
     std::string protocol;
 
@@ -463,8 +465,10 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         }
 
         std::string method = text_field(body, "method");
-        bool data_call = method.starts_with("data.");
-        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call ? "data" : "auth");
+        std::string module = method.substr(0, method.find('.'));
+        bool data_call = module == "data";
+        bool realtime_call = module == "realtime";
+        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call || realtime_call ? module : "auth");
 
         if (!access)
         {
@@ -478,6 +482,12 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
 
         if (Response stop = refused(*access, ip); stop.status != 0)
         {
+            // A client that lost its access must not keep hearing, the ping brings it here
+            if (realtime_call && stop.status == 403 && channel)
+            {
+                channel->clear();
+            }
+
             return reply(stop);
         }
 
@@ -488,6 +498,11 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (data_call)
         {
             return reply(anteiku::data::client_call(*access, method, values, token));
+        }
+
+        if (realtime_call)
+        {
+            return reply(anteiku::realtime::client_call(*access, method, values, token, channel));
         }
 
         if (method == "auth.register")
@@ -518,4 +533,51 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
 
         return reply(error_response(500, "server_error"));
     }
+}
+
+/**
+ * Answer an upgrade to a WebSocket
+ */
+Response anteiku::players::socket_accept(const Request &request, std::string &game_id)
+{
+    // A browser can't add headers to a WebSocket, the key comes in the address
+    std::string module = request.query_value("module");
+    std::string key = request.query_value("key");
+
+    if (module.empty())
+    {
+        module = "realtime";
+    }
+
+    if (!anteiku::games::known_module(module))
+    {
+        return error_response(400, "invalid_module");
+    }
+
+    auto access = anteiku::players::find_access(anteiku::db::thread_connection(), key, module);
+
+    if (!access)
+    {
+        return error_response(401, "invalid_key");
+    }
+
+    if (Response stop = refused(*access, request.peer); stop.status != 0)
+    {
+        return stop;
+    }
+
+    game_id = access->game_id;
+
+    return {.status = 0};
+}
+
+/**
+ * Answer a message that came from a WebSocket
+ */
+std::string anteiku::players::socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
+{
+    json body = json::parse(message, nullptr, false);
+    json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
+
+    return R"({"id":)" + id.dump() + R"(,"reply":)" + anteiku::players::link_call(game_id, "websocket", ip, channel, message) + "}";
 }

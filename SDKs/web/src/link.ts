@@ -4,7 +4,7 @@ import { connect, type Socket as TcpSocket } from "node:net";
 
 import { AnteikuError } from "./errors.js";
 import { request, type HttpOptions } from "./http.js";
-import type { Answer, Call, Transport } from "./transport.js";
+import { toAnswer, type Answer, type Call, type LiveEvents, type Transport } from "./transport.js";
 
 // The Self protocol, only Node loads this file because a browser has no TCP or UDP sockets
 
@@ -20,6 +20,7 @@ const headerSize = 25;
 const tagSize = 16;
 const requestKind = 1;
 const responseKind = 2;
+const pushKind = 3;
 const resendMs = 250;
 
 const ciphers: Record<string, { name: string; keySize: number }> = {
@@ -75,7 +76,7 @@ class Sealer {
   }
 
   // A packet that fails the tag gives nothing
-  open(packet: Buffer): { id: number; text: string } | null {
+  open(packet: Buffer): { kind: number; id: number; text: string } | null {
     if (packet.length < headerSize + tagSize + 5) {
       return null;
     }
@@ -92,21 +93,11 @@ class Sealer {
 
       const message = Buffer.concat([cipher.update(sealed), cipher.final()]);
 
-      return message[0] === responseKind ? { id: message.readUInt32BE(1), text: message.subarray(5).toString() } : null;
+      return { kind: message[0] ?? 0, id: message.readUInt32BE(1), text: message.subarray(5).toString() };
     } catch {
       return null;
     }
   }
-}
-
-function toAnswer(text: string): Answer {
-  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Answer["protocol"] };
-
-  if (answer.status >= 400) {
-    throw new AnteikuError(answer.body.error ?? "server_error", answer.status, answer.body.retryAfter ?? 0);
-  }
-
-  return answer.protocol ? { body: answer.body, protocol: answer.protocol } : { body: answer.body };
 }
 
 abstract class LinkTransport implements Transport {
@@ -115,6 +106,7 @@ abstract class LinkTransport implements Transport {
   protected readonly sealer: Sealer;
   protected readonly pending = new Map<number, Pending>();
   private readonly timeoutMs: number;
+  protected events: LiveEvents | null = null;
   private nextId = 1;
 
   constructor(session: Session, timeoutMs: number) {
@@ -127,6 +119,10 @@ abstract class LinkTransport implements Transport {
 
   // UDP can lose a message, TCP can't
   protected readonly resends: boolean = false;
+
+  listen(events: LiveEvents | null) {
+    this.events = events;
+  }
 
   send(call: Call): Promise<Answer> {
     const id = this.nextId++;
@@ -152,6 +148,15 @@ abstract class LinkTransport implements Transport {
     const message = this.sealer.open(packet);
 
     if (!message) {
+      return;
+    }
+
+    if (message.kind === pushKind) {
+      this.events?.push(message.text);
+      return;
+    }
+
+    if (message.kind !== responseKind) {
       return;
     }
 
@@ -232,6 +237,7 @@ class TcpTransport extends LinkTransport {
     this.socket = connect(session.tcpPort, host);
     this.socket.on("data", (data) => this.read(data));
     this.socket.on("error", () => {});
+    this.socket.on("close", () => this.events?.lost());
     this.socket.unref();
   }
 

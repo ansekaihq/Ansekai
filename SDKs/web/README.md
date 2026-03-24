@@ -27,14 +27,14 @@ The Auth module of the game must have the email and password method on.
 
 ## Connections
 
-Every module answers on every connection. A client starts on HTTP, and when the server says that a module wants TCP or UDP the next calls move there by themselves. `anteiku.protocol` is the connection in use, `anteiku.preferredProtocol` is the one the module asked for.
+Every module answers on every connection. A client starts on HTTP, and when the server says that a module wants WebSocket, TCP or UDP the next calls move there by themselves. `anteiku.protocol` is the connection in use, `anteiku.preferredProtocol` is the one the module asked for.
 
 | Runs on | HTTP | TCP | UDP |
 | --- | --- | --- | --- |
 | Browser | Yes | No | No |
 | Node | Yes | Yes | Yes |
 
-A browser can't open TCP or UDP sockets, so it stays on HTTP. Node needs an `https` url, keys only leave over TLS. A game with AES-GCM-SIV or ML-KEM stays on HTTP in Node too, for now. A failed move never breaks a call, the client keeps the connection it has. In Node, call `anteiku.close()` when you are done.
+A browser can't open TCP or UDP sockets, so it stays on HTTP or moves to WebSocket. `realtime.subscribe` always keeps a connection open, it uses the one the module wants and WebSocket if that one is HTTP or out of reach. It reconnects by itself and only asks for what it missed. Node needs an `https` url, keys only leave over TLS. A game with AES-GCM-SIV or ML-KEM stays on HTTP in Node too, for now. A failed move never breaks a call, the client keeps the connection it has. In Node, call `anteiku.close()` when you are done.
 
 ## Auth
 
@@ -52,6 +52,11 @@ A browser can't open TCP or UDP sockets, so it stays on HTTP. Node needs an `htt
 | `data.set(key, value)` | Saves any JSON value. `{ version }` refuses the write if the key changed, `version: 0` only creates |
 | `data.delete(key)` | Deletes a key, it takes `{ version }` too |
 | `data.increment(key, by)` | Adds to a number in one step, two devices can't lose each other's change |
+| `realtime.get(path)` | Reads a value that the whole game shares, `null` if it isn't there |
+| `realtime.list(path)` | Reads the values at and under a path, `{ after, limit }` gives the next page |
+| `realtime.subscribe(path, listener)` | Calls the listener with what is there now and with every change at and under the path, the result stops it |
+| `realtime.set(path, value)` | Saves a value on a `shared` path, it takes `{ version }` like `data.set` |
+| `realtime.delete(path)` | Deletes a value on a `shared` path |
 
 ## Errors
 

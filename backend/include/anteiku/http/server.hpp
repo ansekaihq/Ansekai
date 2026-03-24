@@ -2,12 +2,15 @@
 
 #include "anteiku/core/thread_pool.hpp"
 #include "anteiku/http/router.hpp"
+#include "anteiku/realtime/hub.hpp"
 #include "anteiku/tls/tls.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace anteiku::http
 {
@@ -24,6 +27,16 @@ namespace anteiku::http
         uint16_t tls_port = 4443;
     };
 
+    // WebSocket clients, both functions run on the thread pool
+    struct Sockets
+    {
+        // Answer an upgrade, status zero with the game filled in means yes
+        std::function<Response(const Request &request, std::string &game_id)> accept;
+
+        // Run a message and give the text to send back
+        std::function<std::string(const std::string &game_id, std::string_view ip, const std::shared_ptr<realtime::Channel> &channel, std::string_view message)> message;
+    };
+
     // Get the address of the other side of a socket, empty if the system doesn't know
     std::string peer_address(int fd);
 
@@ -36,6 +49,9 @@ namespace anteiku::http
         // Get the routes, they must be ready before run()
         Router &router();
 
+        // Set what serves WebSocket clients, it must be ready before run()
+        void set_sockets(Sockets sockets);
+
         // Serve until the process ends
         void run();
 
@@ -45,6 +61,7 @@ namespace anteiku::http
 
         ServerOptions options_;
         Router router_;
+        Sockets sockets_;
         core::ThreadPool blocking_;
         std::unique_ptr<tls::Context> tls_;
     };

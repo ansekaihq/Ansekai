@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { DataAccess } from "@/lib/auth";
 
 import styles from "../game.module.css";
-import { EntryEditor, type Editing } from "./entry-editor";
+import { ValueEditor, type Editing } from "../value-editor";
 
 type Player = { id: string; email: string };
 
@@ -124,7 +124,7 @@ export function DataBrowser({ gameId }: { gameId: string }) {
           <>
             <div className={styles.cardHead}>
               <h2>{player.email}</h2>
-              <button className={styles.addRule} type="button" onClick={() => setEditing({ entry: null })}>
+              <button className={styles.addRule} type="button" onClick={() => setEditing({ start: "" })}>
                 + Add key
               </button>
             </div>
@@ -135,7 +135,7 @@ export function DataBrowser({ gameId }: { gameId: string }) {
               <ul className={styles.playerPick} aria-label="Saved keys">
                 {entries.map((entry) => (
                   <li key={entry.key}>
-                    <button className={styles.dataRow} type="button" onClick={() => setEditing({ entry })}>
+                    <button className={styles.dataRow} type="button" onClick={() => setEditing({ name: entry.key, value: entry.value, version: entry.version })}>
                       <code>{entry.key}</code>
                       <code>{JSON.stringify(entry.value)}</code>
                       <span className={accessStyle[entry.access]}>{entry.access}</span>
@@ -149,7 +149,17 @@ export function DataBrowser({ gameId }: { gameId: string }) {
 
         {failed && <p className={styles.error}>Couldn&apos;t load that. Try again.</p>}
 
-        {player && editing && <EntryEditor gameId={gameId} playerId={player.id} editing={editing} onClose={() => setEditing(null)} onChanged={() => setVersion(version + 1)} />}
+        {player && editing && (
+          <ValueEditor
+            endpoint="/api/game/data"
+            target={{ gameId, playerId: player.id }}
+            field="key"
+            placeholder="gold"
+            editing={editing}
+            onClose={() => setEditing(null)}
+            onChanged={() => setVersion(version + 1)}
+          />
+        )}
       </section>
     </div>
   );

@@ -1,0 +1,566 @@
+#include "anteiku/realtime/routes.hpp"
+
+#include "anteiku/auth/routes.hpp"
+#include "anteiku/data/data.hpp"
+#include "anteiku/db/database.hpp"
+#include "anteiku/games/modules.hpp"
+#include "anteiku/players/routes.hpp"
+#include "anteiku/realtime/realtime.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <optional>
+#include <string>
+
+/**
+ * Usings
+ */
+using anteiku::http::error_response;
+using anteiku::http::Request;
+using anteiku::http::Response;
+using anteiku::http::RouteMode;
+using anteiku::http::Router;
+using anteiku::players::GameAccess;
+using anteiku::players::Player;
+using anteiku::players::SessionState;
+using anteiku::realtime::Access;
+using anteiku::realtime::Change;
+using anteiku::realtime::Channel;
+using anteiku::realtime::Child;
+using anteiku::realtime::Missed;
+using anteiku::realtime::Node;
+using anteiku::realtime::Rules;
+using anteiku::realtime::Write;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr std::size_t kMaxValueSize = 4 * 1024; // Big values belong in smaller paths
+constexpr std::size_t kMaxRules = 200;
+constexpr int kDefaultPage = 100;
+constexpr int kMaxPage = 200;
+
+namespace
+{
+    const char *access_name(Access access)
+    {
+        switch (access)
+        {
+        case Access::Players:
+            return "players";
+        case Access::Shared:
+            return "shared";
+        case Access::Server:
+            return "server";
+        case Access::Public:
+            break;
+        }
+
+        return "public";
+    }
+
+    bool is_uuid(std::string_view text)
+    {
+        if (text.size() != 36)
+        {
+            return false;
+        }
+
+        for (std::size_t index = 0; index < text.size(); index++)
+        {
+            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+
+            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    std::string text_field(const json &body, const char *name)
+    {
+        auto field = body.find(name);
+
+        return field != body.end() && field->is_string() ? field->get<std::string>() : "";
+    }
+
+    json node_json(const Node &node, Access access)
+    {
+        return {{"path", node.path},
+                {"value", json::parse(node.value)},
+                {"version", node.version},
+                {"updatedAt", node.updated_at},
+                {"access", access_name(access)}};
+    }
+
+    // Empty version means that the client didn't ask for a check
+    bool read_version(const json &params, std::optional<int64_t> &version)
+    {
+        auto field = params.find("version");
+
+        if (field == params.end() || field->is_null())
+        {
+            return true;
+        }
+
+        if (!field->is_number_integer() || field->get<int64_t>() < 0)
+        {
+            return false;
+        }
+
+        version = field->get<int64_t>();
+
+        return true;
+    }
+
+    bool can_read(Access access, bool signed_in)
+    {
+        return access == Access::Public || (signed_in && access != Access::Server);
+    }
+
+    // Listeners hear it only after the write is safe, a module that is closed to clients stays quiet
+    void announce(const std::string &game_id, const Rules &rules, bool sdk_access, const Change &change)
+    {
+        if (sdk_access)
+        {
+            anteiku::realtime::hub().publish(game_id, change.path, anteiku::realtime::reader_of(rules.access_of(change.path)), anteiku::realtime::change_text(change));
+        }
+    }
+
+    Response write_value(const std::string &game_id, const Rules &rules, bool sdk_access, const std::string &path, const json &params)
+    {
+        auto value = params.find("value");
+
+        if (value == params.end() || !anteiku::data::storable(*value))
+        {
+            return error_response(400, "invalid_value");
+        }
+
+        std::optional<int64_t> version;
+
+        if (!read_version(params, version))
+        {
+            return error_response(400, "invalid_version");
+        }
+
+        std::string text = value->dump();
+
+        if (text.size() > kMaxValueSize)
+        {
+            return error_response(413, "value_too_large");
+        }
+
+        Node node;
+
+        switch (anteiku::realtime::set_node(anteiku::db::thread_connection(), game_id, path, text, version, node))
+        {
+        case Write::VersionConflict:
+            return error_response(409, "version_conflict");
+        case Write::TooManyPaths:
+            return error_response(403, "too_many_paths");
+        case Write::Done:
+            break;
+        }
+
+        announce(game_id, rules, sdk_access, {node.version, path, text});
+
+        return {.body = json{{"node", node_json(node, rules.access_of(path))}}.dump()};
+    }
+
+    Response remove_value(const std::string &game_id, const Rules &rules, bool sdk_access, const std::string &path, const json &params)
+    {
+        std::optional<int64_t> version;
+
+        if (!read_version(params, version))
+        {
+            return error_response(400, "invalid_version");
+        }
+
+        auto revision = anteiku::realtime::delete_node(anteiku::db::thread_connection(), game_id, path, version);
+
+        if (!revision)
+        {
+            return error_response(version ? 409 : 404, version ? "version_conflict" : "path_not_found");
+        }
+
+        announce(game_id, rules, sdk_access, {*revision, path, std::nullopt});
+
+        return {.body = "{}"};
+    }
+
+    // Everything that the player can read at and under a path, one page of it
+    json read_page(const std::string &game_id, const Rules &rules, const std::string &prefix, const std::string &after, int limit, bool signed_in)
+    {
+        auto nodes = anteiku::realtime::list_nodes(anteiku::db::thread_connection(), game_id, prefix, after, limit + 1);
+        bool more = static_cast<int>(nodes.size()) > limit;
+
+        if (more)
+        {
+            nodes.resize(limit);
+        }
+
+        json entries = json::array();
+
+        for (const Node &node : nodes)
+        {
+            if (Access access = rules.access_of(node.path); can_read(access, signed_in))
+            {
+                entries.push_back(node_json(node, access));
+            }
+        }
+
+        json page = {{"entries", entries}};
+
+        page["next"] = more ? json(nodes.back().path) : json(nullptr);
+
+        return page;
+    }
+
+    bool valid_prefix(const std::string &prefix)
+    {
+        return prefix.empty() || anteiku::realtime::valid_path(prefix);
+    }
+
+    // The calls of a live connection
+    Response live_call(const GameAccess &access, const Rules &rules, std::string_view method, const json &params, bool signed_in, Channel &channel)
+    {
+        auto &database = anteiku::db::thread_connection();
+
+        channel.set_player(signed_in);
+
+        if (method == "realtime.ping")
+        {
+            return {.body = json{{"revision", anteiku::realtime::current_revision(database, access.game_id)}}.dump()};
+        }
+
+        std::string path = text_field(params, "path");
+
+        if (!valid_prefix(path))
+        {
+            return error_response(400, "invalid_path");
+        }
+
+        if (method == "realtime.unsubscribe")
+        {
+            channel.unsubscribe(path);
+
+            return {.body = "{}"};
+        }
+
+        // The channel listens first, a write during the read can only arrive twice and never go missing
+        if (!channel.subscribe(path))
+        {
+            return error_response(403, "too_many_subscriptions");
+        }
+
+        int64_t revision = anteiku::realtime::current_revision(database, access.game_id);
+        json page = read_page(access.game_id, rules, path, "", kMaxPage, signed_in);
+
+        page["revision"] = revision;
+
+        return {.body = page.dump()};
+    }
+
+    Response open_call(const GameAccess &access, const Rules &rules, std::string_view method, const json &params, bool signed_in, Response no_player)
+    {
+        auto &database = anteiku::db::thread_connection();
+
+        if (method == "realtime.sync")
+        {
+            auto since = params.find("since");
+
+            if (since == params.end() || !since->is_number_integer() || since->get<int64_t>() < 0)
+            {
+                return error_response(400, "invalid_revision");
+            }
+
+            Missed missed = anteiku::realtime::missed_changes(database, access.game_id, since->get<int64_t>());
+            json changes = json::array();
+
+            for (const Change &change : missed.changes)
+            {
+                if (can_read(rules.access_of(change.path), signed_in))
+                {
+                    changes.push_back(json::parse(anteiku::realtime::change_text(change)));
+                }
+            }
+
+            return {.body = json{{"revision", missed.revision}, {"reset", missed.reset}, {"changes", changes}}.dump()};
+        }
+
+        if (method == "realtime.list")
+        {
+            std::string path = text_field(params, "path");
+            std::string after = text_field(params, "after");
+            auto limit = params.find("limit");
+
+            if (!valid_prefix(path) || !valid_prefix(after))
+            {
+                return error_response(400, "invalid_path");
+            }
+
+            if (limit != params.end() && (!limit->is_number_integer() || limit->get<int64_t>() < 1))
+            {
+                return error_response(400, "invalid_limit");
+            }
+
+            int size = limit == params.end() ? kDefaultPage : static_cast<int>(std::min<int64_t>(limit->get<int64_t>(), kMaxPage));
+
+            return {.body = read_page(access.game_id, rules, path, after, size, signed_in).dump()};
+        }
+
+        std::string path = text_field(params, "path");
+
+        if (!anteiku::realtime::valid_path(path))
+        {
+            return error_response(400, "invalid_path");
+        }
+
+        Access rule = rules.access_of(path);
+
+        if (method == "realtime.get")
+        {
+            // A hidden path looks the same as a path that isn't there
+            if (rule == Access::Server)
+            {
+                return error_response(404, "path_not_found");
+            }
+
+            if (!signed_in && rule != Access::Public)
+            {
+                return no_player;
+            }
+
+            auto node = anteiku::realtime::get_node(database, access.game_id, path);
+
+            if (!node)
+            {
+                return error_response(404, "path_not_found");
+            }
+
+            return {.body = json{{"node", node_json(*node, rule)}}.dump()};
+        }
+
+        if (method == "realtime.set" || method == "realtime.delete")
+        {
+            if (rule != Access::Shared)
+            {
+                return error_response(403, "read_only_path");
+            }
+
+            if (!signed_in)
+            {
+                return no_player;
+            }
+
+            return method == "realtime.set" ? write_value(access.game_id, rules, access.sdk_access, path, params) : remove_value(access.game_id, rules, access.sdk_access, path, params);
+        }
+
+        return error_response(404, "unknown_method");
+    }
+
+    Response http_call(const Request &request, std::string_view method)
+    {
+        json params = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !params.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto access = anteiku::players::request_access(request, "realtime");
+
+        if (!access)
+        {
+            return error_response(401, "invalid_key");
+        }
+
+        if (Response stop = anteiku::players::check_gate(*access, request.peer); stop.status != 0)
+        {
+            return anteiku::players::name_protocol(std::move(stop), *access);
+        }
+
+        return anteiku::players::name_protocol(anteiku::realtime::client_call(*access, method, params, anteiku::players::request_token(request), nullptr), *access);
+    }
+
+    // The panel: the owner of the game reaches every path, the rules are for clients
+    struct PanelGame
+    {
+        std::string id;
+        Rules rules;
+        bool sdk_access;
+    };
+
+    std::optional<PanelGame> panel_game(const Request &request, const std::string &game_id)
+    {
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user || !is_uuid(game_id))
+        {
+            return std::nullopt;
+        }
+
+        auto detail = anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game_id);
+
+        if (!detail)
+        {
+            return std::nullopt;
+        }
+
+        return PanelGame{game_id, anteiku::realtime::parse_rules(detail->realtime.settings), detail->realtime.sdk_access};
+    }
+
+    Response panel_list(const Request &request)
+    {
+        auto game = panel_game(request, request.query_value("id"));
+        std::string prefix = request.query_value("path");
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        if (!valid_prefix(prefix))
+        {
+            return error_response(400, "invalid_path");
+        }
+
+        json children = json::array();
+
+        for (const Child &child : anteiku::realtime::list_children(anteiku::db::thread_connection(), game->id, prefix))
+        {
+            json line = {{"name", child.name}, {"path", prefix.empty() ? child.name : prefix + "/" + child.name}, {"paths", child.paths}};
+
+            line["node"] = child.node ? node_json(*child.node, game->rules.access_of(child.node->path)) : json(nullptr);
+            children.push_back(line);
+        }
+
+        // A path can hold a value and more paths at the same time
+        auto own = prefix.empty() ? std::nullopt : anteiku::realtime::get_node(anteiku::db::thread_connection(), game->id, prefix);
+        json page = {{"children", children}};
+
+        page["node"] = own ? node_json(*own, game->rules.access_of(prefix)) : json(nullptr);
+
+        return {.body = page.dump()};
+    }
+
+    Response panel_write(const Request &request, bool remove)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto game = panel_game(request, text_field(body, "gameId"));
+        std::string path = text_field(body, "path");
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        if (!anteiku::realtime::valid_path(path))
+        {
+            return error_response(400, "invalid_path");
+        }
+
+        return remove ? remove_value(game->id, game->rules, game->sdk_access, path, body) : write_value(game->id, game->rules, game->sdk_access, path, body);
+    }
+
+    Response change_rules(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string game = text_field(body, "gameId");
+        auto paths = body.find("paths");
+
+        if (!anteiku::realtime::known_access(text_field(body, "defaultAccess")) || paths == body.end() || !paths->is_object() || paths->size() > kMaxRules)
+        {
+            return error_response(400, "invalid_rules");
+        }
+
+        for (const auto &[path, access] : paths->items())
+        {
+            if (!anteiku::realtime::valid_path(path) || !access.is_string() || !anteiku::realtime::known_access(access.get<std::string>()))
+            {
+                return error_response(400, "invalid_rules");
+            }
+        }
+
+        json settings = {{"defaultAccess", body["defaultAccess"]}, {"paths", *paths}};
+
+        if (!is_uuid(game) || !anteiku::games::set_module_settings(anteiku::db::thread_connection(), user->id, game, "realtime", settings.dump()))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        return {.body = "{}"};
+    }
+} // namespace
+
+/**
+ * Run a call of a game client
+ */
+Response anteiku::realtime::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token, const std::shared_ptr<Channel> &channel)
+{
+    Rules rules = parse_rules(access.settings);
+    Player player;
+    SessionState state = token.empty() ? SessionState::Missing : anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player);
+    bool signed_in = state == SessionState::Active;
+    Response no_player = error_response(401, state == SessionState::Expired ? "token_expired" : "not_signed_in");
+
+    if (method == "realtime.subscribe" || method == "realtime.unsubscribe" || method == "realtime.ping")
+    {
+        if (!channel)
+        {
+            return error_response(400, "live_connection_needed");
+        }
+
+        return live_call(access, rules, method, params, signed_in, *channel);
+    }
+
+    return open_call(access, rules, method, params, signed_in, std::move(no_player));
+}
+
+/**
+ * Add the routes of /api/realtime and /api/game/realtime
+ */
+void anteiku::realtime::add_routes(Router &router)
+{
+    auto add = [&router](const char *path, const char *method)
+    {
+        std::string name = method;
+
+        anteiku::players::add_client_route(router, "POST", path, [name](const Request &request) { return http_call(request, name); });
+    };
+
+    add("/api/realtime/get", "realtime.get");
+    add("/api/realtime/list", "realtime.list");
+    add("/api/realtime/set", "realtime.set");
+    add("/api/realtime/delete", "realtime.delete");
+    add("/api/realtime/sync", "realtime.sync");
+
+    router.add("GET", "/api/game/realtime", [](const Request &request) { return panel_list(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/realtime/set", [](const Request &request) { return panel_write(request, false); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/realtime/delete", [](const Request &request) { return panel_write(request, true); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/realtime/rules", [](const Request &request) { return change_rules(request); }, RouteMode::Blocking);
+}

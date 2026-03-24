@@ -1,9 +1,10 @@
 "use client";
 
 import type { DataSettings as Settings, ModuleConfig } from "@/lib/auth";
+import { dataAccess } from "@/lib/modules";
 
+import { AccessRules } from "../access-rules";
 import { ModuleSettings } from "../module-settings";
-import { DataRules } from "./data-rules";
 
 type DataSettingsProps = {
   gameId: string;
@@ -17,7 +18,25 @@ export function DataSettings({ gameId, config }: DataSettingsProps) {
       gameId={gameId}
       module="data"
       config={config}
-      extra={{ label: "Keys", panel: (onSaved) => <DataRules gameId={gameId} settings={config.settings} onSaved={onSaved} /> }}
+      extra={{
+        label: "Keys",
+        panel: (onSaved) => (
+          <AccessRules
+            gameId={gameId}
+            endpoint="/api/game/data/rules"
+            field="keys"
+            options={dataAccess}
+            fallback={config.settings.defaultAccess ?? "private"}
+            rules={config.settings.keys ?? {}}
+            newRule="server"
+            placeholder="gold"
+            hint="Who reaches a key from a game client. Keys are free, a key without a rule follows the default. The panel and server side code reach everything."
+            title="Rules for single keys"
+            save="Save keys"
+            onSaved={onSaved}
+          />
+        ),
+      }}
     />
   );
 }

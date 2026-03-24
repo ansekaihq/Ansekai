@@ -1,0 +1,219 @@
+#include "anteiku/realtime/hub.hpp"
+
+#include <chrono>
+#include <utility>
+#include <vector>
+
+/**
+ * Usings
+ */
+using anteiku::realtime::Channel;
+using anteiku::realtime::Hub;
+using anteiku::realtime::Reader;
+using Clock = std::chrono::steady_clock;
+
+/**
+ * Constants
+ */
+constexpr std::size_t kMaxPaths = 32;
+constexpr std::chrono::seconds kPlayerGrace(60); // A revoked token stops hearing after this
+
+namespace
+{
+    int64_t ticks(Clock::time_point time)
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count();
+    }
+} // namespace
+
+Channel::Channel(Hub &hub, uint64_t id, std::string game_id, Push push)
+    : hub_(hub), id_(id), game_id_(std::move(game_id)), push_(std::move(push))
+{
+}
+
+/**
+ * Destructor
+ */
+Channel::~Channel()
+{
+    clear();
+}
+
+/**
+ * Listen to a path and everything under it
+ */
+bool Channel::subscribe(const std::string &path)
+{
+    std::scoped_lock lock(hub_.mutex_);
+
+    if (paths_.contains(path))
+    {
+        return true;
+    }
+
+    if (paths_.size() >= kMaxPaths)
+    {
+        return false;
+    }
+
+    paths_.insert(path);
+    hub_.games_[game_id_][path].insert_or_assign(id_, weak_from_this());
+
+    return true;
+}
+
+/**
+ * Stop listening to a path
+ */
+void Channel::unsubscribe(const std::string &path)
+{
+    std::scoped_lock lock(hub_.mutex_);
+
+    if (paths_.erase(path) != 0)
+    {
+        hub_.remove(game_id_, path, id_);
+    }
+}
+
+/**
+ * Stop listening to everything
+ */
+void Channel::clear()
+{
+    std::scoped_lock lock(hub_.mutex_);
+
+    for (const std::string &path : paths_)
+    {
+        hub_.remove(game_id_, path, id_);
+    }
+
+    paths_.clear();
+}
+
+/**
+ * Say if the client showed a good token now
+ */
+void Channel::set_player(bool signed_in)
+{
+    player_until_ = signed_in ? ticks(Clock::now() + kPlayerGrace) : 0;
+}
+
+/**
+ * Is the last good token recent enough
+ */
+bool Channel::is_player() const
+{
+    return ticks(Clock::now()) < player_until_;
+}
+
+/**
+ * Create a channel for a game
+ */
+std::shared_ptr<Channel> Hub::channel(std::string game_id, Channel::Push push)
+{
+    std::scoped_lock lock(mutex_);
+
+    return std::make_shared<Channel>(*this, next_id_++, std::move(game_id), std::move(push));
+}
+
+/**
+ * Give a change to the channels of its path and of the paths above it
+ */
+void Hub::publish(const std::string &game_id, std::string_view path, Reader reader, const std::string &text)
+{
+    if (reader == Reader::Nobody)
+    {
+        return;
+    }
+
+    std::map<uint64_t, std::shared_ptr<Channel>> found;
+
+    {
+        std::scoped_lock lock(mutex_);
+
+        auto game = games_.find(game_id);
+
+        if (game == games_.end())
+        {
+            return;
+        }
+
+        auto collect = [&game, &found](const std::string &prefix)
+        {
+            auto listeners = game->second.find(prefix);
+
+            if (listeners == game->second.end())
+            {
+                return;
+            }
+
+            for (const auto &[id, channel] : listeners->second)
+            {
+                if (auto alive = channel.lock())
+                {
+                    found.emplace(id, std::move(alive));
+                }
+            }
+        };
+
+        collect("");
+
+        for (std::size_t slash = path.find('/'); slash != std::string_view::npos; slash = path.find('/', slash + 1))
+        {
+            collect(std::string(path.substr(0, slash)));
+        }
+
+        collect(std::string(path));
+    }
+
+    // Outside of the lock, a channel that dies here takes the lock again
+    for (const auto &[id, channel] : found)
+    {
+        if (reader == Reader::Anyone || channel->is_player())
+        {
+            channel->push_(text);
+        }
+    }
+}
+
+/**
+ * Remove a listener
+ */
+void Hub::remove(const std::string &game_id, const std::string &path, uint64_t id)
+{
+    auto game = games_.find(game_id);
+
+    if (game == games_.end())
+    {
+        return;
+    }
+
+    auto listeners = game->second.find(path);
+
+    if (listeners == game->second.end())
+    {
+        return;
+    }
+
+    listeners->second.erase(id);
+
+    if (listeners->second.empty())
+    {
+        game->second.erase(listeners);
+    }
+
+    if (game->second.empty())
+    {
+        games_.erase(game);
+    }
+}
+
+/**
+ * Get the hub of this process
+ */
+Hub &anteiku::realtime::hub()
+{
+    static Hub hub;
+
+    return hub;
+}

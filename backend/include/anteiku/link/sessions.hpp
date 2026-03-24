@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anteiku/link/cipher.hpp"
+#include "anteiku/realtime/hub.hpp"
 
 #include "kagune/net/address.hpp"
 
@@ -45,6 +46,8 @@ namespace anteiku::link
         uint64_t connection = 0;
         kagune::net::Address peer;
         std::string ip;
+
+        std::shared_ptr<realtime::Channel> channel; // Changes reach the client through this
 
         std::chrono::steady_clock::time_point last_seen = std::chrono::steady_clock::now();
 

@@ -1,13 +1,15 @@
-import type { DataAccess, ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken } from "@/lib/auth";
+import type { DataAccess, ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken, RealtimeAccess } from "@/lib/auth";
 
 // The menu of a game, every new module adds a line here
 export const gameModules: { id: string; label: string; path: string; deliveries: ModuleDelivery[] }[] = [
   { id: "auth", label: "Auth", path: "/auth", deliveries: ["reliable", "reliable_unordered"] },
   { id: "data", label: "Player Data", path: "/data", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "realtime", label: "Realtime Database", path: "/realtime", deliveries: ["reliable", "reliable_unordered"] },
 ];
 
 export const modes: { id: ModuleMode; label: string; text: string }[] = [
   { id: "http", label: "HTTP", text: "Simple requests, nothing to keep open." },
+  { id: "websocket", label: "WebSocket", text: "A live connection that works in browsers too." },
   { id: "tcp", label: "TCP", text: "A live connection that keeps the order." },
   { id: "udp", label: "UDP", text: "The lowest delay, for fast moving games." },
 ];
@@ -46,6 +48,13 @@ export const dataAccess: { id: DataAccess; label: string; text: string }[] = [
   { id: "private", label: "Private", text: "Only the player reads and writes it." },
   { id: "public", label: "Public", text: "Every player reads it, only its player writes." },
   { id: "server", label: "Server", text: "The player only reads it. For gold, ranks and anything players could cheat." },
+];
+
+export const realtimeAccess: { id: RealtimeAccess; label: string; text: string }[] = [
+  { id: "public", label: "Public", text: "Everyone with the game key reads it, even before signing in." },
+  { id: "players", label: "Players", text: "Signed in players read it." },
+  { id: "shared", label: "Shared", text: "Signed in players read and write it." },
+  { id: "server", label: "Server", text: "Clients can't see it." },
 ];
 
 // Methods that are not ready show up in the list but can not be added

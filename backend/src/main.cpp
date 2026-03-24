@@ -6,6 +6,7 @@
 #include "anteiku/games/routes.hpp"
 #include "anteiku/link/server.hpp"
 #include "anteiku/players/routes.hpp"
+#include "anteiku/realtime/routes.hpp"
 #include "anteiku/http/server.hpp"
 
 #include <curl/curl.h>
@@ -50,6 +51,9 @@ int main()
         anteiku::games::add_routes(server.router());
         anteiku::players::add_routes(server.router(), config, sessions);
         anteiku::data::add_routes(server.router());
+        anteiku::realtime::add_routes(server.router());
+
+        server.set_sockets({anteiku::players::socket_accept, anteiku::players::socket_message});
 
         anteiku::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
                                    sessions, anteiku::players::link_call);

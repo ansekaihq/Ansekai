@@ -19,7 +19,7 @@ export type Game = {
   createdAt: string;
 };
 
-export type ModuleMode = "http" | "tcp" | "udp";
+export type ModuleMode = "http" | "websocket" | "tcp" | "udp";
 export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "unreliable";
 export type ModuleEncryption = "chacha20_poly1305" | "aes_256_gcm" | "aes_128_gcm" | "aes_256_gcm_siv" | "aes_128_gcm_siv" | "aria_256_gcm";
 export type ModuleKeyExchange = "tls" | "ml_kem_512" | "ml_kem_768" | "ml_kem_1024";
@@ -59,9 +59,16 @@ export type DataSettings = {
   keys?: Record<string, DataAccess>;
 };
 
+export type RealtimeAccess = "public" | "players" | "shared" | "server";
+
+export type RealtimeSettings = {
+  defaultAccess?: RealtimeAccess;
+  paths?: Record<string, RealtimeAccess>;
+};
+
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings } };
+  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings } };
   authMethods: { emailPassword: boolean };
 };
 

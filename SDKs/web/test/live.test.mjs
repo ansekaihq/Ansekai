@@ -53,3 +53,31 @@ test("the whole data flow on a real server", { skip: !url || !gameKey }, async (
   assert.equal(await anteiku.data.get("coins"), null);
   anteiku.close();
 });
+
+const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a change reaches a listener on a real server", { skip: !url || !gameKey || !process.env.ANTEIKU_PANEL }, async (t) => {
+  const [panel, gameId, cookie] = process.env.ANTEIKU_PANEL.split(" ");
+  const write = (path, value) =>
+    fetch(`${panel}/api/game/realtime/set`, { method: "POST", headers: { "Content-Type": "application/json", cookie }, body: JSON.stringify({ gameId, path, value }) });
+
+  const root = `live${Date.now()}`;
+
+  await write(`${root}/one`, 1);
+
+  const anteiku = createClient({ url, gameKey });
+  const heard = [];
+
+  t.after(() => anteiku.close());
+
+  anteiku.realtime.subscribe(root, (change) => heard.push(change.value));
+
+  await later(200);
+  assert.deepEqual(heard, [1]);
+  assert.equal(anteiku.protocolOf("realtime"), "websocket");
+
+  await write(`${root}/two`, 2);
+  await later(200);
+  assert.deepEqual(heard, [1, 2]);
+  assert.equal((await anteiku.realtime.get(`${root}/two`)).value, 2);
+});

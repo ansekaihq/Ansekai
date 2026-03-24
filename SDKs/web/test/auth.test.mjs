@@ -221,3 +221,13 @@ test("no header means http is the right road", async () => {
   assert.equal(anteiku.preferredProtocol, "http");
   assert.equal(anteiku.protocol, "http");
 });
+
+test("a refused call still says where the module wants the client", async () => {
+  const server = fakeServer({ "/api/players/login": { status: 401, body: { error: "invalid_credentials" } } }, { "X-Anteiku-Protocol": "udp" });
+  const anteiku = createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch: server.fetch });
+
+  await assert.rejects(anteiku.auth.login("hero@example.com", "wrong"), { code: "invalid_credentials" });
+
+  assert.equal(anteiku.preferredProtocol, "udp");
+  anteiku.close();
+});

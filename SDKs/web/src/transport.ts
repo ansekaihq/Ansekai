@@ -1,7 +1,8 @@
 import { AnteikuError } from "./errors.js";
 import { request, type HttpOptions } from "./http.js";
 
-export type Protocol = "http" | "tcp" | "udp";
+export type Protocol = "http" | "websocket" | "tcp" | "udp";
+export type LiveProtocol = Exclude<Protocol, "http">;
 
 // What a module asks for, every connection carries the same calls
 export type Call = {
@@ -15,11 +16,35 @@ export type Answer = {
   protocol?: Protocol; // The connection that the module wants, set when this one is the wrong one
 };
 
+// What a connection that stays open tells its owner
+export type LiveEvents = {
+  push(text: string): void;
+  lost(): void;
+};
+
 export type Transport = {
   readonly protocol: Protocol;
   send(call: Call): Promise<Answer>;
   close(): void;
+  listen?(events: LiveEvents | null): void; // Only a connection that can hear changes has this
 };
+
+// What the server answers on a connection that stays open
+export function toAnswer(text: string): Answer {
+  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Protocol };
+
+  if (answer.status >= 400) {
+    const error = new AnteikuError(answer.body.error ?? "server_error", answer.status, answer.body.retryAfter ?? 0);
+
+    if (answer.protocol) {
+      error.protocol = answer.protocol;
+    }
+
+    throw error;
+  }
+
+  return answer.protocol ? { body: answer.body, protocol: answer.protocol } : { body: answer.body };
+}
 
 type Route = { path: string; verb: "GET" | "POST" };
 
@@ -33,6 +58,11 @@ const routes: Record<string, Route> = {
   "data.set": { path: "/api/data/set", verb: "POST" },
   "data.delete": { path: "/api/data/delete", verb: "POST" },
   "data.increment": { path: "/api/data/increment", verb: "POST" },
+  "realtime.get": { path: "/api/realtime/get", verb: "POST" },
+  "realtime.list": { path: "/api/realtime/list", verb: "POST" },
+  "realtime.set": { path: "/api/realtime/set", verb: "POST" },
+  "realtime.delete": { path: "/api/realtime/delete", verb: "POST" },
+  "realtime.sync": { path: "/api/realtime/sync", verb: "POST" },
 };
 
 export function httpTransport(options: HttpOptions): Transport {
@@ -48,38 +78,56 @@ export function httpTransport(options: HttpOptions): Transport {
 
       let protocol: Protocol | undefined;
 
-      const body = await request<unknown>(
-        options,
-        route.path,
-        { method: route.verb, token: call.token, body: route.verb === "POST" ? (call.params ?? {}) : undefined },
-        (value) => {
-          protocol = value;
-        },
-      );
+      try {
+        const body = await request<unknown>(
+          options,
+          route.path,
+          { method: route.verb, token: call.token, body: route.verb === "POST" ? (call.params ?? {}) : undefined },
+          (value) => {
+            protocol = value;
+          },
+        );
 
-      return protocol ? { body, protocol } : { body };
+        return protocol ? { body, protocol } : { body };
+      } catch (error) {
+        if (error instanceof AnteikuError && protocol) {
+          error.protocol = protocol;
+        }
+
+        throw error;
+      }
     },
   };
 }
 
-type Opener = (protocol: "tcp" | "udp", module: string) => Promise<Transport>;
+type Opener = (protocol: LiveProtocol, module: string) => Promise<Transport>;
+
+// What a module that needs live changes wants to hear
+export type LiveListener = {
+  push(text: string): void;
+  lost(): void; // The connection is gone, the calls are back on HTTP
+  moved(): void; // Another connection took over, the server doesn't know the listens on it
+};
 
 type Lane = {
   active: Transport;
   wanted: Protocol;
   moving: Promise<void> | null;
+  listener: LiveListener | null;
 };
 
 // Every module has its own road, when the server names another one the next calls of that module move there
 export class Connection {
   private readonly http: Transport;
-  private readonly open: Opener | null;
+  private readonly open: Opener;
+  private readonly reachable: readonly LiveProtocol[];
   private readonly lanes = new Map<string, Lane>();
 
-  // Without an opener the client stays on HTTP, a browser can't open TCP or UDP
-  constructor(http: Transport, open: Opener | null) {
+  // A browser only reaches WebSocket, the other wishes stay wishes
+  constructor(http: Transport, open: Opener, reachable: readonly LiveProtocol[]) {
     this.http = http;
     this.open = open;
+    this.reachable = reachable;
   }
 
   // The connection that the calls of a module use now
@@ -98,18 +146,65 @@ export class Connection {
 
     await lane.moving;
 
-    const answer = await lane.active.send(call);
+    try {
+      const answer = await lane.active.send(call);
 
-    this.follow(lane, module, answer.protocol ?? lane.active.protocol);
+      this.follow(lane, module, answer.protocol ?? lane.active.protocol);
 
-    return answer.body;
+      return answer.body;
+    } catch (error) {
+      // A wrong password or a missing path still comes from a server that knows the road
+      if (error instanceof AnteikuError && error.status !== 0) {
+        this.follow(lane, module, error.protocol ?? lane.active.protocol);
+      }
+
+      throw error;
+    }
+  }
+
+  // Put a module on a connection that hears changes, it stays there until release
+  async live(module: string, listener: LiveListener): Promise<void> {
+    const lane = this.lane(module);
+
+    lane.listener = listener;
+
+    await lane.moving;
+
+    if (lane.active.listen) {
+      return;
+    }
+
+    const wanted = lane.wanted !== "http" && this.reachable.includes(lane.wanted) ? lane.wanted : "websocket";
+
+    if (!this.reachable.includes(wanted)) {
+      throw new AnteikuError("live_connection_needed");
+    }
+
+    this.replace(lane, await this.open(wanted, module));
+  }
+
+  // Leave the connection that hears changes
+  release(module: string) {
+    const lane = this.lane(module);
+
+    lane.listener = null;
+    this.replace(lane, this.http);
+  }
+
+  // Give up on a connection that stopped answering
+  drop(module: string) {
+    const lane = this.lane(module);
+    const listener = lane.listener;
+
+    this.replace(lane, this.http);
+    listener?.lost();
   }
 
   private lane(module: string): Lane {
     let lane = this.lanes.get(module);
 
     if (!lane) {
-      lane = { active: this.http, wanted: "http", moving: null };
+      lane = { active: this.http, wanted: "http", moving: null, listener: null };
       this.lanes.set(module, lane);
     }
 
@@ -125,16 +220,23 @@ export class Connection {
     }
 
     if (protocol === "http") {
-      this.replace(lane, this.http);
+      // HTTP can't hear changes, a live module stays where it is
+      if (!lane.listener) {
+        this.replace(lane, this.http);
+      }
+
       return;
     }
 
-    if (!this.open) {
+    if (!this.reachable.includes(protocol)) {
       return;
     }
 
     lane.moving = this.open(protocol, module)
-      .then((transport) => this.replace(lane, transport))
+      .then((transport) => {
+        this.replace(lane, transport);
+        lane.listener?.moved();
+      })
       .catch(() => {})
       .finally(() => {
         lane.moving = null;
@@ -146,13 +248,29 @@ export class Connection {
 
     lane.active = transport;
 
+    if (old === transport) {
+      return;
+    }
+
     if (old !== this.http) {
+      old.listen?.(null);
       old.close();
     }
+
+    transport.listen?.({
+      push: (text) => lane.listener?.push(text),
+      lost: () => {
+        if (lane.active === transport) {
+          lane.active = this.http;
+          lane.listener?.lost();
+        }
+      },
+    });
   }
 
   close() {
     for (const lane of this.lanes.values()) {
+      lane.listener = null;
       this.replace(lane, this.http);
     }
   }

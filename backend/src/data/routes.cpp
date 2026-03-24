@@ -35,7 +35,6 @@ using json = nlohmann::json;
  */
 constexpr std::size_t kMaxValueSize = 12 * 1024; // A request has 16 KB, this leaves room for the rest of it
 constexpr std::size_t kMaxRules = 200;
-constexpr int kMaxValueDepth = 32;
 
 namespace
 {
@@ -78,43 +77,6 @@ namespace
                 {"version", entry.version},
                 {"updatedAt", entry.updated_at},
                 {"access", access_name(access)}};
-    }
-
-    // Postgres refuses a zero character inside JSON, and a very deep value only costs stack
-    bool storable(const json &value, int depth = 0)
-    {
-        if (depth > kMaxValueDepth)
-        {
-            return false;
-        }
-
-        if (value.is_string())
-        {
-            return !value.get_ref<const std::string &>().contains('\0');
-        }
-
-        if (value.is_object())
-        {
-            for (const auto &[key, item] : value.items())
-            {
-                if (key.contains('\0') || !storable(item, depth + 1))
-                {
-                    return false;
-                }
-            }
-        }
-        else if (value.is_array())
-        {
-            for (const json &item : value)
-            {
-                if (!storable(item, depth + 1))
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
     }
 
     // Empty version means that the client didn't ask for a check
@@ -229,7 +191,7 @@ namespace
         {
             auto value = params.find("value");
 
-            if (value == params.end() || !storable(*value))
+            if (value == params.end() || !anteiku::data::storable(*value))
             {
                 return error_response(400, "invalid_value");
             }
@@ -377,7 +339,7 @@ namespace
                 return error_response(400, "invalid_key_name");
             }
 
-            if (value == body.end() || !storable(*value) || !read_version(body, version))
+            if (value == body.end() || !anteiku::data::storable(*value) || !read_version(body, version))
             {
                 return error_response(400, "invalid_value");
             }

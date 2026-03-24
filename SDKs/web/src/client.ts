@@ -1,8 +1,10 @@
 import { Auth } from "./auth.js";
 import { Data } from "./data.js";
 import { AnteikuError } from "./errors.js";
+import { Realtime } from "./realtime.js";
 import { browserStorage, memoryStorage, type SessionStorage } from "./storage.js";
-import { Connection, httpTransport, type Protocol } from "./transport.js";
+import { Connection, httpTransport, type LiveProtocol, type Protocol } from "./transport.js";
+import { openSocket } from "./websocket.js";
 
 export type ClientOptions = {
   url: string; // Address of your Anteiku server
@@ -17,6 +19,7 @@ const defaultTimeoutMs = 10000;
 export class Anteiku {
   readonly auth: Auth;
   readonly data: Data;
+  readonly realtime: Realtime;
   private readonly connection: Connection;
 
   constructor(options: ClientOptions) {
@@ -34,18 +37,27 @@ export class Anteiku {
     const inBrowser = "localStorage" in globalThis;
     const inNode = typeof process !== "undefined" && process.versions?.node !== undefined;
 
-    // A browser has no TCP or UDP, it knows what the module wants and stays on HTTP
-    const open = inNode
-      ? async (protocol: "tcp" | "udp", module: string) => {
-          const { openLink } = await import(/* webpackIgnore: true */ /* @vite-ignore */ "./link.js");
+    const open = async (protocol: LiveProtocol, module: string) => {
+      if (protocol === "websocket") {
+        return openSocket(http, module);
+      }
 
-          return openLink(http, protocol, module);
-        }
-      : null;
+      const { openLink } = await import(/* webpackIgnore: true */ /* @vite-ignore */ "./link.js");
 
-    this.connection = new Connection(httpTransport(http), open);
+      return openLink(http, protocol, module);
+    };
+
+    // A browser has no TCP or UDP, it knows what the module wants and stays where it can
+    const reachable: LiveProtocol[] = "WebSocket" in globalThis ? ["websocket"] : [];
+
+    if (inNode) {
+      reachable.push("tcp", "udp");
+    }
+
+    this.connection = new Connection(httpTransport(http), open, reachable);
     this.auth = new Auth(this.connection, options.gameKey, options.storage ?? (inBrowser ? browserStorage() : memoryStorage()));
     this.data = new Data(this.auth);
+    this.realtime = new Realtime(this.connection, this.auth);
   }
 
   // The connection that the calls of auth use now
@@ -67,8 +79,9 @@ export class Anteiku {
     return this.connection.preferredProtocolOf(module);
   }
 
-  // Close the TCP and UDP connections, Node can then leave
+  // Close the connections that stay open, Node can then leave
   close() {
+    this.realtime.close();
     this.connection.close();
   }
 }

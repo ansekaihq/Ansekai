@@ -20,6 +20,7 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
 
   const { mode, keyExchange } = game.modules.auth;
   const quantum = keyExchange !== "tls";
+  const overTls = mode === "http" || mode === "websocket";
 
   const login = `curl -X POST $ANTEIKU_URL/api/players/login \\
   -H "Content-Type: application/json" \\
@@ -36,7 +37,11 @@ const anteiku = createClient({
 await anteiku.auth.login("player@example.com", "a good password");
 
 await anteiku.data.set("hero", { level: 3 });
-const hero = await anteiku.data.get("hero");`;
+const hero = await anteiku.data.get("hero");
+
+anteiku.realtime.subscribe("config/version", (change) => {
+  console.log("New version", change.value);
+});`;
 
   const link = `curl -X POST https://$ANTEIKU_HOST:4443/api/link/session \\
   -H "Content-Type: application/json" \\
@@ -57,7 +62,7 @@ const hero = await anteiku.data.get("hero");`;
       <section className={styles.card}>
         <h2>Web SDK</h2>
         <p className={styles.hint}>
-          For browser games and Node, it lives in SDKs/web until it is published. Every client starts on HTTP and moves to the connection of the module by itself, a browser stays on HTTP.
+          For browser games and Node, it lives in SDKs/web until it is published. Every client starts on HTTP and moves to the connection of the module by itself, a browser can reach HTTP and WebSocket.
         </p>
         <pre className={styles.snippet}>
           <code>{web}</code>
@@ -65,14 +70,14 @@ const hero = await anteiku.data.get("hero");`;
       </section>
 
       <section className={styles.card}>
-        <h2>{mode === "http" ? "Any other game" : "Open a session"}</h2>
+        <h2>{overTls ? "Any other game" : "Open a session"}</h2>
         <p className={styles.hint}>
-          {mode === "http"
+          {overTls
             ? "Engine SDKs aren't out yet, any game can call the API over HTTP."
             : `Engine SDKs aren't out yet. This call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.${quantum ? " Open the ciphertext with your private key and join it to the key with HKDF-SHA256." : ""}`}
         </p>
         <pre className={styles.snippet}>
-          <code>{mode === "http" ? login : link}</code>
+          <code>{overTls ? login : link}</code>
         </pre>
       </section>
     </>

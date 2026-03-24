@@ -2,16 +2,19 @@
 
 #include "anteiku/core/thread_pool.hpp"
 #include "anteiku/link/sessions.hpp"
+#include "anteiku/realtime/hub.hpp"
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 
 namespace anteiku::link
 {
     // Runs a message of a client and gives its answer, it runs on the thread pool
-    using Handler = std::function<std::string(const std::string &game_id, std::string_view transport, std::string_view ip, std::string_view message)>;
+    using Handler = std::function<std::string(const std::string &game_id, std::string_view transport, std::string_view ip,
+                                              const std::shared_ptr<realtime::Channel> &channel, std::string_view message)>;
 
     struct ServerOptions
     {
@@ -27,6 +30,8 @@ namespace anteiku::link
     // TCP adds the size of the packet (4) to the front, numbers are big endian
     //
     // A UDP client sends a message again until its answer comes, a repeated message only repeats the answer
+    //
+    // The server can start a message too, a push has id zero and no answer, a lost one is found by its revision
     class Server
     {
     public:

@@ -16,13 +16,13 @@ using anteiku::games::ModuleConfig;
 /**
  * Constants
  */
-constexpr std::array<std::string_view, 2> kModules = {"auth", "data"};
+constexpr std::array<std::string_view, 3> kModules = {"auth", "data", "realtime"};
 
 // A lost login or save can't be fixed by the next message, so these modules only take the guarantees that always arrive
 constexpr std::array<std::string_view, 2> kSafeDeliveries = {"reliable", "reliable_unordered"};
 
 constexpr std::array<std::string_view, 1> kAuthMethods = {"email_password"};
-constexpr std::array<std::string_view, 3> kModes = {"http", "tcp", "udp"};
+constexpr std::array<std::string_view, 4> kModes = {"http", "websocket", "tcp", "udp"};
 constexpr std::array<std::string_view, 6> kEncryptions = {"chacha20_poly1305", "aes_256_gcm",     "aes_128_gcm",
                                                          "aes_256_gcm_siv",   "aes_128_gcm_siv", "aria_256_gcm"};
 constexpr std::array<std::string_view, 4> kKeyExchanges = {"tls", "ml_kem_512", "ml_kem_768", "ml_kem_1024"};
@@ -130,7 +130,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
         public_key += std::format("{:02x}", byte);
     }
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], module_config(database, game_id, "auth"), module_config(database, game_id, "data"),
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"),
                       tokens.type, tokens.days, public_key, *row[5] == "t"};
 }
 

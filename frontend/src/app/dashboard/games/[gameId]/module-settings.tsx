@@ -37,6 +37,7 @@ export function ModuleSettings({ gameId, module, config, extra }: ModuleSettings
   const [changed, setChanged] = useState(false);
 
   const allowed = gameModules.find((item) => item.id === module)?.deliveries ?? [];
+  const overTls = selected.mode === "http" || selected.mode === "websocket";
 
   // The choice shows at once, saves wait for each other so the last click always wins
   function save(change: Partial<ModuleConfig>) {
@@ -128,7 +129,7 @@ export function ModuleSettings({ gameId, module, config, extra }: ModuleSettings
             <h3 className={styles.group}>Connection</h3>
             <p className={styles.hint}>Where this module wants its clients. A client that arrives another way still gets an answer and is told to move here.</p>
 
-            <div className={styles.choices} role="radiogroup" aria-label="Connection">
+            <div className={`${styles.choices} ${styles.fourChoices}`} role="radiogroup" aria-label="Connection">
               {modes.map((item) => (
                 <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.mode} onClick={() => item.id !== selected.mode && save({ mode: item.id })}>
                   <b>{item.label}</b>
@@ -160,13 +161,13 @@ export function ModuleSettings({ gameId, module, config, extra }: ModuleSettings
           </div>
 
           <div className={styles.tabPanel} role="tabpanel" aria-label="Security" hidden={tab !== "security"}>
-            <div className={`${styles.reveal} ${selected.mode === "http" ? styles.revealOpen : ""}`}>
+            <div className={`${styles.reveal} ${overTls ? styles.revealOpen : ""}`}>
               <div>
-                <p className={styles.hint}>HTTP is protected by TLS on the HTTPS port of your server, with a quantum safe key when the client supports it.</p>
+                <p className={styles.hint}>{selected.mode === "http" ? "HTTP" : "WebSocket"} is protected by TLS on the HTTPS port of your server, with a quantum safe key when the client supports it.</p>
               </div>
           </div>
 
-          <div className={`${styles.reveal} ${selected.mode === "http" ? "" : styles.revealOpen}`}>
+          <div className={`${styles.reveal} ${overTls ? "" : styles.revealOpen}`}>
             <div>
               <p className={styles.hint}>New sessions use these settings.</p>
 

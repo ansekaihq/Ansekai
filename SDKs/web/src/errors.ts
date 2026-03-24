@@ -1,3 +1,5 @@
+import type { Protocol } from "./transport.js";
+
 const messages: Record<string, string> = {
   invalid_key: "The game key is wrong.",
   invalid_email: "Enter a valid email address.",
@@ -21,6 +23,12 @@ const messages: Record<string, string> = {
   not_a_number: "Only a number can be incremented.",
   read_only_key: "Only the server can change this key.",
   not_your_data: "Only the player of this data can change it.",
+  invalid_path: "Use parts of letters, digits and _ - . : between slashes.",
+  path_not_found: "This path has no value.",
+  read_only_path: "Game clients can't change this path.",
+  too_many_paths: "This game has too many paths.",
+  too_many_subscriptions: "A connection can listen to 32 paths at most.",
+  live_connection_needed: "This needs a WebSocket, TCP or UDP connection.",
   network_error: "Can't reach the server.",
   timeout: "The server took too long to answer.",
 };
@@ -30,6 +38,7 @@ export class AnteikuError extends Error {
   readonly code: string;
   readonly status: number;
   readonly retryAfter: number; // Seconds, zero if the server didn't say
+  protocol?: Protocol; // The connection that the module wants, a refused call can say this too
 
   constructor(code: string, status = 0, retryAfter = 0) {
     super(messages[code] ?? `The server said ${code}.`);

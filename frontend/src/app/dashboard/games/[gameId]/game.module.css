@@ -523,6 +523,41 @@
   font-weight: 600;
 }
 
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+  align-items: center;
+  margin-bottom: 0.25rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.crumbs button {
+  padding: 0.2rem 0.45rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  cursor: pointer;
+}
+
+.crumbs button:hover {
+  background: var(--page);
+  color: var(--ink);
+}
+
+.crumbs button[aria-current="location"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.folderMark {
+  color: var(--ink-soft);
+}
+
 .accessPublic {
   background: #dbf3e0;
   color: #116b44;
@@ -831,6 +866,10 @@
 
 .choices {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.fourChoices {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .group {

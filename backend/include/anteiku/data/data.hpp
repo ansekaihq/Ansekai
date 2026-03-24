@@ -2,6 +2,8 @@
 
 #include "anteiku/db/database.hpp"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -46,6 +48,9 @@ namespace anteiku::data
 
     // Is the text a good key
     bool valid_key(std::string_view key);
+
+    // Can PostgreSQL keep this JSON, it refuses a zero character and a very deep value only costs stack
+    bool storable(const nlohmann::json &value, int depth = 0);
 
     // Is the text a good access name
     bool known_access(std::string_view name);

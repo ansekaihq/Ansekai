@@ -5,6 +5,7 @@
 #include "anteiku/link/sessions.hpp"
 #include "anteiku/players/players.hpp"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,5 +32,12 @@ namespace anteiku::players
     http::Response name_protocol(http::Response response, const GameAccess &access);
 
     // Answer a message that came from the link server
-    std::string link_call(const std::string &game_id, std::string_view transport, std::string_view ip, std::string_view message);
+    std::string link_call(const std::string &game_id, std::string_view transport, std::string_view ip,
+                          const std::shared_ptr<realtime::Channel> &channel, std::string_view message);
+
+    // Answer an upgrade to a WebSocket, status zero means yes
+    http::Response socket_accept(const http::Request &request, std::string &game_id);
+
+    // Answer a message that came from a WebSocket
+    std::string socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<realtime::Channel> &channel, std::string_view message);
 } // namespace anteiku::players

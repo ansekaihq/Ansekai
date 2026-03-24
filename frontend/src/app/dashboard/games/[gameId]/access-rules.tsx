@@ -2,28 +2,35 @@
 
 import { useState } from "react";
 
-import type { DataAccess, DataSettings } from "@/lib/auth";
-import { dataAccess } from "@/lib/modules";
+import styles from "./game.module.css";
 
-import styles from "../game.module.css";
+type AccessOption<Access> = { id: Access; label: string; text: string };
 
-type DataRulesProps = {
+type AccessRulesProps<Access extends string> = {
   gameId: string;
-  settings: DataSettings;
+  endpoint: string;
+  field: "keys" | "paths"; // The name of the rules in the request
+  options: AccessOption<Access>[];
+  fallback: Access;
+  rules: Record<string, Access>;
+  newRule: Access;
+  placeholder: string;
+  hint: string;
+  title: string;
+  save: string;
   onSaved: () => void;
 };
 
-type KeyRule = { key: string; access: DataAccess };
-
 const maxRules = 200;
 
-export function DataRules({ gameId, settings, onSaved }: DataRulesProps) {
-  const [fallback, setFallback] = useState<DataAccess>(settings.defaultAccess ?? "private");
-  const [rules, setRules] = useState<KeyRule[]>(Object.entries(settings.keys ?? {}).map(([key, access]) => ({ key, access })));
+// Who reaches what, one default and rules for single names
+export function AccessRules<Access extends string>({ gameId, endpoint, field, options, fallback: first, rules: saved, newRule, placeholder, hint, title, save: saveLabel, onSaved }: AccessRulesProps<Access>) {
+  const [fallback, setFallback] = useState<Access>(first);
+  const [rules, setRules] = useState(Object.entries(saved).map(([name, access]) => ({ name, access: access as Access })));
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<"saved" | "invalid" | "failed" | null>(null);
 
-  function change(index: number, part: Partial<KeyRule>) {
+  function change(index: number, part: Partial<{ name: string; access: Access }>) {
     setRules(rules.map((rule, position) => (position === index ? { ...rule, ...part } : rule)));
     setStatus(null);
   }
@@ -33,10 +40,10 @@ export function DataRules({ gameId, settings, onSaved }: DataRulesProps) {
     setStatus(null);
 
     try {
-      const response = await fetch("/api/game/data/rules", {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, defaultAccess: fallback, keys: Object.fromEntries(rules.map((rule) => [rule.key.trim(), rule.access])) }),
+        body: JSON.stringify({ gameId, defaultAccess: fallback, [field]: Object.fromEntries(rules.map((rule) => [rule.name.trim(), rule.access])) }),
       });
 
       if (response.ok) {
@@ -54,12 +61,12 @@ export function DataRules({ gameId, settings, onSaved }: DataRulesProps) {
 
   return (
     <>
-      <p className={styles.hint}>Who reaches a key from a game client. Keys are free, a key without a rule follows the default. The panel and server side code reach everything.</p>
+      <p className={styles.hint}>{hint}</p>
 
       <h4 className={styles.subgroup}>Default</h4>
 
       <div className={styles.deliveries} role="radiogroup" aria-label="Default access">
-        {dataAccess.map((item) => (
+        {options.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -76,16 +83,16 @@ export function DataRules({ gameId, settings, onSaved }: DataRulesProps) {
         ))}
       </div>
 
-      <h4 className={styles.subgroup}>Rules for single keys</h4>
+      <h4 className={styles.subgroup}>{title}</h4>
 
       {rules.length > 0 && (
         <ul className={styles.rules}>
           {rules.map((rule, index) => (
             <li key={index} className={styles.keyRule}>
-              <input aria-label="Key" placeholder="gold" maxLength={128} spellCheck={false} value={rule.key} onChange={(event) => change(index, { key: event.target.value })} />
+              <input aria-label="Name" placeholder={placeholder} maxLength={256} spellCheck={false} value={rule.name} onChange={(event) => change(index, { name: event.target.value })} />
 
-              <select aria-label="Access" value={rule.access} onChange={(event) => change(index, { access: event.target.value as DataAccess })}>
-                {dataAccess.map((item) => (
+              <select aria-label="Access" value={rule.access} onChange={(event) => change(index, { access: event.target.value as Access })}>
+                {options.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}
                   </option>
@@ -109,19 +116,19 @@ export function DataRules({ gameId, settings, onSaved }: DataRulesProps) {
       )}
 
       {rules.length < maxRules && (
-        <button className={styles.addRule} type="button" onClick={() => setRules([...rules, { key: "", access: "server" }])}>
+        <button className={styles.addRule} type="button" onClick={() => setRules([...rules, { name: "", access: newRule }])}>
           + Add rule
         </button>
       )}
 
       <div className={styles.tokenSave}>
         <button className="button" type="button" disabled={pending} onClick={save}>
-          {pending ? "Saving..." : "Save keys"}
+          {pending ? "Saving..." : saveLabel}
         </button>
 
         <span role="status">
           {status === "saved" && <span className={styles.ok}>Saved.</span>}
-          {status === "invalid" && <span className={styles.error}>Keys use letters, digits and _ - . : only.</span>}
+          {status === "invalid" && <span className={styles.error}>Names use letters, digits and _ - . : only.</span>}
           {status === "failed" && <span className={styles.error}>Couldn&apos;t save that. Try again.</span>}
         </span>
       </div>

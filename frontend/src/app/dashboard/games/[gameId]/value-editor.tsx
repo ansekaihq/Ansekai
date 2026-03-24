@@ -2,32 +2,33 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import styles from "../game.module.css";
-import type { Entry } from "./data-browser";
+import styles from "./game.module.css";
 
-export type Editing = { entry: Entry | null }; // No entry means a new key
+export type Editing = { name: string; value: unknown; version: number } | { start: string }; // Only a start means a new one
 
-type EntryEditorProps = {
-  gameId: string;
-  playerId: string;
+type ValueEditorProps = {
+  endpoint: string;
+  target: object; // Says whose value this is
+  field: "key" | "path"; // The name of the value in the request
+  placeholder: string;
   editing: Editing;
   onClose: () => void;
   onChanged: () => void;
 };
 
-type Problem = "json" | "key" | "conflict" | "failed" | null;
+type Problem = "json" | "name" | "conflict" | "failed" | null;
 
 const problems: Record<Exclude<Problem, null>, string> = {
   json: "This isn't valid JSON.",
-  key: "Keys use letters, digits and _ - . : only.",
-  conflict: "The game changed this key, or the key already exists. Close this and open it again.",
+  name: "Names use letters, digits and _ - . : only.",
+  conflict: "The game changed this, or it already exists. Close this and open it again.",
   failed: "Couldn't do that. Try again.",
 };
 
-export function EntryEditor({ gameId, playerId, editing, onClose, onChanged }: EntryEditorProps) {
+export function ValueEditor({ endpoint, target, field, placeholder, editing, onClose, onChanged }: ValueEditorProps) {
   const modal = useRef<HTMLDialogElement>(null);
-  const entry = editing.entry;
-  const [key, setKey] = useState(entry?.key ?? "");
+  const entry = "name" in editing ? editing : null;
+  const [name, setName] = useState(entry?.name ?? ("start" in editing ? editing.start : ""));
   const [text, setText] = useState(entry ? JSON.stringify(entry.value, null, 2) : "");
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem>(null);
@@ -42,17 +43,17 @@ export function EntryEditor({ gameId, playerId, editing, onClose, onChanged }: E
     setProblem(null);
 
     try {
-      const response = await fetch(`/api/game/data/${path}`, {
+      const response = await fetch(`${endpoint}/${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, playerId, ...body }),
+        body: JSON.stringify({ ...target, ...body }),
       });
 
       if (response.ok) {
         onChanged();
         modal.current?.close();
       } else {
-        setProblem(response.status === 409 ? "conflict" : response.status === 400 ? "key" : "failed");
+        setProblem(response.status === 409 ? "conflict" : response.status === 400 ? "name" : "failed");
       }
     } catch {
       setProblem("failed");
@@ -72,14 +73,14 @@ export function EntryEditor({ gameId, playerId, editing, onClose, onChanged }: E
     }
 
     // The version stops the panel from silently writing over a save of the game
-    void send("set", { key: key.trim(), value, version: entry?.version ?? 0 });
+    void send("set", { [field]: name.trim(), value, version: entry?.version ?? 0 });
   }
 
   return (
-    <dialog ref={modal} className={styles.smallModal} aria-label={entry ? entry.key : "New key"} onClose={onClose}>
-      <h3>{entry ? entry.key : "New key"}</h3>
+    <dialog ref={modal} className={styles.smallModal} aria-label={entry ? entry.name : "New value"} onClose={onClose}>
+      <h3>{entry ? entry.name : "New value"}</h3>
 
-      {entry ? <p className={styles.hint}>Version {entry.version}. The panel can change this whatever its access says.</p> : <input aria-label="Key" placeholder="gold" maxLength={128} spellCheck={false} value={key} onChange={(event) => setKey(event.target.value)} />}
+      {entry ? <p className={styles.hint}>Version {entry.version}. The panel can change this whatever its access says.</p> : <input aria-label="Name" placeholder={placeholder} maxLength={256} spellCheck={false} value={name} onChange={(event) => setName(event.target.value)} />}
 
       <textarea aria-label="Value as JSON" placeholder='{"level": 1}' spellCheck={false} value={text} onChange={(event) => setText(event.target.value)} />
 
@@ -87,7 +88,7 @@ export function EntryEditor({ gameId, playerId, editing, onClose, onChanged }: E
 
       <div className={styles.modalActions}>
         {entry && (
-          <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => (sure ? void send("delete", { key: entry.key }) : setSure(true))}>
+          <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => (sure ? void send("delete", { [field]: entry.name }) : setSure(true))}>
             {sure ? "Delete for good" : "Delete"}
           </button>
         )}
