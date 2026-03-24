@@ -18,38 +18,48 @@ type ModuleSettingsProps = {
 export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) {
   const router = useRouter();
   const [selected, setSelected] = useState(config);
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const saving = useRef(Promise.resolve());
+  const saved = useRef(config);
+  const changed = useRef(false);
 
   const allowed = gameModules.find((item) => item.id === module)?.deliveries ?? [];
 
-  async function save(change: Partial<ModuleConfig>) {
-    const previous = selected;
+  // The choice shows at once, saves wait for each other so the last click always wins
+  function save(change: Partial<ModuleConfig>) {
     const next = { ...selected, ...change };
 
     setSelected(next);
-    setPending(true);
     setError(false);
 
-    try {
-      const response = await fetch("/api/game/module", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, module, ...next }),
-      });
+    saving.current = saving.current.then(async () => {
+      try {
+        const response = await fetch("/api/game/module", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gameId, module, ...next }),
+        });
 
-      if (!response.ok) {
-        throw new Error(`Saving failed with ${response.status}`);
+        if (!response.ok) {
+          throw new Error(`Saving failed with ${response.status}`);
+        }
+
+        saved.current = next;
+        changed.current = true;
+      } catch {
+        setSelected(saved.current);
+        setError(true);
       }
+    });
+  }
 
+  // The page behind the modal only catches up when the modal is gone, so nothing moves under it
+  function closed() {
+    if (changed.current) {
+      changed.current = false;
       router.refresh();
-    } catch {
-      setSelected(previous);
-      setError(true);
     }
-
-    setPending(false);
   }
 
   // A click on the dialog itself landed on the backdrop, the content sits inside its own box
@@ -68,7 +78,7 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
         </svg>
       </button>
 
-      <dialog ref={dialog} className={styles.modal} aria-label="Settings" onClick={clickBackdrop}>
+      <dialog ref={dialog} className={styles.modal} aria-label="Settings" onClick={clickBackdrop} onClose={closed}>
         <div className={styles.modalBox}>
           <div className={styles.cardHead}>
             <h2>Settings</h2>
@@ -82,15 +92,15 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
 
           <div className={styles.choices} role="radiogroup" aria-label="Connection">
             {modes.map((item) => (
-              <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.mode} disabled={pending} onClick={() => item.id !== selected.mode && save({ mode: item.id })}>
+              <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.mode} onClick={() => item.id !== selected.mode && save({ mode: item.id })}>
                 <b>{item.label}</b>
                 <small>{item.text}</small>
               </button>
             ))}
           </div>
 
-          {selected.mode === "udp" && (
-            <>
+          <div className={`${styles.reveal} ${selected.mode === "udp" ? styles.revealOpen : ""}`}>
+            <div>
               <h3 className={styles.group}>Delivery</h3>
               <p className={styles.hint}>What happens to a message when the network drops it.</p>
 
@@ -99,34 +109,38 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
                   const open = allowed.includes(item.id);
 
                   return (
-                    <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.delivery} disabled={!open || pending} onClick={() => item.id !== selected.delivery && save({ delivery: item.id })}>
+                    <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.delivery} disabled={!open} onClick={() => item.id !== selected.delivery && save({ delivery: item.id })}>
                       <b>{item.label}</b>
                       <small>{open ? item.text : "Not available for this module."}</small>
                     </button>
                   );
                 })}
               </div>
-            </>
-          )}
+            </div>
+          </div>
 
           <h3 className={styles.group}>Security</h3>
 
-          {selected.mode === "http" ? (
-            <p className={styles.hint}>HTTP is protected by TLS on the HTTPS port of your server.</p>
-          ) : (
-            <>
+          <div className={`${styles.reveal} ${selected.mode === "http" ? styles.revealOpen : ""}`}>
+            <div>
+              <p className={styles.hint}>HTTP is protected by TLS on the HTTPS port of your server.</p>
+            </div>
+          </div>
+
+          <div className={`${styles.reveal} ${selected.mode === "http" ? "" : styles.revealOpen}`}>
+            <div>
               <p className={styles.hint}>How messages are encrypted. New sessions use this method.</p>
 
               <div className={styles.deliveries} role="radiogroup" aria-label="Encryption">
                 {encryptions.map((item) => (
-                  <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.encryption} disabled={pending} onClick={() => item.id !== selected.encryption && save({ encryption: item.id })}>
+                  <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.encryption} onClick={() => item.id !== selected.encryption && save({ encryption: item.id })}>
                     <b>{item.label}</b>
                     <small>{item.text}</small>
                   </button>
                 ))}
               </div>
-            </>
-          )}
+            </div>
+          </div>
 
           {error && <p className={styles.error}>Couldn&apos;t save that. Try again.</p>}
         </div>

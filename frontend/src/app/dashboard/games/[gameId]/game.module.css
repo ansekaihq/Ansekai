@@ -370,6 +370,14 @@
   margin: 0 0 0.6rem;
 }
 
+.modalBox .reveal .hint {
+  margin: 0 0 0.6rem;
+}
+
+.modalBox .reveal .hint:only-child {
+  margin: 0;
+}
+
 .deliveries button[aria-checked="true"],
 .choices button[aria-checked="true"] {
   border-color: var(--brand);

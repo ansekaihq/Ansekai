@@ -7,8 +7,8 @@ export const gameModules: { id: string; label: string; path: string; deliveries:
 
 export const modes: { id: ModuleMode; label: string; text: string }[] = [
   { id: "http", label: "HTTP", text: "Simple requests, nothing to keep open." },
-  { id: "tcp", label: "TCP (Self)", text: "A live connection on our own message protocol." },
-  { id: "udp", label: "UDP", text: "The lowest delay, on our own message protocol." },
+  { id: "tcp", label: "TCP", text: "A live connection that keeps the order." },
+  { id: "udp", label: "UDP", text: "The lowest delay, for fast moving games." },
 ];
 
 export const encryptions: { id: ModuleEncryption; label: string; text: string }[] = [
