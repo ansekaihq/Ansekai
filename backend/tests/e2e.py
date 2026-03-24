@@ -2308,6 +2308,9 @@ def test_loops():
     check(panel("create", {"name": "bad name"})[0] == 400, "a bad name")
     check(panel("create", {"name": "fast", "tickRate": 61})[0] == 400, "a rate has a limit")
     check(panel("create", {"name": "slow", "tickRate": 0})[0] == 400, "a rate is at least one")
+    check(panel("create", {"name": "large", "source": "x" * 70000})[0] == 413, "a big loop")
+    filled = panel("create", {"name": "filled", "source": "anteiku.tick(function() end)"})[1]["id"]
+    check(detail(filled)["source"] == "anteiku.tick(function() end)" and panel("publish", {"loopId": filled})[0] == 200, "a loop can start with code")
     empty = panel("create", {"name": "empty"})[1]["id"]
     check(panel("create", {"name": "empty"})[0] == 409, "a name is once")
     check(panel("start", {"loopId": empty})[1]["error"] == "not_published", "a draft can't run")

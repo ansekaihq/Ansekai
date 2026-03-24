@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { toneOf } from "@/lib/format";
+import { loopStarter } from "@/lib/starter-code";
 
 import styles from "../game.module.css";
 import { LoopState, megabytes, type LoopPlan, type LoopSummary } from "./loop-state";
@@ -105,7 +106,7 @@ export function LoopList({ gameId }: { gameId: string }) {
       const response = await fetch("/api/game/loops/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, name: name.trim(), tickRate: rate }),
+        body: JSON.stringify({ gameId, name: name.trim(), tickRate: rate, source: loopStarter }),
       });
 
       const body = (await response.json().catch(() => null)) as { id?: string; error?: string } | null;

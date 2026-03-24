@@ -786,11 +786,17 @@ namespace
         }
 
         std::string name = text_field(body, "name");
+        std::string source = text_field(body, "source");
         auto rate = body.find("tickRate");
 
         if (name.size() > kMaxNameSize || !anteiku::data::valid_key(name))
         {
             return error_response(400, "invalid_name");
+        }
+
+        if (source.size() > kMaxSourceSize)
+        {
+            return error_response(413, "source_too_large");
         }
 
         auto &database = anteiku::db::thread_connection();
@@ -809,7 +815,7 @@ namespace
 
         try
         {
-            auto rows = database.query("INSERT INTO loops (game_id, name, tick_rate) VALUES ($1, $2, $3) RETURNING id", {*game, name, std::to_string(tick_rate)});
+            auto rows = database.query("INSERT INTO loops (game_id, name, tick_rate, source) VALUES ($1, $2, $3, $4) RETURNING id", {*game, name, std::to_string(tick_rate), source});
 
             return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
         }

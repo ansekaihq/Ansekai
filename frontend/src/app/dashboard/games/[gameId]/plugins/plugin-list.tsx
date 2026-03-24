@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { timeAgo, toneOf } from "@/lib/format";
+import { pluginStarter } from "@/lib/starter-code";
 
 import styles from "../game.module.css";
 
@@ -95,7 +96,7 @@ export function PluginList({ gameId }: { gameId: string }) {
       const response = await fetch("/api/game/plugins/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, name: name.trim() }),
+        body: JSON.stringify({ gameId, name: name.trim(), source: pluginStarter(name.trim()) }),
       });
 
       const body = (await response.json().catch(() => null)) as { id?: string; error?: string } | null;
@@ -151,7 +152,7 @@ export function PluginList({ gameId }: { gameId: string }) {
               + New plugin
             </button>
           </div>
-          <p className={styles.hint}>A plugin is Luau code that your game calls, it starts empty.</p>
+          <p className={styles.hint}>A plugin is Luau code that your game calls.</p>
         </section>
       )}
 
