@@ -1631,6 +1631,11 @@ a.pluginCard:hover {
   gap: 0.4rem;
 }
 
+/* The shared hint is pulled up towards its title, under a button it needs room instead */
+.sideActions + .hint {
+  margin-top: 0.6rem;
+}
+
 @media (max-width: 1000px) {
   .ideScreen {
     display: flex;
