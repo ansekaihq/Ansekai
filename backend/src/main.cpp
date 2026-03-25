@@ -5,6 +5,7 @@
 #include "anteiku/db/migrations.hpp"
 #include "anteiku/games/routes.hpp"
 #include "anteiku/link/server.hpp"
+#include "anteiku/loops/loops.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -63,6 +64,7 @@ int main()
 
         anteiku::usage::add_routes(server.router());
         anteiku::plugins::add_routes(server.router());
+        anteiku::loops::add_routes(server.router());
 
         server.set_sockets({anteiku::players::socket_accept, anteiku::players::socket_message});
 
@@ -81,6 +83,8 @@ int main()
             }
         });
 
+        anteiku::loops::resume(anteiku::db::thread_connection());
+
         // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
         std::jthread ticker_thread([](std::stop_token stop)
         {
@@ -93,6 +97,7 @@ int main()
                 try
                 {
                     anteiku::plugins::run_due_jobs();
+                    anteiku::loops::flush_logs(anteiku::db::thread_connection());
                     anteiku::usage::meter().flush(anteiku::db::thread_connection());
                 }
                 catch (const std::exception &error)

@@ -9,11 +9,12 @@ import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } f
 import { tags } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 
-import styles from "../../game.module.css";
 import { luauCompletions } from "./completions";
+import styles from "./game.module.css";
 
 type CodeAreaProps = {
   start: string; // Only the first text, the editor owns the text after that
+  kind: "plugin" | "loop"; // What the code can use
   onChange: (text: string) => void;
   onSave: () => void;
 };
@@ -56,7 +57,7 @@ const colors = HighlightStyle.define([
   { tag: tags.operator, color: "#c9c4d8" },
 ]);
 
-export function CodeArea({ start, onChange, onSave }: CodeAreaProps) {
+export function CodeArea({ start, kind, onChange, onSave }: CodeAreaProps) {
   const host = useRef<HTMLDivElement>(null);
   const handlers = useRef({ onChange, onSave });
 
@@ -80,7 +81,7 @@ export function CodeArea({ start, onChange, onSave }: CodeAreaProps) {
           indentOnInput(),
           bracketMatching(),
           closeBrackets(),
-          autocompletion({ override: [luauCompletions], icons: false, defaultKeymap: false }),
+          autocompletion({ override: [luauCompletions(kind)], icons: false, defaultKeymap: false }),
           indentUnit.of("  "),
           highlightActiveLine(),
           StreamLanguage.define(lua),
@@ -112,7 +113,7 @@ export function CodeArea({ start, onChange, onSave }: CodeAreaProps) {
     });
 
     return () => view.destroy();
-  }, [start]);
+  }, [start, kind]);
 
   return <div ref={host} className={styles.ideCode} aria-label="Code" data-lenis-prevent />;
 }

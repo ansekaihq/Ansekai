@@ -6,6 +6,7 @@ export const gameModules: { id: string; label: string; path: string; deliveries:
   { id: "data", label: "Player Data", path: "/data", deliveries: ["reliable", "reliable_unordered"] },
   { id: "realtime", label: "Realtime Database", path: "/realtime", deliveries: ["reliable", "reliable_unordered"] },
   { id: "plugins", label: "Plugins", path: "/plugins", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "loops", label: "Loops", path: "/loops", deliveries: [] },
 ];
 
 export const modes: { id: ModuleMode; label: string; text: string }[] = [

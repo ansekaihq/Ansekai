@@ -16,7 +16,8 @@ type Usage = {
     readDollarsPerGb: number;
     writeDollarsPerGb: number;
   };
-  plugins: { runs: number; errors: number; micros: number };
+  plugins: { runs: number; errors: number; micros: number; includedRuns: number; paidRuns: number; dollars: number; dollarsPerMillion: number };
+  loops: { ticks: number; errors: number; micros: number };
 };
 
 const refreshMs = 15000;
@@ -98,7 +99,8 @@ export function UsagePanel({ gameId }: { gameId: string }) {
     return failed ? <p className={styles.error}>Couldn&apos;t load the usage. Try again.</p> : null;
   }
 
-  const { storage, realtime, plugins } = usage;
+  const { storage, realtime, plugins, loops } = usage;
+  const averageTick = loops.ticks > 0 ? loops.micros / loops.ticks / 1000 : 0;
   const average = plugins.runs > 0 ? plugins.micros / plugins.runs / 1000 : 0;
   const game = storage.playerData + storage.realtime;
   const others = Math.max(storage.accountUsed - game, 0);
@@ -201,14 +203,41 @@ export function UsagePanel({ gameId }: { gameId: string }) {
           <div>
             <dt>Runs</dt>
             <dd>{plugins.runs.toLocaleString("en-US")}</dd>
+            <small>{plugins.includedRuns.toLocaleString("en-US")} included</small>
           </div>
           <div>
-            <dt>Errors</dt>
-            <dd>{plugins.errors.toLocaleString("en-US")}</dd>
+            <dt>Above the plan</dt>
+            <dd>{plugins.paidRuns.toLocaleString("en-US")}</dd>
+            <small>{dollars(plugins.dollars)}</small>
           </div>
           <div>
             <dt>Average time</dt>
             <dd>{average.toFixed(2)} ms</dd>
+            <small>{plugins.errors.toLocaleString("en-US")} errors</small>
+          </div>
+        </dl>
+
+        <p className={styles.hint}>${plugins.dollarsPerMillion.toFixed(2)} for each million runs above the plan, code time is free. Going over never stops your game. Billing isn&apos;t connected yet, so nothing is charged.</p>
+      </section>
+
+      <section className={styles.card} aria-label="Loop ticks">
+        <div className={styles.cardHead}>
+          <h2>Loop ticks</h2>
+          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
+        </div>
+
+        <dl className={styles.traffic}>
+          <div>
+            <dt>Ticks</dt>
+            <dd>{loops.ticks.toLocaleString("en-US")}</dd>
+          </div>
+          <div>
+            <dt>Errors</dt>
+            <dd>{loops.errors.toLocaleString("en-US")}</dd>
+          </div>
+          <div>
+            <dt>Average time</dt>
+            <dd>{averageTick.toFixed(2)} ms</dd>
           </div>
         </dl>
       </section>

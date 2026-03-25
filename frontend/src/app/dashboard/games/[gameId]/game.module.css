@@ -1104,6 +1104,8 @@ a.pluginCard:hover {
 }
 
 .pluginTop {
+  color: inherit;
+  text-decoration: none;
   display: flex;
   gap: 0.7rem;
   align-items: center;
@@ -1186,35 +1188,6 @@ a.pluginCard:hover {
   color: var(--brand);
 }
 
-.starters {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-  gap: 0.6rem;
-  margin-top: 0.75rem;
-}
-
-.starters button {
-  display: grid;
-  gap: 0.15rem;
-  padding: 0.9rem 1rem;
-  border: 0;
-  border-radius: 1.1rem;
-  background: var(--page);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: transform 220ms var(--ease-out);
-}
-
-.starters button:hover {
-  transform: translateY(-2px);
-}
-
-.starters small {
-  color: var(--ink-soft);
-}
-
 .console {
   overflow: hidden;
   border-radius: 1.5rem;
@@ -1290,6 +1263,126 @@ a.pluginCard:hover {
   padding: 1.1rem 1.25rem;
   color: #a9a4b8;
   font-size: 0.92rem;
+}
+
+/* Loops */
+.loopStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.loopStats div {
+  min-width: 0;
+}
+
+.loopStats dt {
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+}
+
+.loopStats dd {
+  overflow: hidden;
+  font-size: 0.95rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.loopError {
+  color: #9d2239;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.loopFoot {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+}
+
+.loopFoot small {
+  color: var(--ink-soft);
+}
+
+.loopState {
+  display: inline-flex;
+  flex: none;
+  gap: 0.35rem;
+  align-items: center;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.loopState i {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #b9b4c2;
+}
+
+.loopOn i {
+  background: #1fa971;
+  animation: loopPulse 1.8s ease-in-out infinite;
+}
+
+.loopFailed {
+  color: #9d2239;
+}
+
+.loopFailed i {
+  background: #c2334d;
+}
+
+@keyframes loopPulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loopOn i {
+    animation: none;
+  }
+}
+
+.rateChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.2rem 0 0.75rem;
+}
+
+.rateChips button {
+  min-width: 2.5rem;
+  padding: 0.25rem 0.55rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rateChips button[aria-pressed="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+
+.rateChips button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.sideCard h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.86rem;
 }
 
 /* Plugin editor */

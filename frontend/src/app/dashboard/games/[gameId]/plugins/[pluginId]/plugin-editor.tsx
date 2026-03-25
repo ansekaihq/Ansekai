@@ -6,8 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { timeAgo } from "@/lib/format";
 
+import { CodeArea } from "../../code-area";
 import styles from "../../game.module.css";
-import { CodeArea } from "./code-area";
 
 type Handler = { kind: string; name: string; public: boolean; everySeconds: number };
 
@@ -260,6 +260,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
 
         <CodeArea
           start={start}
+          kind="plugin"
           onChange={(value) => {
             text.current = value;
             setChanged(true);

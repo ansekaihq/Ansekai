@@ -11,6 +11,10 @@ namespace anteiku::auth
         std::string_view id;
         std::optional<int> game_limit; // Empty means no limit
         int64_t storage_bytes;         // Cloud saves of all games of the account
+        int max_loops;                 // Loops that run at once in one game
+        int max_tick_rate;             // Ticks in a second
+        int loop_budget_ms;            // Code time of all loops of a game in one second
+        int64_t included_runs;         // Plugin runs in a month that cost nothing, going over never stops a game
     };
 
     // Get a plan by its id, empty means that there is no such plan

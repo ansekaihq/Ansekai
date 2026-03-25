@@ -4,7 +4,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -59,6 +62,58 @@ namespace anteiku::plugins
         std::string error; // What went wrong, only the owner of the game sees this
         std::vector<std::string> logs;
         int64_t micros = 0; // Time inside the code, the waits for the database don't count
+    };
+
+    // One step of a loop
+    struct Tick
+    {
+        std::string phase; // start, tick or stop
+        double seconds = 0; // Time since the last tick
+        int64_t count = 0;
+        int rate = 0;
+        std::chrono::microseconds budget{0}; // Time this step can spend inside the code
+        std::function<void()> before_data = nullptr; // Runs before the first call that reaches data, a step that never does costs no transaction
+    };
+
+    struct TickResult
+    {
+        Outcome outcome = Outcome::Crashed;
+        std::string code;
+        std::string error;
+        std::vector<std::string> logs;
+        int64_t micros = 0;
+    };
+
+    // A machine that stays between ticks, so the variables of the code are still there on the next one
+    // It belongs to one thread at a time, but it can change threads between steps
+    class LoopMachine
+    {
+    public:
+        // Load the code and run its top, error() says if that failed
+        LoopMachine(players::GameAccess access, std::string name, const std::string &bytecode);
+
+        // Destructor
+        ~LoopMachine();
+
+        LoopMachine(const LoopMachine &) = delete;
+        LoopMachine &operator=(const LoopMachine &) = delete;
+
+        // Get what went wrong while loading, empty when the code is good
+        const std::string &error() const;
+
+        // Does the code offer this phase
+        bool has(const std::string &phase) const;
+
+        // Run a step, a phase that the code doesn't offer does nothing
+        TickResult step(const Tick &tick);
+
+        // Get the bytes that the machine holds now
+        std::size_t memory() const;
+
+    private:
+        struct State;
+
+        std::unique_ptr<State> state_;
     };
 
     // Turn source into bytecode, bytecode never comes from anywhere else because Luau doesn't check it

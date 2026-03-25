@@ -1,0 +1,21 @@
+#pragma once
+
+#include "anteiku/db/database.hpp"
+#include "anteiku/http/router.hpp"
+
+#include <string>
+
+namespace anteiku::loops
+{
+    // Add the routes of /api/game/loops, only the panel talks to loops, clients reach them through data and realtime
+    void add_routes(http::Router &router);
+
+    // Start the loops that were running when the server stopped, their memory is new but the owner wanted them on
+    void resume(db::Database &database);
+
+    // Stop what a plan doesn't allow anymore, it runs after a plan change
+    void apply_plan(const std::string &owner_id);
+
+    // Write the waiting log lines, a loop can't cost a database write for every line
+    void flush_logs(db::Database &database);
+} // namespace anteiku::loops

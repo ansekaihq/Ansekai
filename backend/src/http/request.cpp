@@ -220,7 +220,9 @@ namespace
     // Only a plain POST line reaches the bigger limit
     std::size_t size_limit(std::string_view data)
     {
-        return data.substr(0, 5) == "POST " && data.substr(5).starts_with(anteiku::http::kLargeRequestPath) ? anteiku::http::kMaxLargeRequestSize : anteiku::http::kMaxRequestSize;
+        std::string_view path = data.substr(0, 5) == "POST " ? data.substr(5) : std::string_view();
+
+        return path.starts_with(anteiku::http::kLargeRequestPath) || path.starts_with(anteiku::http::kLargeLoopRequestPath) ? anteiku::http::kMaxLargeRequestSize : anteiku::http::kMaxRequestSize;
     }
 } // namespace
 

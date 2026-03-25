@@ -17,6 +17,9 @@ namespace anteiku::usage
         int64_t runs = 0;   // Runs of plugins
         int64_t errors = 0;
         int64_t micros = 0; // Time inside the code of plugins
+        int64_t ticks = 0;  // Steps of loops
+        int64_t tick_errors = 0;
+        int64_t tick_micros = 0;
     };
 
     // Counts in memory, a change reaches many listeners and each of them can't cost a database write
@@ -31,6 +34,9 @@ namespace anteiku::usage
 
         // Count a run of a plugin
         void add_run(const std::string &game_id, bool failed, int64_t micros);
+
+        // Count a step of a loop
+        void add_tick(const std::string &game_id, bool failed, int64_t micros);
 
         // Get what isn't in the database yet
         Traffic pending(const std::string &game_id);

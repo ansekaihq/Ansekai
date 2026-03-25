@@ -25,9 +25,12 @@ using anteiku::db::DatabaseError;
 using anteiku::plugins::Compiled;
 using anteiku::plugins::Handler;
 using anteiku::plugins::Inspection;
+using anteiku::plugins::LoopMachine;
 using anteiku::plugins::Outcome;
 using anteiku::plugins::Run;
 using anteiku::plugins::RunResult;
+using anteiku::plugins::Tick;
+using anteiku::plugins::TickResult;
 using Clock = std::chrono::steady_clock;
 using json = nlohmann::json;
 
@@ -38,6 +41,9 @@ constexpr std::size_t kMaxMemory = 8 * 1024 * 1024;
 constexpr std::chrono::milliseconds kMaxCodeTime(100);
 constexpr std::chrono::seconds kMaxTotalTime(5); // The database has its own waits, this ends a run that only waits
 constexpr int kMaxApiCalls = 100;
+constexpr std::size_t kMaxLoopMemory = 16 * 1024 * 1024; // A loop keeps its state, so it gets more
+constexpr int kMaxLoopApiCalls = 50;
+constexpr std::chrono::seconds kMaxLoopTotalTime(1); // One step that only waits must not hold a thread for long
 constexpr std::size_t kMaxLogs = 20;
 constexpr std::size_t kMaxLogSize = 500;
 constexpr std::size_t kMaxResultSize = 64 * 1024;
@@ -58,7 +64,11 @@ namespace
 
     struct Context
     {
-        const Run *request = nullptr; // Empty while the top of the code runs
+        const anteiku::players::GameAccess *access = nullptr; // Empty while the top of the code runs
+        bool loop = false; // A loop offers other things than a plugin
+        const std::function<void()> *before_data = nullptr;
+        int max_api_calls = kMaxApiCalls;
+        std::size_t max_memory = kMaxMemory;
         std::size_t memory = 0;
         Clock::time_point deadline;
         Clock::time_point give_up;
@@ -91,7 +101,7 @@ namespace
             return nullptr;
         }
 
-        if (context->memory - old_size + new_size > kMaxMemory)
+        if (context->memory - old_size + new_size > context->max_memory)
         {
             return nullptr;
         }
@@ -318,7 +328,7 @@ namespace
         // The id comes from the code, PostgreSQL would stop the run with an error on a bad one
         if (player.size() == 36)
         {
-            found = !anteiku::db::thread_connection().query("SELECT 1 FROM players WHERE id::text = $1 AND game_id = $2", {player, context.request->access.game_id}).empty();
+            found = !anteiku::db::thread_connection().query("SELECT 1 FROM players WHERE id::text = $1 AND game_id = $2", {player, context.access->game_id}).empty();
         }
 
         if (!found)
@@ -361,7 +371,7 @@ namespace
     int data_get(lua_State *state, Context &context)
     {
         std::string player = player_argument(state, context, 1);
-        auto entry = anteiku::data::get_entry(anteiku::db::thread_connection(), context.request->access.game_id, player, key_argument(state, 2));
+        auto entry = anteiku::data::get_entry(anteiku::db::thread_connection(), context.access->game_id, player, key_argument(state, 2));
 
         if (!entry)
         {
@@ -379,7 +389,7 @@ namespace
         std::string player = player_argument(state, context, 1);
         json values = json::object();
 
-        for (const auto &entry : anteiku::data::list_entries(anteiku::db::thread_connection(), context.request->access.game_id, player))
+        for (const auto &entry : anteiku::data::list_entries(anteiku::db::thread_connection(), context.access->game_id, player))
         {
             values[entry.key] = json::parse(entry.value);
         }
@@ -403,7 +413,7 @@ namespace
 
         anteiku::data::Entry entry;
 
-        check_write(anteiku::data::set_entry(anteiku::db::thread_connection(), context.request->access.game_id, player, key, text, version_argument(state, 4), entry));
+        check_write(anteiku::data::set_entry(anteiku::db::thread_connection(), context.access->game_id, player, key, text, version_argument(state, 4), entry));
 
         return 0;
     }
@@ -412,7 +422,7 @@ namespace
     {
         std::string player = player_argument(state, context, 1);
 
-        lua_pushboolean(state, anteiku::data::delete_entry(anteiku::db::thread_connection(), context.request->access.game_id, player, key_argument(state, 2), std::nullopt) ? 1 : 0);
+        lua_pushboolean(state, anteiku::data::delete_entry(anteiku::db::thread_connection(), context.access->game_id, player, key_argument(state, 2), std::nullopt) ? 1 : 0);
 
         return 1;
     }
@@ -430,7 +440,7 @@ namespace
 
         anteiku::data::Entry entry;
 
-        check_write(anteiku::data::increment_entry(anteiku::db::thread_connection(), context.request->access.game_id, player, key, json(amount).dump(), entry));
+        check_write(anteiku::data::increment_entry(anteiku::db::thread_connection(), context.access->game_id, player, key, json(amount).dump(), entry));
         push_json(state, json::parse(entry.value));
 
         return 1;
@@ -440,7 +450,7 @@ namespace
     {
         if (!context.realtime)
         {
-            context.realtime = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), context.request->access.game_id, "realtime");
+            context.realtime = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), context.access->game_id, "realtime");
         }
 
         auto answer = anteiku::realtime::server_call(*context.realtime, method, params);
@@ -514,12 +524,12 @@ namespace
     {
         Context &context = context_of(state);
 
-        if (context.request == nullptr)
+        if (context.access == nullptr)
         {
             luaL_errorL(state, "data can only be used inside a handler");
         }
 
-        if (++context.api_calls > kMaxApiCalls)
+        if (++context.api_calls > context.max_api_calls)
         {
             luaL_errorL(state, "too many calls in one run");
         }
@@ -530,6 +540,12 @@ namespace
 
         try
         {
+            if (context.before_data != nullptr && *context.before_data)
+            {
+                (*context.before_data)();
+                context.before_data = nullptr;
+            }
+
             results = Function(state, context);
         }
         catch (const ApiError &error)
@@ -554,9 +570,57 @@ namespace
         return results;
     }
 
+    void plugin_only(lua_State *state, Context &context)
+    {
+        if (context.loop)
+        {
+            luaL_errorL(state, "a loop can't use this, it only has start, tick and stop");
+        }
+    }
+
+    // A loop gets each of these once, the top of the code picks them
+    int add_phase(lua_State *state, const char *phase)
+    {
+        Context &context = context_of(state);
+
+        if (!context.loop)
+        {
+            luaL_errorL(state, "only a loop has this");
+        }
+
+        luaL_checktype(state, 1, LUA_TFUNCTION);
+
+        if (context.references.contains(phase))
+        {
+            luaL_errorL(state, "%s is there twice", phase);
+        }
+
+        context.references[phase] = lua_ref(state, 1);
+
+        return 0;
+    }
+
+    int add_start(lua_State *state)
+    {
+        return add_phase(state, "start");
+    }
+
+    int add_tick(lua_State *state)
+    {
+        return add_phase(state, "tick");
+    }
+
+    int add_stop(lua_State *state)
+    {
+        return add_phase(state, "stop");
+    }
+
     int add_rpc(lua_State *state)
     {
         Context &context = context_of(state);
+
+        plugin_only(state, context);
+
         std::string name = text_argument(state, 1);
 
         luaL_checktype(state, 2, LUA_TFUNCTION);
@@ -584,6 +648,9 @@ namespace
     int add_hook(lua_State *state)
     {
         Context &context = context_of(state);
+
+        plugin_only(state, context);
+
         std::string name = text_argument(state, 1);
 
         luaL_checktype(state, 2, LUA_TFUNCTION);
@@ -609,6 +676,9 @@ namespace
     int add_job(lua_State *state)
     {
         Context &context = context_of(state);
+
+        plugin_only(state, context);
+
         std::string name = text_argument(state, 1);
         double seconds = luaL_checknumber(state, 2);
 
@@ -692,10 +762,13 @@ namespace
         lua_pushcfunction(state, write_log, "print");
         lua_setglobal(state, "print");
 
-        lua_createtable(state, 0, 8);
+        lua_createtable(state, 0, 11);
         add_function(state, "rpc", add_rpc);
         add_function(state, "on", add_hook);
         add_function(state, "every", add_job);
+        add_function(state, "start", add_start);
+        add_function(state, "tick", add_tick);
+        add_function(state, "stop", add_stop);
         add_function(state, "fail", stop_with);
         add_function(state, "log", write_log);
 
@@ -759,6 +832,172 @@ namespace
         return thread;
     }
 } // namespace
+
+namespace
+{
+    struct LoopMachineState
+    {
+    anteiku::players::GameAccess access;
+    std::string name;
+    Context context;
+    lua_State *machine = nullptr;
+    lua_State *thread = nullptr;
+    std::string error;
+    };
+} // namespace
+
+struct anteiku::plugins::LoopMachine::State : LoopMachineState
+{
+};
+
+LoopMachine::LoopMachine(anteiku::players::GameAccess access, std::string name, const std::string &bytecode) : state_(std::make_unique<State>())
+{
+    state_->access = std::move(access);
+    state_->name = std::move(name);
+    state_->context.loop = true;
+    state_->context.max_memory = kMaxLoopMemory;
+    state_->context.max_api_calls = kMaxLoopApiCalls;
+    state_->machine = open_machine(state_->context);
+    state_->thread = load_code(state_->machine, state_->context, state_->name, bytecode, state_->error);
+
+    if (state_->context.timed_out)
+    {
+        state_->error = "the top of the code ran out of time";
+    }
+    else if (state_->error.empty() && !has("tick"))
+    {
+        state_->error = "a loop needs anteiku.tick(function(ctx, seconds) ... end)";
+    }
+}
+
+/**
+ * Destructor
+ */
+LoopMachine::~LoopMachine()
+{
+    if (state_->machine != nullptr)
+    {
+        lua_close(state_->machine);
+    }
+}
+
+/**
+ * Get what went wrong while loading
+ */
+const std::string &LoopMachine::error() const
+{
+    return state_->error;
+}
+
+/**
+ * Does the code offer this phase
+ */
+bool LoopMachine::has(const std::string &phase) const
+{
+    return state_->context.references.contains(phase);
+}
+
+/**
+ * Get the bytes that the machine holds now
+ */
+std::size_t LoopMachine::memory() const
+{
+    return state_->context.memory;
+}
+
+/**
+ * Run a step
+ */
+TickResult LoopMachine::step(const Tick &tick)
+{
+    Context &context = state_->context;
+    TickResult result;
+
+    auto handler = context.references.find(tick.phase);
+
+    if (handler == context.references.end())
+    {
+        result.outcome = Outcome::Done;
+        return result;
+    }
+
+    lua_State *thread = state_->thread;
+    Clock::time_point start = Clock::now();
+
+    context.access = &state_->access;
+    context.before_data = &tick.before_data;
+    context.deadline = start + tick.budget;
+    context.give_up = start + kMaxLoopTotalTime;
+    context.waited = Clock::duration::zero();
+    context.timed_out = false;
+    context.database_failed = false;
+    context.api_calls = 0;
+    context.failure.reset();
+    context.logs.clear();
+
+    try
+    {
+        lua_settop(thread, 0);
+        lua_getref(thread, handler->second);
+
+        lua_createtable(thread, 0, 3);
+        lua_pushstring(thread, state_->name.c_str());
+        lua_setfield(thread, -2, "loop");
+        lua_pushnumber(thread, static_cast<double>(tick.count));
+        lua_setfield(thread, -2, "tick");
+        lua_pushinteger(thread, tick.rate);
+        lua_setfield(thread, -2, "rate");
+
+        lua_pushnumber(thread, tick.seconds);
+
+        int status = lua_pcall(thread, 2, 0, 0);
+
+        if (context.failure)
+        {
+            result.outcome = Outcome::Failed;
+            result.code = *context.failure;
+        }
+        else if (context.timed_out)
+        {
+            result.outcome = Outcome::TimedOut;
+            result.error = "the tick ran out of time";
+        }
+        else if (context.database_failed)
+        {
+            result.error = "the database refused a call";
+        }
+        else if (status == LUA_ERRMEM)
+        {
+            result.outcome = Outcome::OutOfMemory;
+            result.error = "the loop ran out of memory";
+        }
+        else if (status != LUA_OK)
+        {
+            result.error = lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "the code failed";
+        }
+        else
+        {
+            result.outcome = Outcome::Done;
+        }
+    }
+    catch (const std::bad_alloc &)
+    {
+        result.outcome = Outcome::OutOfMemory;
+        result.error = "the loop ran out of memory";
+    }
+    catch (const std::exception &error)
+    {
+        result.error = error.what();
+    }
+
+    context.access = nullptr;
+    context.before_data = nullptr;
+
+    result.micros = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start - context.waited).count();
+    result.logs = std::move(context.logs);
+
+    return result;
+}
 
 /**
  * Turn source into bytecode
@@ -843,7 +1082,7 @@ RunResult anteiku::plugins::run(const Run &request)
         }
         else
         {
-            context.request = &request;
+            context.access = &request.access;
 
             lua_getref(thread, handler->second);
 

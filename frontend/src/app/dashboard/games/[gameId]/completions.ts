@@ -22,19 +22,34 @@ const realtimeMembers: Completion[] = [
   call("delete", "delete(${path})", "(path)", "Deletes a value, the result says if it was there."),
 ];
 
-const anteikuMembers: Completion[] = [
+const pluginMembers: Completion[] = [
   call("rpc", 'rpc("${name}", function(ctx, params)\n\t${}\nend)', "(name, function, options?)", "A function that game clients call. Add { public = true } to allow calls without a player."),
   call("on", 'on("${player.registered}", function(ctx, event)\n\t${}\nend)', "(hook, function)", "Runs by itself when something happens."),
   call("every", 'every("${name}", ${seconds}, function()\n\t${}\nend)', "(name, seconds, function)", "Runs by itself, every 60 seconds at most."),
-  call("fail", 'fail("${code}")', "(code)", "Stops the run, undoes its writes and gives the client this code. Small letters, digits and _."),
+];
+
+const sharedMembers: Completion[] = [
+  call("fail", 'fail("${code}")', "(code)", "Stops this run, undoes its writes and reports this code. Small letters, digits and _."),
   call("log", "log(${})", "(...)", "Writes a line to the logs in the panel."),
   { label: "data", detail: "Player Data", info: "What each player keeps.", type: "namespace" },
   { label: "realtime", detail: "Realtime Database", info: "What the whole game shares.", type: "namespace" },
 ];
 
-const ctxMembers: Completion[] = [
+const loopMembers: Completion[] = [
+  call("tick", "tick(function(ctx, seconds)\n\t${}\nend)", "(function)", "Runs at the tick rate. Variables outside of it stay between ticks. seconds is the time since the last tick."),
+  call("start", "start(function(ctx)\n\t${}\nend)", "(function)", "Runs once when the loop starts."),
+  call("stop", "stop(function(ctx)\n\t${}\nend)", "(function)", "Runs once when the loop stops, a crash skips it."),
+];
+
+const pluginContext: Completion[] = [
   { label: "player", detail: "string?", info: "The id of the player, nil in a public rpc without a player and in a timer.", type: "property" },
   { label: "plugin", detail: "string", info: "The name of this plugin.", type: "property" },
+];
+
+const loopContext: Completion[] = [
+  { label: "tick", detail: "number", info: "How many ticks ran before this one.", type: "property" },
+  { label: "rate", detail: "number", info: "Ticks in a second, it can change while the loop runs.", type: "property" },
+  { label: "loop", detail: "string", info: "The name of this loop.", type: "property" },
 ];
 
 const eventMembers: Completion[] = [{ label: "player", detail: "string", info: "The id of the player this event is about.", type: "property" }];
@@ -58,31 +73,46 @@ const hooks: Completion[] = [
   { label: "player.signed_in", detail: "hook", info: "After a player signs in.", type: "constant" },
 ];
 
-const blocks: Completion[] = [
-  snippetCompletion('anteiku.rpc("${name}", function(ctx, params)\n\t${}\nend)', { label: "rpc", detail: "new call", info: "A function that game clients call.", type: "keyword" }),
-  snippetCompletion('anteiku.on("${player.registered}", function(ctx, event)\n\t${}\nend)', { label: "hook", detail: "new event", info: "Runs when something happens.", type: "keyword" }),
-  snippetCompletion('anteiku.every("${name}", ${seconds}, function()\n\t${}\nend)', { label: "job", detail: "new timer", info: "Runs by itself on a timer.", type: "keyword" }),
+const codeBlocks: Completion[] = [
   snippetCompletion("if ${condition} then\n\t${}\nend", { label: "if", detail: "block", type: "keyword" }),
   snippetCompletion("for ${key}, ${value} in ${items} do\n\t${}\nend", { label: "for", detail: "block", type: "keyword" }),
   snippetCompletion("function ${name}(${})\n\t\nend", { label: "function", detail: "block", type: "keyword" }),
   snippetCompletion("local function ${name}(${})\n\t\nend", { label: "local function", detail: "block", type: "keyword" }),
 ];
 
-const topLevel: Completion[] = [
-  ...blocks,
-  { label: "anteiku", detail: "plugin API", type: "namespace", boost: 10 },
-  ...Object.keys(libraries).map((label) => ({ label, detail: "library", type: "namespace" })),
-  ...globals.map((label) => ({ label, type: "function" })),
-  ...keywords.filter((label) => !blocks.some((block) => block.label === label)).map((label) => ({ label, type: "keyword" })),
+const pluginBlocks: Completion[] = [
+  snippetCompletion('anteiku.rpc("${name}", function(ctx, params)\n\t${}\nend)', { label: "rpc", detail: "new call", info: "A function that game clients call.", type: "keyword" }),
+  snippetCompletion('anteiku.on("${player.registered}", function(ctx, event)\n\t${}\nend)', { label: "hook", detail: "new event", info: "Runs when something happens.", type: "keyword" }),
+  snippetCompletion('anteiku.every("${name}", ${seconds}, function()\n\t${}\nend)', { label: "job", detail: "new timer", info: "Runs by itself on a timer.", type: "keyword" }),
 ];
 
-const members: Record<string, Completion[]> = {
-  anteiku: anteikuMembers,
+const loopBlocks: Completion[] = [
+  snippetCompletion("anteiku.tick(function(ctx, seconds)\n\t${}\nend)", { label: "tick", detail: "at the tick rate", info: "Runs at the tick rate.", type: "keyword" }),
+  snippetCompletion("anteiku.start(function(ctx)\n\t${}\nend)", { label: "start", detail: "once", info: "Runs once when the loop starts.", type: "keyword" }),
+  snippetCompletion("anteiku.stop(function(ctx)\n\t${}\nend)", { label: "stop", detail: "once", info: "Runs once when the loop stops.", type: "keyword" }),
+];
+
+function topLevel(blocks: Completion[]): Completion[] {
+  const all = [...blocks, ...codeBlocks];
+
+  return [
+    ...all,
+    { label: "anteiku", detail: "API", type: "namespace", boost: 10 },
+    ...Object.keys(libraries).map((label) => ({ label, detail: "library", type: "namespace" })),
+    ...globals.map((label) => ({ label, type: "function" })),
+    ...keywords.filter((label) => !all.some((block) => block.label === label)).map((label) => ({ label, type: "keyword" })),
+  ];
+}
+
+const shared: Record<string, Completion[]> = {
   "anteiku.data": dataMembers,
   "anteiku.realtime": realtimeMembers,
-  ctx: ctxMembers,
-  event: eventMembers,
   ...Object.fromEntries(Object.entries(libraries).map(([library, names]) => [library, names.map((label) => ({ label, type: "function" }))])),
+};
+
+const kinds = {
+  plugin: { top: topLevel(pluginBlocks), members: { ...shared, anteiku: [...pluginMembers, ...sharedMembers], ctx: pluginContext, event: eventMembers } as Record<string, Completion[]> },
+  loop: { top: topLevel(loopBlocks), members: { ...shared, anteiku: [...loopMembers, ...sharedMembers], ctx: loopContext } as Record<string, Completion[]> },
 };
 
 // The names that this file made itself, a function parameter counts too
@@ -101,43 +131,48 @@ function namesIn(text: string, skip: number) {
   return [...names].map((label) => ({ label, type: "variable", boost: 5 }));
 }
 
-export function luauCompletions(context: CompletionContext): CompletionResult | null {
-  const node = syntaxTree(context.state).resolveInner(context.pos, -1);
+// A loop and a plugin offer different things, the editor only shows what will work
+export function luauCompletions(kind: keyof typeof kinds) {
+  const { top, members } = kinds[kind];
 
-  if (node.name.includes("comment")) {
-    return null;
-  }
+  return (context: CompletionContext): CompletionResult | null => {
+    const node = syntaxTree(context.state).resolveInner(context.pos, -1);
 
-  // Inside the quotes of anteiku.on( only a hook name makes sense
-  const line = context.state.doc.lineAt(context.pos);
-  const hook = /anteiku\.on\(\s*"([\w.]*)$/.exec(line.text.slice(0, context.pos - line.from));
+    if (node.name.includes("comment")) {
+      return null;
+    }
 
-  if (hook) {
-    return { from: context.pos - (hook[1]?.length ?? 0), options: hooks, validFor: /^[\w.]*$/ };
-  }
+    // Inside the quotes of anteiku.on( only a hook name makes sense
+    const line = context.state.doc.lineAt(context.pos);
+    const hook = /anteiku\.on\(\s*"([\w.]*)$/.exec(line.text.slice(0, context.pos - line.from));
 
-  if (node.name.includes("string")) {
-    return null;
-  }
+    if (hook) {
+      return { from: context.pos - (hook[1]?.length ?? 0), options: hooks, validFor: /^[\w.]*$/ };
+    }
 
-  const word = context.matchBefore(/[A-Za-z_][\w.]*\.?/);
+    if (node.name.includes("string")) {
+      return null;
+    }
 
-  if (!word) {
-    return null;
-  }
+    const word = context.matchBefore(/[A-Za-z_][\w.]*\.?/);
 
-  const dot = word.text.lastIndexOf(".");
+    if (!word) {
+      return null;
+    }
 
-  if (dot >= 0) {
-    const options = members[word.text.slice(0, dot)];
+    const dot = word.text.lastIndexOf(".");
 
-    return options ? { from: word.from + dot + 1, options, validFor: /^\w*$/ } : null;
-  }
+    if (dot >= 0) {
+      const options = members[word.text.slice(0, dot)];
 
-  // Waits for a letter, a list that opens on every key would only get in the way
-  if (word.from === word.to && !context.explicit) {
-    return null;
-  }
+      return options ? { from: word.from + dot + 1, options, validFor: /^\w*$/ } : null;
+    }
 
-  return { from: word.from, options: [...namesIn(context.state.doc.toString(), word.from), ...topLevel], validFor: /^\w*$/ };
+    // Waits for a letter, a list that opens on every key would only get in the way
+    if (word.from === word.to && !context.explicit) {
+      return null;
+    }
+
+    return { from: word.from, options: [...namesIn(context.state.doc.toString(), word.from), ...top], validFor: /^\w*$/ };
+  };
 }

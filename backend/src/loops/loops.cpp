@@ -1,0 +1,1205 @@
+#include "anteiku/loops/loops.hpp"
+
+#include "anteiku/auth/plans.hpp"
+#include "anteiku/auth/routes.hpp"
+#include "anteiku/core/thread_pool.hpp"
+#include "anteiku/data/data.hpp"
+#include "anteiku/games/modules.hpp"
+#include "anteiku/players/players.hpp"
+#include "anteiku/plugins/vm.hpp"
+#include "anteiku/realtime/routes.hpp"
+#include "anteiku/usage/usage.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <condition_variable>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+/**
+ * Usings
+ */
+using anteiku::db::Database;
+using anteiku::db::DatabaseError;
+using anteiku::db::Row;
+using anteiku::db::Transaction;
+using anteiku::http::error_response;
+using anteiku::http::Request;
+using anteiku::http::Response;
+using anteiku::http::RouteMode;
+using anteiku::http::Router;
+using anteiku::plugins::LoopMachine;
+using anteiku::plugins::Outcome;
+using anteiku::plugins::Tick;
+using anteiku::plugins::TickResult;
+using Clock = std::chrono::steady_clock;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr std::size_t kMaxSourceSize = 64 * 1024;
+constexpr std::size_t kMaxNameSize = 64;
+constexpr int kMaxLoopsInGame = 50;
+constexpr int kKeptVersions = 30;
+constexpr int kKeptLogs = 500;
+constexpr int kShownLogs = 100;
+constexpr int kMaxTickRate = 60;
+constexpr int kMaxStrikes = 5; // Failures in a row, then the loop stops, it would only fill the logs
+constexpr unsigned kThreads = 4; // Their own threads, a busy loop can't slow down the API
+constexpr std::size_t kQueue = 1024;
+constexpr std::size_t kMaxWaitingLogs = 2000;
+constexpr int kLogsInSecond = 20;
+constexpr std::chrono::microseconds kMaxTickBudget(50000);
+constexpr std::chrono::microseconds kStartBudget(100000);
+constexpr std::chrono::seconds kBudgetWindow(1);
+constexpr std::chrono::milliseconds kStopCheck(5);
+constexpr const char *kStartedMessage = "started";
+
+namespace
+{
+    struct Instance
+    {
+        std::string id;
+        std::string game_id;
+        std::string name;
+        int version = 0;
+        std::shared_ptr<const std::string> bytecode;
+        std::atomic<int> rate{1};
+        std::atomic<int> budget_ms{0}; // What the plan gives the game in a second
+
+        std::unique_ptr<LoopMachine> machine; // Only the job that holds busy touches this
+        std::atomic<bool> busy{false};
+        std::atomic<bool> stopping{false};
+        bool started = false;
+        std::atomic<bool> finished{false};
+        int strikes = 0;
+        Clock::time_point last_tick = Clock::now();
+
+        std::atomic<int64_t> ticks{0};
+        std::atomic<int64_t> skipped{0}; // The tick before it wasn't done, or the game used up its second
+        std::atomic<int64_t> errors{0};
+        std::atomic<int64_t> micros{0};
+        std::atomic<std::size_t> memory{0};
+
+        // Log lines of this second, a tick rate of 60 must not write 60 lines
+        Clock::time_point log_window = Clock::now();
+        int log_lines = 0;
+    };
+
+    struct Budget
+    {
+        Clock::time_point window = Clock::now();
+        int64_t micros = 0;
+    };
+
+    struct LogLine
+    {
+        std::string game_id;
+        std::string name;
+        bool failed;
+        std::string message;
+    };
+
+    // Keeps the time of every running loop, the real work happens on the threads of the pool
+    class Host
+    {
+    public:
+        Host();
+
+        void start(std::shared_ptr<Instance> instance);
+        void stop(const std::string &id);
+        void set_rate(const std::string &id, int rate);
+        std::shared_ptr<Instance> find(const std::string &id);
+        void log(const Instance &instance, bool failed, std::string message);
+        std::vector<LogLine> take_logs();
+        void put_back_logs(std::vector<LogLine> lines);
+
+    private:
+        void schedule(std::stop_token stop);
+        void work(const std::shared_ptr<Instance> &instance);
+        void step(const std::shared_ptr<Instance> &instance, const std::string &phase, double seconds);
+        bool has_budget(const Instance &instance);
+        void spend(const Instance &instance, int64_t micros);
+        void give_up(const std::shared_ptr<Instance> &instance, const std::string &reason);
+
+        std::mutex mutex_;
+        std::condition_variable_any wake_;
+        std::multimap<Clock::time_point, std::shared_ptr<Instance>> queue_;
+        std::unordered_map<std::string, std::shared_ptr<Instance>> running_;
+
+        std::mutex budget_mutex_;
+        std::unordered_map<std::string, Budget> budgets_;
+
+        std::mutex log_mutex_;
+        std::vector<LogLine> logs_;
+
+        anteiku::core::ThreadPool pool_;
+        std::jthread timer_;
+    };
+
+    Host &host()
+    {
+        static Host value;
+
+        return value;
+    }
+
+    Host::Host() : pool_(kThreads, kQueue), timer_([this](std::stop_token stop) { schedule(stop); })
+    {
+    }
+
+    void Host::start(std::shared_ptr<Instance> instance)
+    {
+        std::scoped_lock lock(mutex_);
+
+        // A new version takes the place of the old one, which still says goodbye
+        if (auto old = running_.find(instance->id); old != running_.end())
+        {
+            old->second->stopping = true;
+        }
+
+        running_.insert_or_assign(instance->id, instance);
+        queue_.emplace(Clock::now(), std::move(instance));
+        wake_.notify_all();
+    }
+
+    void Host::stop(const std::string &id)
+    {
+        std::scoped_lock lock(mutex_);
+
+        if (auto found = running_.find(id); found != running_.end())
+        {
+            found->second->stopping = true;
+            running_.erase(found);
+            wake_.notify_all();
+        }
+    }
+
+    void Host::set_rate(const std::string &id, int rate)
+    {
+        std::scoped_lock lock(mutex_);
+
+        if (auto found = running_.find(id); found != running_.end())
+        {
+            found->second->rate = rate;
+        }
+    }
+
+    std::shared_ptr<Instance> Host::find(const std::string &id)
+    {
+        std::scoped_lock lock(mutex_);
+        auto found = running_.find(id);
+
+        return found == running_.end() ? nullptr : found->second;
+    }
+
+    void Host::log(const Instance &instance, bool failed, std::string message)
+    {
+        std::scoped_lock lock(log_mutex_);
+
+        if (logs_.size() < kMaxWaitingLogs)
+        {
+            logs_.push_back({instance.game_id, instance.name, failed, std::move(message)});
+        }
+    }
+
+    std::vector<LogLine> Host::take_logs()
+    {
+        std::scoped_lock lock(log_mutex_);
+
+        return std::exchange(logs_, {});
+    }
+
+    void Host::put_back_logs(std::vector<LogLine> lines)
+    {
+        std::scoped_lock lock(log_mutex_);
+
+        for (LogLine &line : lines)
+        {
+            if (logs_.size() < kMaxWaitingLogs)
+            {
+                logs_.push_back(std::move(line));
+            }
+        }
+    }
+
+    // The next tick counts from the last one and not from now, so a rate stays right over time
+    void Host::schedule(std::stop_token stop)
+    {
+        std::unique_lock lock(mutex_);
+
+        while (!stop.stop_requested())
+        {
+            if (queue_.empty())
+            {
+                wake_.wait(lock, stop, [this] { return !queue_.empty(); });
+                continue;
+            }
+
+            auto first = queue_.begin();
+            Clock::time_point due = first->first;
+
+            if (due > Clock::now())
+            {
+                wake_.wait_until(lock, stop, due, [this, due] { return !queue_.empty() && queue_.begin()->first < due; });
+                continue;
+            }
+
+            auto instance = first->second;
+
+            queue_.erase(first);
+
+            if (instance->finished)
+            {
+                continue;
+            }
+
+            if (instance->busy.exchange(true))
+            {
+                instance->skipped++;
+            }
+            else if (!pool_.submit([this, instance] { work(instance); }))
+            {
+                instance->busy = false;
+                instance->skipped++;
+            }
+
+            Clock::duration period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / instance->rate));
+            Clock::time_point next = due + period;
+
+            // A server that fell behind doesn't try to catch up, those ticks are gone
+            if (next < Clock::now())
+            {
+                next = Clock::now() + period;
+            }
+
+            // A loop that is leaving comes back soon, without spinning while its last tick ends
+            queue_.emplace(instance->stopping ? Clock::now() + kStopCheck : next, std::move(instance));
+        }
+    }
+
+    bool Host::has_budget(const Instance &instance)
+    {
+        std::scoped_lock lock(budget_mutex_);
+        Budget &budget = budgets_[instance.game_id];
+
+        if (Clock::now() - budget.window >= kBudgetWindow)
+        {
+            budget.window = Clock::now();
+            budget.micros = 0;
+        }
+
+        return budget.micros < instance.budget_ms * 1000;
+    }
+
+    void Host::spend(const Instance &instance, int64_t micros)
+    {
+        std::scoped_lock lock(budget_mutex_);
+
+        budgets_[instance.game_id].micros += micros;
+    }
+
+    // The owner sees why, and a server that starts doesn't bring this one back
+    void Host::give_up(const std::shared_ptr<Instance> &instance, const std::string &reason)
+    {
+        log(*instance, true, "stopped: " + reason);
+
+        try
+        {
+            anteiku::db::thread_connection().query("UPDATE loops SET running = false, last_error = $1 WHERE id = $2", {reason, instance->id});
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "loop stop failed: " << error.what() << std::endl;
+        }
+
+        {
+            std::scoped_lock lock(mutex_);
+
+            if (auto found = running_.find(instance->id); found != running_.end() && found->second == instance)
+            {
+                running_.erase(found);
+            }
+        }
+
+        instance->machine.reset();
+        instance->finished = true;
+    }
+
+    // One step is one transaction, but only a step that reaches data pays for it
+    void Host::step(const std::shared_ptr<Instance> &instance, const std::string &phase, double seconds)
+    {
+        auto &database = anteiku::db::thread_connection();
+        std::optional<Transaction> transaction;
+        std::optional<anteiku::realtime::HeldChanges> changes;
+
+        Tick tick;
+
+        tick.phase = phase;
+        tick.seconds = seconds;
+        tick.count = instance->ticks;
+        tick.rate = instance->rate;
+        tick.budget = phase == "tick" ? std::min(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::duration<double>(0.5 / tick.rate)), kMaxTickBudget) : kStartBudget;
+        tick.before_data = [&]
+        {
+            transaction.emplace(database);
+            changes.emplace();
+        };
+
+        TickResult result = instance->machine->step(tick);
+
+        if (result.outcome == Outcome::Done && transaction)
+        {
+            try
+            {
+                transaction->commit();
+                changes->release();
+            }
+            catch (const DatabaseError &)
+            {
+                result.outcome = Outcome::Crashed;
+                result.error = "the database refused the changes";
+            }
+        }
+
+        // What can still be undone goes before anything else touches this connection
+        changes.reset();
+        transaction.reset();
+
+        bool crashed = result.outcome != Outcome::Done && result.outcome != Outcome::Failed;
+
+        spend(*instance, result.micros);
+        anteiku::usage::meter().add_tick(instance->game_id, crashed, result.micros);
+
+        instance->memory = instance->machine->memory();
+
+        if (phase == "tick")
+        {
+            instance->ticks++;
+            instance->micros += result.micros;
+        }
+
+        if (Clock::now() - instance->log_window >= kBudgetWindow)
+        {
+            instance->log_window = Clock::now();
+            instance->log_lines = 0;
+        }
+
+        for (std::string &line : result.logs)
+        {
+            if (instance->log_lines++ < kLogsInSecond)
+            {
+                log(*instance, false, std::move(line));
+            }
+        }
+
+        if (result.outcome == Outcome::Failed && instance->log_lines++ < kLogsInSecond)
+        {
+            log(*instance, false, "fail: " + result.code);
+        }
+
+        if (!crashed)
+        {
+            instance->strikes = 0;
+            return;
+        }
+
+        instance->errors++;
+
+        if (instance->log_lines++ < kLogsInSecond)
+        {
+            log(*instance, true, result.error);
+        }
+
+        // Memory doesn't come back by itself, the state is unknown after that
+        if (result.outcome == Outcome::OutOfMemory || ++instance->strikes >= kMaxStrikes)
+        {
+            give_up(instance, result.error);
+        }
+    }
+
+    void Host::work(const std::shared_ptr<Instance> &instance)
+    {
+        try
+        {
+            if (!instance->started)
+            {
+                auto &database = anteiku::db::thread_connection();
+                auto access = anteiku::players::find_access_by_id(database, instance->game_id, "plugins");
+
+                instance->started = true;
+
+                if (!access)
+                {
+                    instance->finished = true;
+                    instance->busy = false;
+                    return;
+                }
+
+                instance->machine = std::make_unique<LoopMachine>(*access, instance->name, *instance->bytecode);
+
+                if (!instance->machine->error().empty())
+                {
+                    give_up(instance, instance->machine->error());
+                    instance->busy = false;
+                    return;
+                }
+
+                log(*instance, false, kStartedMessage);
+                database.query("UPDATE loops SET last_error = NULL WHERE id = $1", {instance->id});
+                step(instance, "start", 0);
+            }
+
+            if (instance->finished || !instance->machine)
+            {
+                instance->busy = false;
+                return;
+            }
+
+            if (instance->stopping)
+            {
+                step(instance, "stop", 0);
+                instance->machine.reset();
+                instance->finished = true;
+                log(*instance, false, "stopped");
+            }
+            else if (!has_budget(*instance))
+            {
+                instance->skipped++;
+            }
+            else
+            {
+                Clock::time_point now = Clock::now();
+                double seconds = std::chrono::duration<double>(now - instance->last_tick).count();
+
+                instance->last_tick = now;
+                step(instance, "tick", seconds);
+            }
+        }
+        catch (const std::exception &error)
+        {
+            give_up(instance, error.what());
+        }
+
+        instance->busy = false;
+    }
+
+    bool is_uuid(std::string_view text)
+    {
+        if (text.size() != 36)
+        {
+            return false;
+        }
+
+        for (std::size_t index = 0; index < text.size(); index++)
+        {
+            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+
+            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    std::string text_field(const json &body, const char *name)
+    {
+        auto field = body.find(name);
+
+        return field != body.end() && field->is_string() ? field->get<std::string>() : "";
+    }
+
+    anteiku::auth::Plan plan_of(Database &database, const std::string &game_id)
+    {
+        return *anteiku::auth::find_plan(*database.query("SELECT u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front()[0]);
+    }
+
+    int compiled_limit(int rate, const anteiku::auth::Plan &plan)
+    {
+        return std::clamp(rate, 1, std::min(plan.max_tick_rate, kMaxTickRate));
+    }
+
+    std::shared_ptr<const std::string> compile_version(Database &database, const std::string &loop_id, int version)
+    {
+        static std::mutex mutex;
+        static std::map<std::pair<std::string, int>, std::shared_ptr<const std::string>> cache;
+
+        std::pair key(loop_id, version);
+
+        {
+            std::scoped_lock lock(mutex);
+
+            if (auto found = cache.find(key); found != cache.end())
+            {
+                return found->second;
+            }
+        }
+
+        auto rows = database.query("SELECT source FROM loop_versions WHERE loop_id = $1 AND version = $2", {loop_id, std::to_string(version)});
+
+        if (rows.empty())
+        {
+            return nullptr;
+        }
+
+        auto compiled = anteiku::plugins::compile(*rows.front()[0]);
+
+        if (!compiled.error.empty())
+        {
+            return nullptr;
+        }
+
+        auto bytecode = std::make_shared<const std::string>(std::move(compiled.bytecode));
+        std::scoped_lock lock(mutex);
+
+        cache.insert_or_assign(key, bytecode);
+
+        return bytecode;
+    }
+
+    bool launch(Database &database, const std::string &loop_id)
+    {
+        auto rows = database.query("SELECT game_id, name, live_version, tick_rate FROM loops WHERE id = $1 AND live_version IS NOT NULL", {loop_id});
+
+        if (rows.empty())
+        {
+            return false;
+        }
+
+        const Row &row = rows.front();
+        auto bytecode = compile_version(database, loop_id, std::stoi(*row[2]));
+
+        if (!bytecode)
+        {
+            return false;
+        }
+
+        auto plan = plan_of(database, *row[0]);
+        auto instance = std::make_shared<Instance>();
+
+        instance->id = loop_id;
+        instance->game_id = *row[0];
+        instance->name = *row[1];
+        instance->version = std::stoi(*row[2]);
+        instance->bytecode = std::move(bytecode);
+        instance->rate = compiled_limit(std::stoi(*row[3]), plan);
+        instance->budget_ms = plan.loop_budget_ms;
+
+        host().start(std::move(instance));
+
+        return true;
+    }
+
+    std::optional<std::string> panel_game(const Request &request, const std::string &game_id)
+    {
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user || !is_uuid(game_id) || !anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game_id))
+        {
+            return std::nullopt;
+        }
+
+        return game_id;
+    }
+
+    json stats_of(const std::string &id)
+    {
+        auto instance = host().find(id);
+
+        if (!instance)
+        {
+            return nullptr;
+        }
+
+        int64_t ticks = instance->ticks;
+
+        return {{"ticks", ticks},
+                {"skipped", instance->skipped.load()},
+                {"errors", instance->errors.load()},
+                {"averageMicros", ticks > 0 ? instance->micros.load() / ticks : 0},
+                {"memory", instance->memory.load()}};
+    }
+
+#define ANTEIKU_LOOP_COLUMNS "id, name, tick_rate, running, live_version, last_error, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+
+    json loop_json(const Row &row)
+    {
+        json loop = {{"id", *row[0]}, {"name", *row[1]}, {"tickRate", std::stoi(*row[2])}, {"running", *row[3] == "t"}, {"updatedAt", *row[6]}};
+
+        loop["liveVersion"] = row[4] ? json(std::stoi(*row[4])) : json(nullptr);
+        loop["lastError"] = row[5] ? json(*row[5]) : json(nullptr);
+        loop["stats"] = stats_of(*row[0]);
+
+        return loop;
+    }
+
+    json plan_json(const anteiku::auth::Plan &plan)
+    {
+        return {{"maxLoops", plan.max_loops}, {"maxTickRate", plan.max_tick_rate}, {"budgetMs", plan.loop_budget_ms}};
+    }
+
+    Response panel_list(const Request &request)
+    {
+        auto game = panel_game(request, request.query_value("id"));
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        json loops = json::array();
+
+        for (const Row &row : database.query("SELECT " ANTEIKU_LOOP_COLUMNS " FROM loops WHERE game_id = $1 ORDER BY name", {*game}))
+        {
+            loops.push_back(loop_json(row));
+        }
+
+        json logs = json::array();
+
+        for (const Row &row : database.query("SELECT loop_name, failed, message, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
+                                             "FROM loop_logs WHERE game_id = $1 ORDER BY id DESC LIMIT $2",
+                                             {*game, std::to_string(kShownLogs)}))
+        {
+            logs.push_back({{"loop", *row[0]}, {"failed", *row[1] == "t"}, {"message", *row[2]}, {"at", *row[3]}});
+        }
+
+        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
+    }
+
+    Response panel_detail(const Request &request)
+    {
+        auto game = panel_game(request, request.query_value("id"));
+        std::string id = request.query_value("loopId");
+
+        if (!game || !is_uuid(id))
+        {
+            return error_response(404, "loop_not_found");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        auto rows = database.query("SELECT " ANTEIKU_LOOP_COLUMNS ", source FROM loops WHERE id = $1 AND game_id = $2", {id, *game});
+
+        if (rows.empty())
+        {
+            return error_response(404, "loop_not_found");
+        }
+
+        json loop = loop_json(rows.front());
+        json versions = json::array();
+
+        loop["source"] = *rows.front()[7];
+
+        for (const Row &row : database.query("SELECT version, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM loop_versions WHERE loop_id = $1 ORDER BY version DESC", {id}))
+        {
+            versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}});
+        }
+
+        loop["versions"] = versions;
+
+        return {.body = json{{"loop", loop}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
+    }
+
+    struct PanelCall
+    {
+        json body;
+        std::string game;
+        std::string loop;
+    };
+
+    std::optional<Response> read_panel_call(const Request &request, PanelCall &call)
+    {
+        call.body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !call.body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto game = panel_game(request, text_field(call.body, "gameId"));
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        call.game = *game;
+        call.loop = text_field(call.body, "loopId");
+
+        if (!is_uuid(call.loop) || anteiku::db::thread_connection().query("SELECT 1 FROM loops WHERE id = $1 AND game_id = $2", {call.loop, call.game}).empty())
+        {
+            return error_response(404, "loop_not_found");
+        }
+
+        return std::nullopt;
+    }
+
+    Response code_error(std::string message)
+    {
+        return {.status = 400, .body = json{{"error", "code_error"}, {"message", std::move(message)}}.dump()};
+    }
+
+    // A good loop loads, offers a tick and doesn't reach data at the top
+    std::optional<Response> check_code(const std::string &game, const std::string &name, const std::string &bytecode)
+    {
+        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game, "plugins");
+        LoopMachine machine(*access, name, bytecode);
+
+        if (!machine.error().empty())
+        {
+            return code_error(machine.error());
+        }
+
+        return std::nullopt;
+    }
+
+    Response panel_create(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto game = panel_game(request, text_field(body, "gameId"));
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        std::string name = text_field(body, "name");
+        auto rate = body.find("tickRate");
+
+        if (name.size() > kMaxNameSize || !anteiku::data::valid_key(name))
+        {
+            return error_response(400, "invalid_name");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        auto plan = plan_of(database, *game);
+        int tick_rate = rate != body.end() && rate->is_number_integer() ? static_cast<int>(rate->get<int64_t>()) : 1;
+
+        if (tick_rate < 1 || tick_rate > plan.max_tick_rate)
+        {
+            return error_response(400, "invalid_tick_rate");
+        }
+
+        if (std::stoi(*database.query("SELECT count(*) FROM loops WHERE game_id = $1", {*game}).front()[0]) >= kMaxLoopsInGame)
+        {
+            return error_response(403, "too_many_loops");
+        }
+
+        try
+        {
+            auto rows = database.query("INSERT INTO loops (game_id, name, tick_rate) VALUES ($1, $2, $3) RETURNING id", {*game, name, std::to_string(tick_rate)});
+
+            return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
+        }
+        catch (const DatabaseError &error)
+        {
+            if (!error.unique_violation())
+            {
+                throw;
+            }
+
+            return error_response(409, "name_taken");
+        }
+    }
+
+    Response panel_save(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        std::string source = text_field(call.body, "source");
+
+        if (source.size() > kMaxSourceSize)
+        {
+            return error_response(413, "source_too_large");
+        }
+
+        anteiku::db::thread_connection().query("UPDATE loops SET source = $1, updated_at = now() WHERE id = $2", {source, call.loop});
+
+        return {.body = "{}"};
+    }
+
+    // A running loop moves to the new code at once, its old state goes with the old code
+    Response put_live(Database &database, const PanelCall &call, const std::string &name, const std::string &source, std::optional<int> version)
+    {
+        auto compiled = anteiku::plugins::compile(source);
+
+        if (!compiled.error.empty())
+        {
+            return code_error(compiled.error);
+        }
+
+        if (auto stop = check_code(call.game, name, compiled.bytecode))
+        {
+            return *stop;
+        }
+
+        int live = version.value_or(0);
+
+        {
+            Transaction transaction(database);
+
+            if (!version)
+            {
+                live = std::stoi(*database.query("SELECT COALESCE(max(version), 0) + 1 FROM loop_versions WHERE loop_id = $1", {call.loop}).front()[0]);
+
+                database.query("INSERT INTO loop_versions (loop_id, version, source) VALUES ($1, $2, $3)", {call.loop, std::to_string(live), source});
+                database.query("DELETE FROM loop_versions WHERE loop_id = $1 AND version <= $2", {call.loop, std::to_string(live - kKeptVersions)});
+            }
+
+            database.query("UPDATE loops SET live_version = $1, updated_at = now() WHERE id = $2", {std::to_string(live), call.loop});
+            transaction.commit();
+        }
+
+        if (host().find(call.loop))
+        {
+            launch(database, call.loop);
+        }
+
+        return {.body = json{{"liveVersion", live}}.dump()};
+    }
+
+    Response panel_publish(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        const auto row = database.query("SELECT name, source FROM loops WHERE id = $1", {call.loop}).front();
+
+        return put_live(database, call, *row[0], *row[1], std::nullopt);
+    }
+
+    Response panel_rollback(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        auto version = call.body.find("version");
+
+        if (version == call.body.end() || !version->is_number_integer())
+        {
+            return error_response(400, "invalid_version");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        auto rows = database.query("SELECT l.name, v.source FROM loop_versions v JOIN loops l ON l.id = v.loop_id WHERE v.loop_id = $1 AND v.version = $2", {call.loop, std::to_string(version->get<int64_t>())});
+
+        if (rows.empty())
+        {
+            return error_response(404, "version_not_found");
+        }
+
+        return put_live(database, call, *rows.front()[0], *rows.front()[1], version->get<int>());
+    }
+
+    Response panel_start(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        auto plan = plan_of(database, call.game);
+        const auto row = database.query("SELECT running, live_version, tick_rate FROM loops WHERE id = $1", {call.loop}).front();
+
+        if (!row[1])
+        {
+            return error_response(409, "not_published");
+        }
+
+        if (*row[0] == "t" && host().find(call.loop))
+        {
+            return {.body = "{}"};
+        }
+
+        if (std::stoi(*row[2]) > plan.max_tick_rate)
+        {
+            return error_response(403, "tick_rate_over_plan");
+        }
+
+        if (std::stoi(*database.query("SELECT count(*) FROM loops WHERE game_id = $1 AND running AND id <> $2", {call.game, call.loop}).front()[0]) >= plan.max_loops)
+        {
+            return error_response(403, "too_many_running");
+        }
+
+        database.query("UPDATE loops SET running = true, last_error = NULL WHERE id = $1", {call.loop});
+        launch(database, call.loop);
+
+        return {.body = "{}"};
+    }
+
+    Response panel_stop(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        anteiku::db::thread_connection().query("UPDATE loops SET running = false WHERE id = $1", {call.loop});
+        host().stop(call.loop);
+
+        return {.body = "{}"};
+    }
+
+    Response panel_rate(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        auto rate = call.body.find("tickRate");
+        auto &database = anteiku::db::thread_connection();
+
+        if (rate == call.body.end() || !rate->is_number_integer() || rate->get<int64_t>() < 1 || rate->get<int64_t>() > kMaxTickRate)
+        {
+            return error_response(400, "invalid_tick_rate");
+        }
+
+        if (rate->get<int64_t>() > plan_of(database, call.game).max_tick_rate)
+        {
+            return error_response(403, "tick_rate_over_plan");
+        }
+
+        int value = static_cast<int>(rate->get<int64_t>());
+
+        database.query("UPDATE loops SET tick_rate = $1 WHERE id = $2", {std::to_string(value), call.loop});
+        host().set_rate(call.loop, value);
+
+        return {.body = "{}"};
+    }
+
+    Response panel_delete(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        host().stop(call.loop);
+        anteiku::db::thread_connection().query("DELETE FROM loops WHERE id = $1", {call.loop});
+
+        return {.body = "{}"};
+    }
+
+    // Runs the text in the editor on real data for a start and one tick, then undoes every change
+    Response panel_test(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        std::string name = *database.query("SELECT name FROM loops WHERE id = $1", {call.loop}).front()[0];
+        std::string source = text_field(call.body, "source");
+
+        if (source.size() > kMaxSourceSize)
+        {
+            return error_response(413, "source_too_large");
+        }
+
+        auto compiled = anteiku::plugins::compile(source);
+
+        if (!compiled.error.empty())
+        {
+            return code_error(compiled.error);
+        }
+
+        auto access = anteiku::players::find_access_by_id(database, call.game, "plugins");
+        LoopMachine machine(*access, name, compiled.bytecode);
+
+        if (!machine.error().empty())
+        {
+            return code_error(machine.error());
+        }
+
+        Transaction transaction(database);
+        anteiku::realtime::HeldChanges changes;
+        json logs = json::array();
+        int64_t micros = 0;
+        std::string outcome = "done";
+        std::string message;
+
+        for (const char *phase : {"start", "tick"})
+        {
+            Tick tick;
+
+            tick.phase = phase;
+            tick.seconds = phase == std::string("tick") ? 0.016 : 0;
+            tick.rate = 60;
+            tick.budget = kStartBudget;
+
+            TickResult result = machine.step(tick);
+
+            micros += result.micros;
+
+            for (const std::string &line : result.logs)
+            {
+                logs.push_back(line);
+            }
+
+            if (result.outcome != Outcome::Done)
+            {
+                outcome = result.outcome == Outcome::Failed ? "failed" : result.outcome == Outcome::TimedOut ? "timeout" : result.outcome == Outcome::OutOfMemory ? "memory" : "crashed";
+                message = result.outcome == Outcome::Failed ? result.code : result.error;
+                break;
+            }
+        }
+
+        return {.body = json{{"outcome", outcome}, {"message", message}, {"logs", logs}, {"micros", micros}, {"memory", machine.memory()}}.dump()};
+    }
+} // namespace
+
+/**
+ * Add the routes of /api/game/loops
+ */
+void anteiku::loops::add_routes(Router &router)
+{
+    auto add = [&router](const char *path, Response (*handler)(const Request &))
+    {
+        router.add("POST", path, handler, RouteMode::Blocking);
+    };
+
+    router.add("GET", "/api/game/loops", [](const Request &request) { return panel_list(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/game/loop", [](const Request &request) { return panel_detail(request); }, RouteMode::Blocking);
+
+    add("/api/game/loops/create", panel_create);
+    add("/api/game/loops/save", panel_save);
+    add("/api/game/loops/publish", panel_publish);
+    add("/api/game/loops/rollback", panel_rollback);
+    add("/api/game/loops/start", panel_start);
+    add("/api/game/loops/stop", panel_stop);
+    add("/api/game/loops/rate", panel_rate);
+    add("/api/game/loops/delete", panel_delete);
+    add("/api/game/loops/test", panel_test);
+}
+
+/**
+ * Start the loops that were running when the server stopped
+ */
+void anteiku::loops::resume(Database &database)
+{
+    for (const Row &row : database.query("SELECT id FROM loops WHERE running AND live_version IS NOT NULL"))
+    {
+        launch(database, *row[0]);
+    }
+}
+
+/**
+ * Stop what a plan doesn't allow anymore
+ */
+void anteiku::loops::apply_plan(const std::string &owner_id)
+{
+    auto &database = anteiku::db::thread_connection();
+
+    for (const Row &game : database.query("SELECT id FROM games WHERE owner_id = $1", {owner_id}))
+    {
+        auto plan = plan_of(database, *game[0]);
+        int kept = 0;
+
+        for (const Row &row : database.query("SELECT id, tick_rate FROM loops WHERE game_id = $1 AND running ORDER BY created_at", {*game[0]}))
+        {
+            if (++kept > plan.max_loops)
+            {
+                database.query("UPDATE loops SET running = false, last_error = 'the plan allows fewer loops' WHERE id = $1", {*row[0]});
+                host().stop(*row[0]);
+                continue;
+            }
+
+            if (auto instance = host().find(*row[0]))
+            {
+                instance->budget_ms = plan.loop_budget_ms;
+            }
+        }
+
+        // A rate above the plan comes down, a running loop keeps working
+        for (const Row &row : database.query("UPDATE loops SET tick_rate = $1 WHERE game_id = $2 AND tick_rate > $1 RETURNING id", {std::to_string(plan.max_tick_rate), *game[0]}))
+        {
+            host().set_rate(*row[0], plan.max_tick_rate);
+        }
+    }
+}
+
+/**
+ * Write the waiting log lines
+ */
+void anteiku::loops::flush_logs(Database &database)
+{
+    auto lines = host().take_logs();
+
+    if (lines.empty())
+    {
+        return;
+    }
+
+    std::map<std::string, bool> games;
+
+    try
+    {
+        // A game that was deleted since has no use for its lines
+        for (const LogLine &line : lines)
+        {
+            database.query("INSERT INTO loop_logs (game_id, loop_name, failed, message) SELECT id, $2, $3, $4 FROM games WHERE id = $1",
+                           {line.game_id, line.name, line.failed ? "true" : "false", line.message});
+            games[line.game_id] = true;
+        }
+    }
+    catch (const std::exception &)
+    {
+        host().put_back_logs(std::move(lines));
+        throw;
+    }
+
+    for (const auto &[game, _] : games)
+    {
+        database.query("DELETE FROM loop_logs WHERE game_id = $1 AND id < (SELECT id FROM loop_logs WHERE game_id = $1 ORDER BY id DESC OFFSET $2 LIMIT 1)",
+                       {game, std::to_string(kKeptLogs)});
+    }
+}

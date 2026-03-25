@@ -1,6 +1,7 @@
 #include "anteiku/games/routes.hpp"
 
 #include "anteiku/auth/plans.hpp"
+#include "anteiku/loops/loops.hpp"
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/games.hpp"
@@ -489,6 +490,8 @@ namespace
         {
             return error_response(409, result == ChangePlan::TooManyGames ? "too_many_games" : "too_much_data");
         }
+
+        anteiku::loops::apply_plan(user->id);
 
         return {.body = json{{"plan", plan}}.dump()};
     }

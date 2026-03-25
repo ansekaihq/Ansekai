@@ -2254,6 +2254,253 @@ end)
     time.sleep(5.2)
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["plugins"]
     check(usage["runs"] > 40 and usage["errors"] > 10 and usage["micros"] > 0, f"runs are counted, got {usage}")
+    check(usage["includedRuns"] == 100000000 and usage["paidRuns"] == 0 and usage["dollars"] == 0, "runs inside the plan cost nothing")
+
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", f"UPDATE plugin_usage SET runs = runs + 105000000 WHERE game_id = '{game_id}'"], check=True, capture_output=True)
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["plugins"]
+    check(usage["paidRuns"] > 5000000 and abs(usage["dollars"] - usage["paidRuns"] / 1000000 * usage["dollarsPerMillion"]) < 1e-9, f"only the runs above the plan cost, got {usage}")
+    check(rpc("open", who=key)[0] == 200, "going over never stops a game")
+
+
+def test_loops():
+    owner = new_account("loop.owner@example.com")
+    stranger = new_account("loop.stranger@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for loop tests")
+    game_id = json.loads(create_game(owner, "Loop Game")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+
+    def panel(path, body, cookie=owner):
+        status, _, text = call("POST", f"/api/game/loops/{path}", {"gameId": game_id, **body}, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def make(name, source, rate=10):
+        status, body = panel("create", {"name": name, "tickRate": rate})
+        check(status == 201, f"create {name}, got {status} {body}")
+        loop = body["id"]
+        check(panel("save", {"loopId": loop, "source": source})[0] == 200, "save a loop")
+        status, body = panel("publish", {"loopId": loop})
+        check(status == 200, f"publish {name}, got {status} {body}")
+        return loop
+
+    def read(path):
+        status, _, text = call("POST", "/api/realtime/get", {"path": path}, extra=key)
+        return json.loads(text)["node"]["value"] if status == 200 else None
+
+    def detail(loop):
+        return json.loads(call("GET", f"/api/game/loop?id={game_id}&loopId={loop}", cookie=owner)[2])["loop"]
+
+    def logs():
+        return json.loads(call("GET", f"/api/game/loops?id={game_id}", cookie=owner)[2])["logs"]
+
+    def wait_for(condition, what, seconds=5):
+        ending = time.time() + seconds
+
+        while time.time() < ending:
+            if condition():
+                return
+
+            time.sleep(0.05)
+
+        check(False, what)
+
+    # Writing them
+    check(panel("create", {"name": "x"}, stranger)[0] == 404, "the game of someone else")
+    check(panel("create", {"name": "bad name"})[0] == 400, "a bad name")
+    check(panel("create", {"name": "fast", "tickRate": 61})[0] == 400, "a rate has a limit")
+    check(panel("create", {"name": "slow", "tickRate": 0})[0] == 400, "a rate is at least one")
+    empty = panel("create", {"name": "empty"})[1]["id"]
+    check(panel("create", {"name": "empty"})[0] == 409, "a name is once")
+    check(panel("start", {"loopId": empty})[1]["error"] == "not_published", "a draft can't run")
+    check(panel("publish", {"loopId": empty})[1]["error"] == "code_error", "a loop needs a tick")
+    panel("save", {"loopId": empty, "source": "anteiku.rpc('x', function() end)"})
+    check("only has start" in panel("publish", {"loopId": empty})[1]["message"], "a loop has no rpc")
+    panel("save", {"loopId": empty, "source": "anteiku.tick(function() end)\nanteiku.tick(function() end)"})
+    check("twice" in panel("publish", {"loopId": empty})[1]["message"], "one tick")
+    panel("save", {"loopId": empty, "source": "anteiku.data.get('a', 'b')\nanteiku.tick(function() end)"})
+    check("inside a handler" in panel("publish", {"loopId": empty})[1]["message"], "the top can't touch data")
+    check(panel("delete", {"loopId": empty})[0] == 200, "delete a loop")
+
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "not_a_loop", "source": "anteiku.tick(function() end)"}, cookie=owner)[2])["id"]
+    status, _, text = call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)
+    check(status == 400 and "only a loop" in json.loads(text)["message"], "a plugin has no tick")
+
+    # It keeps running and it keeps its memory
+    counter = make("counter", """
+local count = 0
+local kept = {}
+
+anteiku.start(function(ctx)
+  anteiku.realtime.set("loop/started", (anteiku.realtime.get("loop/started") or 0) + 1)
+end)
+
+anteiku.tick(function(ctx, seconds)
+  count += 1
+  table.insert(kept, seconds)
+  anteiku.realtime.set("loop/count", count)
+  anteiku.realtime.set("loop/rate", ctx.rate)
+  anteiku.realtime.set("loop/name", ctx.loop)
+end)
+
+anteiku.stop(function()
+  anteiku.realtime.set("loop/stopped", count)
+end)
+""", 20)
+    check(detail(counter)["running"] is False and detail(counter)["stats"] is None, "publishing doesn't start it")
+    time.sleep(0.2)
+    check(read("loop/count") is None, "a stopped loop does nothing")
+
+    check(panel("start", {"loopId": counter})[0] == 200, "start")
+    time.sleep(2.05)
+    count = read("loop/count")
+    check(32 <= count <= 44, f"20 ticks in a second, got {count} in two")
+    check(read("loop/started") == 1, "start runs once")
+    check(read("loop/rate") == 20 and read("loop/name") == "counter", "ctx says what it is")
+
+    listener = Socket(key["X-Anteiku-Key"])
+    listener.call("realtime.subscribe", {"path": "loop/count"})
+    check(listener.wait_event()["value"] > count, "clients hear a loop")
+    listener.socket.close()
+
+    stats = detail(counter)["stats"]
+    check(stats["ticks"] >= count and stats["errors"] == 0 and stats["memory"] > 0, f"stats, got {stats}")
+
+    check(panel("rate", {"loopId": counter, "tickRate": 60})[0] == 200, "a faster rate while running")
+    before = read("loop/count")
+    time.sleep(1)
+    gained = read("loop/count") - before
+    check(40 <= gained <= 66, f"a new rate works at once, got {gained}")
+    check(read("loop/rate") == 60, "ctx hears the new rate")
+    check(panel("rate", {"loopId": counter, "tickRate": 61})[0] == 400, "a rate has a limit")
+    check(panel("rate", {"loopId": counter, "tickRate": 20})[0] == 200, "slow down again")
+
+    # A new version takes over at once, the old one says goodbye
+    panel("save", {"loopId": counter, "source": 'anteiku.tick(function() anteiku.realtime.set("loop/version", 2) end)'})
+    check(panel("publish", {"loopId": counter})[1]["liveVersion"] == 2, "publish while running")
+    wait_for(lambda: read("loop/version") == 2, "the new code runs")
+    wait_for(lambda: read("loop/stopped") is not None, "the old code ran its stop")
+    check(panel("rollback", {"loopId": counter, "version": 1})[0] == 200, "go back while running")
+    wait_for(lambda: read("loop/started") == 2, "the old code runs again")
+
+    check(panel("stop", {"loopId": counter})[0] == 200, "stop")
+    time.sleep(0.2)
+    stopped = read("loop/count")
+    time.sleep(0.3)
+    check(read("loop/count") == stopped and detail(counter)["running"] is False, "a stopped loop stays stopped")
+
+    # A tick is a transaction
+    undone = make("undone", """
+anteiku.tick(function(ctx)
+  anteiku.realtime.set("undone/value", 1)
+  error("after the write")
+end)
+""", 20)
+    panel("start", {"loopId": undone})
+    wait_for(lambda: detail(undone)["running"] is False, "five crashes in a row stop a loop")
+    check("after the write" in detail(undone)["lastError"], "the owner sees why")
+    check(read("undone/value") is None, "a crashed tick undoes its writes")
+
+    failing = make("failing", """
+local tries = 0
+
+anteiku.tick(function()
+  tries += 1
+  anteiku.realtime.set("failing/tries", tries)
+  anteiku.fail("not_now")
+end)
+""", 20)
+    panel("start", {"loopId": failing})
+    time.sleep(1)
+    check(detail(failing)["running"] is True and read("failing/tries") is None, "a fail undoes the tick and the loop goes on")
+    panel("stop", {"loopId": failing})
+
+    # Code that wants to hurt
+    bombs = {
+        "spin": ("anteiku.tick(function() while true do end end)", "ran out of time"),
+        "hide": ("anteiku.tick(function() while true do pcall(function() while true do end end) end end)", "ran out of time"),
+        "grow": ("local kept = {}\nanteiku.tick(function() while true do table.insert(kept, string.rep('x', 100000) .. #kept) end end)", "memory"),
+        "pattern": ("anteiku.tick(function() return string.match(string.rep('a', 5000), string.rep('a-', 12) .. 'b') end)", "ran out of time"),
+    }
+
+    for name, (source, reason) in bombs.items():
+        loop = make(f"bomb_{name}", source, 60)
+        panel("start", {"loopId": loop})
+        wait_for(lambda: detail(loop)["running"] is False, f"bomb {name} is stopped")
+        check(reason in detail(loop)["lastError"], f"bomb {name} says why, got {detail(loop)['lastError']}")
+        check(call("GET", "/api/hello")[0] == 200, "the server is fine")
+
+    # Many at once don't stop the API
+    spinners = []
+
+    for index in range(4):
+        loop = make(f"spin{index}", "anteiku.tick(function() local x = 0 for i = 1, 100000000 do x += i end end)", 60)
+        panel("start", {"loopId": loop})
+        spinners.append(loop)
+
+    started = time.time()
+    check(call("GET", "/api/hello")[0] == 200 and call("POST", "/api/realtime/get", {"path": "x"}, extra=key)[0] == 404, "the API answers next to busy loops")
+    check(time.time() - started < 1, "and it answers fast")
+
+    for loop in spinners:
+        panel("stop", {"loopId": loop})
+
+    # Too many log lines stay in check
+    noisy = make("noisy", 'anteiku.tick(function(ctx) anteiku.log("tick", ctx.tick) end)', 60)
+    panel("start", {"loopId": noisy})
+    time.sleep(1.2)
+    panel("stop", {"loopId": noisy})
+    time.sleep(5.2)
+    lines = [line for line in logs() if line["loop"] == "noisy" and line["message"].startswith("tick")]
+    check(0 < len(lines) <= 45, f"a second of logs has a limit, got {len(lines)}")
+    check(any(line["message"] == "stopped" and line["loop"] == "noisy" for line in logs()), "the logs say what happened")
+
+    # Plans
+    small = new_account("loop.small@example.com")
+    check(call("POST", "/api/plan", {"plan": "solo"}, cookie=small)[0] == 200, "a small plan")
+    small_game = json.loads(create_game(small, "Small")[2])["game"]["id"]
+
+    def small_panel(path, body):
+        status, _, text = call("POST", f"/api/game/loops/{path}", {"gameId": small_game, **body}, cookie=small)
+        return status, json.loads(text) if text else {}
+
+    def small_loop(name, source, rate):
+        loop = small_panel("create", {"name": name, "tickRate": rate})[1]["id"]
+        small_panel("save", {"loopId": loop, "source": source})
+        check(small_panel("publish", {"loopId": loop})[0] == 200, "publish on a small plan")
+        return loop
+
+    check(small_panel("create", {"name": "x", "tickRate": 6})[0] == 400, "a plan limits the rate")
+    burner = small_loop("burner", "anteiku.tick(function() local start = os.clock() while os.clock() - start < 0.03 do end end)", 5)
+    other = small_loop("other", "anteiku.tick(function() end)", 1)
+    check(small_panel("rate", {"loopId": burner, "tickRate": 6})[0] == 403, "a plan limits a change too")
+    check(small_panel("start", {"loopId": burner})[0] == 200, "start on a small plan")
+    check(small_panel("start", {"loopId": other})[1]["error"] == "too_many_running", "a plan limits running loops")
+    time.sleep(2.2)
+    stats = json.loads(call("GET", f"/api/game/loop?id={small_game}&loopId={burner}", cookie=small)[2])["loop"]["stats"]
+    check(stats["skipped"] > 0 and stats["ticks"] <= 6, f"a game can't burn more than its share, got {stats}")
+    small_panel("stop", {"loopId": burner})
+
+    busy = make("downgrade", "anteiku.tick(function() end)", 60)
+    second = make("downgrade2", "anteiku.tick(function() end)", 10)
+    panel("start", {"loopId": busy})
+    panel("start", {"loopId": second})
+    time.sleep(0.2)
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", f"DELETE FROM games WHERE owner_id = (SELECT id FROM users WHERE email = 'loop.owner@example.com') AND id <> '{game_id}'"], check=True, capture_output=True)
+    check(call("POST", "/api/plan", {"plan": "solo"}, cookie=owner)[0] == 200, "a smaller plan")
+    check(detail(busy)["tickRate"] == 5 and detail(busy)["running"] is True, "the rate comes down")
+    check(detail(second)["running"] is False and detail(second)["stats"] is None, "extra loops stop")
+    panel("stop", {"loopId": busy})
+
+    # A test run undoes everything
+    source = 'anteiku.start(function() anteiku.log("up") end)\nanteiku.tick(function() anteiku.realtime.set("dry/run", 1) anteiku.log("tick") end)'
+    status, body = panel("test", {"loopId": busy, "source": source})
+    check(status == 200 and body["outcome"] == "done" and body["logs"] == ["up", "tick"], f"a test shows the logs, got {body}")
+    check(read("dry/run") is None, "a test undoes its writes")
+    check(panel("test", {"loopId": busy, "source": "x x"})[0] == 400, "a test shows syntax errors")
+    check(panel("test", {"loopId": busy, "source": "anteiku.tick(function() while true do end end)"})[1]["outcome"] == "timeout", "a test is limited too")
+
+    time.sleep(5.2)
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["loops"]
+    check(usage["ticks"] > 50 and usage["errors"] > 0 and usage["micros"] > 0, f"ticks are counted, got {usage}")
 
 
 def test_sql_injection():
@@ -2392,6 +2639,7 @@ def main():
         test_realtime()
         test_usage()
         test_plugins()
+        test_loops()
         print("ok")
     finally:
         server.terminate()

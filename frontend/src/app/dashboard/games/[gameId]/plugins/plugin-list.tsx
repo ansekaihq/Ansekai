@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { timeAgo, toneOf } from "@/lib/format";
-import { pluginTemplates } from "@/lib/plugin-templates";
 
 import styles from "../game.module.css";
 
@@ -41,7 +40,6 @@ export function PluginList({ gameId }: { gameId: string }) {
   const [onlyErrors, setOnlyErrors] = useState(false);
   const [failed, setFailed] = useState(false);
   const [name, setName] = useState("");
-  const [template, setTemplate] = useState("empty");
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -83,8 +81,7 @@ export function PluginList({ gameId }: { gameId: string }) {
     };
   }, [gameId]);
 
-  function start(id: string) {
-    setTemplate(id);
+  function start() {
     setProblem(null);
     modal.current?.showModal();
   }
@@ -98,7 +95,7 @@ export function PluginList({ gameId }: { gameId: string }) {
       const response = await fetch("/api/game/plugins/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, name: name.trim(), source: pluginTemplates.find((item) => item.id === template)?.source ?? "" }),
+        body: JSON.stringify({ gameId, name: name.trim() }),
       });
 
       const body = (await response.json().catch(() => null)) as { id?: string; error?: string } | null;
@@ -148,17 +145,13 @@ export function PluginList({ gameId }: { gameId: string }) {
 
       {plugins?.length === 0 && (
         <section className={styles.card}>
-          <h2>Start with something real</h2>
-          <p className={styles.hint}>Each one is working code that you can change.</p>
-
-          <div className={styles.starters}>
-            {pluginTemplates.map((item) => (
-              <button key={item.id} type="button" onClick={() => start(item.id)}>
-                <b>{item.label}</b>
-                <small>{item.text}</small>
-              </button>
-            ))}
+          <div className={styles.cardHead}>
+            <h2>No plugins yet</h2>
+            <button className={styles.addRule} type="button" onClick={start}>
+              + New plugin
+            </button>
           </div>
+          <p className={styles.hint}>A plugin is Luau code that your game calls, it starts empty.</p>
         </section>
       )}
 
@@ -196,7 +189,7 @@ export function PluginList({ gameId }: { gameId: string }) {
           })}
 
           <li>
-            <button className={`${styles.pluginCard} ${styles.pluginNew}`} type="button" onClick={() => start("empty")}>
+            <button className={`${styles.pluginCard} ${styles.pluginNew}`} type="button" onClick={start}>
               + New plugin
             </button>
           </li>
@@ -234,15 +227,6 @@ export function PluginList({ gameId }: { gameId: string }) {
 
         <form onSubmit={create}>
           <input aria-label="Name" placeholder="shop" maxLength={64} spellCheck={false} required value={name} onChange={(event) => setName(event.target.value)} />
-
-          <div className={styles.deliveries} role="radiogroup" aria-label="Start from">
-            {pluginTemplates.map((item) => (
-              <button key={item.id} type="button" role="radio" aria-checked={item.id === template} onClick={() => setTemplate(item.id)}>
-                <b>{item.label}</b>
-                <small>{item.text}</small>
-              </button>
-            ))}
-          </div>
 
           {problem && <p className={styles.error}>{problem}</p>}
 

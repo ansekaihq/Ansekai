@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <string_view>
 #include <utility>
@@ -29,6 +30,7 @@ using json = nlohmann::json;
 constexpr double kGigabyte = 1000.0 * 1000.0 * 1000.0;
 constexpr double kReadDollarsPerGb = 0.10;
 constexpr double kWriteDollarsPerGb = 0.20;
+constexpr double kDollarsPerMillionRuns = 0.20; // Only runs above what the plan includes, code time is free
 
 namespace
 {
@@ -71,11 +73,13 @@ namespace
 
         const auto row = database.query("SELECT COALESCE(s.data_bytes, 0), COALESCE(s.realtime_bytes, 0), u.storage_bytes, u.plan, "
                                         "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), "
-                                        "COALESCE(p.runs, 0), COALESCE(p.errors, 0), COALESCE(p.micros, 0) "
+                                        "COALESCE(p.runs, 0), COALESCE(p.errors, 0), COALESCE(p.micros, 0), "
+                                        "COALESCE(l.ticks, 0), COALESCE(l.errors, 0), COALESCE(l.micros, 0) "
                                         "FROM games g JOIN users u ON u.id = g.owner_id "
                                         "LEFT JOIN game_storage s ON s.game_id = g.id "
                                         "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
                                         "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                        "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
                                         "WHERE g.id = $1",
                                         {id})
                              .front();
@@ -85,6 +89,9 @@ namespace
         int64_t write = std::stoll(*row[5]) + pending.write;
         double read_cost = static_cast<double>(read) / kGigabyte * kReadDollarsPerGb;
         double write_cost = static_cast<double>(write) / kGigabyte * kWriteDollarsPerGb;
+        int64_t runs = std::stoll(*row[7]) + pending.runs;
+        int64_t included_runs = anteiku::auth::find_plan(*row[3])->included_runs;
+        int64_t paid_runs = std::max<int64_t>(runs - included_runs, 0);
 
         json body = {{"storage",
                       {{"playerData", std::stoll(*row[0])},
@@ -102,9 +109,17 @@ namespace
                        {"readDollarsPerGb", kReadDollarsPerGb},
                        {"writeDollarsPerGb", kWriteDollarsPerGb}}},
                      {"plugins",
-                      {{"runs", std::stoll(*row[7]) + pending.runs},
+                      {{"runs", runs},
+                       {"includedRuns", included_runs},
+                       {"paidRuns", paid_runs},
+                       {"dollars", static_cast<double>(paid_runs) / 1000000.0 * kDollarsPerMillionRuns},
+                       {"dollarsPerMillion", kDollarsPerMillionRuns},
                        {"errors", std::stoll(*row[8]) + pending.errors},
-                       {"micros", std::stoll(*row[9]) + pending.micros}}}};
+                       {"micros", std::stoll(*row[9]) + pending.micros}}},
+                     {"loops",
+                      {{"ticks", std::stoll(*row[10]) + pending.ticks},
+                       {"errors", std::stoll(*row[11]) + pending.tick_errors},
+                       {"micros", std::stoll(*row[12]) + pending.tick_micros}}}};
 
         return {.body = body.dump()};
     }
@@ -141,6 +156,19 @@ void Meter::add_run(const std::string &game_id, bool failed, int64_t micros)
     game.runs++;
     game.errors += failed ? 1 : 0;
     game.micros += micros;
+}
+
+/**
+ * Count a step of a loop
+ */
+void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros)
+{
+    std::scoped_lock lock(mutex_);
+    Traffic &game = games_[game_id];
+
+    game.ticks++;
+    game.tick_errors += failed ? 1 : 0;
+    game.tick_micros += micros;
 }
 
 /**
@@ -185,6 +213,12 @@ void Meter::flush(Database &database)
                            "ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs, "
                            "errors = plugin_usage.errors + EXCLUDED.errors, micros = plugin_usage.micros + EXCLUDED.micros",
                            {game->first, std::to_string(game->second.runs), std::to_string(game->second.errors), std::to_string(game->second.micros)});
+
+            database.query("INSERT INTO loop_usage (game_id, month, ticks, errors, micros) "
+                           "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint, $4::bigint FROM games WHERE id = $1 "
+                           "ON CONFLICT (game_id, month) DO UPDATE SET ticks = loop_usage.ticks + EXCLUDED.ticks, "
+                           "errors = loop_usage.errors + EXCLUDED.errors, micros = loop_usage.micros + EXCLUDED.micros",
+                           {game->first, std::to_string(game->second.ticks), std::to_string(game->second.tick_errors), std::to_string(game->second.tick_micros)});
         }
         catch (...)
         {
@@ -198,6 +232,9 @@ void Meter::flush(Database &database)
                 games_[game->first].runs += game->second.runs;
                 games_[game->first].errors += game->second.errors;
                 games_[game->first].micros += game->second.micros;
+                games_[game->first].ticks += game->second.ticks;
+                games_[game->first].tick_errors += game->second.tick_errors;
+                games_[game->first].tick_micros += game->second.tick_micros;
             }
 
             throw;

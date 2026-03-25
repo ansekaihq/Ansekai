@@ -14,6 +14,7 @@ namespace anteiku::http
     // The code of a plugin is the only thing that needs more, only the routes under this path take it
     inline constexpr std::size_t kMaxLargeRequestSize = 128 * 1024;
     inline constexpr std::string_view kLargeRequestPath = "/api/game/plugins";
+    inline constexpr std::string_view kLargeLoopRequestPath = "/api/game/loops";
 
     enum class ParseStatus
     {
