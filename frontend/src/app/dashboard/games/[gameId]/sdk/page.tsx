@@ -18,10 +18,17 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
     redirect("/dashboard");
   }
 
+  const mode = game.modules.auth.mode;
+
   const login = `curl -X POST $ANTEIKU_URL/api/players/login \\
   -H "Content-Type: application/json" \\
   -H "X-Anteiku-Key: ${game.apiKey}" \\
   -d '{"email":"player@example.com","password":"a good password"}'`;
+
+  const link = `curl -X POST https://$ANTEIKU_HOST:4443/api/link/session \\
+  -H "Content-Type: application/json" \\
+  -H "X-Anteiku-Key: ${game.apiKey}" \\
+  -d '{}'`;
 
   return (
     <>
@@ -35,10 +42,14 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
       </section>
 
       <section className={styles.card}>
-        <h2>Sign in a player</h2>
-        <p className={styles.hint}>Engine SDKs aren&apos;t out yet, any game can call the API over HTTP.</p>
+        <h2>{mode === "http" ? "Sign in a player" : "Open a session"}</h2>
+        <p className={styles.hint}>
+          {mode === "http"
+            ? "Engine SDKs aren't out yet, any game can call the API over HTTP."
+            : `Engine SDKs aren't out yet. This call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.`}
+        </p>
         <pre className={styles.snippet}>
-          <code>{login}</code>
+          <code>{mode === "http" ? login : link}</code>
         </pre>
       </section>
     </>

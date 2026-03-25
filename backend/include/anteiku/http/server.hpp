@@ -2,9 +2,11 @@
 
 #include "anteiku/core/thread_pool.hpp"
 #include "anteiku/http/router.hpp"
+#include "anteiku/tls/tls.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace anteiku::http
@@ -16,6 +18,10 @@ namespace anteiku::http
         unsigned workers = 0; // Zero means one for every physical core
         unsigned blocking_threads = 8; // Database connections and password hashes at the same time
         std::size_t blocking_queue = 256; // Blocking requests that can wait, the next ones get a 503
+        std::string tls_certificate = {}; // Empty keeps the TLS port closed
+        std::string tls_key = {};
+        std::string tls_address = "127.0.0.1"; // Game clients reach this port from outside
+        uint16_t tls_port = 4443;
     };
 
     // HTTP server on Kagune, every worker has its own loop
@@ -37,5 +43,6 @@ namespace anteiku::http
         ServerOptions options_;
         Router router_;
         core::ThreadPool blocking_;
+        std::unique_ptr<tls::Context> tls_;
     };
 } // namespace anteiku::http

@@ -19,11 +19,19 @@ export type Game = {
   createdAt: string;
 };
 
+export type ModuleMode = "http" | "tcp" | "udp";
 export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "unreliable";
+export type ModuleEncryption = "chacha20_poly1305" | "aes_256_gcm";
+
+export type ModuleConfig = {
+  mode: ModuleMode;
+  delivery: ModuleDelivery;
+  encryption: ModuleEncryption;
+};
 
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: { delivery: ModuleDelivery } };
+  modules: { auth: ModuleConfig };
   authMethods: { emailPassword: boolean };
 };
 

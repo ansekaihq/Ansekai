@@ -20,10 +20,16 @@ namespace anteiku::players
     {
         std::string game_id;
         bool email_password = false;
+        std::string mode;
+        std::string delivery;
+        std::string encryption;
     };
 
     // Get the game of a key, empty means that the key is wrong
     std::optional<GameAccess> find_access(db::Database &database, std::string_view api_key);
+
+    // Get the same for a game that a session already knows
+    std::optional<GameAccess> find_access_by_id(db::Database &database, const std::string &game_id);
 
     // Create a player of a game, empty means that the email is taken in this game
     std::optional<Player> create_player(db::Database &database, const std::string &game_id, const std::string &email,

@@ -2,6 +2,8 @@
 
 #include "anteiku/auth/crypto.hpp"
 
+#include <format>
+
 /**
  * Usings
  */
@@ -22,11 +24,30 @@ using anteiku::players::Player;
 constexpr std::size_t kTokenSize = 32;
 constexpr const char *kSessionLifetime = "30 days";
 
+constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, false), COALESCE(m.mode, 'http'), "
+                                          "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305') "
+                                          "FROM games g "
+                                          "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
+                                          "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = 'auth' "
+                                          "WHERE {}";
+
 namespace
 {
     Player player_from(const Row &row)
     {
         return {*row[0], *row[1], *row[2]};
+    }
+
+    std::optional<GameAccess> access_from(const anteiku::db::Rows &rows)
+    {
+        if (rows.empty())
+        {
+            return std::nullopt;
+        }
+
+        const Row &row = rows.front();
+
+        return GameAccess{*row[0], *row[1] == "t", *row[2], *row[3], *row[4]};
     }
 } // namespace
 
@@ -35,17 +56,15 @@ namespace
  */
 std::optional<GameAccess> anteiku::players::find_access(Database &database, std::string_view api_key)
 {
-    auto rows = database.query("SELECT g.id, COALESCE(a.enabled, false) FROM games g "
-                               "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
-                               "WHERE g.api_key = $1",
-                               {std::string(api_key)});
+    return access_from(database.query(std::format(kAccessQuery, "g.api_key = $1"), {std::string(api_key)}));
+}
 
-    if (rows.empty())
-    {
-        return std::nullopt;
-    }
-
-    return GameAccess{*rows.front()[0], *rows.front()[1] == "t"};
+/**
+ * Get the same for a game that a session already knows
+ */
+std::optional<GameAccess> anteiku::players::find_access_by_id(Database &database, const std::string &game_id)
+{
+    return access_from(database.query(std::format(kAccessQuery, "g.id = $1"), {game_id}));
 }
 
 /**

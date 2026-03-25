@@ -3,29 +3,30 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, type MouseEvent } from "react";
 
-import type { ModuleDelivery } from "@/lib/auth";
-import { deliveries, gameModules } from "@/lib/modules";
+import type { ModuleConfig } from "@/lib/auth";
+import { deliveries, encryptions, gameModules, modes } from "@/lib/modules";
 
 import styles from "./game.module.css";
 
 type ModuleSettingsProps = {
   gameId: string;
   module: string;
-  delivery: ModuleDelivery;
+  config: ModuleConfig;
 };
 
 // The gear next to the name of a module opens its settings
-export function ModuleSettings({ gameId, module, delivery }: ModuleSettingsProps) {
+export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) {
   const router = useRouter();
-  const [selected, setSelected] = useState(delivery);
+  const [selected, setSelected] = useState(config);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
 
   const allowed = gameModules.find((item) => item.id === module)?.deliveries ?? [];
 
-  async function choose(next: ModuleDelivery) {
+  async function save(change: Partial<ModuleConfig>) {
     const previous = selected;
+    const next = { ...selected, ...change };
 
     setSelected(next);
     setPending(true);
@@ -35,7 +36,7 @@ export function ModuleSettings({ gameId, module, delivery }: ModuleSettingsProps
       const response = await fetch("/api/game/module", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, module, delivery: next }),
+        body: JSON.stringify({ gameId, module, ...next }),
       });
 
       if (!response.ok) {
@@ -76,20 +77,56 @@ export function ModuleSettings({ gameId, module, delivery }: ModuleSettingsProps
             </button>
           </div>
 
-          <p className={styles.hint}>Delivery: how messages of this module travel. It takes effect with the realtime connection, HTTP requests always arrive.</p>
+          <h3 className={styles.group}>Connection</h3>
+          <p className={styles.hint}>How game clients reach this module. The other connections stay closed for it.</p>
 
-          <div className={styles.deliveries} role="radiogroup" aria-label="Delivery">
-            {deliveries.map((item) => {
-              const open = allowed.includes(item.id);
-
-              return (
-                <button key={item.id} type="button" role="radio" aria-checked={item.id === selected} disabled={!open || pending} onClick={() => item.id !== selected && choose(item.id)}>
-                  <b>{item.label}</b>
-                  <small>{open ? item.text : "Not available for this module."}</small>
-                </button>
-              );
-            })}
+          <div className={styles.choices} role="radiogroup" aria-label="Connection">
+            {modes.map((item) => (
+              <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.mode} disabled={pending} onClick={() => item.id !== selected.mode && save({ mode: item.id })}>
+                <b>{item.label}</b>
+                <small>{item.text}</small>
+              </button>
+            ))}
           </div>
+
+          {selected.mode === "udp" && (
+            <>
+              <h3 className={styles.group}>Delivery</h3>
+              <p className={styles.hint}>What happens to a message when the network drops it.</p>
+
+              <div className={styles.deliveries} role="radiogroup" aria-label="Delivery">
+                {deliveries.map((item) => {
+                  const open = allowed.includes(item.id);
+
+                  return (
+                    <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.delivery} disabled={!open || pending} onClick={() => item.id !== selected.delivery && save({ delivery: item.id })}>
+                      <b>{item.label}</b>
+                      <small>{open ? item.text : "Not available for this module."}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          <h3 className={styles.group}>Security</h3>
+
+          {selected.mode === "http" ? (
+            <p className={styles.hint}>HTTP is protected by TLS on the HTTPS port of your server.</p>
+          ) : (
+            <>
+              <p className={styles.hint}>How messages are encrypted. New sessions use this method.</p>
+
+              <div className={styles.deliveries} role="radiogroup" aria-label="Encryption">
+                {encryptions.map((item) => (
+                  <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.encryption} disabled={pending} onClick={() => item.id !== selected.encryption && save({ encryption: item.id })}>
+                    <b>{item.label}</b>
+                    <small>{item.text}</small>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
           {error && <p className={styles.error}>Couldn&apos;t save that. Try again.</p>}
         </div>

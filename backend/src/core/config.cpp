@@ -77,6 +77,13 @@ anteiku::core::Config anteiku::core::load_config()
     config.google_client_id = env_or("GOOGLE_CLIENT_ID", "");
     config.google_client_secret = env_or("GOOGLE_CLIENT_SECRET", "");
     config.google_token_url = env_or("GOOGLE_TOKEN_URL", kGoogleTokenUrl);
+    config.tls_certificate = env_or("ANTEIKU_TLS_CERT", "");
+    config.tls_key = env_or("ANTEIKU_TLS_KEY", "");
+    config.tls_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_TLS_PORT", "4443")));
+    config.link_address = env_or("ANTEIKU_LINK_ADDRESS", "127.0.0.1");
+    config.tcp_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_TCP_PORT", "4001")));
+    config.udp_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_UDP_PORT", "4002")));
+    config.insecure_link = env_or("ANTEIKU_INSECURE_LINK", "false") == "true";
 
     if (config.database_url.empty())
     {

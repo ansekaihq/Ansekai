@@ -9,17 +9,26 @@ import json
 import os
 import re
 import socket
+import ssl
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
+
 PORT = 4100
 GOOGLE_PORT = 4101
+TLS_PORT = 4102
+TCP_PORT = 4103
+UDP_PORT = 4104
 BASE = f"http://127.0.0.1:{PORT}"
+SECURE_BASE = f"https://127.0.0.1:{TLS_PORT}"
 PUBLIC = "http://public.test"
 DATABASE = "anteiku_test"
 ADMIN = ["-h", "localhost", "-U", "postgres"]
@@ -58,9 +67,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 opener = urllib.request.build_opener(NoRedirect)
+tls_context = ssl.create_default_context()
+tls_context.check_hostname = False
+tls_context.verify_mode = ssl.CERT_NONE
 
 
-def call(method, path, body=None, cookie=None, content_type="application/json", extra=None):
+def call(method, path, body=None, cookie=None, content_type="application/json", extra=None, base=BASE):
     data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
     headers = {}
 
@@ -72,10 +84,11 @@ def call(method, path, body=None, cookie=None, content_type="application/json", 
 
     headers.update(extra or {})
 
-    request = urllib.request.Request(BASE + path, data=data, method=method, headers=headers)
+    request = urllib.request.Request(base + path, data=data, method=method, headers=headers)
+    active = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=tls_context)) if base == SECURE_BASE else opener
 
     try:
-        response = opener.open(request, timeout=5)
+        response = active.open(request, timeout=5)
     except urllib.error.HTTPError as error:
         response = error
 
@@ -239,7 +252,7 @@ def test_modules():
     stranger = new_account("module.stranger@example.com")
     game_id = json.loads(create_game(owner, "Module Game")[2])["game"]["id"]
     method = {"gameId": game_id, "method": "email_password", "enabled": True}
-    delivery = {"gameId": game_id, "module": "auth", "delivery": "reliable_unordered"}
+    delivery = {"gameId": game_id, "module": "auth", "mode": "http", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305"}
 
     check(call("GET", f"/api/game?id={game_id}")[0] == 401, "game needs a session")
     check(call("GET", f"/api/game?id={game_id}", cookie=stranger)[0] == 404, "game of someone else")
@@ -247,6 +260,8 @@ def test_modules():
 
     game = game_detail(owner, game_id)
     check(game["modules"]["auth"]["delivery"] == "reliable", "modules start reliable")
+    check(game["modules"]["auth"]["mode"] == "http", "modules start on http")
+    check(game["modules"]["auth"]["encryption"] == "chacha20_poly1305", "encryption is on by default")
     check(game["authMethods"]["emailPassword"] is False, "methods start off")
     check(len(game["apiKey"]) == 32, "games get a key")
 
@@ -258,6 +273,8 @@ def test_modules():
     check(call("POST", "/api/game/module", {**delivery, "delivery": "unreliable"}, cookie=owner)[0] == 400, "auth can't be lost")
     check(call("POST", "/api/game/module", {**delivery, "delivery": "sequenced"}, cookie=owner)[0] == 400, "auth can't be dropped")
     check(call("POST", "/api/game/module", {**delivery, "module": "magic"}, cookie=owner)[0] == 400, "unknown module")
+    check(call("POST", "/api/game/module", {**delivery, "mode": "pigeon"}, cookie=owner)[0] == 400, "unknown mode")
+    check(call("POST", "/api/game/module", {**delivery, "encryption": "none"}, cookie=owner)[0] == 400, "auth stays encrypted")
     check(call("POST", "/api/game/auth-method", {**method, "method": "pigeon"}, cookie=owner)[0] == 400, "unknown method")
     check(call("POST", "/api/game/auth-method", {**method, "enabled": "yes"}, cookie=owner)[0] == 400, "enabled is a boolean")
 
@@ -323,6 +340,273 @@ def test_players(owner, game_id):
 
     call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": False}, cookie=owner)
     check(player("login", account)[0] == 403, "turning off stops logins")
+
+
+class Link:
+    """A game client of the Self protocol, it talks like an SDK would."""
+
+    def __init__(self, session):
+        self.id = bytes.fromhex(session["sessionId"])
+        self.key = bytes.fromhex(session["key"])
+        self.aead = ChaCha20Poly1305(self.key) if session["encryption"] == "chacha20_poly1305" else AESGCM(self.key)
+        self.counter = 0
+        self.message = 0
+
+    def seal(self, kind, message_id, text, counter=None):
+        self.counter = self.counter + 1 if counter is None else counter
+        header = bytes([1]) + self.id + struct.pack(">Q", self.counter)
+        nonce = b"\x00" * 4 + struct.pack(">Q", self.counter)
+
+        return header + self.aead.encrypt(nonce, bytes([kind]) + struct.pack(">I", message_id) + text.encode(), header)
+
+    def unseal(self, packet):
+        header = packet[:25]
+        message = self.aead.decrypt(b"\x01" + b"\x00" * 3 + header[17:25], packet[25:], header)
+        check(message[0] == 2, "server answers with a response")
+
+        return struct.unpack(">I", message[1:5])[0], json.loads(message[5:])
+
+    def request(self, method, params=None, token=None):
+        self.message += 1
+
+        return self.message, json.dumps({"method": method, "params": params or {}, "token": token})
+
+
+class UdpLink(Link):
+    def __init__(self, session):
+        super().__init__(session)
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.connect(("127.0.0.1", UDP_PORT))
+        self.socket.settimeout(0.25)
+
+    def send(self, packet):
+        self.socket.send(packet)
+
+    def receive(self):
+        return self.unseal(self.socket.recv(2048))
+
+    def call(self, method, params=None, token=None):
+        message_id, text = self.request(method, params, token)
+
+        for _ in range(40):
+            self.send(self.seal(1, message_id, text))
+
+            try:
+                answer_id, answer = self.receive()
+            except TimeoutError:
+                continue
+
+            if answer_id == message_id:
+                return answer
+
+        check(False, "udp answers")
+
+
+class TcpLink(Link):
+    def __init__(self, session):
+        super().__init__(session)
+        self.socket = socket.create_connection(("127.0.0.1", TCP_PORT), timeout=5)
+
+    def send(self, packet):
+        self.socket.sendall(struct.pack(">I", len(packet)) + packet)
+
+    def read(self, size):
+        data = b""
+
+        while len(data) < size:
+            chunk = self.socket.recv(size - len(data))
+
+            if not chunk:
+                return b""
+
+            data += chunk
+
+        return data
+
+    def receive(self):
+        return self.unseal(self.read(struct.unpack(">I", self.read(4))[0]))
+
+    def call(self, method, params=None, token=None):
+        message_id, text = self.request(method, params, token)
+        self.send(self.seal(1, message_id, text))
+
+        return self.receive()[1]
+
+
+def open_link(key):
+    status, _, text = call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)
+    check(status == 201, f"open a link, got {status} {text}")
+
+    return json.loads(text)
+
+
+def set_auth(owner, game_id, **settings):
+    body = {"gameId": game_id, "module": "auth", "mode": "http", "delivery": "reliable", "encryption": "chacha20_poly1305", **settings}
+    check(call("POST", "/api/game/module", body, cookie=owner)[0] == 200, "save auth settings")
+
+
+def test_tls():
+    check(call("GET", "/api/hello", base=SECURE_BASE)[0] == 200, "https works")
+
+    status, headers, _ = call("POST", "/api/auth/register", {"email": "tls@example.com", "password": "a good password"}, base=SECURE_BASE)
+    check(status == 201, "blocking route over https")
+    cookie = session_cookie(headers)
+    check(call("GET", "/api/auth/me", cookie=cookie, base=SECURE_BASE)[0] == 200, "session over https")
+
+    plain = socket.create_connection(("127.0.0.1", TLS_PORT), timeout=2)
+    plain.sendall(b"GET /api/hello HTTP/1.1\r\nHost: x\r\n\r\n")
+
+    try:
+        data = plain.recv(4096)
+    except (ConnectionError, TimeoutError):
+        data = b""
+
+    check(b"Hello" not in data, "tls port refuses plain text")
+
+
+def test_links():
+    owner = new_account("link.owner@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for link tests")
+    game_id = json.loads(create_game(owner, "Link Game")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    account = {"email": "linker@example.com", "password": "a good password"}
+
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for link tests")
+
+    status, _, text = call("POST", "/api/link/session", {}, extra=key, base=SECURE_BASE)
+    check(status == 403 and "wrong_mode" in text, "http games get no link")
+
+    set_auth(owner, game_id, mode="udp")
+
+    status, _, text = call("POST", "/api/link/session", {}, extra=key)
+    check(status == 403 and "tls_required" in text, "keys never leave without tls")
+    check(call("POST", "/api/link/session", {}, base=SECURE_BASE)[0] == 401, "link needs a key")
+
+    status, _, text = call("POST", "/api/players/login", account, extra=key)
+    check(status == 403 and "wrong_mode" in text, "http is closed in udp mode")
+
+    # UDP
+    session = open_link(key)
+    check(session["port"] == UDP_PORT and session["encryption"] == "chacha20_poly1305", "udp session")
+    link = UdpLink(session)
+
+    answer = link.call("auth.register", account)
+    check(answer["status"] == 201 and answer["body"]["player"]["email"] == account["email"], "register over udp")
+    token = answer["body"]["token"]
+
+    answer = link.call("auth.me", token=token)
+    check(answer["status"] == 200, "session over udp")
+
+    answer = link.call("auth.login", {**account, "password": "wrong password"})
+    check(answer["status"] == 401, "wrong password over udp")
+
+    check(link.call("auth.magic")["status"] == 404, "unknown method over udp")
+
+    # The answer of this message gets lost, the client sends it again
+    message_id, text = link.request("auth.register", {"email": "once@example.com", "password": "a good password"})
+    link.send(link.seal(1, message_id, text))
+    link.socket.settimeout(5)
+    first = link.receive()[1]
+    link.send(link.seal(1, message_id, text))
+    second = link.receive()[1]
+    link.socket.settimeout(0.25)
+    check(first["status"] == 201 and second == first, "a repeated message runs once")
+
+    # Message 12 comes before message 11, the order of a reliable module holds
+    later_id, later = link.request("auth.me", token=token)
+    last_id = later_id + 1
+    link.message = last_id
+    link.send(link.seal(1, last_id, json.dumps({"method": "auth.me", "token": "nothing"})))
+    link.send(link.seal(1, later_id, later))
+    link.socket.settimeout(5)
+    order = [link.receive()[0], link.receive()[0]]
+    link.socket.settimeout(0.25)
+    check(order == [later_id, last_id], "reliable keeps the order")
+
+    # Someone records a packet and sends it again
+    message_id, text = link.request("auth.me", token=token)
+    packet = link.seal(1, message_id, text)
+    link.send(packet)
+    link.socket.settimeout(5)
+    link.receive()
+    link.socket.settimeout(0.3)
+    link.send(packet)
+
+    try:
+        link.receive()
+        check(False, "a replayed packet gets no answer")
+    except TimeoutError:
+        pass
+
+    # A changed byte and a made up session stay silent
+    message_id, text = link.request("auth.me", token=token)
+    packet = bytearray(link.seal(1, message_id, text))
+    packet[-1] ^= 1
+    link.send(bytes(packet))
+
+    stranger = Link({"sessionId": "00" * 16, "key": "00" * 32, "encryption": "chacha20_poly1305"})
+    link.send(stranger.seal(1, 1, "{}"))
+
+    try:
+        link.receive()
+        check(False, "forged packets get no answer")
+    except TimeoutError:
+        pass
+
+    link.message -= 1
+    check(link.call("auth.me", token=token)["status"] == 200, "link survives bad packets")
+
+    # Another cipher
+    set_auth(owner, game_id, mode="udp", encryption="aes_256_gcm", delivery="reliable_unordered")
+    session = open_link(key)
+    check(session["encryption"] == "aes_256_gcm", "aes session")
+    aes = UdpLink(session)
+    check(aes.call("auth.login", account)["status"] == 200, "login with aes")
+
+    wrong = UdpLink({**session, "encryption": "chacha20_poly1305"})
+    wrong.socket.settimeout(0.3)
+    message_id, text = wrong.request("auth.login", account)
+    wrong.send(wrong.seal(1, message_id, text))
+
+    try:
+        wrong.receive()
+        check(False, "wrong cipher gets no answer")
+    except TimeoutError:
+        pass
+
+    # TCP
+    set_auth(owner, game_id, mode="tcp")
+    session = open_link(key)
+    check(session["port"] == TCP_PORT, "tcp session")
+    stream = TcpLink(session)
+
+    answer = stream.call("auth.login", account)
+    check(answer["status"] == 200, "login over tcp")
+    answer = stream.call("auth.me", token=answer["body"]["token"])
+    check(answer["status"] == 200, "session over tcp")
+
+    # Half a frame, then the rest
+    message_id, text = stream.request("auth.me", token="nothing")
+    framed = stream.seal(1, message_id, text)
+    framed = struct.pack(">I", len(framed)) + framed
+    stream.socket.sendall(framed[:10])
+    time.sleep(0.05)
+    stream.socket.sendall(framed[10:])
+    check(stream.receive()[1]["status"] == 401, "frames can arrive in pieces")
+
+    flood = socket.create_connection(("127.0.0.1", TCP_PORT), timeout=2)
+    flood.sendall(struct.pack(">I", 1 << 30))
+    check(flood.recv(16) == b"", "huge frame closes the connection")
+
+    # A session opened in one mode can't cross to another
+    crossed = UdpLink(session)
+    crossed.counter = stream.counter
+    crossed.message = stream.message
+    check(crossed.call("auth.me", token="nothing")["status"] == 403, "tcp mode refuses udp")
+
+    # Back to http
+    set_auth(owner, game_id)
+    check(call("POST", "/api/players/login", account, extra=key)[0] == 200, "http works again")
 
 
 def test_sql_injection():
@@ -425,6 +709,19 @@ def main():
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
     }
 
+    certificate = tempfile.TemporaryDirectory()
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+                    "-subj", "/CN=localhost", "-keyout", f"{certificate.name}/key.pem", "-out", f"{certificate.name}/cert.pem"],
+                   check=True, stderr=subprocess.DEVNULL)
+
+    environment.update({
+        "ANTEIKU_TLS_CERT": f"{certificate.name}/cert.pem",
+        "ANTEIKU_TLS_KEY": f"{certificate.name}/key.pem",
+        "ANTEIKU_TLS_PORT": str(TLS_PORT),
+        "ANTEIKU_TCP_PORT": str(TCP_PORT),
+        "ANTEIKU_UDP_PORT": str(UDP_PORT),
+    })
+
     server = subprocess.Popen([sys.argv[1]], env=environment)
 
     try:
@@ -436,6 +733,8 @@ def main():
         test_games()
         test_game_limit_race()
         test_players(*test_modules())
+        test_tls()
+        test_links()
         print("ok")
     finally:
         server.terminate()

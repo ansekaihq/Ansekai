@@ -109,7 +109,8 @@
 }
 
 .modal {
-  width: min(calc(100% - 2rem), 38rem);
+  width: min(calc(100% - 2rem), 42rem);
+  max-height: calc(100dvh - 2rem);
   margin: auto;
   padding: 0;
   border: 0;
@@ -246,7 +247,8 @@
 }
 
 .options button,
-.deliveries button {
+.deliveries button,
+.choices button {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -267,23 +269,27 @@
 }
 
 .options button:hover:not(:disabled),
-.deliveries button:hover:not(:disabled) {
+.deliveries button:hover:not(:disabled),
+.choices button:hover:not(:disabled) {
   border-color: var(--brand);
 }
 
 .options button:disabled,
-.deliveries button:disabled {
+.deliveries button:disabled,
+.choices button:disabled {
   cursor: default;
   opacity: 0.55;
 }
 
 .options b,
-.deliveries b {
+.deliveries b,
+.choices b {
   font-weight: 600;
 }
 
 .options small,
-.deliveries small {
+.deliveries small,
+.choices small {
   color: var(--ink-soft);
   font-size: 0.86rem;
 }
@@ -344,13 +350,28 @@
   font-size: 0.92rem;
 }
 
-.deliveries {
+.deliveries,
+.choices {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
 }
 
-.deliveries button[aria-checked="true"] {
+.choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.group {
+  margin: 1.25rem 0 0.1rem;
+  font-size: 1.1rem;
+}
+
+.group + .hint {
+  margin: 0 0 0.6rem;
+}
+
+.deliveries button[aria-checked="true"],
+.choices button[aria-checked="true"] {
   border-color: var(--brand);
   background: color-mix(in srgb, var(--brand) 9%, var(--card));
 }
@@ -399,7 +420,8 @@
   }
 
   .options,
-  .deliveries {
+  .deliveries,
+  .choices {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -414,7 +436,8 @@
   .close,
   .reveal,
   .options button,
-  .deliveries button {
+  .deliveries button,
+  .choices button {
     transition: none;
   }
 

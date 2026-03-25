@@ -1,0 +1,71 @@
+#pragma once
+
+#include "anteiku/link/cipher.hpp"
+
+#include "kagune/net/address.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+namespace anteiku::link
+{
+    enum class Transport
+    {
+        Tcp,
+        Udp
+    };
+
+    // A client that got a key over TLS, everything but the table lookup happens on the thread of the link server
+    struct Session
+    {
+        std::string id;  // Raw bytes
+        std::string key; // Raw bytes
+        Cipher cipher;
+        std::string game_id;
+        bool ordered = true; // Messages run in the order of their ids
+
+        uint64_t send_counter = 0;
+        uint64_t highest = 0; // Biggest counter that came from the client
+        uint64_t seen = 0;    // Which of the counters below it came, one bit each
+
+        uint32_t next_id = 1; // Next message of an ordered session
+        std::map<uint32_t, std::string> waiting;   // Messages that came before their turn
+        std::map<uint32_t, std::string> responses; // Answers that a lost packet may ask for again
+        std::set<uint32_t> running;
+
+        // Where the last packet came from, a client can change its network without a new session
+        Transport via = Transport::Udp;
+        uint64_t connection = 0;
+        kagune::net::Address peer;
+
+        std::chrono::steady_clock::time_point last_seen = std::chrono::steady_clock::now();
+
+        // Remember a counter, false means that it was used before or that it is too old
+        bool accept_counter(uint64_t counter);
+    };
+
+    // Sessions of all clients
+    class SessionTable
+    {
+    public:
+        // Create a session, it gives nothing if the table is full
+        std::shared_ptr<Session> create(std::string game_id, Cipher cipher, bool ordered);
+
+        // Get a session
+        std::shared_ptr<Session> find(std::string_view id);
+
+        // Remove the sessions that stayed quiet too long
+        void expire();
+
+    private:
+        std::mutex mutex_;
+        std::unordered_map<std::string, std::shared_ptr<Session>> sessions_;
+    };
+} // namespace anteiku::link

@@ -39,7 +39,7 @@ FetchContent_MakeAvailable(nlohmann_json)
 add_library(anteiku_core STATIC ${ANTEIKU_SOURCES})
 
 target_include_directories(anteiku_core PUBLIC include)
-target_link_libraries(anteiku_core PUBLIC kagune Threads::Threads OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL nlohmann_json::nlohmann_json)
+target_link_libraries(anteiku_core PUBLIC kagune Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL nlohmann_json::nlohmann_json)
 target_compile_options(anteiku_core PRIVATE -Wall -Wextra)
 target_compile_definitions(anteiku_core PRIVATE ANTEIKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 

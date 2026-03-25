@@ -3,20 +3,27 @@
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/db/database.hpp"
+#include "anteiku/link/cipher.hpp"
 #include "anteiku/players/players.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <exception>
+#include <format>
+#include <functional>
+#include <iostream>
 #include <string>
 
 /**
  * Usings
  */
+using anteiku::core::Config;
 using anteiku::http::error_response;
 using anteiku::http::Request;
 using anteiku::http::Response;
 using anteiku::http::RouteMode;
 using anteiku::http::Router;
+using anteiku::link::SessionTable;
 using anteiku::players::GameAccess;
 using anteiku::players::Player;
 using json = nlohmann::json;
@@ -30,6 +37,18 @@ constexpr std::size_t kMaxPasswordSize = 128;
 
 namespace
 {
+    std::string to_hex(std::string_view bytes)
+    {
+        std::string text;
+
+        for (unsigned char byte : bytes)
+        {
+            text += std::format("{:02x}", byte);
+        }
+
+        return text;
+    }
+
     json player_json(const Player &player)
     {
         return {{"id", player.id}, {"email", player.email}};
@@ -64,23 +83,9 @@ namespace
         return {.status = status, .body = json{{"player", player_json(player)}, {"token", token}}.dump()};
     }
 
-    Response register_player(const Request &request)
+    Response register_player(const GameAccess &access, const json &body)
     {
-        json body = json::parse(request.body, nullptr, false);
-
-        if (!anteiku::auth::is_json(request) || !body.is_object())
-        {
-            return error_response(400, "invalid_request");
-        }
-
-        auto access = access_of(request);
-
-        if (!access)
-        {
-            return error_response(401, "invalid_key");
-        }
-
-        if (!access->email_password)
+        if (!access.email_password)
         {
             return error_response(403, "method_disabled");
         }
@@ -98,7 +103,7 @@ namespace
             return error_response(400, "invalid_password");
         }
 
-        auto player = anteiku::players::create_player(anteiku::db::thread_connection(), access->game_id, email, password);
+        auto player = anteiku::players::create_player(anteiku::db::thread_connection(), access.game_id, email, password);
 
         if (!player)
         {
@@ -108,7 +113,53 @@ namespace
         return signed_in(*player, 201);
     }
 
-    Response login(const Request &request)
+    Response login(const GameAccess &access, const json &body)
+    {
+        if (!access.email_password)
+        {
+            return error_response(403, "method_disabled");
+        }
+
+        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
+        std::string password = text_field(body, "password");
+
+        // A long password would only make the hash slower
+        if (password.size() > kMaxPasswordSize)
+        {
+            return error_response(401, "invalid_credentials");
+        }
+
+        auto player = anteiku::players::verify_player(anteiku::db::thread_connection(), access.game_id, email, password);
+
+        if (!player)
+        {
+            return error_response(401, "invalid_credentials");
+        }
+
+        return signed_in(*player, 200);
+    }
+
+    Response me(const GameAccess &access, std::string_view token)
+    {
+        auto player = anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token);
+
+        if (!player)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        return {.body = json{{"player", player_json(*player)}}.dump()};
+    }
+
+    Response logout(const GameAccess &access, std::string_view token)
+    {
+        anteiku::players::delete_session(anteiku::db::thread_connection(), access.game_id, token);
+
+        return {.body = "{}"};
+    }
+
+    // Every transport ends here, so all of them follow the same rules
+    Response http_call(const Request &request, const std::function<Response(const GameAccess &, const json &)> &run)
     {
         json body = json::parse(request.body, nullptr, false);
 
@@ -124,31 +175,15 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        if (!access->email_password)
+        if (access->mode != "http")
         {
-            return error_response(403, "method_disabled");
+            return error_response(403, "wrong_mode");
         }
 
-        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
-        std::string password = text_field(body, "password");
-
-        // A long password would only make the hash slower
-        if (password.size() > kMaxPasswordSize)
-        {
-            return error_response(401, "invalid_credentials");
-        }
-
-        auto player = anteiku::players::verify_player(anteiku::db::thread_connection(), access->game_id, email, password);
-
-        if (!player)
-        {
-            return error_response(401, "invalid_credentials");
-        }
-
-        return signed_in(*player, 200);
+        return run(*access, body);
     }
 
-    Response me(const Request &request)
+    Response http_token_call(const Request &request, const std::function<Response(const GameAccess &, std::string_view)> &run)
     {
         auto access = access_of(request);
 
@@ -157,18 +192,22 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        auto player = anteiku::players::session_player(anteiku::db::thread_connection(), access->game_id, bearer_token(request));
-
-        if (!player)
+        if (access->mode != "http")
         {
-            return error_response(401, "not_signed_in");
+            return error_response(403, "wrong_mode");
         }
 
-        return {.body = json{{"player", player_json(*player)}}.dump()};
+        return run(*access, bearer_token(request));
     }
 
-    Response logout(const Request &request)
+    // Keys of the TCP and UDP ports travel inside TLS, nothing else on this server hands out secrets
+    Response open_link(const Config &config, SessionTable &sessions, const Request &request)
     {
+        if (!request.secure && !config.insecure_link)
+        {
+            return error_response(403, "tls_required");
+        }
+
         auto access = access_of(request);
 
         if (!access)
@@ -176,19 +215,102 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        anteiku::players::delete_session(anteiku::db::thread_connection(), access->game_id, bearer_token(request));
+        if (access->mode == "http")
+        {
+            return error_response(403, "wrong_mode");
+        }
 
-        return {.body = "{}"};
+        auto session = sessions.create(access->game_id, anteiku::link::cipher_from(access->encryption), access->delivery == "reliable");
+
+        if (!session)
+        {
+            return error_response(503, "busy");
+        }
+
+        return {.status = 201,
+                .body = json{{"sessionId", to_hex(session->id)},
+                             {"key", to_hex(session->key)},
+                             {"encryption", access->encryption},
+                             {"mode", access->mode},
+                             {"port", access->mode == "tcp" ? config.tcp_port : config.udp_port}}
+                            .dump()};
     }
 } // namespace
 
 /**
- * Add the routes of /api/players
+ * Add the routes of /api/players and /api/link
  */
-void anteiku::players::add_routes(Router &router)
+void anteiku::players::add_routes(Router &router, const Config &config, SessionTable &sessions)
 {
-    router.add("POST", "/api/players/register", [](const Request &request) { return register_player(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/players/login", [](const Request &request) { return login(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/players/logout", [](const Request &request) { return logout(request); }, RouteMode::Blocking);
-    router.add("GET", "/api/players/me", [](const Request &request) { return me(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/players/register", [](const Request &request) { return http_call(request, register_player); }, RouteMode::Blocking);
+    router.add("POST", "/api/players/login", [](const Request &request) { return http_call(request, login); }, RouteMode::Blocking);
+    router.add("POST", "/api/players/logout", [](const Request &request) { return http_token_call(request, logout); }, RouteMode::Blocking);
+    router.add("GET", "/api/players/me", [](const Request &request) { return http_token_call(request, me); }, RouteMode::Blocking);
+    router.add("POST", "/api/link/session", [&config, &sessions](const Request &request) { return open_link(config, sessions, request); }, RouteMode::Blocking);
+}
+
+/**
+ * Answer a message that came from the link server
+ */
+std::string anteiku::players::link_call(const std::string &game_id, std::string_view transport, std::string_view message)
+{
+    auto reply = [](const Response &response)
+    {
+        return json{{"status", response.status}, {"body", json::parse(response.body)}}.dump();
+    };
+
+    try
+    {
+        json body = json::parse(message, nullptr, false);
+
+        if (!body.is_object())
+        {
+            return reply(error_response(400, "invalid_request"));
+        }
+
+        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id);
+
+        if (!access)
+        {
+            return reply(error_response(401, "invalid_key"));
+        }
+
+        if (access->mode != transport)
+        {
+            return reply(error_response(403, "wrong_mode"));
+        }
+
+        std::string method = text_field(body, "method");
+        std::string token = text_field(body, "token");
+        auto params = body.find("params");
+        json values = params != body.end() && params->is_object() ? *params : json::object();
+
+        if (method == "auth.register")
+        {
+            return reply(register_player(*access, values));
+        }
+
+        if (method == "auth.login")
+        {
+            return reply(login(*access, values));
+        }
+
+        if (method == "auth.me")
+        {
+            return reply(me(*access, token));
+        }
+
+        if (method == "auth.logout")
+        {
+            return reply(logout(*access, token));
+        }
+
+        return reply(error_response(404, "unknown_method"));
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "link call failed: " << error.what() << std::endl;
+
+        return reply(error_response(500, "server_error"));
+    }
 }

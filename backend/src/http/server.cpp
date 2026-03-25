@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -43,6 +44,7 @@ namespace
     struct Connection
     {
         Stream stream;
+        std::unique_ptr<anteiku::tls::Session> tls = nullptr; // Empty on the plain port
         std::string pending = {};
         bool closing = false; // The last response is going out, more bytes mean nothing
         bool busy = false;    // A blocking request runs, responses must keep the order of requests
@@ -60,25 +62,59 @@ namespace
 
     void serve(Worker &worker, uint64_t id);
 
+    // Send bytes as they are, false means that the connection is gone
+    bool send_raw(Worker &worker, uint64_t id, std::string_view first, std::string_view second = {})
+    {
+        if (first.empty() && second.empty())
+        {
+            return true;
+        }
+
+        auto buffer = worker.loop.allocate(first.size() + second.size());
+
+        // Peers are too slow and the memory is full, this one has to go
+        if (!buffer)
+        {
+            worker.connections.erase(id);
+            return false;
+        }
+
+        buffer->append(first);
+        buffer->append(second);
+
+        worker.connections.at(id).stream.write(std::move(*buffer));
+
+        return true;
+    }
+
     // Send the response and close the connection if it is the last one
     void respond(Worker &worker, uint64_t id, const Response &response, bool keep_alive)
     {
         Connection &connection = worker.connections.at(id);
         std::string head = anteiku::http::response_head(response, keep_alive);
 
-        auto buffer = worker.loop.allocate(head.size() + response.body.size());
-
-        // Peers are too slow and the memory is full, this one has to go
-        if (!buffer)
+        if (connection.tls)
         {
-            worker.connections.erase(id);
+            if (!connection.tls->write(head) || !connection.tls->write(response.body))
+            {
+                worker.connections.erase(id);
+                return;
+            }
+
+            if (!keep_alive)
+            {
+                connection.tls->close();
+            }
+
+            if (!send_raw(worker, id, connection.tls->output()))
+            {
+                return;
+            }
+        }
+        else if (!send_raw(worker, id, head, response.body))
+        {
             return;
         }
-
-        buffer->append(head);
-        buffer->append(response.body);
-
-        connection.stream.write(std::move(*buffer));
 
         if (keep_alive)
         {
@@ -100,12 +136,15 @@ namespace
         // Pending bytes change while the job runs, so it has its own copy
         auto copy = std::make_shared<std::string>(bytes);
 
+        bool secure = connection.tls != nullptr;
+
         connection.busy = true;
 
-        bool accepted = worker.blocking.submit([&worker, id, copy]
+        bool accepted = worker.blocking.submit([&worker, id, copy, secure]
         {
             Request request;
             anteiku::http::parse_request(*copy, request);
+            request.secure = secure;
 
             auto response = std::make_shared<Response>(worker.router.handle(request));
             bool keep_alive = request.keep_alive();
@@ -180,6 +219,8 @@ namespace
 
             bool keep_alive = request.keep_alive();
 
+            request.secure = connection.tls != nullptr;
+
             respond(worker, id, worker.router.handle(request), keep_alive);
 
             // Slow peers can cost the connection in respond()
@@ -198,6 +239,10 @@ namespace
 Server::Server(ServerOptions options)
     : options_(std::move(options)), blocking_(options_.blocking_threads, options_.blocking_queue)
 {
+    if (!options_.tls_certificate.empty())
+    {
+        tls_ = std::make_unique<anteiku::tls::Context>(options_.tls_certificate, options_.tls_key);
+    }
 }
 
 /**
@@ -245,11 +290,9 @@ void Server::work()
 {
     kagune::Loop loop({.entries = kEntries});
 
-    auto listener = Listener::listen(loop, options_.address, options_.port, {.port_mode = kagune::PortMode::Shared});
-
     Worker worker{loop, router_, blocking_, {}};
 
-    listener.on_accept([&](AcceptResult accepted)
+    auto accept = [&worker](AcceptResult accepted, const anteiku::tls::Context *tls)
     {
         if (!accepted)
         {
@@ -259,6 +302,11 @@ void Server::work()
 
         uint64_t id = worker.next_id++;
         auto &connection = worker.connections.emplace(id, Connection{std::move(*accepted)}).first->second;
+
+        if (tls != nullptr)
+        {
+            connection.tls = std::make_unique<anteiku::tls::Session>(*tls);
+        }
 
         connection.stream.on_recv([&worker, id](RecvResult data)
         {
@@ -276,7 +324,26 @@ void Server::work()
                 return;
             }
 
-            connection.pending += data->data();
+            if (connection.tls)
+            {
+                bool valid = connection.tls->feed(data->data(), connection.pending);
+
+                // The handshake answers without any request
+                if (!send_raw(worker, id, connection.tls->output()))
+                {
+                    return;
+                }
+
+                if (!valid)
+                {
+                    worker.connections.erase(id);
+                    return;
+                }
+            }
+            else
+            {
+                connection.pending += data->data();
+            }
 
             if (connection.pending.size() > kMaxPending)
             {
@@ -289,7 +356,19 @@ void Server::work()
                 serve(worker, id);
             }
         });
-    });
+    };
+
+    auto listener = Listener::listen(loop, options_.address, options_.port, {.port_mode = kagune::PortMode::Shared});
+
+    listener.on_accept([&accept](AcceptResult accepted) { accept(std::move(accepted), nullptr); });
+
+    std::optional<Listener> secure_listener;
+
+    if (tls_)
+    {
+        secure_listener = Listener::listen(loop, options_.tls_address, options_.tls_port, {.port_mode = kagune::PortMode::Shared});
+        secure_listener->on_accept([&accept, this](AcceptResult accepted) { accept(std::move(accepted), tls_.get()); });
+    }
 
     loop.run();
 }

@@ -16,15 +16,23 @@ namespace anteiku::games
         std::string genre;
         std::string created_at;
         std::string api_key;
+        std::string auth_mode;
         std::string auth_delivery;
+        std::string auth_encryption;
         bool email_password = false;
     };
 
     // Check a module against the list of modules
     bool known_module(std::string_view module);
 
+    // Check a connection mode
+    bool known_mode(std::string_view mode);
+
     // Check a delivery guarantee that a module can ask for
     bool allowed_delivery(std::string_view module, std::string_view delivery);
+
+    // Check an encryption method, a module of accounts always needs one
+    bool known_encryption(std::string_view encryption);
 
     // Check a sign in method of the auth module
     bool known_auth_method(std::string_view method);
@@ -32,9 +40,9 @@ namespace anteiku::games
     // Get a game of an account, empty means that it has no such game
     std::optional<GameDetail> find_game(db::Database &database, const std::string &owner_id, const std::string &game_id);
 
-    // Set the delivery guarantee of a module, false means that the account has no such game
-    bool set_module_delivery(db::Database &database, const std::string &owner_id, const std::string &game_id,
-                             const std::string &module, const std::string &delivery);
+    // Set the settings of a module, false means that the account has no such game
+    bool set_module(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
+                    const std::string &mode, const std::string &delivery, const std::string &encryption);
 
     // Turn a sign in method on or off, false means that the account has no such game
     bool set_auth_method(db::Database &database, const std::string &owner_id, const std::string &game_id,

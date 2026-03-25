@@ -24,7 +24,7 @@ async function Auth({ params }: { params: Promise<{ gameId: string }> }) {
     <>
       <div className={styles.titleRow}>
         <h1 className={styles.title}>Auth</h1>
-        <ModuleSettings gameId={game.id} module="auth" delivery={game.modules.auth.delivery} />
+        <ModuleSettings gameId={game.id} module="auth" config={game.modules.auth} />
       </div>
 
       <p className={styles.subtitle}>How players sign in to {game.name}.</p>

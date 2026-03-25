@@ -3,6 +3,7 @@
 #include "anteiku/db/database.hpp"
 #include "anteiku/db/migrations.hpp"
 #include "anteiku/games/routes.hpp"
+#include "anteiku/link/server.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/http/server.hpp"
 
@@ -11,6 +12,7 @@
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <thread>
 
 using anteiku::http::Request;
 using anteiku::http::Response;
@@ -29,7 +31,14 @@ int main()
         anteiku::db::configure(config.database_url);
         anteiku::db::run_migrations(anteiku::db::thread_connection(), ANTEIKU_SOURCE_DIR "/migrations");
 
-        anteiku::http::Server server({.address = config.address, .port = config.port});
+        anteiku::link::SessionTable sessions;
+
+        anteiku::http::Server server({.address = config.address,
+                                      .port = config.port,
+                                      .tls_certificate = config.tls_certificate,
+                                      .tls_key = config.tls_key,
+                                      .tls_address = config.link_address,
+                                      .tls_port = config.tls_port});
 
         server.router().add("GET", "/api/hello", [](const Request &)
         {
@@ -38,7 +47,22 @@ int main()
 
         anteiku::auth::add_routes(server.router(), config);
         anteiku::games::add_routes(server.router());
-        anteiku::players::add_routes(server.router());
+        anteiku::players::add_routes(server.router(), config, sessions);
+
+        anteiku::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
+                                   sessions, anteiku::players::link_call);
+
+        std::jthread link_thread([&link]
+        {
+            try
+            {
+                link.run();
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "link server failed: " << error.what() << std::endl;
+            }
+        });
 
         std::cout << "listening on http://" << config.address << ":" << config.port << std::endl;
 

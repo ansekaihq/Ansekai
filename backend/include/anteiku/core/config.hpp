@@ -15,6 +15,13 @@ namespace anteiku::core
         std::string google_client_id;
         std::string google_client_secret;
         std::string google_token_url;
+        std::string tls_certificate; // Empty keeps the TLS port closed
+        std::string tls_key;
+        uint16_t tls_port;
+        std::string link_address;
+        uint16_t tcp_port;
+        uint16_t udp_port;
+        bool insecure_link; // Hands out keys without TLS, only for a machine of a developer
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine
