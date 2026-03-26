@@ -2505,6 +2505,23 @@ end)
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["loops"]
     check(usage["ticks"] > 50 and usage["errors"] > 0 and usage["micros"] > 0, f"ticks are counted, got {usage}")
 
+    # Memory over time is what a loop costs
+    start = usage["megabyteMinutes"]
+    check(start > 0 and abs(usage["dollars"] - start * usage["dollarsPerMegabyteMinute"]) < 1e-12, f"memory is counted, got {usage}")
+    idle = make("idle", "local kept = table.create(100000, 1)\nanteiku.tick(function() return #kept end)", 1)
+    panel("start", {"loopId": idle})
+    time.sleep(6)
+    memory = detail(idle)["stats"]["memory"]
+    check(memory > 1000000, f"a loop shows what it holds, got {memory}")
+    panel("stop", {"loopId": idle})
+    time.sleep(0.4)
+    after = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["loops"]["megabyteMinutes"]
+    expected = memory / 1000000 * 6 / 60
+    check(0.8 * expected < after - start < 1.3 * expected, f"a loop that does nothing still pays for its memory, expected {expected}, got {after - start}")
+    time.sleep(5.5)
+    later = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["loops"]["megabyteMinutes"]
+    check(abs(later - after) < 1e-9, f"a stopped loop pays nothing and nothing is counted twice, got {after} and {later}")
+
 
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"

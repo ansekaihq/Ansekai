@@ -8,7 +8,7 @@ import { toneOf } from "@/lib/format";
 import { loopStarter } from "@/lib/starter-code";
 
 import styles from "../game.module.css";
-import { LoopState, megabytes, type LoopPlan, type LoopSummary } from "./loop-state";
+import { LoopState, megabytes, monthlyCost, type LoopPlan, type LoopSummary } from "./loop-state";
 
 type Log = { loop: string; failed: boolean; message: string; at: string };
 
@@ -30,6 +30,7 @@ export function LoopList({ gameId }: { gameId: string }) {
   const [loops, setLoops] = useState<LoopSummary[] | null>(null);
   const [logs, setLogs] = useState<Log[]>([]);
   const [plan, setPlan] = useState<LoopPlan | null>(null);
+  const [price, setPrice] = useState(0);
   const [onlyErrors, setOnlyErrors] = useState(false);
   const [failed, setFailed] = useState(false);
   const [name, setName] = useState("");
@@ -48,11 +49,12 @@ export function LoopList({ gameId }: { gameId: string }) {
         throw new Error(`Loading failed with ${response.status}`);
       }
 
-      const body = (await response.json()) as { loops: LoopSummary[]; logs: Log[]; plan: LoopPlan };
+      const body = (await response.json()) as { loops: LoopSummary[]; logs: Log[]; plan: LoopPlan; dollarsPerMegabyteMinute: number };
 
       setLoops(body.loops);
       setLogs(body.logs);
       setPlan(body.plan);
+      setPrice(body.dollarsPerMegabyteMinute);
       setFailed(false);
     },
     [gameId],
@@ -132,7 +134,7 @@ export function LoopList({ gameId }: { gameId: string }) {
     <>
       {plan && (
         <p className={styles.hint}>
-          Your plan runs {plan.maxLoops} {plan.maxLoops === 1 ? "loop" : "loops"} at once, up to {plan.maxTickRate} ticks a second. Together they get {plan.budgetMs} ms of code time in every second, ticks above that wait.
+          Your plan runs {plan.maxLoops} {plan.maxLoops === 1 ? "loop" : "loops"} at once, up to {plan.maxTickRate} ticks a second. Together they get {plan.budgetMs} ms of code time in every second, ticks above that wait. A loop is paid by the memory it holds while it runs, ${price} for each MB in a minute, even when it does nothing.
         </p>
       )}
 
@@ -184,7 +186,10 @@ export function LoopList({ gameId }: { gameId: string }) {
                 )}
 
                 <div className={styles.loopFoot}>
-                  <small>{loop.tickRate} ticks a second</small>
+                  <small>
+                    {loop.tickRate} ticks a second
+                    {loop.stats ? ` · about ${monthlyCost(loop.stats.memory, price)} a month` : ""}
+                  </small>
 
                   {loop.liveVersion !== null && (
                     <button className={styles.quietButton} type="button" onClick={() => void switchLoop(loop)}>

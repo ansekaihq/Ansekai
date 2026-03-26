@@ -17,7 +17,7 @@ type Usage = {
     writeDollarsPerGb: number;
   };
   plugins: { runs: number; errors: number; micros: number; includedRuns: number; paidRuns: number; dollars: number; dollarsPerMillion: number };
-  loops: { ticks: number; errors: number; micros: number };
+  loops: { ticks: number; errors: number; micros: number; megabyteMinutes: number; dollars: number; dollarsPerMegabyteMinute: number };
 };
 
 const refreshMs = 15000;
@@ -220,26 +220,31 @@ export function UsagePanel({ gameId }: { gameId: string }) {
         <p className={styles.hint}>${plugins.dollarsPerMillion.toFixed(2)} for each million runs above the plan, code time is free. Going over never stops your game. Billing isn&apos;t connected yet, so nothing is charged.</p>
       </section>
 
-      <section className={styles.card} aria-label="Loop ticks">
+      <section className={styles.card} aria-label="Loop memory">
         <div className={styles.cardHead}>
-          <h2>Loop ticks</h2>
+          <h2>Loop memory</h2>
           <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
         </div>
 
         <dl className={styles.traffic}>
           <div>
-            <dt>Ticks</dt>
-            <dd>{loops.ticks.toLocaleString("en-US")}</dd>
+            <dt>Memory over time</dt>
+            <dd>{loops.megabyteMinutes.toLocaleString("en-US", { maximumFractionDigits: 2 })} MB min</dd>
+            <small>{dollars(loops.dollars)}</small>
           </div>
           <div>
-            <dt>Errors</dt>
-            <dd>{loops.errors.toLocaleString("en-US")}</dd>
+            <dt>Ticks</dt>
+            <dd>{loops.ticks.toLocaleString("en-US")}</dd>
+            <small>{loops.errors.toLocaleString("en-US")} errors</small>
           </div>
           <div>
             <dt>Average time</dt>
             <dd>{averageTick.toFixed(2)} ms</dd>
+            <small>Free</small>
           </div>
         </dl>
+
+        <p className={styles.hint}>${loops.dollarsPerMegabyteMinute} for each MB that a running loop holds in a minute, even when it does nothing. Ticks are free. Billing isn&apos;t connected yet, so nothing is charged.</p>
       </section>
     </>
   );

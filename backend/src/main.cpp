@@ -98,6 +98,7 @@ int main()
                 {
                     anteiku::plugins::run_due_jobs();
                     anteiku::loops::flush_logs(anteiku::db::thread_connection());
+                    anteiku::loops::meter_memory();
                     anteiku::usage::meter().flush(anteiku::db::thread_connection());
                 }
                 catch (const std::exception &error)

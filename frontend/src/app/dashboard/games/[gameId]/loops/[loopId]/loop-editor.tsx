@@ -8,7 +8,7 @@ import { timeAgo } from "@/lib/format";
 
 import { CodeArea } from "../../code-area";
 import styles from "../../game.module.css";
-import { LoopState, megabytes, type LoopPlan, type LoopSummary } from "../loop-state";
+import { LoopState, megabytes, monthlyCost, type LoopPlan, type LoopSummary } from "../loop-state";
 
 type Loop = LoopSummary & { source: string; versions: { version: number; createdAt: string }[] };
 
@@ -35,6 +35,7 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
   const router = useRouter();
   const [loop, setLoop] = useState<Loop | null>(null);
   const [plan, setPlan] = useState<LoopPlan | null>(null);
+  const [price, setPrice] = useState(0);
   const [start, setStart] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -66,10 +67,11 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
         return null;
       }
 
-      const body = (await response.json()) as { loop: Loop; plan: LoopPlan };
+      const body = (await response.json()) as { loop: Loop; plan: LoopPlan; dollarsPerMegabyteMinute: number };
 
       setLoop(body.loop);
       setPlan(body.plan);
+      setPrice(body.dollarsPerMegabyteMinute);
 
       return body.loop;
     },
@@ -270,6 +272,10 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
               <div>
                 <dt>Errors</dt>
                 <dd>{loop.stats.errors.toLocaleString("en-US")}</dd>
+              </div>
+              <div>
+                <dt>In a month</dt>
+                <dd>{monthlyCost(loop.stats.memory, price)}</dd>
               </div>
             </dl>
           )}

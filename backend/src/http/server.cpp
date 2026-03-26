@@ -94,8 +94,16 @@ namespace
             return false;
         }
 
-        buffer->append(first);
-        buffer->append(second);
+        // Kagune copies with memcpy, which must not get the empty view of a response without a body
+        if (!first.empty())
+        {
+            buffer->append(first);
+        }
+
+        if (!second.empty())
+        {
+            buffer->append(second);
+        }
 
         worker.connections.at(id).stream.write(std::move(*buffer));
 

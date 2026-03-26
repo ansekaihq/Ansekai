@@ -33,6 +33,13 @@ export function LoopState({ loop }: { loop: LoopSummary }) {
   );
 }
 
+const minutesInMonth = 30 * 24 * 60;
+
+// What the memory of a loop would cost if it stayed like this for a whole month
+export function monthlyCost(bytes: number, dollarsPerMegabyteMinute: number) {
+  return `$${((bytes / 1e6) * minutesInMonth * dollarsPerMegabyteMinute).toFixed(2)}`;
+}
+
 export function megabytes(bytes: number) {
   return `${(bytes / 1e6).toFixed(1)} MB`;
 }

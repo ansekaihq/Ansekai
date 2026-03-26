@@ -94,6 +94,7 @@ namespace
         std::atomic<int64_t> errors{0};
         std::atomic<int64_t> micros{0};
         std::atomic<std::size_t> memory{0};
+        std::atomic<int64_t> metered_at{0}; // Milliseconds of the clock, memory before this is paid for
 
         // Log lines of this second, a tick rate of 60 must not write 60 lines
         Clock::time_point log_window = Clock::now();
@@ -124,6 +125,7 @@ namespace
         void stop(const std::string &id);
         void set_rate(const std::string &id, int rate);
         std::shared_ptr<Instance> find(const std::string &id);
+        void meter_memory();
         void log(const Instance &instance, bool failed, std::string message);
         std::vector<LogLine> take_logs();
         void put_back_logs(std::vector<LogLine> lines);
@@ -170,6 +172,7 @@ namespace
         if (auto old = running_.find(instance->id); old != running_.end())
         {
             old->second->stopping = true;
+            queue_.emplace(Clock::now(), old->second);
         }
 
         running_.insert_or_assign(instance->id, instance);
@@ -183,7 +186,9 @@ namespace
 
         if (auto found = running_.find(id); found != running_.end())
         {
+            // A slow loop can't make the owner wait for its next tick, and it stops paying now
             found->second->stopping = true;
+            queue_.emplace(Clock::now(), found->second);
             running_.erase(found);
             wake_.notify_all();
         }
@@ -196,6 +201,42 @@ namespace
         if (auto found = running_.find(id); found != running_.end())
         {
             found->second->rate = rate;
+        }
+    }
+
+    int64_t clock_milliseconds()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    }
+
+    // Each moment counts once, even if the regular count and the last one of a loop meet
+    void meter_instance(Instance &instance)
+    {
+        int64_t now = clock_milliseconds();
+        int64_t from = instance.metered_at.exchange(now);
+
+        if (from != 0 && now > from)
+        {
+            anteiku::usage::meter().add_loop_memory(instance.game_id, static_cast<int64_t>(instance.memory.load()) * (now - from) / 1000);
+        }
+    }
+
+    void Host::meter_memory()
+    {
+        std::vector<std::shared_ptr<Instance>> running;
+
+        {
+            std::scoped_lock lock(mutex_);
+
+            for (const auto &[id, instance] : running_)
+            {
+                running.push_back(instance);
+            }
+        }
+
+        for (const auto &instance : running)
+        {
+            meter_instance(*instance);
         }
     }
 
@@ -336,6 +377,7 @@ namespace
             }
         }
 
+        meter_instance(*instance);
         instance->machine.reset();
         instance->finished = true;
     }
@@ -459,6 +501,8 @@ namespace
                     return;
                 }
 
+                instance->memory = instance->machine->memory();
+                instance->metered_at = clock_milliseconds();
                 log(*instance, false, kStartedMessage);
                 database.query("UPDATE loops SET last_error = NULL WHERE id = $1", {instance->id});
                 step(instance, "start", 0);
@@ -473,6 +517,7 @@ namespace
             if (instance->stopping)
             {
                 step(instance, "stop", 0);
+                meter_instance(*instance);
                 instance->machine.reset();
                 instance->finished = true;
                 log(*instance, false, "stopped");
@@ -680,7 +725,7 @@ namespace
             logs.push_back({{"loop", *row[0]}, {"failed", *row[1] == "t"}, {"message", *row[2]}, {"at", *row[3]}});
         }
 
-        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
+        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}.dump()};
     }
 
     Response panel_detail(const Request &request)
@@ -713,7 +758,7 @@ namespace
 
         loop["versions"] = versions;
 
-        return {.body = json{{"loop", loop}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
+        return {.body = json{{"loop", loop}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}.dump()};
     }
 
     struct PanelCall
@@ -1171,6 +1216,14 @@ void anteiku::loops::apply_plan(const std::string &owner_id)
             host().set_rate(*row[0], plan.max_tick_rate);
         }
     }
+}
+
+/**
+ * Count the memory that running loops held since the last time
+ */
+void anteiku::loops::meter_memory()
+{
+    host().meter_memory();
 }
 
 /**

@@ -16,6 +16,9 @@ namespace anteiku::loops
     // Stop what a plan doesn't allow anymore, it runs after a plan change
     void apply_plan(const std::string &owner_id);
 
+    // Count the memory that running loops held since the last time
+    void meter_memory();
+
     // Write the waiting log lines, a loop can't cost a database write for every line
     void flush_logs(db::Database &database);
 } // namespace anteiku::loops

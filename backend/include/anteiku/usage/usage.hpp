@@ -10,6 +10,9 @@
 
 namespace anteiku::usage
 {
+    // A loop holds memory even when it does nothing, and that adds up with the number of games, so this is priced high on purpose
+    inline constexpr double kDollarsPerMegabyteMinute = 0.00005;
+
     struct Traffic
     {
         int64_t read = 0;
@@ -20,6 +23,7 @@ namespace anteiku::usage
         int64_t ticks = 0;  // Steps of loops
         int64_t tick_errors = 0;
         int64_t tick_micros = 0;
+        int64_t loop_byte_seconds = 0; // Memory that loops held, over time
     };
 
     // Counts in memory, a change reaches many listeners and each of them can't cost a database write
@@ -37,6 +41,9 @@ namespace anteiku::usage
 
         // Count a step of a loop
         void add_tick(const std::string &game_id, bool failed, int64_t micros);
+
+        // Count the memory that a loop held for some time
+        void add_loop_memory(const std::string &game_id, int64_t byte_seconds);
 
         // Get what isn't in the database yet
         Traffic pending(const std::string &game_id);
