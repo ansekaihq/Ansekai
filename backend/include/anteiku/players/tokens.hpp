@@ -21,7 +21,7 @@ namespace anteiku::players
         std::string player_id;
         std::string session_id;
         int64_t issued_at; // Unix seconds
-        int64_t expires_at;
+        int64_t expires_at; // Zero means that the token never ends
     };
 
     enum class TokenCheck

@@ -118,7 +118,7 @@ namespace
     {
         auto session = anteiku::players::create_session(anteiku::db::thread_connection(), player);
 
-        return {.status = status, .body = json{{"player", player_json(player)}, {"token", session.token}, {"expiresAt", session.expires_at}}.dump()};
+        return {.status = status, .body = json{{"player", player_json(player)}, {"token", session.token}, {"expiresAt", session.expires_at ? json(*session.expires_at) : json(nullptr)}}.dump()};
     }
 
     Response register_player(const GameAccess &access, const json &body)

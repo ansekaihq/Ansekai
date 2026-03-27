@@ -41,7 +41,7 @@ namespace anteiku::players
     struct NewSession
     {
         std::string token;
-        std::string expires_at; // ISO 8601 in UTC
+        std::optional<std::string> expires_at; // ISO 8601 in UTC, empty means that it never ends
     };
 
     // A row of the list in the panel, nothing about the password
@@ -58,6 +58,9 @@ namespace anteiku::players
     {
         std::vector<PlayerRow> players;
         int total = 0; // All matches, not only this page
+        int all_players = 0; // The numbers of the whole game, a search doesn't change them
+        int signed_in = 0;
+        int new_this_week = 0;
     };
 
     enum class SessionState

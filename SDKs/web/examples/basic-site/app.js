@@ -64,7 +64,7 @@ function showPlayer(player) {
 
   page.email.textContent = player.email;
   page.id.textContent = player.id;
-  page.expires.textContent = anteiku.auth.expiresAt?.toLocaleString() ?? "Unknown";
+  page.expires.textContent = anteiku.auth.expiresAt?.toLocaleString() ?? "Never";
   page.protocol.textContent = anteiku.protocol.toUpperCase();
   show("player");
 }

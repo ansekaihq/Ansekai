@@ -210,8 +210,17 @@ PlayerPage anteiku::players::list_players(Database &database, const std::string 
 
     page.total = std::stoi(*database.query("SELECT count(*) FROM players WHERE game_id = $1 AND email ILIKE $2", {game_id, pattern}).front()[0]);
 
+    auto stats = database.query("SELECT count(*), count(*) FILTER (WHERE p.created_at > now() - interval '7 days'), "
+                                "count(*) FILTER (WHERE EXISTS (SELECT 1 FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now()))) "
+                                "FROM players p WHERE p.game_id = $1",
+                                {game_id});
+
+    page.all_players = std::stoi(*stats.front()[0]);
+    page.new_this_week = std::stoi(*stats.front()[1]);
+    page.signed_in = std::stoi(*stats.front()[2]);
+
     auto rows = database.query("SELECT p.id, p.email, " ANTEIKU_ISO_TIME("p.created_at") ", " ANTEIKU_ISO_TIME("p.last_sign_in_at") ", "
-                               "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND s.expires_at > now()) "
+                               "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now())) "
                                "FROM players p WHERE p.game_id = $1 AND p.email ILIKE $2 "
                                "ORDER BY p.created_at DESC, p.id LIMIT $3 OFFSET $4",
                                {game_id, pattern, std::to_string(limit), std::to_string(offset)});
@@ -276,7 +285,7 @@ NewSession anteiku::players::create_session(Database &database, const Player &pl
 
     auto now = std::chrono::system_clock::now();
     int64_t issued = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
-    int64_t expires = issued + int64_t(settings.days) * kSecondsInDay;
+    int64_t expires = settings.days == 0 ? 0 : issued + int64_t(settings.days) * kSecondsInDay;
 
     std::string token = settings.type == "opaque" ? random_token(kTokenSize)
                                                   : issue_token(settings.type, settings.keys, {player.game_id, player.id, random_token(kSessionIdSize), issued, expires});
@@ -287,11 +296,11 @@ NewSession anteiku::players::create_session(Database &database, const Player &pl
     auto rows = database.query("INSERT INTO player_sessions (token_hash, player_id, expires_at) "
                                "VALUES ($1, $2, to_timestamp($3)) "
                                "RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
-                               {sha256_hex(token), player.id, std::to_string(expires)});
+                               {sha256_hex(token), player.id, expires == 0 ? std::nullopt : anteiku::db::Value(std::to_string(expires))});
 
     database.query("UPDATE players SET last_sign_in_at = now() WHERE id = $1", {player.id});
 
-    return {token, *rows.front()[0]};
+    return {token, rows.front()[0]};
 }
 
 /**
@@ -323,7 +332,7 @@ SessionState anteiku::players::session_player(Database &database, const std::str
         }
     }
 
-    auto rows = database.query("SELECT p.id, p.game_id, p.email, s.expires_at > now() FROM player_sessions s "
+    auto rows = database.query("SELECT p.id, p.game_id, p.email, s.expires_at IS NULL OR s.expires_at > now() FROM player_sessions s "
                                "JOIN players p ON p.id = s.player_id "
                                "WHERE s.token_hash = $1 AND p.game_id = $2",
                                {sha256_hex(token), game_id});

@@ -71,7 +71,7 @@ export function TokenSettings({ gameId, token, onSaved }: TokenSettingsProps) {
         <span>Tokens end after</span>
         <input
           type="number"
-          min={1}
+          min={0}
           max={3650}
           value={days}
           onChange={(event) => {
@@ -80,6 +80,7 @@ export function TokenSettings({ gameId, token, onSaved }: TokenSettingsProps) {
           }}
         />
         <span>days</span>
+        <small>{days === 0 ? "Tokens never end, only sign out or Reset Sessions stops them." : "0 means never."}</small>
       </label>
 
       <div className={`${styles.reveal} ${usesPublicKey ? styles.revealOpen : ""}`}>
@@ -96,7 +97,7 @@ export function TokenSettings({ gameId, token, onSaved }: TokenSettingsProps) {
 
         <span role="status">
           {status === "saved" && <span className={styles.ok}>Saved.</span>}
-          {status === "invalid" && <span className={styles.error}>Use 1 to 3650 days.</span>}
+          {status === "invalid" && <span className={styles.error}>Use 0 to 3650 days.</span>}
           {status === "failed" && <span className={styles.error}>Couldn&apos;t save that. Try again.</span>}
         </span>
       </div>

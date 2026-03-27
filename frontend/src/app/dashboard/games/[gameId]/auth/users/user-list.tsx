@@ -17,12 +17,50 @@ type Page = {
   players: Player[];
   total: number;
   perPage: number;
+  stats: { players: number; signedIn: number; newThisWeek: number };
 };
 
 const searchDelayMs = 250;
+const skeletonRows = 6;
+const tones = ["#ffe0d2", "#d5e9f6", "#e4dff7", "#dbf3e0", "#fbeccb", "#d6f1ee", "#f6dfe9"];
+const timeSteps: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 31536000],
+  ["month", 2592000],
+  ["day", 86400],
+  ["hour", 3600],
+  ["minute", 60],
+];
+const relativeTime = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
-function formatted(date: string | null) {
+function fullDate(date: string | null) {
   return date ? new Date(date).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }) : "Never";
+}
+
+function shortDate(date: string) {
+  return new Date(date).toLocaleDateString("en-US", { dateStyle: "medium" });
+}
+
+function timeAgo(date: string | null) {
+  if (!date) {
+    return "Never";
+  }
+
+  const seconds = (new Date(date).getTime() - Date.now()) / 1000;
+
+  for (const [unit, size] of timeSteps) {
+    if (Math.abs(seconds) >= size) {
+      return relativeTime.format(Math.round(seconds / size), unit);
+    }
+  }
+
+  return "Just now";
+}
+
+// The same email always gets the same color
+function toneOf(email: string) {
+  const sum = [...email].reduce((total, letter) => total + letter.charCodeAt(0), 0);
+
+  return tones[sum % tones.length];
 }
 
 export function UserList({ gameId }: { gameId: string }) {
@@ -75,69 +113,101 @@ export function UserList({ gameId }: { gameId: string }) {
 
   const lastPage = page ? Math.max(Math.ceil(page.total / page.perPage), 1) : 1;
 
+  const firstShown = page ? (pageNumber - 1) * page.perPage + 1 : 0;
+  const lastShown = page ? firstShown + page.players.length - 1 : 0;
+
   return (
-    <section className={styles.card}>
-      <h2>Users</h2>
+    <>
+      <dl className={styles.stats}>
+        <div>
+          <dd>{page?.stats.players ?? "–"}</dd>
+          <dt>Users</dt>
+        </div>
+        <div>
+          <dd>{page?.stats.signedIn ?? "–"}</dd>
+          <dt>Signed in</dt>
+        </div>
+        <div>
+          <dd>{page?.stats.newThisWeek ?? "–"}</dd>
+          <dt>New this week</dt>
+        </div>
+      </dl>
 
-      <input className={styles.search} type="search" aria-label="Search by email" placeholder="Search by email" value={typed} onChange={(event) => setTyped(event.target.value)} />
+      <section className={styles.card}>
+        <div className={styles.searchBox}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input type="search" aria-label="Search by email" placeholder="Search by email" value={typed} onChange={(event) => setTyped(event.target.value)} />
+        </div>
 
-      {failed && <p className={styles.error}>Couldn&apos;t load the users. Try again.</p>}
+        {failed && <p className={styles.error}>Couldn&apos;t load the users. Try again.</p>}
 
-      {page && page.players.length === 0 && <p className={styles.none}>{search ? "No user matches this search." : "No users yet. Players show up here when they sign up."}</p>}
+        {!page && !failed && (
+          <ul className={styles.userList} aria-hidden="true">
+            {Array.from({ length: skeletonRows }, (_, index) => (
+              <li key={index} className={styles.skeleton} />
+            ))}
+          </ul>
+        )}
 
-      {page && page.players.length > 0 && (
-        <>
-          <div className={styles.tableFrame}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th scope="col">Email</th>
-                  <th scope="col">Joined</th>
-                  <th scope="col">Last sign in</th>
-                  <th scope="col" className={styles.number}>
-                    Sessions
-                  </th>
-                  <th scope="col" className={styles.menuColumn}>
-                    <span className={styles.hiddenText}>Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.players.map((player) => (
-                  <tr key={player.id} onContextMenu={(event) => openMenu(event, player)}>
-                    <td>{player.email}</td>
-                    <td>{formatted(player.createdAt)}</td>
-                    <td>{formatted(player.lastSignInAt)}</td>
-                    <td className={styles.number}>{player.activeSessions}</td>
-                    <td className={styles.menuColumn}>
-                      <button className={styles.rowMenu} type="button" aria-label={`Actions for ${player.email}`} aria-haspopup="menu" onClick={(event) => openMenu(event, player)}>
-                        ⋯
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        {page && page.players.length === 0 && <p className={styles.none}>{search ? "No user matches this search." : "No users yet. Players show up here when they sign up."}</p>}
 
-          <div className={styles.pager}>
-            <span>
-              {page.total} {page.total === 1 ? "user" : "users"}
-            </span>
+        {page && page.players.length > 0 && (
+          <>
+            <ul className={styles.userList} aria-label="Users">
+              {page.players.map((player) => {
+                const online = player.activeSessions > 0;
 
-            <div>
-              <button type="button" disabled={pageNumber === 1} onClick={() => setPageNumber(pageNumber - 1)}>
-                Previous
-              </button>
-              <button type="button" disabled={pageNumber >= lastPage} onClick={() => setPageNumber(pageNumber + 1)}>
-                Next
-              </button>
+                return (
+                  <li key={player.id} className={styles.userRow} onContextMenu={(event) => openMenu(event, player)}>
+                    <span className={styles.avatar} style={{ background: toneOf(player.email) }} aria-hidden="true">
+                      {player.email[0]?.toUpperCase()}
+                    </span>
+
+                    <span className={styles.userMain}>
+                      <b>{player.email}</b>
+                      <small>Joined {shortDate(player.createdAt)}</small>
+                    </span>
+
+                    <span className={styles.userSeen} title={fullDate(player.lastSignInAt)}>
+                      <small>Last sign in</small>
+                      {timeAgo(player.lastSignInAt)}
+                    </span>
+
+                    <span className={`${styles.status} ${online ? styles.statusOn : ""}`}>
+                      <i aria-hidden="true" />
+                      {online ? (player.activeSessions === 1 ? "1 session" : `${player.activeSessions} sessions`) : "Signed out"}
+                    </span>
+
+                    <button className={styles.rowMenu} type="button" aria-label={`Actions for ${player.email}`} aria-haspopup="menu" onClick={(event) => openMenu(event, player)}>
+                      ⋯
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className={styles.pager}>
+              <span>
+                {firstShown}–{lastShown} of {page.total}
+              </span>
+
+              <div>
+                <button type="button" aria-label="Previous page" disabled={pageNumber === 1} onClick={() => setPageNumber(pageNumber - 1)}>
+                  ←
+                </button>
+                <button type="button" aria-label="Next page" disabled={pageNumber >= lastPage} onClick={() => setPageNumber(pageNumber + 1)}>
+                  →
+                </button>
+              </div>
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )}
 
-      <UserActions gameId={gameId} menu={menu} onClose={() => setMenu(null)} onChanged={() => setVersion(version + 1)} />
-    </section>
+        <UserActions gameId={gameId} menu={menu} onClose={() => setMenu(null)} onChanged={() => setVersion(version + 1)} />
+      </section>
+    </>
   );
 }

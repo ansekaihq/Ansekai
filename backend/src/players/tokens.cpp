@@ -176,14 +176,15 @@ namespace
         return timegm(&parts);
     }
 
+    // A token without exp never ends, the signature already proved that the game made it so
     TokenCheck read_claims(const json &claims, std::string_view game_id, int64_t now, std::optional<int64_t> expires)
     {
-        if (!claims.is_object() || claims.value("iss", "") != kIssuer || claims.value("aud", "") != game_id || !expires)
+        if (!claims.is_object() || claims.value("iss", "") != kIssuer || claims.value("aud", "") != game_id || (claims.contains("exp") && !expires))
         {
             return TokenCheck::Invalid;
         }
 
-        return *expires <= now ? TokenCheck::Expired : TokenCheck::Valid;
+        return expires && *expires <= now ? TokenCheck::Expired : TokenCheck::Valid;
     }
 
     TokenCheck check_jwt(std::string_view token, const TokenKeys &keys, std::string_view game_id, int64_t now)
@@ -305,7 +306,11 @@ std::string anteiku::players::issue_token(std::string_view type, const TokenKeys
     if (type == "paseto_v4_public")
     {
         payload["iat"] = iso_time(claims.issued_at);
-        payload["exp"] = iso_time(claims.expires_at);
+
+        if (claims.expires_at != 0)
+        {
+            payload["exp"] = iso_time(claims.expires_at);
+        }
 
         std::string message = payload.dump();
 
@@ -313,7 +318,11 @@ std::string anteiku::players::issue_token(std::string_view type, const TokenKeys
     }
 
     payload["iat"] = claims.issued_at;
-    payload["exp"] = claims.expires_at;
+
+    if (claims.expires_at != 0)
+    {
+        payload["exp"] = claims.expires_at;
+    }
 
     bool symmetric = type == "jwt_hs256";
     std::string body = encode(symmetric ? kHs256Header : kEdDsaHeader) + "." + encode(payload.dump());

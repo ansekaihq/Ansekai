@@ -926,7 +926,7 @@ def test_tokens():
 
     check(set_tokens("jwt_hs256", 7, stranger) == 404, "tokens of someone else")
     check(set_tokens("smoke", 7) == 400, "unknown token type")
-    check(set_tokens("opaque", 0) == 400, "life can't be zero")
+    check(set_tokens("opaque", -1) == 400, "life can't be negative")
     check(set_tokens("opaque", 3651) == 400, "life has an end")
     check(set_tokens("opaque", "7") == 400, "life is a number")
 
@@ -1015,6 +1015,30 @@ def test_tokens():
     status, _, text = me("0" * 64)
     check(status == 401 and "not_signed_in" in text, "unknown token isn't expired")
 
+    # Zero days never end, but they can still be taken back
+    for type, verify in (("opaque", None), ("jwt_hs256", verify_hs), ("jwt_eddsa", verify_eddsa), ("paseto_v4_public", verify_paseto)):
+        check(set_tokens(type, 0) == 200, f"endless {type}")
+        check(json.loads(call("GET", f"/api/game?id={game_id}", cookie=owner)[2])["game"]["modules"]["auth"]["token"]["days"] == 0, "zero is saved")
+
+        session = login()
+        check(session["expiresAt"] is None, f"endless {type} has no end")
+
+        if verify:
+            check("exp" not in verify(session["token"]), f"endless {type} has no exp")
+
+        check(me(session["token"])[0] == 200, f"endless {type} works")
+        check(call("POST", "/api/players/logout", extra={**key, "Authorization": f"Bearer {session['token']}"})[0] == 200, f"endless {type} logout")
+        check(me(session["token"])[0] == 401, f"endless {type} ends on logout")
+
+        session = login()
+        check(call("POST", "/api/game/player/reset-sessions", {"gameId": game_id, "playerId": session["player"]["id"]}, cookie=owner)[0] == 200, f"endless {type} reset")
+        check(me(session["token"])[0] == 401, f"endless {type} ends on reset")
+
+    alive = login()
+    players = json.loads(call("GET", f"/api/game/players?id={game_id}", cookie=owner)[2])
+    check(players["players"][0]["activeSessions"] >= 1 and players["stats"]["signedIn"] >= 1, "endless sessions count as active")
+    check(me(alive["token"])[0] == 200, "endless session lives")
+
 
 def test_player_list():
     owner = new_account("list.owner@example.com")
@@ -1036,7 +1060,7 @@ def test_player_list():
     check(call("GET", path + "&page=0", cookie=owner)[0] == 400, "page starts at one")
     check(call("GET", path + "&page=abc", cookie=owner)[0] == 400, "page is a number")
     check(call("GET", path + "&search=" + "x" * 255, cookie=owner)[0] == 400, "search has a limit")
-    check(listing() == {"players": [], "total": 0, "page": 1, "perPage": 25}, "no players at first")
+    check(listing() == {"players": [], "total": 0, "page": 1, "perPage": 25, "stats": {"players": 0, "signedIn": 0, "newThisWeek": 0}}, "no players at first")
 
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for list tests")
 
@@ -1048,6 +1072,8 @@ def test_player_list():
     first = listing()
     check(first["total"] == 28 and len(first["players"]) == 25, "first page")
     check(first["players"][0]["email"] == "filler23@example.com", "newest first")
+    check(first["stats"] == {"players": 28, "signedIn": 28, "newThisWeek": 28}, "stats of the game")
+    check(listing("&search=alpha")["stats"]["players"] == 28, "a search doesn't change the stats")
     check(len(listing("&page=2")["players"]) == 3, "second page")
     check(listing("&page=3")["players"] == [], "past the end")
 
@@ -1068,6 +1094,7 @@ def test_player_list():
 
     subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE player_sessions SET expires_at = now() - interval '1 second' FROM players p WHERE player_id = p.id AND p.email = 'alpha@example.com'"], check=True, capture_output=True)
     check(listing("&search=alpha")["players"][0]["activeSessions"] == 0, "expired sessions don't count")
+    check(listing()["stats"]["signedIn"] == 27, "an expired player isn't signed in")
 
     other = new_account("list.other@example.com")
     other_game = json.loads(create_game(other, "Other List")[2])["game"]["id"]

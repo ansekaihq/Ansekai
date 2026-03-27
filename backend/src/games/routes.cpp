@@ -315,7 +315,12 @@ namespace
                             {"activeSessions", row.active_sessions}});
         }
 
-        return {.body = json{{"players", rows}, {"total", page.total}, {"page", page_number}, {"perPage", kPlayersPerPage}}.dump()};
+        return {.body = json{{"players", rows},
+                          {"total", page.total},
+                          {"page", page_number},
+                          {"perPage", kPlayersPerPage},
+                          {"stats", {{"players", page.all_players}, {"signedIn", page.signed_in}, {"newThisWeek", page.new_this_week}}}}
+                         .dump()};
     }
 
     // The three actions on a player share these checks, only the owner of the game reaches them
@@ -388,7 +393,7 @@ namespace
         std::string type = text_field(body, "type");
         auto days = body.find("days");
 
-        if (!anteiku::players::known_token_type(type) || days == body.end() || !days->is_number_integer() || *days < 1 || *days > kMaxTokenDays)
+        if (!anteiku::players::known_token_type(type) || days == body.end() || !days->is_number_integer() || *days < 0 || *days > kMaxTokenDays)
         {
             return error_response(400, "invalid_token_settings");
         }

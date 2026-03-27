@@ -39,6 +39,25 @@ namespace
         }
     }
 
+    void zero_never_ends()
+    {
+        auto keys = make_token_keys();
+
+        for (const char *type : {"jwt_hs256", "jwt_eddsa", "paseto_v4_public"})
+        {
+            std::string token = issue_token(type, keys, {"game", "player", "session", 1000, 0});
+
+            ANTEIKU_CHECK(check_token(token, keys, "game", 4000000000) == TokenCheck::Valid);
+            ANTEIKU_CHECK(check_token(token, keys, "other game", 1500) == TokenCheck::Invalid);
+
+            std::string changed = token;
+
+            changed[changed.size() / 2] = changed[changed.size() / 2] == 'A' ? 'B' : 'A';
+
+            ANTEIKU_CHECK(check_token(changed, keys, "game", 1500) == TokenCheck::Invalid);
+        }
+    }
+
     void other_games_and_changed_tokens_fail()
     {
         auto keys = make_token_keys();
@@ -89,6 +108,7 @@ namespace
 int main()
 {
     every_type_expires_on_time();
+    zero_never_ends();
     other_games_and_changed_tokens_fail();
     a_forged_old_token_is_invalid();
     no_algorithm_tricks();

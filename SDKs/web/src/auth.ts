@@ -10,7 +10,7 @@ export type Player = {
 type Session = {
   token: string;
   player: Player;
-  expiresAt: string;
+  expiresAt: string | null; // Null means that the session never ends
 };
 
 type SignedIn = Session;
@@ -84,9 +84,9 @@ export class Auth {
     return this.session?.player ?? null;
   }
 
-  // When the session ends, null if nobody is signed in
+  // When the session ends, null if it never ends or nobody is signed in
   get expiresAt(): Date | null {
-    return this.session ? new Date(this.session.expiresAt) : null;
+    return this.session?.expiresAt ? new Date(this.session.expiresAt) : null;
   }
 
   // The token that other modules send, null if nobody is signed in

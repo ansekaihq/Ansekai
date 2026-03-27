@@ -94,6 +94,15 @@ test("login tells when the session ends", async () => {
   assert.equal(anteiku.auth.expiresAt.toISOString(), "2030-05-01T10:00:00.000Z");
 });
 
+test("a session without an end has no date", async () => {
+  const { anteiku } = client({ "/api/players/login": { body: { player, token: "t", expiresAt: null } } });
+
+  await anteiku.auth.login("a@b.co", "x");
+
+  assert.equal(anteiku.auth.expiresAt, null);
+  assert.deepEqual(anteiku.auth.currentPlayer, player);
+});
+
 test("a server problem doesn't sign the player out", async () => {
   const storage = memoryStorage();
 
