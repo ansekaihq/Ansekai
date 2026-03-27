@@ -2,6 +2,8 @@
 
 import { useEffect, useState, type MouseEvent } from "react";
 
+import { timeAgo, toneOf } from "@/lib/format";
+
 import styles from "../../game.module.css";
 import { UserActions, type UserMenu } from "./user-actions";
 
@@ -22,15 +24,6 @@ type Page = {
 
 const searchDelayMs = 250;
 const skeletonRows = 6;
-const tones = ["#ffe0d2", "#d5e9f6", "#e4dff7", "#dbf3e0", "#fbeccb", "#d6f1ee", "#f6dfe9"];
-const timeSteps: [Intl.RelativeTimeFormatUnit, number][] = [
-  ["year", 31536000],
-  ["month", 2592000],
-  ["day", 86400],
-  ["hour", 3600],
-  ["minute", 60],
-];
-const relativeTime = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
 function fullDate(date: string | null) {
   return date ? new Date(date).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }) : "Never";
@@ -38,29 +31,6 @@ function fullDate(date: string | null) {
 
 function shortDate(date: string) {
   return new Date(date).toLocaleDateString("en-US", { dateStyle: "medium" });
-}
-
-function timeAgo(date: string | null) {
-  if (!date) {
-    return "Never";
-  }
-
-  const seconds = (new Date(date).getTime() - Date.now()) / 1000;
-
-  for (const [unit, size] of timeSteps) {
-    if (Math.abs(seconds) >= size) {
-      return relativeTime.format(Math.round(seconds / size), unit);
-    }
-  }
-
-  return "Just now";
-}
-
-// The same email always gets the same color
-function toneOf(email: string) {
-  const sum = [...email].reduce((total, letter) => total + letter.charCodeAt(0), 0);
-
-  return tones[sum % tones.length];
 }
 
 export function UserList({ gameId }: { gameId: string }) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { RealtimeAccess } from "@/lib/auth";
 
@@ -16,7 +16,12 @@ type Child = {
   node: Node | null;
 };
 
-type Level = { path: string; children: Child[]; node: Node | null };
+type Inline = { path: string; text: string; version: number; bad: boolean };
+
+const refreshMs = 10000;
+const maxChildren = 200; // The server gives this many at once
+const maxExpanded = 100; // Expand all stops here, a big game has no end
+const root = "";
 
 const accessStyle: Record<RealtimeAccess, string> = {
   public: `${styles.accessTag} ${styles.accessPublic}`,
@@ -25,98 +30,358 @@ const accessStyle: Record<RealtimeAccess, string> = {
   server: `${styles.accessTag} ${styles.accessServer}`,
 };
 
-// Only the level on the screen is loaded, a big game stays light here
+function valueTone(value: unknown) {
+  switch (typeof value) {
+    case "string":
+      return styles.valueText;
+    case "number":
+      return styles.valueNumber;
+    case "boolean":
+      return styles.valueBoolean;
+    default:
+      return value === null ? styles.valueNull : styles.valueObject;
+  }
+}
+
+function hasFolder(child: Child) {
+  return child.paths > (child.node ? 1 : 0);
+}
+
+function isSimple(value: unknown) {
+  return value === null || typeof value !== "object";
+}
+
 export function RealtimeBrowser({ gameId }: { gameId: string }) {
-  const [path, setPath] = useState("");
-  const [loaded, setLoaded] = useState<Level | null>(null);
+  const [levels, setLevels] = useState<Record<string, Child[]>>({});
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [version, setVersion] = useState(0);
-
-  const level = loaded?.path === path ? loaded : null;
-  const children = level?.children ?? null;
-  const parts = path ? path.split("/") : [];
+  const [inline, setInline] = useState<Inline | null>(null);
+  const [sure, setSure] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ path: string; text: string } | null>(null);
+  const [goal, setGoal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const openRef = useRef(open);
 
   useEffect(() => {
-    const controller = new AbortController();
+    openRef.current = open;
+  }, [open]);
 
-    fetch(`/api/game/realtime?${new URLSearchParams({ id: gameId, path })}`, { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Loading failed with ${response.status}`);
+  const readLevel = useCallback(
+    async (path: string) => {
+      const response = await fetch(`/api/game/realtime?${new URLSearchParams({ id: gameId, path })}`);
+
+      if (!response.ok) {
+        throw new Error(`Loading failed with ${response.status}`);
+      }
+
+      return ((await response.json()) as { children: Child[] }).children;
+    },
+    [gameId],
+  );
+
+  // Every open level again, what a game or another tab changed shows up by itself
+  const refresh = useCallback(async () => {
+    try {
+      const paths = [root, ...openRef.current];
+      const read = await Promise.all(paths.map((path) => readLevel(path).catch(() => [])));
+
+      setLevels(Object.fromEntries(paths.map((path, index) => [path, read[index] ?? []])));
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }, [readLevel]);
+
+  useEffect(() => {
+    const first = window.setTimeout(() => void refresh(), 0);
+    const timer = window.setInterval(() => void refresh(), refreshMs);
+
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
+  async function toggle(path: string) {
+    const next = new Set(open);
+
+    if (next.has(path)) {
+      // The levels under it close too, so opening it again is calm
+      for (const item of next) {
+        if (item === path || item.startsWith(`${path}/`)) {
+          next.delete(item);
         }
+      }
 
-        setLoaded({ path, ...((await response.json()) as Omit<Level, "path">) });
-        setFailed(false);
-      })
-      .catch((error: Error) => {
-        if (error.name !== "AbortError") {
-          setFailed(true);
-        }
-      });
+      setOpen(next);
+      return;
+    }
 
-    return () => controller.abort();
-  }, [gameId, path, version]);
+    next.add(path);
+    setOpen(next);
 
-  function open(child: Child) {
-    // A name with values under it opens, its own value is the first row of that level
-    if (child.node && child.paths === 1) {
-      setEditing({ name: child.path, value: child.node.value, version: child.node.version });
-    } else {
-      setPath(child.path);
+    if (!levels[path]) {
+      const children = await readLevel(path);
+
+      setLevels((current) => ({ ...current, [path]: children }));
     }
   }
 
+  async function expandAll() {
+    setBusy(true);
+
+    const found: Record<string, Child[]> = { ...levels };
+    const queue = [root];
+    const next = new Set<string>();
+
+    while (queue.length > 0 && next.size < maxExpanded) {
+      const path = queue.shift() ?? root;
+      const children = found[path] ?? (await readLevel(path));
+
+      found[path] = children;
+
+      if (path !== root) {
+        next.add(path);
+      }
+
+      queue.push(...children.filter(hasFolder).map((child) => child.path));
+    }
+
+    setLevels(found);
+    setOpen(next);
+    setBusy(false);
+  }
+
+  async function goTo(event: FormEvent) {
+    event.preventDefault();
+
+    const parts = goal.trim().replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+    const next = new Set(open);
+    const found = { ...levels };
+
+    for (let size = 1; size <= parts.length; size++) {
+      const path = parts.slice(0, size).join("/");
+
+      found[path] = found[path] ?? (await readLevel(path));
+
+      if (found[path].length > 0) {
+        next.add(path);
+      }
+    }
+
+    setLevels(found);
+    setOpen(next);
+  }
+
+  async function saveInline() {
+    if (!inline) {
+      return;
+    }
+
+    let value: unknown;
+
+    try {
+      value = JSON.parse(inline.text);
+    } catch {
+      setInline({ ...inline, bad: true });
+      setProblem({ path: inline.path, text: 'This isn\'t valid JSON, text needs "quotes".' });
+      return;
+    }
+
+    const response = await fetch("/api/game/realtime/set", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gameId, path: inline.path, value, version: inline.version }),
+    });
+
+    if (response.ok) {
+      setInline(null);
+      setProblem(null);
+      await refresh();
+      return;
+    }
+
+    const answer = (await response.json().catch(() => null)) as { error?: string } | null;
+
+    setProblem({
+      path: inline.path,
+      text: answer?.error === "version_conflict" ? "Something else changed this, press Esc and try again." : answer?.error === "storage_full" ? "Your plan has no room left for this." : "Couldn't save that.",
+    });
+  }
+
+  async function remove(child: Child) {
+    if (sure !== child.path) {
+      setSure(child.path);
+      return;
+    }
+
+    setSure(null);
+    setBusy(true);
+
+    if (hasFolder(child)) {
+      // The server takes a big folder in parts
+      for (let more = true; more; ) {
+        const response = await fetch("/api/game/realtime/delete-tree", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gameId, path: child.path }),
+        });
+
+        more = response.ok && ((await response.json()) as { more: boolean }).more;
+      }
+    } else {
+      await fetch("/api/game/realtime/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gameId, path: child.path }),
+      });
+    }
+
+    setBusy(false);
+    await refresh();
+  }
+
+  function startEdit(child: Child) {
+    if (!child.node) {
+      return;
+    }
+
+    setProblem(null);
+
+    // A list or an object doesn't fit in a line
+    if (isSimple(child.node.value)) {
+      setInline({ path: child.path, text: JSON.stringify(child.node.value), version: child.node.version, bad: false });
+    } else {
+      setEditing({ name: child.path, value: child.node.value, version: child.node.version });
+    }
+  }
+
+  function renderLevel(path: string) {
+    const children = levels[path];
+
+    if (!children) {
+      return null;
+    }
+
+    return (
+      <>
+        {children.map((child) => {
+          const folder = hasFolder(child);
+          const expanded = open.has(child.path);
+          const editingHere = inline?.path === child.path;
+
+          return (
+            <li key={child.path}>
+              <div className={styles.treeRow} onMouseLeave={() => sure === child.path && setSure(null)}>
+                {folder ? (
+                  <button className={styles.treeToggle} type="button" aria-expanded={expanded} aria-label={`${expanded ? "Close" : "Open"} ${child.path}`} onClick={() => void toggle(child.path)}>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m9 6 6 6-6 6" />
+                    </svg>
+                  </button>
+                ) : (
+                  <span className={styles.treeSpacer} />
+                )}
+
+                {folder ? (
+                  <button className={styles.treeName} type="button" tabIndex={-1} onClick={() => void toggle(child.path)}>
+                    {child.name}
+                  </button>
+                ) : (
+                  <span className={styles.treeName}>{child.name}</span>
+                )}
+
+                {child.node && !editingHere && (
+                  <button className={`${styles.treeValue} ${valueTone(child.node.value)}`} type="button" aria-label={`Edit ${child.path}`} onClick={() => startEdit(child)}>
+                    {JSON.stringify(child.node.value)}
+                  </button>
+                )}
+
+                {editingHere && (
+                  <input
+                    className={`${styles.treeEdit} ${inline.bad ? styles.treeEditBad : ""}`}
+                    aria-label={`Value of ${child.path}`}
+                    spellCheck={false}
+                    autoFocus
+                    value={inline.text}
+                    onChange={(event) => {
+                      setInline({ ...inline, text: event.target.value, bad: false });
+                      setProblem(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        void saveInline();
+                      }
+
+                      if (event.key === "Escape") {
+                        setInline(null);
+                        setProblem(null);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!problem) {
+                        setInline(null);
+                      }
+                    }}
+                  />
+                )}
+
+                {folder && !expanded && <span className={styles.treeCount}>{child.paths} values</span>}
+
+                {child.node && !editingHere && <span className={accessStyle[child.node.access]}>{child.node.access}</span>}
+
+                <span className={styles.treeActions}>
+                  <button type="button" aria-label={`Add under ${child.path}`} title="Add under this" onClick={() => setEditing({ start: `${child.path}/` })}>
+                    +
+                  </button>
+                  <button className={sure === child.path ? styles.treeSure : ""} type="button" aria-label={`Delete ${child.path}`} title="Delete" disabled={busy} onClick={() => void remove(child)}>
+                    {sure === child.path ? "Delete?" : "×"}
+                  </button>
+                </span>
+              </div>
+
+              {problem?.path === child.path && <p className={styles.treeProblem}>{problem.text}</p>}
+
+              {folder && expanded && <ul>{renderLevel(child.path)}</ul>}
+            </li>
+          );
+        })}
+
+        {children.length >= maxChildren && <li className={styles.treeMore}>Only the first {maxChildren} are shown here.</li>}
+      </>
+    );
+  }
+
+  const first = levels[root];
+
   return (
     <section className={styles.card}>
-      <div className={styles.cardHead}>
-        <nav className={styles.crumbs} aria-label="Path">
-          <button type="button" aria-current={parts.length === 0 ? "location" : undefined} onClick={() => setPath("")}>
-            root
-          </button>
+      <div className={styles.treeTools}>
+        <form className={styles.searchBox} onSubmit={goTo}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input aria-label="Go to a path" placeholder="Go to a path, like config/version" spellCheck={false} value={goal} onChange={(event) => setGoal(event.target.value)} />
+        </form>
 
-          {parts.map((part, index) => (
-            <span key={index}>
-              /
-              <button type="button" aria-current={index === parts.length - 1 ? "location" : undefined} onClick={() => setPath(parts.slice(0, index + 1).join("/"))}>
-                {part}
-              </button>
-            </span>
-          ))}
-        </nav>
-
-        <button className={styles.addRule} type="button" onClick={() => setEditing({ start: path ? `${path}/` : "" })}>
+        <button className={styles.quietButton} type="button" disabled={busy} onClick={() => void expandAll()}>
+          Expand all
+        </button>
+        <button className={styles.quietButton} type="button" onClick={() => setOpen(new Set())}>
+          Collapse
+        </button>
+        <button className={styles.addRule} type="button" onClick={() => setEditing({ start: "" })}>
           + Add value
         </button>
       </div>
 
-      {level?.node && (
-        <ul className={styles.playerPick} aria-label="Value of this path">
-          <li>
-            <button className={styles.dataRow} type="button" onClick={() => setEditing({ name: path, value: level.node?.value, version: level.node?.version ?? 0 })}>
-              <code>this path</code>
-              <code>{JSON.stringify(level.node.value)}</code>
-              <span className={accessStyle[level.node.access]}>{level.node.access}</span>
-            </button>
-          </li>
-        </ul>
-      )}
+      {first?.length === 0 && <p className={styles.none}>Nothing here yet. Add a value like config/version.</p>}
 
-      {children?.length === 0 && !level?.node && <p className={styles.none}>{path ? "Nothing is left here." : "Nothing here yet. Add a value like config/version."}</p>}
-
-      {children && children.length > 0 && (
-        <ul className={styles.playerPick} aria-label="Values">
-          {children.map((child) => (
-            <li key={child.path}>
-              <button className={styles.dataRow} type="button" onClick={() => open(child)}>
-                <code>{child.name}</code>
-
-                {child.node && child.paths === 1 ? <code>{JSON.stringify(child.node.value)}</code> : <code className={styles.folderMark}>{child.paths} values →</code>}
-
-                {child.node && child.paths === 1 ? <span className={accessStyle[child.node.access]}>{child.node.access}</span> : <span />}
-              </button>
-            </li>
-          ))}
+      {first && first.length > 0 && (
+        <ul className={styles.tree} aria-label="Values">
+          {renderLevel(root)}
         </ul>
       )}
 
@@ -130,7 +395,23 @@ export function RealtimeBrowser({ gameId }: { gameId: string }) {
           placeholder="config/version"
           editing={editing}
           onClose={() => setEditing(null)}
-          onChanged={() => setVersion(version + 1)}
+          onChanged={() => {
+            const parts = "start" in editing ? editing.start.split("/").filter(Boolean) : [];
+
+            // A value added under a line opens that line, so the new value is in sight
+            if (parts.length > 0) {
+              setOpen((current) => {
+                const next = new Set(current);
+
+                parts.forEach((_, index) => next.add(parts.slice(0, index + 1).join("/")));
+                openRef.current = next;
+
+                return next;
+              });
+            }
+
+            window.setTimeout(() => void refresh(), 0);
+          }}
         />
       )}
     </section>

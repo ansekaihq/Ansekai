@@ -3,11 +3,14 @@
 import { useEffect, useState } from "react";
 
 import type { DataAccess } from "@/lib/auth";
+import { timeAgo, toneOf, typeOf } from "@/lib/format";
 
 import styles from "../game.module.css";
 import { ValueEditor, type Editing } from "../value-editor";
 
-type Player = { id: string; email: string };
+type Player = { id: string; email: string; createdAt: string; lastSignInAt: string | null };
+
+type Page = { players: Player[]; total: number; perPage: number };
 
 export type Entry = {
   key: string;
@@ -25,22 +28,43 @@ const accessStyle: Record<DataAccess, string> = {
   server: `${styles.accessTag} ${styles.accessServer}`,
 };
 
+function Search({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <div className={styles.searchBox}>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+      <input type="search" aria-label={label} placeholder={label} value={value} onChange={(event) => onChange(event.target.value)} />
+    </div>
+  );
+}
+
 export function DataBrowser({ gameId }: { gameId: string }) {
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
-  const [players, setPlayers] = useState<Player[] | null>(null);
-  const [player, setPlayer] = useState<Player | null>(null);
+  const [pageNumber, setPageNumber] = useState(1);
+  const [page, setPage] = useState<Page | null>(null);
+  const [chosen, setChosen] = useState<Player | null>(null);
   const [loaded, setLoaded] = useState<{ playerId: string; entries: Entry[] } | null>(null);
+  const [filter, setFilter] = useState("");
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [version, setVersion] = useState(0);
 
+  // The first player opens by itself, an empty half of the screen says nothing
+  const player = chosen ?? page?.players[0] ?? null;
   const playerId = player?.id;
   const entries = loaded && loaded.playerId === playerId ? loaded.entries : null;
+  const shown = entries?.filter((entry) => entry.key.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
+  const lastPage = page ? Math.max(Math.ceil(page.total / page.perPage), 1) : 1;
 
   // Waits for a pause, so typing doesn't send a request for every letter
   useEffect(() => {
-    const timer = window.setTimeout(() => setSearch(typed.trim()), searchDelayMs);
+    const timer = window.setTimeout(() => {
+      setSearch(typed.trim());
+      setPageNumber(1);
+    }, searchDelayMs);
 
     return () => window.clearTimeout(timer);
   }, [typed]);
@@ -48,13 +72,13 @@ export function DataBrowser({ gameId }: { gameId: string }) {
   useEffect(() => {
     const controller = new AbortController();
 
-    fetch(`/api/game/players?${new URLSearchParams({ id: gameId, search })}`, { signal: controller.signal })
+    fetch(`/api/game/players?${new URLSearchParams({ id: gameId, search, page: String(pageNumber) })}`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`Loading failed with ${response.status}`);
         }
 
-        setPlayers(((await response.json()) as { players: Player[] }).players);
+        setPage((await response.json()) as Page);
         setFailed(false);
       })
       .catch((error: Error) => {
@@ -64,7 +88,7 @@ export function DataBrowser({ gameId }: { gameId: string }) {
       });
 
     return () => controller.abort();
-  }, [gameId, search]);
+  }, [gameId, search, pageNumber]);
 
   useEffect(() => {
     if (!playerId) {
@@ -92,57 +116,105 @@ export function DataBrowser({ gameId }: { gameId: string }) {
   }, [gameId, playerId, version]);
 
   return (
-    <div className={styles.dataGrid}>
-      <section className={styles.card}>
-        <div className={styles.searchBox}>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-          <input type="search" aria-label="Search by email" placeholder="Search by email" value={typed} onChange={(event) => setTyped(event.target.value)} />
-        </div>
+    <div className={styles.dataShell}>
+      <aside className={styles.dataPlayers} aria-label="Players">
+        <Search label="Search by email" value={typed} onChange={setTyped} />
 
-        {players?.length === 0 && <p className={styles.none}>{search ? "No user matches this search." : "No users yet."}</p>}
+        {page?.players.length === 0 && <p className={styles.hint}>{search ? "No user matches this search." : "No users yet."}</p>}
 
-        {players && players.length > 0 && (
-          <ul className={styles.playerPick} aria-label="Players">
-            {players.map((item) => (
-              <li key={item.id}>
-                <button type="button" aria-pressed={item.id === playerId} onClick={() => setPlayer(item)}>
+        <ul className={styles.playerList}>
+          {page?.players.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                aria-pressed={item.id === playerId}
+                onClick={() => {
+                  setChosen(item);
+                  setFilter("");
+                }}
+              >
+                <span className={styles.smallAvatar} style={{ background: toneOf(item.email) }} aria-hidden="true">
+                  {item.email[0]?.toUpperCase()}
+                </span>
+                <span>
                   <b>{item.email}</b>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+                  <small>Seen {timeAgo(item.lastSignInAt).toLowerCase()}</small>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
 
-      <section className={styles.card}>
-        {!player && <p className={styles.none}>Pick a player to see what is saved.</p>}
+        {page && lastPage > 1 && (
+          <div className={styles.pager}>
+            <span>
+              {pageNumber} of {lastPage}
+            </span>
+
+            <div>
+              <button type="button" aria-label="Previous page" disabled={pageNumber === 1} onClick={() => setPageNumber(pageNumber - 1)}>
+                ←
+              </button>
+              <button type="button" aria-label="Next page" disabled={pageNumber >= lastPage} onClick={() => setPageNumber(pageNumber + 1)}>
+                →
+              </button>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      <section className={styles.dataMain} aria-label="Saved data">
+        {!player && <p className={styles.none}>{page ? "Players show up here when they sign up." : ""}</p>}
 
         {player && (
           <>
-            <div className={styles.cardHead}>
-              <h2>{player.email}</h2>
+            <div className={styles.dataHero}>
+              <span className={styles.avatar} style={{ background: toneOf(player.email) }} aria-hidden="true">
+                {player.email[0]?.toUpperCase()}
+              </span>
+
+              <div>
+                <h2>{player.email}</h2>
+                <p>
+                  {entries ? `${entries.length} of 100 keys` : "Loading"} · Joined {timeAgo(player.createdAt).toLowerCase()}
+                </p>
+              </div>
+            </div>
+
+            <div className={styles.dataTools}>
+              <Search label="Filter keys" value={filter} onChange={setFilter} />
               <button className={styles.addRule} type="button" onClick={() => setEditing({ start: "" })}>
                 + Add key
               </button>
             </div>
 
             {entries?.length === 0 && <p className={styles.none}>Nothing is saved for this player yet.</p>}
+            {entries && entries.length > 0 && shown.length === 0 && <p className={styles.none}>No key matches this filter.</p>}
 
-            {entries && entries.length > 0 && (
-              <ul className={styles.playerPick} aria-label="Saved keys">
-                {entries.map((entry) => (
-                  <li key={entry.key}>
-                    <button className={styles.dataRow} type="button" onClick={() => setEditing({ name: entry.key, value: entry.value, version: entry.version })}>
-                      <code>{entry.key}</code>
-                      <code>{JSON.stringify(entry.value)}</code>
-                      <span className={accessStyle[entry.access]}>{entry.access}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            {shown.length > 0 && (
+              <>
+                <div className={styles.keyHead} aria-hidden="true">
+                  <span>Key</span>
+                  <span>Type</span>
+                  <span>Value</span>
+                  <span>Access</span>
+                  <span>Updated</span>
+                </div>
+
+                <ul className={styles.keyTable} aria-label="Saved keys">
+                  {shown.map((entry) => (
+                    <li key={entry.key}>
+                      <button className={styles.keyRow} type="button" onClick={() => setEditing({ name: entry.key, value: entry.value, version: entry.version })}>
+                        <code>{entry.key}</code>
+                        <span className={styles.typeTag}>{typeOf(entry.value)}</span>
+                        <code>{JSON.stringify(entry.value)}</code>
+                        <span className={accessStyle[entry.access]}>{entry.access}</span>
+                        <small>{timeAgo(entry.updatedAt)}</small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
           </>
         )}

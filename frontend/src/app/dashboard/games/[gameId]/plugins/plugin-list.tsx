@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { timeAgo, toneOf } from "@/lib/format";
 import { pluginTemplates } from "@/lib/plugin-templates";
 
 import styles from "../game.module.css";
@@ -13,12 +14,15 @@ type Plugin = {
   name: string;
   enabled: boolean;
   liveVersion: number | null;
+  updatedAt: string;
   handlers: { kind: string; name: string }[];
 };
 
 type Log = { plugin: string; failed: boolean; message: string; at: string };
+type Runs = { runs: number; errors: number; micros: number };
 
 const refreshMs = 10000;
+const kinds: Record<string, string> = { rpc: "call", hook: "event", job: "timer" };
 
 function stateOf(plugin: Plugin) {
   if (plugin.liveVersion === null) {
@@ -28,39 +32,38 @@ function stateOf(plugin: Plugin) {
   return plugin.enabled ? { label: `Live v${plugin.liveVersion}`, tone: `${styles.accessTag} ${styles.accessPublic}` } : { label: "Off", tone: `${styles.accessTag} ${styles.accessServer}` };
 }
 
-function handlersOf(plugin: Plugin) {
-  if (plugin.handlers.length === 0) {
-    return "Nothing published yet";
-  }
-
-  return plugin.handlers.map((handler) => handler.name).join(", ");
-}
-
 export function PluginList({ gameId }: { gameId: string }) {
   const router = useRouter();
   const modal = useRef<HTMLDialogElement>(null);
   const [plugins, setPlugins] = useState<Plugin[] | null>(null);
   const [logs, setLogs] = useState<Log[]>([]);
+  const [runs, setRuns] = useState<Runs | null>(null);
+  const [onlyErrors, setOnlyErrors] = useState(false);
   const [failed, setFailed] = useState(false);
   const [name, setName] = useState("");
-  const [template, setTemplate] = useState(pluginTemplates[0]?.id);
+  const [template, setTemplate] = useState("empty");
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+
+  const shownLogs = onlyErrors ? logs.filter((line) => line.failed) : logs;
+  const live = plugins?.filter((plugin) => plugin.liveVersion !== null && plugin.enabled).length ?? 0;
+  const average = runs && runs.runs > 0 ? runs.micros / runs.runs / 1000 : 0;
 
   useEffect(() => {
     const controller = new AbortController();
 
     const load = () => {
-      fetch(`/api/game/plugins?${new URLSearchParams({ id: gameId })}`, { signal: controller.signal })
-        .then(async (response) => {
-          if (!response.ok) {
-            throw new Error(`Loading failed with ${response.status}`);
+      Promise.all([fetch(`/api/game/plugins?${new URLSearchParams({ id: gameId })}`, { signal: controller.signal }), fetch(`/api/game/usage?${new URLSearchParams({ id: gameId })}`, { signal: controller.signal })])
+        .then(async ([list, usage]) => {
+          if (!list.ok || !usage.ok) {
+            throw new Error("Loading failed");
           }
 
-          const body = (await response.json()) as { plugins: Plugin[]; logs: Log[] };
+          const body = (await list.json()) as { plugins: Plugin[]; logs: Log[] };
 
           setPlugins(body.plugins);
           setLogs(body.logs);
+          setRuns(((await usage.json()) as { plugins: Runs }).plugins);
           setFailed(false);
         })
         .catch((error: Error) => {
@@ -79,6 +82,12 @@ export function PluginList({ gameId }: { gameId: string }) {
       controller.abort();
     };
   }, [gameId]);
+
+  function start(id: string) {
+    setTemplate(id);
+    setProblem(null);
+    modal.current?.showModal();
+  }
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -113,44 +122,103 @@ export function PluginList({ gameId }: { gameId: string }) {
 
   return (
     <>
-      <section className={styles.card}>
-        <div className={styles.cardHead}>
-          <h2>Your plugins</h2>
-          <button className={styles.addRule} type="button" onClick={() => modal.current?.showModal()}>
-            + New plugin
+      <dl className={`${styles.stats} ${styles.statsFour}`}>
+        <div>
+          <dd>
+            {live}
+            {plugins ? ` / ${plugins.length}` : ""}
+          </dd>
+          <dt>Live plugins</dt>
+        </div>
+        <div>
+          <dd>{runs?.runs.toLocaleString("en-US") ?? "–"}</dd>
+          <dt>Runs this month</dt>
+        </div>
+        <div>
+          <dd>{runs?.errors.toLocaleString("en-US") ?? "–"}</dd>
+          <dt>Errors</dt>
+        </div>
+        <div>
+          <dd>{average.toFixed(2)} ms</dd>
+          <dt>Average run</dt>
+        </div>
+      </dl>
+
+      {failed && <p className={styles.error}>Couldn&apos;t load the plugins. Try again.</p>}
+
+      {plugins?.length === 0 && (
+        <section className={styles.card}>
+          <h2>Start with something real</h2>
+          <p className={styles.hint}>Each one is working code that you can change.</p>
+
+          <div className={styles.starters}>
+            {pluginTemplates.map((item) => (
+              <button key={item.id} type="button" onClick={() => start(item.id)}>
+                <b>{item.label}</b>
+                <small>{item.text}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {plugins && plugins.length > 0 && (
+        <ul className={styles.pluginGrid} aria-label="Plugins">
+          {plugins.map((plugin) => {
+            const state = stateOf(plugin);
+
+            return (
+              <li key={plugin.id}>
+                <Link className={styles.pluginCard} href={`/dashboard/games/${gameId}/plugins/${plugin.id}`} data-iris="off">
+                  <span className={styles.pluginTop}>
+                    <span className={styles.pluginMark} style={{ background: toneOf(plugin.name) }} aria-hidden="true">
+                      {plugin.name[0]?.toUpperCase()}
+                    </span>
+                    <b>{plugin.name}</b>
+                    <span className={state.tone}>{state.label}</span>
+                  </span>
+
+                  <ul className={styles.chips}>
+                    {plugin.handlers.slice(0, 5).map((handler) => (
+                      <li key={`${handler.kind}${handler.name}`}>
+                        <i>{kinds[handler.kind]}</i>
+                        {handler.name}
+                      </li>
+                    ))}
+                    {plugin.handlers.length > 5 && <li>+{plugin.handlers.length - 5}</li>}
+                    {plugin.handlers.length === 0 && <li>Not published yet</li>}
+                  </ul>
+
+                  <span className={styles.pluginFoot}>Updated {timeAgo(plugin.updatedAt).toLowerCase()}</span>
+                </Link>
+              </li>
+            );
+          })}
+
+          <li>
+            <button className={`${styles.pluginCard} ${styles.pluginNew}`} type="button" onClick={() => start("empty")}>
+              + New plugin
+            </button>
+          </li>
+        </ul>
+      )}
+
+      <section className={styles.console} aria-label="Logs">
+        <div className={styles.consoleBar}>
+          <h2>Logs</h2>
+          <button type="button" aria-pressed={!onlyErrors} onClick={() => setOnlyErrors(false)}>
+            All
+          </button>
+          <button type="button" aria-pressed={onlyErrors} onClick={() => setOnlyErrors(true)}>
+            Errors
           </button>
         </div>
 
-        {failed && <p className={styles.error}>Couldn&apos;t load the plugins. Try again.</p>}
-        {plugins?.length === 0 && <p className={styles.none}>No plugins yet. Start with a shop or a daily reward.</p>}
-
-        {plugins && plugins.length > 0 && (
-          <ul className={styles.playerPick} aria-label="Plugins">
-            {plugins.map((plugin) => {
-              const state = stateOf(plugin);
-
-              return (
-                <li key={plugin.id}>
-                  <Link className={styles.dataRow} href={`/dashboard/games/${gameId}/plugins/${plugin.id}`} data-iris="off">
-                    <code>{plugin.name}</code>
-                    <code>{handlersOf(plugin)}</code>
-                    <span className={state.tone}>{state.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section className={styles.card}>
-        <h2>Logs</h2>
-
-        {logs.length === 0 ? (
-          <p className={styles.none}>Nothing yet. Errors and anteiku.log lines show up here.</p>
+        {shownLogs.length === 0 ? (
+          <p className={styles.logEmpty}>{onlyErrors ? "No errors, nice." : "Errors and anteiku.log lines show up here."}</p>
         ) : (
-          <ul className={styles.logList} aria-label="Logs">
-            {logs.map((line, index) => (
+          <ul className={styles.logList}>
+            {shownLogs.map((line, index) => (
               <li key={index} className={line.failed ? styles.logFailed : ""}>
                 <time dateTime={line.at}>{new Date(line.at).toLocaleTimeString("en-US", { timeStyle: "short" })}</time>
                 <span>{line.plugin}</span>

@@ -46,6 +46,7 @@ constexpr std::size_t kMaxValueSize = 4 * 1024; // Big values belong in smaller 
 constexpr std::size_t kMaxRules = 200;
 constexpr int kDefaultPage = 100;
 constexpr int kMaxPage = 200;
+constexpr int kTreePart = 200;
 
 namespace
 {
@@ -500,6 +501,48 @@ namespace
         return remove ? remove_value(game->id, game->rules, game->sdk_access, path, body) : write_value(game->id, game->rules, game->sdk_access, path, body);
     }
 
+    // Takes a part at a time, a big folder must not hold the row of the game for long, the panel asks again until nothing is left
+    Response panel_delete_tree(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto game = panel_game(request, text_field(body, "gameId"));
+        std::string path = text_field(body, "path");
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        if (!anteiku::realtime::valid_path(path))
+        {
+            return error_response(400, "invalid_path");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        auto nodes = anteiku::realtime::list_nodes(database, game->id, path, "", kTreePart);
+
+        {
+            anteiku::db::Transaction transaction(database);
+            HeldChanges changes;
+
+            for (const Node &node : nodes)
+            {
+                remove_value(game->id, game->rules, game->sdk_access, node.path, json::object());
+            }
+
+            transaction.commit();
+            changes.release();
+        }
+
+        return {.body = json{{"more", static_cast<int>(nodes.size()) == kTreePart}}.dump()};
+    }
+
     Response change_rules(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -660,5 +703,6 @@ void anteiku::realtime::add_routes(Router &router)
     router.add("GET", "/api/game/realtime", [](const Request &request) { return panel_list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/realtime/set", [](const Request &request) { return panel_write(request, false); }, RouteMode::Blocking);
     router.add("POST", "/api/game/realtime/delete", [](const Request &request) { return panel_write(request, true); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/realtime/delete-tree", [](const Request &request) { return panel_delete_tree(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/realtime/rules", [](const Request &request) { return change_rules(request); }, RouteMode::Blocking);
 }

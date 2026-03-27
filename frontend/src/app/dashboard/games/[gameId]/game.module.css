@@ -599,204 +599,6 @@
   color: var(--ink-soft);
 }
 
-.editorFrame {
-  overflow: hidden;
-  border: 2px solid transparent;
-  border-radius: 1.1rem;
-  background: var(--page);
-  transition: border-color 160ms ease;
-}
-
-.editorFrame:focus-within {
-  border-color: var(--brand);
-}
-
-.editorBar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-  margin-top: 0.8rem;
-}
-
-.editorBar .pushLeft {
-  margin-right: auto;
-}
-
-.codeError {
-  margin-top: 0.6rem;
-  padding: 0.6rem 0.8rem;
-  border-radius: 0.9rem;
-  background: #fbdde2;
-  color: #9d2239;
-  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
-  font-size: 0.88rem;
-  white-space: pre-wrap;
-}
-
-.testGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
-  margin: 0.6rem 0;
-}
-
-.testGrid label {
-  display: grid;
-  gap: 0.25rem;
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
-.testGrid input,
-.testGrid select {
-  width: 100%;
-  height: 2.6rem;
-  padding: 0 0.8rem;
-  border: 2px solid transparent;
-  border-radius: 0.9rem;
-  background: var(--page);
-  color: inherit;
-  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
-  font-size: 0.88rem;
-}
-
-.testGrid input:focus,
-.testGrid select:focus {
-  border-color: var(--brand);
-  outline: none;
-}
-
-.testResult {
-  margin-top: 0.7rem;
-  padding: 0.7rem 0.9rem;
-  border-radius: 0.9rem;
-  background: var(--page);
-  font-size: 0.9rem;
-}
-
-.testResult pre {
-  overflow-x: auto;
-  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
-  font-size: 0.86rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.logList {
-  display: grid;
-  gap: 0.2rem;
-  max-height: 22rem;
-  margin-top: 0.5rem;
-  overflow-y: auto;
-  font-size: 0.86rem;
-  list-style: none;
-}
-
-.logList li {
-  display: grid;
-  grid-template-columns: 5.5rem 7rem minmax(0, 1fr);
-  gap: 0.6rem;
-  padding: 0.3rem 0.5rem;
-  border-radius: 0.6rem;
-}
-
-.logList time,
-.logList span {
-  color: var(--ink-soft);
-}
-
-.logList code {
-  overflow-wrap: anywhere;
-}
-
-.logFailed {
-  background: #fbdde2;
-}
-
-.versions {
-  display: grid;
-  gap: 0.2rem;
-  margin-top: 0.5rem;
-  list-style: none;
-}
-
-.versions li {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  padding: 0.4rem 0.6rem;
-  border-radius: 0.8rem;
-  background: var(--page);
-  font-size: 0.92rem;
-}
-
-.versions small {
-  flex: 1;
-  color: var(--ink-soft);
-}
-
-.dataGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
-  gap: 1rem;
-  align-items: start;
-}
-
-.playerPick {
-  display: grid;
-  gap: 0.15rem;
-  margin-top: 0.75rem;
-  list-style: none;
-}
-
-.playerPick button {
-  display: flex;
-  gap: 0.7rem;
-  align-items: center;
-  width: 100%;
-  padding: 0.5rem 0.6rem;
-  border: 0;
-  border-radius: 1.1rem;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 160ms ease;
-}
-
-.playerPick button:hover,
-.playerPick button[aria-pressed="true"] {
-  background: var(--page);
-}
-
-.playerPick b {
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.playerPick .dataRow {
-  text-decoration: none;
-  display: grid;
-  grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto;
-  gap: 0.85rem;
-  padding: 0.7rem 0.75rem;
-}
-
-.dataRow code {
-  overflow: hidden;
-  font-size: 0.88rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dataRow > code:nth-child(2) {
-  color: var(--ink-soft);
-}
-
 .accessTag {
   padding: 0.15rem 0.6rem;
   border-radius: 999px;
@@ -804,41 +606,6 @@
   color: #5b4a94;
   font-size: 0.78rem;
   font-weight: 600;
-}
-
-.crumbs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.15rem;
-  align-items: center;
-  margin-bottom: 0.25rem;
-  color: var(--ink-soft);
-  font-size: 0.92rem;
-}
-
-.crumbs button {
-  padding: 0.2rem 0.45rem;
-  border: 0;
-  border-radius: 0.6rem;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
-  cursor: pointer;
-}
-
-.crumbs button:hover {
-  background: var(--page);
-  color: var(--ink);
-}
-
-.crumbs button[aria-current="location"] {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.folderMark {
-  color: var(--ink-soft);
 }
 
 .accessPublic {
@@ -878,9 +645,904 @@
   margin-right: auto;
 }
 
-@media (max-width: 860px) {
-  .dataGrid {
+.statsFour {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* Player Data */
+.dataShell {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  min-height: 34rem;
+  overflow: hidden;
+  border-radius: 1.75rem;
+  background: var(--card);
+}
+
+.dataPlayers {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 1rem;
+  background: #fbf9f6;
+}
+
+.dataPlayers .searchBox {
+  margin: 0;
+  background: var(--card);
+}
+
+.playerList {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 0.15rem;
+  list-style: none;
+}
+
+.playerList button {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.45rem 0.55rem;
+  border: 0;
+  border-radius: 1rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.playerList button:hover {
+  background: #f1ece4;
+}
+
+.playerList button[aria-pressed="true"] {
+  background: var(--card);
+  box-shadow: 0 6px 18px rgba(23, 21, 31, 0.07);
+}
+
+.playerList span:last-child {
+  display: grid;
+  min-width: 0;
+}
+
+.playerList b {
+  overflow: hidden;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playerList small {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}
+
+.smallAvatar {
+  display: grid;
+  flex: none;
+  width: 2.1rem;
+  height: 2.1rem;
+  place-items: center;
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+.dataMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 1.25rem 1.5rem 1.5rem;
+}
+
+.dataHero {
+  display: flex;
+  gap: 0.9rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.dataHero .avatar {
+  width: 3.25rem;
+  height: 3.25rem;
+  font-size: 1.25rem;
+}
+
+.dataHero h2 {
+  overflow: hidden;
+  font-family: var(--display);
+  font-size: 1.35rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dataHero p {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.dataHero > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.dataTools {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.dataTools .searchBox {
+  flex: 1;
+  margin: 0;
+}
+
+.keyHead,
+.keyRow {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) 3.9rem minmax(0, 1fr) 4.4rem 4.8rem;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.55rem 0.75rem;
+}
+
+.keyHead {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.keyTable {
+  display: grid;
+  gap: 0.1rem;
+  list-style: none;
+}
+
+.keyRow {
+  width: 100%;
+  border: 0;
+  border-radius: 0.9rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.keyRow:hover {
+  background: var(--page);
+}
+
+.keyRow code {
+  overflow: hidden;
+  font-size: 0.88rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keyRow > code:nth-child(3) {
+  color: var(--ink-soft);
+}
+
+.keyRow small {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.typeTag {
+  justify-self: start;
+  padding: 0.05rem 0.45rem;
+  border-radius: 0.45rem;
+  background: var(--page);
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.keyRow:hover .typeTag {
+  background: var(--card);
+}
+
+/* Realtime Database */
+.treeTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.treeTools .searchBox {
+  flex: 1;
+  min-width: 12rem;
+  margin: 0;
+}
+
+.treeTools input {
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.88rem;
+}
+
+.tree,
+.tree ul {
+  list-style: none;
+}
+
+.tree {
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.9rem;
+}
+
+.tree ul {
+  position: relative;
+  margin-left: 0.8rem;
+  padding-left: 0.85rem;
+  animation: appear 200ms ease;
+}
+
+.tree ul::before {
+  position: absolute;
+  top: 0;
+  bottom: 0.9rem;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: #ece7df;
+  content: "";
+}
+
+.treeRow {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  min-height: 2.1rem;
+  padding: 0.1rem 0.3rem 0.1rem 0.15rem;
+  border-radius: 0.7rem;
+  transition: background 140ms ease;
+}
+
+.treeRow:hover,
+.treeRow:focus-within {
+  background: var(--page);
+}
+
+.treeToggle {
+  display: grid;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  border: 0;
+  border-radius: 0.45rem;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.treeToggle:hover {
+  background: #ede8df;
+  color: var(--ink);
+}
+
+.treeToggle svg {
+  transition: transform 180ms var(--ease-out);
+}
+
+.treeToggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.treeSpacer {
+  flex: none;
+  width: 1.5rem;
+}
+
+.treeName {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.treeName {
+  cursor: pointer;
+}
+
+.treeValue {
+  overflow: hidden;
+  padding: 0.05rem 0.35rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: none;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.treeValue:hover {
+  background: #ede8df;
+}
+
+.valueText {
+  color: #0f7a5c;
+}
+
+.valueNumber {
+  color: #3f55d8;
+}
+
+.valueBoolean {
+  color: #9333b8;
+}
+
+.valueObject,
+.valueNull {
+  color: var(--ink-soft);
+}
+
+.treeCount {
+  flex: none;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}
+
+.treeEdit {
+  flex: 1;
+  min-width: 6rem;
+  height: 1.75rem;
+  padding: 0 0.45rem;
+  border: 2px solid var(--brand);
+  border-radius: 0.5rem;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+}
+
+.treeEditBad {
+  border-color: #c2334d;
+}
+
+.treeActions {
+  display: flex;
+  flex: none;
+  gap: 0.15rem;
+  align-items: center;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.treeRow:hover .treeActions,
+.treeRow:focus-within .treeActions {
+  opacity: 1;
+}
+
+.treeActions button {
+  min-width: 1.6rem;
+  height: 1.6rem;
+  padding: 0 0.3rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.treeActions button:hover {
+  background: #ede8df;
+  color: var(--ink);
+}
+
+.treeActions .treeSure {
+  background: #c2334d;
+  color: #fff;
+}
+
+.treeProblem {
+  margin: 0.15rem 0 0.25rem 2rem;
+  color: #c2334d;
+  font-size: 0.82rem;
+}
+
+.treeMore {
+  padding: 0.25rem 0.5rem 0.25rem 2rem;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+/* Plugins */
+.pluginGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 1rem;
+  list-style: none;
+}
+
+.pluginCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: 100%;
+  min-height: 10.5rem;
+  padding: 1.1rem 1.2rem;
+  border: 0;
+  border-radius: 1.5rem;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  transition:
+    transform 260ms var(--ease-out),
+    box-shadow 260ms ease;
+}
+
+a.pluginCard:hover {
+  box-shadow: 0 14px 34px rgba(23, 21, 31, 0.08);
+  transform: translateY(-3px);
+}
+
+.pluginTop {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+}
+
+.pluginMark {
+  display: grid;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border-radius: 0.85rem;
+  font-family: var(--display);
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.pluginTop b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1.05rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0.3rem;
+  list-style: none;
+}
+
+.chips li {
+  display: inline-flex;
+  gap: 0.3rem;
+  align-items: center;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0.1rem 0.5rem;
+  border-radius: 0.5rem;
+  background: var(--page);
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chips i {
+  color: var(--ink-soft);
+  font-family: var(--body);
+  font-size: 0.7rem;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.pluginFoot {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+.pluginNew {
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  border: 2px dashed #dfd8cc;
+  background: none;
+  color: var(--ink-soft);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.pluginNew:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.starters button {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.9rem 1rem;
+  border: 0;
+  border-radius: 1.1rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 220ms var(--ease-out);
+}
+
+.starters button:hover {
+  transform: translateY(-2px);
+}
+
+.starters small {
+  color: var(--ink-soft);
+}
+
+.console {
+  overflow: hidden;
+  border-radius: 1.5rem;
+  background: #17151f;
+  color: #ece9f5;
+}
+
+.consoleBar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.7rem 0.9rem 0.7rem 1.2rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.consoleBar h2 {
+  margin-right: auto;
+  font-size: 1rem;
+}
+
+.consoleBar button {
+  padding: 0.25rem 0.7rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: #a9a4b8;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.consoleBar button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.logList {
+  display: grid;
+  gap: 0.1rem;
+  max-height: 20rem;
+  padding: 0.6rem 0.7rem;
+  overflow-y: auto;
+  font-size: 0.85rem;
+  list-style: none;
+}
+
+.logList li {
+  display: grid;
+  grid-template-columns: 4.6rem 7rem minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.5rem;
+}
+
+.logList time,
+.logList span {
+  color: #8d889c;
+}
+
+.logList code {
+  overflow-wrap: anywhere;
+}
+
+.logFailed {
+  background: rgba(226, 75, 100, 0.16);
+}
+
+.logFailed code {
+  color: #ffb3bf;
+}
+
+.logEmpty {
+  padding: 1.1rem 1.25rem;
+  color: #a9a4b8;
+  font-size: 0.92rem;
+}
+
+/* Plugin editor */
+.ideGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17rem;
+  gap: 1rem;
+  align-items: start;
+}
+
+.ideColumn {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.ideTitle {
+  display: flex;
+  flex: 1;
+  gap: 0.6rem;
+  align-items: center;
+  min-width: 0;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.9rem;
+}
+
+.ideTitle i {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #6b6678;
+}
+
+.ideTitle .ideLive {
+  background: #38c98f;
+}
+
+.ideTitle small {
+  color: #a9a4b8;
+  font-family: var(--body);
+}
+
+.ideSave,
+.ideRun {
+  padding: 0.4rem 0.95rem;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.console .ideSave {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.console .ideRun {
+  background: var(--brand);
+  color: #fff;
+}
+
+.ideSave:disabled,
+.ideRun:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.codeError {
+  padding: 0.6rem 1.2rem;
+  background: rgba(226, 75, 100, 0.16);
+  color: #ffb3bf;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+}
+
+.testGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+
+.testGrid label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.testGrid input,
+.testGrid select {
+  width: 100%;
+  height: 2.6rem;
+  padding: 0 0.8rem;
+  border: 2px solid transparent;
+  border-radius: 0.9rem;
+  background: var(--page);
+  color: inherit;
+  font-size: 0.88rem;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+}
+
+.testGrid input:focus,
+.testGrid select:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.testResult {
+  margin-top: 0.8rem;
+  padding: 0.75rem 1rem;
+  border-radius: 1rem;
+  background: #17151f;
+  color: #ece9f5;
+  font-size: 0.9rem;
+}
+
+.testResult small {
+  color: #a9a4b8;
+}
+
+.testResult pre {
+  margin-top: 0.35rem;
+  overflow-x: auto;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sideCard {
+  padding: 1.1rem 1.2rem;
+  border-radius: 1.5rem;
+  background: var(--card);
+}
+
+.sideCard h2 {
+  margin-bottom: 0.5rem;
+  font-size: 1rem;
+}
+
+.sideCard + .sideCard {
+  margin-top: 1rem;
+}
+
+.offers {
+  display: grid;
+  gap: 0.3rem;
+  list-style: none;
+}
+
+.offers li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 0.86rem;
+}
+
+.offers code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.offers small {
+  flex: none;
+  color: var(--ink-soft);
+}
+
+.versions {
+  display: grid;
+  gap: 0.15rem;
+  list-style: none;
+}
+
+.versions li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  min-height: 2.1rem;
+  font-size: 0.9rem;
+}
+
+.versions small {
+  flex: 1;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.versions button {
+  padding: 0.15rem 0.6rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sideActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+@media (max-width: 1000px) {
+  .ideGrid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sideCard + .sideCard {
+    margin-top: 0;
+  }
+
+  .ideSide {
+    display: grid;
+    gap: 1rem;
+  }
+}
+
+@media (max-width: 860px) {
+  .dataShell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .playerList {
+    max-height: 14rem;
+    overflow-y: auto;
+  }
+
+  .keyHead {
+    display: none;
+  }
+
+  .keyRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .keyRow .typeTag,
+  .keyRow small {
+    display: none;
+  }
+
+  .keyRow > code:nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .statsFour {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .traffic,
@@ -893,12 +1555,17 @@
     gap: 0;
   }
 
-  .playerPick .dataRow {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .treeName {
+    max-width: 60%;
   }
 
-  .dataRow > code:nth-child(2) {
+  /* The value matters more than its access on a small screen */
+  .treeRow .accessTag {
     display: none;
+  }
+
+  .treeActions {
+    opacity: 1;
   }
 }
 

@@ -1565,6 +1565,17 @@ def test_realtime():
     check(panel("delete", {"path": "events"})[0] == 200, "the paths under it stay")
     check(live("get", {"path": "events/summer/active"})[0] == 200, "a delete takes only one path")
 
+    for index in range(205):
+        check(panel("set", {"path": f"folder/deep/{index}", "value": index})[0] == 200, "fill a folder")
+
+    check(panel("set", {"path": "folder", "value": "own"})[0] == 200, "a folder with a value")
+    check(panel("set", {"path": "folder-kept", "value": 1})[0] == 200, "a neighbor of the folder")
+    check(json.loads(panel("delete-tree", {"path": "folder"})[2])["more"] is True, "a big folder goes in parts")
+    check(json.loads(panel("delete-tree", {"path": "folder"})[2])["more"] is False, "until nothing is left")
+    check(live("list", {"path": "folder"})[1]["entries"] == [] and live("get", {"path": "folder-kept"})[0] == 200, "only the folder is gone")
+    check(panel("delete", {"path": "folder-kept"})[0] == 200, "clean the neighbor")
+    check(panel("delete-tree", {"path": "x"}, stranger)[0] == 404, "the folder of someone else")
+
     # Rules
     check(live("set", {"path": "config/version", "value": "x"}, player)[1]["error"] == "read_only_path", "clients don't write public paths")
     check(panel("rules", {"defaultAccess": "moon", "paths": {}})[0] == 400, "unknown default")
