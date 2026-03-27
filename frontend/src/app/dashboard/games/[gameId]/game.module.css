@@ -69,6 +69,68 @@
   font-size: clamp(2.4rem, 5vw, 3.5rem);
 }
 
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.gear,
+.close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background 180ms ease,
+    transform 300ms var(--ease-out);
+}
+
+.gear:hover {
+  background: #ede8df;
+  transform: rotate(40deg);
+}
+
+.close {
+  background: var(--page);
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.close:hover {
+  background: #ede8df;
+}
+
+.modal {
+  width: min(calc(100% - 2rem), 38rem);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 2rem;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 30px 80px rgba(23, 21, 31, 0.25);
+}
+
+.modal[open] {
+  animation: rise 320ms var(--ease-out);
+}
+
+.modal::backdrop {
+  background: rgba(23, 21, 31, 0.45);
+  animation: dim 320ms ease;
+}
+
+.modalBox {
+  padding: 1.5rem;
+}
+
 .subtitle {
   margin-top: -0.75rem;
   color: var(--ink-soft);
@@ -298,6 +360,19 @@
   font-weight: 600;
 }
 
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 1rem, 0) scale(0.97);
+  }
+}
+
+@keyframes dim {
+  from {
+    opacity: 0;
+  }
+}
+
 @media (max-width: 760px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
@@ -326,13 +401,28 @@
   .deliveries {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .modal {
+    max-height: calc(100dvh - 2rem);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .menu nav a,
+  .gear,
+  .close,
   .reveal,
   .options button,
   .deliveries button {
     transition: none;
+  }
+
+  .gear:hover {
+    transform: none;
+  }
+
+  .modal[open],
+  .modal::backdrop {
+    animation: none;
   }
 }

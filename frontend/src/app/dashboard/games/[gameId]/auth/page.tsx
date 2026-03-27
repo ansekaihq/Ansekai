@@ -22,12 +22,14 @@ async function Auth({ params }: { params: Promise<{ gameId: string }> }) {
 
   return (
     <>
-      <h1 className={styles.title}>Auth</h1>
+      <div className={styles.titleRow}>
+        <h1 className={styles.title}>Auth</h1>
+        <ModuleSettings gameId={game.id} module="auth" delivery={game.modules.auth.delivery} />
+      </div>
+
       <p className={styles.subtitle}>How players sign in to {game.name}.</p>
 
       <SignInMethods gameId={game.id} emailPassword={game.authMethods.emailPassword} />
-
-      <ModuleSettings gameId={game.id} module="auth" delivery={game.modules.auth.delivery} />
     </>
   );
 }
