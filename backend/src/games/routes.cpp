@@ -483,9 +483,11 @@ namespace
             return error_response(400, "invalid_plan");
         }
 
-        if (anteiku::games::change_plan(anteiku::db::thread_connection(), user->id, plan) == ChangePlan::TooManyGames)
+        ChangePlan result = anteiku::games::change_plan(anteiku::db::thread_connection(), user->id, plan);
+
+        if (result != ChangePlan::Done)
         {
-            return error_response(409, "too_many_games");
+            return error_response(409, result == ChangePlan::TooManyGames ? "too_many_games" : "too_much_data");
         }
 
         return {.body = json{{"plan", plan}}.dump()};

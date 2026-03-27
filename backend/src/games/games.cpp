@@ -126,6 +126,12 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
         return ChangePlan::TooManyGames;
     }
 
+    // The row of the account is locked, no write can slip in here
+    if (std::stoll(*database.query("SELECT storage_bytes FROM users WHERE id = $1", {owner_id}).front()[0]) > anteiku::auth::find_plan(plan_id)->storage_bytes)
+    {
+        return ChangePlan::TooMuchData;
+    }
+
     database.query("UPDATE users SET plan = $1 WHERE id = $2", {std::string(plan_id), owner_id});
     transaction.commit();
 

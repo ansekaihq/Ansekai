@@ -6,6 +6,7 @@
 #include "anteiku/games/modules.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/realtime/realtime.hpp"
+#include "anteiku/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -128,7 +129,10 @@ namespace
     {
         if (sdk_access)
         {
-            anteiku::realtime::hub().publish(game_id, change.path, anteiku::realtime::reader_of(rules.access_of(change.path)), anteiku::realtime::change_text(change));
+            std::string text = anteiku::realtime::change_text(change);
+            int reached = anteiku::realtime::hub().publish(game_id, change.path, anteiku::realtime::reader_of(rules.access_of(change.path)), text);
+
+            anteiku::usage::meter().add_read(game_id, static_cast<int64_t>(text.size()) * reached);
         }
     }
 
@@ -163,10 +167,13 @@ namespace
             return error_response(409, "version_conflict");
         case Write::TooManyPaths:
             return error_response(403, "too_many_paths");
+        case Write::StorageFull:
+            return error_response(403, "storage_full");
         case Write::Done:
             break;
         }
 
+        anteiku::usage::meter().add_write(game_id, static_cast<int64_t>(path.size() + node.value.size()));
         announce(game_id, rules, sdk_access, {node.version, path, text});
 
         return {.body = json{{"node", node_json(node, rules.access_of(path))}}.dump()};
@@ -528,17 +535,22 @@ Response anteiku::realtime::client_call(const GameAccess &access, std::string_vi
     bool signed_in = state == SessionState::Active;
     Response no_player = error_response(401, state == SessionState::Expired ? "token_expired" : "not_signed_in");
 
-    if (method == "realtime.subscribe" || method == "realtime.unsubscribe" || method == "realtime.ping")
-    {
-        if (!channel)
-        {
-            return error_response(400, "live_connection_needed");
-        }
+    bool live = method == "realtime.subscribe" || method == "realtime.unsubscribe" || method == "realtime.ping";
 
-        return live_call(access, rules, method, params, signed_in, *channel);
+    if (live && !channel)
+    {
+        return error_response(400, "live_connection_needed");
     }
 
-    return open_call(access, rules, method, params, signed_in, std::move(no_player));
+    Response response = live ? live_call(access, rules, method, params, signed_in, *channel) : open_call(access, rules, method, params, signed_in, std::move(no_player));
+
+    // Only values that leave are paid, a ping or an error is the cost of the connection
+    if (response.status == 200 && (method == "realtime.get" || method == "realtime.list" || method == "realtime.sync" || method == "realtime.subscribe"))
+    {
+        anteiku::usage::meter().add_read(access.game_id, static_cast<int64_t>(response.body.size()));
+    }
+
+    return response;
 }
 
 /**

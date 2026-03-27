@@ -11,10 +11,13 @@ using anteiku::auth::Plan;
 /**
  * Constants
  */
+constexpr int64_t kMegabyte = 1000 * 1000;
+constexpr int64_t kGigabyte = 1000 * kMegabyte;
+
 constexpr std::array<Plan, 3> kPlans = {{
-    {"solo", 1},
-    {"studio", 5},
-    {"live", std::nullopt},
+    {"solo", 1, 100 * kMegabyte},
+    {"studio", 5, kGigabyte},
+    {"live", std::nullopt, 10 * kGigabyte},
 }};
 
 /**

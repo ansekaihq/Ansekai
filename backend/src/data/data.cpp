@@ -1,5 +1,7 @@
 #include "anteiku/data/data.hpp"
 
+#include "anteiku/usage/usage.hpp"
+
 #include <cctype>
 
 #include <nlohmann/json.hpp>
@@ -50,6 +52,20 @@ namespace
                                    {game_id, player_id, key});
 
         return *rows.front()[1] != "0" || std::stoi(*rows.front()[0]) < kMaxKeysPerPlayer;
+    }
+
+    // The size of a value in the same way as the trigger counts it
+    int64_t saved_size(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key)
+    {
+        auto rows = database.query("SELECT octet_length(key) + octet_length(value::text) FROM player_data WHERE game_id = $1 AND player_id = $2 AND key = $3",
+                                   {game_id, player_id, key});
+
+        return rows.empty() ? 0 : std::stoll(*rows.front()[0]);
+    }
+
+    int64_t size_of(const Entry &entry)
+    {
+        return static_cast<int64_t>(entry.key.size() + entry.value.size());
     }
 } // namespace
 
@@ -199,6 +215,7 @@ Write anteiku::data::set_entry(Database &database, const std::string &game_id, c
         return Write::TooManyKeys;
     }
 
+    int64_t old_size = saved_size(database, game_id, player_id, key);
     anteiku::db::Rows rows;
 
     if (!version)
@@ -227,6 +244,12 @@ Write anteiku::data::set_entry(Database &database, const std::string &game_id, c
     }
 
     entry = entry_from(rows.front());
+
+    if (!anteiku::usage::fits_plan(database, game_id, old_size, size_of(entry)))
+    {
+        return Write::StorageFull;
+    }
+
     transaction.commit();
 
     return Write::Done;
@@ -259,6 +282,8 @@ Write anteiku::data::increment_entry(Database &database, const std::string &game
         return Write::TooManyKeys;
     }
 
+    int64_t old_size = saved_size(database, game_id, player_id, key);
+
     auto rows = database.query("INSERT INTO player_data (game_id, player_id, key, value) VALUES ($1, $2, $3, to_jsonb($4::numeric)) "
                                "ON CONFLICT (game_id, player_id, key) DO UPDATE "
                                "SET value = to_jsonb((player_data.value #>> '{}')::numeric + $4::numeric), "
@@ -272,6 +297,12 @@ Write anteiku::data::increment_entry(Database &database, const std::string &game
     }
 
     entry = entry_from(rows.front());
+
+    if (!anteiku::usage::fits_plan(database, game_id, old_size, size_of(entry)))
+    {
+        return Write::StorageFull;
+    }
+
     transaction.commit();
 
     return Write::Done;

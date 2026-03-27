@@ -109,6 +109,8 @@ namespace
             return error_response(403, "too_many_keys");
         case Write::NotANumber:
             return error_response(409, "not_a_number");
+        case Write::StorageFull:
+            return error_response(403, "storage_full");
         case Write::Done:
             break;
         }

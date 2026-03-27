@@ -8,16 +8,23 @@
 #include "anteiku/players/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
 #include "anteiku/http/server.hpp"
+#include "anteiku/usage/usage.hpp"
 
 #include <curl/curl.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <mutex>
+#include <stop_token>
 #include <thread>
 
 using anteiku::http::Request;
 using anteiku::http::Response;
+
+constexpr std::chrono::seconds kUsageFlushPeriod(5);
 
 int main()
 {
@@ -53,6 +60,8 @@ int main()
         anteiku::data::add_routes(server.router());
         anteiku::realtime::add_routes(server.router());
 
+        anteiku::usage::add_routes(server.router());
+
         server.set_sockets({anteiku::players::socket_accept, anteiku::players::socket_message});
 
         anteiku::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
@@ -67,6 +76,31 @@ int main()
             catch (const std::exception &error)
             {
                 std::cerr << "link server failed: " << error.what() << std::endl;
+            }
+        });
+
+        // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
+        std::jthread usage_thread([](std::stop_token stop)
+        {
+            std::mutex mutex;
+            std::condition_variable_any wake;
+            std::unique_lock lock(mutex);
+
+            while (!wake.wait_for(lock, stop, kUsageFlushPeriod, [] { return false; }))
+            {
+                try
+                {
+                    anteiku::usage::meter().flush(anteiku::db::thread_connection());
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "usage flush failed: " << error.what() << std::endl;
+                }
+
+                if (stop.stop_requested())
+                {
+                    break;
+                }
             }
         });
 

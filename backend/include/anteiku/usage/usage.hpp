@@ -1,0 +1,48 @@
+#pragma once
+
+#include "anteiku/db/database.hpp"
+#include "anteiku/http/router.hpp"
+
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+
+namespace anteiku::usage
+{
+    struct Traffic
+    {
+        int64_t read = 0;
+        int64_t write = 0;
+    };
+
+    // Counts in memory, a change reaches many listeners and each of them can't cost a database write
+    class Meter
+    {
+    public:
+        // Count bytes that went to game clients
+        void add_read(const std::string &game_id, int64_t bytes);
+
+        // Count bytes that were written
+        void add_write(const std::string &game_id, int64_t bytes);
+
+        // Get what isn't in the database yet
+        Traffic pending(const std::string &game_id);
+
+        // Move the counts to the database, they stay here if that fails
+        void flush(db::Database &database);
+
+    private:
+        std::mutex mutex_;
+        std::unordered_map<std::string, Traffic> games_;
+    };
+
+    // Get the meter of this process
+    Meter &meter();
+
+    // Does a write fit the plan, it runs after the write inside its transaction, a write that makes things smaller always fits
+    bool fits_plan(db::Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes);
+
+    // Add the route of /api/game/usage
+    void add_routes(http::Router &router);
+} // namespace anteiku::usage

@@ -454,6 +454,151 @@
   opacity: 0.6;
 }
 
+.meterTotal {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0.75rem 0 0.6rem;
+  color: var(--ink-soft);
+}
+
+.meterTotal b {
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.6rem;
+}
+
+.meterTotal .meterPercent {
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.meter {
+  display: flex;
+  gap: 2px;
+  height: 0.75rem;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--page);
+}
+
+.meter i {
+  min-width: 3px;
+  height: 100%;
+}
+
+.markData {
+  background: #5b4bff;
+}
+
+.markRealtime {
+  background: #0f8f7f;
+}
+
+.markOther {
+  background: #b9b4c2;
+}
+
+.meterParts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.4rem;
+  margin: 0.8rem 0 0.6rem;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  list-style: none;
+}
+
+.meterParts li {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.meterParts i {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 3px;
+}
+
+.markLeft {
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px rgba(23, 21, 31, 0.12);
+}
+
+.meterParts b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.meterState {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.2rem 0.7rem 0.2rem 0.25rem;
+  border-radius: 999px;
+  background: #fbeccb;
+  color: #7a5200;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.meterState > span {
+  display: grid;
+  width: 1.2rem;
+  height: 1.2rem;
+  place-items: center;
+  border-radius: 50%;
+  background: #7a5200;
+  color: #fff;
+  font-size: 0.75rem;
+}
+
+.meterFull {
+  background: #fbdde2;
+  color: #9d2239;
+}
+
+.meterFull > span {
+  background: #9d2239;
+}
+
+.meterMonth {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.traffic {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0.75rem 0 0.6rem;
+}
+
+.traffic div {
+  padding: 0.85rem 1rem;
+  border-radius: 1.1rem;
+  background: var(--page);
+}
+
+.traffic dt {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.traffic dd {
+  margin: 0.1rem 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.traffic small {
+  color: var(--ink-soft);
+}
+
 .dataGrid {
   display: grid;
   grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
@@ -593,6 +738,10 @@
 
 @media (max-width: 860px) {
   .dataGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .traffic {
     grid-template-columns: minmax(0, 1fr);
   }
 

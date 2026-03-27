@@ -70,8 +70,8 @@ namespace anteiku::realtime
         // Create a channel for a game, the push can run on any thread
         std::shared_ptr<Channel> channel(std::string game_id, Channel::Push push);
 
-        // Give a change to the channels of its path and of the paths above it
-        void publish(const std::string &game_id, std::string_view path, Reader reader, const std::string &text);
+        // Give a change to the channels of its path and of the paths above it, the result is how many got it
+        int publish(const std::string &game_id, std::string_view path, Reader reader, const std::string &text);
 
     private:
         friend class Channel;

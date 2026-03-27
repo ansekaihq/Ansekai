@@ -1,0 +1,212 @@
+#include "anteiku/usage/usage.hpp"
+
+#include "anteiku/auth/plans.hpp"
+#include "anteiku/auth/routes.hpp"
+#include "anteiku/games/modules.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cctype>
+#include <string_view>
+#include <utility>
+
+/**
+ * Usings
+ */
+using anteiku::db::Database;
+using anteiku::http::error_response;
+using anteiku::http::Request;
+using anteiku::http::Response;
+using anteiku::http::RouteMode;
+using anteiku::http::Router;
+using anteiku::usage::Meter;
+using anteiku::usage::Traffic;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr double kGigabyte = 1000.0 * 1000.0 * 1000.0;
+constexpr double kReadDollarsPerGb = 0.10;
+constexpr double kWriteDollarsPerGb = 0.20;
+
+namespace
+{
+    bool is_uuid(std::string_view text)
+    {
+        if (text.size() != 36)
+        {
+            return false;
+        }
+
+        for (std::size_t index = 0; index < text.size(); index++)
+        {
+            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+
+            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    Response game_usage(const Request &request)
+    {
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = request.query_value("id");
+        auto &database = anteiku::db::thread_connection();
+
+        if (!is_uuid(id) || !anteiku::games::find_game(database, user->id, id))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        const auto row = database.query("SELECT COALESCE(s.data_bytes, 0), COALESCE(s.realtime_bytes, 0), u.storage_bytes, u.plan, "
+                                        "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM') "
+                                        "FROM games g JOIN users u ON u.id = g.owner_id "
+                                        "LEFT JOIN game_storage s ON s.game_id = g.id "
+                                        "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                        "WHERE g.id = $1",
+                                        {id})
+                             .front();
+
+        Traffic pending = anteiku::usage::meter().pending(id);
+        int64_t read = std::stoll(*row[4]) + pending.read;
+        int64_t write = std::stoll(*row[5]) + pending.write;
+        double read_cost = static_cast<double>(read) / kGigabyte * kReadDollarsPerGb;
+        double write_cost = static_cast<double>(write) / kGigabyte * kWriteDollarsPerGb;
+
+        json body = {{"storage",
+                      {{"playerData", std::stoll(*row[0])},
+                       {"realtime", std::stoll(*row[1])},
+                       {"accountUsed", std::stoll(*row[2])},
+                       {"accountLimit", anteiku::auth::find_plan(*row[3])->storage_bytes},
+                       {"plan", *row[3]}}},
+                     {"realtime",
+                      {{"month", *row[6]},
+                       {"readBytes", read},
+                       {"writeBytes", write},
+                       {"readDollars", read_cost},
+                       {"writeDollars", write_cost},
+                       {"totalDollars", read_cost + write_cost},
+                       {"readDollarsPerGb", kReadDollarsPerGb},
+                       {"writeDollarsPerGb", kWriteDollarsPerGb}}}};
+
+        return {.body = body.dump()};
+    }
+} // namespace
+
+/**
+ * Count bytes that went to game clients
+ */
+void Meter::add_read(const std::string &game_id, int64_t bytes)
+{
+    std::scoped_lock lock(mutex_);
+
+    games_[game_id].read += bytes;
+}
+
+/**
+ * Count bytes that were written
+ */
+void Meter::add_write(const std::string &game_id, int64_t bytes)
+{
+    std::scoped_lock lock(mutex_);
+
+    games_[game_id].write += bytes;
+}
+
+/**
+ * Get what isn't in the database yet
+ */
+Traffic Meter::pending(const std::string &game_id)
+{
+    std::scoped_lock lock(mutex_);
+
+    auto game = games_.find(game_id);
+
+    return game == games_.end() ? Traffic{} : game->second;
+}
+
+/**
+ * Move the counts to the database
+ */
+void Meter::flush(Database &database)
+{
+    std::unordered_map<std::string, Traffic> games;
+
+    {
+        std::scoped_lock lock(mutex_);
+
+        games = std::move(games_);
+        games_.clear();
+    }
+
+    for (auto game = games.begin(); game != games.end(); game = games.erase(game))
+    {
+        try
+        {
+            // A game that was deleted since has nobody left to pay, it must not hold up the others
+            database.query("INSERT INTO realtime_usage (game_id, month, read_bytes, write_bytes) "
+                           "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint FROM games WHERE id = $1 "
+                           "ON CONFLICT (game_id, month) DO UPDATE SET read_bytes = realtime_usage.read_bytes + EXCLUDED.read_bytes, "
+                           "write_bytes = realtime_usage.write_bytes + EXCLUDED.write_bytes",
+                           {game->first, std::to_string(game->second.read), std::to_string(game->second.write)});
+        }
+        catch (...)
+        {
+            // A money number must not get lost, what is left goes back in line
+            std::scoped_lock lock(mutex_);
+
+            for (; game != games.end(); ++game)
+            {
+                games_[game->first].read += game->second.read;
+                games_[game->first].write += game->second.write;
+            }
+
+            throw;
+        }
+    }
+}
+
+/**
+ * Get the meter of this process
+ */
+Meter &anteiku::usage::meter()
+{
+    static Meter meter;
+
+    return meter;
+}
+
+/**
+ * Does a write fit the plan
+ */
+bool anteiku::usage::fits_plan(Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes)
+{
+    if (new_bytes <= old_bytes)
+    {
+        return true;
+    }
+
+    // The trigger of the write holds the row of the account, so nobody else can move this number now
+    const auto row = database.query("SELECT u.storage_bytes, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
+
+    return std::stoll(*row[0]) <= anteiku::auth::find_plan(*row[1])->storage_bytes;
+}
+
+/**
+ * Add the route of /api/game/usage
+ */
+void anteiku::usage::add_routes(Router &router)
+{
+    router.add("GET", "/api/game/usage", [](const Request &request) { return game_usage(request); }, RouteMode::Blocking);
+}

@@ -28,7 +28,8 @@ namespace anteiku::games
     enum class ChangePlan
     {
         Done,
-        TooManyGames // The account has more games than the new plan allows
+        TooManyGames, // The account has more games than the new plan allows
+        TooMuchData   // The saved values are bigger than the new plan allows
     };
 
     // Check a genre against the list that the panel offers

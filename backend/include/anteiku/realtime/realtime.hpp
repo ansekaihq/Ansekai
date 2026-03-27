@@ -64,7 +64,8 @@ namespace anteiku::realtime
     {
         Done,
         VersionConflict,
-        TooManyPaths
+        TooManyPaths,
+        StorageFull // The cloud saves of the plan are full
     };
 
     // Is the text a good path, like config/version

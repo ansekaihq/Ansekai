@@ -119,11 +119,11 @@ std::shared_ptr<Channel> Hub::channel(std::string game_id, Channel::Push push)
 /**
  * Give a change to the channels of its path and of the paths above it
  */
-void Hub::publish(const std::string &game_id, std::string_view path, Reader reader, const std::string &text)
+int Hub::publish(const std::string &game_id, std::string_view path, Reader reader, const std::string &text)
 {
     if (reader == Reader::Nobody)
     {
-        return;
+        return 0;
     }
 
     std::map<uint64_t, std::shared_ptr<Channel>> found;
@@ -135,7 +135,7 @@ void Hub::publish(const std::string &game_id, std::string_view path, Reader read
 
         if (game == games_.end())
         {
-            return;
+            return 0;
         }
 
         auto collect = [&game, &found](const std::string &prefix)
@@ -166,14 +166,19 @@ void Hub::publish(const std::string &game_id, std::string_view path, Reader read
         collect(std::string(path));
     }
 
+    int reached = 0;
+
     // Outside of the lock, a channel that dies here takes the lock again
     for (const auto &[id, channel] : found)
     {
         if (reader == Reader::Anyone || channel->is_player())
         {
             channel->push_(text);
+            reached++;
         }
     }
+
+    return reached;
 }
 
 /**

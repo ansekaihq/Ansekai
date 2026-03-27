@@ -43,7 +43,8 @@ namespace anteiku::data
         Done,
         VersionConflict, // Someone wrote after the client read
         TooManyKeys,
-        NotANumber
+        NotANumber,
+        StorageFull // The cloud saves of the plan are full
     };
 
     // Is the text a good key

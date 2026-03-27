@@ -1,5 +1,7 @@
 #include "anteiku/realtime/realtime.hpp"
 
+#include "anteiku/usage/usage.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -233,7 +235,7 @@ Write anteiku::realtime::set_node(Database &database, const std::string &game_id
 
     lock_game(database, game_id, nodes);
 
-    auto current = database.query("SELECT version FROM realtime_nodes WHERE game_id = $1 AND path = $2", {game_id, path});
+    auto current = database.query("SELECT version, octet_length(path) + octet_length(value::text) FROM realtime_nodes WHERE game_id = $1 AND path = $2", {game_id, path});
 
     if (version && *version != (current.empty() ? 0 : std::stoll(*current.front()[0])))
     {
@@ -252,6 +254,13 @@ Write anteiku::realtime::set_node(Database &database, const std::string &game_id
                                     "RETURNING " ANTEIKU_NODE_COLUMNS,
                                     {game_id, path, value, std::to_string(revision)})
                          .front());
+
+    int64_t old_size = current.empty() ? 0 : std::stoll(*current.front()[1]);
+
+    if (!anteiku::usage::fits_plan(database, game_id, old_size, static_cast<int64_t>(node.path.size() + node.value.size())))
+    {
+        return Write::StorageFull;
+    }
 
     transaction.commit();
 

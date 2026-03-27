@@ -16,12 +16,13 @@ type ValueEditorProps = {
   onChanged: () => void;
 };
 
-type Problem = "json" | "name" | "conflict" | "failed" | null;
+type Problem = "json" | "name" | "conflict" | "full" | "failed" | null;
 
 const problems: Record<Exclude<Problem, null>, string> = {
   json: "This isn't valid JSON.",
   name: "Names use letters, digits and _ - . : only.",
   conflict: "The game changed this, or it already exists. Close this and open it again.",
+  full: "Your plan has no room left for this. Free some space or move to a bigger plan.",
   failed: "Couldn't do that. Try again.",
 };
 
@@ -53,7 +54,9 @@ export function ValueEditor({ endpoint, target, field, placeholder, editing, onC
         onChanged();
         modal.current?.close();
       } else {
-        setProblem(response.status === 409 ? "conflict" : response.status === 400 ? "name" : "failed");
+        const answer = (await response.json().catch(() => null)) as { error?: string } | null;
+
+        setProblem(answer?.error === "storage_full" ? "full" : response.status === 409 ? "conflict" : response.status === 400 ? "name" : "failed");
       }
     } catch {
       setProblem("failed");

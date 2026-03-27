@@ -40,7 +40,11 @@ export function PlanPicker({ current, gameCount }: PlanPickerProps) {
       } else {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
 
-        setError(body?.error === "too_many_games" ? `You have ${gameCount} games, which is more than ${name} allows.` : defaultError);
+        if (body?.error === "too_much_data") {
+          setError(`Your saved data is bigger than ${name} allows. Free some space first.`);
+        } else {
+          setError(body?.error === "too_many_games" ? `You have ${gameCount} games, which is more than ${name} allows.` : defaultError);
+        }
       }
     } catch {
       setError("Can't reach the server. Check your connection.");

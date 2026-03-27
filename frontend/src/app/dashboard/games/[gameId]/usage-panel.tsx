@@ -1,0 +1,193 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import styles from "./game.module.css";
+
+type Usage = {
+  storage: { playerData: number; realtime: number; accountUsed: number; accountLimit: number; plan: string };
+  realtime: {
+    month: string;
+    readBytes: number;
+    writeBytes: number;
+    readDollars: number;
+    writeDollars: number;
+    totalDollars: number;
+    readDollarsPerGb: number;
+    writeDollarsPerGb: number;
+  };
+};
+
+const refreshMs = 15000;
+const warnAt = 80;
+const byteUnits: [string, number][] = [
+  ["GB", 1e9],
+  ["MB", 1e6],
+  ["KB", 1e3],
+];
+
+// Plans are sold in thousands, so a megabyte here is the same megabyte as on the plan page
+function bytes(value: number) {
+  for (const [unit, size] of byteUnits) {
+    // Right below a unit reads better as that unit, 999.8 MB would round to 1000 MB
+    if (value >= size * 0.9995) {
+      return `${(value / size).toFixed(value >= 100 * size ? 0 : 1).replace(/\.0$/, "")} ${unit}`;
+    }
+  }
+
+  return `${value} B`;
+}
+
+function dollars(value: number) {
+  if (value === 0) {
+    return "$0.00";
+  }
+
+  return value < 0.01 ? "< $0.01" : `$${value.toFixed(2)}`;
+}
+
+function percent(value: number) {
+  if (value > 0 && value < 0.1) {
+    return "< 0.1%";
+  }
+
+  // Down, a plan that still has room must not read as 100%
+  return `${value < 10 ? value.toFixed(1) : Math.floor(value)}%`;
+}
+
+function monthName(month: string) {
+  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+export function UsagePanel({ gameId }: { gameId: string }) {
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const load = () => {
+      fetch(`/api/game/usage?${new URLSearchParams({ id: gameId })}`, { signal: controller.signal })
+        .then(async (response) => {
+          if (!response.ok) {
+            throw new Error(`Loading failed with ${response.status}`);
+          }
+
+          setUsage((await response.json()) as Usage);
+          setFailed(false);
+        })
+        .catch((error: Error) => {
+          if (error.name !== "AbortError") {
+            setFailed(true);
+          }
+        });
+    };
+
+    load();
+
+    const timer = window.setInterval(load, refreshMs);
+
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [gameId]);
+
+  if (!usage) {
+    return failed ? <p className={styles.error}>Couldn&apos;t load the usage. Try again.</p> : null;
+  }
+
+  const { storage, realtime } = usage;
+  const game = storage.playerData + storage.realtime;
+  const others = Math.max(storage.accountUsed - game, 0);
+  const full = (storage.accountUsed / storage.accountLimit) * 100;
+  const left = Math.max(storage.accountLimit - storage.accountUsed, 0);
+
+  const plan = `${storage.plan[0]?.toUpperCase()}${storage.plan.slice(1)}`;
+
+  const parts = [
+    { label: "Player Data", value: storage.playerData, mark: styles.markData },
+    { label: "Realtime Database", value: storage.realtime, mark: styles.markRealtime },
+    { label: "Other games", value: others, mark: styles.markOther },
+  ];
+
+  return (
+    <>
+      <section className={styles.card} aria-label="Cloud saves">
+        <div className={styles.cardHead}>
+          <h2>Cloud saves</h2>
+
+          {full >= warnAt && (
+            <span className={`${styles.meterState} ${full >= 100 ? styles.meterFull : ""}`} role="status">
+              <span aria-hidden="true">!</span>
+              {full >= 100 ? "Full, new saves are refused" : "Almost full"}
+            </span>
+          )}
+        </div>
+
+        <p className={styles.meterTotal}>
+          <span>
+            <b>{bytes(storage.accountUsed)}</b> of {bytes(storage.accountLimit)} used
+          </span>
+          <b className={styles.meterPercent}>{percent(full)} full</b>
+        </p>
+
+        <div className={styles.meter} role="img" aria-label={`${bytes(storage.accountUsed)} of ${bytes(storage.accountLimit)} used, ${percent(full)} full`}>
+          {parts.map(
+            (part) =>
+              part.value > 0 && (
+                <i key={part.label} className={part.mark} style={{ width: `${Math.min((part.value / storage.accountLimit) * 100, 100)}%` }} title={`${part.label}: ${bytes(part.value)}`} />
+              ),
+          )}
+        </div>
+
+        <ul className={styles.meterParts}>
+          {parts.map((part) => (
+            <li key={part.label}>
+              <i className={part.mark} aria-hidden="true" />
+              {part.label}
+              <b>{bytes(part.value)}</b>
+            </li>
+          ))}
+
+          <li>
+            <i className={styles.markLeft} aria-hidden="true" />
+            Left
+            <b>{bytes(left)}</b>
+          </li>
+        </ul>
+
+        <p className={styles.hint}>All games of your account share what the {plan} plan gives, this game takes {bytes(game)} of it.</p>
+      </section>
+
+      <section className={styles.card} aria-label="Realtime traffic">
+        <div className={styles.cardHead}>
+          <h2>Realtime traffic</h2>
+          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
+        </div>
+
+        <dl className={styles.traffic}>
+          <div>
+            <dt>Read</dt>
+            <dd>{bytes(realtime.readBytes)}</dd>
+            <small>{dollars(realtime.readDollars)}</small>
+          </div>
+          <div>
+            <dt>Written</dt>
+            <dd>{bytes(realtime.writeBytes)}</dd>
+            <small>{dollars(realtime.writeDollars)}</small>
+          </div>
+          <div>
+            <dt>This month</dt>
+            <dd>{dollars(realtime.totalDollars)}</dd>
+            <small>Estimated</small>
+          </div>
+        </dl>
+
+        <p className={styles.hint}>
+          ${realtime.readDollarsPerGb.toFixed(2)} for each GB read and ${realtime.writeDollarsPerGb.toFixed(2)} for each GB written. Billing isn&apos;t connected yet, so nothing is charged.
+        </p>
+      </section>
+    </>
+  );
+}

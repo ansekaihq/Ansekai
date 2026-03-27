@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { getGame } from "@/lib/auth";
 
 import styles from "./game.module.css";
+import { UsagePanel } from "./usage-panel";
 
 export const metadata: Metadata = {
   title: "Game · Anteiku",
@@ -22,6 +23,8 @@ async function Home({ params }: { params: Promise<{ gameId: string }> }) {
     <>
       <h1 className={styles.title}>{game.name}</h1>
       <p className={styles.subtitle}>{game.genre}</p>
+
+      <UsagePanel gameId={game.id} />
     </>
   );
 }
