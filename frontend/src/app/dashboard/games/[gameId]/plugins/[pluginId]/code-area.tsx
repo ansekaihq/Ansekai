@@ -8,6 +8,8 @@ import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } f
 import { tags } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 
+import styles from "../../game.module.css";
+
 type CodeAreaProps = {
   start: string; // Only the first text, the editor owns the text after that
   onChange: (text: string) => void;
@@ -16,7 +18,7 @@ type CodeAreaProps = {
 
 const theme = EditorView.theme(
   {
-    "&": { height: "30rem", background: "transparent", color: "#ece9f5", fontSize: "0.9rem" },
+    "&": { height: "100%", background: "transparent", color: "#ece9f5", fontSize: "0.95rem" },
     "&.cm-focused": { outline: "none" },
     ".cm-scroller": { fontFamily: 'ui-monospace, "SF Mono", "Cascadia Code", monospace', lineHeight: "1.6" },
     ".cm-gutters": { background: "transparent", border: "0", color: "#5f5a6e" },
@@ -92,5 +94,5 @@ export function CodeArea({ start, onChange, onSave }: CodeAreaProps) {
     return () => view.destroy();
   }, [start]);
 
-  return <div ref={host} aria-label="Code" />;
+  return <div ref={host} className={styles.ideCode} aria-label="Code" data-lenis-prevent />;
 }

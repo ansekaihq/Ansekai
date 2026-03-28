@@ -1293,17 +1293,51 @@ a.pluginCard:hover {
 }
 
 /* Plugin editor */
-.ideGrid {
+/* Code needs all of the screen, so this page leaves the menus behind */
+.ideScreen {
+  position: fixed;
+  z-index: 60;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 17rem;
-  gap: 1rem;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 23rem;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: var(--page);
+  inset: 0;
 }
 
-.ideColumn {
-  display: grid;
-  gap: 1rem;
+.ideEditor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ideCode {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ideBack {
+  flex: none;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  color: #a9a4b8;
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.ideBack:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.ideSide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
   min-width: 0;
+  overflow-y: auto;
 }
 
 .ideTitle {
@@ -1314,6 +1348,11 @@ a.pluginCard:hover {
   min-width: 0;
   font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
   font-size: 0.9rem;
+}
+
+.ideTitle {
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .ideTitle i {
@@ -1335,7 +1374,9 @@ a.pluginCard:hover {
 
 .ideSave,
 .ideRun {
+  flex: none;
   padding: 0.4rem 0.95rem;
+  white-space: nowrap;
   border: 0;
   border-radius: 999px;
   font: inherit;
@@ -1371,7 +1412,6 @@ a.pluginCard:hover {
 
 .testGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.6rem;
   margin: 0.6rem 0;
 }
@@ -1433,10 +1473,6 @@ a.pluginCard:hover {
 .sideCard h2 {
   margin-bottom: 0.5rem;
   font-size: 1rem;
-}
-
-.sideCard + .sideCard {
-  margin-top: 1rem;
 }
 
 .offers {
@@ -1503,17 +1539,37 @@ a.pluginCard:hover {
 }
 
 @media (max-width: 1000px) {
-  .ideGrid {
-    grid-template-columns: minmax(0, 1fr);
+  .ideScreen {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
   }
 
-  .sideCard + .sideCard {
-    margin-top: 0;
+  .ideEditor {
+    flex: none;
+    height: 72dvh;
   }
 
   .ideSide {
-    display: grid;
-    gap: 1rem;
+    flex: none;
+    overflow: visible;
+  }
+
+  .ideTitle small {
+    display: none;
+  }
+
+  .ideEditor .consoleBar {
+    flex-wrap: wrap;
+    padding-left: 0.9rem;
+  }
+
+  .ideTitle {
+    flex: 1 1 calc(100% - 7rem);
+  }
+
+  .ideEditor .consoleBar .accessTag {
+    margin-right: auto;
   }
 }
 
@@ -1549,8 +1605,7 @@ a.pluginCard:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .traffic,
-  .testGrid {
+  .traffic {
     grid-template-columns: minmax(0, 1fr);
   }
 

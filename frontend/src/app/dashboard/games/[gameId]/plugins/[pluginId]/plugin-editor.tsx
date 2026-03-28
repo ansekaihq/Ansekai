@@ -233,161 +233,151 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
   const on = plugin.liveVersion !== null && plugin.enabled;
 
   return (
-    <>
-      <Link className={styles.back} href={`/dashboard/games/${gameId}/plugins`} data-iris="off">
-        ← All plugins
-      </Link>
+    <div className={styles.ideScreen}>
+      <section className={`${styles.console} ${styles.ideEditor}`} aria-label="Editor">
+        <div className={styles.consoleBar}>
+          <Link className={styles.ideBack} href={`/dashboard/games/${gameId}/plugins`} data-iris="off">
+            ← Plugins
+          </Link>
 
-      <div className={styles.titleRow}>
-        <h1 className={styles.title}>{plugin.name}</h1>
+          <span className={styles.ideTitle}>
+            <i className={on ? styles.ideLive : ""} aria-hidden="true" />
+            {plugin.name}.luau
+            <small role="status">{notice ?? (changed ? "Not saved yet" : "")}</small>
+          </span>
 
-        <span className={plugin.liveVersion === null ? styles.accessTag : on ? `${styles.accessTag} ${styles.accessPublic}` : `${styles.accessTag} ${styles.accessServer}`}>
-          {plugin.liveVersion === null ? "Draft" : on ? `Live v${plugin.liveVersion}` : "Off"}
-        </span>
-      </div>
+          <span className={plugin.liveVersion === null ? styles.accessTag : on ? `${styles.accessTag} ${styles.accessPublic}` : `${styles.accessTag} ${styles.accessServer}`}>
+            {plugin.liveVersion === null ? "Draft" : on ? `Live v${plugin.liveVersion}` : "Off"}
+          </span>
 
-      <div className={styles.ideGrid}>
-        <div className={styles.ideColumn}>
-          <section className={styles.console} aria-label="Editor">
-            <div className={styles.consoleBar}>
-              <span className={styles.ideTitle}>
-                <i className={on ? styles.ideLive : ""} aria-hidden="true" />
-                {plugin.name}.luau
-                <small role="status">{notice ?? (changed ? "Not saved yet" : "")}</small>
-              </span>
-
-              <button className={styles.ideSave} type="button" disabled={pending} onClick={saveNow}>
-                Save draft
-              </button>
-              <button className={styles.ideRun} type="button" disabled={pending} onClick={publish}>
-                Publish
-              </button>
-            </div>
-
-            <CodeArea
-              start={start}
-              onChange={(value) => {
-                text.current = value;
-                setChanged(true);
-              }}
-              onSave={saveNow}
-            />
-
-            {problem && <p className={styles.codeError}>{problem}</p>}
-          </section>
-
-          <section className={styles.card}>
-            <h2>Try it</h2>
-            <p className={styles.hint}>Runs the text in the editor on real data, then undoes every change. Nothing is saved.</p>
-
-            <div className={styles.testGrid}>
-              <label>
-                Function
-                <input list="rpc-names" spellCheck={false} placeholder="hello" value={rpcName} onChange={(event) => setRpcName(event.target.value)} />
-                <datalist id="rpc-names">
-                  {rpcs.map((handler) => (
-                    <option key={handler.name} value={handler.name} />
-                  ))}
-                </datalist>
-              </label>
-
-              <label>
-                Player
-                <select value={playerId} onChange={(event) => setPlayerId(event.target.value)}>
-                  <option value="">No player</option>
-                  {players.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.email}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label>
-                Params as JSON
-                <input spellCheck={false} value={params} onChange={(event) => setParams(event.target.value)} />
-              </label>
-            </div>
-
-            <button className="button" type="button" disabled={pending || !rpcName.trim()} onClick={test}>
-              Run
-            </button>
-
-            {result && (
-              <div className={styles.testResult} aria-label="Result">
-                <b>
-                  {outcomes[result.outcome]}
-                  {result.code ? `: ${result.code}` : ""}
-                </b>{" "}
-                <small>
-                  {(result.micros / 1000).toFixed(2)} ms · test run, nothing was saved
-                </small>
-                {result.outcome === "done" && <pre>{JSON.stringify(result.value, null, 2)}</pre>}
-                {result.error && <pre>{result.error}</pre>}
-                {result.logs.length > 0 && <pre>{result.logs.join("\n")}</pre>}
-              </div>
-            )}
-          </section>
+          <button className={styles.ideSave} type="button" disabled={pending} onClick={saveNow}>
+            Save draft
+          </button>
+          <button className={styles.ideRun} type="button" disabled={pending} onClick={publish}>
+            Publish
+          </button>
         </div>
 
-        <aside className={styles.ideSide}>
-          <section className={styles.sideCard}>
-            <h2>What it offers</h2>
+        <CodeArea
+          start={start}
+          onChange={(value) => {
+            text.current = value;
+            setChanged(true);
+          }}
+          onSave={saveNow}
+        />
 
-            {plugin.handlers.length === 0 ? (
-              <p className={styles.hint}>Publish to see what clients can call.</p>
-            ) : (
-              <ul className={styles.offers}>
-                {plugin.handlers.map((handler) => (
-                  <li key={`${handler.kind}${handler.name}`}>
-                    <code>{handler.name}</code>
-                    <small>{handler.kind === "job" ? every(handler.everySeconds) : `${handler.public ? "public " : ""}${kinds[handler.kind]}`}</small>
-                  </li>
+        {problem && <p className={styles.codeError}>{problem}</p>}
+      </section>
+
+      <aside className={styles.ideSide} aria-label="Plugin details" data-lenis-prevent>
+        <section className={styles.sideCard}>
+          <h2>Try it</h2>
+          <p className={styles.hint}>Runs the text in the editor on real data, then undoes every change.</p>
+
+          <div className={styles.testGrid}>
+            <label>
+              Function
+              <input list="rpc-names" spellCheck={false} placeholder="hello" value={rpcName} onChange={(event) => setRpcName(event.target.value)} />
+              <datalist id="rpc-names">
+                {rpcs.map((handler) => (
+                  <option key={handler.name} value={handler.name} />
                 ))}
-              </ul>
-            )}
-          </section>
+              </datalist>
+            </label>
 
-          <section className={styles.sideCard}>
-            <h2>Versions</h2>
-
-            {plugin.versions.length === 0 ? (
-              <p className={styles.hint}>Every publish is kept here.</p>
-            ) : (
-              <ul className={styles.versions} aria-label="Versions">
-                {plugin.versions.map((item) => (
-                  <li key={item.version}>
-                    <b>v{item.version}</b>
-                    <small>{timeAgo(item.createdAt)}</small>
-
-                    {item.version === plugin.liveVersion ? (
-                      <span className={`${styles.accessTag} ${styles.accessPublic}`}>Live</span>
-                    ) : (
-                      <button type="button" disabled={pending} onClick={() => rollback(item.version)}>
-                        Go back
-                      </button>
-                    )}
-                  </li>
+            <label>
+              Player
+              <select value={playerId} onChange={(event) => setPlayerId(event.target.value)}>
+                <option value="">No player</option>
+                {players.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.email}
+                  </option>
                 ))}
-              </ul>
-            )}
-          </section>
+              </select>
+            </label>
 
-          <section className={styles.sideCard}>
-            <div className={styles.sideActions}>
-              {plugin.liveVersion !== null && (
-                <button className={styles.quietButton} type="button" disabled={pending} onClick={toggle}>
-                  {plugin.enabled ? "Turn off" : "Turn on"}
-                </button>
-              )}
+            <label>
+              Params as JSON
+              <input spellCheck={false} value={params} onChange={(event) => setParams(event.target.value)} />
+            </label>
+          </div>
 
-              <button className={styles.dangerButton} type="button" disabled={pending} onClick={remove}>
-                {sure ? "Delete for good" : "Delete"}
-              </button>
+          <button className="button" type="button" disabled={pending || !rpcName.trim()} onClick={test}>
+            Run
+          </button>
+
+          {result && (
+            <div className={styles.testResult} aria-label="Result">
+              <b>
+                {outcomes[result.outcome]}
+                {result.code ? `: ${result.code}` : ""}
+              </b>{" "}
+              <small>{(result.micros / 1000).toFixed(2)} ms · test run, nothing was saved</small>
+              {result.outcome === "done" && <pre>{JSON.stringify(result.value, null, 2)}</pre>}
+              {result.error && <pre>{result.error}</pre>}
+              {result.logs.length > 0 && <pre>{result.logs.join("\n")}</pre>}
             </div>
-          </section>
-        </aside>
-      </div>
-    </>
+          )}
+        </section>
+
+        <section className={styles.sideCard}>
+          <h2>What it offers</h2>
+
+          {plugin.handlers.length === 0 ? (
+            <p className={styles.hint}>Publish to see what clients can call.</p>
+          ) : (
+            <ul className={styles.offers}>
+              {plugin.handlers.map((handler) => (
+                <li key={`${handler.kind}${handler.name}`}>
+                  <code>{handler.name}</code>
+                  <small>{handler.kind === "job" ? every(handler.everySeconds) : `${handler.public ? "public " : ""}${kinds[handler.kind]}`}</small>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className={styles.sideCard}>
+          <h2>Versions</h2>
+
+          {plugin.versions.length === 0 ? (
+            <p className={styles.hint}>Every publish is kept here.</p>
+          ) : (
+            <ul className={styles.versions} aria-label="Versions">
+              {plugin.versions.map((item) => (
+                <li key={item.version}>
+                  <b>v{item.version}</b>
+                  <small>{timeAgo(item.createdAt)}</small>
+
+                  {item.version === plugin.liveVersion ? (
+                    <span className={`${styles.accessTag} ${styles.accessPublic}`}>Live</span>
+                  ) : (
+                    <button type="button" disabled={pending} onClick={() => rollback(item.version)}>
+                      Go back
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className={styles.sideCard}>
+          <div className={styles.sideActions}>
+            {plugin.liveVersion !== null && (
+              <button className={styles.quietButton} type="button" disabled={pending} onClick={toggle}>
+                {plugin.enabled ? "Turn off" : "Turn on"}
+              </button>
+            )}
+
+            <button className={styles.dangerButton} type="button" disabled={pending} onClick={remove}>
+              {sure ? "Delete for good" : "Delete"}
+            </button>
+          </div>
+        </section>
+      </aside>
+    </div>
   );
 }
