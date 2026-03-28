@@ -164,13 +164,13 @@ namespace
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", {{"protocol", game->auth_protocol}}}}},
+                     {"modules", {{"auth", {{"delivery", game->auth_delivery}}}}},
                      {"authMethods", {{"emailPassword", game->email_password}}}};
 
         return {.body = json{{"game", body}}.dump()};
     }
 
-    Response change_protocol(const Request &request)
+    Response change_delivery(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
 
@@ -188,19 +188,19 @@ namespace
 
         std::string id = text_field(body, "gameId");
         std::string module = text_field(body, "module");
-        std::string protocol = text_field(body, "protocol");
+        std::string delivery = text_field(body, "delivery");
 
         if (!anteiku::games::known_module(module))
         {
             return error_response(400, "invalid_module");
         }
 
-        if (!anteiku::games::known_protocol(protocol))
+        if (!anteiku::games::allowed_delivery(module, delivery))
         {
-            return error_response(400, "invalid_protocol");
+            return error_response(400, "invalid_delivery");
         }
 
-        if (!is_uuid(id) || !anteiku::games::set_module_protocol(anteiku::db::thread_connection(), user->id, id, module, protocol))
+        if (!is_uuid(id) || !anteiku::games::set_module_delivery(anteiku::db::thread_connection(), user->id, id, module, delivery))
         {
             return error_response(404, "game_not_found");
         }
@@ -281,7 +281,7 @@ void anteiku::games::add_routes(Router &router)
     router.add("GET", "/api/games", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/games", [](const Request &request) { return create(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game", [](const Request &request) { return detail(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/game/module", [](const Request &request) { return change_protocol(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/module", [](const Request &request) { return change_delivery(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/auth-method", [](const Request &request) { return change_auth_method(request); }, RouteMode::Blocking);
     router.add("POST", "/api/plan", [](const Request &request) { return set_plan(request); }, RouteMode::Blocking);
 }

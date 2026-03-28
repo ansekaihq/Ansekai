@@ -23,6 +23,10 @@ export function GameMenu({ gameId }: { gameId: string }) {
           Home
         </Link>
 
+        <Link href={`${root}/sdk`} aria-current={pathname === `${root}/sdk` ? "page" : undefined}>
+          SDK
+        </Link>
+
         <small>Modules</small>
 
         {modules.map((module) => (

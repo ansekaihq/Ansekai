@@ -239,30 +239,32 @@ def test_modules():
     stranger = new_account("module.stranger@example.com")
     game_id = json.loads(create_game(owner, "Module Game")[2])["game"]["id"]
     method = {"gameId": game_id, "method": "email_password", "enabled": True}
-    protocol = {"gameId": game_id, "module": "auth", "protocol": "udp"}
+    delivery = {"gameId": game_id, "module": "auth", "delivery": "reliable_unordered"}
 
     check(call("GET", f"/api/game?id={game_id}")[0] == 401, "game needs a session")
     check(call("GET", f"/api/game?id={game_id}", cookie=stranger)[0] == 404, "game of someone else")
     check(call("GET", "/api/game?id=not-a-uuid", cookie=owner)[0] == 404, "bad game id")
 
     game = game_detail(owner, game_id)
-    check(game["modules"]["auth"]["protocol"] == "tcp", "modules start on tcp")
+    check(game["modules"]["auth"]["delivery"] == "reliable", "modules start reliable")
     check(game["authMethods"]["emailPassword"] is False, "methods start off")
     check(len(game["apiKey"]) == 32, "games get a key")
 
-    check(call("POST", "/api/game/module", protocol, cookie=stranger)[0] == 404, "protocol of someone else")
+    check(call("POST", "/api/game/module", delivery, cookie=stranger)[0] == 404, "delivery of someone else")
     check(call("POST", "/api/game/auth-method", method, cookie=stranger)[0] == 404, "method of someone else")
-    check(call("POST", "/api/game/module", protocol)[0] == 401, "protocol needs a session")
-    check(call("POST", "/api/game/module", protocol, cookie=owner, content_type="text/plain")[0] == 400, "protocol from other sites")
-    check(call("POST", "/api/game/module", {**protocol, "protocol": "smoke"}, cookie=owner)[0] == 400, "unknown protocol")
-    check(call("POST", "/api/game/module", {**protocol, "module": "magic"}, cookie=owner)[0] == 400, "unknown module")
+    check(call("POST", "/api/game/module", delivery)[0] == 401, "delivery needs a session")
+    check(call("POST", "/api/game/module", delivery, cookie=owner, content_type="text/plain")[0] == 400, "delivery from other sites")
+    check(call("POST", "/api/game/module", {**delivery, "delivery": "smoke"}, cookie=owner)[0] == 400, "unknown delivery")
+    check(call("POST", "/api/game/module", {**delivery, "delivery": "unreliable"}, cookie=owner)[0] == 400, "auth can't be lost")
+    check(call("POST", "/api/game/module", {**delivery, "delivery": "sequenced"}, cookie=owner)[0] == 400, "auth can't be dropped")
+    check(call("POST", "/api/game/module", {**delivery, "module": "magic"}, cookie=owner)[0] == 400, "unknown module")
     check(call("POST", "/api/game/auth-method", {**method, "method": "pigeon"}, cookie=owner)[0] == 400, "unknown method")
     check(call("POST", "/api/game/auth-method", {**method, "enabled": "yes"}, cookie=owner)[0] == 400, "enabled is a boolean")
 
-    check(call("POST", "/api/game/module", protocol, cookie=owner)[0] == 200, "set protocol")
-    check(game_detail(owner, game_id)["modules"]["auth"]["protocol"] == "udp", "protocol is saved")
-    check(call("POST", "/api/game/module", {**protocol, "protocol": "tcp"}, cookie=owner)[0] == 200, "set protocol again")
-    check(game_detail(owner, game_id)["modules"]["auth"]["protocol"] == "tcp", "protocol is updated")
+    check(call("POST", "/api/game/module", delivery, cookie=owner)[0] == 200, "set delivery")
+    check(game_detail(owner, game_id)["modules"]["auth"]["delivery"] == "reliable_unordered", "delivery is saved")
+    check(call("POST", "/api/game/module", {**delivery, "delivery": "reliable"}, cookie=owner)[0] == 200, "set delivery again")
+    check(game_detail(owner, game_id)["modules"]["auth"]["delivery"] == "reliable", "delivery is updated")
 
     return owner, game_id
 

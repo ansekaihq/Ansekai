@@ -19,11 +19,11 @@ export type Game = {
   createdAt: string;
 };
 
-export type ModuleProtocol = "tcp" | "udp";
+export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "unreliable";
 
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: { protocol: ModuleProtocol } };
+  modules: { auth: { delivery: ModuleDelivery } };
   authMethods: { emailPassword: boolean };
 };
 

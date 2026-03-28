@@ -13,7 +13,10 @@ using anteiku::games::GameDetail;
  * Constants
  */
 constexpr std::array<std::string_view, 1> kModules = {"auth"};
-constexpr std::array<std::string_view, 2> kProtocols = {"tcp", "udp"};
+
+// A lost login means a player who can't get in, so auth only takes the guarantees that always arrive
+constexpr std::array<std::string_view, 2> kAuthDeliveries = {"reliable", "reliable_unordered"};
+
 constexpr std::array<std::string_view, 1> kAuthMethods = {"email_password"};
 
 // Only the owner reaches a row, the same query answers for a game of someone else and for no game
@@ -36,11 +39,11 @@ bool anteiku::games::known_module(std::string_view module)
 }
 
 /**
- * Check a protocol that a module can ask for
+ * Check a delivery guarantee that a module can ask for
  */
-bool anteiku::games::known_protocol(std::string_view protocol)
+bool anteiku::games::allowed_delivery(std::string_view module, std::string_view delivery)
 {
-    return std::ranges::contains(kProtocols, protocol);
+    return module == "auth" && std::ranges::contains(kAuthDeliveries, delivery);
 }
 
 /**
@@ -57,7 +60,7 @@ bool anteiku::games::known_auth_method(std::string_view method)
 std::optional<GameDetail> anteiku::games::find_game(Database &database, const std::string &owner_id, const std::string &game_id)
 {
     auto rows = database.query("SELECT g.id, g.name, g.genre, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
-                               "COALESCE(m.protocol, 'tcp'), COALESCE(a.enabled, false) "
+                               "COALESCE(m.delivery, 'reliable'), COALESCE(a.enabled, false) "
                                "FROM games g "
                                "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = 'auth' "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
@@ -75,19 +78,19 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
 }
 
 /**
- * Set the protocol of a module
+ * Set the delivery guarantee of a module
  */
-bool anteiku::games::set_module_protocol(Database &database, const std::string &owner_id, const std::string &game_id,
-                                         const std::string &module, const std::string &protocol)
+bool anteiku::games::set_module_delivery(Database &database, const std::string &owner_id, const std::string &game_id,
+                                         const std::string &module, const std::string &delivery)
 {
     if (!owns_game(database, owner_id, game_id))
     {
         return false;
     }
 
-    database.query("INSERT INTO game_modules (game_id, module, protocol) VALUES ($1, $2, $3) "
-                   "ON CONFLICT (game_id, module) DO UPDATE SET protocol = EXCLUDED.protocol",
-                   {game_id, module, protocol});
+    database.query("INSERT INTO game_modules (game_id, module, delivery) VALUES ($1, $2, $3) "
+                   "ON CONFLICT (game_id, module) DO UPDATE SET delivery = EXCLUDED.delivery",
+                   {game_id, module, delivery});
 
     return true;
 }

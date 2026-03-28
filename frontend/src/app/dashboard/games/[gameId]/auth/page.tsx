@@ -27,13 +27,7 @@ async function Auth({ params }: { params: Promise<{ gameId: string }> }) {
 
       <SignInMethods gameId={game.id} emailPassword={game.authMethods.emailPassword} />
 
-      <section className={styles.card}>
-        <h2>Game key</h2>
-        <p className={styles.hint}>Your game client sends this key to say which game it belongs to.</p>
-        <code className={styles.key}>{game.apiKey}</code>
-      </section>
-
-      <ModuleSettings gameId={game.id} module="auth" protocol={game.modules.auth.protocol} />
+      <ModuleSettings gameId={game.id} module="auth" delivery={game.modules.auth.delivery} />
     </>
   );
 }
