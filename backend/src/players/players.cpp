@@ -2,6 +2,7 @@
 
 #include "anteiku/auth/crypto.hpp"
 
+#include <chrono>
 #include <format>
 
 /**
@@ -16,13 +17,20 @@ using anteiku::db::Database;
 using anteiku::db::DatabaseError;
 using anteiku::db::Row;
 using anteiku::players::GameAccess;
+using anteiku::players::NewSession;
 using anteiku::players::Player;
+using anteiku::players::SessionState;
+using anteiku::players::TokenCheck;
+using anteiku::players::TokenKeys;
+using anteiku::players::TokenSettings;
 
 /**
  * Constants
  */
 constexpr std::size_t kTokenSize = 32;
-constexpr const char *kSessionLifetime = "30 days";
+constexpr std::size_t kSessionIdSize = 16;
+constexpr int64_t kSecondsInDay = 24 * 60 * 60;
+constexpr const char *kExpiredLife = "30 days";
 
 constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, false), COALESCE(m.mode, 'http'), "
                                           "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
@@ -37,6 +45,30 @@ namespace
     Player player_from(const Row &row)
     {
         return {*row[0], *row[1], *row[2]};
+    }
+
+    std::string to_hex(std::string_view data)
+    {
+        std::string text;
+
+        for (unsigned char byte : data)
+        {
+            text += std::format("{:02x}", byte);
+        }
+
+        return text;
+    }
+
+    std::string from_hex(const std::string &text)
+    {
+        std::string data;
+
+        for (std::size_t index = 0; index < text.size(); index += 2)
+        {
+            data.push_back(static_cast<char>(std::stoi(text.substr(index, 2), nullptr, 16)));
+        }
+
+        return data;
     }
 
     std::optional<GameAccess> access_from(const anteiku::db::Rows &rows)
@@ -117,35 +149,111 @@ std::optional<Player> anteiku::players::verify_player(Database &database, const 
 }
 
 /**
- * Open a session
+ * Get the token settings of a game
  */
-std::string anteiku::players::create_session(Database &database, const std::string &player_id)
+TokenSettings anteiku::players::token_settings(Database &database, const std::string &game_id)
 {
-    std::string token = random_token(kTokenSize);
+    auto rows = database.query("SELECT type, days, secret, private_key, public_key FROM game_tokens WHERE game_id = $1", {game_id});
 
-    database.query("INSERT INTO player_sessions (token_hash, player_id, expires_at) "
-                   "VALUES ($1, $2, now() + $3::interval)",
-                   {sha256_hex(token), player_id, kSessionLifetime});
+    if (rows.empty())
+    {
+        TokenKeys keys = make_token_keys();
 
-    return token;
+        // Two first calls can race, the row of the winner is the one that counts
+        database.query("INSERT INTO game_tokens (game_id, secret, private_key, public_key) VALUES ($1, $2, $3, $4) "
+                       "ON CONFLICT (game_id) DO NOTHING",
+                       {game_id, to_hex(keys.secret), to_hex(keys.private_key), to_hex(keys.public_key)});
+
+        rows = database.query("SELECT type, days, secret, private_key, public_key FROM game_tokens WHERE game_id = $1", {game_id});
+    }
+
+    const Row &row = rows.front();
+
+    return {*row[0], std::stoi(*row[1]), {from_hex(*row[2]), from_hex(*row[3]), from_hex(*row[4])}};
 }
 
 /**
- * Get the player of a token
+ * Set the type and the life of new tokens
  */
-std::optional<Player> anteiku::players::session_player(Database &database, const std::string &game_id, std::string_view token)
+void anteiku::players::set_token_settings(Database &database, const std::string &game_id, const std::string &type, int days)
 {
-    auto rows = database.query("SELECT p.id, p.game_id, p.email FROM player_sessions s "
+    token_settings(database, game_id);
+
+    database.query("UPDATE game_tokens SET type = $1, days = $2 WHERE game_id = $3", {type, std::to_string(days), game_id});
+}
+
+/**
+ * Open a session in the way that the game chose
+ */
+NewSession anteiku::players::create_session(Database &database, const Player &player)
+{
+    TokenSettings settings = token_settings(database, player.game_id);
+
+    auto now = std::chrono::system_clock::now();
+    int64_t issued = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+    int64_t expires = issued + int64_t(settings.days) * kSecondsInDay;
+
+    std::string token = settings.type == "opaque" ? random_token(kTokenSize)
+                                                  : issue_token(settings.type, settings.keys, {player.game_id, player.id, random_token(kSessionIdSize), issued, expires});
+
+    // Old sessions stay a while, so a late client hears expired and not unknown
+    database.query("DELETE FROM player_sessions WHERE player_id = $1 AND expires_at < now() - $2::interval", {player.id, kExpiredLife});
+
+    auto rows = database.query("INSERT INTO player_sessions (token_hash, player_id, expires_at) "
+                               "VALUES ($1, $2, to_timestamp($3)) "
+                               "RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+                               {sha256_hex(token), player.id, std::to_string(expires)});
+
+    return {token, *rows.front()[0]};
+}
+
+/**
+ * Get the state of a token
+ */
+SessionState anteiku::players::session_player(Database &database, const std::string &game_id, std::string_view token, Player &player)
+{
+    if (token.empty())
+    {
+        return SessionState::Missing;
+    }
+
+    if (signed_token(token))
+    {
+        auto now = std::chrono::system_clock::now();
+        int64_t seconds = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+
+        // A forged token stops here, without a query and without learning anything
+        TokenCheck check = check_token(token, token_settings(database, game_id).keys, game_id, seconds);
+
+        if (check == TokenCheck::Invalid)
+        {
+            return SessionState::Missing;
+        }
+
+        if (check == TokenCheck::Expired)
+        {
+            return SessionState::Expired;
+        }
+    }
+
+    auto rows = database.query("SELECT p.id, p.game_id, p.email, s.expires_at > now() FROM player_sessions s "
                                "JOIN players p ON p.id = s.player_id "
-                               "WHERE s.token_hash = $1 AND s.expires_at > now() AND p.game_id = $2",
+                               "WHERE s.token_hash = $1 AND p.game_id = $2",
                                {sha256_hex(token), game_id});
 
     if (rows.empty())
     {
-        return std::nullopt;
+        return SessionState::Missing;
     }
 
-    return player_from(rows.front());
+    if (*rows.front()[3] != "t")
+    {
+        return SessionState::Expired;
+    }
+
+    player = player_from(rows.front());
+
+    return SessionState::Active;
 }
 
 /**

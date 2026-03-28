@@ -43,7 +43,8 @@ A browser can't open TCP or UDP sockets, so it stays on HTTP. Node needs an `htt
 | `auth.register(email, password)` | Creates a player and signs them in |
 | `auth.login(email, password)` | Signs a player in |
 | `auth.logout()` | Signs out, the device forgets the player even if the server can't be reached |
-| `auth.me()` | Asks the server who is signed in, an expired session gives `null` |
+| `auth.me()` | Asks the server who is signed in, it throws `token_expired` when the session is over |
+| `auth.expiresAt` | When the session ends |
 | `auth.currentPlayer` | The player of this device, without asking the server |
 | `auth.onChange(listener)` | Calls the listener now and on every change, the result stops it |
 

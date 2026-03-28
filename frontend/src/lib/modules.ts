@@ -1,4 +1,4 @@
-import type { ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode } from "@/lib/auth";
+import type { ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken } from "@/lib/auth";
 
 // The menu of a game, every new module adds a line here
 export const gameModules: { id: string; label: string; path: string; deliveries: ModuleDelivery[] }[] = [
@@ -25,6 +25,13 @@ export const keyExchanges: { id: ModuleKeyExchange; label: string; text: string 
   { id: "ml_kem_512", label: "ML-KEM-512 (Kyber512)", text: "Level 1, the smallest messages." },
   { id: "ml_kem_768", label: "ML-KEM-768 (Kyber768)", text: "Level 3, the recommended balance." },
   { id: "ml_kem_1024", label: "ML-KEM-1024 (Kyber1024)", text: "Level 5, the strongest." },
+];
+
+export const tokenTypes: { id: ModuleToken["type"]; label: string; text: string }[] = [
+  { id: "opaque", label: "Opaque", text: "Random text that only this server can read. The safe default." },
+  { id: "jwt_hs256", label: "JWT (HS256)", text: "Holds the player inside, signed with a secret of this server." },
+  { id: "jwt_eddsa", label: "JWT (EdDSA)", text: "Your game servers can check it with the public key." },
+  { id: "paseto_v4_public", label: "PASETO v4", text: "Like JWT (EdDSA) with a stricter format." },
 ];
 
 export const deliveries: { id: ModuleDelivery; label: string; text: string }[] = [

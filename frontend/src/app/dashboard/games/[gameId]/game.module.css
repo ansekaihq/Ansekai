@@ -553,6 +553,42 @@
   resize: none;
 }
 
+.days {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.days input {
+  width: 5.5rem;
+  height: 2.5rem;
+  padding: 0 0.7rem;
+  border: 2px solid transparent;
+  border-radius: 0.85rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+}
+
+.days input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.tokenSave {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin-top: 1rem;
+}
+
+.tokenSave .error {
+  margin: 0;
+}
+
 .saveRow {
   display: flex;
   align-items: center;

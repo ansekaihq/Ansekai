@@ -4,7 +4,9 @@
 Usage: e2e.py path/to/anteiku
 """
 import base64
+from datetime import datetime, timezone
 import ctypes
+import hashlib
 import http.server
 import json
 import os
@@ -21,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
 from cryptography.hazmat.primitives.hashes import SHA256
@@ -895,6 +898,124 @@ def test_cors():
     check("Access-Control-Allow-Origin" not in call("GET", "/api/auth/me")[1], "the panel stays closed to other sites")
 
 
+def b64url(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def test_tokens():
+    owner = new_account("token.owner@example.com")
+    stranger = new_account("token.stranger@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for token tests")
+    game_id = json.loads(create_game(owner, "Token Game")[2])["game"]["id"]
+    other_id = json.loads(create_game(owner, "Other Token Game")[2])["game"]["id"]
+    detail = game_detail(owner, game_id)
+    key = {"X-Anteiku-Key": detail["apiKey"]}
+    other_key = {"X-Anteiku-Key": game_detail(owner, other_id)["apiKey"]}
+    account = {"email": "tokens@example.com", "password": "a good password"}
+    settings = detail["modules"]["auth"]["token"]
+
+    check(settings["type"] == "opaque" and settings["days"] == 30, "tokens start opaque for 30 days")
+    check(len(settings["publicKey"]) == 64, "games get a public key")
+    check("secret" not in json.dumps(detail).lower() and "private" not in json.dumps(detail).lower(), "secrets stay on the server")
+
+    for game in (game_id, other_id):
+        check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for token tests")
+
+    def set_tokens(type, days, cookie=owner):
+        return call("POST", "/api/game/tokens", {"gameId": game_id, "type": type, "days": days}, cookie=cookie)[0]
+
+    check(set_tokens("jwt_hs256", 7, stranger) == 404, "tokens of someone else")
+    check(set_tokens("smoke", 7) == 400, "unknown token type")
+    check(set_tokens("opaque", 0) == 400, "life can't be zero")
+    check(set_tokens("opaque", 3651) == 400, "life has an end")
+    check(set_tokens("opaque", "7") == 400, "life is a number")
+
+    status, _, text = call("POST", "/api/players/register", account, extra=key)
+    check(status == 201, "player for token tests")
+    opaque = json.loads(text)
+    check("." not in opaque["token"], "opaque token has no parts")
+    days = (datetime.fromisoformat(opaque["expiresAt"].replace("Z", "+00:00")) - datetime.now(timezone.utc)).days
+    check(days in (29, 30), "default life")
+
+    def login():
+        status, _, text = call("POST", "/api/players/login", account, extra=key)
+        check(status == 200, f"token login, got {status} {text}")
+
+        return json.loads(text)
+
+    def me(token, extra=key):
+        return call("GET", "/api/players/me", extra={**extra, "Authorization": f"Bearer {token}"})
+
+    def expire(token):
+        run = subprocess.run(["psql", *ADMIN, DATABASE, "-c", f"UPDATE player_sessions SET expires_at = now() - interval '1 second' WHERE token_hash = '{hashlib.sha256(token.encode()).hexdigest()}'"],
+                             check=True, capture_output=True, text=True)
+        check("UPDATE 1" in run.stdout, "session found to expire")
+
+    public_key = bytes.fromhex(settings["publicKey"])
+
+    def verify_hs(token):
+        header, payload, signature = token.split(".")
+        check(json.loads(b64url(header)) == {"alg": "HS256", "typ": "JWT"}, "hs256 header")
+
+        return json.loads(b64url(payload))
+
+    def verify_eddsa(token):
+        header, payload, signature = token.split(".")
+        check(json.loads(b64url(header))["alg"] == "EdDSA", "eddsa header")
+        Ed25519PublicKey.from_public_bytes(public_key).verify(b64url(signature), f"{header}.{payload}".encode())
+
+        return json.loads(b64url(payload))
+
+    def verify_paseto(token):
+        check(token.startswith("v4.public."), "paseto header")
+        data = b64url(token[len("v4.public."):])
+        message, signature = data[:-64], data[-64:]
+        parts = [b"v4.public.", message, b"", b""]
+        pre_auth = struct.pack("<Q", len(parts)) + b"".join(struct.pack("<Q", len(part)) + part for part in parts)
+        Ed25519PublicKey.from_public_bytes(public_key).verify(signature, pre_auth)
+
+        return json.loads(message)
+
+    for type, verify in (("jwt_hs256", verify_hs), ("jwt_eddsa", verify_eddsa), ("paseto_v4_public", verify_paseto)):
+        check(set_tokens(type, 7) == 200, f"choose {type}")
+
+        session = login()
+        claims = verify(session["token"])
+        check(claims["sub"] == session["player"]["id"] and claims["aud"] == game_id and claims["iss"] == "anteiku", f"{type} claims")
+        check(me(session["token"])[0] == 200, f"{type} works")
+        check(me(session["token"], other_key)[0] == 401, f"{type} stays in its game")
+
+        forged = session["token"][:-3] + ("AAA" if session["token"][-3:] != "AAA" else "BBB")
+        status, _, text = me(forged)
+        check(status == 401 and "not_signed_in" in text, f"{type} forged")
+
+        check(call("POST", "/api/players/logout", extra={**key, "Authorization": f"Bearer {session['token']}"})[0] == 200, f"{type} logout")
+        status, _, text = me(session["token"])
+        check(status == 401 and "not_signed_in" in text, f"{type} logout really ends it")
+
+        session = login()
+        expire(session["token"])
+        status, _, text = me(session["token"])
+        check(status == 401 and "token_expired" in text, f"{type} expired")
+
+    check(json.loads(call("GET", f"/api/game?id={game_id}", cookie=owner)[2])["game"]["modules"]["auth"]["token"]["days"] == 7, "settings are saved")
+
+    # Old tokens survive a change of the setting
+    check(set_tokens("jwt_eddsa", 7) == 200, "back to eddsa")
+    kept = login()
+    check(set_tokens("opaque", 2) == 200, "back to opaque")
+    check(me(kept["token"])[0] == 200, "tokens of the old setting keep working")
+
+    short = login()
+    check((datetime.fromisoformat(short["expiresAt"].replace("Z", "+00:00")) - datetime.now(timezone.utc)).days in (1, 2), "new life applies")
+    expire(short["token"])
+    status, _, text = me(short["token"])
+    check(status == 401 and "token_expired" in text, "opaque expired")
+
+    status, _, text = me("0" * 64)
+    check(status == 401 and "not_signed_in" in text, "unknown token isn't expired")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -1023,6 +1144,7 @@ def main():
         test_links()
         test_limits()
         test_cors()
+        test_tokens()
         print("ok")
     finally:
         server.terminate()

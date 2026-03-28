@@ -116,9 +116,9 @@ namespace
 
     Response signed_in(const Player &player, int status)
     {
-        std::string token = anteiku::players::create_session(anteiku::db::thread_connection(), player.id);
+        auto session = anteiku::players::create_session(anteiku::db::thread_connection(), player);
 
-        return {.status = status, .body = json{{"player", player_json(player)}, {"token", token}}.dump()};
+        return {.status = status, .body = json{{"player", player_json(player)}, {"token", session.token}, {"expiresAt", session.expires_at}}.dump()};
     }
 
     Response register_player(const GameAccess &access, const json &body)
@@ -179,14 +179,19 @@ namespace
 
     Response me(const GameAccess &access, std::string_view token)
     {
-        auto player = anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token);
+        Player player;
 
-        if (!player)
+        switch (anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player))
         {
+        case anteiku::players::SessionState::Missing:
             return error_response(401, "not_signed_in");
+        case anteiku::players::SessionState::Expired:
+            return error_response(401, "token_expired");
+        case anteiku::players::SessionState::Active:
+            break;
         }
 
-        return {.body = json{{"player", player_json(*player)}}.dump()};
+        return {.body = json{{"player", player_json(player)}}.dump()};
     }
 
     Response logout(const GameAccess &access, std::string_view token)

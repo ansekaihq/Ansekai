@@ -10,6 +10,7 @@ export type Player = {
 type Session = {
   token: string;
   player: Player;
+  expiresAt: string;
 };
 
 type SignedIn = Session;
@@ -53,7 +54,7 @@ export class Auth {
     }
   }
 
-  // Ask the server who is signed in, an expired session ends here
+  // Ask the server who is signed in, it throws token_expired once when the time of the session is over
   async me(): Promise<Player | null> {
     await this.restore();
 
@@ -66,9 +67,12 @@ export class Auth {
 
       return answer.player;
     } catch (error) {
-      if (error instanceof AnteikuError && error.code === "not_signed_in") {
+      if (error instanceof AnteikuError && (error.code === "not_signed_in" || error.code === "token_expired")) {
         await this.finish();
-        return null;
+
+        if (error.code === "not_signed_in") {
+          return null;
+        }
       }
 
       throw error;
@@ -78,6 +82,11 @@ export class Auth {
   // The player of this device without asking the server, it stays null until a saved session is read
   get currentPlayer(): Player | null {
     return this.session?.player ?? null;
+  }
+
+  // When the session ends, null if nobody is signed in
+  get expiresAt(): Date | null {
+    return this.session ? new Date(this.session.expiresAt) : null;
   }
 
   // The token that other modules send, null if nobody is signed in
@@ -105,7 +114,7 @@ export class Auth {
   private async start(session: Session): Promise<Player> {
     await this.restore();
 
-    this.session = { token: session.token, player: session.player };
+    this.session = { token: session.token, player: session.player, expiresAt: session.expiresAt };
 
     await this.storage.set(this.storageKey, JSON.stringify(this.session));
     this.announce();

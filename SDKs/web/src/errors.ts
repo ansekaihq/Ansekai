@@ -6,6 +6,7 @@ const messages: Record<string, string> = {
   email_taken: "This email already has an account in this game.",
   method_disabled: "This sign in method is off for this game.",
   not_signed_in: "No player is signed in.",
+  token_expired: "The session of this player is over, sign in again.",
   rate_limited: "Too many requests, wait and try again.",
   ip_blocked: "This address can't reach the module.",
   network_error: "Can't reach the server.",

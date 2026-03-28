@@ -1,7 +1,10 @@
 #include "anteiku/games/modules.hpp"
 
+#include "anteiku/players/players.hpp"
+
 #include <algorithm>
 #include <array>
+#include <format>
 
 /**
  * Usings
@@ -102,8 +105,16 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
     }
 
     const auto &row = rows.front();
+    auto tokens = anteiku::players::token_settings(database, game_id);
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8], *row[9], *row[10] == "t"};
+    std::string public_key;
+
+    for (unsigned char byte : tokens.keys.public_key)
+    {
+        public_key += std::format("{:02x}", byte);
+    }
+
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6], *row[7], *row[8], *row[9], tokens.type, tokens.days, public_key, *row[10] == "t"};
 }
 
 /**
@@ -139,6 +150,21 @@ bool anteiku::games::set_module_limits(Database &database, const std::string &ow
     database.query("INSERT INTO game_modules (game_id, module, limits) VALUES ($1, $2, $3::jsonb) "
                    "ON CONFLICT (game_id, module) DO UPDATE SET limits = EXCLUDED.limits",
                    {game_id, module, limits});
+
+    return true;
+}
+
+/**
+ * Set how the tokens of a game work
+ */
+bool anteiku::games::set_token_settings(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &type, int days)
+{
+    if (!owns_game(database, owner_id, game_id))
+    {
+        return false;
+    }
+
+    anteiku::players::set_token_settings(database, game_id, type, days);
 
     return true;
 }

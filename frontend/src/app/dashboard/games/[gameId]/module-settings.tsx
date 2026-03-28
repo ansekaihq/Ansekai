@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type MouseEvent } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import type { ModuleConfig } from "@/lib/auth";
 import { deliveries, encryptions, gameModules, keyExchanges, modes } from "@/lib/modules";
@@ -13,6 +13,7 @@ type ModuleSettingsProps = {
   gameId: string;
   module: string;
   config: ModuleConfig;
+  extra?: { label: string; panel: (onSaved: () => void) => ReactNode }; // A tab that only this module has
 };
 
 const tabs = [
@@ -22,10 +23,10 @@ const tabs = [
   { id: "access", label: "Access" },
 ] as const;
 
-type Tab = (typeof tabs)[number]["id"];
+type Tab = (typeof tabs)[number]["id"] | "extra";
 
 // The gear next to the name of a module opens its settings
-export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) {
+export function ModuleSettings({ gameId, module, config, extra }: ModuleSettingsProps) {
   const router = useRouter();
   const [selected, setSelected] = useState(config);
   const [error, setError] = useState(false);
@@ -33,7 +34,7 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
   const dialog = useRef<HTMLDialogElement>(null);
   const saving = useRef(Promise.resolve());
   const saved = useRef(config);
-  const changed = useRef(false);
+  const [changed, setChanged] = useState(false);
 
   const allowed = gameModules.find((item) => item.id === module)?.deliveries ?? [];
 
@@ -57,7 +58,7 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
         }
 
         saved.current = next;
-        changed.current = true;
+        setChanged(true);
       } catch {
         setSelected(saved.current);
         setError(true);
@@ -67,8 +68,8 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
 
   // The page behind the modal only catches up when the modal is gone, so nothing moves under it
   function closed() {
-    if (changed.current) {
-      changed.current = false;
+    if (changed) {
+      setChanged(false);
       router.refresh();
     }
   }
@@ -104,6 +105,12 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
                 {item.label}
               </button>
             ))}
+
+            {extra && (
+              <button type="button" role="tab" aria-selected={tab === "extra"} onClick={() => setTab("extra")}>
+                {extra.label}
+              </button>
+            )}
           </div>
 
           <div className={styles.tabPanel} role="tabpanel" aria-label="Connection" hidden={tab !== "connection"}>
@@ -175,7 +182,13 @@ export function ModuleSettings({ gameId, module, config }: ModuleSettingsProps) 
 
           </div>
 
-          <ModuleLimitsEditor gameId={gameId} module={module} limits={config.limits} view={tab === "rate" || tab === "access" ? tab : null} onSaved={() => (changed.current = true)} />
+          {extra && (
+            <div className={styles.tabPanel} role="tabpanel" aria-label={extra.label} hidden={tab !== "extra"}>
+              {extra.panel(() => setChanged(true))}
+            </div>
+          )}
+
+          <ModuleLimitsEditor gameId={gameId} module={module} limits={config.limits} view={tab === "rate" || tab === "access" ? tab : null} onSaved={() => setChanged(true)} />
 
           {error && <p className={styles.error}>Couldn&apos;t save that. Try again.</p>}
         </div>

@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { getGame } from "@/lib/auth";
 
 import styles from "../game.module.css";
-import { ModuleSettings } from "../module-settings";
+import { AuthSettings } from "./auth-settings";
 import { SignInMethods } from "./sign-in-methods";
 
 export const metadata: Metadata = {
@@ -24,7 +24,7 @@ async function Auth({ params }: { params: Promise<{ gameId: string }> }) {
     <>
       <div className={styles.titleRow}>
         <h1 className={styles.title}>Auth</h1>
-        <ModuleSettings gameId={game.id} module="auth" config={game.modules.auth} />
+        <AuthSettings gameId={game.id} config={game.modules.auth} />
       </div>
 
       <p className={styles.subtitle}>How players sign in to {game.name}.</p>

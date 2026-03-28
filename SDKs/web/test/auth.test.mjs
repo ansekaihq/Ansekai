@@ -55,7 +55,7 @@ test("a saved session comes back and goes with the token", async () => {
   assert.deepEqual(second.anteiku.auth.currentPlayer, player);
 });
 
-test("an expired session ends without an error", async () => {
+test("an unknown session ends without an error", async () => {
   const storage = memoryStorage();
 
   await storage.set("anteiku.key.session", JSON.stringify({ token: "old", player }));
@@ -65,6 +65,33 @@ test("an expired session ends without an error", async () => {
   assert.equal(await anteiku.auth.me(), null);
   assert.equal(anteiku.auth.currentPlayer, null);
   assert.equal(await storage.get("anteiku.key.session"), null);
+});
+
+test("an expired session says so once and signs out", async () => {
+  const storage = memoryStorage();
+
+  await storage.set("anteiku.key.session", JSON.stringify({ token: "old", player, expiresAt: "2020-01-01T00:00:00Z" }));
+
+  const { anteiku } = client({ "/api/players/me": { status: 401, body: { error: "token_expired" } } }, storage);
+  const heard = [];
+
+  anteiku.auth.onChange((value) => heard.push(value?.email ?? null));
+
+  await assert.rejects(anteiku.auth.me(), { code: "token_expired", status: 401 });
+
+  assert.equal(anteiku.auth.currentPlayer, null);
+  assert.equal(anteiku.auth.expiresAt, null);
+  assert.equal(await storage.get("anteiku.key.session"), null);
+  assert.equal(await anteiku.auth.me(), null);
+  assert.equal(heard.at(-1), null);
+});
+
+test("login tells when the session ends", async () => {
+  const { anteiku } = client({ "/api/players/login": { body: { player, token: "t", expiresAt: "2030-05-01T10:00:00Z" } } });
+
+  await anteiku.auth.login("a@b.co", "x");
+
+  assert.equal(anteiku.auth.expiresAt.toISOString(), "2030-05-01T10:00:00.000Z");
 });
 
 test("a server problem doesn't sign the player out", async () => {

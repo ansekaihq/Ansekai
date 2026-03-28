@@ -31,6 +31,12 @@ export type RateRule = {
   blockSeconds: number;
 };
 
+export type ModuleToken = {
+  type: "opaque" | "jwt_hs256" | "jwt_eddsa" | "paseto_v4_public";
+  days: number;
+  publicKey: string;
+};
+
 export type ModuleLimits = {
   rules: RateRule[];
   allow: string[];
@@ -47,7 +53,7 @@ export type ModuleConfig = {
 
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: ModuleConfig };
+  modules: { auth: ModuleConfig & { token: ModuleToken } };
   authMethods: { emailPassword: boolean };
 };
 
