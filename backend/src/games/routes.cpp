@@ -4,10 +4,12 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/games.hpp"
+#include "anteiku/games/modules.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <string>
 
 /**
@@ -16,6 +18,7 @@
 using anteiku::games::ChangePlan;
 using anteiku::games::CreateGame;
 using anteiku::games::Game;
+using anteiku::games::GameDetail;
 using anteiku::http::error_response;
 using anteiku::http::Request;
 using anteiku::http::Response;
@@ -33,6 +36,27 @@ namespace
     json game_json(const Game &game)
     {
         return {{"id", game.id}, {"name", game.name}, {"genre", game.genre}, {"createdAt", game.created_at}};
+    }
+
+    // A bad id can't reach the database, it would fail as a wrong type there
+    bool is_uuid(std::string_view text)
+    {
+        if (text.size() != 36)
+        {
+            return false;
+        }
+
+        for (std::size_t index = 0; index < text.size(); index++)
+        {
+            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+
+            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     std::string text_field(const json &body, const char *name)
@@ -118,6 +142,105 @@ namespace
         return {.status = 201, .body = json{{"game", game_json(game)}}.dump()};
     }
 
+    Response detail(const Request &request)
+    {
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = request.query_value("id");
+        auto game = is_uuid(id) ? anteiku::games::find_game(anteiku::db::thread_connection(), user->id, id) : std::nullopt;
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        json body = {{"id", game->id},
+                     {"name", game->name},
+                     {"genre", game->genre},
+                     {"createdAt", game->created_at},
+                     {"apiKey", game->api_key},
+                     {"modules", {{"auth", {{"protocol", game->auth_protocol}}}}},
+                     {"authMethods", {{"emailPassword", game->email_password}}}};
+
+        return {.body = json{{"game", body}}.dump()};
+    }
+
+    Response change_protocol(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = text_field(body, "gameId");
+        std::string module = text_field(body, "module");
+        std::string protocol = text_field(body, "protocol");
+
+        if (!anteiku::games::known_module(module))
+        {
+            return error_response(400, "invalid_module");
+        }
+
+        if (!anteiku::games::known_protocol(protocol))
+        {
+            return error_response(400, "invalid_protocol");
+        }
+
+        if (!is_uuid(id) || !anteiku::games::set_module_protocol(anteiku::db::thread_connection(), user->id, id, module, protocol))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        return {.body = "{}"};
+    }
+
+    Response change_auth_method(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = text_field(body, "gameId");
+        std::string method = text_field(body, "method");
+        auto enabled = body.find("enabled");
+
+        if (!anteiku::games::known_auth_method(method) || enabled == body.end() || !enabled->is_boolean())
+        {
+            return error_response(400, "invalid_method");
+        }
+
+        if (!is_uuid(id) || !anteiku::games::set_auth_method(anteiku::db::thread_connection(), user->id, id, method, enabled->get<bool>()))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        return {.body = "{}"};
+    }
+
     Response set_plan(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -151,11 +274,14 @@ namespace
 } // namespace
 
 /**
- * Add the routes of /api/games and /api/plan
+ * Add the routes of /api/games, /api/game and /api/plan
  */
 void anteiku::games::add_routes(Router &router)
 {
     router.add("GET", "/api/games", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/games", [](const Request &request) { return create(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/game", [](const Request &request) { return detail(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/module", [](const Request &request) { return change_protocol(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/auth-method", [](const Request &request) { return change_auth_method(request); }, RouteMode::Blocking);
     router.add("POST", "/api/plan", [](const Request &request) { return set_plan(request); }, RouteMode::Blocking);
 }

@@ -17,4 +17,7 @@ namespace anteiku::auth
 
     // Check a password against a hash from hash_password
     bool verify_password(std::string_view password, const std::string &hash);
+
+    // Costs as much as a real check, so the time of a login doesn't tell if an email has an account
+    void waste_password_check(std::string_view password);
 } // namespace anteiku::auth

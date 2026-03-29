@@ -173,3 +173,13 @@ bool anteiku::auth::verify_password(std::string_view password, const std::string
 
     return CRYPTO_memcmp(actual.data(), expected.data(), expected.size()) == 0;
 }
+
+/**
+ * Spend the time of a password check
+ */
+void anteiku::auth::waste_password_check(std::string_view password)
+{
+    static const std::string hash = hash_password("placeholder");
+
+    verify_password(password, hash);
+}

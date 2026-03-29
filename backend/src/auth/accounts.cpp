@@ -25,14 +25,6 @@ namespace
     {
         return {*row[0], *row[1], *row[2], *row[3]};
     }
-
-    // Costs as much as a real check, so the time of a login doesn't tell if an email has an account
-    void waste_password_check(const std::string &password)
-    {
-        static const std::string hash = anteiku::auth::hash_password("placeholder");
-
-        anteiku::auth::verify_password(password, hash);
-    }
 } // namespace
 
 /**

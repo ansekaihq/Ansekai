@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { DM_Sans, Fredoka } from "next/font/google";
+import { Suspense } from "react";
+
 import { IrisTransition } from "@/components/motion/iris-transition";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
 
@@ -24,8 +26,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${display.variable} ${body.variable}`}>
       <body>
-        <SmoothScroll />
-        <IrisTransition />
+        <Suspense fallback={null}>
+          <SmoothScroll />
+          <IrisTransition />
+        </Suspense>
         {children}
       </body>
     </html>

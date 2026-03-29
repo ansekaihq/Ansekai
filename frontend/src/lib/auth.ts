@@ -19,6 +19,14 @@ export type Game = {
   createdAt: string;
 };
 
+export type ModuleProtocol = "tcp" | "udp";
+
+export type GameDetail = Game & {
+  apiKey: string;
+  modules: { auth: { protocol: ModuleProtocol } };
+  authMethods: { emailPassword: boolean };
+};
+
 const backendUrl = process.env.ANTEIKU_BACKEND_URL ?? "http://127.0.0.1:4000";
 
 // Asks the backend who owns the cookie of this request
@@ -63,4 +71,26 @@ export async function getGames(): Promise<Game[]> {
   const body = (await response.json()) as { games: Game[] };
 
   return body.games;
+}
+
+// Gets one game of the account that owns the cookie, null means that it has no such game
+export async function getGame(id: string): Promise<GameDetail | null> {
+  const cookie = (await cookies()).toString();
+
+  const response = await fetch(`${backendUrl}/api/game?id=${encodeURIComponent(id)}`, {
+    headers: { cookie },
+    cache: "no-store",
+  });
+
+  if (response.status === 404 || response.status === 401) {
+    return null;
+  }
+
+  if (!response.ok) {
+    throw new Error(`Loading the game failed with ${response.status}`);
+  }
+
+  const body = (await response.json()) as { game: GameDetail };
+
+  return body.game;
 }

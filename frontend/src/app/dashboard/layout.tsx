@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import { Logo } from "@/components/logo";
 
 import styles from "./dashboard.module.css";
@@ -9,7 +11,9 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
     <div className={styles.page}>
       <header className={styles.header}>
         <Logo href="/dashboard" />
-        <DashboardNav />
+        <Suspense fallback={<nav className={styles.nav} />}>
+          <DashboardNav />
+        </Suspense>
         <SignOutButton />
       </header>
 

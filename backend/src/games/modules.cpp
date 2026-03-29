@@ -1,0 +1,111 @@
+#include "anteiku/games/modules.hpp"
+
+#include <algorithm>
+#include <array>
+
+/**
+ * Usings
+ */
+using anteiku::db::Database;
+using anteiku::games::GameDetail;
+
+/**
+ * Constants
+ */
+constexpr std::array<std::string_view, 1> kModules = {"auth"};
+constexpr std::array<std::string_view, 2> kProtocols = {"tcp", "udp"};
+constexpr std::array<std::string_view, 1> kAuthMethods = {"email_password"};
+
+// Only the owner reaches a row, the same query answers for a game of someone else and for no game
+constexpr const char *kOwnedGame = "SELECT 1 FROM games WHERE id = $1 AND owner_id = $2";
+
+namespace
+{
+    bool owns_game(Database &database, const std::string &owner_id, const std::string &game_id)
+    {
+        return !database.query(kOwnedGame, {game_id, owner_id}).empty();
+    }
+} // namespace
+
+/**
+ * Check a module against the list of modules
+ */
+bool anteiku::games::known_module(std::string_view module)
+{
+    return std::ranges::contains(kModules, module);
+}
+
+/**
+ * Check a protocol that a module can ask for
+ */
+bool anteiku::games::known_protocol(std::string_view protocol)
+{
+    return std::ranges::contains(kProtocols, protocol);
+}
+
+/**
+ * Check a sign in method of the auth module
+ */
+bool anteiku::games::known_auth_method(std::string_view method)
+{
+    return std::ranges::contains(kAuthMethods, method);
+}
+
+/**
+ * Get a game of an account
+ */
+std::optional<GameDetail> anteiku::games::find_game(Database &database, const std::string &owner_id, const std::string &game_id)
+{
+    auto rows = database.query("SELECT g.id, g.name, g.genre, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
+                               "COALESCE(m.protocol, 'tcp'), COALESCE(a.enabled, false) "
+                               "FROM games g "
+                               "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = 'auth' "
+                               "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
+                               "WHERE g.id = $1 AND g.owner_id = $2",
+                               {game_id, owner_id});
+
+    if (rows.empty())
+    {
+        return std::nullopt;
+    }
+
+    const auto &row = rows.front();
+
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6] == "t"};
+}
+
+/**
+ * Set the protocol of a module
+ */
+bool anteiku::games::set_module_protocol(Database &database, const std::string &owner_id, const std::string &game_id,
+                                         const std::string &module, const std::string &protocol)
+{
+    if (!owns_game(database, owner_id, game_id))
+    {
+        return false;
+    }
+
+    database.query("INSERT INTO game_modules (game_id, module, protocol) VALUES ($1, $2, $3) "
+                   "ON CONFLICT (game_id, module) DO UPDATE SET protocol = EXCLUDED.protocol",
+                   {game_id, module, protocol});
+
+    return true;
+}
+
+/**
+ * Turn a sign in method on or off
+ */
+bool anteiku::games::set_auth_method(Database &database, const std::string &owner_id, const std::string &game_id,
+                                     const std::string &method, bool enabled)
+{
+    if (!owns_game(database, owner_id, game_id))
+    {
+        return false;
+    }
+
+    database.query("INSERT INTO game_auth_methods (game_id, method, enabled) VALUES ($1, $2, $3) "
+                   "ON CONFLICT (game_id, method) DO UPDATE SET enabled = EXCLUDED.enabled",
+                   {game_id, method, enabled ? "true" : "false"});
+
+    return true;
+}

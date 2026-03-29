@@ -127,14 +127,16 @@ export function GamesPanel({ games, gameLimit }: GamesPanelProps) {
         <ul className={styles.list}>
           {games.map((game) => (
             <li key={game.id}>
-              <span className={styles.badge} style={{ background: tone(game.genre) }} aria-hidden="true">
-                {game.name[0].toUpperCase()}
-              </span>
-              <span className={styles.gameName}>
-                <b>{game.name}</b>
-                <small>Created {createdOn(game.createdAt)}</small>
-              </span>
-              <span className={styles.genre}>{game.genre}</span>
+              <Link href={`/dashboard/games/${game.id}`}>
+                <span className={styles.badge} style={{ background: tone(game.genre) }} aria-hidden="true">
+                  {game.name[0].toUpperCase()}
+                </span>
+                <span className={styles.gameName}>
+                  <b>{game.name}</b>
+                  <small>Created {createdOn(game.createdAt)}</small>
+                </span>
+                <span className={styles.genre}>{game.genre}</span>
+              </Link>
             </li>
           ))}
         </ul>

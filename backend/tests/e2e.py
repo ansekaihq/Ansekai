@@ -60,7 +60,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 opener = urllib.request.build_opener(NoRedirect)
 
 
-def call(method, path, body=None, cookie=None, content_type="application/json"):
+def call(method, path, body=None, cookie=None, content_type="application/json", extra=None):
     data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
     headers = {}
 
@@ -69,6 +69,8 @@ def call(method, path, body=None, cookie=None, content_type="application/json"):
 
     if cookie:
         headers["Cookie"] = cookie
+
+    headers.update(extra or {})
 
     request = urllib.request.Request(BASE + path, data=data, method=method, headers=headers)
 
@@ -228,6 +230,99 @@ def test_game_limit_race():
     check(len(json.loads(call("GET", "/api/games", cookie=cookie)[2])["games"]) == 1, "limit holds under load")
 
 
+def game_detail(cookie, game_id):
+    return json.loads(call("GET", f"/api/game?id={game_id}", cookie=cookie)[2])["game"]
+
+
+def test_modules():
+    owner = new_account("module.owner@example.com")
+    stranger = new_account("module.stranger@example.com")
+    game_id = json.loads(create_game(owner, "Module Game")[2])["game"]["id"]
+    method = {"gameId": game_id, "method": "email_password", "enabled": True}
+    protocol = {"gameId": game_id, "module": "auth", "protocol": "udp"}
+
+    check(call("GET", f"/api/game?id={game_id}")[0] == 401, "game needs a session")
+    check(call("GET", f"/api/game?id={game_id}", cookie=stranger)[0] == 404, "game of someone else")
+    check(call("GET", "/api/game?id=not-a-uuid", cookie=owner)[0] == 404, "bad game id")
+
+    game = game_detail(owner, game_id)
+    check(game["modules"]["auth"]["protocol"] == "tcp", "modules start on tcp")
+    check(game["authMethods"]["emailPassword"] is False, "methods start off")
+    check(len(game["apiKey"]) == 32, "games get a key")
+
+    check(call("POST", "/api/game/module", protocol, cookie=stranger)[0] == 404, "protocol of someone else")
+    check(call("POST", "/api/game/auth-method", method, cookie=stranger)[0] == 404, "method of someone else")
+    check(call("POST", "/api/game/module", protocol)[0] == 401, "protocol needs a session")
+    check(call("POST", "/api/game/module", protocol, cookie=owner, content_type="text/plain")[0] == 400, "protocol from other sites")
+    check(call("POST", "/api/game/module", {**protocol, "protocol": "smoke"}, cookie=owner)[0] == 400, "unknown protocol")
+    check(call("POST", "/api/game/module", {**protocol, "module": "magic"}, cookie=owner)[0] == 400, "unknown module")
+    check(call("POST", "/api/game/auth-method", {**method, "method": "pigeon"}, cookie=owner)[0] == 400, "unknown method")
+    check(call("POST", "/api/game/auth-method", {**method, "enabled": "yes"}, cookie=owner)[0] == 400, "enabled is a boolean")
+
+    check(call("POST", "/api/game/module", protocol, cookie=owner)[0] == 200, "set protocol")
+    check(game_detail(owner, game_id)["modules"]["auth"]["protocol"] == "udp", "protocol is saved")
+    check(call("POST", "/api/game/module", {**protocol, "protocol": "tcp"}, cookie=owner)[0] == 200, "set protocol again")
+    check(game_detail(owner, game_id)["modules"]["auth"]["protocol"] == "tcp", "protocol is updated")
+
+    return owner, game_id
+
+
+def test_players(owner, game_id):
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    account = {"email": "Hero@Example.com", "password": "a good password"}
+
+    def player(path, body, extra=key):
+        return call("POST", f"/api/players/{path}", body, extra=extra)
+
+    check(player("register", account)[0] == 403, "method is off")
+    check(player("login", account)[0] == 403, "login is off too")
+
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "turn method on")
+
+    check(player("register", account, {})[0] == 401, "no key")
+    check(player("register", account, {"X-Anteiku-Key": "wrong"})[0] == 401, "wrong key")
+    check(call("POST", "/api/players/register", account, content_type="text/plain", extra=key)[0] == 400, "player forms of other sites")
+    check(player("register", {**account, "email": "bad"})[0] == 400, "bad player email")
+    check(player("register", {**account, "password": "short"})[0] == 400, "short player password")
+
+    status, _, text = player("register", account)
+    body = json.loads(text)
+    check(status == 201 and body["player"]["email"] == "hero@example.com", "register a player")
+    check("password" not in text, "hash stays on the server")
+    token = {**key, "Authorization": "Bearer " + body["token"]}
+
+    check(call("GET", "/api/players/me", extra=token)[0] == 200, "player session works")
+    check(call("GET", "/api/players/me", extra=key)[0] == 401, "player needs a token")
+    check(call("GET", "/api/players/me", cookie=owner, extra=key)[0] == 401, "panel cookie is no token")
+
+    status, _, text = player("register", account)
+    check(status == 409 and "email_taken" in text, "player email is unique in a game")
+
+    wrong = player("login", {**account, "password": "wrong password"})
+    missing = player("login", {"email": "ghost@example.com", "password": "a good password"})
+    check(wrong[0] == 401 and missing[0] == 401 and wrong[2] == missing[2], "player login errors look the same")
+
+    status, _, text = player("login", account)
+    check(status == 200, "player login")
+    second = {**key, "Authorization": "Bearer " + json.loads(text)["token"]}
+
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "room for a second game")
+    other_id = json.loads(create_game(owner, "Other Game")[2])["game"]["id"]
+    other_key = {"X-Anteiku-Key": game_detail(owner, other_id)["apiKey"]}
+    check(call("GET", "/api/players/me", extra={**other_key, "Authorization": second["Authorization"]})[0] == 401, "token works in one game")
+
+    call("POST", "/api/game/auth-method", {"gameId": other_id, "method": "email_password", "enabled": True}, cookie=owner)
+    check(call("POST", "/api/players/login", account, extra=other_key)[0] == 401, "accounts are per game")
+    check(call("POST", "/api/players/register", account, extra=other_key)[0] == 201, "one email can join two games")
+
+    check(call("POST", "/api/players/logout", extra=second)[0] == 200, "player logout")
+    check(call("GET", "/api/players/me", extra=second)[0] == 401, "player session is closed")
+    check(call("GET", "/api/players/me", extra=token)[0] == 200, "other player session stays")
+
+    call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": False}, cookie=owner)
+    check(player("login", account)[0] == 403, "turning off stops logins")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -338,6 +433,7 @@ def main():
         test_order()
         test_games()
         test_game_limit_race()
+        test_players(*test_modules())
         print("ok")
     finally:
         server.terminate()

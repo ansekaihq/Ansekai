@@ -200,13 +200,19 @@
   list-style: none;
 }
 
-.list li {
+.list a {
   display: flex;
   align-items: center;
   gap: 0.85rem;
   padding: 0.7rem 0.9rem 0.7rem 0.7rem;
   border-radius: 1.25rem;
   background: var(--page);
+  text-decoration: none;
+  transition: transform 300ms var(--ease-out);
+}
+
+.list a:hover {
+  transform: translate3d(0.25rem, 0, 0);
 }
 
 .badge {
@@ -368,8 +374,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .nav a,
+  .list a,
   .create,
   .meter i {
     transition: none;
+  }
+
+  .list a:hover {
+    transform: none;
   }
 }

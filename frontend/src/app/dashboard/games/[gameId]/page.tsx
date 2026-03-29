@@ -1,0 +1,35 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
+
+import { getGame } from "@/lib/auth";
+
+import styles from "./game.module.css";
+
+export const metadata: Metadata = {
+  title: "Game · Anteiku",
+};
+
+async function Home({ params }: { params: Promise<{ gameId: string }> }) {
+  const { gameId } = await params;
+  const game = await getGame(gameId);
+
+  if (!game) {
+    redirect("/dashboard");
+  }
+
+  return (
+    <>
+      <h1 className={styles.title}>{game.name}</h1>
+      <p className={styles.subtitle}>{game.genre}</p>
+    </>
+  );
+}
+
+export default function GameHomePage({ params }: PageProps<"/dashboard/games/[gameId]">) {
+  return (
+    <Suspense fallback={null}>
+      <Home params={params} />
+    </Suspense>
+  );
+}

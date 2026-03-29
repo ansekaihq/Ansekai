@@ -3,6 +3,7 @@
 #include "anteiku/db/database.hpp"
 #include "anteiku/db/migrations.hpp"
 #include "anteiku/games/routes.hpp"
+#include "anteiku/players/routes.hpp"
 #include "anteiku/http/server.hpp"
 
 #include <curl/curl.h>
@@ -37,6 +38,7 @@ int main()
 
         anteiku::auth::add_routes(server.router(), config);
         anteiku::games::add_routes(server.router());
+        anteiku::players::add_routes(server.router());
 
         std::cout << "listening on http://" << config.address << ":" << config.port << std::endl;
 
