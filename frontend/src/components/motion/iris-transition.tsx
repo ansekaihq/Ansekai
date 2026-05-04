@@ -28,7 +28,10 @@ export function IrisTransition() {
         return;
       }
 
-      if (new URL(href, window.location.href).pathname === window.location.pathname) {
+      const target = new URL(href, window.location.href).pathname;
+
+      // Sections of the panel change in place, only leaving a page gets the ink
+      if (target === window.location.pathname || (target.startsWith("/dashboard") && window.location.pathname.startsWith("/dashboard"))) {
         return;
       }
 

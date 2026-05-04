@@ -3,6 +3,7 @@
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/google.hpp"
+#include "anteiku/auth/plans.hpp"
 #include "anteiku/db/database.hpp"
 
 #include <nlohmann/json.hpp>
@@ -45,7 +46,10 @@ namespace
 
     json user_json(const User &user)
     {
-        return {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}};
+        auto limit = anteiku::auth::find_plan(user.plan)->game_limit;
+
+        return {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", user.plan},
+                {"gameLimit", limit ? json(*limit) : json(nullptr)}};
     }
 
     // Answer with the user and start a session in the cookie
@@ -56,12 +60,6 @@ namespace
         return {.status = status,
                 .body = json{{"user", user_json(user)}}.dump(),
                 .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds)}}};
-    }
-
-    // A form of another site can't send this type without asking the browser first
-    bool is_json(const Request &request)
-    {
-        return request.header("Content-Type").starts_with("application/json");
     }
 
     // Read a text field, a missing or wrong one gives empty text
@@ -76,7 +74,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!is_json(request) || !body.is_object())
+        if (!anteiku::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -119,7 +117,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!is_json(request) || !body.is_object())
+        if (!anteiku::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -145,7 +143,7 @@ namespace
 
     Response logout(const Config &config, const Request &request)
     {
-        if (!is_json(request))
+        if (!anteiku::auth::is_json(request))
         {
             return error_response(400, "invalid_request");
         }
@@ -162,8 +160,7 @@ namespace
 
     Response me(const Request &request)
     {
-        std::string_view token = request.cookie(kSessionCookie);
-        auto user = token.empty() ? std::nullopt : anteiku::auth::session_user(anteiku::db::thread_connection(), token);
+        auto user = anteiku::auth::request_user(request);
 
         if (!user)
         {
@@ -233,6 +230,29 @@ namespace
         return response;
     }
 } // namespace
+
+/**
+ * Does the request say that its body is JSON
+ */
+bool anteiku::auth::is_json(const Request &request)
+{
+    return request.header("Content-Type").starts_with("application/json");
+}
+
+/**
+ * Get the user of the session cookie
+ */
+std::optional<User> anteiku::auth::request_user(const Request &request)
+{
+    std::string_view token = request.cookie(kSessionCookie);
+
+    if (token.empty())
+    {
+        return std::nullopt;
+    }
+
+    return anteiku::auth::session_user(anteiku::db::thread_connection(), token);
+}
 
 /**
  * Add the routes of /api/auth

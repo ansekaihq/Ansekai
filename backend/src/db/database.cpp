@@ -10,6 +10,7 @@
  */
 using Database = anteiku::db::Database;
 using DatabaseError = anteiku::db::DatabaseError;
+using Transaction = anteiku::db::Transaction;
 using Rows = anteiku::db::Rows;
 using Value = anteiku::db::Value;
 
@@ -142,6 +143,43 @@ void Database::execute(std::string_view sql)
 void anteiku::db::configure(std::string url)
 {
     g_url = std::move(url);
+}
+
+/**
+ * Begin
+ */
+Transaction::Transaction(Database &database) : database_(database)
+{
+    database_.execute("BEGIN");
+}
+
+/**
+ * Destructor
+ */
+Transaction::~Transaction()
+{
+    if (finished_)
+    {
+        return;
+    }
+
+    // A lost connection undoes the work by itself
+    try
+    {
+        database_.execute("ROLLBACK");
+    }
+    catch (const DatabaseError &)
+    {
+    }
+}
+
+/**
+ * Keep the work
+ */
+void Transaction::commit()
+{
+    database_.execute("COMMIT");
+    finished_ = true;
 }
 
 /**

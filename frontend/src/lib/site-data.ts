@@ -18,10 +18,12 @@ export const panelChart = [38, 42, 40, 47, 55, 52, 61, 68, 64, 73, 79, 76, 84, 9
 
 export const seasonTiers = ["Daily quests", "Limited skins", "Double XP weekend", "Guild war", "Season finale"];
 
-export const plans = [
-  { name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1,000 monthly players", "1 region", "Matchmaking", "100 MB cloud saves", "Community support"] },
-  { name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50,000 monthly players", "3 regions", "Matchmaking", "1 GB cloud saves", "Live ops calendar", "Team roles", "Email support"] },
-  { name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500,000 monthly players", "All regions", "Matchmaking", "10 GB cloud saves", "Live ops calendar", "Team roles", "Audit log", "Priority support"] },
+export type PlanId = "solo" | "studio" | "live";
+
+export const plans: { id: PlanId; name: string; action: string; featured?: boolean; price: string; note: string; perks: string[] }[] = [
+  { id: "solo", name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1,000 monthly players", "1 region", "Matchmaking", "100 MB cloud saves", "Community support"] },
+  { id: "studio", name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50,000 monthly players", "3 regions", "Matchmaking", "1 GB cloud saves", "Live ops calendar", "Team roles", "Email support"] },
+  { id: "live", name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500,000 monthly players", "All regions", "Matchmaking", "10 GB cloud saves", "Live ops calendar", "Team roles", "Audit log", "Priority support"] },
 ];
 
 export const headlineStats = [
@@ -105,3 +107,6 @@ export const questions = [
   { question: "Can I export my data?", answer: "Accounts, saves and economy history can be exported as JSON at any time." },
   { question: "How do regions work?", answer: "Pick the regions for each game. Players land on the closest one that has room." },
 ];
+
+// The backend accepts the same list
+export const gameGenres = ["Action", "Adventure", "Battle royale", "Card game", "Fighting", "MMO", "Racing", "RPG", "Sandbox", "Strategy", "Survival", "Other"];

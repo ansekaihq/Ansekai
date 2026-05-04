@@ -1,0 +1,163 @@
+.page {
+  width: min(100%, 72rem);
+  margin: 0 auto;
+}
+
+.page h1 {
+  font-size: clamp(2.4rem, 5vw, 3.75rem);
+}
+
+.lead {
+  margin-top: 0.4rem;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+}
+
+.message {
+  min-height: 2.75rem;
+  padding: 0.6rem 0;
+  font-weight: 600;
+}
+
+.notice {
+  color: #118150;
+}
+
+.error {
+  color: #c2334d;
+}
+
+.plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  list-style: none;
+}
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  padding: 1.6rem;
+  border: 2px solid transparent;
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.active {
+  border-color: var(--brand);
+}
+
+.plan h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 1.5rem;
+}
+
+.plan h2 span {
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-family: var(--body);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.price {
+  margin-top: 0.5rem;
+  font-family: var(--display);
+  font-size: 3.25rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.note {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.perks {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 0.5rem;
+  margin: 1.25rem 0 1.5rem;
+  list-style: none;
+}
+
+.perks li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.perks li::before {
+  content: "✓";
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  color: var(--brand);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.choose {
+  padding: 0.95rem 1.25rem;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 220ms ease,
+    color 220ms ease,
+    transform 220ms var(--ease-out);
+}
+
+.choose:hover:not(:disabled) {
+  background: var(--ink);
+  color: #fff;
+  transform: scale(1.02);
+}
+
+.choose:disabled {
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+.up {
+  background: var(--brand);
+  color: #fff;
+}
+
+.billing {
+  margin-top: 1.25rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  text-align: center;
+}
+
+@media (max-width: 860px) {
+  .plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choose {
+    transition: none;
+  }
+
+  .choose:hover:not(:disabled) {
+    transform: none;
+  }
+}

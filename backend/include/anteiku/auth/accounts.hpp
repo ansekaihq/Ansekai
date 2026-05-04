@@ -13,6 +13,7 @@ namespace anteiku::auth
         std::string id;
         std::string email;
         std::string display_name;
+        std::string plan;
     };
 
     // Result of a Google login

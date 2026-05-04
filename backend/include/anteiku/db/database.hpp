@@ -52,6 +52,27 @@ namespace anteiku::db
         pg_conn *connection_;
     };
 
+    // Everything until commit() happens at once, leaving the scope without it undoes the work
+    class Transaction
+    {
+    public:
+        // Begin
+        explicit Transaction(Database &database);
+
+        // Destructor
+        ~Transaction();
+
+        Transaction(const Transaction &) = delete;
+        Transaction &operator=(const Transaction &) = delete;
+
+        // Keep the work
+        void commit();
+
+    private:
+        Database &database_;
+        bool finished_ = false;
+    };
+
     // Set the address that thread_connection() uses
     void configure(std::string url);
 

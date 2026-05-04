@@ -23,7 +23,7 @@ namespace
 {
     User user_from(const anteiku::db::Row &row)
     {
-        return {*row[0], *row[1], *row[2]};
+        return {*row[0], *row[1], *row[2], *row[3]};
     }
 
     // Costs as much as a real check, so the time of a login doesn't tell if an email has an account
@@ -64,7 +64,7 @@ std::optional<User> anteiku::auth::create_user(Database &database, const std::st
     try
     {
         auto rows = database.query("INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) "
-                                   "RETURNING id, email, display_name",
+                                   "RETURNING id, email, display_name, plan",
                                    {email, display_name, hash_password(password)});
 
         return user_from(rows.front());
@@ -85,15 +85,15 @@ std::optional<User> anteiku::auth::create_user(Database &database, const std::st
  */
 std::optional<User> anteiku::auth::verify_login(Database &database, const std::string &email, const std::string &password)
 {
-    auto rows = database.query("SELECT id, email, display_name, password_hash FROM users WHERE email = $1", {email});
+    auto rows = database.query("SELECT id, email, display_name, plan, password_hash FROM users WHERE email = $1", {email});
 
-    if (rows.empty() || !rows.front()[3])
+    if (rows.empty() || !rows.front()[4])
     {
         waste_password_check(password);
         return std::nullopt;
     }
 
-    if (!verify_password(password, *rows.front()[3]))
+    if (!verify_password(password, *rows.front()[4]))
     {
         return std::nullopt;
     }
@@ -107,7 +107,7 @@ std::optional<User> anteiku::auth::verify_login(Database &database, const std::s
 anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const std::string &google_id,
                                                       const std::string &email, const std::string &display_name, User &user)
 {
-    auto rows = database.query("SELECT u.id, u.email, u.display_name FROM identities i "
+    auto rows = database.query("SELECT u.id, u.email, u.display_name, u.plan FROM identities i "
                                "JOIN users u ON u.id = i.user_id "
                                "WHERE i.provider = 'google' AND i.provider_user_id = $1",
                                {google_id});
@@ -123,7 +123,7 @@ anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const 
     try
     {
         rows = database.query("INSERT INTO users (email, display_name) VALUES ($1, $2) "
-                              "RETURNING id, email, display_name",
+                              "RETURNING id, email, display_name, plan",
                               {email, display_name});
 
         user = user_from(rows.front());
@@ -166,7 +166,7 @@ std::string anteiku::auth::create_session(Database &database, const std::string 
  */
 std::optional<User> anteiku::auth::session_user(Database &database, std::string_view token)
 {
-    auto rows = database.query("SELECT u.id, u.email, u.display_name FROM sessions s "
+    auto rows = database.query("SELECT u.id, u.email, u.display_name, u.plan FROM sessions s "
                                "JOIN users u ON u.id = s.user_id "
                                "WHERE s.token_hash = $1 AND s.expires_at > now()",
                                {sha256_hex(token)});

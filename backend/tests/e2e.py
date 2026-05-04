@@ -144,6 +144,90 @@ def test_accounts():
     check(call("GET", "/api/auth/me", cookie=cookie)[0] == 200, "other session stays")
 
 
+def new_account(email):
+    status, headers, text = call("POST", "/api/auth/register", {"email": email, "password": "a good password"})
+    check(status == 201, f"register for games, got {status} {text}")
+
+    return session_cookie(headers)
+
+
+def create_game(cookie, name, genre="RPG"):
+    return call("POST", "/api/games", {"name": name, "genre": genre}, cookie=cookie)
+
+
+def test_games():
+    cookie = new_account("game.owner@example.com")
+
+    check(call("GET", "/api/games")[0] == 401, "games need a session")
+    check(call("POST", "/api/games", {"name": "x", "genre": "RPG"})[0] == 401, "creating needs a session")
+    check(call("POST", "/api/plan", {"plan": "live"})[0] == 401, "plans need a session")
+
+    me = json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
+    check(me["plan"] == "solo" and me["gameLimit"] == 1, "accounts start on solo")
+    check(json.loads(call("GET", "/api/games", cookie=cookie)[2])["games"] == [], "no games at first")
+
+    check(create_game(cookie, "   ")[0] == 400, "empty name")
+    check(create_game(cookie, "x" * 61)[0] == 400, "long name")
+    check(create_game(cookie, "bad\nname")[0] == 400, "control characters")
+    check(create_game(cookie, "Fine", "Knitting")[0] == 400, "unknown genre")
+    check(call("POST", "/api/games", {"name": "x", "genre": "RPG"}, cookie=cookie, content_type="text/plain")[0] == 400, "forms of other sites")
+
+    status, _, text = create_game(cookie, "  Ashen Pact  ")
+    check(status == 201 and json.loads(text)["game"]["name"] == "Ashen Pact", "create a game")
+
+    status, _, text = create_game(cookie, "Second")
+    check(status == 403 and "game_limit" in text, "solo limit")
+
+    check(call("POST", "/api/plan", {"plan": "gold"}, cookie=cookie)[0] == 400, "unknown plan")
+    check(call("POST", "/api/plan", {"plan": "studio"}, cookie=cookie, content_type="text/plain")[0] == 400, "plan from other sites")
+    check(call("POST", "/api/plan", {"plan": "studio"}, cookie=cookie)[0] == 200, "upgrade")
+    me = json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
+    check(me["plan"] == "studio" and me["gameLimit"] == 5, "plan is saved")
+
+    status, _, text = create_game(cookie, "ashen pact")
+    check(status == 409 and "name_taken" in text, "names ignore case")
+    check(create_game(cookie, "Second")[0] == 201, "room after the upgrade")
+
+    games = json.loads(call("GET", "/api/games", cookie=cookie)[2])["games"]
+    check([game["name"] for game in games] == ["Second", "Ashen Pact"], "newest game first")
+    check(games[0]["createdAt"].endswith("Z"), "dates are in UTC")
+
+    status, _, text = call("POST", "/api/plan", {"plan": "solo"}, cookie=cookie)
+    check(status == 409 and "too_many_games" in text, "downgrade keeps the games")
+    check(json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["plan"] == "studio", "refused downgrade changes nothing")
+
+    other = new_account("game.other@example.com")
+    check(json.loads(call("GET", "/api/games", cookie=other)[2])["games"] == [], "games are private")
+    check(create_game(other, "Ashen Pact")[0] == 201, "two accounts can use one name")
+
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=cookie)[0] == 200, "live plan")
+    me = json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
+    check(me["gameLimit"] is None, "live has no limit")
+
+    text = "'; DROP TABLE games; --"
+    check(create_game(cookie, text)[0] == 201, "injection is only a name")
+    check(len(json.loads(call("GET", "/api/games", cookie=cookie)[2])["games"]) == 3, "table survives")
+
+
+def test_game_limit_race():
+    cookie = new_account("game.racer@example.com")
+    results = []
+
+    def attempt(index):
+        results.append(create_game(cookie, f"Game {index}")[0])
+
+    threads = [threading.Thread(target=attempt, args=(index,)) for index in range(8)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join()
+
+    check(results.count(201) == 1 and results.count(403) == 7, "the last place goes to one request")
+    check(len(json.loads(call("GET", "/api/games", cookie=cookie)[2])["games"]) == 1, "limit holds under load")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -252,6 +336,8 @@ def main():
         test_sql_injection()
         test_google()
         test_order()
+        test_games()
+        test_game_limit_race()
         print("ok")
     finally:
         server.terminate()

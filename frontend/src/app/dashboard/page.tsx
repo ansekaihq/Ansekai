@@ -1,51 +1,75 @@
 import type { Metadata } from "next";
 import Image from "next/image";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { Logo } from "@/components/logo";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, getGames } from "@/lib/auth";
+import { plans } from "@/lib/site-data";
 
 import styles from "./dashboard.module.css";
-import { SignOutButton } from "./sign-out-button";
+import { GamesPanel } from "./games-panel";
 
 export const metadata: Metadata = {
-  title: "Dashboard · Anteiku",
+  title: "Games · Anteiku",
 };
 
-async function Welcome() {
+async function Overview() {
   const user = await getCurrentUser();
 
   if (!user) {
     redirect("/login");
   }
 
-  return (
-    <section className={styles.welcome}>
-      <Image className={styles.guide} src="/characters/mage.webp" width={626} height={808} alt="" priority />
+  const games = await getGames();
+  const plan = plans.find((item) => item.id === user.plan) ?? plans[0];
+  const used = user.gameLimit === null ? 0 : Math.min(games.length / user.gameLimit, 1);
 
-      <div>
-        <h1 className={styles.title}>Welcome</h1>
-        <p className={styles.name}>{user.displayName}</p>
-        <p className={styles.email}>{user.email}</p>
+  return (
+    <>
+      <div className={styles.greeting}>
+        <h1>Welcome, {user.displayName}</h1>
+        <p>{user.email}</p>
       </div>
-    </section>
+
+      <div className={styles.overview}>
+        <GamesPanel games={games} gameLimit={user.gameLimit} />
+
+        <aside className={styles.planCard}>
+          <Image className={styles.guide} src="/characters/mage.webp" width={626} height={808} alt="" priority />
+
+          <small>Your plan</small>
+          <h2>{plan.name}</h2>
+          <p className={styles.planPrice}>
+            {plan.price} <span>{plan.note}</span>
+          </p>
+
+          {user.gameLimit === null ? (
+            <p className={styles.usage}>{games.length} games, no limit</p>
+          ) : (
+            <>
+              <p className={styles.usage}>
+                {games.length} of {user.gameLimit} games used
+              </p>
+              <div className={styles.meter} role="img" aria-label={`${games.length} of ${user.gameLimit} games used`}>
+                <i style={{ width: `${used * 100}%` }} />
+              </div>
+            </>
+          )}
+
+          <Link className={`button ${styles.planLink}`} href="/dashboard/plans">
+            {user.plan === "live" ? "Change plan" : "Upgrade plan"}
+          </Link>
+        </aside>
+      </div>
+    </>
   );
 }
 
 export default function DashboardPage() {
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <Logo href="/dashboard" />
-        <SignOutButton />
-      </header>
-
-      <main className={styles.main}>
-        <Suspense fallback={<section className={styles.welcome} />}>
-          <Welcome />
-        </Suspense>
-      </main>
-    </div>
+    <Suspense fallback={null}>
+      <Overview />
+    </Suspense>
   );
 }
