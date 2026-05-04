@@ -1,17 +1,10 @@
 .logo {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-family: var(--display);
-  font-size: 1.45rem;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.01em;
-  text-decoration: none;
 }
 
 .mark {
   display: block;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 2.25rem;
+  height: 2.25rem;
 }
