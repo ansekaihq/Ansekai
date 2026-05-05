@@ -12,8 +12,6 @@ import styles from "./model-stage.module.css";
 
 type ModelStageProps = {
   model: ModelName;
-  clip?: string;
-  lookAway?: boolean;
   className?: string;
 };
 
@@ -21,16 +19,9 @@ const fadeSeconds = 0.35;
 const riseSeconds = 0.8;
 
 // One glTF model in its own scene, lit the way the three.js examples light theirs
-export function ModelStage({ model, clip, lookAway = false, className = "" }: ModelStageProps) {
+export function ModelStage({ model, className = "" }: ModelStageProps) {
   const holder = useRef<HTMLDivElement>(null);
-  const away = useRef(lookAway);
-  const wanted = useRef(clip);
   const [shown, setShown] = useState(false);
-
-  useEffect(() => {
-    away.current = lookAway;
-    wanted.current = clip;
-  });
 
   useEffect(() => {
     const node = holder.current;
@@ -77,10 +68,6 @@ export function ModelStage({ model, clip, lookAway = false, className = "" }: Mo
       const pivot = new THREE.Group();
       scene.add(pivot);
 
-      let mixer: THREE.AnimationMixer | null = null;
-      let actions: Record<string, THREE.AnimationAction> = {};
-      let playing: THREE.AnimationAction | null = null;
-      let head: THREE.Object3D | null = null;
       let cells: { cell: THREE.Object3D; y: number; delay: number }[] = [];
       let age = reduced ? 100 : 0;
 
@@ -114,17 +101,6 @@ export function ModelStage({ model, clip, lookAway = false, className = "" }: Mo
         pivot.rotation.y = look.x * 0.45;
         pivot.rotation.x = look.y * 0.08;
 
-        const wish = wanted.current ?? preset.clip;
-        const next = wish ? actions[wish] : undefined;
-
-        if (next && next !== playing) {
-          next.reset().fadeIn(0.3).play();
-          playing?.fadeOut(0.3);
-          playing = next;
-        }
-
-        mixer?.update(delta);
-
         age += delta;
 
         for (const { cell, y, delay } of cells) {
@@ -133,12 +109,6 @@ export function ModelStage({ model, clip, lookAway = false, className = "" }: Mo
 
           cell.scale.setScalar(Math.max(eased, 0.001));
           cell.position.y = y - (1 - eased) * 2 + (cell.name.startsWith("cloud") ? Math.sin(age * 0.6 + delay * 9) * 0.25 : 0);
-        }
-
-        // The head turns after the clip, so it looks around while the body keeps moving
-        if (head) {
-          head.rotation.y += away.current ? 2.2 : look.x * 1.5;
-          head.rotation.x += away.current ? 0 : look.y * 0.7;
         }
 
         renderer.render(scene, camera);
@@ -213,11 +183,6 @@ export function ModelStage({ model, clip, lookAway = false, className = "" }: Mo
           scene.add(floor);
         }
 
-        if (gltf.animations.length > 0) {
-          mixer = new THREE.AnimationMixer(root);
-          actions = Object.fromEntries(gltf.animations.map((animation) => [animation.name, mixer!.clipAction(animation)]));
-        }
-
         if (preset.rise) {
           cells = root.children[0].children.map((cell) => ({ cell, y: cell.position.y, delay: cell.position.length() * 0.09 }));
 
@@ -228,8 +193,6 @@ export function ModelStage({ model, clip, lookAway = false, className = "" }: Mo
             });
           }
         }
-
-        head = model === "robot" ? root.getObjectByName("Head") ?? null : null;
 
         resize();
         draw();

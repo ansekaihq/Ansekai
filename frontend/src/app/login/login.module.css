@@ -24,14 +24,30 @@
 
 .guide {
   position: absolute;
-  top: -11.1rem;
-  right: 1.5rem;
-  width: 10rem;
-  height: 11.6rem;
+  top: -8.5rem;
+  right: 2rem;
+  width: auto;
+  height: 12rem;
   pointer-events: none;
+  transition: transform 500ms var(--ease-out);
+}
+
+.ducked {
+  transform: translate3d(0, 6.5rem, 0);
+}
+
+.hopping {
+  animation: hop 520ms ease-in-out infinite alternate;
+}
+
+@keyframes hop {
+  to {
+    transform: translate3d(0, -0.6rem, 0);
+  }
 }
 
 .card {
+  position: relative;
   padding: clamp(1.4rem, 4vw, 2rem);
   border-radius: 2rem;
   background: var(--card);
@@ -188,5 +204,13 @@
   .google,
   .collapse {
     transition: none;
+  }
+
+  .guide {
+    transition: none;
+  }
+
+  .hopping {
+    animation: none;
   }
 }

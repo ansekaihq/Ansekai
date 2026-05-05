@@ -300,7 +300,7 @@ export default function LandingPage() {
         <span>Anteiku</span>
         <span>Games, studios, people, code and figures here are samples, except the engine numbers.</span>
         <span>
-          Art: Medieval Hexagon and Adventurers packs by Kay Lousberg (CC0), RobotExpressive by Tomás Laulhé (CC0).
+          Art: Medieval Hexagon and Adventurers packs by Kay Lousberg (CC0).
         </span>
       </footer>
     </>

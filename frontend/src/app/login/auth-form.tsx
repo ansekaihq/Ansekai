@@ -1,9 +1,9 @@
 "use client";
 
+import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
-import { ModelStage } from "@/components/world/model-stage";
 
 import styles from "./login.module.css";
 
@@ -73,10 +73,15 @@ export function AuthForm() {
 
   return (
     <div className={styles.wrap}>
-      {/* The guide turns its back while a password is being typed */}
-      <div className={styles.guide}>
-        <ModelStage model="robot" clip={pending ? "Dance" : "Idle"} lookAway={typingPassword && !showPassword} />
-      </div>
+      {/* The knight ducks behind the card while a password is being typed */}
+      <Image
+        className={`${styles.guide} ${typingPassword && !showPassword ? styles.ducked : ""} ${pending ? styles.hopping : ""}`}
+        src="/characters/knight.webp"
+        width={454}
+        height={708}
+        alt=""
+        priority
+      />
 
       <div className={styles.card}>
       <h1 className={styles.title}>{signingUp ? "Join Anteiku" : "Welcome back"}</h1>

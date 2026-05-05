@@ -1,43 +1,40 @@
-/* A small hole with a huge shadow around it, scaling it never repaints the page */
+/* A solid circle moved only by transform, it stays smooth while the next page is being built */
 .iris {
   position: fixed;
-  top: 50%;
-  left: 50%;
   z-index: 100;
-  width: 200px;
-  height: 200px;
-  margin: -100px 0 0 -100px;
+  display: none;
   border-radius: 50%;
-  box-shadow: 0 0 0 300vmax var(--ink);
-  transform: scale(14);
-  opacity: 0;
+  background: var(--ink);
   pointer-events: none;
+  will-change: transform;
 }
 
 .iris[data-state="closing"] {
-  opacity: 1;
-  animation: close 520ms cubic-bezier(0.65, 0, 0.35, 1) both;
+  display: block;
+  animation: close 480ms cubic-bezier(0.65, 0, 0.35, 1) both;
 }
 
 .iris[data-state="opening"] {
-  opacity: 1;
-  animation: open 620ms cubic-bezier(0.65, 0, 0.35, 1) both;
+  display: block;
+  animation: open 560ms cubic-bezier(0.65, 0, 0.35, 1) both;
 }
 
 @keyframes close {
   from {
-    transform: scale(14);
-  }
-  to {
     transform: scale(0);
+  }
+
+  to {
+    transform: scale(1);
   }
 }
 
 @keyframes open {
   from {
-    transform: scale(0);
+    transform: scale(1);
   }
+
   to {
-    transform: scale(14);
+    transform: scale(0);
   }
 }

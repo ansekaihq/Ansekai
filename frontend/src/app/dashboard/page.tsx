@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { Logo } from "@/components/logo";
-import { ModelStage } from "@/components/world/model-stage";
 import { getCurrentUser } from "@/lib/auth";
 
 import styles from "./dashboard.module.css";
@@ -22,9 +22,7 @@ async function Welcome() {
 
   return (
     <section className={styles.welcome}>
-      <div className={styles.guide}>
-        <ModelStage model="robot" clip="Wave" />
-      </div>
+      <Image className={styles.guide} src="/characters/mage.webp" width={626} height={808} alt="" priority />
 
       <div>
         <h1 className={styles.title}>Welcome</h1>
