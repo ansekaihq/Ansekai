@@ -115,13 +115,13 @@
 .character {
   position: absolute;
   left: 50%;
-  bottom: 0;
+  bottom: 0.6rem;
   width: auto;
-  height: 16.5rem;
+  height: 17rem;
   max-width: 100%;
   object-fit: contain;
   object-position: bottom;
-  filter: drop-shadow(0 0.4rem 0.8rem rgba(23, 21, 31, 0.16));
+  filter: drop-shadow(0 0.5rem 0.7rem rgba(23, 21, 31, 0.2));
   transform: translateX(-50%);
   transform-origin: bottom;
   transition: transform 500ms var(--ease-out);

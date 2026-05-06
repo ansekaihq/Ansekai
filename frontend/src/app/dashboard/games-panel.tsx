@@ -119,7 +119,7 @@ export function GamesPanel({ games, gameLimit }: GamesPanelProps) {
 
       {games.length === 0 ? (
         <div className={styles.empty}>
-          <Image src="/characters/ghost.webp" width={225} height={225} alt="" />
+          <Image src="/characters/empty.webp" width={709} height={900} alt="" />
           <h3>No games yet</h3>
           <p>Create your first game and it will show up here.</p>
         </div>

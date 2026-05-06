@@ -181,7 +181,7 @@
 
 .empty img {
   width: auto;
-  height: 11rem;
+  height: 13rem;
   margin-bottom: 1rem;
 }
 
@@ -253,10 +253,10 @@
   font-weight: 600;
 }
 
-/* The astronaut stands behind the top edge of the card */
+/* The captain stands behind the top edge of the card */
 .planCard {
   position: relative;
-  margin-top: 6rem;
+  margin-top: 8rem;
   padding: 1.5rem;
   border-radius: 2rem;
   background: var(--ink);
@@ -265,11 +265,11 @@
 
 .guide {
   position: absolute;
-  top: -8.5rem;
+  top: -9.5rem;
   right: 1rem;
   z-index: -1;
   width: auto;
-  height: 11rem;
+  height: 14rem;
 }
 
 .overview {
