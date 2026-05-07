@@ -1,7 +1,7 @@
 .logo {
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.35rem;
   font-family: var(--display);
   font-size: 1.45rem;
   font-weight: 700;
@@ -12,8 +12,6 @@
 
 .mark {
   display: block;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: 50%;
-  background: conic-gradient(from 210deg, var(--brand) 0 300deg, transparent 300deg);
+  width: 1.75rem;
+  height: 1.75rem;
 }
