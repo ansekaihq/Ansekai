@@ -259,49 +259,10 @@
   transform: scale(1.15) rotate(-8deg);
 }
 
-/* A minimap with the closing circle of a battle royale */
 .radar {
   display: flex;
   flex-direction: column;
-  background: #10231f;
-  color: #fff;
-}
-
-.minimap {
-  position: relative;
-  flex: 1;
-  width: 100%;
-  min-height: 15rem;
-  margin-bottom: 1rem;
-  overflow: hidden;
-  border-radius: 50%;
-  aspect-ratio: 1;
-  background: radial-gradient(circle, #1f4a3f, #15332c);
-}
-
-.minimap i {
-  position: absolute;
-  width: 0.7rem;
-  height: 0.7rem;
-  margin: -0.35rem;
-  border-radius: 50%;
-  background: #7ff0c1;
-}
-
-.zone {
-  position: absolute;
-  inset: 14%;
-  border: 3px solid #fff;
-  border-radius: 50%;
-  animation: zone 7s ease-in-out infinite alternate;
-}
-
-.sweep {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(rgba(127, 240, 193, 0.4), transparent 22%);
-  animation: sweep 4s linear infinite;
+  background: var(--card);
 }
 
 /* The two bars at the corner of every RPG screen */
@@ -723,18 +684,6 @@
   font-size: 0.88rem;
 }
 
-@keyframes sweep {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes zone {
-  to {
-    transform: scale(0.72) translate3d(8%, -6%, 0);
-  }
-}
-
 @media (max-width: 960px) {
   .crew {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -809,11 +758,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .zone,
-  .sweep {
-    animation: none;
-  }
-
   .vs,
   .cards span,
   .character,

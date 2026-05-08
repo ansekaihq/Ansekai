@@ -16,14 +16,6 @@ export const panelGames = [
 
 export const panelChart = [38, 42, 40, 47, 55, 52, 61, 68, 64, 73, 79, 76, 84, 92, 88, 95, 100, 94, 86, 90, 82, 74, 70, 66];
 
-export const regions = [
-  { name: "Frankfurt", ping: "11 ms", x: 50, y: 34 },
-  { name: "Virginia", ping: "18 ms", x: 27, y: 42 },
-  { name: "Tokyo", ping: "14 ms", x: 84, y: 40 },
-  { name: "Singapore", ping: "27 ms", x: 74, y: 62 },
-  { name: "Sao Paulo", ping: "34 ms", x: 34, y: 72 },
-];
-
 export const seasonTiers = ["Daily quests", "Limited skins", "Double XP weekend", "Guild war", "Season finale"];
 
 export const plans = [
@@ -50,17 +42,6 @@ export const sampleGames = [
   { name: "Iron Pigeons", genre: "Fighting" },
   { name: "Mossfall", genre: "Adventure" },
   { name: "Dropzone Sigma", genre: "Battle royale" },
-];
-
-export const genres = [
-  { name: "Battle royale", players: "100", tick: "30 Hz", tone: "#ffe0d2" },
-  { name: "Fighting", players: "2", tick: "60 Hz", tone: "#e4dff7" },
-  { name: "Racing", players: "12", tick: "60 Hz", tone: "#d5e9f6" },
-  { name: "MMO", players: "5,000", tick: "10 Hz", tone: "#dbf3e0" },
-  { name: "Card game", players: "2 to 8", tick: "Turn based", tone: "#fbeccb" },
-  { name: "Sandbox", players: "64", tick: "20 Hz", tone: "#d6f1ee" },
-  { name: "Tactics", players: "4", tick: "Turn based", tone: "#f6dfe9" },
-  { name: "Co-op horror", players: "4", tick: "30 Hz", tone: "#e3e3ee" },
 ];
 
 // Thousands of players, one reading every half hour from 18:00

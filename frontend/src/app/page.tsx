@@ -8,15 +8,15 @@ import { CodeTabs } from "@/components/site/code-tabs";
 import { Faq } from "@/components/site/faq";
 import { GameMarquee } from "@/components/site/game-marquee";
 import { Gauge } from "@/components/site/gauge";
-import { GenreGrid } from "@/components/site/genre-grid";
 import { LaunchChart } from "@/components/site/launch-chart";
 import { NetworkStatus } from "@/components/site/network-status";
+import { ServerBrowser } from "@/components/site/server-browser";
 import { StartLink } from "@/components/site/start-link";
 import { StatStrip } from "@/components/site/stat-strip";
 import { Stories } from "@/components/site/stories";
 import { ModelStage } from "@/components/world/model-stage";
 import { ScrollWorld } from "@/components/world/scroll-world";
-import { crew, panelChart, panelGames, plans, regions, seasonTiers } from "@/lib/site-data";
+import { crew, panelChart, panelGames, plans, seasonTiers } from "@/lib/site-data";
 
 import styles from "./page.module.css";
 
@@ -78,10 +78,6 @@ export default function LandingPage() {
               </li>
             ))}
           </ul>
-
-          <Reveal>
-            <GenreGrid />
-          </Reveal>
         </section>
 
         <section id="features" className={styles.section}>
@@ -108,13 +104,7 @@ export default function LandingPage() {
 
             <Reveal delay={80} className={styles.radarCell}>
               <div className={styles.radar}>
-                <div className={styles.minimap} aria-hidden="true">
-                  <span className={styles.zone} />
-                  <span className={styles.sweep} />
-                  {regions.map((region) => (
-                    <i key={region.name} style={{ left: `${region.x}%`, top: `${region.y}%` }} />
-                  ))}
-                </div>
+                <ServerBrowser />
                 <h3>Global regions</h3>
                 <p>Players land on the closest server.</p>
               </div>
