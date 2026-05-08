@@ -24,16 +24,16 @@
 
 .guide {
   position: absolute;
-  top: -8.5rem;
+  top: -7.2rem;
   right: 2rem;
   width: auto;
-  height: 12rem;
+  height: 8.5rem;
   pointer-events: none;
   transition: transform 500ms var(--ease-out);
 }
 
 .ducked {
-  transform: translate3d(0, 6.5rem, 0);
+  transform: translate3d(0, 4.8rem, 0);
 }
 
 .hopping {

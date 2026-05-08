@@ -73,12 +73,12 @@ export function AuthForm() {
 
   return (
     <div className={styles.wrap}>
-      {/* The knight ducks behind the card while a password is being typed */}
+      {/* The fox ducks behind the card while a password is being typed */}
       <Image
         className={`${styles.guide} ${typingPassword && !showPassword ? styles.ducked : ""} ${pending ? styles.hopping : ""}`}
-        src="/characters/knight.webp"
-        width={454}
-        height={708}
+        src="/characters/fox.webp"
+        width={216}
+        height={224}
         alt=""
         priority
       />

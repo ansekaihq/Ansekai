@@ -1,10 +1,10 @@
 // Sample figures for the landing page, only the Kagune numbers are measured
 
 export const crew = [
-  { image: "/characters/barbarian.webp", width: 386, height: 710, title: "Action", text: "Lobbies, invites and quick rounds with friends.", tone: "#ffe0d2" },
-  { image: "/characters/knight.webp", width: 454, height: 708, title: "Adventure", text: "Saves and worlds that are still there tomorrow.", tone: "#d5e9f6" },
-  { image: "/characters/mage.webp", width: 626, height: 808, title: "RPG", text: "Guilds, inventories and progress on every account.", tone: "#e4dff7" },
-  { image: "/characters/rogue.webp", width: 488, height: 631, title: "Survival", text: "Shared bases, loot and wipes on your schedule.", tone: "#dbf3e0" },
+  { image: "/characters/ninja.webp", width: 201, height: 224, title: "Action", text: "Lobbies, invites and quick rounds with friends.", tone: "#ffe0d2" },
+  { image: "/characters/elf.webp", width: 176, height: 223, title: "Adventure", text: "Saves and worlds that are still there tomorrow.", tone: "#d5e9f6" },
+  { image: "/characters/mage.webp", width: 199, height: 224, title: "RPG", text: "Guilds, inventories and progress on every account.", tone: "#e4dff7" },
+  { image: "/characters/zombie.webp", width: 230, height: 216, title: "Survival", text: "Shared bases, loot and wipes on your schedule.", tone: "#dbf3e0" },
 ] as const;
 
 export const panelGames = [

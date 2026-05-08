@@ -295,7 +295,7 @@ export default function LandingPage() {
         <span>Anteiku</span>
         <span>Games, studios, people, code and figures here are samples, except the engine numbers.</span>
         <span>
-          Art: Medieval Hexagon and Adventurers packs by Kay Lousberg (CC0).
+          Art: Medieval Hexagon pack by Kay Lousberg (CC0), Fluent Emoji by Microsoft (MIT).
         </span>
       </footer>
     </>

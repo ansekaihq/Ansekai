@@ -94,7 +94,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1rem;
-  margin-top: 7rem;
+  margin-top: 6rem;
 }
 
 .crew .member {
@@ -106,7 +106,7 @@
 
 .portrait {
   position: relative;
-  height: 14rem;
+  height: 12.5rem;
   margin-bottom: 1rem;
   border-radius: 1.5rem;
 }
@@ -115,18 +115,20 @@
 .character {
   position: absolute;
   left: 50%;
-  bottom: 0.5rem;
+  bottom: 0;
   width: auto;
-  height: 19.5rem;
-  max-width: 105%;
+  height: 16.5rem;
+  max-width: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 0.7rem 0.6rem rgba(23, 21, 31, 0.2));
+  object-position: bottom;
+  filter: drop-shadow(0 0.4rem 0.8rem rgba(23, 21, 31, 0.16));
   transform: translateX(-50%);
+  transform-origin: bottom;
   transition: transform 500ms var(--ease-out);
 }
 
 .member:hover .character {
-  transform: translateX(-50%) translateY(-0.6rem) scale(1.06);
+  transform: translateX(-50%) scale(1.06);
 }
 
 .member h3,
