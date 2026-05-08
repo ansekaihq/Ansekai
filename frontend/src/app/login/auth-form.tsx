@@ -1,9 +1,11 @@
 "use client";
 
 import Image from "next/image";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+
+import { irisNavigate } from "@/components/motion/iris-navigate";
 
 import styles from "./login.module.css";
 
@@ -23,7 +25,6 @@ const errorMessages: Record<string, string> = {
 const defaultError = "Something went wrong. Try again.";
 
 export function AuthForm() {
-  const router = useRouter();
   const redirectError = useSearchParams().get("error");
 
   const [mode, setMode] = useState<Mode>("signin");
@@ -57,8 +58,7 @@ export function AuthForm() {
       });
 
       if (response.ok) {
-        router.replace("/dashboard");
-        router.refresh();
+        irisNavigate("/dashboard");
         return;
       }
 

@@ -1,12 +1,12 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
+
+import { irisNavigate } from "@/components/motion/iris-navigate";
 
 import styles from "./dashboard.module.css";
 
 export function SignOutButton() {
-  const router = useRouter();
   const [pending, setPending] = useState(false);
 
   async function signOut() {
@@ -18,8 +18,7 @@ export function SignOutButton() {
         headers: { "Content-Type": "application/json" },
       });
     } finally {
-      router.replace("/");
-      router.refresh();
+      irisNavigate("/");
     }
   }
 
