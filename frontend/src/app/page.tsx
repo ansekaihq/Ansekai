@@ -43,11 +43,6 @@ export default function LandingPage() {
             <h1 className={styles.headline}>One backend for every kind of world</h1>
           </Reveal>
 
-          <Reveal delay={100} className={styles.heroSide}>
-            <p>Servers, matchmaking, player data and a panel to run them, whatever you&apos;re building.</p>
-            <StartLink label="Start building" />
-          </Reveal>
-
           <Reveal delay={180} className={styles.heroStage}>
             <ModelStage model="world" />
           </Reveal>

@@ -37,14 +37,11 @@
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: 1.5rem 3rem;
-  align-items: end;
+  gap: 1.5rem;
   padding-top: clamp(2.5rem, 6vw, 4.5rem);
 }
 
 .heroStage {
-  grid-column: 1 / -1;
   height: clamp(26rem, 68vh, 46rem);
   overflow: hidden;
   border-radius: 2.5rem;
@@ -53,16 +50,6 @@
 
 .headline {
   font-size: clamp(2.9rem, 5.6vw, 4.9rem);
-}
-
-.heroSide {
-  padding-bottom: 0.5rem;
-}
-
-.heroSide p {
-  margin-bottom: 1.1rem;
-  color: var(--ink-soft);
-  font-size: 1.1rem;
 }
 
 .section {
@@ -707,7 +694,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .hero,
   .split,
   .lead {
     grid-template-columns: minmax(0, 1fr);
