@@ -15,9 +15,12 @@ use crate::engine::config::config;
 
 /**
  * Thread structure
+ * Thread object can clonning and can writeable to terminal
  */
-struct Thread {
+#[derive(Debug, Clone)]
+ pub struct Thread {
     id: Option<thread::ThreadId>,
+    index: Option<i32>
 }
 
 impl Thread {
