@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# io-uring = "0.7"
+io-uring = "0.7"
 
 [[bin]]
 name = "Anteiku"
