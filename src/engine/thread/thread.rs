@@ -25,7 +25,11 @@ use colored::Colorize;
 /**
  * Internal Anteiku modules
  */
-use crate::engine::{self, config::config, net::socket::socket::Socket};
+use crate::engine::{
+    self,
+    config::config,
+    net::{socket::socket::Socket, uring::uring::Uring},
+};
 
 /**
  * Thread structure
@@ -98,6 +102,9 @@ impl Thread {
                     );
                 }
             }
+
+            let mut uring: Uring = Uring::new();
+            uring.init().expect("msg");
 
             loop {
                 if is_closed.load(Ordering::Relaxed) {

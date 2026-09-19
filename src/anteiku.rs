@@ -25,5 +25,5 @@ fn main() {
     );
 
     let mut engine: Engine = Engine::new();
-    engine.init_workers();
+    engine.init();
 }

@@ -11,17 +11,14 @@ const _NAME: &str = "ENGINE";
 /**
  * Sys modules
  */
-use std::{
-    sync::{LazyLock, atomic::Ordering},
-    thread,
-};
+use std::sync::LazyLock;
 
 use papaya::HashMap;
 
 /**
  * Internal Anteiku modules
  */
-use crate::engine::{config::config, thread::thread::Thread};
+use crate::engine::{net::net::Net, thread::thread::Thread};
 
 /**
  * Threads, all thread objects will be here
@@ -45,18 +42,8 @@ impl Engine {
     /**
      * Init engine, and init all threads
      */
-    pub fn init_workers(&mut self) {
-        let mut thread_inits: Vec<Thread> = Vec::new();
-
-        for _ in 0..config::CONCURRENT.load(Ordering::Relaxed) {
-            let thread: Thread = Thread::new();
-            thread_inits.push(thread);
-        }
-
-        thread::scope(|s| {
-            for t in thread_inits {
-                t.init(s);
-            }
-        });
+    pub fn init(&mut self) {
+        let mut net: Net = Net::new();
+        net.init();
     }
 }

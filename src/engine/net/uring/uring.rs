@@ -7,7 +7,10 @@
  */
 const _NAME: &str = "URING";
 
-use std::{alloc::{Layout, alloc}, io};
+use std::{
+    alloc::{Layout, alloc},
+    io,
+};
 
 use colored::Colorize;
 /**
@@ -37,24 +40,40 @@ impl Uring {
     }
 
     pub fn init(&mut self) -> io::Result<()> {
-        let size: usize = 4096;
-        let layout = Layout::from_size_align(size, 4096).expect("msg");
+        let size: usize = 8192;
+        let layout = Layout::from_size_align(size, 4096).expect(&format!(
+            "[{}] Invalid layout size or alignment.",
+            _NAME.red()
+        ));
 
         let ptr = unsafe { alloc(layout) };
         if ptr.is_null() {
-            return Err(io::Error::new(io::ErrorKind::Other, "Err"));
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                format!("[{}] Invalid layout addr pointer.", _NAME.red()),
+            ));
         }
 
-        let iov = libc::iovec{
+        let iov = libc::iovec {
             iov_base: ptr as *mut libc::c_void,
-            iov_len: size
+            iov_len: size,
         };
 
         unsafe {
-            self.uring.submitter().register_buffers(&[iov]).expect("msg");
+            self.uring
+                .submitter()
+                .register_buffers(&[iov])
+                .expect(&format!(
+                    "[{}] Error accourded while register buffers to uring.",
+                    _NAME.red()
+                ));
         }
 
-        println!("Buffer saved to mem");
+        println!(
+            "[{}] Uring buffer allocated on the memory for thread [{:?}].",
+            _NAME.bright_blue(),
+            std::thread::current().id()
+        );
 
         Ok(())
     }
