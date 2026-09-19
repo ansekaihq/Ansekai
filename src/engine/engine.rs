@@ -4,6 +4,11 @@
 */
 
 /**
+ * Module informations
+ */
+const _NAME: &str = "ENGINE";
+
+/**
  * Sys modules
  */
 use std::{

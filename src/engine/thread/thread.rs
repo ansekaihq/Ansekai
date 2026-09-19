@@ -4,9 +4,16 @@
 */
 
 /**
+ * Module informations
+ */
+const _NAME: &str = "THREAD";
+
+/**
  * Sys modules
  */
 use std::{sync::atomic::Ordering, thread};
+
+use colored::Colorize;
 
 /**
  * Internal Anteiku modules
@@ -55,9 +62,9 @@ impl Thread {
                 } else {
                     if config::LOGGING.load(Ordering::Relaxed) {
                         if let Some(id) = self.id {
-                            eprintln!("[{:?}] Index is not valid. Accourded!", id);
+                            eprintln!("[{}] - [{:?}] Index is not valid. Accourded!", _NAME.green(), id);
                         } else {
-                            eprintln!("Some thread's id is not valid. Accourded!");
+                            eprintln!("[{}] Some thread's id is not valid. Accourded!", _NAME.green());
                         }
                     }
                 }
@@ -65,9 +72,9 @@ impl Thread {
 
             if config::LOGGING.load(Ordering::Relaxed) {
                 if let Some(id) = self.id {
-                    println!("[{:?}] Intialized.", id);
+                    println!("[{}] - [{:?}] Intialized.", _NAME.green(), id);
                 } else {
-                    eprintln!("Some thread's id is not valid. Accourded!");
+                    eprintln!("[{}] Some thread's id is not valid. Accourded!", _NAME.green());
                 }
             }
 
@@ -89,9 +96,9 @@ impl Thread {
             if closed {
                 if config::LOGGING.load(Ordering::Relaxed) {
                     if let Some(id) = self.id {
-                        eprint!("[{:?}] Thread already closed!", id);
+                        eprint!("[{}] - [{:?}] Thread already closed!", _NAME.green(), id);
                     } else {
-                        eprintln!("Some thread's id is not valid. Accourded!");
+                        eprintln!("[{}] Some thread's id is not valid. Accourded!", _NAME.green());
                     }
                 }
             } else {
