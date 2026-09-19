@@ -35,8 +35,8 @@ pub struct Thread {
     id: Option<thread::ThreadId>,
     index: Option<i32>,
     closed: Arc<AtomicBool>,
-    socket_tcp: Socket<TcpListener>,
-    socket_udp: Socket<UdpSocket>,
+    socket_tcp: Socket,
+    socket_udp: Socket,
 }
 
 impl Thread {

@@ -9,14 +9,11 @@
 const _NAME: &str = "SOCKET";
 
 use colored::Colorize;
+use socket2::{Domain, Type};
 /**
  * Sys modules
  */
-use std::{
-    net::{TcpListener, UdpSocket},
-    os::fd::AsRawFd,
-    sync::atomic::Ordering,
-};
+use std::{os::fd::AsRawFd, sync::atomic::Ordering};
 
 /**
  * Internal Anteiku modules
@@ -31,24 +28,33 @@ pub enum SocketType {
 /**
  * Sokcet Structure
  */
-pub struct Socket<T> {
+pub struct Socket {
     fd: i32,
     socket_type: SocketType,
-    socket: T,
+    socket: socket2::Socket,
 }
 
-impl Socket<TcpListener> {
+impl Socket {
     /**
-     * Constructors
+     * Constructor TCP
      */
     pub fn new_as_tcp() -> Self {
-        let socket = TcpListener::bind((
-            "0.0.0.0:",
-            config::config::TCP_PORT.load(Ordering::Relaxed) as u16,
-        ))
-        .expect(&format!("[{}] - [TCP] Bind error", _NAME.green()));
-
+        // Create socket as TCP
+        let socket = socket2::Socket::new(Domain::IPV4, Type::STREAM, None).expect(&format!(
+            "[{}] - [TCP] Error accourded while creating socket.",
+            _NAME.red()
+        ));
         let fd: i32 = socket.as_raw_fd();
+
+        // Socket settings (set sock opt)
+        socket.set_reuse_address(true).expect(&format!(
+            "[{}] - [TCP] Error accourded while reuse address.",
+            _NAME.red()
+        ));
+        socket.set_nonblocking(true).expect(&format!(
+            "[{}] - [TCP] Error accourded while non blocking socket.",
+            _NAME.red()
+        ));
 
         if config::config::LOGGING.load(Ordering::Relaxed) {
             println!("[{}] - [TCP] Socket successfully bound.", _NAME.green());
@@ -60,20 +66,27 @@ impl Socket<TcpListener> {
             socket: socket,
         }
     }
-}
 
-impl Socket<UdpSocket> {
     /**
-     * Constructors
+     * Constructor UDP
      */
     pub fn new_as_udp() -> Self {
-        let socket = UdpSocket::bind((
-            "0.0.0.0",
-            config::config::TCP_PORT.load(Ordering::Relaxed) as u16,
-        ))
-        .expect(&format!("[{}] - [UDP] Bind error", _NAME.green()));
-
+        // Create socket as UDP
+        let socket = socket2::Socket::new(Domain::IPV4, Type::DGRAM, None).expect(&format!(
+            "[{}] - [UDP] Error accourded while creating socket.",
+            _NAME.red()
+        ));
         let fd: i32 = socket.as_raw_fd();
+
+        // Socket settings (set sock opt)
+        socket.set_reuse_address(true).expect(&format!(
+            "[{}] - [UDP] Error accourded while reuse address.",
+            _NAME.red()
+        ));
+        socket.set_nonblocking(true).expect(&format!(
+            "[{}] - [UDP] Error accourded while non blocking socket.",
+            _NAME.red()
+        ));
 
         if config::config::LOGGING.load(Ordering::Relaxed) {
             println!("[{}] - [UDP] Socket successfully bound.", _NAME.green());
@@ -86,5 +99,3 @@ impl Socket<UdpSocket> {
         }
     }
 }
-
-impl<T> Socket<T> {}
