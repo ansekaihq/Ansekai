@@ -5,4 +5,11 @@
 
 pub struct Dispatcher {}
 
-impl Dispatcher {}
+impl Dispatcher {
+    pub fn new() -> Self {
+        Self {}
+    }
+
+    pub fn zcrx() {}
+    pub fn zctx() {}
+}
