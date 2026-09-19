@@ -54,7 +54,7 @@ impl Engine {
         }
 
         thread::scope(|s| {
-            for t in &mut thread_inits {
+            for t in thread_inits {
                 t.init(s);
             }
         });
