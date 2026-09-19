@@ -8,15 +8,17 @@
 const _NAME: &str = "URING";
 
 use std::{
-    alloc::{Layout, alloc},
-    io,
+    alloc::{Layout, alloc, dealloc},
+    io, ptr,
 };
 
 use colored::Colorize;
 /**
  * Sys modules
  */
-use io_uring::IoUring;
+use io_uring::{IoUring, opcode, types};
+
+use crate::engine::thread::thread::Thread;
 
 /**
  * Internal Anteiku modules
@@ -39,23 +41,27 @@ impl Uring {
         }
     }
 
-    pub fn init(&mut self) -> io::Result<()> {
+    pub fn init(&mut self, thread: &Thread) -> io::Result<()> {
+        // Init mmap
+        // move to new module mmap impl
         let size: usize = 8192;
-        let layout = Layout::from_size_align(size, 4096).expect(&format!(
-            "[{}] Invalid layout size or alignment.",
-            _NAME.red()
-        ));
+        let ptr = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
 
-        let ptr = unsafe { alloc(layout) };
-        if ptr.is_null() {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                format!("[{}] Invalid layout addr pointer.", _NAME.red()),
-            ));
-        }
+        if ptr == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
+        };
 
         let iov = libc::iovec {
-            iov_base: ptr as *mut libc::c_void,
+            iov_base: ptr,
             iov_len: size,
         };
 
@@ -63,6 +69,7 @@ impl Uring {
             self.uring
                 .submitter()
                 .register_buffers(&[iov])
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
                 .expect(&format!(
                     "[{}] Error accourded while register buffers to uring.",
                     _NAME.red()
@@ -75,8 +82,11 @@ impl Uring {
             std::thread::current().id()
         );
 
+        opcode::AcceptMulti::new(types::Fd(thread.socket_tcp.fd));
+
         Ok(())
     }
 
-    pub fn tick(&mut self) {}
+    pub fn tick(&mut self, thread: &Thread) {
+    }
 }

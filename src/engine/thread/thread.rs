@@ -15,12 +15,13 @@ use std::{
     net::{TcpListener, UdpSocket},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
     },
     thread,
 };
 
 use colored::Colorize;
+use papaya::{HashMap, HashMapBuilder};
 
 /**
  * Internal Anteiku modules
@@ -28,7 +29,7 @@ use colored::Colorize;
 use crate::engine::{
     self,
     config::config,
-    net::{socket::socket::Socket, uring::uring::Uring},
+    net::{connection::connection::Connection, socket::socket::Socket, uring::uring::Uring},
 };
 
 /**
@@ -37,10 +38,11 @@ use crate::engine::{
  */
 pub struct Thread {
     id: Option<thread::ThreadId>,
-    index: Option<i32>,
+    index: Arc<AtomicI32>,
     closed: Arc<AtomicBool>,
-    socket_tcp: Socket,
-    socket_udp: Socket,
+    pub socket_tcp: Socket,
+    pub socket_udp: Socket,
+    pub connections: HashMap<i64, Arc<Connection>>,
 }
 
 impl Thread {
@@ -50,10 +52,11 @@ impl Thread {
     pub fn new() -> Self {
         Self {
             id: None,
-            index: None,
+            index: Arc::new(AtomicI32::new(0)),
             closed: Arc::new(AtomicBool::new(false)),
             socket_tcp: Socket::new_as_tcp(),
             socket_udp: Socket::new_as_udp(),
+            connections: HashMap::new(),
         }
     }
 
@@ -65,32 +68,21 @@ impl Thread {
             // let index: Option<i32>;
             let id: Option<thread::ThreadId>;
             let is_closed = Arc::clone(&self.closed);
+            let index = Arc::clone(&self.index);
 
             // Set indis and id values for current thread
             self.id = Some(thread::current().id());
-            self.index = Some((engine::engine::THREADS.len() as i32) + 1);
+            self.index.store(
+                (engine::engine::THREADS.len() as i32) + 1,
+                Ordering::Relaxed,
+            );
 
             // index = self.index;
             id = self.id;
 
-            if let Some(index) = self.index {
-                engine::engine::THREADS.pin().insert(index, self);
-            } else {
-                if config::LOGGING.load(Ordering::Relaxed) {
-                    if let Some(id) = &self.id {
-                        eprintln!(
-                            "[{}] - [{:?}] Index is not valid. Accourded!",
-                            _NAME.green(),
-                            id
-                        );
-                    } else {
-                        eprintln!(
-                            "[{}] Some thread's id is not valid. Accourded!",
-                            _NAME.green()
-                        );
-                    }
-                }
-            }
+            engine::engine::THREADS
+                .pin()
+                .insert(index.load(Ordering::Relaxed), self);
 
             if config::LOGGING.load(Ordering::Relaxed) {
                 if let Some(id) = id {
@@ -103,13 +95,26 @@ impl Thread {
                 }
             }
 
+            let guard = engine::engine::THREADS.pin();
+            let thread_ref = guard
+                .get(&index.load(Ordering::Relaxed))
+                .expect(&format!("[{}] Thread cannot found.", _NAME.red()));
+
+            // IO Uring
             let mut uring: Uring = Uring::new();
-            uring.init().expect("msg");
+            uring.init(thread_ref).expect(&format!(
+                "[{}] Error accourded while initalizing io uring.",
+                _NAME.red()
+            ));
 
             loop {
+                // Close the thread
                 if is_closed.load(Ordering::Relaxed) {
                     break;
                 }
+
+                // IO Uring Loop
+                uring.tick(thread_ref);
             }
         });
     }
@@ -131,7 +136,7 @@ impl Thread {
     /**
      * Get thread's index at the hash map
      */
-    pub fn get_thread_index(&mut self) -> Option<i32> {
-        self.index
+    pub fn get_thread_index(&mut self) -> i32 {
+        self.index.load(Ordering::Relaxed)
     }
 }

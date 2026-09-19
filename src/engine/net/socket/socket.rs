@@ -29,7 +29,7 @@ pub enum SocketType {
  * Sokcet Structure
  */
 pub struct Socket {
-    fd: i32,
+    pub fd: i32,
     socket_type: SocketType,
     socket: socket2::Socket,
 }

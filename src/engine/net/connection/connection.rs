@@ -9,30 +9,36 @@
 const _NAME: &str = "CONNECTION";
 
 /**
+ * Internal Anteiku modules
+ */
+use crate::engine::net::socket::socket::Socket;
+
+/**
  * Connection structure for every req
  */
 pub struct Connection {
     conn_id: i64,
+    socket: Socket,
 }
 
 impl Connection {
     /**
-     * Constructors
+     * Constructor TCP
      */
     pub fn new_as_tcp() -> Self {
-        Self { conn_id: 0 }
+        Self {
+            conn_id: 0,
+            socket: Socket::new_as_tcp(),
+        }
     }
 
+    /**
+     * Constructor UDP
+     */
     pub fn new_as_udp() -> Self {
-        Self { conn_id: 0 }
+        Self {
+            conn_id: 0,
+            socket: Socket::new_as_udp(),
+        }
     }
-
-    /**
-     *
-     */
-
-    /**
-     * Close connection according to conn type
-     */
-    pub fn close(&mut self) {}
 }
