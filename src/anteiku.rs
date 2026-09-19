@@ -1,22 +1,29 @@
-use std::thread;
-
 /**
 * Copyright EdgeOn, Inc. All Rights Reserved.
 * src/anteiku.rs
 */
-mod engine;
+
+/**
+ * Sys modules
+ */
+use std::sync::atomic::Ordering;
+
+/**
+ * Internal Anteiku modules
+ */
+pub mod engine;
+
+use crate::engine::config::config;
+use crate::engine::engine::Engine;
 
 fn main() {
-    let mut thread_inits: Vec<engine::thread::thread::Thread> = Vec::new();
+    // Set global variables
+    config::LOGGING.store(true, Ordering::Relaxed); // Logging
+    config::CONCURRENT.store(
+        std::thread::available_parallelism().unwrap().get() as i32, // Thread count
+        Ordering::Relaxed,
+    );
 
-    for _ in 0..20 {
-        let t: engine::thread::thread::Thread = engine::thread::thread::Thread::new();
-        thread_inits.push(t);
-    }
-
-    thread::scope(|s| {
-        for t in &mut thread_inits {
-            t.init(s);
-        }
-    });
+    let mut engine: Engine = Engine::new();
+    engine.init_workers();
 }

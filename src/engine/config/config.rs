@@ -6,7 +6,7 @@
 /**
  * Sys modules
  */
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicI32};
 
 /**
  * Config variables
@@ -14,3 +14,4 @@ use std::sync::atomic::AtomicBool;
 
 // Logging
 pub static LOGGING: AtomicBool = AtomicBool::new(true);
+pub static CONCURRENT: AtomicI32 = AtomicI32::new(1);
