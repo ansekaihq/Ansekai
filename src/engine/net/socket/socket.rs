@@ -81,5 +81,7 @@ impl Socket {
     /**
      * Close socket
      */
-    pub fn close(&mut self) {}
+    pub fn close(&mut self) {
+        
+    }
 }

@@ -12,10 +12,11 @@ const _NAME: &str = "ENGINE";
  * Sys modules
  */
 use std::{
-    collections::HashMap,
-    sync::{LazyLock, RwLock, atomic::Ordering},
+    sync::{LazyLock, atomic::Ordering},
     thread,
 };
+
+use papaya::HashMap;
 
 /**
  * Internal Anteiku modules
@@ -26,8 +27,7 @@ use crate::engine::{config::config, thread::thread::Thread};
  * Threads, all thread objects will be here
  * All thread will reach this map
  */
-pub static THREADS: LazyLock<RwLock<HashMap<i32, Thread>>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+pub static THREADS: LazyLock<HashMap<i32, Thread>> = LazyLock::new(|| HashMap::new());
 
 /**
  * Engine structure

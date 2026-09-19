@@ -58,34 +58,28 @@ impl Thread {
             let id: Option<thread::ThreadId>;
             let is_closed = Arc::clone(&self.closed);
 
-            // threads_writer lock will live in this block
-            {
-                // Threads map writer
-                let mut threads_writer = engine::engine::THREADS.write().unwrap();
+            // Set indis and id values for current thread
+            self.id = Some(thread::current().id());
+            self.index = Some((engine::engine::THREADS.len() as i32) + 1);
 
-                // Set indis and id values for current thread
-                self.id = Some(thread::current().id());
-                self.index = Some((threads_writer.len() as i32) + 1);
+            // index = self.index;
+            id = self.id;
 
-                // index = self.index;
-                id = self.id;
-
-                if let Some(index) = &self.index {
-                    threads_writer.insert(*index, self);
-                } else {
-                    if config::LOGGING.load(Ordering::Relaxed) {
-                        if let Some(id) = &self.id {
-                            eprintln!(
-                                "[{}] - [{:?}] Index is not valid. Accourded!",
-                                _NAME.green(),
-                                id
-                            );
-                        } else {
-                            eprintln!(
-                                "[{}] Some thread's id is not valid. Accourded!",
-                                _NAME.green()
-                            );
-                        }
+            if let Some(index) = self.index {
+                engine::engine::THREADS.pin().insert(index, self);
+            } else {
+                if config::LOGGING.load(Ordering::Relaxed) {
+                    if let Some(id) = &self.id {
+                        eprintln!(
+                            "[{}] - [{:?}] Index is not valid. Accourded!",
+                            _NAME.green(),
+                            id
+                        );
+                    } else {
+                        eprintln!(
+                            "[{}] Some thread's id is not valid. Accourded!",
+                            _NAME.green()
+                        );
                     }
                 }
             }

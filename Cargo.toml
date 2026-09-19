@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 io-uring = "0.7"
 colored = "3.1.1"
+papaya = "0.2.5"
 
 [[bin]]
 name = "Anteiku"
