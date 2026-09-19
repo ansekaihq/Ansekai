@@ -11,4 +11,6 @@ use std::sync::atomic::AtomicBool;
 /**
  * Config variables
  */
-pub static logging: AtomicBool = AtomicBool::new(false);
+
+// Logging
+pub static LOGGING: AtomicBool = AtomicBool::new(true);

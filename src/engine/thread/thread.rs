@@ -11,43 +11,106 @@ use std::{sync::atomic::Ordering, thread};
 /**
  * Internal Anteiku modules
  */
-use crate::engine::config::config;
+use crate::engine::{self, config::config};
 
 /**
  * Thread structure
  * Thread object can clonning and can writeable to terminal
  */
 #[derive(Debug, Clone)]
- pub struct Thread {
+pub struct Thread {
     id: Option<thread::ThreadId>,
-    index: Option<i32>
+    index: Option<i32>,
+    closed: Option<bool>,
 }
 
 impl Thread {
     /**
+     * Constructor
+     */
+    pub fn new() -> Self {
+        Self {
+            id: None,
+            index: None,
+            closed: Some(false),
+        }
+    }
+
+    /**
      * Init thread
      */
-    fn init(&mut self) {
-        thread::scope(|s| {
-            s.spawn(|| {
-                self.id = Some(thread::current().id());
+    pub fn init<'scope, 'env>(&'scope mut self, s: &'scope thread::Scope<'scope, 'env>) {
+        s.spawn(|| {
+            // threads_writer lock will live in this block
+            {
+                // Threads map writer
+                let mut threads_writer = engine::engine::THREADS.write().unwrap();
 
-                if config::logging.load(Ordering::Relaxed) {
-                    println!("[{}] Intialized.", format!("{:?}", self.id));
+                // Set indis and id values for current thread
+                self.id = Some(thread::current().id());
+                self.index = Some((threads_writer.len() as i32) + 1);
+
+                if let Some(index) = self.index {
+                    threads_writer.insert(index, self.clone());
+                } else {
+                    if config::LOGGING.load(Ordering::Relaxed) {
+                        if let Some(id) = self.id {
+                            eprintln!("[{:?}] Index is not valid. Accourded!", id);
+                        } else {
+                            eprintln!("Some thread's id is not valid. Accourded!");
+                        }
+                    }
                 }
-            });
+            }
+
+            if config::LOGGING.load(Ordering::Relaxed) {
+                if let Some(id) = self.id {
+                    println!("[{:?}] Intialized.", id);
+                } else {
+                    eprintln!("Some thread's id is not valid. Accourded!");
+                }
+            }
+
+            loop {
+                if let Some(closed) = self.closed {
+                    if closed {
+                        break;
+                    }
+                }
+            }
         });
     }
 
     /**
      * Close thread
      */
-    fn close(&mut self) {}
+    pub fn close(&mut self) {
+        if let Some(closed) = self.closed {
+            if closed {
+                if config::LOGGING.load(Ordering::Relaxed) {
+                    if let Some(id) = self.id {
+                        eprint!("[{:?}] Thread already closed!", id);
+                    } else {
+                        eprintln!("Some thread's id is not valid. Accourded!");
+                    }
+                }
+            } else {
+                self.closed = Some(true);
+            }
+        }
+    }
 
     /**
      * Get thread id as thread::ThreadId
      */
-    fn get_thread_id(&mut self) -> Option<thread::ThreadId> {
+    pub fn get_thread_id(&mut self) -> Option<thread::ThreadId> {
         self.id
+    }
+
+    /**
+     * Get thread's index at the hash map
+     */
+    pub fn get_thread_index(&mut self) -> Option<i32> {
+        self.index
     }
 }
