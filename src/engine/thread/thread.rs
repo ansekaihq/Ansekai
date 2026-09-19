@@ -12,6 +12,7 @@ const _NAME: &str = "THREAD";
  * Sys modules
  */
 use std::{
+    net::{TcpListener, UdpSocket},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -24,17 +25,18 @@ use colored::Colorize;
 /**
  * Internal Anteiku modules
  */
-use crate::engine::{self, config::config};
+use crate::engine::{self, config::config, net::socket::socket::Socket};
 
 /**
  * Thread structure
  * Thread object can clonning and can writeable to terminal
  */
-#[derive(Debug, Clone)]
 pub struct Thread {
     id: Option<thread::ThreadId>,
     index: Option<i32>,
     closed: Arc<AtomicBool>,
+    socket_tcp: Socket<TcpListener>,
+    socket_udp: Socket<UdpSocket>,
 }
 
 impl Thread {
@@ -46,6 +48,8 @@ impl Thread {
             id: None,
             index: None,
             closed: Arc::new(AtomicBool::new(false)),
+            socket_tcp: Socket::new_as_tcp(),
+            socket_udp: Socket::new_as_udp(),
         }
     }
 

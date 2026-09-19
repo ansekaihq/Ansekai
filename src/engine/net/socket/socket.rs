@@ -23,7 +23,7 @@ use std::{
  */
 use crate::engine::config;
 
-enum SocketType {
+pub enum SocketType {
     TCP,
     UDP,
 }
@@ -31,12 +31,13 @@ enum SocketType {
 /**
  * Sokcet Structure
  */
-pub struct Socket {
+pub struct Socket<T> {
     fd: i32,
     socket_type: SocketType,
+    socket: T,
 }
 
-impl Socket {
+impl Socket<TcpListener> {
     /**
      * Constructors
      */
@@ -45,7 +46,7 @@ impl Socket {
             "0.0.0.0:",
             config::config::TCP_PORT.load(Ordering::Relaxed) as u16,
         ))
-        .expect(&format!("[{}] - [TCP] Bind error", _NAME.green()).to_string());
+        .expect(&format!("[{}] - [TCP] Bind error", _NAME.green()));
 
         let fd: i32 = socket.as_raw_fd();
 
@@ -56,15 +57,21 @@ impl Socket {
         Self {
             fd: fd,
             socket_type: SocketType::TCP,
+            socket: socket,
         }
     }
+}
 
+impl Socket<UdpSocket> {
+    /**
+     * Constructors
+     */
     pub fn new_as_udp() -> Self {
         let socket = UdpSocket::bind((
             "0.0.0.0",
             config::config::TCP_PORT.load(Ordering::Relaxed) as u16,
         ))
-        .expect(&format!("[{}] - [UDP] Bind error", _NAME.green()).to_string());
+        .expect(&format!("[{}] - [UDP] Bind error", _NAME.green()));
 
         let fd: i32 = socket.as_raw_fd();
 
@@ -75,13 +82,9 @@ impl Socket {
         Self {
             fd: fd,
             socket_type: SocketType::UDP,
+            socket: socket,
         }
     }
-
-    /**
-     * Close socket
-     */
-    pub fn close(&mut self) {
-        
-    }
 }
+
+impl<T> Socket<T> {}
