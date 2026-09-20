@@ -4,6 +4,11 @@
 */
 
 /**
+ * Module informations
+ */
+const _NAME: &str = "DISPATCHER";
+
+/**
  * Sys modules
  */
 use io_uring::IoUring;
@@ -51,7 +56,7 @@ impl<'dsp> Dispatcher<'dsp> {
 
             SocketType::UDP => {
                 // There's no need accept for udp
-                self.zcrx(socket, thread);
+                self.zcrx(0, socket, thread);
             }
         }
     }
@@ -59,10 +64,18 @@ impl<'dsp> Dispatcher<'dsp> {
     /**
      * Zero Copy RX
      */
-    pub fn zcrx(&mut self, socket: &Socket, thread: &Thread) {
+    pub fn zcrx(&mut self, conn_id: i32, socket: &Socket, thread: &Thread) {
         match socket.socket_type {
             SocketType::TCP => {
-                self.tcp_dispatcher.zcrx(thread, &mut self.uring);
+                let guard = thread.connections.pin();
+                let conn = guard
+                    .get(&conn_id)
+                    .expect(&format!(
+                        "[{}] Error accourded while taking connection.",
+                        _NAME
+                    ))
+                    .as_ref();
+                self.tcp_dispatcher.zcrx(&conn, thread, &mut self.uring);
             }
 
             SocketType::UDP => {

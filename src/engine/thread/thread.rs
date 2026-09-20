@@ -41,7 +41,7 @@ pub struct Thread {
     closed: Arc<AtomicBool>,
     pub socket_tcp: Socket,
     pub socket_udp: Socket,
-    pub connections: HashMap<i64, Arc<Connection>>,
+    pub connections: HashMap<i32, Arc<Connection>>,
 }
 
 impl Thread {

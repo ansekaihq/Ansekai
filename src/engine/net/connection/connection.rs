@@ -8,10 +8,12 @@
  */
 const _NAME: &str = "CONNECTION";
 
+use std::sync::Arc;
+
 /**
  * Internal Anteiku modules
  */
-use crate::engine::net::socket::socket::Socket;
+use crate::engine::{net::socket::socket::Socket, thread::thread::Thread};
 
 /**
  * Connection structure for every req

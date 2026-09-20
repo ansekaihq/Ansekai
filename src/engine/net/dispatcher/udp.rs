@@ -4,6 +4,11 @@
 */
 
 /**
+ * Module informations
+ */
+const _NAME: &str = "UDP DISPATCHER";
+
+/**
  * Sys modules
  */
 use io_uring::IoUring;
@@ -11,9 +16,7 @@ use io_uring::IoUring;
 /**
  * Internal Anteiku modules
  */
-use crate::engine::{
-    thread::thread::Thread,
-};
+use crate::engine::thread::thread::Thread;
 
 pub struct Udp {}
 

@@ -12,9 +12,10 @@ const _NAME: &str = "URING";
  */
 use io_uring::{IoUring, opcode, types};
 use std::{
+    alloc::{Layout, alloc, dealloc},
     ffi::c_void,
     io,
-    ptr::{self},
+    ptr::{self, null},
 };
 
 use colored::Colorize;
@@ -53,27 +54,35 @@ impl Uring {
             return Err(io::Error::last_os_error());
         };
 
-        let iov = libc::iovec {
-            iov_base: self.ptr,
-            iov_len: size,
-        };
-
         unsafe {
             self.uring
                 .submitter()
-                .register_buffers(&[iov])
+                .register_buf_ring_with_flags(
+                    self.ptr as u64,
+                    1,
+                    0x99,
+                    0, // flags (varsayılan için 0)
+                )
                 .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
                 .expect(&format!(
-                    "[{}] Error accourded while register buffers to uring.",
+                    "[{}] Error accourded while register buf ring to uring.",
                     _NAME.red()
                 ));
         }
 
         println!(
-            "[{}] Uring buffer allocated on the memory for thread [{:?}].",
+            "[{}] Uring buffer ring allocated for thread [{:?}].",
             _NAME.bright_blue(),
             std::thread::current().id()
         );
+
+        let accept_e = opcode::AcceptMulti::new(types::Fd(thread.socket_tcp.fd))
+            .build()
+            .user_data(0x77);
+
+        unsafe {
+            self.uring.submission().push(&accept_e).expect("SQ full");
+        }
 
         Ok(())
     }
@@ -102,13 +111,13 @@ impl Uring {
                 let client_fd = res;
                 println!("New connection accepted! Client FD: {}", client_fd);
 
-                let read_fixed_e =
-                    opcode::ReadFixed::new(types::Fd(client_fd), self.ptr as *mut u8, 8192, 0)
-                        .build()
-                        .user_data(0x88);
+                // RecvZc opcode'unu doğrudan client_fd ve uzunluk ile oluşturuyoruz.
+                let recv_zc_e = opcode::RecvZc::new(types::Fd(client_fd), 8192)
+                    .build()
+                    .user_data(0x88);
 
                 unsafe {
-                    sq.push(&read_fixed_e).expect("SQ full");
+                    sq.push(&recv_zc_e).expect("SQ full");
                 }
             } else if user_data == 0x88 {
                 let bytes_read = res as usize;
@@ -118,10 +127,12 @@ impl Uring {
                     continue;
                 }
 
+                // RecvZc tamamlandığında sıfır kopya gelen veri,
+                // kernel zcrx ring yapısı üzerinden sunulur.
                 let data: &[u8] =
                     unsafe { std::slice::from_raw_parts(self.ptr as *const u8, bytes_read) };
 
-                println!("ZC read byte: {}", bytes_read);
+                println!("RecvZc read byte: {}", bytes_read);
 
                 if let Ok(text) = std::str::from_utf8(data) {
                     println!("Recv:\n{}", text);

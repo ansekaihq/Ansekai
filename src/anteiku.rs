@@ -8,7 +8,7 @@
  */
 pub mod engine;
 
-use crate::engine::config::config::{Config};
+use crate::engine::config::config::Config;
 use crate::engine::engine::Engine;
 
 fn main() {

@@ -27,10 +27,10 @@ impl Context {
         Self { fd: 0, state: None }
     }
 
-    pub fn new_context(&mut self, thread: &Thread) -> u64 {
+    pub fn new_context(&mut self, fd: i32, state: State) -> u64 {
         let ctx = Box::new(Context {
-            fd: thread.socket_tcp.fd,
-            state: Some(State::ACCEPT),
+            fd: fd,
+            state: Some(state),
         });
         let ctx_ptr = Box::into_raw(ctx);
         let user_data_u64 = ctx_ptr as u64;
