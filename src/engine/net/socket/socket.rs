@@ -13,7 +13,7 @@ use socket2::{Domain, Type};
 /**
  * Sys modules
  */
-use std::{os::fd::AsRawFd, sync::atomic::Ordering};
+use std::{net::SocketAddr, os::fd::AsRawFd, sync::atomic::Ordering};
 
 /**
  * Internal Anteiku modules
@@ -30,8 +30,8 @@ pub enum SocketType {
  */
 pub struct Socket {
     pub fd: i32,
-    socket_type: SocketType,
-    socket: socket2::Socket,
+    pub socket_type: SocketType,
+    pub socket: socket2::Socket,
 }
 
 impl Socket {
@@ -51,10 +51,32 @@ impl Socket {
             "[{}] - [TCP] Error accourded while reuse address.",
             _NAME.red()
         ));
+
+        socket.set_reuse_port(true).expect(&format!(
+            "[{}] - [TCP] Error occurred while reuse port.",
+            _NAME.red()
+        ));
+
         socket.set_nonblocking(true).expect(&format!(
             "[{}] - [TCP] Error accourded while non blocking socket.",
             _NAME.red()
         ));
+
+        let addr: SocketAddr = format!(
+            "127.0.0.1:{}",
+            config::config::TCP_PORT.load(Ordering::Relaxed)
+        )
+        .parse()
+        .unwrap();
+        socket.bind(&addr.into()).expect(&format!(
+            "[{}] - [TCP] Port {} cannot bound.",
+            _NAME.red(),
+            config::config::TCP_PORT.load(Ordering::Relaxed)
+        ));
+
+        socket
+            .listen(128)
+            .expect(&format!("[{}] - [TCP] Cannot listen.", _NAME.red()));
 
         if config::config::LOGGING.load(Ordering::Relaxed) {
             println!("[{}] - [TCP] Socket successfully bound.", _NAME.green());
@@ -83,9 +105,27 @@ impl Socket {
             "[{}] - [UDP] Error accourded while reuse address.",
             _NAME.red()
         ));
+
+        socket.set_reuse_port(true).expect(&format!(
+            "[{}] - [UDP] Error occurred while reuse port.",
+            _NAME.red()
+        ));
+
         socket.set_nonblocking(true).expect(&format!(
             "[{}] - [UDP] Error accourded while non blocking socket.",
             _NAME.red()
+        ));
+
+        let addr: SocketAddr = format!(
+            "127.0.0.1:{}",
+            config::config::UDP_PORT.load(Ordering::Relaxed)
+        )
+        .parse()
+        .unwrap();
+        socket.bind(&addr.into()).expect(&format!(
+            "[{}] - [UDP] Port {} cannot bound.",
+            _NAME.red(),
+            config::config::UDP_PORT.load(Ordering::Relaxed)
         ));
 
         if config::config::LOGGING.load(Ordering::Relaxed) {
