@@ -18,7 +18,7 @@ use colored::Colorize;
  */
 use io_uring::{IoUring, opcode, types};
 
-use crate::engine::thread::thread::Thread;
+use crate::engine::{self, thread::thread::Thread};
 
 /**
  * Internal Anteiku modules
@@ -42,20 +42,11 @@ impl Uring {
     }
 
     pub fn init(&mut self, thread: &Thread) -> io::Result<()> {
-        // Init mmap
-        // move to new module mmap impl
         let size: usize = 8192;
-        let ptr = unsafe {
-            libc::mmap(
-                ptr::null_mut(),
-                size,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                -1,
-                0,
-            )
-        };
 
+        let mut mmap = engine::unix::mmap::mmap::Mmap::new();
+        let ptr = mmap.init_map(size);
+        
         if ptr == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
         };
@@ -82,11 +73,8 @@ impl Uring {
             std::thread::current().id()
         );
 
-        opcode::AcceptMulti::new(types::Fd(thread.socket_tcp.fd));
-
         Ok(())
     }
 
-    pub fn tick(&mut self, thread: &Thread) {
-    }
+    pub fn tick(&mut self, thread: &Thread) {}
 }

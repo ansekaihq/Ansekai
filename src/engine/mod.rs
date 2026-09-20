@@ -8,6 +8,7 @@
  */
 pub mod config;
 pub mod thread;
+pub mod unix;
 
 /**
  * Internal engine
