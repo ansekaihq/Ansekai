@@ -40,7 +40,7 @@ impl Tcp {
      * IO Uring Pipelines
      * Accept TCP
      */
-    pub fn accept(&mut self, thread: &Thread, uring: &mut IoUring) {
+    pub fn accept(&mut self, thread: &mut Thread) {
         let data = self.ctx.new_context(thread.socket_tcp.fd, State::ACCEPT);
 
         let accept_e = opcode::AcceptMulti::new(types::Fd(thread.socket_tcp.fd))
@@ -48,7 +48,7 @@ impl Tcp {
             .user_data(data);
 
         unsafe {
-            uring.submission().push(&accept_e).expect(&format!(
+            thread.uring.submission().push(&accept_e).expect(&format!(
                 "[{}] Error accourded while pushing sqe to submission.",
                 _NAME
             ));
@@ -58,7 +58,7 @@ impl Tcp {
     /**
      * Zero Copy RX
      */
-    pub fn zcrx(&mut self, conn: &Connection, thread: &Thread, uring: &mut IoUring) {
+    pub fn zcrx(&mut self, conn: &Connection, thread: &Thread) {
         let data = self.ctx.new_context(conn.socket.fd, State::RX);
 
         let read_e = opcode::RecvZc::new(types::Fd(conn.socket.fd), 1);

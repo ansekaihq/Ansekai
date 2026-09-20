@@ -10,12 +10,12 @@ const _NAME: &str = "URING";
 /**
  * Sys modules
  */
-use io_uring::{IoUring, opcode, types};
+use io_uring::{opcode, types};
 use std::{
-    alloc::{Layout, alloc, dealloc},
     ffi::c_void,
     io,
-    ptr::{self, null},
+    ptr::{self},
+    sync::atomic::Ordering,
 };
 
 use colored::Colorize;
@@ -23,28 +23,27 @@ use colored::Colorize;
 /**
  * Internal Anteiku modules
  */
-use crate::engine::{self, thread::thread::Thread};
+use crate::engine::{
+    self, config::config, net::dispatcher::dispatcher::Dispatcher, thread::thread::Thread,
+};
 
 /**
  * Uring structure
  */
 pub struct Uring {
-    uring: IoUring,
     pub ptr: *mut c_void,
+    pub dispatcher: Dispatcher,
 }
 
 impl Uring {
     pub fn new() -> Self {
         Self {
-            uring: IoUring::new(8).expect(&format!(
-                "[{}] Error accourded while setup io uring.",
-                _NAME.red()
-            )),
             ptr: ptr::null_mut(),
+            dispatcher: Dispatcher::new(),
         }
     }
 
-    pub fn init(&mut self, thread: &Thread) -> io::Result<()> {
+    pub fn init(&mut self, thread: &mut Thread) -> io::Result<()> {
         let size: usize = 8192;
 
         let mut mmap = engine::unix::mmap::mmap::Mmap::new();
@@ -54,43 +53,55 @@ impl Uring {
             return Err(io::Error::last_os_error());
         };
 
-        unsafe {
-            self.uring
-                .submitter()
-                .register_buf_ring_with_flags(
-                    self.ptr as u64,
-                    1,
-                    0x99,
-                    0, // flags (varsayılan için 0)
-                )
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
-                .expect(&format!(
-                    "[{}] Error accourded while register buf ring to uring.",
-                    _NAME.red()
-                ));
+        if config::ZCRX.load(Ordering::Relaxed) {
+            unsafe {
+                thread
+                    .uring
+                    .submitter()
+                    .register_buf_ring_with_flags(self.ptr as u64, 1, 0x99, 0)
+                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+                    .expect(&format!(
+                        "[{}] Error accourded while register buf ring to uring.",
+                        _NAME.red()
+                    ));
+            }
+        } else {
+            let iov = libc::iovec {
+                iov_base: self.ptr,
+                iov_len: size,
+            };
+
+            unsafe {
+                thread
+                    .uring
+                    .submitter()
+                    .register_buffers(&[iov])
+                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+                    .expect(&format!(
+                        "[{}] Error accourded while register buffers to uring.",
+                        _NAME.red()
+                    ));
+            }
         }
 
-        println!(
-            "[{}] Uring buffer ring allocated for thread [{:?}].",
-            _NAME.bright_blue(),
-            std::thread::current().id()
-        );
-
-        let accept_e = opcode::AcceptMulti::new(types::Fd(thread.socket_tcp.fd))
-            .build()
-            .user_data(0x77);
-
-        unsafe {
-            self.uring.submission().push(&accept_e).expect("SQ full");
+        if config::LOGGING.load(Ordering::Relaxed) {
+            println!(
+                "[{}] Uring buffer ring allocated for thread [{:?}].",
+                _NAME.bright_blue(),
+                std::thread::current().id()
+            );
         }
+
+        self.dispatcher.accept(thread);
+        thread.uring.submit().unwrap();
 
         Ok(())
     }
 
-    pub fn tick(&mut self, thread: &Thread) {
-        self.uring.submit_and_wait(1).expect("A");
+    pub fn tick(&mut self, thread: &mut Thread) {
+        thread.uring.submit_and_wait(1).expect("A");
 
-        let (submitter, mut sq, mut cq) = self.uring.split();
+        let (submitter, mut sq, mut cq) = thread.uring.split();
 
         while let Some(cqe) = cq.next() {
             let user_data = cqe.user_data();
@@ -111,12 +122,23 @@ impl Uring {
                 let client_fd = res;
                 println!("New connection accepted! Client FD: {}", client_fd);
 
-                let recv_zc_e = opcode::RecvZc::new(types::Fd(client_fd), 8192)
-                    .build()
-                    .user_data(0x88);
+                if config::ZCRX.load(Ordering::Relaxed) {
+                    let recv_zc_e = opcode::RecvZc::new(types::Fd(client_fd), 8192)
+                        .build()
+                        .user_data(0x88);
 
-                unsafe {
-                    sq.push(&recv_zc_e).expect("SQ full");
+                    unsafe {
+                        sq.push(&recv_zc_e).expect("SQ full");
+                    }
+                } else {
+                    let read_fixed_e =
+                        opcode::ReadFixed::new(types::Fd(client_fd), self.ptr as *mut u8, 8192, 0)
+                            .build()
+                            .user_data(0x88);
+
+                    unsafe {
+                        sq.push(&read_fixed_e).expect("SQ full");
+                    }
                 }
             } else if user_data == 0x88 {
                 let bytes_read = res as usize;
@@ -129,7 +151,7 @@ impl Uring {
                 let data: &[u8] =
                     unsafe { std::slice::from_raw_parts(self.ptr as *const u8, bytes_read) };
 
-                println!("RecvZc read byte: {}", bytes_read);
+                println!("ReadFixed read byte: {}", bytes_read);
 
                 if let Ok(text) = std::str::from_utf8(data) {
                     println!("Recv:\n{}", text);

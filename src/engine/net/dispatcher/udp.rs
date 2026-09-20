@@ -25,6 +25,6 @@ impl Udp {
         Self {}
     }
 
-    pub fn zcrx(&mut self, thread: &Thread, uring: &mut IoUring) {}
-    pub fn zctx(&mut self, thread: &Thread, uring: &mut IoUring) {}
+    pub fn zcrx(&mut self, thread: &Thread) {}
+    pub fn zctx(&mut self, thread: &Thread) {}
 }

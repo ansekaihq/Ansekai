@@ -11,20 +11,17 @@ const _NAME: &str = "ENGINE";
 /**
  * Sys modules
  */
-use std::sync::LazyLock;
-
-use papaya::HashMap;
+use std::cell::UnsafeCell;
 
 /**
  * Internal Anteiku modules
  */
 use crate::engine::{net::net::Net, thread::thread::Thread};
 
-/**
- * Threads, all thread objects will be here
- * All thread will reach this map
- */
-pub static THREADS: LazyLock<HashMap<i32, Thread>> = LazyLock::new(|| HashMap::new());
+// Thread
+thread_local! {
+    pub static THREAD: UnsafeCell<Thread> = UnsafeCell::new(Thread::new());
+}
 
 /**
  * Engine structure

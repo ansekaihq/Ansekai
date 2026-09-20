@@ -27,19 +27,17 @@ use crate::engine::{
     thread::thread::Thread,
 };
 
-pub struct Dispatcher<'dsp> {
-    pub uring: &'dsp mut IoUring,
+pub struct Dispatcher {
     pub udp_dispatcher: Udp,
     pub tcp_dispatcher: Tcp,
 }
 
-impl<'dsp> Dispatcher<'dsp> {
+impl Dispatcher {
     /**
      * Constructor
      */
-    pub fn new(&mut self, uring: &'dsp mut IoUring) -> Self {
+    pub fn new() -> Self {
         Self {
-            uring: uring,
             udp_dispatcher: Udp::new(),
             tcp_dispatcher: Tcp::new(),
         }
@@ -48,17 +46,8 @@ impl<'dsp> Dispatcher<'dsp> {
     /**
      * Accept TCP, Zero Copy RX UDP
      */
-    pub fn accept(&mut self, socket: &Socket, thread: &Thread) {
-        match socket.socket_type {
-            SocketType::TCP => {
-                self.tcp_dispatcher.accept(thread, &mut self.uring);
-            }
-
-            SocketType::UDP => {
-                // There's no need accept for udp
-                self.zcrx(0, socket, thread);
-            }
-        }
+    pub fn accept(&mut self, thread: &mut Thread) {
+        self.tcp_dispatcher.accept(thread);
     }
 
     /**
@@ -75,11 +64,11 @@ impl<'dsp> Dispatcher<'dsp> {
                         _NAME
                     ))
                     .as_ref();
-                self.tcp_dispatcher.zcrx(&conn, thread, &mut self.uring);
+                self.tcp_dispatcher.zcrx(&conn, thread);
             }
 
             SocketType::UDP => {
-                self.udp_dispatcher.zcrx(thread, &mut self.uring);
+                self.udp_dispatcher.zcrx(thread);
             }
         }
     }
@@ -87,14 +76,14 @@ impl<'dsp> Dispatcher<'dsp> {
     /**
      * Zero Copy TX
      */
-    pub fn zctx(&mut self, socket: &Socket, thread: &Thread) {
+    pub fn zctx(&mut self, socket: &Socket, thread: &Thread, uring: &mut IoUring) {
         match socket.socket_type {
             SocketType::TCP => {
-                self.tcp_dispatcher.zctx(thread, &mut self.uring);
+                self.tcp_dispatcher.zctx(thread, uring);
             }
 
             SocketType::UDP => {
-                self.udp_dispatcher.zctx(thread, &mut self.uring);
+                self.udp_dispatcher.zctx(thread);
             }
         }
     }

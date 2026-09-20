@@ -4,9 +4,21 @@
 */
 
 /**
+ * Module informations
+ */
+const _NAME: &str = "NIC";
+
+/**
  * Sys modules
  */
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+use colored::Colorize;
+
+/**
+ * Internal Anteiku modules
+ */
+use crate::engine::unix::nic::nic::Nic;
 
 /**
  * Config variables
@@ -28,7 +40,7 @@ pub static TCP_PORT: AtomicI32 = AtomicI32::new(14332);
 /**
  * NIC Driver
  */
-pub static mut NIC_DRIVER: String = String::new();
+pub static ZCRX: AtomicBool = AtomicBool::new(false);
 
 pub struct Config {}
 
@@ -67,9 +79,22 @@ impl Config {
         LOGGING.store(logging, Ordering::Relaxed);
     }
 
-    pub fn set_nic_driver(&mut self, driver: &str) {
-        unsafe {
-            NIC_DRIVER = driver.to_string();
+    pub fn set_zcrx(&mut self, zcrx: bool) {
+        let mut nic: Nic = Nic::new();
+
+        if !zcrx {
+            ZCRX.store(false, Ordering::Relaxed);
+            return;
+        }
+
+        if let Some(driver) = nic.get_driver() {
+            if driver == "mlx5_core" || driver == "ice" || driver == "nfp" || driver == "bnxt_en" {
+                ZCRX.store(true, Ordering::Relaxed);
+                eprintln!("[{}] ZCRX successfully enabled!", _NAME.green());
+            } else {
+                ZCRX.store(false, Ordering::Relaxed);
+                eprintln!("[{}] NIC Driver is not supported!", _NAME.red());
+            }
         }
     }
 }
