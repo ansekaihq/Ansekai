@@ -111,7 +111,6 @@ impl Uring {
                 let client_fd = res;
                 println!("New connection accepted! Client FD: {}", client_fd);
 
-                // RecvZc opcode'unu doğrudan client_fd ve uzunluk ile oluşturuyoruz.
                 let recv_zc_e = opcode::RecvZc::new(types::Fd(client_fd), 8192)
                     .build()
                     .user_data(0x88);
@@ -127,8 +126,6 @@ impl Uring {
                     continue;
                 }
 
-                // RecvZc tamamlandığında sıfır kopya gelen veri,
-                // kernel zcrx ring yapısı üzerinden sunulur.
                 let data: &[u8] =
                     unsafe { std::slice::from_raw_parts(self.ptr as *const u8, bytes_read) };
 

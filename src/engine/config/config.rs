@@ -25,6 +25,11 @@ pub static CONCURRENT: AtomicI32 = AtomicI32::new(1);
 pub static UDP_PORT: AtomicI32 = AtomicI32::new(14332);
 pub static TCP_PORT: AtomicI32 = AtomicI32::new(14332);
 
+/**
+ * NIC Driver
+ */
+pub static mut NIC_DRIVER: String = String::new();
+
 pub struct Config {}
 
 impl Config {
@@ -60,5 +65,11 @@ impl Config {
 
     pub fn set_logging(&mut self, logging: bool) {
         LOGGING.store(logging, Ordering::Relaxed);
+    }
+
+    pub fn set_nic_driver(&mut self, driver: &str) {
+        unsafe {
+            NIC_DRIVER = driver.to_string();
+        }
     }
 }
