@@ -82,12 +82,14 @@ impl Config {
     pub fn set_zcrx(&mut self, zcrx: bool) {
         let mut nic: Nic = Nic::new();
 
-        if !zcrx {
+        if zcrx == false {
             ZCRX.store(false, Ordering::Relaxed);
             return;
         }
 
         if let Some(driver) = nic.get_driver() {
+            eprint!("{}", driver);
+
             if driver == "mlx5_core" || driver == "ice" || driver == "nfp" || driver == "bnxt_en" {
                 ZCRX.store(true, Ordering::Relaxed);
                 eprintln!("[{}] ZCRX successfully enabled!", _NAME.green());
@@ -95,6 +97,8 @@ impl Config {
                 ZCRX.store(false, Ordering::Relaxed);
                 eprintln!("[{}] NIC Driver is not supported!", _NAME.red());
             }
+        } else {
+            eprintln!("[{}] ZCRX cannot be run on Virtual Machines or Docker Instances!", _NAME.red());
         }
     }
 }

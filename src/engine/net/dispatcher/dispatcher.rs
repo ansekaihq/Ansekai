@@ -44,6 +44,7 @@ impl Dispatcher {
     }
 
     /**
+     * Accept Methods
      * Accept TCP, Zero Copy RX UDP
      */
     pub fn accept(&mut self, thread: &mut Thread) {
@@ -51,20 +52,23 @@ impl Dispatcher {
     }
 
     /**
+     * Recv/Read Methods
      * Zero Copy RX
      */
-    pub fn zcrx(&mut self, conn_id: i32, socket: &Socket, thread: &Thread) {
+    pub fn zcrx(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
         match socket.socket_type {
             SocketType::TCP => {
-                let guard = thread.connections.pin();
-                let conn = guard
-                    .get(&conn_id)
-                    .expect(&format!(
-                        "[{}] Error accourded while taking connection.",
+                let conn = {
+                    let guard = thread.connections.pin();
+                    let conn_ref = guard.get(&conn_id).expect(&format!(
+                        "[{}] Error occurred while taking connection.",
                         _NAME
-                    ))
-                    .as_ref();
-                self.tcp_dispatcher.zcrx(&conn, thread);
+                    ));
+
+                    conn_ref.clone()
+                };
+
+                self.tcp_dispatcher.zcrx(&conn.as_ref(), thread);
             }
 
             SocketType::UDP => {
@@ -74,12 +78,24 @@ impl Dispatcher {
     }
 
     /**
+     * Read Fixed
+     */
+    pub fn read_fixed(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
+        match socket.socket_type {
+            SocketType::TCP => {}
+
+            SocketType::UDP => {}
+        }
+    }
+
+    /**
+     * Write/Send Methods
      * Zero Copy TX
      */
-    pub fn zctx(&mut self, socket: &Socket, thread: &Thread, uring: &mut IoUring) {
+    pub fn zctx(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
         match socket.socket_type {
             SocketType::TCP => {
-                self.tcp_dispatcher.zctx(thread, uring);
+                self.tcp_dispatcher.zctx(conn_id, thread);
             }
 
             SocketType::UDP => {

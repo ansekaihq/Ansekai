@@ -11,12 +11,7 @@ const _NAME: &str = "URING";
  * Sys modules
  */
 use io_uring::{opcode, types};
-use std::{
-    ffi::c_void,
-    io,
-    ptr::{self},
-    sync::atomic::Ordering,
-};
+use std::{io, sync::atomic::Ordering};
 
 use colored::Colorize;
 
@@ -31,59 +26,17 @@ use crate::engine::{
  * Uring structure
  */
 pub struct Uring {
-    pub ptr: *mut c_void,
     pub dispatcher: Dispatcher,
 }
 
 impl Uring {
     pub fn new() -> Self {
         Self {
-            ptr: ptr::null_mut(),
             dispatcher: Dispatcher::new(),
         }
     }
 
     pub fn init(&mut self, thread: &mut Thread) -> io::Result<()> {
-        let size: usize = 8192;
-
-        let mut mmap = engine::unix::mmap::mmap::Mmap::new();
-        self.ptr = mmap.init_map(size);
-
-        if self.ptr == libc::MAP_FAILED {
-            return Err(io::Error::last_os_error());
-        };
-
-        if config::ZCRX.load(Ordering::Relaxed) {
-            unsafe {
-                thread
-                    .uring
-                    .submitter()
-                    .register_buf_ring_with_flags(self.ptr as u64, 1, 0x99, 0)
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
-                    .expect(&format!(
-                        "[{}] Error accourded while register buf ring to uring.",
-                        _NAME.red()
-                    ));
-            }
-        } else {
-            let iov = libc::iovec {
-                iov_base: self.ptr,
-                iov_len: size,
-            };
-
-            unsafe {
-                thread
-                    .uring
-                    .submitter()
-                    .register_buffers(&[iov])
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
-                    .expect(&format!(
-                        "[{}] Error accourded while register buffers to uring.",
-                        _NAME.red()
-                    ));
-            }
-        }
-
         if config::LOGGING.load(Ordering::Relaxed) {
             println!(
                 "[{}] Uring buffer ring allocated for thread [{:?}].",
@@ -132,7 +85,7 @@ impl Uring {
                     }
                 } else {
                     let read_fixed_e =
-                        opcode::ReadFixed::new(types::Fd(client_fd), self.ptr as *mut u8, 8192, 0)
+                        opcode::ReadFixed::new(types::Fd(client_fd), thread.ptr as *mut u8, 8192, 0)
                             .build()
                             .user_data(0x88);
 
@@ -149,7 +102,7 @@ impl Uring {
                 }
 
                 let data: &[u8] =
-                    unsafe { std::slice::from_raw_parts(self.ptr as *const u8, bytes_read) };
+                    unsafe { std::slice::from_raw_parts(thread.ptr as *const u8, bytes_read) };
 
                 println!("ReadFixed read byte: {}", bytes_read);
 

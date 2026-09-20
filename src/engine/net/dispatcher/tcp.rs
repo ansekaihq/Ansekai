@@ -8,10 +8,12 @@
  */
 const _NAME: &str = "TCP DISPATCHER";
 
+use std::sync::Arc;
+
 /**
  * Sys modules
  */
-use io_uring::{IoUring, opcode, types};
+use io_uring::{opcode, types};
 
 /**
  * Internal Anteiku modules
@@ -37,8 +39,8 @@ impl Tcp {
     }
 
     /**
+     * Accept Methods
      * IO Uring Pipelines
-     * Accept TCP
      */
     pub fn accept(&mut self, thread: &mut Thread) {
         let data = self.ctx.new_context(thread.socket_tcp.fd, State::ACCEPT);
@@ -56,20 +58,42 @@ impl Tcp {
     }
 
     /**
+     * Read Methods
      * Zero Copy RX
      */
-    pub fn zcrx(&mut self, conn: &Connection, thread: &Thread) {
+    pub fn zcrx(&mut self, conn: &Connection, thread: &mut Thread) {
         let data = self.ctx.new_context(conn.socket.fd, State::RX);
+        let recv_zc_e = opcode::RecvZc::new(types::Fd(conn.socket.fd), 1)
+            .build()
+            .user_data(data);
 
-        let read_e = opcode::RecvZc::new(types::Fd(conn.socket.fd), 1);
+        unsafe {
+            thread.uring.submission().push(&recv_zc_e).unwrap();
+        }
     }
 
     /**
+     * Read Fixed
+     */
+    pub fn read_fixed(&mut self, conn: &Connection, thread: &mut Thread) {
+        let data = self.ctx.new_context(conn.socket.fd, State::RX);
+        let read_fixed_e =
+            opcode::ReadFixed::new(types::Fd(conn.socket.fd), thread.ptr as *mut u8, 8192, 0)
+                .build()
+                .user_data(data);
+
+        unsafe {
+            thread.uring.submission().push(&read_fixed_e).unwrap();
+        }
+    }
+
+    /**
+     * Send/Write Methods
      * Zero Copy TX
      */
-    pub fn zctx(&mut self, thread: &Thread, uring: &mut IoUring) {}
+    pub fn zctx(&mut self, conn_id: i32, thread: &Thread) {}
 
-    pub fn create_connection(&mut self, fd: i32) -> Connection {
+    pub fn create_connection(&mut self, fd: i32, thread: &mut Thread) -> Arc<Connection> {
         let mut conn: Connection = Connection::new_as_tcp();
 
         // Sub socket
@@ -79,6 +103,10 @@ impl Tcp {
         // Conn
         conn.conn_id = fd;
 
-        return conn;
+        // Push to thread connections map
+        thread.connections.pin().insert(fd, Arc::new(conn));
+
+        let c = thread.connections.pin().get(&fd).expect("msg").clone();
+        return c;
     }
 }

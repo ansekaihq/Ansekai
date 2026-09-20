@@ -12,6 +12,9 @@ const _NAME: &str = "THREAD";
  * Sys modules
  */
 use std::{
+    io,
+    os::raw::c_void,
+    ptr,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -39,10 +42,15 @@ use crate::engine::{
 pub struct Thread {
     id: Option<thread::ThreadId>,
     closed: Arc<AtomicBool>,
+
     pub socket_tcp: Socket,
     pub socket_udp: Socket,
+
     pub connections: HashMap<i32, Arc<Connection>>,
+
     pub uring: IoUring,
+
+    pub ptr: *mut c_void,
 }
 
 impl Thread {
@@ -60,7 +68,53 @@ impl Thread {
                 "[{}] Error accourded while setup io uring.",
                 _NAME.red()
             )),
+            ptr: ptr::null_mut(),
         }
+    }
+
+    /**
+     * Init ptr and buffer allocation (mmap)
+     */
+    pub fn init_mmap(&mut self) -> io::Result<()> {
+        let size: usize = 8192;
+
+        let mut mmap = engine::unix::mmap::mmap::Mmap::new();
+        self.ptr = mmap.init_map(size);
+
+        if self.ptr == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
+        };
+
+        if config::ZCRX.load(Ordering::Relaxed) {
+            unsafe {
+                self.uring
+                    .submitter()
+                    .register_buf_ring_with_flags(self.ptr as u64, 1, 0x99, 0)
+                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+                    .expect(&format!(
+                        "[{}] Error accourded while register buf ring to uring.",
+                        _NAME.red()
+                    ));
+            }
+        } else {
+            let iov = libc::iovec {
+                iov_base: self.ptr,
+                iov_len: size,
+            };
+
+            unsafe {
+                self.uring
+                    .submitter()
+                    .register_buffers(&[iov])
+                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+                    .expect(&format!(
+                        "[{}] Error accourded while register buffers to uring.",
+                        _NAME.red()
+                    ));
+            }
+        }
+
+        Ok(())
     }
 
     /**
@@ -93,11 +147,14 @@ impl Thread {
             }
 
             engine::engine::THREAD.with(|cell| {
-                let thread_init: &mut Thread = unsafe { &mut *cell.get() };
+                let tbegin: &mut Thread = unsafe { &mut *cell.get() };
+
+                // Mmap
+                tbegin.init_mmap();
 
                 // IO Uring
                 let mut uring: Uring = Uring::new();
-                uring.init(thread_init).expect(&format!(
+                uring.init(tbegin).expect(&format!(
                     "[{}] Error accourded while initalizing io uring.",
                     _NAME.red()
                 ));
@@ -128,3 +185,6 @@ impl Thread {
         self.id
     }
 }
+
+unsafe impl Send for engine::thread::thread::Thread {}
+unsafe impl Sync for engine::thread::thread::Thread {}
