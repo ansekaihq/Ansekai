@@ -17,8 +17,8 @@ use crate::engine::net::socket::socket::Socket;
  * Connection structure for every req
  */
 pub struct Connection {
-    conn_id: i64,
-    socket: Socket,
+    pub conn_id: i32,
+    pub socket: Socket,
 }
 
 impl Connection {

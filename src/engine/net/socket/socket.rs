@@ -31,14 +31,14 @@ pub enum SocketType {
 pub struct Socket {
     pub fd: i32,
     pub socket_type: SocketType,
-    pub socket: socket2::Socket,
+    pub socket: Option<socket2::Socket>,
 }
 
 impl Socket {
     /**
      * Constructor TCP
      */
-    pub fn new_as_tcp() -> Self {
+    pub fn new_as_listen_tcp() -> Self {
         // Create socket as TCP
         let socket = socket2::Socket::new(Domain::IPV4, Type::STREAM, None).expect(&format!(
             "[{}] - [TCP] Error accourded while creating socket.",
@@ -85,14 +85,14 @@ impl Socket {
         Self {
             fd: fd,
             socket_type: SocketType::TCP,
-            socket: socket,
+            socket: Some(socket),
         }
     }
 
     /**
      * Constructor UDP
      */
-    pub fn new_as_udp() -> Self {
+    pub fn new_as_listen_udp() -> Self {
         // Create socket as UDP
         let socket = socket2::Socket::new(Domain::IPV4, Type::DGRAM, None).expect(&format!(
             "[{}] - [UDP] Error accourded while creating socket.",
@@ -135,7 +135,29 @@ impl Socket {
         Self {
             fd: fd,
             socket_type: SocketType::UDP,
-            socket: socket,
+            socket: Some(socket),
+        }
+    }
+
+    /**
+     * Constructor for client UDP
+     */
+    pub fn new_as_udp() -> Self {
+        Self {
+            fd: 0,
+            socket_type: SocketType::UDP,
+            socket: None,
+        }
+    }
+
+    /**
+     * Constructor for client TCP
+     */
+    pub fn new_as_tcp() -> Self {
+        Self {
+            fd: 0,
+            socket_type: SocketType::TCP,
+            socket: None,
         }
     }
 }

@@ -1,5 +1,3 @@
-use std::{ffi::c_void, io, ptr};
-
 /**
 * Copyright EdgeOn, Inc. All Rights Reserved.
 * src/unix/mmap/mmap.rs
@@ -9,6 +7,11 @@ use std::{ffi::c_void, io, ptr};
  * Module informations
  */
 const _NAME: &str = "MMAP";
+
+/**
+ * Sys modules
+ */
+use std::{ffi::c_void, ptr};
 
 pub struct Mmap {}
 
@@ -31,6 +34,6 @@ impl Mmap {
             )
         };
 
-        return ptr
+        return ptr;
     }
 }

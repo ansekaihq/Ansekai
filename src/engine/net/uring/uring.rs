@@ -12,10 +12,9 @@ const _NAME: &str = "URING";
  */
 use io_uring::{IoUring, opcode, types};
 use std::{
-    alloc::{Layout, alloc, dealloc},
     ffi::c_void,
     io,
-    ptr::{self, null},
+    ptr::{self},
 };
 
 use colored::Colorize;

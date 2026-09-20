@@ -12,7 +12,6 @@ const _NAME: &str = "THREAD";
  * Sys modules
  */
 use std::{
-    net::{TcpListener, UdpSocket},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicI32, Ordering},
@@ -21,7 +20,7 @@ use std::{
 };
 
 use colored::Colorize;
-use papaya::{HashMap, HashMapBuilder};
+use papaya::HashMap;
 
 /**
  * Internal Anteiku modules
@@ -54,8 +53,8 @@ impl Thread {
             id: None,
             index: Arc::new(AtomicI32::new(0)),
             closed: Arc::new(AtomicBool::new(false)),
-            socket_tcp: Socket::new_as_tcp(),
-            socket_udp: Socket::new_as_udp(),
+            socket_tcp: Socket::new_as_listen_tcp(),
+            socket_udp: Socket::new_as_listen_udp(),
             connections: HashMap::new(),
         }
     }

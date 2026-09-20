@@ -6,86 +6,83 @@
 /**
  * Sys modules
  */
-use io_uring::{IoUring, opcode, types};
+use io_uring::IoUring;
 
 /**
  * Internal Anteiku modules
  */
 use crate::engine::{
-    net::socket::socket::{
-        Socket,
-        SocketType::{self, UDP},
+    net::{
+        dispatcher::{tcp::Tcp, udp::Udp},
+        socket::socket::{
+            Socket,
+            SocketType::{self},
+        },
     },
     thread::thread::Thread,
 };
 
-// ===================================
-// ============= CONTEXT =============
-// ===================================
-
-/**
- * Ctx OpType
- */
-pub enum State {
-    ACCEPT,
-    RX,
-    TX,
+pub struct Dispatcher<'dsp> {
+    pub uring: &'dsp mut IoUring,
+    pub udp_dispatcher: Udp,
+    pub tcp_dispatcher: Tcp,
 }
 
-/**
- * Ctx structure
- */
-pub struct Context {
-    pub fd: i32,
-    pub state: State,
-}
-// ===================================
-// ============= CONTEXT =============
-// ===================================
-
-pub struct Dispatcher<'a> {
-    pub uring: &'a mut IoUring,
-}
-
-impl<'a> Dispatcher<'a> {
-    pub fn new(uring: &'a mut IoUring) -> Self {
-        Self { uring: uring }
+impl<'dsp> Dispatcher<'dsp> {
+    /**
+     * Constructor
+     */
+    pub fn new(&mut self, uring: &'dsp mut IoUring) -> Self {
+        Self {
+            uring: uring,
+            udp_dispatcher: Udp::new(),
+            tcp_dispatcher: Tcp::new(),
+        }
     }
 
+    /**
+     * Accept TCP, Zero Copy RX UDP
+     */
     pub fn accept(&mut self, socket: &Socket, thread: &Thread) {
         match socket.socket_type {
             SocketType::TCP => {
-                let ctx = Box::new(Context {
-                    fd: thread.socket_tcp.fd,
-                    state: State::ACCEPT,
-                });
-                let ctx_ptr = Box::into_raw(ctx);
-                let user_data_u64 = ctx_ptr as u64;
-
-                let accept_e = opcode::AcceptMulti::new(types::Fd(thread.socket_tcp.fd))
-                    .build()
-                    .user_data(user_data_u64);
-
-                unsafe {
-                    self.uring.submission().push(&accept_e).expect("SQ full");
-                }
+                self.tcp_dispatcher.accept(thread, &mut self.uring);
             }
 
             SocketType::UDP => {
                 // There's no need accept for udp
                 self.zcrx(socket, thread);
-                self.uring.submit().unwrap();
             }
         }
     }
 
+    /**
+     * Zero Copy RX
+     */
     pub fn zcrx(&mut self, socket: &Socket, thread: &Thread) {
         match socket.socket_type {
-            SocketType::TCP => {}
+            SocketType::TCP => {
+                self.tcp_dispatcher.zcrx(thread, &mut self.uring);
+            }
+
             SocketType::UDP => {
-                
+                self.udp_dispatcher.zcrx(thread, &mut self.uring);
             }
         }
     }
-    pub fn zctx(&mut self) {}
+
+    /**
+     * Zero Copy TX
+     */
+    pub fn zctx(&mut self, socket: &Socket, thread: &Thread) {
+        match socket.socket_type {
+            SocketType::TCP => {
+                self.tcp_dispatcher.zctx(thread, &mut self.uring);
+            }
+
+            SocketType::UDP => {
+                self.udp_dispatcher.zctx(thread, &mut self.uring);
+            }
+        }
+    }
 }
