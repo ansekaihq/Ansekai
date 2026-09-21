@@ -88,8 +88,6 @@ impl Config {
         }
 
         if let Some(driver) = nic.get_driver() {
-            eprint!("{}", driver);
-
             if driver == "mlx5_core" || driver == "ice" || driver == "nfp" || driver == "bnxt_en" {
                 ZCRX.store(true, Ordering::Relaxed);
                 eprintln!("[{}] ZCRX successfully enabled!", _NAME.green());

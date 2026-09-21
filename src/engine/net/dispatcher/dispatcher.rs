@@ -82,7 +82,19 @@ impl Dispatcher {
      */
     pub fn read_fixed(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
         match socket.socket_type {
-            SocketType::TCP => {}
+            SocketType::TCP => {
+                let conn = {
+                    let guard = thread.connections.pin();
+                    let conn_ref = guard.get(&conn_id).expect(&format!(
+                        "[{}] Error occurred while taking connection.",
+                        _NAME
+                    ));
+
+                    conn_ref.clone()
+                };
+
+                self.tcp_dispatcher.read_fixed(&conn.as_ref(), thread);
+            }
 
             SocketType::UDP => {}
         }

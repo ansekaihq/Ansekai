@@ -6,7 +6,7 @@
 /**
  * Internal Anteiku modules
  */
-use crate::engine::{thread::thread::Thread};
+use crate::engine::thread::thread::Thread;
 
 /**
  * State enum
@@ -36,5 +36,10 @@ impl Context {
         let user_data_u64 = ctx_ptr as u64;
 
         user_data_u64
+    }
+
+    pub fn from_data(&mut self, data: u64) -> Box<Self> {
+        let ptr = data as *mut Context;
+        unsafe { return Box::from_raw(ptr) }
     }
 }

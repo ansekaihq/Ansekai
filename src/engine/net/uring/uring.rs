@@ -19,7 +19,13 @@ use colored::Colorize;
  * Internal Anteiku modules
  */
 use crate::engine::{
-    self, config::config, net::dispatcher::dispatcher::Dispatcher, thread::thread::Thread,
+    self,
+    config::config,
+    net::{
+        dispatcher::dispatcher::Dispatcher,
+        uring::context::context::{Context, State},
+    },
+    thread::thread::Thread,
 };
 
 /**
@@ -54,13 +60,17 @@ impl Uring {
     pub fn tick(&mut self, thread: &mut Thread) {
         thread.uring.submit_and_wait(1).expect("A");
 
-        let (submitter, mut sq, mut cq) = thread.uring.split();
+        let entries: Vec<_> = {
+            let (_, _, mut cq) = thread.uring.split();
+            cq.collect()
+        };
 
-        while let Some(cqe) = cq.next() {
+        for cqe in entries {
             let user_data = cqe.user_data();
             let res = cqe.result();
+            let context = Context::new().from_data(user_data);
 
-            println!("FD: [{}]", res);
+            println!("FD: [{}]", context.fd);
 
             if res < 0 {
                 eprintln!(
@@ -71,43 +81,50 @@ impl Uring {
                 continue;
             }
 
-            if user_data == 0x77 {
-                let client_fd = res;
-                println!("New connection accepted! Client FD: {}", client_fd);
+            if let Some(state) = context.state {
+                match state {
+                    State::ACCEPT => {
+                        let client_fd = res;
+                        println!("New connection accepted! Client FD: {}", client_fd);
 
-                if config::ZCRX.load(Ordering::Relaxed) {
-                    let recv_zc_e = opcode::RecvZc::new(types::Fd(client_fd), 8192)
-                        .build()
-                        .user_data(0x88);
+                        let conn = self
+                            .dispatcher
+                            .tcp_dispatcher
+                            .create_connection(client_fd, thread)
+                            .clone();
 
-                    unsafe {
-                        sq.push(&recv_zc_e).expect("SQ full");
+                        if config::ZCRX.load(Ordering::Relaxed) {
+                            self.dispatcher.zcrx(conn.conn_id, &conn.socket, thread);
+                        } else {
+                            self.dispatcher
+                                .read_fixed(conn.conn_id, &conn.socket, thread);
+                        }
+
+                        thread.uring.submit().unwrap();
                     }
-                } else {
-                    let read_fixed_e =
-                        opcode::ReadFixed::new(types::Fd(client_fd), thread.ptr as *mut u8, 8192, 0)
-                            .build()
-                            .user_data(0x88);
 
-                    unsafe {
-                        sq.push(&read_fixed_e).expect("SQ full");
+                    State::RX => {
+                        let bytes_read = res as usize;
+
+                        eprintln!("RX");
+
+                        if bytes_read == 0 {
+                            println!("Client close the connection.");
+                            continue;
+                        }
+
+                        let data: &[u8] = unsafe {
+                            std::slice::from_raw_parts(thread.ptr as *const u8, bytes_read)
+                        };
+
+                        println!("ReadFixed read byte: {}", bytes_read);
+
+                        if let Ok(text) = std::str::from_utf8(data) {
+                            println!("Recv:\n{}", text);
+                        }
                     }
-                }
-            } else if user_data == 0x88 {
-                let bytes_read = res as usize;
 
-                if bytes_read == 0 {
-                    println!("Client close the connection.");
-                    continue;
-                }
-
-                let data: &[u8] =
-                    unsafe { std::slice::from_raw_parts(thread.ptr as *const u8, bytes_read) };
-
-                println!("ReadFixed read byte: {}", bytes_read);
-
-                if let Ok(text) = std::str::from_utf8(data) {
-                    println!("Recv:\n{}", text);
+                    State::TX => {}
                 }
             }
         }
