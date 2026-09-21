@@ -92,7 +92,23 @@ impl Tcp {
      * Send/Write Methods
      * Zero Copy TX (Write)
      */
-    pub fn zctx(&mut self, conn_id: i32, thread: &Thread) {}
+    pub fn zctx(&mut self, conn: &Connection, thread: &mut Thread) {
+        let data = self.ctx.new_context(conn.socket.fd, State::TX);
+
+        let buf = b"HTTP/1.1 200 OK\r\n\
+            Content-Type: text/plain; charset=utf-8\r\n\
+            Content-Length: 12\r\n\
+            Connection: keep-alive\r\n\r\n\
+            Hello World!";
+
+        let len = buf.len() as u32;
+
+        let sendzc_e = opcode::SendZc::new(types::Fd(conn.socket.fd), buf.as_ptr(), len).build().user_data(data);
+
+        unsafe {
+            thread.uring.submission().push(&sendzc_e).unwrap();
+        }
+    }
 
     pub fn create_connection(&mut self, fd: i32, thread: &mut Thread) -> Arc<Connection> {
         let mut conn: Connection = Connection::new_as_tcp();
@@ -107,7 +123,15 @@ impl Tcp {
         // Push to thread connections map
         thread.connections.pin().insert(fd, Arc::new(conn));
 
-        let c = thread.connections.pin().get(&fd).expect(&format!("[{}] Error accourded while get the connection!", _NAME.red())).clone();
+        let c = thread
+            .connections
+            .pin()
+            .get(&fd)
+            .expect(&format!(
+                "[{}] Error accourded while get the connection!",
+                _NAME.red()
+            ))
+            .clone();
         return c;
     }
 }

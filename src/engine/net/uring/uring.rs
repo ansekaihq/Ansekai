@@ -100,6 +100,8 @@ impl Uring {
                     }
 
                     State::RX => {
+                        let conn = thread.get_connection(context.fd);
+
                         let bytes_read = res as usize;
 
                         if bytes_read == 0 {
@@ -113,7 +115,11 @@ impl Uring {
 
                         if let Ok(text) = std::str::from_utf8(data) {
                             // Text is recv data
+
+                            self.dispatcher.zctx(conn.conn_id, &conn.socket, thread);
                         }
+
+                        thread.uring.submit().unwrap();
                     }
 
                     State::TX => {}

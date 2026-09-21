@@ -58,16 +58,7 @@ impl Dispatcher {
     pub fn zcrx(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
         match socket.socket_type {
             SocketType::TCP => {
-                let conn = {
-                    let guard = thread.connections.pin();
-                    let conn_ref = guard.get(&conn_id).expect(&format!(
-                        "[{}] Error occurred while taking connection.",
-                        _NAME
-                    ));
-
-                    conn_ref.clone()
-                };
-
+                let conn = thread.get_connection(conn_id);
                 self.tcp_dispatcher.zcrx(&conn.as_ref(), thread);
             }
 
@@ -83,16 +74,7 @@ impl Dispatcher {
     pub fn read_fixed(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
         match socket.socket_type {
             SocketType::TCP => {
-                let conn = {
-                    let guard = thread.connections.pin();
-                    let conn_ref = guard.get(&conn_id).expect(&format!(
-                        "[{}] Error occurred while taking connection.",
-                        _NAME
-                    ));
-
-                    conn_ref.clone()
-                };
-
+                let conn = thread.get_connection(conn_id);
                 self.tcp_dispatcher.read_fixed(&conn.as_ref(), thread);
             }
 
@@ -107,7 +89,8 @@ impl Dispatcher {
     pub fn zctx(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
         match socket.socket_type {
             SocketType::TCP => {
-                self.tcp_dispatcher.zctx(conn_id, thread);
+                let conn = thread.get_connection(conn_id);
+                self.tcp_dispatcher.zctx(&conn.as_ref(), thread);
             }
 
             SocketType::UDP => {

@@ -184,6 +184,23 @@ impl Thread {
     pub fn get_thread_id(&mut self) -> Option<thread::ThreadId> {
         self.id
     }
+
+    /**
+     * Get connection from id
+     */
+    pub fn get_connection(&mut self, conn_id: i32) -> Arc<Connection> {
+        let conn = {
+            let guard = self.connections.pin();
+            let conn_ref = guard.get(&conn_id).expect(&format!(
+                "[{}] Error occurred while taking connection.",
+                _NAME
+            ));
+
+            conn_ref.clone()
+        };
+
+        conn
+    }
 }
 
 unsafe impl Send for engine::thread::thread::Thread {}
