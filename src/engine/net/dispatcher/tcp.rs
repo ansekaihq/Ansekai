@@ -10,6 +10,7 @@ const _NAME: &str = "TCP DISPATCHER";
 
 use std::sync::Arc;
 
+use colored::Colorize;
 /**
  * Sys modules
  */
@@ -59,7 +60,7 @@ impl Tcp {
 
     /**
      * Read Methods
-     * Zero Copy RX
+     * Zero Copy RX (Recv)
      */
     pub fn zcrx(&mut self, conn: &Connection, thread: &mut Thread) {
         let data = self.ctx.new_context(conn.socket.fd, State::RX);
@@ -89,7 +90,7 @@ impl Tcp {
 
     /**
      * Send/Write Methods
-     * Zero Copy TX
+     * Zero Copy TX (Write)
      */
     pub fn zctx(&mut self, conn_id: i32, thread: &Thread) {}
 
@@ -106,7 +107,7 @@ impl Tcp {
         // Push to thread connections map
         thread.connections.pin().insert(fd, Arc::new(conn));
 
-        let c = thread.connections.pin().get(&fd).expect("msg").clone();
+        let c = thread.connections.pin().get(&fd).expect(&format!("[{}] Error accourded while get the connection!", _NAME.red())).clone();
         return c;
     }
 }

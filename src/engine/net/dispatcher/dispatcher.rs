@@ -53,7 +53,7 @@ impl Dispatcher {
 
     /**
      * Recv/Read Methods
-     * Zero Copy RX
+     * Zero Copy RX (Recv)
      */
     pub fn zcrx(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
         match socket.socket_type {
@@ -102,7 +102,7 @@ impl Dispatcher {
 
     /**
      * Write/Send Methods
-     * Zero Copy TX
+     * Zero Copy TX (Write)
      */
     pub fn zctx(&mut self, conn_id: i32, socket: &Socket, thread: &mut Thread) {
         match socket.socket_type {

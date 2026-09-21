@@ -70,11 +70,10 @@ impl Uring {
             let res = cqe.result();
             let context = Context::new().from_data(user_data);
 
-            println!("FD: [{}]", context.fd);
-
             if res < 0 {
                 eprintln!(
-                    "io_uring err (ID: {}): {}",
+                    "[{}] io_uring err (ID: {}): {}",
+                    _NAME,
                     user_data,
                     io::Error::from_raw_os_error(-res)
                 );
@@ -85,13 +84,10 @@ impl Uring {
                 match state {
                     State::ACCEPT => {
                         let client_fd = res;
-                        println!("New connection accepted! Client FD: {}", client_fd);
-
                         let conn = self
                             .dispatcher
                             .tcp_dispatcher
-                            .create_connection(client_fd, thread)
-                            .clone();
+                            .create_connection(client_fd, thread);
 
                         if config::ZCRX.load(Ordering::Relaxed) {
                             self.dispatcher.zcrx(conn.conn_id, &conn.socket, thread);
@@ -106,10 +102,8 @@ impl Uring {
                     State::RX => {
                         let bytes_read = res as usize;
 
-                        eprintln!("RX");
-
                         if bytes_read == 0 {
-                            println!("Client close the connection.");
+                            // println!("Client close the connection.");
                             continue;
                         }
 
@@ -117,10 +111,8 @@ impl Uring {
                             std::slice::from_raw_parts(thread.ptr as *const u8, bytes_read)
                         };
 
-                        println!("ReadFixed read byte: {}", bytes_read);
-
                         if let Ok(text) = std::str::from_utf8(data) {
-                            println!("Recv:\n{}", text);
+                            // Text is recv data
                         }
                     }
 
