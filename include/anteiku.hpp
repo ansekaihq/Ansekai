@@ -4,4 +4,6 @@
 
 class Anteiku
 {
+public:
+    static void Init();
 };
