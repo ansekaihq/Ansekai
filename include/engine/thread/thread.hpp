@@ -6,6 +6,8 @@ namespace engine
     {
         class Thread
         {
+        public:
+            void Init();
         };
     } // namespace thread
 } // namespace engine

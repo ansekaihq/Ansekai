@@ -5,17 +5,31 @@ project(Anteiku VERSION 1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+include(FetchContent)
+
+# Git Libraries
+# FMT
+FetchContent_Declare(
+  fmt
+  GIT_REPOSITORY https://github.com/fmtlib/fmt.git
+  GIT_TAG        10.2.1
+)
+FetchContent_MakeAvailable(fmt)
+
 add_compile_options(-Wall -Wextra -Wpedantic -O3)
 
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 
-add_executable(Anteiku
-                src/anteiku.cpp)
+file(GLOB_RECURSE SOURCES "src/*.cpp")
+file(GLOB_RECURSE HEADERS "include/*.hpp")
+
+add_executable(Anteiku ${SOURCES} ${HEADERS})
 
 target_include_directories(Anteiku PRIVATE
                             ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 
 target_link_libraries(Anteiku
-                        Threads::Threads)
+                        Threads::Threads
+                        fmt::fmt)
