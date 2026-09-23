@@ -2,6 +2,9 @@
 
 #include "thread"
 
+#define _NAME           "[CONFIG]"
+#define _LOGGING        config::Config::is_logging_
+
 namespace config
 {
     class Config

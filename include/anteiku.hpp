@@ -8,6 +8,9 @@
 #include "config/config.hpp"
 #include "engine/engine.hpp"
 
+#define _NAME           "[ANTEIKU]"
+#define _LOGGING        config::Config::is_logging_
+
 class Anteiku
 {
 public:

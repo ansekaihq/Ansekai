@@ -5,6 +5,7 @@
 
 #include "config/config.hpp"
 #include "engine/thread/thread.hpp"
+#include "engine/loop/loop.hpp"
 
 #define _NAME           "[ENGINE]"
 #define _LOGGING        config::Config::is_logging_
@@ -15,5 +16,8 @@ namespace engine
     {
     public:
         void Init();
+
+    private:
+        thread_local static thread::Thread *thread_;
     };
 } // namespace Engine
