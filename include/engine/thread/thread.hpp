@@ -1,9 +1,21 @@
 #pragma once
 
+/**
+ * Sys modules
+ */
+#include <fmt/core.h>
+#include <fmt/color.h>
+
+/**
+ * Internal Anteiku modules
+ */
+#include "config/config.hpp"
 #include "engine/loop/loop.hpp"
 
+// clang-format off
 #define _NAME           "[THREAD]"
 #define _LOGGING        config::Config::is_logging_
+// clang-format on
 
 namespace engine
 {

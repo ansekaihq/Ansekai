@@ -1,9 +1,16 @@
 #pragma once
 
-#include "thread"
+/**
+ * Sys modules
+ */
+#include <fmt/core.h>
+#include <fmt/color.h>
+#include <thread>
 
+// clang-format off
 #define _NAME           "[CONFIG]"
 #define _LOGGING        config::Config::is_logging_
+// clang-format on
 
 namespace config
 {

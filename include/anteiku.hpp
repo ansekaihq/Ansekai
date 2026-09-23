@@ -1,22 +1,37 @@
 #pragma once
 
-#include "iostream"
+/**
+ * Sys modules
+ */
+#include <iostream>
 
 #include <fmt/core.h>
 #include <fmt/color.h>
 
+/**
+ * Internal Anteiku modules
+ */
 #include "config/config.hpp"
 #include "engine/engine.hpp"
 
+// clang-format off
 #define _NAME           "[ANTEIKU]"
 #define _LOGGING        config::Config::is_logging_
+// clang-format on
 
 class Anteiku
 {
 public:
+    /**
+     * Initialization Anteiku
+     * Main Init func
+     */
     static void Init();
 
 private:
+    // Global Main Config
     static config::Config *config_;
+
+    // Global Main Engine
     static engine::Engine *engine_;
 };
