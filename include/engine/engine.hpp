@@ -30,6 +30,6 @@ namespace engine
 
     private:
         // Thread local thread, every thread object will be thread self
-        thread_local static thread::Thread *thread_;
+        thread_local static engine::thread::Thread *thread_;
     };
 } // namespace Engine

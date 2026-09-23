@@ -5,6 +5,7 @@
  */
 #include <fmt/core.h>
 #include <fmt/color.h>
+#include <fmt/std.h>
 
 /**
  * Internal Anteiku modules
@@ -32,10 +33,10 @@ namespace engine
             /**
              * Get Loop
              */
-            engine::loop::Loop GetLoop();
+            engine::loop::Loop *GetLoop();
 
         private:
-            engine::loop::Loop loop_;
+            engine::loop::Loop *loop_;
         };
     } // namespace thread
 } // namespace engine
