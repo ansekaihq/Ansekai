@@ -6,7 +6,6 @@
 #include <fmt/core.h>
 #include <fmt/color.h>
 #include <fmt/std.h>
-
 #include <unordered_map>
 
 /**
@@ -28,6 +27,11 @@ namespace engine
         {
         public:
             /**
+             * Constructor
+             */
+            Thread(int thread_id);
+
+            /**
              * Initialization Thread
              */
             void Init();
@@ -38,8 +42,16 @@ namespace engine
             engine::loop::Loop *GetLoop();
 
         private:
+            /**
+             * Thread main loop
+             */
             engine::loop::Loop *loop_;
-            
+
+            /**
+             * Thread settings
+             * Thread ID
+             */
+            int id_ = 0;
         };
     } // namespace thread
 } // namespace engine

@@ -5,6 +5,7 @@
  */
 #include <fmt/core.h>
 #include <fmt/color.h>
+#include <vector>
 
 /**
  * Internal Anteiku modules
@@ -31,5 +32,8 @@ namespace engine
     private:
         // Thread local thread, every thread object will be thread self
         thread_local static engine::thread::Thread *thread_;
+
+        // Deploy all threads in here
+        std::vector<std::thread> threads_;
     };
 } // namespace Engine

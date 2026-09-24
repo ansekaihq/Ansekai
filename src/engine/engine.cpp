@@ -16,9 +16,9 @@ void engine::Engine::Init()
 
     for (int i = 0; i < config::Config::thread_count_; ++i)
     {
-        std::thread thread([this]()
-                           { 
-                            thread_ = new engine::thread::Thread();
+        threads_.push_back(std::thread([this, i]()
+                                       { 
+                            thread_ = new engine::thread::Thread(i);
 
                             // Init thread and loop
                             thread_->Init();
@@ -26,8 +26,11 @@ void engine::Engine::Init()
                             // Tick loop
                             while (true) {
                                 thread_->GetLoop()->Tick();
-                            } });
+                            } }));
+    }
 
-        thread.detach();
+    for (auto &thread : threads_)
+    {
+        thread.join();
     }
 }
