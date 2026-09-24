@@ -7,6 +7,8 @@
 #include <fmt/color.h>
 #include <fmt/std.h>
 
+#include <unordered_map>
+
 /**
  * Internal Anteiku modules
  */
@@ -37,6 +39,7 @@ namespace engine
 
         private:
             engine::loop::Loop *loop_;
+            
         };
     } // namespace thread
 } // namespace engine
