@@ -20,6 +20,9 @@ add_compile_options(-Wall -Wextra -Wpedantic -O3)
 
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
+find_package(PkgConfig REQUIRED)
+
+pkg_check_modules(URING REQUIRED IMPORTED_TARGET liburing)
 
 file(GLOB_RECURSE SOURCES "src/*.cpp")
 file(GLOB_RECURSE HEADERS "include/*.hpp")
@@ -32,4 +35,5 @@ target_include_directories(Anteiku PRIVATE
 
 target_link_libraries(Anteiku
                         Threads::Threads
-                        fmt::fmt)
+                        fmt::fmt
+                        PkgConfig::URING)

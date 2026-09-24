@@ -5,6 +5,7 @@
  */
 #include <fmt/core.h>
 #include <fmt/color.h>
+#include <liburing.h>
 
 /**
  * Internal Anteiku modules
@@ -32,6 +33,12 @@ namespace engine
              * Loop (While)
              */
             void Tick();
+
+        private:
+            /**
+             * Uring
+             */
+            struct io_uring *uring_;
         };
     } // namespace loop
 } // namespace engine
