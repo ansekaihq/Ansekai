@@ -1,6 +1,11 @@
 #include "anteiku.hpp"
 
 /**
+ * Usings
+ */
+using Config = config::Config;
+
+/**
  * Variable Initialization
  */
 engine::Engine *Anteiku::engine_;
@@ -11,9 +16,9 @@ engine::Engine *Anteiku::engine_;
 void Anteiku::Init()
 {
     // Take automatically thread count on the machine
-    config::Config::SetConcurrentThreadCount(0);
+    Config::SetConcurrentThreadCount(0);
     // Enable logs
-    config::Config::SetLogging(true);
+    Config::SetLogging(true);
 
     // Engine
     Anteiku::engine_ = new engine::Engine();

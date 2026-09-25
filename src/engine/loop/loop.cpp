@@ -1,15 +1,20 @@
 #include "engine/loop/loop.hpp"
 
 /**
+ * Usings
+ */
+using Loop = engine::loop::Loop;
+
+/**
  * Setup Loop
  */
-void engine::loop::Loop::Start()
+void Loop::Start()
 {
 }
 
 /**
  * Loop (While)
  */
-void engine::loop::Loop::Tick()
+void Loop::Tick()
 {
 }

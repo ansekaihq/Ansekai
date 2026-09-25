@@ -1,9 +1,15 @@
 #include "engine/net/connection/connection.hpp"
 
 /**
+ * Usings
+ */
+using Connection = engine::net::connection::Connection;
+using Socket = engine::net::socket::Socket;
+
+/**
  * Constructor
  */
-engine::net::connection::Connection::Connection()
+Connection::Connection()
 {
     socket_ = new engine::net::socket::Socket();
 }
@@ -11,7 +17,7 @@ engine::net::connection::Connection::Connection()
 /**
  * Destructor
  */
-engine::net::connection::Connection::~Connection()
+Connection::~Connection()
 {
     if (socket_ != nullptr)
         socket_->Close();
@@ -20,7 +26,7 @@ engine::net::connection::Connection::~Connection()
 /**
  * Get Socket
  */
-engine::net::socket::Socket &engine::net::connection::Connection::GetSocket()
+Socket &Connection::GetSocket()
 {
     return *socket_;
 }

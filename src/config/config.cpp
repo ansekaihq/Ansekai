@@ -1,15 +1,20 @@
 #include "config/config.hpp"
 
 /**
+ * Usings
+ */
+using Config = config::Config;
+
+/**
  * Variable Initialization
  */
-int config::Config::thread_count_;
-bool config::Config::is_logging_;
+int Config::thread_count_;
+bool Config::is_logging_;
 
 /**
  * Set Thread Count
  */
-void config::Config::SetConcurrentThreadCount(int thread_count)
+void Config::SetConcurrentThreadCount(int thread_count)
 {
     /**
      * If thread count sends zero, get machine thread count
@@ -23,7 +28,7 @@ void config::Config::SetConcurrentThreadCount(int thread_count)
 /**
  * Get Thread Count
  */
-int config::Config::GetConcurrentThreadCount()
+int Config::GetConcurrentThreadCount()
 {
     return thread_count_;
 }
@@ -31,7 +36,7 @@ int config::Config::GetConcurrentThreadCount()
 /**
  * Set Logging
  */
-void config::Config::SetLogging(bool is_logging)
+void Config::SetLogging(bool is_logging)
 {
     is_logging_ = is_logging;
 }
@@ -39,7 +44,7 @@ void config::Config::SetLogging(bool is_logging)
 /**
  * Get Logging
  */
-bool config::Config::GetLogging()
+bool Config::GetLogging()
 {
     return is_logging_;
 }
