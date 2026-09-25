@@ -6,6 +6,8 @@
 #include <fmt/core.h>
 #include <fmt/color.h>
 
+#include <liburing.h>
+
 /**
  * Internal Anteiku modules
  */
@@ -16,25 +18,45 @@ namespace engine::net::uring::dispatcher
     {
     public:
         /**
+         * Constructor
+         */
+        Dispatcher(struct io_uring *uring);
+
+        /**
+         * Accept methods
+         */
+        virtual void Accept();
+
+        /**
          * Recv/Read methods
          * Zero Copy RX
          */
-        void ZcRX();
+        virtual void ZcRX();
 
         /**
          * Read Fixed
          * Zero Copy Fallback
          * Not Every NIC Driver support Zero Copy for uring
          */
-        void ReadFixed();
+        virtual void ReadFixed();
 
         /**
          * Write/Send methods
          * Zero Copy TX
          */
-        void ZcTX();
+        virtual void ZcTX();
+
+        /**
+         * Create and take Submission Queue Entry (SQE)
+         */
+        struct io_uring_sqe *GetSqe();
 
     private:
-        const std::string_view kName = "[THREAD]";
+        const std::string_view kName = "[DISPATCHER]";
+
+        /**
+         * io_uring
+         */
+        struct io_uring *uring_;
     };
 }
