@@ -5,20 +5,16 @@
  */
 #include "config/config.hpp"
 
-namespace engine
+namespace engine::net::socket
 {
-    namespace net
+    class Socket
     {
-        namespace socket
-        {
-            class Socket
-            {
-            public:
-                void Close();
+    public:
+        void Close();
 
-            private:
-                const std::string_view kName = "[SOCKET]";
-            };
-        } // namespace socket
-    } // namespace net
-} // namespace engine
+    private:
+        const std::string_view kName = "[SOCKET]";
+
+        int fd_ = 0;
+    };
+}

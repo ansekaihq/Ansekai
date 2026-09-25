@@ -12,30 +12,27 @@
  */
 #include "config/config.hpp"
 
-namespace engine
+namespace engine::loop
 {
-    namespace loop
+    class Loop
     {
-        class Loop
-        {
-        public:
-            /**
-             * Setup Loop Settings
-             */
-            void Start();
+    public:
+        /**
+         * Setup Loop Settings
+         */
+        void Start();
 
-            /**
-             * Loop (While)
-             */
-            void Tick();
+        /**
+         * Loop (While)
+         */
+        void Tick();
 
-        private:
-            const std::string_view kName = "[LOOP]";
+    private:
+        const std::string_view kName = "[LOOP]";
 
-            /**
-             * Uring
-             */
-            struct io_uring *uring_;
-        };
-    } // namespace loop
-} // namespace engine
+        /**
+         * Uring
+         */
+        struct io_uring *uring_;
+    };
+}

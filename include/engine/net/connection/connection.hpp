@@ -4,19 +4,35 @@
  * Internal Anteiku modules
  */
 #include "config/config.hpp"
+#include "engine/net/socket/socket.hpp"
 
-namespace engine
+namespace engine::net::connection
 {
-    namespace net
+    class Connection
     {
-        namespace connection
-        {
-            class Connection
-            {
-            public:
-            private:
-                const std::string_view kName = "[CONNECTION]";
-            };
-        } // namespace connection
-    } // namespace net
-} // namespace engine
+    public:
+        /**
+         * Constructor
+         */
+        Connection();
+
+        /**
+         * Destructor
+         */
+        ~Connection();
+
+        /**
+         * Socket Operations
+         * Get Socket
+         */
+        engine::net::socket::Socket &GetSocket();
+
+    private:
+        const std::string_view kName = "[CONNECTION]";
+
+        /**
+         * Connection Socket
+         */
+        engine::net::socket::Socket *socket_;
+    };
+}

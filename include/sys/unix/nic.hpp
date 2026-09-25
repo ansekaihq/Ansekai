@@ -11,14 +11,11 @@
  */
 #include "config/config.hpp"
 
-namespace sys
+namespace sys::nic
 {
-    namespace Unix
+    class Nic
     {
-        class Nic
-        {
-        private:
-            const std::string_view kName = "[NIC]";
-        };
-    } // namespace Unix
-} // namespace Sys
+    private:
+        const std::string_view kName = "[NIC]";
+    };
+}
