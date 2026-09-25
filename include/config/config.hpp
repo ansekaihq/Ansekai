@@ -7,11 +7,6 @@
 #include <fmt/color.h>
 #include <thread>
 
-// clang-format off
-#define _NAME           "[CONFIG]"
-#define _LOGGING        config::Config::is_logging_
-// clang-format on
-
 namespace config
 {
     class Config
@@ -21,18 +16,17 @@ namespace config
          * Functions
          * Set Thread Count
          */
-        void SetConcurrentThreadCount(int thread_count);
+        static void SetConcurrentThreadCount(int thread_count);
+        static int GetConcurrentThreadCount();
 
         /**
          * Set Logging
          */
-        void SetLogging(bool is_logging);
+        static void SetLogging(bool is_logging);
+        static bool GetLogging();
 
-        /*
-        ==========================================
-        ============ Static Variables ============
-        ==========================================
-        */
+    private:
+        const std::string_view kName = "[CONFIG]";
 
         /**
          * Program will run on how many threads

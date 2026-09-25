@@ -14,11 +14,6 @@
 #include "config/config.hpp"
 #include "engine/loop/loop.hpp"
 
-// clang-format off
-#define _NAME           "[THREAD]"
-#define _LOGGING        config::Config::is_logging_
-// clang-format on
-
 namespace engine
 {
     namespace thread
@@ -42,6 +37,8 @@ namespace engine
             engine::loop::Loop *GetLoop();
 
         private:
+            const std::string_view kName = "[THREAD]";
+
             /**
              * Thread main loop
              */

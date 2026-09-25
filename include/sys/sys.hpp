@@ -11,12 +11,11 @@
  */
 #include "config/config.hpp"
 
-// clang-format off
-#define _NAME           "[SYS]"
-#define _LOGGING        config::Config::is_logging_
-// clang-format on
-
 namespace sys
 {
-    
+    class Sys
+    {
+    private:
+        const std::string_view kName = "[SYS]";
+    };
 } // namespace Sys

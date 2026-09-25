@@ -3,7 +3,6 @@
 /**
  * Variable Initialization
  */
-config::Config *Anteiku::config_;
 engine::Engine *Anteiku::engine_;
 
 /**
@@ -11,11 +10,10 @@ engine::Engine *Anteiku::engine_;
  */
 void Anteiku::Init()
 {
-    Anteiku::config_ = new config::Config();
     // Take automatically thread count on the machine
-    Anteiku::config_->SetConcurrentThreadCount(0);
+    config::Config::SetConcurrentThreadCount(0);
     // Enable logs
-    Anteiku::config_->SetLogging(true);
+    config::Config::SetLogging(true);
 
     // Engine
     Anteiku::engine_ = new engine::Engine();

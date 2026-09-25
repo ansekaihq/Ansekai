@@ -29,8 +29,7 @@ public:
     static void Init();
 
 private:
-    // Global Main Config
-    static config::Config *config_;
+    const std::string_view kName = "[ANTEIKU]";
 
     // Global Main Engine
     static engine::Engine *engine_;

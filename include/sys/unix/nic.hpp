@@ -11,17 +11,14 @@
  */
 #include "config/config.hpp"
 
-// clang-format off
-#define _NAME           "[NIC]"
-#define _LOGGING        config::Config::is_logging_
-// clang-format on
-
 namespace sys
 {
     namespace Unix
     {
         class Nic
         {
+        private:
+            const std::string_view kName = "[NIC]";
         };
     } // namespace Unix
 } // namespace Sys

@@ -12,11 +12,6 @@
  */
 #include "config/config.hpp"
 
-// clang-format off
-#define _NAME           "[LOOP]"
-#define _LOGGING        config::Config::is_logging_
-// clang-format on
-
 namespace engine
 {
     namespace loop
@@ -35,6 +30,8 @@ namespace engine
             void Tick();
 
         private:
+            const std::string_view kName = "[LOOP]";
+
             /**
              * Uring
              */

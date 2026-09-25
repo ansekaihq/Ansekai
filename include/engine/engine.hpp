@@ -14,11 +14,6 @@
 #include "engine/thread/thread.hpp"
 #include "engine/loop/loop.hpp"
 
-// clang-format off
-#define _NAME           "[ENGINE]"
-#define _LOGGING        config::Config::is_logging_
-// clang-format on
-
 namespace engine
 {
     class Engine
@@ -30,6 +25,8 @@ namespace engine
         void Init();
 
     private:
+        const std::string_view kName = "[ENGINE]";
+
         // Thread local thread, every thread object will be thread self
         thread_local static engine::thread::Thread *thread_;
 

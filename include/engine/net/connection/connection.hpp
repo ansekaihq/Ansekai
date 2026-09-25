@@ -5,11 +5,6 @@
  */
 #include "config/config.hpp"
 
-// clang-format off
-#define _NAME           "[CONNECTION]"
-#define _LOGGING        config::Config::is_logging_
-// clang-format on
-
 namespace engine
 {
     namespace net
@@ -19,9 +14,8 @@ namespace engine
             class Connection
             {
             public:
-                
-
             private:
+                const std::string_view kName = "[CONNECTION]";
             };
         } // namespace connection
     } // namespace net
