@@ -5,12 +5,12 @@
  */
 #include <fmt/core.h>
 #include <fmt/color.h>
-
 #include <liburing.h>
 
 /**
  * Internal Anteiku modules
  */
+#include "config/config.hpp"
 
 namespace engine::net::uring::dispatcher
 {

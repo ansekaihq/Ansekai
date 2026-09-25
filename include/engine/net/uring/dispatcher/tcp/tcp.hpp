@@ -7,10 +7,13 @@
 
 namespace engine::net::uring::dispatcher::tcp
 {
-    class TCP : Dispatcher
+    class TCP : public Dispatcher
     {
     public:
-        TCP();
+        /**
+         * Constructor
+         */
+        TCP(struct io_uring *uring);
 
         /**
          * Accept methods
@@ -34,5 +37,8 @@ namespace engine::net::uring::dispatcher::tcp
          * Zero Copy TX
          */
         void ZcTX() override;
+
+    private:
+        const std::string_view kName = "[TCP]";
     };
 }

@@ -4,6 +4,7 @@
  * Usings
  */
 using Dispatcher = engine::net::uring::dispatcher::Dispatcher;
+using Config = config::Config;
 
 /**
  * Constructor
@@ -19,6 +20,9 @@ Dispatcher::Dispatcher(struct io_uring *uring)
  */
 void Dispatcher::ZcRX()
 {
+    if (Config::GetLogging())
+        fmt::println("{} Zero Copy RX Called!",
+                     fmt::format(fg(fmt::color::green) | fmt::emphasis::faint, "{}", kName));
 }
 
 /**
@@ -27,6 +31,9 @@ void Dispatcher::ZcRX()
  */
 void Dispatcher::ReadFixed()
 {
+    if (Config::GetLogging())
+        fmt::println("{} Read Fixed Called!",
+                     fmt::format(fg(fmt::color::green) | fmt::emphasis::faint, "{}", kName));
 }
 
 /**
@@ -34,6 +41,9 @@ void Dispatcher::ReadFixed()
  */
 void Dispatcher::ZcTX()
 {
+    if (Config::GetLogging())
+        fmt::println("{} Zero Copy TX Called!",
+                     fmt::format(fg(fmt::color::green) | fmt::emphasis::faint, "{}", kName));
 }
 
 /**
