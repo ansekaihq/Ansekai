@@ -4,14 +4,25 @@
  * Usings
  */
 using Dispatcher = engine::net::uring::dispatcher::Dispatcher;
+using Uring = engine::net::uring::Uring;
 using Config = config::Config;
 
 /**
  * Constructor
  */
-Dispatcher::Dispatcher(struct io_uring *uring)
+Dispatcher::Dispatcher(Uring *uring)
 {
     uring_ = uring;
+}
+
+/**
+ * Accept methods
+ */
+void Dispatcher::Accept()
+{
+    if (Config::GetLogging())
+        fmt::println("{} Accept Called!",
+                     fmt::format(fg(fmt::color::green) | fmt::emphasis::faint, "{}", kName));
 }
 
 /**
@@ -52,13 +63,13 @@ void Dispatcher::ZcTX()
 struct io_uring_sqe *Dispatcher::GetSqe()
 {
     if (!uring_)
-        return;
+        return nullptr;
 
-    struct io_uring_sqe *sq = io_uring_get_sqe(uring_);
+    struct io_uring_sqe *sq = io_uring_get_sqe(uring_->GetUring());
     if (!sq)
     {
-        io_uring_submit(uring_);
-        sq = io_uring_get_sqe(uring_);
+        io_uring_submit(uring_->GetUring());
+        sq = io_uring_get_sqe(uring_->GetUring());
     }
 
     if (!sq)

@@ -25,7 +25,7 @@ namespace engine
         void Init();
 
     private:
-        const std::string_view kName = "[ENGINE]";
+        const inline static std::string_view kName = "[ENGINE]";
 
         // Thread local thread, every thread object will be thread self
         thread_local static engine::thread::Thread *thread_;

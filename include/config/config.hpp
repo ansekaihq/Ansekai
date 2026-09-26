@@ -25,8 +25,14 @@ namespace config
         static void SetLogging(bool is_logging);
         static bool GetLogging();
 
+        /**
+         * Queue Depth For Uring
+         */
+        static void SetQueueDepth(int queue_depth);
+        static int GetQueueDepth();
+
     private:
-        const std::string_view kName = "[CONFIG]";
+        const inline static std::string_view kName = "[CONFIG]";
 
         /**
          * Program will run on how many threads
@@ -36,5 +42,10 @@ namespace config
          * Enable logs or not
          */
         static bool is_logging_;
+
+        /**
+         * Queue Depth for IO Uring
+         */
+        static int queue_depth_;
     };
 } // namespace config

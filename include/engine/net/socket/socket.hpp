@@ -13,7 +13,7 @@ namespace engine::net::socket
         void Close();
 
     private:
-        const std::string_view kName = "[SOCKET]";
+        const inline static std::string_view kName = "[SOCKET]";
 
         int fd_ = 0;
     };

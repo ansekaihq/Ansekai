@@ -28,7 +28,7 @@ namespace engine::net::connection
         engine::net::socket::Socket &GetSocket();
 
     private:
-        const std::string_view kName = "[CONNECTION]";
+        const inline static std::string_view kName = "[CONNECTION]";
 
         /**
          * Connection Socket

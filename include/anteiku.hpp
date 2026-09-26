@@ -29,7 +29,7 @@ public:
     static void Init();
 
 private:
-    const std::string_view kName = "[ANTEIKU]";
+    const inline static std::string_view kName = "[ANTEIKU]";
 
     // Global Main Engine
     static engine::Engine *engine_;

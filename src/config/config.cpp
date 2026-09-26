@@ -10,6 +10,11 @@ using Config = config::Config;
  */
 int Config::thread_count_;
 bool Config::is_logging_;
+int Config::queue_depth_;
+
+// ============================
+// ========= THREAD ==========
+// ============================
 
 /**
  * Set Thread Count
@@ -33,6 +38,10 @@ int Config::GetConcurrentThreadCount()
     return thread_count_;
 }
 
+// ============================
+// ========= LOGGING ==========
+// ============================
+
 /**
  * Set Logging
  */
@@ -47,4 +56,34 @@ void Config::SetLogging(bool is_logging)
 bool Config::GetLogging()
 {
     return is_logging_;
+}
+
+// ============================
+// ========= QUEUE DEPTH ==========
+// ============================
+
+/**
+ * Set Queue Depth
+ */
+void Config::SetQueueDepth(int queue_depth)
+{
+    if (queue_depth <= 0)
+        queue_depth = 4096;
+
+    if (queue_depth > 0 && queue_depth <= 128)
+        fmt::println("",
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName));
+
+    queue_depth_ = queue_depth;
+}
+
+/**
+ * Get Queue Depth
+ */
+int Config::GetQueueDepth()
+{
+    if (queue_depth_ <= 0)
+        return 4096;
+
+    return queue_depth_;
 }

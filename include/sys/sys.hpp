@@ -16,6 +16,6 @@ namespace sys
     class Sys
     {
     private:
-        const std::string_view kName = "[SYS]";
+        const inline static std::string_view kName = "[SYS]";
     };
 } // namespace Sys

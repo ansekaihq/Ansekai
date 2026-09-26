@@ -13,7 +13,7 @@ namespace engine::net::uring::dispatcher::tcp
         /**
          * Constructor
          */
-        TCP(struct io_uring *uring);
+        TCP(engine::net::uring::Uring *uring);
 
         /**
          * Accept methods
@@ -39,6 +39,6 @@ namespace engine::net::uring::dispatcher::tcp
         void ZcTX() override;
 
     private:
-        const std::string_view kName = "[TCP]";
+        const inline static std::string_view kName = "[TCP]";
     };
 }

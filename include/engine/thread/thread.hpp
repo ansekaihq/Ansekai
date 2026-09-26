@@ -35,7 +35,7 @@ namespace engine::thread
         engine::loop::Loop *GetLoop();
 
     private:
-        const std::string_view kName = "[THREAD]";
+        const inline static std::string_view kName = "[THREAD]";
 
         /**
          * Thread main loop

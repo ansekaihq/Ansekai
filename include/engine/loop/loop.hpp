@@ -28,7 +28,7 @@ namespace engine::loop
         void Tick();
 
     private:
-        const std::string_view kName = "[LOOP]";
+        const inline static std::string_view kName = "[LOOP]";
 
         /**
          * Uring

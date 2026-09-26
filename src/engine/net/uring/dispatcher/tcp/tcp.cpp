@@ -4,11 +4,12 @@
  * Usings
  */
 using TCP = engine::net::uring::dispatcher::tcp::TCP;
+using Uring = engine::net::uring::Uring;
 
 /**
  * Constructor
  */
-TCP::TCP(struct io_uring *uring) : Dispatcher(uring)
+TCP::TCP(Uring *uring) : Dispatcher(uring)
 {
 }
 

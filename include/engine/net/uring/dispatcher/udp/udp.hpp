@@ -10,7 +10,7 @@ namespace engine::net::uring::dispatcher::udp
     class UDP : Dispatcher
     {
     public:
-        UDP(struct io_uring *uring);
+        UDP(engine::net::uring::Uring *uring);
 
         /**
          * Accept methods
@@ -36,6 +36,6 @@ namespace engine::net::uring::dispatcher::udp
         void ZcTX() override;
 
     private:
-        const std::string_view kName = "[UDP]";
+        const inline static std::string_view kName = "[UDP]";
     };
 }

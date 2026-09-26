@@ -11,6 +11,7 @@
  * Internal Anteiku modules
  */
 #include "config/config.hpp"
+#include "engine/net/uring/uring.hpp"
 
 namespace engine::net::uring::dispatcher
 {
@@ -20,7 +21,7 @@ namespace engine::net::uring::dispatcher
         /**
          * Constructor
          */
-        Dispatcher(struct io_uring *uring);
+        Dispatcher(engine::net::uring::Uring *uring);
 
         /**
          * Accept methods
@@ -52,11 +53,11 @@ namespace engine::net::uring::dispatcher
         struct io_uring_sqe *GetSqe();
 
     private:
-        const std::string_view kName = "[DISPATCHER]";
+        const inline static std::string_view kName = "[DISPATCHER]";
 
         /**
          * io_uring
          */
-        struct io_uring *uring_;
+        engine::net::uring::Uring *uring_;
     };
 }

@@ -16,6 +16,6 @@ namespace sys::nic
     class Nic
     {
     private:
-        const std::string_view kName = "[NIC]";
+        const inline static std::string_view kName = "[NIC]";
     };
 }

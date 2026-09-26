@@ -4,11 +4,12 @@
  * Usings
  */
 using UDP = engine::net::uring::dispatcher::udp::UDP;
+using Uring = engine::net::uring::Uring;
 
 /**
  * Constructor
  */
-UDP::UDP(struct io_uring *uring) : Dispatcher(uring)
+UDP::UDP(Uring *uring) : Dispatcher(uring)
 {
 }
 
