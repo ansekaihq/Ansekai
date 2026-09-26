@@ -27,7 +27,7 @@ void Thread::Init()
     udp_socket_ = new Socket(Socket::Type::LISTENER, Socket::Mode::UDP);
     udp_socket_->Init();
 
-    loop_ = new Loop();
+    loop_ = new Loop(id_);
     loop_->Start();
 }
 

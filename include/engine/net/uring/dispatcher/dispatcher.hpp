@@ -52,6 +52,10 @@ namespace engine::net::uring::dispatcher
          */
         struct io_uring_sqe *GetSqe();
 
+        /**
+         * Into Box and From Box for io uring sqe's
+         */
+
     private:
         const inline static std::string_view kName = "[DISPATCHER]";
 

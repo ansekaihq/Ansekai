@@ -14,6 +14,7 @@
 #include "config/config.hpp"
 #include "engine/loop/loop.hpp"
 #include "engine/net/socket/socket.hpp"
+#include "engine/net/uring/op/op.hpp"
 
 namespace engine::thread
 {
@@ -37,6 +38,11 @@ namespace engine::thread
 
     private:
         const inline static std::string_view kName = "[THREAD]";
+
+        /**
+         * IoOp Map
+         */
+        std::unordered_map<int, engine::net::uring::op::IoOp> io_ops_;
 
         /**
          * Thread main loop

@@ -1,0 +1,42 @@
+#pragma once
+
+/**
+ * Sys modules
+ */
+#include <fmt/core.h>
+#include <fmt/color.h>
+
+/**
+ * Internal Anteiku modules
+ */
+#include "engine/net/socket/socket.hpp"
+
+namespace engine::net::uring::op
+{
+    class IoOp
+    {
+    public:
+        /**
+         * Op Types
+         * Our Model; Accept and RX (Recv/Read) methods is Multishot, and TX (Write/Send) methods is Single-Shot
+         */
+        enum class Type
+        {
+            ACCEPT,     // Multishot
+            ZCRX,       // Multishot
+            READ_FIXED, // Multishot
+            ZCTX        // Single-Shot
+        };
+
+    private:
+        const inline static std::string_view kName = "[IO-OP]";
+
+        /**
+         * Features
+         */
+        int fd_;
+
+        Type type_;                              // Op Type
+        engine::net::socket::Socket::Mode mode_; // Socket Mode (UDP, TCP)
+    };
+}

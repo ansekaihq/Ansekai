@@ -18,6 +18,11 @@ namespace engine::loop
     {
     public:
         /**
+         * Constructor
+         */
+        Loop(int thread_id);
+
+        /**
          * Setup Loop Settings
          */
         void Start();
@@ -34,5 +39,10 @@ namespace engine::loop
          * Uring
          */
         engine::net::uring::Uring *uring_;
+
+        /**
+         * Thread
+         */
+        int thread_id_;
     };
 }
