@@ -36,6 +36,11 @@ namespace engine::thread
          */
         engine::loop::Loop *GetLoop();
 
+        /**
+         * Get IO Ops
+         */
+        std::unordered_map<int, engine::net::uring::op::IoOp> *GetIoOps();
+
     private:
         const inline static std::string_view kName = "[THREAD]";
 

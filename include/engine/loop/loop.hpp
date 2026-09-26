@@ -9,8 +9,13 @@
 /**
  * Internal Anteiku modules
  */
-#include "engine/net/uring/uring.hpp"
 #include "config/config.hpp"
+#include "engine/net/uring/uring.hpp"
+
+namespace engine::thread
+{
+    class Thread;
+}
 
 namespace engine::loop
 {
@@ -20,7 +25,7 @@ namespace engine::loop
         /**
          * Constructor
          */
-        Loop(int thread_id);
+        Loop(engine::thread::Thread &thread);
 
         /**
          * Setup Loop Settings
@@ -31,6 +36,11 @@ namespace engine::loop
          * Loop (While)
          */
         void Tick();
+
+        /**
+         * Get Thread of this loop
+         */
+        engine::thread::Thread *GetThread();
 
     private:
         const inline static std::string_view kName = "[LOOP]";
@@ -43,6 +53,6 @@ namespace engine::loop
         /**
          * Thread
          */
-        int thread_id_;
+        engine::thread::Thread *thread_;
     };
 }

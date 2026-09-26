@@ -4,9 +4,10 @@
  * Usings
  */
 using Config = config::Config;
-using Thread = engine::thread::Thread;
 using Loop = engine::loop::Loop;
+using Thread = engine::thread::Thread;
 using Socket = engine::net::socket::Socket;
+using IoOp = engine::net::uring::op::IoOp;
 
 /**
  * Constructor
@@ -27,11 +28,19 @@ void Thread::Init()
     udp_socket_ = new Socket(Socket::Type::LISTENER, Socket::Mode::UDP);
     udp_socket_->Init();
 
-    loop_ = new Loop(id_);
+    loop_ = new Loop(*this);
     loop_->Start();
 }
 
 Loop *Thread::GetLoop()
 {
     return loop_;
+}
+
+/**
+ * Get IO Ops Map
+ */
+std::unordered_map<int, IoOp> *Thread::GetIoOps()
+{
+    return &io_ops_;
 }
