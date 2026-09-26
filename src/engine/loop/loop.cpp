@@ -4,12 +4,14 @@
  * Usings
  */
 using Loop = engine::loop::Loop;
+using Uring = engine::net::uring::Uring;
 
 /**
  * Setup Loop
  */
 void Loop::Start()
 {
+    uring_ = new Uring();
 }
 
 /**

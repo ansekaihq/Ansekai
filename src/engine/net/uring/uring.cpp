@@ -3,6 +3,7 @@
 /**
  * Usings
  */
+using Config = config::Config;
 using Uring = engine::net::uring::Uring;
 
 /**
@@ -10,7 +11,12 @@ using Uring = engine::net::uring::Uring;
  */
 Uring::Uring()
 {
-    
+    int ret = io_uring_queue_init(Config::GetQueueDepth(), &uring_, 0);
+
+    if (ret < 0)
+        fmt::println("{} An error occurred while setting up uring: {}",
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName),
+                     std::strerror(-ret));
 }
 
 /**
@@ -18,9 +24,9 @@ Uring::Uring()
  */
 struct io_uring *Uring::GetUring()
 {
-    if (uring_ == nullptr)
+    if (&uring_ == nullptr)
         fmt::println("{} uring_ object is nullptr!",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName));
 
-    return uring_;
+    return &uring_;
 }

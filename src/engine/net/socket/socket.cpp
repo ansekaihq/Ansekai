@@ -3,7 +3,72 @@
 /**
  * Usings
  */
+using Config = config::Config;
 using Socket = engine::net::socket::Socket;
+
+Socket::Socket(Socket::Type type, Socket::Mode mode) : type_(type), mode_(mode)
+{
+}
+
+void Socket::Init()
+{
+    fd_ = -1;
+
+    if (type_ == Type::LISTENER)
+    {
+        if (mode_ == Mode::TCP)
+            int fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        else if (mode_ == Mode::UDP)
+            int fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+
+        int opt = 1;
+
+        // Reuse Addr and Port
+        setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+        setsockopt(fd_, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt));
+
+        sockaddr_in addr{0};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = INADDR_ANY;
+        addr.sin_port = mode_ == Mode::TCP ? Config::GetTcpPort() : Config::GetUdpPort();
+
+        switch (mode_)
+        {
+        case Mode::TCP:
+        {
+            int bind_ret = bind(fd_, (sockaddr *)&addr, sizeof(addr));
+
+            if (bind_ret < 0)
+                fmt::println("{} {} Error accourded while bind socket: {}",
+                             fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName),
+                             fmt::format(fg(fmt::color::medium_sea_green) | fmt::emphasis::faint, "[{}]", "TCP"),
+                             std::strerror(-bind_ret));
+
+            int listen_ret = listen(fd_, SOMAXCONN);
+
+            if (listen_ret < 0)
+                fmt::println("{} {} Error accourded while listen socket: {}",
+                             fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName),
+                             std::strerror(-listen_ret));
+
+            break;
+        }
+
+        case Mode::UDP:
+        {
+            int ret = bind(fd_, (sockaddr *)&addr, sizeof(addr));
+
+            if (ret < 0)
+                fmt::println("{} Error accourded while bind socket: {}",
+                             fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName),
+                             fmt::format(fg(fmt::color::medium_sea_green) | fmt::emphasis::faint, "[{}]", "UDP"),
+                             std::strerror(-ret));
+
+            break;
+        }
+        }
+    }
+}
 
 void Socket::Close()
 {

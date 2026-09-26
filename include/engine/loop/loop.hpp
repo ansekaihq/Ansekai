@@ -5,11 +5,11 @@
  */
 #include <fmt/core.h>
 #include <fmt/color.h>
-#include <liburing.h>
 
 /**
  * Internal Anteiku modules
  */
+#include "engine/net/uring/uring.hpp"
 #include "config/config.hpp"
 
 namespace engine::loop
@@ -33,6 +33,6 @@ namespace engine::loop
         /**
          * Uring
          */
-        struct io_uring *uring_;
+        engine::net::uring::Uring *uring_;
     };
 }

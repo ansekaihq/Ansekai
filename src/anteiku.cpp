@@ -19,6 +19,8 @@ void Anteiku::Init()
     Config::SetConcurrentThreadCount(0);
     // Enable logs
     Config::SetLogging(true);
+    // Set Queue Depth For Uring
+    Config::SetQueueDepth(512);
 
     // Engine
     Anteiku::engine_ = new engine::Engine();

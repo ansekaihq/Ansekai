@@ -12,9 +12,9 @@ int Config::thread_count_;
 bool Config::is_logging_;
 int Config::queue_depth_;
 
-// ============================
-// ========= THREAD ==========
-// ============================
+// =============================
+// ========== THREAD ===========
+// =============================
 
 /**
  * Set Thread Count
@@ -38,9 +38,9 @@ int Config::GetConcurrentThreadCount()
     return thread_count_;
 }
 
-// ============================
-// ========= LOGGING ==========
-// ============================
+// =============================
+// ========== LOGGING ==========
+// =============================
 
 /**
  * Set Logging
@@ -58,9 +58,9 @@ bool Config::GetLogging()
     return is_logging_;
 }
 
-// ============================
-// ========= QUEUE DEPTH ==========
-// ============================
+// =============================
+// ======== QUEUE DEPTH ========
+// =============================
 
 /**
  * Set Queue Depth
@@ -86,4 +86,46 @@ int Config::GetQueueDepth()
         return 4096;
 
     return queue_depth_;
+}
+
+// =============================
+// ======= PORT SETTINGS =======
+// =============================
+
+/**
+ * Set
+ */
+void Config::SetTcpPort(int port)
+{
+    if (tcp_port_ == 0)
+        tcp_port_ = 13342;
+
+    tcp_port_ = port;
+}
+
+void Config::SetUdpPort(int port)
+{
+    if (udp_port_ == 0)
+        udp_port_ = 13342;
+
+    udp_port_ = port;
+}
+
+/**
+ * Get
+ */
+int Config::GetTcpPort()
+{
+    if (tcp_port_ == 0)
+        return 13342;
+
+    return tcp_port_;
+}
+
+int Config::GetUdpPort()
+{
+    if (udp_port_ == 0)
+        return 13342;
+
+    return udp_port_;
 }

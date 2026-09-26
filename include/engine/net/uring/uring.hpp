@@ -6,10 +6,12 @@
 #include <fmt/core.h>
 #include <fmt/color.h>
 #include <liburing.h>
+#include <cstring>
 
 /**
  * Internal Anteiku modules
  */
+#include "config/config.hpp"
 
 namespace engine::net::uring
 {
@@ -30,6 +32,6 @@ namespace engine::net::uring
          * IO Uring
          * uring_ object
          */
-        struct io_uring *uring_;
+        struct io_uring uring_;
     };
 } // namespace engine::net::uring

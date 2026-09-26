@@ -31,6 +31,15 @@ namespace config
         static void SetQueueDepth(int queue_depth);
         static int GetQueueDepth();
 
+        /**
+         * Port Settings
+         */
+        static void SetTcpPort(int port);
+        static void SetUdpPort(int port);
+
+        static int GetTcpPort();
+        static int GetUdpPort();
+
     private:
         const inline static std::string_view kName = "[CONFIG]";
 
@@ -47,5 +56,11 @@ namespace config
          * Queue Depth for IO Uring
          */
         static int queue_depth_;
+
+        /**
+         * Port Settings
+         */
+        static int udp_port_;
+        static int tcp_port_;
     };
 } // namespace config
