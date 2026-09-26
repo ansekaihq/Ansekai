@@ -17,9 +17,9 @@ void Socket::Init()
     if (type_ == Type::LISTENER)
     {
         if (mode_ == Mode::TCP)
-            int fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+            fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         else if (mode_ == Mode::UDP)
-            int fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+            fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
 
         int opt = 1;
 
@@ -30,7 +30,7 @@ void Socket::Init()
         sockaddr_in addr{0};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = INADDR_ANY;
-        addr.sin_port = mode_ == Mode::TCP ? Config::GetTcpPort() : Config::GetUdpPort();
+        addr.sin_port = htons(mode_ == Mode::TCP ? Config::GetTcpPort() : Config::GetUdpPort());
 
         switch (mode_)
         {
