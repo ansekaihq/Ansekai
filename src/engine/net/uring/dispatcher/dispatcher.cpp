@@ -74,7 +74,7 @@ struct io_uring_sqe *Dispatcher::GetSqe()
 
     if (!sq)
         fmt::println("{} SQ is not valid!",
-                     fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName));
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 
     return sq;
 }

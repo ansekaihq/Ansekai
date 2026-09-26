@@ -13,6 +13,7 @@
  */
 #include "config/config.hpp"
 #include "engine/loop/loop.hpp"
+#include "engine/net/socket/socket.hpp"
 
 namespace engine::thread
 {
@@ -47,5 +48,11 @@ namespace engine::thread
          * Thread ID
          */
         int id_ = 0;
+
+        /**
+         * Tcp and Udp Listener Sockets
+         */
+        engine::net::socket::Socket *tcp_socket_;
+        engine::net::socket::Socket *udp_socket_;
     };
 }

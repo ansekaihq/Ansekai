@@ -11,7 +11,7 @@ using Socket = engine::net::socket::Socket;
  */
 Connection::Connection()
 {
-    socket_ = new engine::net::socket::Socket();
+    socket_ = new Socket(Socket::Type::CONNECTOR, Socket::Mode::TCP);
 }
 
 /**

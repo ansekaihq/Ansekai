@@ -11,6 +11,8 @@ using Config = config::Config;
 int Config::thread_count_;
 bool Config::is_logging_;
 int Config::queue_depth_;
+int Config::tcp_port_;
+int Config::udp_port_;
 
 // =============================
 // ========== THREAD ===========
@@ -72,7 +74,7 @@ void Config::SetQueueDepth(int queue_depth)
 
     if (queue_depth > 0 && queue_depth <= 128)
         fmt::println("",
-                     fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName));
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 
     queue_depth_ = queue_depth;
 }

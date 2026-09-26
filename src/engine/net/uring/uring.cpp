@@ -15,7 +15,7 @@ Uring::Uring()
 
     if (ret < 0)
         fmt::println("{} An error occurred while setting up uring: {}",
-                     fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName),
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                      std::strerror(-ret));
 }
 
@@ -26,7 +26,7 @@ struct io_uring *Uring::GetUring()
 {
     if (&uring_ == nullptr)
         fmt::println("{} uring_ object is nullptr!",
-                     fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName));
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 
     return &uring_;
 }

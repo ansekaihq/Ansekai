@@ -40,15 +40,15 @@ void Socket::Init()
 
             if (bind_ret < 0)
                 fmt::println("{} {} Error accourded while bind socket: {}",
-                             fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName),
-                             fmt::format(fg(fmt::color::medium_sea_green) | fmt::emphasis::faint, "[{}]", "TCP"),
+                             fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
+                             fmt::format(fg(fmt::color::medium_sea_green) | fmt::emphasis::bold, "[{}]", "TCP"),
                              std::strerror(-bind_ret));
 
             int listen_ret = listen(fd_, SOMAXCONN);
 
             if (listen_ret < 0)
-                fmt::println("{} {} Error accourded while listen socket: {}",
-                             fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName),
+                fmt::println("{} Error accourded while listen socket: {}",
+                             fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                              std::strerror(-listen_ret));
 
             break;
@@ -59,9 +59,9 @@ void Socket::Init()
             int ret = bind(fd_, (sockaddr *)&addr, sizeof(addr));
 
             if (ret < 0)
-                fmt::println("{} Error accourded while bind socket: {}",
-                             fmt::format(fg(fmt::color::red) | fmt::emphasis::faint, "{}", kName),
-                             fmt::format(fg(fmt::color::medium_sea_green) | fmt::emphasis::faint, "[{}]", "UDP"),
+                fmt::println("{} {} Error accourded while bind socket: {}",
+                             fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
+                             fmt::format(fg(fmt::color::medium_sea_green) | fmt::emphasis::bold, "[{}]", "UDP"),
                              std::strerror(-ret));
 
             break;

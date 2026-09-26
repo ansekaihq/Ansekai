@@ -3,9 +3,10 @@
 /**
  * Usings
  */
+using Config = config::Config;
 using Thread = engine::thread::Thread;
 using Loop = engine::loop::Loop;
-using Config = config::Config;
+using Socket = engine::net::socket::Socket;
 
 /**
  * Constructor
@@ -19,6 +20,12 @@ void Thread::Init()
                      fmt::format(fg(fmt::color::orange) | fmt::emphasis::faint, "{}", kName),
                      fmt::format(fg(fmt::color::light_green) | fmt::emphasis::faint, "[{}]", std::this_thread::get_id()),
                      fmt::format(fg(fmt::color::cornsilk) | fmt::emphasis::bold, "{}", id_));
+
+    tcp_socket_ = new Socket(Socket::Type::LISTENER, Socket::Mode::TCP);
+    tcp_socket_->Init();
+
+    udp_socket_ = new Socket(Socket::Type::LISTENER, Socket::Mode::UDP);
+    udp_socket_->Init();
 
     loop_ = new Loop();
     loop_->Start();
