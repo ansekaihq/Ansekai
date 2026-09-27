@@ -80,9 +80,7 @@ Loop::Result Loop::Tick()
     {
     case Socket::Mode::TCP:
     {
-        tcp_event_loop_->Tick();
-
-        break;
+        return tcp_event_loop_->Tick(res, box);
     }
 
     case Socket::Mode::UDP:

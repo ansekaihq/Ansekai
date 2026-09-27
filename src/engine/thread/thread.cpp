@@ -4,10 +4,11 @@
  * Usings
  */
 using Config = config::Config;
-using Loop = engine::loop::Loop;
-using Thread = engine::thread::Thread;
-using IoOp = engine::net::uring::op::IoOp;
+using Connection = engine::net::connection::Connection;
 using Socket = engine::net::socket::Socket;
+using IoOp = engine::net::uring::op::IoOp;
+using Thread = engine::thread::Thread;
+using Loop = engine::loop::Loop;
 
 /**
  * Constructor
@@ -73,4 +74,12 @@ Socket *Thread::GetTCPSocket()
 Socket *Thread::GetUDPSocket()
 {
     return udp_socket_;
+}
+
+/**
+ * Connections
+ */
+std::unordered_map<int, std::unique_ptr<Connection>> *Thread::GetConnections()
+{
+    return &connections_;
 }

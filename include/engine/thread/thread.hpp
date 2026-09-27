@@ -12,9 +12,10 @@
  * Internal Anteiku modules
  */
 #include "config/config.hpp"
-#include "engine/loop/loop.hpp"
+#include "engine/net/connection/connection.hpp"
 #include "engine/net/socket/socket.hpp"
 #include "engine/net/uring/op/op.hpp"
+#include "engine/loop/loop.hpp"
 
 namespace engine::thread
 {
@@ -50,15 +51,30 @@ namespace engine::thread
         engine::net::socket::Socket *GetTCPSocket();
         engine::net::socket::Socket *GetUDPSocket();
 
+        /**
+         * Connections
+         */
+        std::unordered_map<int, std::unique_ptr<engine::net::connection::Connection>> *GetConnections();
+
     private:
         const inline static std::string_view kName = "[THREAD]";
 
         /**
-         * IoOp Map
+         * IoOp Settings
+         * io_ops_ (int unique number, IoOp object)
+         * free_io_ops_ (int unique number)
+         * Never remove deleted object from io_ops_, just add id to free_io_ops_
+         * io_ops_index_ last index, an just incremental
          */
         uint64_t io_ops_index_ = 0;
         std::unordered_map<int, std::unique_ptr<engine::net::uring::op::IoOp>> io_ops_;
         std::vector<int> free_io_ops_;
+
+        /**
+         * Connections Map
+         * FD -> Connection
+         */
+        std::unordered_map<int, std::unique_ptr<engine::net::connection::Connection>> connections_;
 
         /**
          * Thread main loop

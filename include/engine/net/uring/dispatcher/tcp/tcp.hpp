@@ -38,6 +38,11 @@ namespace engine::net::uring::dispatcher::tcp
          */
         void ZcTX() override;
 
+        /**
+         * Create Connection from FD (In accept step)
+         */
+        engine::net::connection::Connection *CreateConnection(int fd);
+
     private:
         const inline static std::string_view kName = "[TCP]";
     };

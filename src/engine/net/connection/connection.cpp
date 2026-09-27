@@ -11,6 +11,7 @@ using Socket = engine::net::socket::Socket;
  */
 Connection::Connection()
 {
+    // Use Connection Object for just TCP connections
     socket_ = new Socket(Socket::Type::CONNECTOR, Socket::Mode::TCP);
 }
 

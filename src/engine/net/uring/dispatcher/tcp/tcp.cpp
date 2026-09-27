@@ -4,6 +4,7 @@
  * Usings
  */
 using TCP = engine::net::uring::dispatcher::tcp::TCP;
+using Connection = engine::net::connection::Connection;
 using Socket = engine::net::socket::Socket;
 using IoOp = engine::net::uring::op::IoOp;
 using Uring = engine::net::uring::Uring;
@@ -63,4 +64,19 @@ void TCP::ReadFixed()
  */
 void TCP::ZcTX()
 {
+}
+
+/**
+ * Create Connection from FD (In accept step)
+ */
+Connection *TCP::CreateConnection(int fd)
+{
+    auto connection = std::make_unique<Connection>();
+    connection->GetSocket().SetFileDescriptor(fd);
+
+    // Insert Connection to map
+    GetThread()->GetConnections()->insert({fd, std::move(connection)});
+
+    // Return the added connection as pointer (get())
+    return GetThread()->GetConnections()->at(fd).get();
 }

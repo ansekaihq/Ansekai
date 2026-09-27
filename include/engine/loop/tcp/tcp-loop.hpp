@@ -22,7 +22,7 @@ namespace engine::loop::tcp
         TcpEventLoop(engine::net::uring::Uring *uring, engine::thread::Thread *thread);
 
         void Start();
-        void Tick();
+        engine::loop::Loop::Result Tick(int res, engine::net::uring::op::IoOp *box);
 
     private:
         const inline static std::string_view kName = "[TCP-EVENT-LOOP]";

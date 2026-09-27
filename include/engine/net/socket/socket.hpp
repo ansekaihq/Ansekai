@@ -36,16 +36,28 @@ namespace engine::net::socket
         void Close();
 
         /**
-         * Get FD
+         * Get & Set FD
          */
+        void SetFileDescriptor(int fd);
         int GetFileDescriptor();
 
     private:
         const inline static std::string_view kName = "[SOCKET]";
 
+        /**
+         * File Descriptor
+         */
         int fd_ = 0;
 
+        /**
+         * Socket Settings
+         */
         Type type_;
         Mode mode_;
+
+        /**
+         * Is Self Structured
+         */
+        bool is_self_structured_ = false;
     };
 }

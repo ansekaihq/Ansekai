@@ -12,6 +12,8 @@ Socket::Socket(Socket::Type type, Socket::Mode mode) : type_(type), mode_(mode)
 
 void Socket::Init()
 {
+    is_self_structured_ = false;
+
     fd_ = -1;
 
     if (type_ == Type::LISTENER)
@@ -31,6 +33,8 @@ void Socket::Init()
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = INADDR_ANY;
         addr.sin_port = htons(mode_ == Mode::TCP ? Config::GetTcpPort() : Config::GetUdpPort());
+
+        is_self_structured_ = true;
 
         switch (mode_)
         {
@@ -75,8 +79,17 @@ void Socket::Close()
 }
 
 /**
- * Get FD
+ * Get & Set FD
  */
+void Socket::SetFileDescriptor(int fd)
+{
+    if (is_self_structured_)
+        fmt::println("{} Socket is on the self structurd mode, you can't change the file descriptor number!",
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
+    else
+        fd_ = fd;
+}
+
 int Socket::GetFileDescriptor()
 {
     return fd_;
