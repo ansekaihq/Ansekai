@@ -24,9 +24,5 @@ Uring::Uring()
  */
 struct io_uring *Uring::GetUring()
 {
-    if (&uring_ == nullptr)
-        fmt::println("{} uring_ object is nullptr!",
-                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
-
     return &uring_;
 }

@@ -33,25 +33,43 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
 {
     switch (box->GetType())
     {
+    /**
+     * Accept
+     */
     case IoOp::Type::ACCEPT:
     {
         int fd = res;
         auto *conn = tcp_dispatcher_->CreateConnection(fd);
+
+        io_uring_submit(uring_->GetUring());
         break;
     }
 
+    /**
+     * Zero Copy RX (Recv/Read)
+     */
     case IoOp::Type::ZCRX:
     {
+        io_uring_submit(uring_->GetUring());
         break;
     }
 
+    /**
+     * Read Fixed
+     * Zero Copy Fallback
+     */
     case IoOp::Type::READ_FIXED:
     {
+        io_uring_submit(uring_->GetUring());
         break;
     }
 
+    /**
+     * Zero Copy TX (Send/Write)
+     */
     case IoOp::Type::ZCTX:
     {
+        io_uring_submit(uring_->GetUring());
         break;
     }
     }
