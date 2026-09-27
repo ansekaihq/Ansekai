@@ -40,8 +40,19 @@ namespace config
         static int GetTcpPort();
         static int GetUdpPort();
 
+        /**
+         * Zero Copy RX
+         */
+        static void SetZeroCopyRX(bool zcrx);
+        static bool GetZeroCopyRX();
+
     private:
         const inline static std::string_view kName = "[CONFIG]";
+
+        /**
+         * Zero Copy RX is supported or not by NIC Driver
+         */
+        static bool zcrx_;
 
         /**
          * Program will run on how many threads

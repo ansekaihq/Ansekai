@@ -14,6 +14,7 @@
 #include "config/config.hpp"
 #include "engine/engine.hpp"
 #include "sys/unix/uring.hpp"
+#include "sys/unix/nic.hpp"
 
 // clang-format off
 #define _NAME           "[ANTEIKU]"

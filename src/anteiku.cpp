@@ -18,6 +18,9 @@ void Anteiku::Init()
     if (!sys::unix::Uring::CheckKernelSupportedUringCalls())
         return;
 
+    // Set Zero Copy is supported or not
+    Config::SetZeroCopyRX(sys::unix::Nic::CheckNICIsSupportedZCRX());
+
     // Send zero for taking automatically thread count on the machine
     Config::SetConcurrentThreadCount(2);
     // Enable logs

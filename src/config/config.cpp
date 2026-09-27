@@ -13,6 +13,7 @@ bool Config::is_logging_;
 int Config::queue_depth_;
 int Config::tcp_port_;
 int Config::udp_port_;
+bool Config::zcrx_;
 
 // =============================
 // ========== THREAD ===========
@@ -130,4 +131,17 @@ int Config::GetUdpPort()
         return 13342;
 
     return udp_port_;
+}
+
+/**
+ * Zero Copy RX
+ */
+void Config::SetZeroCopyRX(bool zcrx)
+{
+    zcrx_ = zcrx;
+}
+
+bool Config::GetZeroCopyRX()
+{
+    return zcrx_;
 }
