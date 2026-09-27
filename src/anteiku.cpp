@@ -15,8 +15,8 @@ engine::Engine *Anteiku::engine_;
  */
 void Anteiku::Init()
 {
-    // Take automatically thread count on the machine
-    Config::SetConcurrentThreadCount(0);
+    // Send zero for taking automatically thread count on the machine
+    Config::SetConcurrentThreadCount(2);
     // Enable logs
     Config::SetLogging(true);
     // Set Queue Depth For Uring

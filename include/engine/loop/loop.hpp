@@ -12,17 +12,26 @@
 #include "config/config.hpp"
 #include "engine/net/uring/uring.hpp"
 
-namespace engine::net::uring::dispatcher
+namespace engine
 {
-    namespace tcp
+    namespace net::uring::dispatcher
     {
-        class TCP;
-    } // namespace tcp
+        namespace tcp
+        {
+            class TCP;
+        } // namespace tcp
 
-    namespace udp
+        namespace udp
+        {
+            class UDP;
+        } // namespace udp
+    }
+
+    namespace loop::tcp
     {
-        class UDP;
-    } // namespace udp
+        class TcpEventLoop;
+    } // namespace loop
+
 }
 
 namespace engine::thread
@@ -82,5 +91,10 @@ namespace engine::loop
          */
         engine::net::uring::dispatcher::tcp::TCP *tcp_dispatcher_;
         engine::net::uring::dispatcher::udp::UDP *udp_dispatcher_;
+
+        /**
+         * TCP & UDP Loops
+         */
+        engine::loop::tcp::TcpEventLoop *tcp_event_loop_;
     };
 }

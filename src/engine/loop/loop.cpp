@@ -4,15 +4,27 @@
  * Internal Anteiku modules (Prevention Infinite Loop)
  */
 #include "engine/thread/thread.hpp"
+
+// Dispatchers
 #include "engine/net/uring/dispatcher/tcp/tcp.hpp"
 #include "engine/net/uring/dispatcher/udp/udp.hpp"
+
+// Event Loops
+#include "engine/loop/tcp/tcp-loop.hpp"
 
 /**
  * Usings
  */
 using Loop = engine::loop::Loop;
+
+// Dispatchers
 using TCP = engine::net::uring::dispatcher::tcp::TCP;
 using UDP = engine::net::uring::dispatcher::udp::UDP;
+
+// Event Loops
+using TcpEventLoop = engine::loop::tcp::TcpEventLoop;
+
+using Socket = engine::net::socket::Socket;
 using Uring = engine::net::uring::Uring;
 using Thread = engine::thread::Thread;
 
@@ -32,6 +44,8 @@ void Loop::Start()
 
     tcp_dispatcher_ = new TCP(uring_, thread_);
     udp_dispatcher_ = new UDP(uring_, thread_);
+
+    tcp_event_loop_ = new TcpEventLoop(uring_, thread_);
 
     tcp_dispatcher_->Accept(thread_->GetTCPSocket()->GetFileDescriptor());
     io_uring_submit(uring_->GetUring());
@@ -56,6 +70,26 @@ Loop::Result Loop::Tick()
         return Result::CONTINUE;
 
     int res = cqe->res;
+
+    if (res < 0)
+    {
+        // Error Handling
+    }
+
+    switch (box->GetMode())
+    {
+    case Socket::Mode::TCP:
+    {
+        tcp_event_loop_->Tick();
+
+        break;
+    }
+
+    case Socket::Mode::UDP:
+    {
+        break;
+    }
+    }
 
     return Result::CONTINUE;
 }
