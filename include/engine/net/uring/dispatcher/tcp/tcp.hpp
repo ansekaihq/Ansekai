@@ -18,7 +18,7 @@ namespace engine::net::uring::dispatcher::tcp
         /**
          * Accept methods
          */
-        void Accept() override;
+        void Accept(int fd) override;
 
         /**
          * Recv/Read methods

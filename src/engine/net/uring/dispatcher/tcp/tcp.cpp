@@ -20,13 +20,11 @@ TCP::TCP(Uring *uring, Thread *thread) : Dispatcher(uring, thread)
 /**
  * Accept methods
  */
-void TCP::Accept()
+void TCP::Accept(int fd)
 {
     io_uring_sqe *sqe = GetSqe();
     if (!sqe)
         return;
-
-    int fd = GetThread()->GetTCPSocket()->GetFileDescriptor();
 
     // Create User Data
     int udata = OpIntoBox(fd, IoOp::Type::ACCEPT);

@@ -17,7 +17,7 @@ UDP::UDP(Uring *uring, Thread *thread) : Dispatcher(uring, thread)
 /**
  * Accept methods
  */
-void UDP::Accept()
+void UDP::Accept(int fd)
 {
 }
 

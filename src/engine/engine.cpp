@@ -3,9 +3,10 @@
 /**
  * Usings
  */
+using Config = config::Config;
 using Engine = engine::Engine;
 using Thread = engine::thread::Thread;
-using Config = config::Config;
+using Loop = engine::loop::Loop;
 
 /**
  * Variables
@@ -32,7 +33,13 @@ void Engine::Init()
 
                             // Tick loop
                             while (true) {
-                                thread_->GetLoop()->Tick();
+                                Loop::Result res = thread_->GetLoop()->Tick();
+
+                                if(res == Loop::Result::BREAK)
+                                    break;
+
+                                if (res == Loop::Result::CONTINUE)
+                                    continue;
                             } }));
     }
 

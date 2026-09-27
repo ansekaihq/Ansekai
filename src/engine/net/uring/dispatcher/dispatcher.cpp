@@ -22,7 +22,7 @@ Dispatcher::Dispatcher(Uring *uring, Thread *thread)
 /**
  * Accept methods
  */
-void Dispatcher::Accept()
+void Dispatcher::Accept(int fd)
 {
     if (Config::GetLogging())
         fmt::println("{} Accept Called!",

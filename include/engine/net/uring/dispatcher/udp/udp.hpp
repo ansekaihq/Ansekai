@@ -15,7 +15,7 @@ namespace engine::net::uring::dispatcher::udp
         /**
          * Accept methods
          */
-        void Accept() override;
+        void Accept(int fd) override;
 
         /**
          * Recv/Read methods

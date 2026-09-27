@@ -11,8 +11,8 @@
  * Internal Anteiku modules
  */
 #include "config/config.hpp"
-#include "engine/net/uring/uring.hpp"
 #include "engine/thread/thread.hpp"
+#include "engine/net/uring/uring.hpp"
 
 namespace engine::net::uring::dispatcher
 {
@@ -27,7 +27,7 @@ namespace engine::net::uring::dispatcher
         /**
          * Accept methods
          */
-        virtual void Accept();
+        virtual void Accept(int fd);
 
         /**
          * Recv/Read methods

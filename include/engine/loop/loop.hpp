@@ -12,6 +12,19 @@
 #include "config/config.hpp"
 #include "engine/net/uring/uring.hpp"
 
+namespace engine::net::uring::dispatcher
+{
+    namespace tcp
+    {
+        class TCP;
+    } // namespace tcp
+
+    namespace udp
+    {
+        class UDP;
+    } // namespace udp
+}
+
 namespace engine::thread
 {
     class Thread;
@@ -22,6 +35,15 @@ namespace engine::loop
     class Loop
     {
     public:
+        /**
+         * Tick Return Types
+         */
+        enum class Result
+        {
+            CONTINUE,
+            BREAK
+        };
+
         /**
          * Constructor
          */
@@ -35,7 +57,7 @@ namespace engine::loop
         /**
          * Loop (While)
          */
-        void Tick();
+        Result Tick();
 
         /**
          * Get Thread of this loop
@@ -54,5 +76,11 @@ namespace engine::loop
          * Thread
          */
         engine::thread::Thread *thread_;
+
+        /**
+         * Dispatchers
+         */
+        engine::net::uring::dispatcher::tcp::TCP *tcp_dispatcher_;
+        engine::net::uring::dispatcher::udp::UDP *udp_dispatcher_;
     };
 }
