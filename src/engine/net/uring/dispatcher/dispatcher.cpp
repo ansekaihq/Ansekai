@@ -3,16 +3,18 @@
 /**
  * Usings
  */
+using Config = config::Config;
 using Dispatcher = engine::net::uring::dispatcher::Dispatcher;
 using Uring = engine::net::uring::Uring;
-using Config = config::Config;
+using Thread = engine::thread::Thread;
 
 /**
  * Constructor
  */
-Dispatcher::Dispatcher(Uring *uring)
+Dispatcher::Dispatcher(Uring *uring, Thread *thread)
 {
     uring_ = uring;
+    thread_ = thread;
 }
 
 /**
@@ -77,4 +79,12 @@ struct io_uring_sqe *Dispatcher::GetSqe()
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 
     return sq;
+}
+
+/**
+ * Get Thread
+ */
+Thread *Dispatcher::GetThread()
+{
+    return thread_;
 }

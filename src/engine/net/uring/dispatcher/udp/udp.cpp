@@ -5,11 +5,12 @@
  */
 using UDP = engine::net::uring::dispatcher::udp::UDP;
 using Uring = engine::net::uring::Uring;
+using Thread = engine::thread::Thread;
 
 /**
  * Constructor
  */
-UDP::UDP(Uring *uring) : Dispatcher(uring)
+UDP::UDP(Uring *uring, Thread *thread) : Dispatcher(uring, thread)
 {
 }
 

@@ -6,8 +6,8 @@
 using Config = config::Config;
 using Loop = engine::loop::Loop;
 using Thread = engine::thread::Thread;
-using Socket = engine::net::socket::Socket;
 using IoOp = engine::net::uring::op::IoOp;
+using Socket = engine::net::socket::Socket;
 
 /**
  * Constructor
@@ -43,4 +43,18 @@ Loop *Thread::GetLoop()
 std::unordered_map<int, IoOp> *Thread::GetIoOps()
 {
     return &io_ops_;
+}
+
+/**
+ * Sockets
+ * TCP && UDP
+ */
+Socket *Thread::GetTCPSocket()
+{
+    return tcp_socket_;
+}
+
+Socket *Thread::GetUDPSocket()
+{
+    return udp_socket_;
 }

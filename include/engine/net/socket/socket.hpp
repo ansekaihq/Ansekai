@@ -35,6 +35,11 @@ namespace engine::net::socket
         void Init();
         void Close();
 
+        /**
+         * Get FD
+         */
+        int GetFileDescriptor();
+
     private:
         const inline static std::string_view kName = "[SOCKET]";
 

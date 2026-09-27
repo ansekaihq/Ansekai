@@ -41,6 +41,13 @@ namespace engine::thread
          */
         std::unordered_map<int, engine::net::uring::op::IoOp> *GetIoOps();
 
+        /**
+         * Sockets 
+         * TCP && UDP
+         */
+        engine::net::socket::Socket *GetTCPSocket();
+        engine::net::socket::Socket *GetUDPSocket();
+
     private:
         const inline static std::string_view kName = "[THREAD]";
 

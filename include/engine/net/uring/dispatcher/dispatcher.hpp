@@ -12,6 +12,7 @@
  */
 #include "config/config.hpp"
 #include "engine/net/uring/uring.hpp"
+#include "engine/thread/thread.hpp"
 
 namespace engine::net::uring::dispatcher
 {
@@ -21,7 +22,7 @@ namespace engine::net::uring::dispatcher
         /**
          * Constructor
          */
-        Dispatcher(engine::net::uring::Uring *uring);
+        Dispatcher(engine::net::uring::Uring *uring, engine::thread::Thread *thread);
 
         /**
          * Accept methods
@@ -56,6 +57,11 @@ namespace engine::net::uring::dispatcher
          * Into Box and From Box for io uring sqe's
          */
 
+        /**
+         * Get Thread Object
+         */
+        engine::thread::Thread *GetThread();
+
     private:
         const inline static std::string_view kName = "[DISPATCHER]";
 
@@ -63,5 +69,10 @@ namespace engine::net::uring::dispatcher
          * io_uring
          */
         engine::net::uring::Uring *uring_;
+
+        /**
+         * Thread of this dispatcher
+         */
+        engine::thread::Thread *thread_;
     };
 }

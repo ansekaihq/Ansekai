@@ -20,7 +20,7 @@ void Anteiku::Init()
     // Enable logs
     Config::SetLogging(true);
     // Set Queue Depth For Uring
-    Config::SetQueueDepth(512);
+    Config::SetQueueDepth(0); // Default value is 4096
 
     // Engine
     Anteiku::engine_ = new engine::Engine();

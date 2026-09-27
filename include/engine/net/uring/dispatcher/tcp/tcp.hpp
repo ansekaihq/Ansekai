@@ -13,7 +13,7 @@ namespace engine::net::uring::dispatcher::tcp
         /**
          * Constructor
          */
-        TCP(engine::net::uring::Uring *uring);
+        TCP(engine::net::uring::Uring *uring, engine::thread::Thread *thread);
 
         /**
          * Accept methods

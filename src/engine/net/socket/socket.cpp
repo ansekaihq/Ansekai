@@ -73,3 +73,11 @@ void Socket::Init()
 void Socket::Close()
 {
 }
+
+/**
+ * Get FD
+ */
+int Socket::GetFileDescriptor()
+{
+    return fd_;
+}
