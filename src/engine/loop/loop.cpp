@@ -45,7 +45,7 @@ void Loop::Start()
     tcp_dispatcher_ = new TCP(uring_, thread_);
     udp_dispatcher_ = new UDP(uring_, thread_);
 
-    tcp_event_loop_ = new TcpEventLoop(uring_, thread_);
+    tcp_event_loop_ = new TcpEventLoop(uring_, thread_, tcp_dispatcher_);
 
     tcp_dispatcher_->Accept(thread_->GetTCPSocket()->GetFileDescriptor());
     io_uring_submit(uring_->GetUring());
@@ -73,6 +73,7 @@ Loop::Result Loop::Tick()
 
     if (res < 0)
     {
+        fmt::println("res: {}", res);
         // Error Handling
     }
 

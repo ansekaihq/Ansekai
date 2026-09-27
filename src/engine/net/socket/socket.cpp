@@ -29,6 +29,11 @@ void Socket::Init()
         setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
         setsockopt(fd_, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt));
 
+        /**
+         * Make Socket Non Blocking
+         */
+        MakeNonBlocking();
+
         sockaddr_in addr{0};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = INADDR_ANY;
@@ -93,4 +98,25 @@ void Socket::SetFileDescriptor(int fd)
 int Socket::GetFileDescriptor()
 {
     return fd_;
+}
+
+/**
+ * Make Non Blocking Socket
+ */
+void Socket::MakeNonBlocking()
+{
+    int flags = fcntl(fd_, F_GETFL, 0);
+    if (flags == -1)
+    {
+        fmt::println("{} Error accourded while F_GETFL: {}",
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
+                     std::strerror(-flags));
+    }
+
+    if (fcntl(fd_, F_SETFL, flags | O_NONBLOCK) == -1)
+    {
+        fmt::println("{} Error accourded while F_SETFL: {}",
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
+                     std::strerror(-flags));
+    }
 }

@@ -7,7 +7,7 @@
 
 namespace engine::net::uring::dispatcher::udp
 {
-    class UDP : Dispatcher
+    class UDP : public Dispatcher
     {
     public:
         UDP(engine::net::uring::Uring *uring, engine::thread::Thread *thread);

@@ -7,6 +7,7 @@
 #include <arpa/inet.h>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
 
 /**
  * Internal Anteiku modules
@@ -40,6 +41,11 @@ namespace engine::net::socket
          */
         void SetFileDescriptor(int fd);
         int GetFileDescriptor();
+
+        /**
+         * Make Non Blocking Socket
+         */
+        void MakeNonBlocking();
 
     private:
         const inline static std::string_view kName = "[SOCKET]";

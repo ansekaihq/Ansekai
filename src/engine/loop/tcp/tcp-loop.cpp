@@ -12,14 +12,17 @@ using Loop = engine::loop::Loop;
 using Thread = engine::thread::Thread;
 using Uring = engine::net::uring::Uring;
 using IoOp = engine::net::uring::op::IoOp;
+using TCP = engine::net::uring::dispatcher::tcp::TCP;
 
 /**
  * Constructor
  */
-TcpEventLoop::TcpEventLoop(Uring *uring, Thread *thread)
+TcpEventLoop::TcpEventLoop(Uring *uring, Thread *thread, TCP *tcp_dispatcher)
 {
     uring_ = uring;
     thread_ = thread;
+
+    tcp_dispatcher_ = tcp_dispatcher;
 }
 
 void TcpEventLoop::Start()
@@ -33,7 +36,7 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
     case IoOp::Type::ACCEPT:
     {
         int fd = res;
-
+        auto *conn = tcp_dispatcher_->CreateConnection(fd);
         break;
     }
 

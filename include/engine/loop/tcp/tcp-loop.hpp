@@ -10,8 +10,9 @@
  * Internal Anteiku modules
  */
 #include "config/config.hpp"
-#include "engine/thread/thread.hpp"
+#include "engine/net/uring/dispatcher/tcp/tcp.hpp"
 #include "engine/net/uring/uring.hpp"
+#include "engine/thread/thread.hpp"
 #include "engine/loop/loop.hpp"
 
 namespace engine::loop::tcp
@@ -19,7 +20,7 @@ namespace engine::loop::tcp
     class TcpEventLoop
     {
     public:
-        TcpEventLoop(engine::net::uring::Uring *uring, engine::thread::Thread *thread);
+        TcpEventLoop(engine::net::uring::Uring *uring, engine::thread::Thread *thread, engine::net::uring::dispatcher::tcp::TCP *tcp_dispatcher);
 
         void Start();
         engine::loop::Loop::Result Tick(int res, engine::net::uring::op::IoOp *box);
@@ -36,5 +37,10 @@ namespace engine::loop::tcp
          * Thread
          */
         engine::thread::Thread *thread_;
+
+        /**
+         * TCP Dispatcher
+         */
+        engine::net::uring::dispatcher::tcp::TCP *tcp_dispatcher_;
     };
 }

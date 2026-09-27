@@ -99,18 +99,18 @@ int Config::GetQueueDepth()
  */
 void Config::SetTcpPort(int port)
 {
+    tcp_port_ = port;
+
     if (tcp_port_ == 0)
         tcp_port_ = 13342;
-
-    tcp_port_ = port;
 }
 
 void Config::SetUdpPort(int port)
 {
+    udp_port_ = port;
+
     if (udp_port_ == 0)
         udp_port_ = 13342;
-
-    udp_port_ = port;
 }
 
 /**
