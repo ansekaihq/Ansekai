@@ -56,11 +56,19 @@ namespace engine::net::uring::dispatcher
         /**
          * Into Box and From Box for io uring sqe's
          */
+        uint64_t OpIntoBox(int fd, engine::net::uring::op::IoOp::Type type);
+        engine::net::uring::op::IoOp *OpFromBox(int box_id);
 
         /**
          * Get Thread Object
          */
         engine::thread::Thread *GetThread();
+
+        /**
+         * Get & Set Dispatcher Type
+         */
+        void SetMode(engine::net::socket::Socket::Mode mode);
+        engine::net::socket::Socket::Mode GetMode();
 
     private:
         const inline static std::string_view kName = "[DISPATCHER]";
@@ -74,5 +82,10 @@ namespace engine::net::uring::dispatcher
          * Thread of this dispatcher
          */
         engine::thread::Thread *thread_;
+
+        /**
+         * Disptacher Mode
+         */
+        engine::net::socket::Socket::Mode mode_;
     };
 }

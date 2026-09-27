@@ -38,16 +38,32 @@ Loop *Thread::GetLoop()
 }
 
 /**
+ * Get Last Io Ops Map Index
+ */
+uint64_t *Thread::GetIoOpsIndex()
+{
+    return &io_ops_index_;
+}
+
+/**
  * Get IO Ops Map
  */
-std::unordered_map<int, IoOp> *Thread::GetIoOps()
+std::unordered_map<int, std::unique_ptr<IoOp>> *Thread::GetIoOps()
 {
     return &io_ops_;
 }
 
 /**
+ * Get Free Io Ops Vector
+ */
+std::vector<int> *Thread::GetFreeIoOps()
+{
+    return &free_io_ops_;
+}
+
+/**
  * Sockets
- * TCP && UDP
+ * TCP & UDP
  */
 Socket *Thread::GetTCPSocket()
 {

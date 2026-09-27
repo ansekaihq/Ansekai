@@ -5,6 +5,8 @@
  */
 using Config = config::Config;
 using Dispatcher = engine::net::uring::dispatcher::Dispatcher;
+using Socket = engine::net::socket::Socket;
+using IoOp = engine::net::uring::op::IoOp;
 using Uring = engine::net::uring::Uring;
 using Thread = engine::thread::Thread;
 
@@ -82,9 +84,50 @@ struct io_uring_sqe *Dispatcher::GetSqe()
 }
 
 /**
+ * Into Box and From Box for io uring sqe's
+ */
+uint64_t Dispatcher::OpIntoBox(int fd, IoOp::Type type)
+{
+    auto op = std::make_unique<IoOp>();
+    op->SetFileDescriptor(fd);
+    op->SetType(type);
+    op->SetMode(mode_);
+
+    uint64_t &index = (*thread_->GetIoOpsIndex());
+
+    thread_->GetIoOps()->insert({index, std::move(op)});
+
+    ++index;
+
+    return 1;
+}
+
+IoOp *Dispatcher::OpFromBox(int box_id)
+{
+    auto box_iterator = thread_->GetIoOps()->find(box_id);
+    if (box_iterator == thread_->GetIoOps()->end())
+        return nullptr;
+
+    return box_iterator->second.get();
+}
+
+/**
  * Get Thread
  */
 Thread *Dispatcher::GetThread()
 {
     return thread_;
+}
+
+/**
+ * Set Dispatcher Type
+ */
+void Dispatcher::SetMode(Socket::Mode mode)
+{
+    mode_ = mode;
+}
+
+Socket::Mode Dispatcher::GetMode()
+{
+    return mode_;
 }

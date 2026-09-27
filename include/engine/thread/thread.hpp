@@ -39,11 +39,13 @@ namespace engine::thread
         /**
          * Get IO Ops
          */
-        std::unordered_map<int, engine::net::uring::op::IoOp> *GetIoOps();
+        uint64_t *GetIoOpsIndex();
+        std::unordered_map<int, std::unique_ptr<engine::net::uring::op::IoOp>> *GetIoOps();
+        std::vector<int> *GetFreeIoOps();
 
         /**
-         * Sockets 
-         * TCP && UDP
+         * Sockets
+         * TCP & UDP
          */
         engine::net::socket::Socket *GetTCPSocket();
         engine::net::socket::Socket *GetUDPSocket();
@@ -54,7 +56,9 @@ namespace engine::thread
         /**
          * IoOp Map
          */
-        std::unordered_map<int, engine::net::uring::op::IoOp> io_ops_;
+        uint64_t io_ops_index_ = 0;
+        std::unordered_map<int, std::unique_ptr<engine::net::uring::op::IoOp>> io_ops_;
+        std::vector<int> free_io_ops_;
 
         /**
          * Thread main loop

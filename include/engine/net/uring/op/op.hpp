@@ -28,6 +28,24 @@ namespace engine::net::uring::op
             ZCTX        // Single-Shot
         };
 
+        /**
+         * Get & Set File Descriptor
+         */
+        void SetFileDescriptor(int fd);
+        int GetFileDescriptor();
+
+        /**
+         * Get & Set Type
+         */
+        void SetType(Type type);
+        Type GetType();
+
+        /**
+         * Get & Set Mode
+         */
+        void SetMode(engine::net::socket::Socket::Mode mode);
+        engine::net::socket::Socket::Mode GetMode();
+
     private:
         const inline static std::string_view kName = "[IO-OP]";
 
