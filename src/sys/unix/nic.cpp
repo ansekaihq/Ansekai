@@ -32,6 +32,11 @@ bool Nic::CheckNICIsSupportedZCRX()
 
     int res = cqe->res;
 
+    /**
+     * Close the ring
+     */
+    io_uring_queue_exit(&ring);
+
     if (res == -22)
     {
         fmt::println("{} Your NIC Driver is not support Zero Copy RX (Recv/Read), using fallback (Read Fixed).",

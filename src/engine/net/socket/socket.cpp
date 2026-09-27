@@ -48,7 +48,7 @@ void Socket::Init()
             int bind_ret = bind(fd_, (sockaddr *)&addr, sizeof(addr));
 
             if (bind_ret < 0)
-                fmt::println("{} {} Error accourded while bind socket: {}",
+                fmt::println("{} {} Error occurred while bind socket: {}",
                              fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                              fmt::format(fg(fmt::color::medium_sea_green) | fmt::emphasis::bold, "[{}]", "TCP"),
                              std::strerror(-bind_ret));
@@ -56,7 +56,7 @@ void Socket::Init()
             int listen_ret = listen(fd_, SOMAXCONN);
 
             if (listen_ret < 0)
-                fmt::println("{} Error accourded while listen socket: {}",
+                fmt::println("{} Error occurred while listen socket: {}",
                              fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                              std::strerror(-listen_ret));
 
@@ -68,7 +68,7 @@ void Socket::Init()
             int ret = bind(fd_, (sockaddr *)&addr, sizeof(addr));
 
             if (ret < 0)
-                fmt::println("{} {} Error accourded while bind socket: {}",
+                fmt::println("{} {} Error occurred while bind socket: {}",
                              fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                              fmt::format(fg(fmt::color::medium_sea_green) | fmt::emphasis::bold, "[{}]", "UDP"),
                              std::strerror(-ret));
@@ -108,14 +108,14 @@ void Socket::MakeNonBlocking()
     int flags = fcntl(fd_, F_GETFL, 0);
     if (flags == -1)
     {
-        fmt::println("{} Error accourded while F_GETFL: {}",
+        fmt::println("{} Error occurred while F_GETFL: {}",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                      std::strerror(-flags));
     }
 
     if (fcntl(fd_, F_SETFL, flags | O_NONBLOCK) == -1)
     {
-        fmt::println("{} Error accourded while F_SETFL: {}",
+        fmt::println("{} Error occurred while F_SETFL: {}",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                      std::strerror(-flags));
     }
