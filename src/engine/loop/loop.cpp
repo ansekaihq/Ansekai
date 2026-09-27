@@ -47,9 +47,17 @@ Loop::Result Loop::Tick()
     if (ret < 0)
         return Result::BREAK;
 
-    uint64_t udata = (uint64_t)io_uring_cqe_get_data64(cqe);
+    io_uring_cqe_seen(uring_->GetUring(), cqe);
 
-    fmt::println("Data: {}", udata);
+    uint64_t udata = (uint64_t)io_uring_cqe_get_data64(cqe);
+    auto box = tcp_dispatcher_->OpFromBox(udata);
+
+    if (box == nullptr)
+        return Result::CONTINUE;
+
+    int res = cqe->res;
+
+    return Result::CONTINUE;
 }
 
 /**

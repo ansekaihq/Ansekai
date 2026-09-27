@@ -93,13 +93,13 @@ uint64_t Dispatcher::OpIntoBox(int fd, IoOp::Type type)
     op->SetType(type);
     op->SetMode(mode_);
 
-    uint64_t &index = (*thread_->GetIoOpsIndex());
+    uint64_t index = (*thread_->GetIoOpsIndex());
 
     thread_->GetIoOps()->insert({index, std::move(op)});
 
-    ++index;
+    ++(*thread_->GetIoOpsIndex());
 
-    return 1;
+    return index;
 }
 
 IoOp *Dispatcher::OpFromBox(int box_id)
