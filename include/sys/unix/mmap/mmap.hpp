@@ -17,7 +17,7 @@ namespace sys::unix::mmap
     class Mmap
     {
     public:
-        static void *CreateMmap();
+        static void *CreateMmap(ssize_t size);
 
     private:
         const inline static std::string_view kName = "[SYS-MMAP]";

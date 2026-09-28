@@ -33,11 +33,12 @@ namespace engine::net::uring
     private:
         const inline static std::string_view kName = "[URING]";
 
+        // ========= PRIVATE =========
         /**
-         * Private Functions
          * Setup ZCRX
          */
         bool SetupZCRX();
+        // ========= PRIVATE =========
 
         /**
          * IO Uring

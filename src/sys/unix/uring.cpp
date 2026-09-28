@@ -13,11 +13,6 @@ bool Uring::CheckKernelSupportedUringCalls()
     struct io_uring ring;
     int res = io_uring_queue_init(8, &ring, 0);
 
-    /**
-     * Close the ring
-     */
-    io_uring_queue_exit(&ring);
-
     if (res < 0)
     {
         fmt::println("{} Your Kernel is not support io_uring interface.",
@@ -25,6 +20,11 @@ bool Uring::CheckKernelSupportedUringCalls()
 
         return false;
     }
+
+    /**
+     * Close the ring
+     */
+    io_uring_queue_exit(&ring);
 
     return true;
 }

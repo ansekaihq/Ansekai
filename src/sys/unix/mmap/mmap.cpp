@@ -5,9 +5,9 @@
  */
 using Mmap = sys::unix::mmap::Mmap;
 
-void *Mmap::CreateMmap()
+void *Mmap::CreateMmap(ssize_t size)
 {
-    void *area = ::mmap(NULL, (1024 * 1024 * 8),
+    void *area = ::mmap(NULL, size,
                         PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB,
                         -1, 0);

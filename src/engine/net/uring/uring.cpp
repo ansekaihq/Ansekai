@@ -15,7 +15,7 @@ Uring::Uring(engine::thread::Thread *thread)
 {
     thread_ = thread;
 
-    unsigned int flags;
+    unsigned int flags = 0;
 
     if (Config::GetZeroCopyRX())
     {
@@ -39,15 +39,29 @@ Uring::Uring(engine::thread::Thread *thread)
         if (SetupZCRX())
             success = true;
     }
-    else
-    {
 
-        success = true;
-    }
-
-    if (success && thread_->GetThreadId() == 0)
-        fmt::println("{} Zero Copy RX uring can't run on this machine, trying fallback (Read Fixed).",
+    if (!success && thread_->GetThreadId() == 0)
+        fmt::println("{} Zero Copy RX uring can't run on this machine, switching fallback (Read Fixed).",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
+
+    if (!success)
+    {
+        // I should adjust size according to ram (Fix After)
+        size_t buffer_size = 4096;
+        size_t buffer_count = 100000;
+        size_t total_pool_size = buffer_size * buffer_count;
+
+        void *area = Mmap::CreateMmap(total_pool_size);
+
+        char *base_ptr = static_cast<char *>(area);
+
+        std::vector<struct iovec> iovecs(buffer_count);
+        for (size_t i = 0; i < buffer_count; ++i)
+        {
+            iovecs[i].iov_base = base_ptr + (i * buffer_size);
+            iovecs[i].iov_len = buffer_size;
+        }
+    }
 }
 
 /**
@@ -61,13 +75,16 @@ struct io_uring *Uring::GetUring()
 // =============================
 // ========== PRIVATE ==========
 // =============================
+
 bool Uring::SetupZCRX()
 {
-    void *area = Mmap::CreateMmap();
+    ssize_t size = (1024 * 1024 * 256); // I should adjust size according to ram (Fix After)
+
+    void *area = Mmap::CreateMmap(size);
 
     struct io_uring_zcrx_area_reg area_reg = {
         .addr = (__u64)(uintptr_t)area,
-        .len = (1024 * 1024 * 8),
+        .len = size,
         .rq_area_token = 0,
         .flags = 0};
 
@@ -82,7 +99,7 @@ bool Uring::SetupZCRX()
         fmt::println("{} Anteiku is can't found an valid network interface on your machine!",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 
-        munmap(&area, (1024 * 1024 * 8));
+        munmap(&area, size);
         io_uring_queue_exit(&uring_);
 
         return false;
