@@ -14,6 +14,8 @@
  * Internal Anteiku modules
  */
 #include "config/config.hpp"
+#include "sys/unix/mmap/mmap.hpp"
+#include "sys/unix/nic.hpp"
 
 namespace engine::net::uring
 {
@@ -31,13 +33,15 @@ namespace engine::net::uring
         const inline static std::string_view kName = "[URING]";
 
         /**
+         * Private Functions
+         * Setup ZCRX
+         */
+        bool SetupZCRX();
+
+        /**
          * IO Uring
          * uring_ object
          */
         struct io_uring uring_;
-
-        /**
-         * ZCRX Settings (This are is temporary, just for test)
-         */
     };
 } // namespace engine::net::uring

@@ -6,6 +6,9 @@
 #include <fmt/core.h>
 #include <fmt/color.h>
 #include <liburing.h>
+#include <iostream>
+#include <fstream>
+#include <sstream>
 
 /**
  * Internal Anteiku modules
@@ -19,6 +22,8 @@ namespace sys::unix
     {
     public:
         static bool CheckNICIsSupportedZCRX();
+
+        static std::string GetDefaultInterface();
 
     private:
         const inline static std::string_view kName = "[SYS-NIC]";

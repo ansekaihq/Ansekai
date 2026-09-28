@@ -1,0 +1,25 @@
+#pragma once
+
+/**
+ * Sys modules
+ */
+#include <fmt/core.h>
+#include <fmt/color.h>
+#include <sys/mman.h>
+#include <net/if.h>
+#include <iostream>
+#include <fstream>
+#include <sstream>
+
+#undef unix
+namespace sys::unix::mmap
+{
+    class Mmap
+    {
+    public:
+        static void *CreateMmap();
+
+    private:
+        const inline static std::string_view kName = "[SYS-MMAP]";
+    };
+}

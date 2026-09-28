@@ -5,6 +5,29 @@
  */
 using Nic = sys::unix::Nic;
 
+std::string Nic::GetDefaultInterface()
+{
+    std::ifstream file("/proc/net/route");
+    std::string line;
+
+    if (!std::getline(file, line))
+        return "";
+
+    while (std::getline(file, line))
+    {
+        std::istringstream iss(line);
+        std::string iface, destination;
+        iss >> iface >> destination;
+
+        if (destination == "00000000")
+        {
+            return iface;
+        }
+    }
+
+    return "";
+}
+
 bool Nic::CheckNICIsSupportedZCRX()
 {
     /**
