@@ -40,7 +40,7 @@ Loop::Loop(engine::thread::Thread &thread) : thread_(&thread)
  */
 void Loop::Start()
 {
-    uring_ = new Uring();
+    uring_ = new Uring(thread_);
 
     tcp_dispatcher_ = new TCP(uring_, thread_);
     udp_dispatcher_ = new UDP(uring_, thread_);

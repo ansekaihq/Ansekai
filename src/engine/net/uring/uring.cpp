@@ -11,8 +11,10 @@ using Nic = sys::unix::Nic;
 /**
  * Constructor
  */
-Uring::Uring()
+Uring::Uring(engine::thread::Thread *thread)
 {
+    thread_ = thread;
+
     unsigned int flags;
 
     if (Config::GetZeroCopyRX())
@@ -32,7 +34,7 @@ Uring::Uring()
 
     bool success = false;
 
-    if (!Config::GetZeroCopyRX())
+    if (Config::GetZeroCopyRX())
     {
         if (SetupZCRX())
             success = true;
@@ -43,7 +45,7 @@ Uring::Uring()
         success = true;
     }
 
-    if (success)
+    if (success && thread_->GetThreadId() == 0)
         fmt::println("{} Zero Copy RX uring can't run on this machine, trying fallback (Read Fixed).",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 }
@@ -77,7 +79,8 @@ bool Uring::SetupZCRX()
 
     if (ifq_reg.if_idx == 0)
     {
-        fmt::println("interface cannot found");
+        fmt::println("{} Anteiku is can't found an valid network interface on your machine!",
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 
         munmap(&area, (1024 * 1024 * 8));
         io_uring_queue_exit(&uring_);

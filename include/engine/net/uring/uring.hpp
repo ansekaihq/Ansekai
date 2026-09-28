@@ -14,6 +14,7 @@
  * Internal Anteiku modules
  */
 #include "config/config.hpp"
+#include "engine/thread/thread.hpp"
 #include "sys/unix/mmap/mmap.hpp"
 #include "sys/unix/nic.hpp"
 
@@ -25,7 +26,7 @@ namespace engine::net::uring
         /**
          * Constructor
          */
-        Uring();
+        Uring(engine::thread::Thread *thread);
 
         struct io_uring *GetUring();
 
@@ -43,5 +44,10 @@ namespace engine::net::uring
          * uring_ object
          */
         struct io_uring uring_;
+
+        /**
+         * Thread
+         */
+        engine::thread::Thread *thread_;
     };
 } // namespace engine::net::uring

@@ -15,7 +15,11 @@
 #include "engine/net/connection/connection.hpp"
 #include "engine/net/socket/socket.hpp"
 #include "engine/net/uring/op/op.hpp"
-#include "engine/loop/loop.hpp"
+
+namespace engine::loop
+{
+    class Loop;
+}
 
 namespace engine::thread
 {
@@ -55,6 +59,11 @@ namespace engine::thread
          * Connections
          */
         std::unordered_map<int, std::unique_ptr<engine::net::connection::Connection>> *GetConnections();
+
+        /**
+         * Thread Settings
+         */
+        int GetThreadId();
 
     private:
         const inline static std::string_view kName = "[THREAD]";

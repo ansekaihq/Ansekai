@@ -11,6 +11,11 @@ using Thread = engine::thread::Thread;
 using Loop = engine::loop::Loop;
 
 /**
+ * Internal Anteiku modules (Prevention Infinite Loop)
+ */
+#include "engine/loop/loop.hpp"
+
+/**
  * Constructor
  */
 Thread::Thread(int thread_id) : id_(thread_id) {}
@@ -82,4 +87,12 @@ Socket *Thread::GetUDPSocket()
 std::unordered_map<int, std::unique_ptr<Connection>> *Thread::GetConnections()
 {
     return &connections_;
+}
+
+/**
+ * Thread Settings
+ */
+int Thread::GetThreadId()
+{
+    return id_;
 }
