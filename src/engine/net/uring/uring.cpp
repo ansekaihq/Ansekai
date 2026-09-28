@@ -61,6 +61,8 @@ Uring::Uring(engine::thread::Thread *thread)
             iovecs[i].iov_base = base_ptr + (i * buffer_size);
             iovecs[i].iov_len = buffer_size;
         }
+
+        io_uring_register_buffers(&uring_, iovecs.data(), buffer_count);
     }
 }
 
@@ -99,7 +101,7 @@ bool Uring::SetupZCRX()
         fmt::println("{} Anteiku is can't found an valid network interface on your machine!",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 
-        munmap(&area, size);
+        munmap(area, size);
         io_uring_queue_exit(&uring_);
 
         return false;
