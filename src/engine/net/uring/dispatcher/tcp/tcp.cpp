@@ -3,6 +3,7 @@
 /**
  * Usings
  */
+using Config = config::Config;
 using TCP = engine::net::uring::dispatcher::tcp::TCP;
 using Connection = engine::net::connection::Connection;
 using Socket = engine::net::socket::Socket;
@@ -46,8 +47,13 @@ void TCP::Accept(int fd)
  * Recv/Read methods
  * Zero Copy RX
  */
-void TCP::ZcRX()
+void TCP::ZcRX(int fd)
 {
+    if (Config::GetZeroCopyRX())
+    {
+    }
+    else
+        ReadFixed();
 }
 
 /**

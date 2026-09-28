@@ -33,7 +33,7 @@ void Dispatcher::Accept(int fd)
  * Recv/Read methods
  * Zero Copy RX
  */
-void Dispatcher::ZcRX()
+void Dispatcher::ZcRX(int fd)
 {
     if (Config::GetLogging())
         fmt::println("{} Zero Copy RX Called!",

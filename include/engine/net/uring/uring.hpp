@@ -5,6 +5,8 @@
  */
 #include <fmt/core.h>
 #include <fmt/color.h>
+#include <sys/mman.h>
+#include <net/if.h>
 #include <liburing.h>
 #include <cstring>
 
@@ -33,5 +35,9 @@ namespace engine::net::uring
          * uring_ object
          */
         struct io_uring uring_;
+
+        /**
+         * ZCRX Settings (This are is temporary, just for test)
+         */
     };
 } // namespace engine::net::uring

@@ -34,7 +34,7 @@ namespace engine::net::uring::dispatcher
          * Recv/Read methods
          * Zero Copy RX
          */
-        virtual void ZcRX();
+        virtual void ZcRX(int fd);
 
         /**
          * Read Fixed

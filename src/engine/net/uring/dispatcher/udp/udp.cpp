@@ -25,7 +25,7 @@ void UDP::Accept(int fd)
  * Recv/Read methods
  * Zero Copy RX
  */
-void UDP::ZcRX()
+void UDP::ZcRX(int fd)
 {
 }
 
