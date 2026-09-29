@@ -51,7 +51,7 @@ Uring::Uring(engine::thread::Thread *thread)
         size_t buffer_count = 100000;
         size_t total_pool_size = buffer_size * buffer_count;
 
-        void *area = Mmap::CreateMmap(total_pool_size);
+        void *area = Mmap::CreateMmap(total_pool_size, false);
 
         char *base_ptr = static_cast<char *>(area);
 
@@ -82,7 +82,7 @@ bool Uring::SetupZCRX()
 {
     ssize_t size = (1024 * 1024 * 256); // I should adjust size according to ram (Fix After)
 
-    void *area = Mmap::CreateMmap(size);
+    void *area = Mmap::CreateMmap(size, true);
 
     struct io_uring_zcrx_area_reg area_reg = {
         .addr = (__u64)(uintptr_t)area,
