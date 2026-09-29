@@ -6,8 +6,9 @@
 #include <fmt/core.h>
 #include <fmt/color.h>
 #include <sys/mman.h>
-#include <net/if.h>
 #include <liburing.h>
+#include <net/if.h>
+#include <unistd.h>
 #include <cstring>
 
 /**
@@ -15,6 +16,7 @@
  */
 #include "config/config.hpp"
 #include "engine/thread/thread.hpp"
+#include "sys/unix/filesystem/filesystem.hpp"
 #include "sys/unix/mmap/mmap.hpp"
 #include "sys/unix/nic.hpp"
 
@@ -33,12 +35,12 @@ namespace engine::net::uring
     private:
         const inline static std::string_view kName = "[URING]";
 
-        // ========= PRIVATE =========
+        // ========= functions =========
         /**
          * Setup ZCRX
          */
         bool SetupZCRX();
-        // ========= PRIVATE =========
+        // ========= functions =========
 
         /**
          * IO Uring
@@ -50,5 +52,13 @@ namespace engine::net::uring
          * Thread
          */
         engine::thread::Thread *thread_;
+
+        /**
+         * Buffer Area & Pool Size Settings
+         */
+        void *area_;
+
+        size_t buffer_size_;
+        size_t buffer_count_;
     };
 } // namespace engine::net::uring

@@ -12,24 +12,26 @@ void *Mmap::CreateMmap(ssize_t size, bool on_ram)
      */
     if (!on_ram)
     {
-        int fd = open("", O_RDWR | O_CREAT | O_TRUNC, 0644);
+        int fd = open("/dev/shm/anteiku-rx.stream", O_RDWR | O_CREAT | O_TRUNC, 0644);
         if (fd == -1)
         {
             fmt::println("err"); // Fix After
-            return;
+            return nullptr;
         }
 
         if (ftruncate(fd, size) == -1)
         {
-            fmt::println("err"); // Fix After
+            fmt::println("err 2"); // Fix After
             close(fd);
-            return;
+            return nullptr;
         }
 
         void *area = ::mmap(NULL, size,
                             PROT_READ | PROT_WRITE,
                             MAP_SHARED,
                             fd, 0);
+
+        return area;
     }
 
     /**

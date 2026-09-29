@@ -5,6 +5,7 @@
  */
 using Config = config::Config;
 using Uring = engine::net::uring::Uring;
+using Filesystem = sys::unix::filesystem::Filesystem;
 using Mmap = sys::unix::mmap::Mmap;
 using Nic = sys::unix::Nic;
 
@@ -14,6 +15,15 @@ using Nic = sys::unix::Nic;
 Uring::Uring(engine::thread::Thread *thread)
 {
     thread_ = thread;
+
+    buffer_size_ = 4096;
+    buffer_count_ = (Filesystem::Get("/dev/shm/").GetFreeSize() / 8) / buffer_size_;
+
+    if (buffer_count_ > 1)
+    {
+        int leading_zeros = __builtin_clzll(buffer_count_);
+        buffer_count_ = 1ULL << (63 - leading_zeros);
+    }
 
     unsigned int flags = 0;
 
@@ -46,23 +56,26 @@ Uring::Uring(engine::thread::Thread *thread)
 
     if (!success)
     {
-        // I should adjust size according to ram (Fix After)
-        size_t buffer_size = 4096;
-        size_t buffer_count = 100000;
-        size_t total_pool_size = buffer_size * buffer_count;
+        size_t total_pool_size = buffer_size_ * buffer_count_;
 
         void *area = Mmap::CreateMmap(total_pool_size, false);
+        int ret = madvise(area, total_pool_size, MADV_HUGEPAGE);
 
-        char *base_ptr = static_cast<char *>(area);
+        if (ret < 0)
+            fmt::println("err");
+        else
+            fmt::println("success");
 
-        std::vector<struct iovec> iovecs(buffer_count);
-        for (size_t i = 0; i < buffer_count; ++i)
+        struct iovec iov;
+        iov.iov_base = area;
+        iov.iov_len = total_pool_size;
+
+        ret = io_uring_register_buffers(&uring_, &iov, 1);
+        if (ret < 0)
         {
-            iovecs[i].iov_base = base_ptr + (i * buffer_size);
-            iovecs[i].iov_len = buffer_size;
+            fmt::println("err 2");
+            return;
         }
-
-        io_uring_register_buffers(&uring_, iovecs.data(), buffer_count);
     }
 }
 
@@ -82,10 +95,10 @@ bool Uring::SetupZCRX()
 {
     ssize_t size = (1024 * 1024 * 256); // I should adjust size according to ram (Fix After)
 
-    void *area = Mmap::CreateMmap(size, true);
+    area_ = Mmap::CreateMmap(size, true);
 
     struct io_uring_zcrx_area_reg area_reg = {
-        .addr = (__u64)(uintptr_t)area,
+        .addr = (__u64)(uintptr_t)area_,
         .len = size,
         .rq_area_token = 0,
         .flags = 0};
@@ -101,7 +114,7 @@ bool Uring::SetupZCRX()
         fmt::println("{} Anteiku is can't found an valid network interface on your machine!",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
 
-        munmap(area, size);
+        munmap(area_, size);
         io_uring_queue_exit(&uring_);
 
         return false;
