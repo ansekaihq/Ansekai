@@ -5,7 +5,6 @@
  */
 using Config = config::Config;
 using Uring = engine::net::uring::Uring;
-using Filesystem = sys::unix::filesystem::Filesystem;
 using Mmap = sys::unix::mmap::Mmap;
 using Nic = sys::unix::Nic;
 
@@ -15,16 +14,6 @@ using Nic = sys::unix::Nic;
 Uring::Uring(engine::thread::Thread *thread)
 {
     thread_ = thread;
-
-    buffer_size_ = 4096;
-    buffer_count_ = (Filesystem::Get("/dev/shm/").GetFreeSize() / 8) / buffer_size_;
-
-    if (buffer_count_ > 1)
-    {
-        int leading_zeros = __builtin_clzll(buffer_count_);
-        buffer_count_ = 1ULL << (63 - leading_zeros);
-    }
-
     unsigned int flags = 0;
 
     if (Config::GetZeroCopyRX())
@@ -58,7 +47,7 @@ Uring::Uring(engine::thread::Thread *thread)
     {
         size_t total_pool_size = buffer_size_ * buffer_count_;
 
-        void *area = Mmap::CreateMmap(total_pool_size, false);
+        void *area = Mmap::CreateMmap(total_pool_size);
         int ret = madvise(area, total_pool_size, MADV_HUGEPAGE);
 
         if (ret < 0)
@@ -95,7 +84,7 @@ bool Uring::SetupZCRX()
 {
     ssize_t size = (1024 * 1024 * 256); // I should adjust size according to ram (Fix After)
 
-    area_ = Mmap::CreateMmap(size, true);
+    area_ = Mmap::CreateMmap(size);
 
     struct io_uring_zcrx_area_reg area_reg = {
         .addr = (__u64)(uintptr_t)area_,

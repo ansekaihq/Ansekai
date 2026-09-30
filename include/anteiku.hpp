@@ -13,6 +13,7 @@
  */
 #include "config/config.hpp"
 #include "engine/engine.hpp"
+#include "sys/unix/huge-pages/huge-pages.hpp"
 #include "sys/unix/uring.hpp"
 #include "sys/unix/nic.hpp"
 

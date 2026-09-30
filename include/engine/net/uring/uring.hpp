@@ -16,7 +16,6 @@
  */
 #include "config/config.hpp"
 #include "engine/thread/thread.hpp"
-#include "sys/unix/filesystem/filesystem.hpp"
 #include "sys/unix/mmap/mmap.hpp"
 #include "sys/unix/nic.hpp"
 

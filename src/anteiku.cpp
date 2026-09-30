@@ -4,6 +4,7 @@
  * Usings
  */
 using Config = config::Config;
+using HugePages = sys::unix::huge_pages::HugePages;
 
 /**
  * Variable Initialization
@@ -17,6 +18,12 @@ void Anteiku::Init()
 {
     if (!sys::unix::Uring::CheckKernelSupportedUringCalls())
         return;
+
+    if (HugePages::NrHugePages() == 0)
+    {
+        fmt::println("{} 0 pages detected in the system for Huge Pages (2 KB pages are required); Huge Pages is being disabled!",
+                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
+    }
 
     // Set Zero Copy is supported or not
     Config::SetZeroCopyRX(sys::unix::Nic::CheckNICIsSupportedZCRX());
