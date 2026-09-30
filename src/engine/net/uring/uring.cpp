@@ -7,6 +7,7 @@ using Config = config::Config;
 using Uring = engine::net::uring::Uring;
 using Mmap = sys::unix::mmap::Mmap;
 using Nic = sys::unix::Nic;
+using HugePages = sys::unix::huge_pages::HugePages;
 
 /**
  * Constructor
@@ -15,6 +16,23 @@ Uring::Uring(engine::thread::Thread *thread)
 {
     thread_ = thread;
     unsigned int flags = 0;
+
+    /**
+     * Every page is 2MB
+     * Our every buffer will be 4KB
+     * 2MB / 4KB = 512
+     * Fill Every Page with FreePages * 512
+     */
+    buffer_size_ = 4096;
+    buffer_count_ = (HugePages::NrHugePages() == 0
+                         ? ((Config::GetRam() + 2) * (Config::GetRam() + 2)) * 512 * (Config::GetMultiplier() <= 0 ? 1 : Config::GetMultiplier())
+                         : (HugePages::NrHugePages()) * 512);
+
+    if (buffer_count_ > 1)
+    {
+        int leading_zeros = __builtin_clzll(buffer_count_);
+        buffer_count_ = 1ULL << (63 - leading_zeros);
+    }
 
     if (Config::GetZeroCopyRX())
     {
@@ -48,7 +66,6 @@ Uring::Uring(engine::thread::Thread *thread)
         size_t total_pool_size = buffer_size_ * buffer_count_;
 
         void *area = Mmap::CreateMmap(total_pool_size);
-        int ret = madvise(area, total_pool_size, MADV_HUGEPAGE);
 
         if (ret < 0)
             fmt::println("err");
@@ -62,7 +79,7 @@ Uring::Uring(engine::thread::Thread *thread)
         ret = io_uring_register_buffers(&uring_, &iov, 1);
         if (ret < 0)
         {
-            fmt::println("err 2");
+            fmt::println("err 2 {}", ret);
             return;
         }
     }
@@ -82,7 +99,7 @@ struct io_uring *Uring::GetUring()
 
 bool Uring::SetupZCRX()
 {
-    ssize_t size = (1024 * 1024 * 256); // I should adjust size according to ram (Fix After)
+    ssize_t size = buffer_count_ * buffer_size_;
 
     area_ = Mmap::CreateMmap(size);
 

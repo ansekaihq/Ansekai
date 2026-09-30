@@ -15,6 +15,11 @@
 #include <fstream>
 #include <sstream>
 
+/**
+ * Internal Anteiku modules
+ */
+#include "sys/unix/huge-pages/huge-pages.hpp"
+
 #undef unix
 namespace sys::unix::mmap
 {

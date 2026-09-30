@@ -5,6 +5,7 @@
  */
 #include <fmt/core.h>
 #include <fmt/color.h>
+#include <unistd.h>
 #include <thread>
 
 namespace config
@@ -46,32 +47,46 @@ namespace config
         static void SetZeroCopyRX(bool zcrx);
         static bool GetZeroCopyRX();
 
+        /**
+         * Machine Settings
+         */
+        static void SetMultiplier(int multiplier);
+
+        static int GetRam();
+        static int GetMultiplier();
+
     private:
         const inline static std::string_view kName = "[CONFIG]";
 
         /**
          * Zero Copy RX is supported or not by NIC Driver
          */
-        static bool zcrx_;
+        inline static bool zcrx_ = false;
 
         /**
          * Program will run on how many threads
          */
-        static int thread_count_;
+        inline static int thread_count_ = -1;
         /**
          * Enable logs or not
          */
-        static bool is_logging_;
+        inline static bool is_logging_ = false;
 
         /**
          * Queue Depth for IO Uring
          */
-        static int queue_depth_;
+        inline static int queue_depth_ = -1;
 
         /**
          * Port Settings
          */
-        static int udp_port_;
-        static int tcp_port_;
+        inline static int udp_port_ = -1;
+        inline static int tcp_port_ = -1;
+
+        /**
+         * Machine Settings
+         */
+        inline static int ram_ = -1;
+        inline static int multiplier_ = -1;
     };
 } // namespace config

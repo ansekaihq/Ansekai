@@ -5,16 +5,6 @@
  */
 using Config = config::Config;
 
-/**
- * Variable Initialization
- */
-int Config::thread_count_;
-bool Config::is_logging_;
-int Config::queue_depth_;
-int Config::tcp_port_;
-int Config::udp_port_;
-bool Config::zcrx_;
-
 // =============================
 // ========== THREAD ===========
 // =============================
@@ -144,4 +134,25 @@ void Config::SetZeroCopyRX(bool zcrx)
 bool Config::GetZeroCopyRX()
 {
     return zcrx_;
+}
+
+// ==============================
+// ====== MACHINE SETTINGS ======
+// ==============================
+void Config::SetMultiplier(int multiplier)
+{
+    multiplier_ = multiplier;
+}
+
+int Config::GetMultiplier()
+{
+    return multiplier_;
+}
+
+int Config::GetRam()
+{
+    if (ram_ == -1)
+        ram_ = ((sysconf(_SC_PAGESIZE) * sysconf(_SC_PHYS_PAGES)) / (1024 * 1024 * 1024));
+
+    return ram_;
 }
