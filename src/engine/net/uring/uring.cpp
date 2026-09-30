@@ -25,7 +25,7 @@ Uring::Uring(engine::thread::Thread *thread)
      */
     buffer_size_ = 4096;
     buffer_count_ = (HugePages::NrHugePages() == 0
-                         ? ((Config::GetRam() + 2) * (Config::GetRam() + 2)) * 512 * (Config::GetMultiplier() <= 0 ? 1 : Config::GetMultiplier())
+                         ? (Config::GetRam() * Config::GetRam()) * 512 * (Config::GetMultiplier() <= 0 ? 1 : Config::GetMultiplier())
                          : (HugePages::NrHugePages()) * 512);
 
     if (buffer_count_ > 1)
