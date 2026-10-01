@@ -52,7 +52,7 @@ namespace config
          */
         static void SetMultiplier(int multiplier);
 
-        static int GetRam();
+        static size_t GetRam();
         static int GetMultiplier();
 
     private:
@@ -86,7 +86,7 @@ namespace config
         /**
          * Machine Settings
          */
-        inline static int ram_ = -1;
+        inline static size_t ram_ = -1;
         inline static int multiplier_ = -1;
     };
 } // namespace config

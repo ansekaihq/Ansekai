@@ -11,7 +11,7 @@ void *Mmap::CreateMmap(ssize_t size)
     int flags = MAP_PRIVATE | MAP_ANONYMOUS;
 
     if (HugePages::NrHugePages() > 0)
-        flags |= MAP_HUGE_2MB;
+        flags |= MAP_HUGETLB | MAP_HUGE_2MB;
 
     void *area = ::mmap(NULL, size,
                         PROT_READ | PROT_WRITE,

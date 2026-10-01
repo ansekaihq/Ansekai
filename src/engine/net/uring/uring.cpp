@@ -25,14 +25,20 @@ Uring::Uring(engine::thread::Thread *thread)
      */
     buffer_size_ = 4096;
     buffer_count_ = (HugePages::NrHugePages() == 0
-                         ? (Config::GetRam() * Config::GetRam()) * 512 * (Config::GetMultiplier() <= 0 ? 1 : Config::GetMultiplier())
-                         : (HugePages::NrHugePages()) * 512);
+                         ? (Config::GetRam() / 6) / buffer_size_ / Config::GetConcurrentThreadCount()
+                         : (HugePages::NrHugePages()) * ((2ULL << 20) / buffer_size_)) /
+                    Config::GetConcurrentThreadCount();
 
     if (buffer_count_ > 1)
     {
         int leading_zeros = __builtin_clzll(buffer_count_);
         buffer_count_ = 1ULL << (63 - leading_zeros);
     }
+
+    if (thread_->GetThreadId() == 0)
+        fmt::println("{} Anteiku has allocated {} GB for RX pool.",
+                     fmt::format(fg(fmt::color::green) | fmt::emphasis::bold, "{}", kName),
+                     (float(buffer_count_ * buffer_size_) / (1024 * 1024 * 1024)) * Config::GetConcurrentThreadCount());
 
     if (Config::GetZeroCopyRX())
     {
@@ -64,7 +70,6 @@ Uring::Uring(engine::thread::Thread *thread)
     if (!success)
     {
         size_t total_pool_size = buffer_size_ * buffer_count_;
-
         void *area = Mmap::CreateMmap(total_pool_size);
 
         if (ret < 0)
@@ -100,7 +105,6 @@ struct io_uring *Uring::GetUring()
 bool Uring::SetupZCRX()
 {
     ssize_t size = buffer_count_ * buffer_size_;
-
     area_ = Mmap::CreateMmap(size);
 
     struct io_uring_zcrx_area_reg area_reg = {

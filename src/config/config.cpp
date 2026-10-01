@@ -149,10 +149,10 @@ int Config::GetMultiplier()
     return multiplier_;
 }
 
-int Config::GetRam()
+size_t Config::GetRam()
 {
     if (ram_ == -1)
-        ram_ = ((sysconf(_SC_PAGESIZE) * sysconf(_SC_PHYS_PAGES)) / (1024 * 1024 * 1024));
+        ram_ = sysconf(_SC_PAGESIZE) * sysconf(_SC_PHYS_PAGES);
 
     return ram_;
 }
