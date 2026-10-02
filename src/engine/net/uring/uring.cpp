@@ -29,6 +29,16 @@ Uring::Uring(engine::thread::Thread *thread)
                          : (HugePages::NrHugePages()) * ((2ULL << 20) / buffer_size_)) /
                     Config::GetConcurrentThreadCount();
 
+    /**
+     * Huge Page Nr = 512
+     * (2ULL << 20) = 2 MB / buffer_size (4096) = 512
+     * 2 MB / 4096 KB = 512
+     * 512 * 512 = 262144 block (every 4096 KB)
+     * 262144 * 4096 = 1 GB
+     * 512 * 2 MB = 1 GB
+     * So thats true
+     */
+
     if (buffer_count_ > 1)
     {
         int leading_zeros = __builtin_clzll(buffer_count_);
@@ -48,7 +58,7 @@ Uring::Uring(engine::thread::Thread *thread)
     int ret = io_uring_queue_init(
         Config::GetQueueDepth(),
         &uring_,
-        flags); // Fix After
+        flags);
 
     if (ret < 0)
         fmt::println("{} An error occurred while setting up uring: {}",
