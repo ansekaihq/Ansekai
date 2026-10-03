@@ -57,7 +57,7 @@ namespace engine::net::uring::dispatcher
         /**
          * Into Box and From Box for io uring sqe's
          */
-        uint64_t OpIntoBox(int fd, engine::net::uring::op::IoOp::Type type);
+        uint64_t OpIntoBox(int fd, engine::net::uring::op::IoOp::Type type, int64_t idx);
         engine::net::uring::op::IoOp *OpFromBox(int box_id);
 
         /**

@@ -29,7 +29,7 @@ void TCP::Accept(int fd)
         return;
 
     // Create User Data
-    int udata = OpIntoBox(fd, IoOp::Type::ACCEPT);
+    int udata = OpIntoBox(fd, IoOp::Type::ACCEPT, 0);
 
     io_uring_prep_multishot_accept(
         sqe,                                              // Submission Queue Entry
@@ -68,17 +68,19 @@ void TCP::ReadFixed(engine::net::connection::Connection *conn)
 
     int fd = conn->GetSocket().GetFileDescriptor();
     int idx = GetUring()->GetRXPool()->Acquire();
-    
-    int udata = OpIntoBox(fd, IoOp::Type::READ_FIXED);
+    int udata = OpIntoBox(fd, IoOp::Type::READ_FIXED, idx);
 
     io_uring_prep_read_fixed(
-        sqe,                                                           // Submission Queue Entry
-        fd,                                                            // File Descriptor
-        (GetUring()->GetArea() + (idx * GetUring()->GetBufferSize())), // Area
-        GetUring()->GetBufferSize(),                                   // Size
-        0,                                                             // Offset
-        0                                                              // Register Group
+        sqe,                                                                                // Submission Queue Entry
+        fd,                                                                                 // File Descriptor
+        (static_cast<char *>(GetUring()->GetArea()) + (idx * GetUring()->GetBufferSize())), // Area
+        GetUring()->GetBufferSize(),                                                        // Size
+        0,                                                                                  // Offset
+        0                                                                                   // Register Group
     );
+
+    // Submit User Data
+    io_uring_sqe_set_data64(sqe, udata);
 }
 
 /**

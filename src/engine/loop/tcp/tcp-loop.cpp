@@ -41,9 +41,8 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
     {
         int fd = res;
         auto *conn = tcp_dispatcher_->CreateConnection(fd);
-
         tcp_dispatcher_->ZcRX(conn);
-
+        
         io_uring_submit(uring_->GetUring());
         break;
     }
@@ -63,6 +62,8 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
      */
     case IoOp::Type::READ_FIXED:
     {
+        std::cout << (static_cast<char*>(uring_->GetArea()) + (box->GetIDX() * uring_->GetBufferSize())) << std::endl;
+        
         io_uring_submit(uring_->GetUring());
         break;
     }

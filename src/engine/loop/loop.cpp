@@ -73,8 +73,9 @@ Loop::Result Loop::Tick()
 
     if (res < 0)
     {
-        fmt::println("res: {}", res);
+        // fmt::println("res: {}", res);
         // Error Handling
+        return Result::CONTINUE;
     }
 
     switch (box->GetMode())

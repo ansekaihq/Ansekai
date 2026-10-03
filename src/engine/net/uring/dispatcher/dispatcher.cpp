@@ -87,12 +87,13 @@ struct io_uring_sqe *Dispatcher::GetSqe()
 /**
  * Into Box and From Box for io uring sqe's
  */
-uint64_t Dispatcher::OpIntoBox(int fd, IoOp::Type type)
+uint64_t Dispatcher::OpIntoBox(int fd, IoOp::Type type, int64_t idx)
 {
     auto op = std::make_unique<IoOp>();
     op->SetFileDescriptor(fd);
     op->SetType(type);
     op->SetMode(mode_);
+    op->SetIDX(idx);
 
     uint64_t index = (*thread_->GetIoOpsIndex());
 
