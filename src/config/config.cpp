@@ -109,7 +109,7 @@ void Config::SetUdpPort(int port)
  */
 int Config::GetTcpPort()
 {
-    if (tcp_port_ == 0)
+    if (tcp_port_ <= 0)
         return 13342;
 
     return tcp_port_;
@@ -117,7 +117,7 @@ int Config::GetTcpPort()
 
 int Config::GetUdpPort()
 {
-    if (udp_port_ == 0)
+    if (udp_port_ <= 0)
         return 13342;
 
     return udp_port_;
@@ -148,7 +148,7 @@ int Config::GetMultiplier()
 {
     if (multiplier_ <= 0)
         return 1;
-        
+
     return multiplier_;
 }
 

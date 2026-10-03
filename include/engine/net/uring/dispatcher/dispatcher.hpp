@@ -34,14 +34,14 @@ namespace engine::net::uring::dispatcher
          * Recv/Read methods
          * Zero Copy RX
          */
-        virtual void ZcRX(int fd);
+        virtual void ZcRX(engine::net::connection::Connection *conn);
 
         /**
          * Read Fixed
          * Zero Copy Fallback
          * Not Every NIC Driver support Zero Copy for uring
          */
-        virtual void ReadFixed();
+        virtual void ReadFixed(engine::net::connection::Connection *conn);
 
         /**
          * Write/Send methods
@@ -70,6 +70,11 @@ namespace engine::net::uring::dispatcher
          */
         void SetMode(engine::net::socket::Socket::Mode mode);
         engine::net::socket::Socket::Mode GetMode();
+
+        /**
+         * IO Uring
+         */
+        engine::net::uring::Uring *GetUring();
 
     private:
         const inline static std::string_view kName = "[DISPATCHER]";

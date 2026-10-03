@@ -9,6 +9,7 @@ using Socket = engine::net::socket::Socket;
 using IoOp = engine::net::uring::op::IoOp;
 using Uring = engine::net::uring::Uring;
 using Thread = engine::thread::Thread;
+using Connection = engine::net::connection::Connection;
 
 /**
  * Constructor
@@ -33,7 +34,7 @@ void Dispatcher::Accept(int fd)
  * Recv/Read methods
  * Zero Copy RX
  */
-void Dispatcher::ZcRX(int fd)
+void Dispatcher::ZcRX(Connection *conn)
 {
     if (Config::GetLogging())
         fmt::println("{} Zero Copy RX Called!",
@@ -44,7 +45,7 @@ void Dispatcher::ZcRX(int fd)
  * Read Fixed
  * Zero Copy Fallback
  */
-void Dispatcher::ReadFixed()
+void Dispatcher::ReadFixed(Connection *conn)
 {
     if (Config::GetLogging())
         fmt::println("{} Read Fixed Called!",
@@ -130,4 +131,12 @@ void Dispatcher::SetMode(Socket::Mode mode)
 Socket::Mode Dispatcher::GetMode()
 {
     return mode_;
+}
+
+/**
+ * IO Uring
+ */
+Uring *Dispatcher::GetUring()
+{
+    return uring_;
 }

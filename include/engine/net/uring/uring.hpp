@@ -33,6 +33,19 @@ namespace engine::net::uring
 
         struct io_uring *GetUring();
 
+        /**
+         * Buffer Pool Settings
+         */
+        void *GetArea();
+
+        size_t GetBufferSize();
+        size_t GetBufferCount();
+
+        /**
+         * RX Pool
+         */
+        data::structures::ring::IndexRing *GetRXPool();
+
     private:
         const inline static std::string_view kName = "[URING]";
 

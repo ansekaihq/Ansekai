@@ -45,3 +45,19 @@ Socket::Mode IoOp::GetMode()
 {
     return mode_;
 }
+
+/**
+ * Pool IDX
+ */
+void IoOp::SetIDX(int64_t idx)
+{
+    if (idx < 0)
+        return;
+
+    idx_ = idx;
+}
+
+int64_t IoOp::GetIDX()
+{
+    return idx_;
+}

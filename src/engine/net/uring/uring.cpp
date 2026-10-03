@@ -170,10 +170,8 @@ bool Uring::SetupZCRX()
     {
         fmt::println("{} Anteiku is can't found an valid network interface on your machine!",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
-
         munmap(area_, size);
         io_uring_queue_exit(&uring_);
-
         return false;
     }
 
@@ -188,9 +186,35 @@ bool Uring::SetupZCRX()
         fmt::println("{} An error occurred while register io uring: {}",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                      std::strerror(-ret));
-
+        munmap(area_, size);
         return false;
     }
 
     return true;
+}
+
+/**
+ * Get Area
+ */
+void *Uring::GetArea()
+{
+    return area_;
+}
+
+size_t Uring::GetBufferSize()
+{
+    return buffer_size_;
+}
+
+size_t Uring::GetBufferCount()
+{
+    return buffer_count_;
+}
+
+/**
+ * RX Pool
+ */
+IndexRing *Uring::GetRXPool()
+{
+    return rx_pool_;
 }

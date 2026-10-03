@@ -24,13 +24,13 @@ namespace engine::net::uring::dispatcher::tcp
          * Recv/Read methods
          * Zero Copy RX
          */
-        void ZcRX(int fd) override;
+        void ZcRX(engine::net::connection::Connection *conn) override;
 
         /**
          * Read Fixed
          * Zero Copy Fallback
          */
-        void ReadFixed() override;
+        void ReadFixed(engine::net::connection::Connection *conn) override;
 
         /**
          * Write/Send methods

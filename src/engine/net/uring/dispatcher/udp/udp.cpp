@@ -6,6 +6,7 @@
 using UDP = engine::net::uring::dispatcher::udp::UDP;
 using Uring = engine::net::uring::Uring;
 using Thread = engine::thread::Thread;
+using Connection = engine::net::connection::Connection;
 
 /**
  * Constructor
@@ -25,7 +26,7 @@ void UDP::Accept(int fd)
  * Recv/Read methods
  * Zero Copy RX
  */
-void UDP::ZcRX(int fd)
+void UDP::ZcRX(Connection *conn)
 {
 }
 
@@ -33,7 +34,7 @@ void UDP::ZcRX(int fd)
  * Read Fixed
  * Zero Copy Fallback
  */
-void UDP::ReadFixed()
+void UDP::ReadFixed(Connection *conn)
 {
 }
 

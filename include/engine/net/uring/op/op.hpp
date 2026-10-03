@@ -46,6 +46,12 @@ namespace engine::net::uring::op
         void SetMode(engine::net::socket::Socket::Mode mode);
         engine::net::socket::Socket::Mode GetMode();
 
+        /**
+         * Set Pool IDX
+         */
+        void SetIDX(int64_t idx);
+        int64_t GetIDX();
+
     private:
         const inline static std::string_view kName = "[IO-OP]";
 
@@ -53,6 +59,8 @@ namespace engine::net::uring::op
          * Features
          */
         int fd_;
+
+        int64_t idx_;
 
         Type type_;                              // Op Type
         engine::net::socket::Socket::Mode mode_; // Socket Mode (UDP, TCP)

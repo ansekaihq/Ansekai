@@ -13,6 +13,7 @@ using Thread = engine::thread::Thread;
 using Uring = engine::net::uring::Uring;
 using IoOp = engine::net::uring::op::IoOp;
 using TCP = engine::net::uring::dispatcher::tcp::TCP;
+using Connection = engine::net::connection::Connection;
 
 /**
  * Constructor
@@ -40,6 +41,8 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
     {
         int fd = res;
         auto *conn = tcp_dispatcher_->CreateConnection(fd);
+
+        tcp_dispatcher_->ZcRX(conn);
 
         io_uring_submit(uring_->GetUring());
         break;

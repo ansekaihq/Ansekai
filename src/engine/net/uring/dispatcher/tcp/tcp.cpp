@@ -47,21 +47,38 @@ void TCP::Accept(int fd)
  * Recv/Read methods
  * Zero Copy RX
  */
-void TCP::ZcRX(int fd)
+void TCP::ZcRX(engine::net::connection::Connection *conn)
 {
     if (Config::GetZeroCopyRX())
     {
     }
     else
-        ReadFixed();
+        ReadFixed(conn);
 }
 
 /**
  * Read Fixed
  * Zero Copy Fallback
  */
-void TCP::ReadFixed()
+void TCP::ReadFixed(engine::net::connection::Connection *conn)
 {
+    io_uring_sqe *sqe = GetSqe();
+    if (!sqe)
+        return;
+
+    int fd = conn->GetSocket().GetFileDescriptor();
+    int idx = GetUring()->GetRXPool()->Acquire();
+    
+    int udata = OpIntoBox(fd, IoOp::Type::READ_FIXED);
+
+    io_uring_prep_read_fixed(
+        sqe,                                                           // Submission Queue Entry
+        fd,                                                            // File Descriptor
+        (GetUring()->GetArea() + (idx * GetUring()->GetBufferSize())), // Area
+        GetUring()->GetBufferSize(),                                   // Size
+        0,                                                             // Offset
+        0                                                              // Register Group
+    );
 }
 
 /**
