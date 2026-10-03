@@ -8,6 +8,7 @@ using Uring = engine::net::uring::Uring;
 using Mmap = sys::unix::mmap::Mmap;
 using Nic = sys::unix::Nic;
 using HugePages = sys::unix::huge_pages::HugePages;
+using IndexRing = data::structures::ring::IndexRing;
 
 /**
  * Constructor
@@ -129,6 +130,11 @@ Uring::Uring(engine::thread::Thread *thread)
             return;
         }
     }
+
+    rx_pool_ = new IndexRing(buffer_count_);
+    fmt::println("{} RX Pool Successfully initialized for thread {}.",
+                 fmt::format(fg(fmt::color::green) | fmt::emphasis::bold, "{}", kName),
+                 fmt::format(fg(fmt::color::cornsilk) | fmt::emphasis::bold, "{}", thread_->GetThreadId()));
 }
 
 /**

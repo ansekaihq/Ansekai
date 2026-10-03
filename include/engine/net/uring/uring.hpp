@@ -19,6 +19,7 @@
 #include "sys/unix/huge-pages/huge-pages.hpp"
 #include "sys/unix/mmap/mmap.hpp"
 #include "sys/unix/nic.hpp"
+#include "data/structures/ring/index_ring.hpp"
 
 namespace engine::net::uring
 {
@@ -57,6 +58,8 @@ namespace engine::net::uring
          * Buffer Area & Pool Size Settings
          */
         void *area_;
+
+        data::structures::ring::IndexRing *rx_pool_;
 
         size_t buffer_size_;
         size_t buffer_count_;
