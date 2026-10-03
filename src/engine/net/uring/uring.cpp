@@ -72,11 +72,8 @@ Uring::Uring(engine::thread::Thread *thread)
 
     bool success = false;
 
-    if (Config::GetZeroCopyRX())
-    {
-        if (SetupZCRX())
-            success = true;
-    }
+    if (Config::GetZeroCopyRX() && SetupZCRX())
+        success = true;
 
     if (!success && thread_->GetThreadId() == 0)
         fmt::println("{} Zero Copy RX uring can't run on this machine, switching fallback (Read Fixed).",

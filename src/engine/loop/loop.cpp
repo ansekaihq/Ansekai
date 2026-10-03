@@ -47,7 +47,7 @@ void Loop::Start()
 
     tcp_event_loop_ = new TcpEventLoop(uring_, thread_, tcp_dispatcher_);
 
-    tcp_dispatcher_->Accept(thread_->GetTCPSocket()->GetFileDescriptor());
+    tcp_dispatcher_->Accept();
     io_uring_submit(uring_->GetUring());
 }
 
@@ -69,11 +69,14 @@ Loop::Result Loop::Tick()
     if (box == nullptr)
         return Result::CONTINUE;
 
+    bool has_more = cqe->flags & IORING_CQE_F_MORE;  // Multi Shot is still valid?
+    bool is_notif = cqe->flags & IORING_CQE_F_NOTIF; // There are a notify?
+
     int res = cqe->res;
 
     if (res < 0)
     {
-        // fmt::println("res: {}", res);
+        close(box->GetFileDescriptor());
         // Error Handling
         return Result::CONTINUE;
     }
@@ -82,7 +85,7 @@ Loop::Result Loop::Tick()
     {
     case Socket::Mode::TCP:
     {
-        return tcp_event_loop_->Tick(res, box);
+        return tcp_event_loop_->Tick(res, box, has_more, is_notif);
     }
 
     case Socket::Mode::UDP:

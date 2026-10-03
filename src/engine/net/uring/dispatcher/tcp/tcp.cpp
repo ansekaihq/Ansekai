@@ -22,21 +22,23 @@ TCP::TCP(Uring *uring, Thread *thread) : Dispatcher(uring, thread)
 /**
  * Accept methods
  */
-void TCP::Accept(int fd)
+void TCP::Accept()
 {
     io_uring_sqe *sqe = GetSqe();
     if (!sqe)
         return;
 
+    int fd = GetThread()->GetTCPSocket()->GetFileDescriptor();
+
     // Create User Data
     int udata = OpIntoBox(fd, IoOp::Type::ACCEPT, 0);
 
     io_uring_prep_multishot_accept(
-        sqe,                                              // Submission Queue Entry
-        GetThread()->GetTCPSocket()->GetFileDescriptor(), // File Descriptor
-        nullptr,                                          // Addr
-        nullptr,                                          // Addr Size
-        SOCK_NONBLOCK                                     // Flags
+        sqe,          // Submission Queue Entry
+        fd,           // File Descriptor
+        nullptr,      // Addr
+        nullptr,      // Addr Size
+        SOCK_NONBLOCK // Flags
     );
 
     // Submit User Data
@@ -47,7 +49,7 @@ void TCP::Accept(int fd)
  * Recv/Read methods
  * Zero Copy RX
  */
-void TCP::ZcRX(engine::net::connection::Connection *conn)
+void TCP::ZcRX(Connection *conn)
 {
     if (Config::GetZeroCopyRX())
     {
@@ -60,7 +62,7 @@ void TCP::ZcRX(engine::net::connection::Connection *conn)
  * Read Fixed
  * Zero Copy Fallback
  */
-void TCP::ReadFixed(engine::net::connection::Connection *conn)
+void TCP::ReadFixed(Connection *conn)
 {
     io_uring_sqe *sqe = GetSqe();
     if (!sqe)
@@ -87,8 +89,35 @@ void TCP::ReadFixed(engine::net::connection::Connection *conn)
  * Write/Send methods
  * Zero Copy TX
  */
-void TCP::ZcTX()
+void TCP::ZcTX(Connection *conn)
 {
+    io_uring_sqe *sqe = GetSqe();
+    if (!sqe)
+        return;
+
+    int fd = conn->GetSocket().GetFileDescriptor();
+    int udata = OpIntoBox(fd, IoOp::Type::ZCTX, 0);
+
+    // Fix
+    // Just test response message
+    const char *http_response =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "Content-Length: 5\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        "Hello";
+
+    io_uring_prep_send_zc(
+        sqe,
+        fd,
+        http_response,
+        strlen(http_response),
+        0,
+        0);
+
+    // Submit User Data
+    io_uring_sqe_set_data64(sqe, udata);
 }
 
 /**

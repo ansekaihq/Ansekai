@@ -63,10 +63,6 @@ void Config::SetQueueDepth(int queue_depth)
     if (queue_depth <= 0)
         queue_depth = 4096;
 
-    if (queue_depth > 0 && queue_depth <= 128)
-        fmt::println("",
-                     fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
-
     queue_depth_ = queue_depth;
 }
 

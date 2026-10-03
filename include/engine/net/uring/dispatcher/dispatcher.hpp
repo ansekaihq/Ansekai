@@ -28,7 +28,7 @@ namespace engine::net::uring::dispatcher
         /**
          * Accept methods
          */
-        virtual void Accept(int fd);
+        virtual void Accept();
 
         /**
          * Recv/Read methods
@@ -47,7 +47,7 @@ namespace engine::net::uring::dispatcher
          * Write/Send methods
          * Zero Copy TX
          */
-        virtual void ZcTX();
+        virtual void ZcTX(engine::net::connection::Connection *conn);
 
         /**
          * Create and take Submission Queue Entry (SQE)

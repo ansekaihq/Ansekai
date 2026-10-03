@@ -18,7 +18,7 @@ UDP::UDP(Uring *uring, Thread *thread) : Dispatcher(uring, thread)
 /**
  * Accept methods
  */
-void UDP::Accept(int fd)
+void UDP::Accept()
 {
 }
 
@@ -42,6 +42,6 @@ void UDP::ReadFixed(Connection *conn)
  * Write/Send methods
  * Zero Copy TX
  */
-void UDP::ZcTX()
+void UDP::ZcTX(Connection *conn)
 {
 }

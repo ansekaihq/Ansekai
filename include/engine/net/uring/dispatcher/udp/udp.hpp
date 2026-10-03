@@ -15,7 +15,7 @@ namespace engine::net::uring::dispatcher::udp
         /**
          * Accept methods
          */
-        void Accept(int fd) override;
+        void Accept() override;
 
         /**
          * Recv/Read methods
@@ -33,7 +33,7 @@ namespace engine::net::uring::dispatcher::udp
          * Write/Send methods
          * Zero Copy TX
          */
-        void ZcTX() override;
+        void ZcTX(engine::net::connection::Connection *conn) override;
 
     private:
         const inline static std::string_view kName = "[UDP]";

@@ -30,7 +30,7 @@ void TcpEventLoop::Start()
 {
 }
 
-Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
+Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif)
 {
     switch (box->GetType())
     {
@@ -42,7 +42,10 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
         int fd = res;
         auto *conn = tcp_dispatcher_->CreateConnection(fd);
         tcp_dispatcher_->ZcRX(conn);
-        
+
+        if (!has_more)
+            tcp_dispatcher_->Accept();
+
         io_uring_submit(uring_->GetUring());
         break;
     }
@@ -62,8 +65,35 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
      */
     case IoOp::Type::READ_FIXED:
     {
-        std::cout << (static_cast<char*>(uring_->GetArea()) + (box->GetIDX() * uring_->GetBufferSize())) << std::endl;
-        
+        /**
+         * If the value returned is 0, it means the connection has been closed. We close the connection.
+         */
+        if (res == 0)
+        {
+            /**
+             * Also we need delete from connection list
+             * Fix
+             */
+            close(box->GetFileDescriptor());
+            io_uring_submit(uring_->GetUring());
+            break;
+        }
+
+        // (static_cast<char *>(uring_->GetArea()) + (box->GetIDX() * uring_->GetBufferSize()))
+
+        /**
+         * Release Buffer Pool IDX
+         */
+        uring_->GetRXPool()->Release(box->GetIDX());
+
+        auto iterator = thread_->GetConnections()->find(box->GetFileDescriptor());
+        if (iterator == thread_->GetConnections()->end())
+            break;
+
+        auto *conn = iterator->second.get();
+
+        tcp_dispatcher_->ZcTX(conn);
+
         io_uring_submit(uring_->GetUring());
         break;
     }
@@ -73,6 +103,20 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box)
      */
     case IoOp::Type::ZCTX:
     {
+        /**
+         * If a notif has been received, the lock on the buffer in RAM has been released, so we need to clear it
+         * If a notif has been received, do not process
+         */
+        if (is_notif)
+            break;
+
+        auto iterator = thread_->GetConnections()->find(box->GetFileDescriptor());
+        if (iterator == thread_->GetConnections()->end())
+            break;
+
+        auto *conn = iterator->second.get();
+
+        tcp_dispatcher_->ZcRX(conn);
         io_uring_submit(uring_->GetUring());
         break;
     }

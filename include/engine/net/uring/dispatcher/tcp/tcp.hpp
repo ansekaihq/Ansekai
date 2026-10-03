@@ -18,7 +18,7 @@ namespace engine::net::uring::dispatcher::tcp
         /**
          * Accept methods
          */
-        void Accept(int fd) override;
+        void Accept() override;
 
         /**
          * Recv/Read methods
@@ -36,7 +36,7 @@ namespace engine::net::uring::dispatcher::tcp
          * Write/Send methods
          * Zero Copy TX
          */
-        void ZcTX() override;
+        void ZcTX(engine::net::connection::Connection *conn) override;
 
         /**
          * Create Connection from FD (In accept step)

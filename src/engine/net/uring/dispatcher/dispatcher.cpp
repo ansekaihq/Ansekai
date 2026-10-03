@@ -23,7 +23,7 @@ Dispatcher::Dispatcher(Uring *uring, Thread *thread)
 /**
  * Accept methods
  */
-void Dispatcher::Accept(int fd)
+void Dispatcher::Accept()
 {
     if (Config::GetLogging())
         fmt::println("{} Accept Called!",
@@ -55,7 +55,7 @@ void Dispatcher::ReadFixed(Connection *conn)
 /**
  * Write/Send methods
  */
-void Dispatcher::ZcTX()
+void Dispatcher::ZcTX(Connection *conn)
 {
     if (Config::GetLogging())
         fmt::println("{} Zero Copy TX Called!",
