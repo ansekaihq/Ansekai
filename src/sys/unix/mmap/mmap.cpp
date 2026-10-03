@@ -20,7 +20,6 @@ void *Mmap::CreateMmap(ssize_t size)
 
     if (area == MAP_FAILED)
     {
-        fmt::println("err map");
         return nullptr;
     }
 

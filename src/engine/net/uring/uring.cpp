@@ -24,10 +24,11 @@ Uring::Uring(engine::thread::Thread *thread)
      * Fill Every Page with FreePages * 512
      */
     buffer_size_ = 4096;
-    buffer_count_ = (HugePages::NrHugePages() == 0
-                         ? (Config::GetRam() / 6) / buffer_size_ / Config::GetConcurrentThreadCount()
-                         : (HugePages::NrHugePages()) * ((2ULL << 20) / buffer_size_)) /
-                    Config::GetConcurrentThreadCount();
+
+    if (HugePages::NrHugePages() == 0)
+        buffer_count_ = ((Config::GetRam() / 6) / buffer_size_) * Config::GetMultiplier() / Config::GetConcurrentThreadCount();
+    else
+        buffer_count_ = (HugePages::NrHugePages()) * ((2ULL << 20) / buffer_size_) / Config::GetConcurrentThreadCount();
 
     /**
      * Huge Page Nr = 512
@@ -61,9 +62,12 @@ Uring::Uring(engine::thread::Thread *thread)
         flags);
 
     if (ret < 0)
+    {
         fmt::println("{} An error occurred while setting up uring: {}",
                      fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
                      std::strerror(-ret));
+        return;
+    }
 
     bool success = false;
 
@@ -80,21 +84,48 @@ Uring::Uring(engine::thread::Thread *thread)
     if (!success)
     {
         size_t total_pool_size = buffer_size_ * buffer_count_;
-        void *area = Mmap::CreateMmap(total_pool_size);
+        area_ = Mmap::CreateMmap(total_pool_size);
 
-        if (ret < 0)
-            fmt::println("err");
-        else
-            fmt::println("success");
+        if (ret < 0 || area_ == nullptr)
+        {
+            fmt::println("{} mmap cannot be created. Error: {}",
+                         fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
+                         std::strerror(-ret));
+            return;
+        }
 
-        struct iovec iov;
-        iov.iov_base = area;
-        iov.iov_len = total_pool_size;
+        size_t chunk_size = 1ULL << 30;
+        size_t num_chunks = total_pool_size / chunk_size;
 
-        ret = io_uring_register_buffers(&uring_, &iov, 1);
+        std::vector<struct iovec> iovs(num_chunks);
+        char *current_ptr = static_cast<char *>(area_);
+
+        // Every iov can be 1 GB max
+        // And iov vector list can be 1024 element max
+        for (size_t i = 0; i < num_chunks; ++i)
+        {
+            iovs[i].iov_base = current_ptr;
+            iovs[i].iov_len = chunk_size;
+            current_ptr += chunk_size;
+        }
+
+        /**
+         * This will not work on servers with more than (GetRam() / ThreadCount()) > 1 TB of RAM.
+         * For this, we need to set up a thread structure that automatically splits threads in the future if (GetRam() / ThreadCount()) exceeds 1 TB.
+         */
+        if (iovs.size() > 1024)
+        {
+            fmt::println("{} An IOV vector can consist of up to 1,024 elements (up to 1,024 GB of RAM); please check your multiplier setting and make sure that HugePages does not exceed 1,024 GB.",
+                         fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName));
+            return;
+        }
+
+        ret = io_uring_register_buffers(&uring_, iovs.data(), iovs.size());
         if (ret < 0)
         {
-            fmt::println("err 2 {}", ret);
+            fmt::println("{} mmap iovecs cannot be registered. Error: {}",
+                         fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, "{}", kName),
+                         std::strerror(-ret));
             return;
         }
     }

@@ -146,6 +146,9 @@ void Config::SetMultiplier(int multiplier)
 
 int Config::GetMultiplier()
 {
+    if (multiplier_ <= 0)
+        return 1;
+        
     return multiplier_;
 }
 
