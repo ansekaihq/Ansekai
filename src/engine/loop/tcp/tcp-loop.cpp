@@ -79,13 +79,17 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
             break;
         }
 
-        // (static_cast<char *>(uring_->GetArea()) + (box->GetIDX() * uring_->GetBufferSize()))
+        std::string a = std::string((static_cast<char *>(uring_->GetArea()) + (box->GetIDX() * uring_->GetBufferSize())), res);
 
         /**
          * Release Buffer Pool IDX
          */
         uring_->GetRXPool()->Release(box->GetIDX());
-        tcp_dispatcher_->ZcTX(conn);
+
+
+        if (a == "Ping")
+            tcp_dispatcher_->ZcTX(conn);
+
         io_uring_submit(uring_->GetUring());
         break;
     }

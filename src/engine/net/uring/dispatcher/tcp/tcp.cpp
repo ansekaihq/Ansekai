@@ -101,12 +101,7 @@ void TCP::ZcTX(Connection *conn)
     // Fix
     // Just test response message
     const char *http_response =
-        "HTTP/1.1 200 OK\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n"
-        "Content-Length: 5\r\n"
-        "Connection: keep-alive\r\n"
-        "\r\n"
-        "Hello";
+        "Pong!";
 
     io_uring_prep_send_zc(
         sqe,

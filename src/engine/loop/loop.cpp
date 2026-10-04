@@ -82,13 +82,13 @@ Loop::Result Loop::Tick()
 
     int res = cqe->res;
 
-    if (res < 0)
+    /*if (res < 0)
     {
         conn->GetSocket().Close();
 
         // Error Handling
         return Result::CONTINUE;
-    }
+    }*/
 
     switch (box->GetMode())
     {
