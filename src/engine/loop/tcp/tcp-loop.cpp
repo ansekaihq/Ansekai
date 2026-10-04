@@ -30,7 +30,7 @@ void TcpEventLoop::Start()
 {
 }
 
-Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif)
+Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif, Connection *conn)
 {
     switch (box->GetType())
     {
@@ -40,8 +40,8 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
     case IoOp::Type::ACCEPT:
     {
         int fd = res;
-        auto *conn = tcp_dispatcher_->CreateConnection(fd);
-        tcp_dispatcher_->ZcRX(conn);
+        auto *tmp_conn = tcp_dispatcher_->CreateConnection(fd);
+        tcp_dispatcher_->ZcRX(tmp_conn);
 
         if (!has_more)
             tcp_dispatcher_->Accept();
@@ -85,15 +85,7 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
          * Release Buffer Pool IDX
          */
         uring_->GetRXPool()->Release(box->GetIDX());
-
-        auto iterator = thread_->GetConnections()->find(box->GetFileDescriptor());
-        if (iterator == thread_->GetConnections()->end())
-            break;
-
-        auto *conn = iterator->second.get();
-
         tcp_dispatcher_->ZcTX(conn);
-
         io_uring_submit(uring_->GetUring());
         break;
     }
@@ -109,12 +101,6 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
          */
         if (is_notif)
             break;
-
-        auto iterator = thread_->GetConnections()->find(box->GetFileDescriptor());
-        if (iterator == thread_->GetConnections()->end())
-            break;
-
-        auto *conn = iterator->second.get();
 
         tcp_dispatcher_->ZcRX(conn);
         io_uring_submit(uring_->GetUring());

@@ -104,7 +104,7 @@ void TCP::ZcTX(Connection *conn)
         "HTTP/1.1 200 OK\r\n"
         "Content-Type: text/plain; charset=utf-8\r\n"
         "Content-Length: 5\r\n"
-        "Connection: close\r\n"
+        "Connection: keep-alive\r\n"
         "\r\n"
         "Hello";
 

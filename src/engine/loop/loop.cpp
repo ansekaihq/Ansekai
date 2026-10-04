@@ -28,6 +28,8 @@ using Socket = engine::net::socket::Socket;
 using Uring = engine::net::uring::Uring;
 using Thread = engine::thread::Thread;
 
+using IoOp = engine::net::uring::op::IoOp;
+
 /**
  * Constructor
  */
@@ -69,6 +71,12 @@ Loop::Result Loop::Tick()
     if (box == nullptr)
         return Result::CONTINUE;
 
+    auto iterator = thread_->GetConnections()->find(box->GetFileDescriptor());
+    // If iterator is valid, take it connection object
+    // If iterator is not valid, send null pointer
+    // In accept states, iterator will be not valid, and send null pointer, already there's no need connection object in accept states
+    auto *conn = (iterator != thread_->GetConnections()->end()) ? iterator->second.get() : nullptr;
+
     bool has_more = cqe->flags & IORING_CQE_F_MORE;  // Multi Shot is still valid?
     bool is_notif = cqe->flags & IORING_CQE_F_NOTIF; // There are a notify?
 
@@ -76,7 +84,8 @@ Loop::Result Loop::Tick()
 
     if (res < 0)
     {
-        close(box->GetFileDescriptor());
+        conn->GetSocket().Close();
+
         // Error Handling
         return Result::CONTINUE;
     }
@@ -85,7 +94,7 @@ Loop::Result Loop::Tick()
     {
     case Socket::Mode::TCP:
     {
-        return tcp_event_loop_->Tick(res, box, has_more, is_notif);
+        return tcp_event_loop_->Tick(res, box, has_more, is_notif, conn);
     }
 
     case Socket::Mode::UDP:
