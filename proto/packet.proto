@@ -1,2 +1,17 @@
 syntax = "proto3";
 
+package engine.game;
+
+enum TargetLayer {
+    RAM = 0;
+    DB = 1;
+}
+
+message Packet {
+    int32 op_type = 1;
+    TargetLayer target_layer = 2;
+    bool should_publish = 3;
+    string auth_token = 4;
+    map<string, string> data_map = 5;
+    int32 script_id = 6;
+}
