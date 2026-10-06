@@ -60,28 +60,57 @@ extern const ::google::protobuf::internal::DescriptorTable descriptor_table_prot
 }  // extern "C"
 namespace engine {
 namespace game {
+enum DataCommand_Action : int;
+extern const uint32_t DataCommand_Action_internal_data_[];
 enum TargetLayer : int;
 extern const uint32_t TargetLayer_internal_data_[];
-class Packet;
-struct PacketGlobalsTypeInternal;
+class DataCommand;
+struct DataCommandGlobalsTypeInternal;
 #ifndef PROTOBUF_MESSAGE_GLOBALS
-extern PacketGlobalsTypeInternal Packet_globals_;
-extern const ::google::protobuf::internal::ClassDataFull Packet_class_data_;
+extern DataCommandGlobalsTypeInternal DataCommand_globals_;
+extern const ::google::protobuf::internal::ClassDataFull DataCommand_class_data_;
 #else
-extern const PacketGlobalsTypeInternal Packet_globals_;
+extern const DataCommandGlobalsTypeInternal DataCommand_globals_;
 #endif  // PROTOBUF_MESSAGE_GLOBALS
-class Packet_DataMapEntry_DoNotUse;
-struct Packet_DataMapEntry_DoNotUseGlobalsTypeInternal;
+class DataCommand_PathDataMapEntry_DoNotUse;
+struct DataCommand_PathDataMapEntry_DoNotUseGlobalsTypeInternal;
 #ifndef PROTOBUF_MESSAGE_GLOBALS
-extern Packet_DataMapEntry_DoNotUseGlobalsTypeInternal Packet_DataMapEntry_DoNotUse_globals_;
-extern const ::google::protobuf::internal::ClassDataFull Packet_DataMapEntry_DoNotUse_class_data_;
+extern DataCommand_PathDataMapEntry_DoNotUseGlobalsTypeInternal DataCommand_PathDataMapEntry_DoNotUse_globals_;
+extern const ::google::protobuf::internal::ClassDataFull DataCommand_PathDataMapEntry_DoNotUse_class_data_;
 #else
-extern const Packet_DataMapEntry_DoNotUseGlobalsTypeInternal Packet_DataMapEntry_DoNotUse_globals_;
+extern const DataCommand_PathDataMapEntry_DoNotUseGlobalsTypeInternal DataCommand_PathDataMapEntry_DoNotUse_globals_;
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+class GameCommandPacket;
+struct GameCommandPacketGlobalsTypeInternal;
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+extern GameCommandPacketGlobalsTypeInternal GameCommandPacket_globals_;
+extern const ::google::protobuf::internal::ClassDataFull GameCommandPacket_class_data_;
+#else
+extern const GameCommandPacketGlobalsTypeInternal GameCommandPacket_globals_;
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+class ScriptCommand;
+struct ScriptCommandGlobalsTypeInternal;
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+extern ScriptCommandGlobalsTypeInternal ScriptCommand_globals_;
+extern const ::google::protobuf::internal::ClassDataFull ScriptCommand_class_data_;
+#else
+extern const ScriptCommandGlobalsTypeInternal ScriptCommand_globals_;
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+class ScriptCommand_ParametersEntry_DoNotUse;
+struct ScriptCommand_ParametersEntry_DoNotUseGlobalsTypeInternal;
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+extern ScriptCommand_ParametersEntry_DoNotUseGlobalsTypeInternal ScriptCommand_ParametersEntry_DoNotUse_globals_;
+extern const ::google::protobuf::internal::ClassDataFull ScriptCommand_ParametersEntry_DoNotUse_class_data_;
+#else
+extern const ScriptCommand_ParametersEntry_DoNotUseGlobalsTypeInternal ScriptCommand_ParametersEntry_DoNotUse_globals_;
 #endif  // PROTOBUF_MESSAGE_GLOBALS
 }  // namespace game
 }  // namespace engine
 namespace google {
 namespace protobuf {
+template <>
+internal::EnumTraitsT<::engine::game::DataCommand_Action_internal_data_>
+    internal::EnumTraitsImpl::value<::engine::game::DataCommand_Action>;
 template <>
 internal::EnumTraitsT<::engine::game::TargetLayer_internal_data_>
     internal::EnumTraitsImpl::value<::engine::game::TargetLayer>;
@@ -90,6 +119,47 @@ internal::EnumTraitsT<::engine::game::TargetLayer_internal_data_>
 
 namespace engine {
 namespace game {
+enum DataCommand_Action : int {
+  DataCommand_Action_ADD = 0,
+  DataCommand_Action_DELETE = 1,
+  DataCommand_Action_UPDATE = 2,
+  DataCommand_Action_DataCommand_Action_INT_MIN_SENTINEL_DO_NOT_USE_ =
+      ::std::numeric_limits<::int32_t>::min(),
+  DataCommand_Action_DataCommand_Action_INT_MAX_SENTINEL_DO_NOT_USE_ =
+      ::std::numeric_limits<::int32_t>::max(),
+};
+
+extern const uint32_t DataCommand_Action_internal_data_[];
+inline constexpr DataCommand_Action DataCommand_Action_Action_MIN =
+    static_cast<DataCommand_Action>(0);
+inline constexpr DataCommand_Action DataCommand_Action_Action_MAX =
+    static_cast<DataCommand_Action>(2);
+[[nodiscard]] inline bool DataCommand_Action_IsValid(int value) {
+  return 0 <= value && value <= 2;
+}
+inline constexpr int DataCommand_Action_Action_ARRAYSIZE = 2 + 1;
+[[nodiscard]] const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL
+DataCommand_Action_descriptor();
+[[nodiscard]] inline auto ProtobufInternalGetEnumDescriptor(DataCommand_Action) {
+  return DataCommand_Action_descriptor();
+}
+template <typename T>
+[[nodiscard]] const ::std::string& DataCommand_Action_Name(T value) {
+  static_assert(::std::is_same<T, DataCommand_Action>::value ||
+                    ::std::is_integral<T>::value,
+                "Incorrect type passed to Action_Name().");
+  return DataCommand_Action_Name(static_cast<DataCommand_Action>(value));
+}
+template <>
+[[nodiscard]] inline const ::std::string& DataCommand_Action_Name(DataCommand_Action value) {
+  return ::google::protobuf::internal::NameOfDenseEnum<DataCommand_Action_descriptor, 0, 2>(
+      static_cast<int>(value));
+}
+[[nodiscard]] inline bool DataCommand_Action_Parse(
+    ::absl::string_view name, DataCommand_Action* PROTOBUF_NONNULL value) {
+  return ::google::protobuf::internal::ParseNamedEnum<DataCommand_Action>(DataCommand_Action_descriptor(), name,
+                                           value);
+}
 enum TargetLayer : int {
   RAM = 0,
   DB = 1,
@@ -138,7 +208,7 @@ using ::google::protobuf::internal::generated_enum::AbslUnparseFlag;
 
 // -------------------------------------------------------------------
 
-class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet_DataMapEntry_DoNotUse final
+class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ScriptCommand_ParametersEntry_DoNotUse final
     : public ::google::protobuf::internal::MapEntry<::std::string, ::std::string,
                              ::google::protobuf::internal::WireFormatLite::TYPE_STRING,
                              ::google::protobuf::internal::WireFormatLite::TYPE_STRING> {
@@ -147,14 +217,14 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet_DataMapEntry_DoNotUse final
       ::google::protobuf::internal::MapEntry<::std::string, ::std::string,
                       ::google::protobuf::internal::WireFormatLite::TYPE_STRING,
                       ::google::protobuf::internal::WireFormatLite::TYPE_STRING>;
-  Packet_DataMapEntry_DoNotUse();
+  ScriptCommand_ParametersEntry_DoNotUse();
   template <typename = void>
-  explicit constexpr Packet_DataMapEntry_DoNotUse(::google::protobuf::internal::ConstantInitialized,
+  explicit constexpr ScriptCommand_ParametersEntry_DoNotUse(::google::protobuf::internal::ConstantInitialized,
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
-  explicit Packet_DataMapEntry_DoNotUse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  explicit ScriptCommand_ParametersEntry_DoNotUse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
   static constexpr const void* PROTOBUF_NONNULL internal_message_globals() {
-    return &Packet_DataMapEntry_DoNotUse_globals_;
+    return &ScriptCommand_ParametersEntry_DoNotUse_globals_;
   }
 
 
@@ -166,11 +236,11 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet_DataMapEntry_DoNotUse final
   friend class ::google::protobuf::MessageLite;
   friend struct ::TableStruct_proto_2fpacket_2eproto;
   friend ::google::protobuf::internal::PrivateAccess;
-  friend Packet_DataMapEntry_DoNotUseGlobalsTypeInternal;
+  friend ScriptCommand_ParametersEntry_DoNotUseGlobalsTypeInternal;
 
   using ParseTableT_ =
       ::google::protobuf::internal::TcParseTable<1, 2,
-                          0, 48,
+                          0, 58,
                           2>;
   static constexpr ParseTableT_ InternalGenerateParseTable_(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
@@ -187,31 +257,80 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet_DataMapEntry_DoNotUse final
 };
 // -------------------------------------------------------------------
 
-class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::protobuf::Message
-/* @@protoc_insertion_point(class_definition:engine.game.Packet) */ {
+class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DataCommand_PathDataMapEntry_DoNotUse final
+    : public ::google::protobuf::internal::MapEntry<::std::string, ::std::string,
+                             ::google::protobuf::internal::WireFormatLite::TYPE_STRING,
+                             ::google::protobuf::internal::WireFormatLite::TYPE_STRING> {
  public:
-  inline Packet() : Packet(nullptr) {}
-  ~Packet() PROTOBUF_FINAL;
+  using SuperType =
+      ::google::protobuf::internal::MapEntry<::std::string, ::std::string,
+                      ::google::protobuf::internal::WireFormatLite::TYPE_STRING,
+                      ::google::protobuf::internal::WireFormatLite::TYPE_STRING>;
+  DataCommand_PathDataMapEntry_DoNotUse();
+  template <typename = void>
+  explicit constexpr DataCommand_PathDataMapEntry_DoNotUse(::google::protobuf::internal::ConstantInitialized,
+                           const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+                               class_data);
+  explicit DataCommand_PathDataMapEntry_DoNotUse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static constexpr const void* PROTOBUF_NONNULL internal_message_globals() {
+    return &DataCommand_PathDataMapEntry_DoNotUse_globals_;
+  }
+
+
+  static constexpr auto InternalGenerateClassData_(
+      const ::google::protobuf::MessageLite& prototype,
+      const ::google::protobuf::internal::TcParseTableBase* PROTOBUF_NULLABLE tc_table = nullptr);
+
+ private:
+  friend class ::google::protobuf::MessageLite;
+  friend struct ::TableStruct_proto_2fpacket_2eproto;
+  friend ::google::protobuf::internal::PrivateAccess;
+  friend DataCommand_PathDataMapEntry_DoNotUseGlobalsTypeInternal;
+
+  using ParseTableT_ =
+      ::google::protobuf::internal::TcParseTable<1, 2,
+                          0, 57,
+                          2>;
+  static constexpr ParseTableT_ InternalGenerateParseTable_(
+      const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
+  friend class ::google::protobuf::internal::TcParser;
+  #ifndef PROTOBUF_MESSAGE_GLOBALS
+  static const ParseTableT_ _table_;
+  #endif
+
+  const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
+  static void* PROTOBUF_NONNULL PlacementNew_(
+      const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static constexpr auto InternalNewImpl_();
+};
+// -------------------------------------------------------------------
+
+class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ScriptCommand final : public ::google::protobuf::Message
+/* @@protoc_insertion_point(class_definition:engine.game.ScriptCommand) */ {
+ public:
+  inline ScriptCommand() : ScriptCommand(nullptr) {}
+  ~ScriptCommand() PROTOBUF_FINAL;
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
-  void operator delete(Packet* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
+  void operator delete(ScriptCommand* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
     SharedDtor(*msg);
-    ::google::protobuf::internal::SizedDelete(msg, sizeof(Packet));
+    ::google::protobuf::internal::SizedDelete(msg, sizeof(ScriptCommand));
   }
 #endif
 
   template <typename = void>
-  explicit constexpr Packet(::google::protobuf::internal::ConstantInitialized,
+  explicit constexpr ScriptCommand(::google::protobuf::internal::ConstantInitialized,
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  inline Packet(const Packet& from) : Packet(nullptr, from) {}
-  inline Packet(Packet&& from) noexcept : Packet(nullptr, ::std::move(from)) {}
-  inline Packet& operator=(const Packet& from) {
+  inline ScriptCommand(const ScriptCommand& from) : ScriptCommand(nullptr, from) {}
+  inline ScriptCommand(ScriptCommand&& from) noexcept : ScriptCommand(nullptr, ::std::move(from)) {}
+  inline ScriptCommand& operator=(const ScriptCommand& from) {
     CopyFrom(from);
     return *this;
   }
-  inline Packet& operator=(Packet&& from) noexcept {
+  inline ScriptCommand& operator=(ScriptCommand&& from) noexcept {
     if (this == &from) return *this;
     if (::google::protobuf::internal::CanMoveWithInternalSwap(GetArena(), from.GetArena())) {
       InternalSwap(&from);
@@ -240,12 +359,12 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::pro
   [[nodiscard]] static const ::google::protobuf::Reflection* PROTOBUF_NONNULL GetReflection() {
     return default_instance().GetMetadata().reflection;
   }
-  [[nodiscard]] static const Packet& default_instance() {
-    return *::google::protobuf::internal::MessageGlobalsBase::ToDefaultInstance<Packet>(&Packet_globals_);
+  [[nodiscard]] static const ScriptCommand& default_instance() {
+    return *::google::protobuf::internal::MessageGlobalsBase::ToDefaultInstance<ScriptCommand>(&ScriptCommand_globals_);
   }
-  static constexpr int kIndexInFileMessages = 1;
-  friend void swap(Packet& a, Packet& b) { a.Swap(&b); }
-  inline void Swap(Packet* PROTOBUF_NONNULL other) {
+  static constexpr int kIndexInFileMessages = 3;
+  friend void swap(ScriptCommand& a, ScriptCommand& b) { a.Swap(&b); }
+  inline void Swap(ScriptCommand* PROTOBUF_NONNULL other) {
     if (other == this) return;
     if (::google::protobuf::internal::CanUseInternalSwap(GetArena(), other->GetArena())) {
       InternalSwap(other);
@@ -253,7 +372,7 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::pro
       ::google::protobuf::internal::GenericSwap(this, other);
     }
   }
-  void UnsafeArenaSwap(Packet* PROTOBUF_NONNULL other) {
+  void UnsafeArenaSwap(ScriptCommand* PROTOBUF_NONNULL other) {
     if (other == this) return;
     ABSL_DCHECK(GetArena() == other->GetArena());
     InternalSwap(other);
@@ -261,14 +380,14 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::pro
 
   // implements Message ----------------------------------------------
 
-  [[nodiscard]] Packet* PROTOBUF_NONNULL
+  [[nodiscard]] ScriptCommand* PROTOBUF_NONNULL
   New(::google::protobuf::Arena* PROTOBUF_NULLABLE arena = nullptr) const {
-    return ::google::protobuf::Message::DefaultConstruct<Packet>(arena);
+    return ::google::protobuf::Message::DefaultConstruct<ScriptCommand>(arena);
   }
   using ::google::protobuf::Message::CopyFrom;
-  void CopyFrom(const Packet& from);
+  void CopyFrom(const ScriptCommand& from);
   using ::google::protobuf::Message::MergeFrom;
-  void MergeFrom(const Packet& from) { Packet::MergeImpl(*this, from); }
+  void MergeFrom(const ScriptCommand& from) { ScriptCommand::MergeImpl(*this, from); }
 
   private:
   static void MergeImpl(::google::protobuf::MessageLite& to_msg,
@@ -306,17 +425,17 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::pro
   private:
   void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
   static void SharedDtor(MessageLite& self);
-  void InternalSwap(Packet* PROTOBUF_NONNULL other);
+  void InternalSwap(ScriptCommand* PROTOBUF_NONNULL other);
  private:
   template <typename T>
   friend ::absl::string_view(::google::protobuf::internal::GetAnyMessageName)();
-  static ::absl::string_view FullMessageName() { return "engine.game.Packet"; }
+  static ::absl::string_view FullMessageName() { return "engine.game.ScriptCommand"; }
 
-  explicit Packet(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  Packet(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Packet& from);
-  Packet(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, Packet&& from) noexcept
-      : Packet(arena) {
+  explicit ScriptCommand(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  ScriptCommand(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const ScriptCommand& from);
+  ScriptCommand(
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, ScriptCommand&& from) noexcept
+      : ScriptCommand(arena) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -335,36 +454,258 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::pro
 
   // accessors -------------------------------------------------------
   enum : int {
-    kAuthTokenFieldNumber = 4,
-    kOpTypeFieldNumber = 1,
-    kTargetLayerFieldNumber = 2,
-    kShouldPublishFieldNumber = 3,
-    kScriptIdFieldNumber = 6,
-    kDataMapFieldNumber = 5,
+    kScriptIdFieldNumber = 1,
+    kParametersFieldNumber = 2,
   };
-  // string auth_token = 4;
-  void clear_auth_token() ;
-  [[nodiscard]] const ::std::string& auth_token() const;
-  template <typename Arg_ = const ::std::string&, typename... Args_>
-  void set_auth_token(Arg_&& arg, Args_... args);
-  ::std::string* PROTOBUF_NONNULL mutable_auth_token();
-  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_auth_token();
-  void set_allocated_auth_token(::std::string* PROTOBUF_NULLABLE value);
+  // int32 script_id = 1;
+  void clear_script_id() ;
+  [[nodiscard]] ::int32_t script_id() const;
+  void set_script_id(::int32_t value);
 
   private:
-  const ::std::string& _internal_auth_token() const;
-  PROTOBUF_ALWAYS_INLINE void _internal_set_auth_token(const ::std::string& value);
-  ::std::string* PROTOBUF_NONNULL _internal_mutable_auth_token();
+  ::int32_t _internal_script_id() const;
+  void _internal_set_script_id(::int32_t value);
 
   public:
-  // int32 op_type = 1;
-  void clear_op_type() ;
-  [[nodiscard]] ::int32_t op_type() const;
-  void set_op_type(::int32_t value);
+  // map<string, string> parameters = 2;
+  [[nodiscard]] int parameters_size()
+      const;
+  private:
+  int _internal_parameters_size() const;
+
+  public:
+  void clear_parameters() ;
+  [[nodiscard]] const ::google::protobuf::Map<::std::string, ::std::string>& parameters() const;
+  [[nodiscard]] ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL mutable_parameters();
 
   private:
-  ::int32_t _internal_op_type() const;
-  void _internal_set_op_type(::int32_t value);
+  const ::google::protobuf::Map<::std::string, ::std::string>& _internal_parameters() const;
+  ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL _internal_mutable_parameters();
+
+  public:
+  // @@protoc_insertion_point(class_scope:engine.game.ScriptCommand)
+ private:
+  class _Internal;
+  using ParseTableT_ =
+      ::google::protobuf::internal::TcParseTable<0, 2,
+                          1, 44,
+                          2>;
+  static constexpr ParseTableT_ InternalGenerateParseTable_(
+      const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
+  friend class ::google::protobuf::internal::TcParser;
+  #ifndef PROTOBUF_MESSAGE_GLOBALS
+  static const ParseTableT_ _table_;
+  #endif
+
+  friend class ::google::protobuf::MessageLite;
+  friend class ::google::protobuf::Arena;
+  friend ::google::protobuf::internal::PrivateAccess;
+  template <typename T>
+  friend class ::google::protobuf::Arena::InternalHelper;
+  using InternalArenaConstructable_ = void;
+  using DestructorSkippable_ = void;
+  struct Impl_ {
+    inline explicit constexpr Impl_(::google::protobuf::internal::InternalVisibility visibility,
+                                    ::google::protobuf::internal::ConstantInitialized) noexcept;
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+        const ScriptCommand& from_msg);
+    ::google::protobuf::internal::HasBits<1> _has_bits_;
+    ::google::protobuf::internal::CachedSize _cached_size_;
+    ::int32_t script_id_;
+    ::google::protobuf::internal::MapField<ScriptCommand_ParametersEntry_DoNotUse, ::std::string, ::std::string> parameters_;
+    PROTOBUF_TSAN_DECLARE_MEMBER
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_proto_2fpacket_2eproto;
+};
+// -------------------------------------------------------------------
+
+class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DataCommand final : public ::google::protobuf::Message
+/* @@protoc_insertion_point(class_definition:engine.game.DataCommand) */ {
+ public:
+  inline DataCommand() : DataCommand(nullptr) {}
+  ~DataCommand() PROTOBUF_FINAL;
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+  void operator delete(DataCommand* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
+    SharedDtor(*msg);
+    ::google::protobuf::internal::SizedDelete(msg, sizeof(DataCommand));
+  }
+#endif
+
+  template <typename = void>
+  explicit constexpr DataCommand(::google::protobuf::internal::ConstantInitialized,
+                           const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+                               class_data);
+
+  inline DataCommand(const DataCommand& from) : DataCommand(nullptr, from) {}
+  inline DataCommand(DataCommand&& from) noexcept : DataCommand(nullptr, ::std::move(from)) {}
+  inline DataCommand& operator=(const DataCommand& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline DataCommand& operator=(DataCommand&& from) noexcept {
+    if (this == &from) return *this;
+    if (::google::protobuf::internal::CanMoveWithInternalSwap(GetArena(), from.GetArena())) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  [[nodiscard]] inline const ::google::protobuf::UnknownFieldSet& unknown_fields() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance);
+  }
+  [[nodiscard]] inline ::google::protobuf::UnknownFieldSet* PROTOBUF_NONNULL
+  mutable_unknown_fields() ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.mutable_unknown_fields<::google::protobuf::UnknownFieldSet>();
+  }
+
+  [[nodiscard]] static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL descriptor() {
+    return GetDescriptor();
+  }
+  [[nodiscard]] static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL
+  GetDescriptor() {
+    return default_instance().GetMetadata().descriptor;
+  }
+  [[nodiscard]] static const ::google::protobuf::Reflection* PROTOBUF_NONNULL GetReflection() {
+    return default_instance().GetMetadata().reflection;
+  }
+  [[nodiscard]] static const DataCommand& default_instance() {
+    return *::google::protobuf::internal::MessageGlobalsBase::ToDefaultInstance<DataCommand>(&DataCommand_globals_);
+  }
+  static constexpr int kIndexInFileMessages = 1;
+  friend void swap(DataCommand& a, DataCommand& b) { a.Swap(&b); }
+  inline void Swap(DataCommand* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    if (::google::protobuf::internal::CanUseInternalSwap(GetArena(), other->GetArena())) {
+      InternalSwap(other);
+    } else {
+      ::google::protobuf::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(DataCommand* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    ABSL_DCHECK(GetArena() == other->GetArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  [[nodiscard]] DataCommand* PROTOBUF_NONNULL
+  New(::google::protobuf::Arena* PROTOBUF_NULLABLE arena = nullptr) const {
+    return ::google::protobuf::Message::DefaultConstruct<DataCommand>(arena);
+  }
+  using ::google::protobuf::Message::CopyFrom;
+  void CopyFrom(const DataCommand& from);
+  using ::google::protobuf::Message::MergeFrom;
+  void MergeFrom(const DataCommand& from) { DataCommand::MergeImpl(*this, from); }
+
+  private:
+  static void MergeImpl(::google::protobuf::MessageLite& to_msg,
+                        const ::google::protobuf::MessageLite& from_msg);
+
+  public:
+  [[nodiscard]] bool IsInitialized() const {
+    return true;
+  }
+  ABSL_ATTRIBUTE_REINITIALIZES void Clear() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  private:
+  [[nodiscard]] static ::size_t ByteSizeLong(const ::google::protobuf::MessageLite& msg);
+  [[nodiscard]] static ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
+
+  public:
+  [[nodiscard]] ::size_t ByteSizeLong() const { return ByteSizeLong(*this); }
+  [[nodiscard]] ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+    return _InternalSerialize(*this, target, stream);
+  }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  [[nodiscard]] ::size_t ByteSizeLong() const final;
+  [[nodiscard]] ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
+  [[nodiscard]] int GetCachedSize() const {
+    return _impl_._cached_size_.Get();
+  }
+
+  private:
+  void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void SharedDtor(MessageLite& self);
+  void InternalSwap(DataCommand* PROTOBUF_NONNULL other);
+ private:
+  template <typename T>
+  friend ::absl::string_view(::google::protobuf::internal::GetAnyMessageName)();
+  static ::absl::string_view FullMessageName() { return "engine.game.DataCommand"; }
+
+  explicit DataCommand(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  DataCommand(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const DataCommand& from);
+  DataCommand(
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, DataCommand&& from) noexcept
+      : DataCommand(arena) {
+    *this = ::std::move(from);
+  }
+  const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
+  static void* PROTOBUF_NONNULL PlacementNew_(
+      const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static constexpr auto InternalNewImpl_();
+
+ public:
+  static constexpr auto InternalGenerateClassData_(
+      const MessageLite& prototype,
+      const ::google::protobuf::internal::TcParseTableBase* PROTOBUF_NULLABLE tc_table = nullptr);
+
+  [[nodiscard]] ::google::protobuf::Metadata GetMetadata() const;
+  // nested types ----------------------------------------------------
+  using Action = DataCommand_Action;
+  static constexpr Action ADD = DataCommand_Action_ADD;
+  static constexpr Action DELETE = DataCommand_Action_DELETE;
+  static constexpr Action UPDATE = DataCommand_Action_UPDATE;
+  [[nodiscard]] static inline bool Action_IsValid(int value) {
+    return DataCommand_Action_IsValid(value);
+  }
+  static constexpr Action Action_MIN = DataCommand_Action_Action_MIN;
+  static constexpr Action Action_MAX = DataCommand_Action_Action_MAX;
+  static constexpr int Action_ARRAYSIZE = DataCommand_Action_Action_ARRAYSIZE;
+  static inline const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL Action_descriptor() {
+    return DataCommand_Action_descriptor();
+  }
+  template <typename T>
+  [[nodiscard]] static inline const ::std::string& Action_Name(T value) {
+    return DataCommand_Action_Name(value);
+  }
+  [[nodiscard]] static inline bool Action_Parse(
+      ::absl::string_view name, Action* PROTOBUF_NONNULL value) {
+    return DataCommand_Action_Parse(name, value);
+  }
+
+  // accessors -------------------------------------------------------
+  enum : int {
+    kActionFieldNumber = 1,
+    kTargetLayerFieldNumber = 2,
+    kPathDataMapFieldNumber = 3,
+  };
+  // .engine.game.DataCommand.Action action = 1;
+  void clear_action() ;
+  [[nodiscard]] ::engine::game::DataCommand_Action action() const;
+  void set_action(::engine::game::DataCommand_Action value);
+
+  private:
+  ::engine::game::DataCommand_Action _internal_action() const;
+  void _internal_set_action(::engine::game::DataCommand_Action value);
 
   public:
   // .engine.game.TargetLayer target_layer = 2;
@@ -377,47 +718,27 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::pro
   void _internal_set_target_layer(::engine::game::TargetLayer value);
 
   public:
-  // bool should_publish = 3;
-  void clear_should_publish() ;
-  [[nodiscard]] bool should_publish() const;
-  void set_should_publish(bool value);
-
-  private:
-  bool _internal_should_publish() const;
-  void _internal_set_should_publish(bool value);
-
-  public:
-  // int32 script_id = 6;
-  void clear_script_id() ;
-  [[nodiscard]] ::int32_t script_id() const;
-  void set_script_id(::int32_t value);
-
-  private:
-  ::int32_t _internal_script_id() const;
-  void _internal_set_script_id(::int32_t value);
-
-  public:
-  // map<string, string> data_map = 5;
-  [[nodiscard]] int data_map_size()
+  // map<string, string> path_data_map = 3;
+  [[nodiscard]] int path_data_map_size()
       const;
   private:
-  int _internal_data_map_size() const;
+  int _internal_path_data_map_size() const;
 
   public:
-  void clear_data_map() ;
-  [[nodiscard]] const ::google::protobuf::Map<::std::string, ::std::string>& data_map() const;
-  [[nodiscard]] ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL mutable_data_map();
+  void clear_path_data_map() ;
+  [[nodiscard]] const ::google::protobuf::Map<::std::string, ::std::string>& path_data_map() const;
+  [[nodiscard]] ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL mutable_path_data_map();
 
   private:
-  const ::google::protobuf::Map<::std::string, ::std::string>& _internal_data_map() const;
-  ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL _internal_mutable_data_map();
+  const ::google::protobuf::Map<::std::string, ::std::string>& _internal_path_data_map() const;
+  ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL _internal_mutable_path_data_map();
 
   public:
-  // @@protoc_insertion_point(class_scope:engine.game.Packet)
+  // @@protoc_insertion_point(class_scope:engine.game.DataCommand)
  private:
   class _Internal;
   using ParseTableT_ =
-      ::google::protobuf::internal::TcParseTable<3, 6,
+      ::google::protobuf::internal::TcParseTable<1, 3,
                           1, 45,
                           2>;
   static constexpr ParseTableT_ InternalGenerateParseTable_(
@@ -443,15 +764,290 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::pro
     inline explicit Impl_(
         ::google::protobuf::internal::InternalVisibility visibility,
         ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
-        const Packet& from_msg);
+        const DataCommand& from_msg);
+    ::google::protobuf::internal::HasBits<1> _has_bits_;
+    ::google::protobuf::internal::CachedSize _cached_size_;
+    int action_;
+    int target_layer_;
+    ::google::protobuf::internal::MapField<DataCommand_PathDataMapEntry_DoNotUse, ::std::string, ::std::string> path_data_map_;
+    PROTOBUF_TSAN_DECLARE_MEMBER
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_proto_2fpacket_2eproto;
+};
+// -------------------------------------------------------------------
+
+class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED GameCommandPacket final : public ::google::protobuf::Message
+/* @@protoc_insertion_point(class_definition:engine.game.GameCommandPacket) */ {
+ public:
+  inline GameCommandPacket() : GameCommandPacket(nullptr) {}
+  ~GameCommandPacket() PROTOBUF_FINAL;
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+  void operator delete(GameCommandPacket* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
+    SharedDtor(*msg);
+    ::google::protobuf::internal::SizedDelete(msg, sizeof(GameCommandPacket));
+  }
+#endif
+
+  template <typename = void>
+  explicit constexpr GameCommandPacket(::google::protobuf::internal::ConstantInitialized,
+                           const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+                               class_data);
+
+  inline GameCommandPacket(const GameCommandPacket& from) : GameCommandPacket(nullptr, from) {}
+  inline GameCommandPacket(GameCommandPacket&& from) noexcept : GameCommandPacket(nullptr, ::std::move(from)) {}
+  inline GameCommandPacket& operator=(const GameCommandPacket& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline GameCommandPacket& operator=(GameCommandPacket&& from) noexcept {
+    if (this == &from) return *this;
+    if (::google::protobuf::internal::CanMoveWithInternalSwap(GetArena(), from.GetArena())) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  [[nodiscard]] inline const ::google::protobuf::UnknownFieldSet& unknown_fields() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance);
+  }
+  [[nodiscard]] inline ::google::protobuf::UnknownFieldSet* PROTOBUF_NONNULL
+  mutable_unknown_fields() ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.mutable_unknown_fields<::google::protobuf::UnknownFieldSet>();
+  }
+
+  [[nodiscard]] static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL descriptor() {
+    return GetDescriptor();
+  }
+  [[nodiscard]] static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL
+  GetDescriptor() {
+    return default_instance().GetMetadata().descriptor;
+  }
+  [[nodiscard]] static const ::google::protobuf::Reflection* PROTOBUF_NONNULL GetReflection() {
+    return default_instance().GetMetadata().reflection;
+  }
+  [[nodiscard]] static const GameCommandPacket& default_instance() {
+    return *::google::protobuf::internal::MessageGlobalsBase::ToDefaultInstance<GameCommandPacket>(&GameCommandPacket_globals_);
+  }
+  enum CommandPayloadCase {
+    kDataCmd = 3,
+    kScriptCmd = 4,
+    COMMAND_PAYLOAD_NOT_SET = 0,
+  };
+  static constexpr int kIndexInFileMessages = 4;
+  friend void swap(GameCommandPacket& a, GameCommandPacket& b) { a.Swap(&b); }
+  inline void Swap(GameCommandPacket* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    if (::google::protobuf::internal::CanUseInternalSwap(GetArena(), other->GetArena())) {
+      InternalSwap(other);
+    } else {
+      ::google::protobuf::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(GameCommandPacket* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    ABSL_DCHECK(GetArena() == other->GetArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  [[nodiscard]] GameCommandPacket* PROTOBUF_NONNULL
+  New(::google::protobuf::Arena* PROTOBUF_NULLABLE arena = nullptr) const {
+    return ::google::protobuf::Message::DefaultConstruct<GameCommandPacket>(arena);
+  }
+  using ::google::protobuf::Message::CopyFrom;
+  void CopyFrom(const GameCommandPacket& from);
+  using ::google::protobuf::Message::MergeFrom;
+  void MergeFrom(const GameCommandPacket& from) { GameCommandPacket::MergeImpl(*this, from); }
+
+  private:
+  static void MergeImpl(::google::protobuf::MessageLite& to_msg,
+                        const ::google::protobuf::MessageLite& from_msg);
+
+  public:
+  [[nodiscard]] bool IsInitialized() const {
+    return true;
+  }
+  ABSL_ATTRIBUTE_REINITIALIZES void Clear() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  private:
+  [[nodiscard]] static ::size_t ByteSizeLong(const ::google::protobuf::MessageLite& msg);
+  [[nodiscard]] static ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
+
+  public:
+  [[nodiscard]] ::size_t ByteSizeLong() const { return ByteSizeLong(*this); }
+  [[nodiscard]] ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+    return _InternalSerialize(*this, target, stream);
+  }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  [[nodiscard]] ::size_t ByteSizeLong() const final;
+  [[nodiscard]] ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
+  [[nodiscard]] int GetCachedSize() const {
+    return _impl_._cached_size_.Get();
+  }
+
+  private:
+  void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void SharedDtor(MessageLite& self);
+  void InternalSwap(GameCommandPacket* PROTOBUF_NONNULL other);
+ private:
+  template <typename T>
+  friend ::absl::string_view(::google::protobuf::internal::GetAnyMessageName)();
+  static ::absl::string_view FullMessageName() { return "engine.game.GameCommandPacket"; }
+
+  explicit GameCommandPacket(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  GameCommandPacket(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const GameCommandPacket& from);
+  GameCommandPacket(
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, GameCommandPacket&& from) noexcept
+      : GameCommandPacket(arena) {
+    *this = ::std::move(from);
+  }
+  const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
+  static void* PROTOBUF_NONNULL PlacementNew_(
+      const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static constexpr auto InternalNewImpl_();
+
+ public:
+  static constexpr auto InternalGenerateClassData_(
+      const MessageLite& prototype,
+      const ::google::protobuf::internal::TcParseTableBase* PROTOBUF_NULLABLE tc_table = nullptr);
+
+  [[nodiscard]] ::google::protobuf::Metadata GetMetadata() const;
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+  enum : int {
+    kAuthTokenFieldNumber = 1,
+    kShouldPublishFieldNumber = 2,
+    kDataCmdFieldNumber = 3,
+    kScriptCmdFieldNumber = 4,
+  };
+  // string auth_token = 1;
+  void clear_auth_token() ;
+  [[nodiscard]] const ::std::string& auth_token() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_auth_token(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_auth_token();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_auth_token();
+  void set_allocated_auth_token(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_auth_token() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_auth_token(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_auth_token();
+
+  public:
+  // bool should_publish = 2;
+  void clear_should_publish() ;
+  [[nodiscard]] bool should_publish() const;
+  void set_should_publish(bool value);
+
+  private:
+  bool _internal_should_publish() const;
+  void _internal_set_should_publish(bool value);
+
+  public:
+  // .engine.game.DataCommand data_cmd = 3;
+  [[nodiscard]] bool has_data_cmd()
+      const;
+  private:
+  bool _internal_has_data_cmd() const;
+
+  public:
+  void clear_data_cmd() ;
+  [[nodiscard]] const ::engine::game::DataCommand& data_cmd() const;
+  [[nodiscard]] ::engine::game::DataCommand* PROTOBUF_NULLABLE release_data_cmd();
+  ::engine::game::DataCommand* PROTOBUF_NONNULL mutable_data_cmd();
+  void set_allocated_data_cmd(::engine::game::DataCommand* PROTOBUF_NULLABLE value);
+  void unsafe_arena_set_allocated_data_cmd(::engine::game::DataCommand* PROTOBUF_NULLABLE value);
+  ::engine::game::DataCommand* PROTOBUF_NULLABLE unsafe_arena_release_data_cmd();
+
+  private:
+  const ::engine::game::DataCommand& _internal_data_cmd() const;
+  ::engine::game::DataCommand* PROTOBUF_NONNULL _internal_mutable_data_cmd();
+
+  public:
+  // .engine.game.ScriptCommand script_cmd = 4;
+  [[nodiscard]] bool has_script_cmd()
+      const;
+  private:
+  bool _internal_has_script_cmd() const;
+
+  public:
+  void clear_script_cmd() ;
+  [[nodiscard]] const ::engine::game::ScriptCommand& script_cmd() const;
+  [[nodiscard]] ::engine::game::ScriptCommand* PROTOBUF_NULLABLE release_script_cmd();
+  ::engine::game::ScriptCommand* PROTOBUF_NONNULL mutable_script_cmd();
+  void set_allocated_script_cmd(::engine::game::ScriptCommand* PROTOBUF_NULLABLE value);
+  void unsafe_arena_set_allocated_script_cmd(::engine::game::ScriptCommand* PROTOBUF_NULLABLE value);
+  ::engine::game::ScriptCommand* PROTOBUF_NULLABLE unsafe_arena_release_script_cmd();
+
+  private:
+  const ::engine::game::ScriptCommand& _internal_script_cmd() const;
+  ::engine::game::ScriptCommand* PROTOBUF_NONNULL _internal_mutable_script_cmd();
+
+  public:
+  void clear_command_payload();
+  CommandPayloadCase command_payload_case() const;
+  // @@protoc_insertion_point(class_scope:engine.game.GameCommandPacket)
+ private:
+  class _Internal;
+  void set_has_data_cmd();
+  void set_has_script_cmd();
+  [[nodiscard]] inline bool has_command_payload() const;
+  inline void clear_has_command_payload();
+  using ParseTableT_ =
+      ::google::protobuf::internal::TcParseTable<1, 4,
+                          2, 48,
+                          2>;
+  static constexpr ParseTableT_ InternalGenerateParseTable_(
+      const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
+  friend class ::google::protobuf::internal::TcParser;
+  #ifndef PROTOBUF_MESSAGE_GLOBALS
+  static const ParseTableT_ _table_;
+  #endif
+
+  friend class ::google::protobuf::MessageLite;
+  friend class ::google::protobuf::Arena;
+  friend ::google::protobuf::internal::PrivateAccess;
+  template <typename T>
+  friend class ::google::protobuf::Arena::InternalHelper;
+  using InternalArenaConstructable_ = void;
+  using DestructorSkippable_ = void;
+  struct Impl_ {
+    inline explicit constexpr Impl_(::google::protobuf::internal::InternalVisibility visibility,
+                                    ::google::protobuf::internal::ConstantInitialized) noexcept;
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+        const GameCommandPacket& from_msg);
     ::google::protobuf::internal::HasBits<1> _has_bits_;
     ::google::protobuf::internal::CachedSize _cached_size_;
     ::google::protobuf::internal::ArenaStringPtr auth_token_;
-    ::int32_t op_type_;
-    int target_layer_;
     bool should_publish_;
-    ::int32_t script_id_;
-    ::google::protobuf::internal::MapField<Packet_DataMapEntry_DoNotUse, ::std::string, ::std::string> data_map_;
+    union CommandPayloadUnion {
+      constexpr CommandPayloadUnion() : _constinit_{} {}
+      ::google::protobuf::internal::ConstantInitialized _constinit_;
+      ::engine::game::DataCommand* PROTOBUF_NULLABLE data_cmd_;
+      ::engine::game::ScriptCommand* PROTOBUF_NULLABLE script_cmd_;
+    } command_payload_;
+    ::uint32_t _oneof_case_[1];
     PROTOBUF_TSAN_DECLARE_MEMBER
   };
   union { Impl_ _impl_; };
@@ -474,120 +1070,192 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Packet final : public ::google::pro
 
 // -------------------------------------------------------------------
 
-// Packet
+// DataCommand
 
-// int32 op_type = 1;
-inline void Packet::clear_op_type() {
+// .engine.game.DataCommand.Action action = 1;
+inline void DataCommand::clear_action() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  _impl_.op_type_ = 0;
-  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  _impl_.action_ = 0;
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
 }
-inline ::int32_t Packet::op_type() const {
-  // @@protoc_insertion_point(field_get:engine.game.Packet.op_type)
-  return _internal_op_type();
+inline ::engine::game::DataCommand_Action DataCommand::action() const {
+  // @@protoc_insertion_point(field_get:engine.game.DataCommand.action)
+  return _internal_action();
 }
-inline void Packet::set_op_type(::int32_t value) {
-  _internal_set_op_type(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
-  // @@protoc_insertion_point(field_set:engine.game.Packet.op_type)
+inline void DataCommand::set_action(::engine::game::DataCommand_Action value) {
+  _internal_set_action(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  // @@protoc_insertion_point(field_set:engine.game.DataCommand.action)
 }
-inline ::int32_t Packet::_internal_op_type() const {
+inline ::engine::game::DataCommand_Action DataCommand::_internal_action() const {
   ::google::protobuf::internal::TSanRead(&_impl_);
-  return _impl_.op_type_;
+  return static_cast<::engine::game::DataCommand_Action>(_impl_.action_);
 }
-inline void Packet::_internal_set_op_type(::int32_t value) {
+inline void DataCommand::_internal_set_action(::engine::game::DataCommand_Action value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  _impl_.op_type_ = value;
+  _impl_.action_ = value;
 }
 
 // .engine.game.TargetLayer target_layer = 2;
-inline void Packet::clear_target_layer() {
+inline void DataCommand::clear_target_layer() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.target_layer_ = 0;
-  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
 }
-inline ::engine::game::TargetLayer Packet::target_layer() const {
-  // @@protoc_insertion_point(field_get:engine.game.Packet.target_layer)
+inline ::engine::game::TargetLayer DataCommand::target_layer() const {
+  // @@protoc_insertion_point(field_get:engine.game.DataCommand.target_layer)
   return _internal_target_layer();
 }
-inline void Packet::set_target_layer(::engine::game::TargetLayer value) {
+inline void DataCommand::set_target_layer(::engine::game::TargetLayer value) {
   _internal_set_target_layer(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
-  // @@protoc_insertion_point(field_set:engine.game.Packet.target_layer)
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  // @@protoc_insertion_point(field_set:engine.game.DataCommand.target_layer)
 }
-inline ::engine::game::TargetLayer Packet::_internal_target_layer() const {
+inline ::engine::game::TargetLayer DataCommand::_internal_target_layer() const {
   ::google::protobuf::internal::TSanRead(&_impl_);
   return static_cast<::engine::game::TargetLayer>(_impl_.target_layer_);
 }
-inline void Packet::_internal_set_target_layer(::engine::game::TargetLayer value) {
+inline void DataCommand::_internal_set_target_layer(::engine::game::TargetLayer value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.target_layer_ = value;
 }
 
-// bool should_publish = 3;
-inline void Packet::clear_should_publish() {
+// map<string, string> path_data_map = 3;
+inline int DataCommand::_internal_path_data_map_size() const {
+  return _internal_path_data_map().size();
+}
+inline int DataCommand::path_data_map_size() const {
+  return _internal_path_data_map_size();
+}
+inline void DataCommand::clear_path_data_map() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  _impl_.should_publish_ = false;
-  ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
+  _impl_.path_data_map_.Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
 }
-inline bool Packet::should_publish() const {
-  // @@protoc_insertion_point(field_get:engine.game.Packet.should_publish)
-  return _internal_should_publish();
-}
-inline void Packet::set_should_publish(bool value) {
-  _internal_set_should_publish(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
-  // @@protoc_insertion_point(field_set:engine.game.Packet.should_publish)
-}
-inline bool Packet::_internal_should_publish() const {
+inline const ::google::protobuf::Map<::std::string, ::std::string>& DataCommand::_internal_path_data_map() const {
   ::google::protobuf::internal::TSanRead(&_impl_);
-  return _impl_.should_publish_;
+  return _impl_.path_data_map_.GetMap();
 }
-inline void Packet::_internal_set_should_publish(bool value) {
+inline const ::google::protobuf::Map<::std::string, ::std::string>& DataCommand::path_data_map() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_map:engine.game.DataCommand.path_data_map)
+  return _internal_path_data_map();
+}
+inline ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL DataCommand::_internal_mutable_path_data_map() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  _impl_.should_publish_ = value;
+  return _impl_.path_data_map_.MutableMap();
+}
+inline ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL DataCommand::mutable_path_data_map()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  // @@protoc_insertion_point(field_mutable_map:engine.game.DataCommand.path_data_map)
+  return _internal_mutable_path_data_map();
 }
 
-// string auth_token = 4;
-inline void Packet::clear_auth_token() {
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
+// ScriptCommand
+
+// int32 script_id = 1;
+inline void ScriptCommand::clear_script_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.script_id_ = 0;
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+}
+inline ::int32_t ScriptCommand::script_id() const {
+  // @@protoc_insertion_point(field_get:engine.game.ScriptCommand.script_id)
+  return _internal_script_id();
+}
+inline void ScriptCommand::set_script_id(::int32_t value) {
+  _internal_set_script_id(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  // @@protoc_insertion_point(field_set:engine.game.ScriptCommand.script_id)
+}
+inline ::int32_t ScriptCommand::_internal_script_id() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.script_id_;
+}
+inline void ScriptCommand::_internal_set_script_id(::int32_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.script_id_ = value;
+}
+
+// map<string, string> parameters = 2;
+inline int ScriptCommand::_internal_parameters_size() const {
+  return _internal_parameters().size();
+}
+inline int ScriptCommand::parameters_size() const {
+  return _internal_parameters_size();
+}
+inline void ScriptCommand::clear_parameters() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.parameters_.Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+}
+inline const ::google::protobuf::Map<::std::string, ::std::string>& ScriptCommand::_internal_parameters() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.parameters_.GetMap();
+}
+inline const ::google::protobuf::Map<::std::string, ::std::string>& ScriptCommand::parameters() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_map:engine.game.ScriptCommand.parameters)
+  return _internal_parameters();
+}
+inline ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL ScriptCommand::_internal_mutable_parameters() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.parameters_.MutableMap();
+}
+inline ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL ScriptCommand::mutable_parameters()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  // @@protoc_insertion_point(field_mutable_map:engine.game.ScriptCommand.parameters)
+  return _internal_mutable_parameters();
+}
+
+// -------------------------------------------------------------------
+
+// GameCommandPacket
+
+// string auth_token = 1;
+inline void GameCommandPacket::clear_auth_token() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.auth_token_.ClearToEmpty();
   ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
 }
-inline const ::std::string& Packet::auth_token() const
+inline const ::std::string& GameCommandPacket::auth_token() const
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
-  // @@protoc_insertion_point(field_get:engine.game.Packet.auth_token)
+  // @@protoc_insertion_point(field_get:engine.game.GameCommandPacket.auth_token)
   return _internal_auth_token();
 }
 template <typename Arg_, typename... Args_>
-PROTOBUF_ALWAYS_INLINE void Packet::set_auth_token(Arg_&& arg, Args_... args) {
+PROTOBUF_ALWAYS_INLINE void GameCommandPacket::set_auth_token(Arg_&& arg, Args_... args) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   SetHasBit(_impl_._has_bits_[0], 0x00000001U);
   _impl_.auth_token_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
-  // @@protoc_insertion_point(field_set:engine.game.Packet.auth_token)
+  // @@protoc_insertion_point(field_set:engine.game.GameCommandPacket.auth_token)
 }
-inline ::std::string* PROTOBUF_NONNULL Packet::mutable_auth_token()
+inline ::std::string* PROTOBUF_NONNULL GameCommandPacket::mutable_auth_token()
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
   SetHasBit(_impl_._has_bits_[0], 0x00000001U);
   ::std::string* _s = _internal_mutable_auth_token();
-  // @@protoc_insertion_point(field_mutable:engine.game.Packet.auth_token)
+  // @@protoc_insertion_point(field_mutable:engine.game.GameCommandPacket.auth_token)
   return _s;
 }
-inline const ::std::string& Packet::_internal_auth_token() const {
+inline const ::std::string& GameCommandPacket::_internal_auth_token() const {
   ::google::protobuf::internal::TSanRead(&_impl_);
   return _impl_.auth_token_.Get();
 }
-inline void Packet::_internal_set_auth_token(const ::std::string& value) {
+inline void GameCommandPacket::_internal_set_auth_token(const ::std::string& value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.auth_token_.Set(value, GetArena());
 }
-inline ::std::string* PROTOBUF_NONNULL Packet::_internal_mutable_auth_token() {
+inline ::std::string* PROTOBUF_NONNULL GameCommandPacket::_internal_mutable_auth_token() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   return _impl_.auth_token_.Mutable( GetArena());
 }
-inline ::std::string* PROTOBUF_NULLABLE Packet::release_auth_token() {
+inline ::std::string* PROTOBUF_NULLABLE GameCommandPacket::release_auth_token() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  // @@protoc_insertion_point(field_release:engine.game.Packet.auth_token)
+  // @@protoc_insertion_point(field_release:engine.game.GameCommandPacket.auth_token)
   if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
     return nullptr;
   }
@@ -598,7 +1266,7 @@ inline ::std::string* PROTOBUF_NULLABLE Packet::release_auth_token() {
   }
   return released;
 }
-inline void Packet::set_allocated_auth_token(::std::string* PROTOBUF_NULLABLE value) {
+inline void GameCommandPacket::set_allocated_auth_token(::std::string* PROTOBUF_NULLABLE value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (value != nullptr) {
     SetHasBit(_impl_._has_bits_[0], 0x00000001U);
@@ -609,64 +1277,206 @@ inline void Packet::set_allocated_auth_token(::std::string* PROTOBUF_NULLABLE va
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.auth_token_.IsDefault()) {
     _impl_.auth_token_.Set("", GetArena());
   }
-  // @@protoc_insertion_point(field_set_allocated:engine.game.Packet.auth_token)
+  // @@protoc_insertion_point(field_set_allocated:engine.game.GameCommandPacket.auth_token)
 }
 
-// map<string, string> data_map = 5;
-inline int Packet::_internal_data_map_size() const {
-  return _internal_data_map().size();
-}
-inline int Packet::data_map_size() const {
-  return _internal_data_map_size();
-}
-inline void Packet::clear_data_map() {
+// bool should_publish = 2;
+inline void GameCommandPacket::clear_should_publish() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  _impl_.data_map_.Clear();
-  ClearHasBit(_impl_._has_bits_[0], 0x00000020U);
+  _impl_.should_publish_ = false;
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
 }
-inline const ::google::protobuf::Map<::std::string, ::std::string>& Packet::_internal_data_map() const {
+inline bool GameCommandPacket::should_publish() const {
+  // @@protoc_insertion_point(field_get:engine.game.GameCommandPacket.should_publish)
+  return _internal_should_publish();
+}
+inline void GameCommandPacket::set_should_publish(bool value) {
+  _internal_set_should_publish(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  // @@protoc_insertion_point(field_set:engine.game.GameCommandPacket.should_publish)
+}
+inline bool GameCommandPacket::_internal_should_publish() const {
   ::google::protobuf::internal::TSanRead(&_impl_);
-  return _impl_.data_map_.GetMap();
+  return _impl_.should_publish_;
 }
-inline const ::google::protobuf::Map<::std::string, ::std::string>& Packet::data_map() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
-  // @@protoc_insertion_point(field_map:engine.game.Packet.data_map)
-  return _internal_data_map();
-}
-inline ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL Packet::_internal_mutable_data_map() {
+inline void GameCommandPacket::_internal_set_should_publish(bool value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  return _impl_.data_map_.MutableMap();
+  _impl_.should_publish_ = value;
 }
-inline ::google::protobuf::Map<::std::string, ::std::string>* PROTOBUF_NONNULL Packet::mutable_data_map()
+
+// .engine.game.DataCommand data_cmd = 3;
+inline bool GameCommandPacket::has_data_cmd() const {
+  return command_payload_case() == kDataCmd;
+}
+inline bool GameCommandPacket::_internal_has_data_cmd() const {
+  return command_payload_case() == kDataCmd;
+}
+inline void GameCommandPacket::set_has_data_cmd() {
+  _impl_._oneof_case_[0] = kDataCmd;
+}
+inline void GameCommandPacket::clear_data_cmd() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (command_payload_case() == kDataCmd) {
+    if (GetArena() == nullptr) {
+      delete _impl_.command_payload_.data_cmd_;
+    } else if (::google::protobuf::internal::DebugHardenClearOneofMessageOnArena()) {
+      ::google::protobuf::internal::MaybePoisonAfterClear(_impl_.command_payload_.data_cmd_);
+    }
+    clear_has_command_payload();
+  }
+}
+inline ::engine::game::DataCommand* PROTOBUF_NULLABLE GameCommandPacket::release_data_cmd() {
+  // @@protoc_insertion_point(field_release:engine.game.GameCommandPacket.data_cmd)
+  if (command_payload_case() == kDataCmd) {
+    clear_has_command_payload();
+    auto* temp = _impl_.command_payload_.data_cmd_;
+    if (GetArena() != nullptr) {
+      temp = ::google::protobuf::internal::DuplicateIfNonNull(temp);
+    }
+    _impl_.command_payload_.data_cmd_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline const ::engine::game::DataCommand& GameCommandPacket::_internal_data_cmd() const {
+  return command_payload_case() == kDataCmd ? static_cast<const ::engine::game::DataCommand&>(*_impl_.command_payload_.data_cmd_)
+                     : *::google::protobuf::internal::MessageGlobalsBase::ToDefaultInstance<::engine::game::DataCommand>(&::engine::game::DataCommand_globals_);
+}
+inline const ::engine::game::DataCommand& GameCommandPacket::data_cmd() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:engine.game.GameCommandPacket.data_cmd)
+  return _internal_data_cmd();
+}
+inline ::engine::game::DataCommand* PROTOBUF_NULLABLE GameCommandPacket::unsafe_arena_release_data_cmd() {
+  // @@protoc_insertion_point(field_unsafe_arena_release:engine.game.GameCommandPacket.data_cmd)
+  if (command_payload_case() == kDataCmd) {
+    clear_has_command_payload();
+    auto* temp = _impl_.command_payload_.data_cmd_;
+    _impl_.command_payload_.data_cmd_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline void GameCommandPacket::unsafe_arena_set_allocated_data_cmd(
+    ::engine::game::DataCommand* PROTOBUF_NULLABLE value) {
+  // We rely on the oneof clear method to free the earlier contents
+  // of this oneof. We can directly use the pointer we're given to
+  // set the new value.
+  clear_command_payload();
+  if (value) {
+    set_has_data_cmd();
+    _impl_.command_payload_.data_cmd_ = value;
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:engine.game.GameCommandPacket.data_cmd)
+}
+inline ::engine::game::DataCommand* PROTOBUF_NONNULL GameCommandPacket::_internal_mutable_data_cmd() {
+  if (command_payload_case() != kDataCmd) {
+    clear_command_payload();
+    set_has_data_cmd();
+    _impl_.command_payload_.data_cmd_ = 
+        ::google::protobuf::Message::DefaultConstruct<::engine::game::DataCommand>(GetArena());
+  }
+  return _impl_.command_payload_.data_cmd_;
+}
+inline ::engine::game::DataCommand* PROTOBUF_NONNULL GameCommandPacket::mutable_data_cmd()
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
-  SetHasBit(_impl_._has_bits_[0], 0x00000020U);
-  // @@protoc_insertion_point(field_mutable_map:engine.game.Packet.data_map)
-  return _internal_mutable_data_map();
+  ::engine::game::DataCommand* _msg = _internal_mutable_data_cmd();
+  // @@protoc_insertion_point(field_mutable:engine.game.GameCommandPacket.data_cmd)
+  return _msg;
 }
 
-// int32 script_id = 6;
-inline void Packet::clear_script_id() {
+// .engine.game.ScriptCommand script_cmd = 4;
+inline bool GameCommandPacket::has_script_cmd() const {
+  return command_payload_case() == kScriptCmd;
+}
+inline bool GameCommandPacket::_internal_has_script_cmd() const {
+  return command_payload_case() == kScriptCmd;
+}
+inline void GameCommandPacket::set_has_script_cmd() {
+  _impl_._oneof_case_[0] = kScriptCmd;
+}
+inline void GameCommandPacket::clear_script_cmd() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  _impl_.script_id_ = 0;
-  ClearHasBit(_impl_._has_bits_[0], 0x00000010U);
+  if (command_payload_case() == kScriptCmd) {
+    if (GetArena() == nullptr) {
+      delete _impl_.command_payload_.script_cmd_;
+    } else if (::google::protobuf::internal::DebugHardenClearOneofMessageOnArena()) {
+      ::google::protobuf::internal::MaybePoisonAfterClear(_impl_.command_payload_.script_cmd_);
+    }
+    clear_has_command_payload();
+  }
 }
-inline ::int32_t Packet::script_id() const {
-  // @@protoc_insertion_point(field_get:engine.game.Packet.script_id)
-  return _internal_script_id();
+inline ::engine::game::ScriptCommand* PROTOBUF_NULLABLE GameCommandPacket::release_script_cmd() {
+  // @@protoc_insertion_point(field_release:engine.game.GameCommandPacket.script_cmd)
+  if (command_payload_case() == kScriptCmd) {
+    clear_has_command_payload();
+    auto* temp = _impl_.command_payload_.script_cmd_;
+    if (GetArena() != nullptr) {
+      temp = ::google::protobuf::internal::DuplicateIfNonNull(temp);
+    }
+    _impl_.command_payload_.script_cmd_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
 }
-inline void Packet::set_script_id(::int32_t value) {
-  _internal_set_script_id(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000010U);
-  // @@protoc_insertion_point(field_set:engine.game.Packet.script_id)
+inline const ::engine::game::ScriptCommand& GameCommandPacket::_internal_script_cmd() const {
+  return command_payload_case() == kScriptCmd ? static_cast<const ::engine::game::ScriptCommand&>(*_impl_.command_payload_.script_cmd_)
+                     : *::google::protobuf::internal::MessageGlobalsBase::ToDefaultInstance<::engine::game::ScriptCommand>(&::engine::game::ScriptCommand_globals_);
 }
-inline ::int32_t Packet::_internal_script_id() const {
-  ::google::protobuf::internal::TSanRead(&_impl_);
-  return _impl_.script_id_;
+inline const ::engine::game::ScriptCommand& GameCommandPacket::script_cmd() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:engine.game.GameCommandPacket.script_cmd)
+  return _internal_script_cmd();
 }
-inline void Packet::_internal_set_script_id(::int32_t value) {
-  ::google::protobuf::internal::TSanWrite(&_impl_);
-  _impl_.script_id_ = value;
+inline ::engine::game::ScriptCommand* PROTOBUF_NULLABLE GameCommandPacket::unsafe_arena_release_script_cmd() {
+  // @@protoc_insertion_point(field_unsafe_arena_release:engine.game.GameCommandPacket.script_cmd)
+  if (command_payload_case() == kScriptCmd) {
+    clear_has_command_payload();
+    auto* temp = _impl_.command_payload_.script_cmd_;
+    _impl_.command_payload_.script_cmd_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline void GameCommandPacket::unsafe_arena_set_allocated_script_cmd(
+    ::engine::game::ScriptCommand* PROTOBUF_NULLABLE value) {
+  // We rely on the oneof clear method to free the earlier contents
+  // of this oneof. We can directly use the pointer we're given to
+  // set the new value.
+  clear_command_payload();
+  if (value) {
+    set_has_script_cmd();
+    _impl_.command_payload_.script_cmd_ = value;
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:engine.game.GameCommandPacket.script_cmd)
+}
+inline ::engine::game::ScriptCommand* PROTOBUF_NONNULL GameCommandPacket::_internal_mutable_script_cmd() {
+  if (command_payload_case() != kScriptCmd) {
+    clear_command_payload();
+    set_has_script_cmd();
+    _impl_.command_payload_.script_cmd_ = 
+        ::google::protobuf::Message::DefaultConstruct<::engine::game::ScriptCommand>(GetArena());
+  }
+  return _impl_.command_payload_.script_cmd_;
+}
+inline ::engine::game::ScriptCommand* PROTOBUF_NONNULL GameCommandPacket::mutable_script_cmd()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  ::engine::game::ScriptCommand* _msg = _internal_mutable_script_cmd();
+  // @@protoc_insertion_point(field_mutable:engine.game.GameCommandPacket.script_cmd)
+  return _msg;
 }
 
+inline bool GameCommandPacket::has_command_payload() const {
+  return command_payload_case() != COMMAND_PAYLOAD_NOT_SET;
+}
+inline void GameCommandPacket::clear_has_command_payload() {
+  _impl_._oneof_case_[0] = COMMAND_PAYLOAD_NOT_SET;
+}
+inline GameCommandPacket::CommandPayloadCase GameCommandPacket::command_payload_case() const {
+  return GameCommandPacket::CommandPayloadCase(_impl_._oneof_case_[0]);
+}
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif  // __GNUC__
@@ -679,6 +1489,12 @@ inline void Packet::_internal_set_script_id(::int32_t value) {
 namespace google {
 namespace protobuf {
 
+template <>
+struct is_proto_enum<::engine::game::DataCommand_Action> : std::true_type {};
+template <>
+inline const EnumDescriptor* PROTOBUF_NONNULL GetEnumDescriptor<::engine::game::DataCommand_Action>() {
+  return ::engine::game::DataCommand_Action_descriptor();
+}
 template <>
 struct is_proto_enum<::engine::game::TargetLayer> : std::true_type {};
 template <>

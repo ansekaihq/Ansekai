@@ -3,15 +3,36 @@ syntax = "proto3";
 package engine.game;
 
 enum TargetLayer {
-    RAM = 0;
-    DB = 1;
+  RAM = 0;
+  DB = 1;
 }
 
-message Packet {
-    int32 op_type = 1;
-    TargetLayer target_layer = 2;
-    bool should_publish = 3;
-    string auth_token = 4;
-    map<string, string> data_map = 5;
-    int32 script_id = 6;
+message DataCommand {
+  enum Action {
+    ADD = 0;
+    DELETE = 1;
+    UPDATE = 2;
+    READ = 3;
+  }
+  
+  Action action = 1;
+  TargetLayer target_layer = 2;
+  map<string, string> path_data_map = 3;
 }
+
+message ScriptCommand {
+  int32 script_id = 1;
+  map<string, string> parameters = 2;
+}
+
+message GameCommandPacket {
+  string auth_token = 1;
+  bool should_publish = 2;
+
+  oneof command_payload {
+    DataCommand data_cmd = 3;
+    ScriptCommand script_cmd = 4;
+  }
+}
+
+// Also we need add response packet
