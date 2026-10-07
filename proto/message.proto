@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package engine.game;
+
+message Value {
+    oneof val {
+        string string_val = 1;
+        double double_val = 2;
+        int32 int32_val = 3;
+        int64 int64_val = 4;
+        uint32 uint32_val = 5;
+        uint64 uint64_val = 6;
+        sint32 sint32_val = 7;
+        sint64 sint64_val = 8;
+        fixed32 fixed32_val = 9;
+        fixed64 fixed64_val = 10;
+        sfixed32 sfixed32_val = 11;
+        sfixed64 sfixed64_val = 12;
+        bool bool_val = 13;
+        bytes bytes_val = 14;
+    }
+}
+
+message Request {
+    string script_id = 1;
+    map<string, Value> params = 2;
+}
+
+message Response {
+    int32 status = 1;
+    string message = 2;
+    map<string, Value> params = 3;
+}
