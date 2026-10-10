@@ -65,10 +65,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (!res.ok) {
+        if (res.status === 428) {
+          setNeedsInstall(true);
+        }
         return null;
       }
 
       const data = await res.json();
+      if (data.needsInstall) {
+        setNeedsInstall(true);
+        return null;
+      }
+
       if (data.success && data.user) {
         return data.user;
       }
@@ -84,9 +92,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Clean legacy unverified session data
       localStorage.removeItem('anteiku_session');
 
+      // Check if system requires initial setup
+      const isInstallNeeded = await checkInstallStatus();
+
       // Check for JWT token
       const savedToken = localStorage.getItem('anteiku_token');
-      if (savedToken) {
+      if (savedToken && !isInstallNeeded) {
         // ALWAYS fetch fresh user details from database ("her seferinde db'den al verileri")
         const freshUser = await verifySessionWithToken(savedToken);
         if (freshUser) {
@@ -106,8 +117,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsAuthenticated(false);
       }
 
-      // Check if system requires initial setup
-      await checkInstallStatus();
       setIsLoading(false);
     };
 
@@ -115,6 +124,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (pathname !== '/install') {
+      checkInstallStatus();
+    }
     NProgress.done();
     return () => {
       NProgress.start();
@@ -132,6 +144,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data.needsInstall || res.status === 428) {
+          setNeedsInstall(true);
+        }
         return false;
       }
 

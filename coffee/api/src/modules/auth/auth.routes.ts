@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { authenticateStaff, getDbLogs, getUserByUsername, LoginCredentials } from './auth.service.js';
 import { verifyUserToken } from '../../utils/jwt.js';
+import { checkDatabaseState } from '../../db/metadata.js';
 
 export function extractAuthToken(request: FastifyRequest): string | null {
   const authHeader = request.headers['authorization'];
@@ -21,6 +22,17 @@ export function extractAuthToken(request: FastifyRequest): string | null {
 
 export async function authRoutes(server: FastifyInstance) {
   const handleLogin = async (request: FastifyRequest<{ Body: LoginCredentials }>, reply: FastifyReply) => {
+    // If schema is missing required tables, reject login and prompt install
+    const dbState = await checkDatabaseState();
+    if (dbState.needsInstall) {
+      reply.status(428);
+      return {
+        success: false,
+        needsInstall: true,
+        error: 'Database schema incomplete or missing tables from metadata.sql. Install wizard required.',
+      };
+    }
+
     const creds = request.body || {};
     const clientIp =
       (request.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
@@ -44,6 +56,17 @@ export async function authRoutes(server: FastifyInstance) {
    * decodes it, and retrieves fresh user data from the database every time.
    */
   const handleMe = async (request: FastifyRequest, reply: FastifyReply) => {
+    // If schema is missing required tables, prompt install
+    const dbState = await checkDatabaseState();
+    if (dbState.needsInstall) {
+      reply.status(428);
+      return {
+        success: false,
+        needsInstall: true,
+        error: 'Database schema synchronization required. Install wizard needed.',
+      };
+    }
+
     const token = extractAuthToken(request);
     if (!token) {
       reply.status(401);

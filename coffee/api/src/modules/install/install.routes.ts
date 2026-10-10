@@ -98,8 +98,8 @@ export async function installRoutes(server: FastifyInstance) {
     }
   });
 
-  // Get current security settings (rate limits & failed login logging)
-  server.get('/api/install/security-settings', async (request: FastifyRequest, reply: FastifyReply) => {
+  // Security settings (rate limits & failed login logging)
+  const handleGetSecurity = async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const settings = await getSecuritySettings();
       return { success: true, settings };
@@ -107,18 +107,9 @@ export async function installRoutes(server: FastifyInstance) {
       reply.status(500);
       return { success: false, error: err?.message || 'Failed to load security settings' };
     }
-  });
+  };
 
-  // Save security settings to ScyllaDB 'settings' table
-  server.post('/api/install/security-settings', async (request: FastifyRequest<{ Body: SecuritySettings }>, reply: FastifyReply) => {
-    if (!isLocalhostRequest(request)) {
-      reply.status(403);
-      return {
-        success: false,
-        error: 'Access Denied: Setup operations are restricted to localhost.',
-      };
-    }
-
+  const handlePostSecurity = async (request: FastifyRequest<{ Body: SecuritySettings }>, reply: FastifyReply) => {
     try {
       const body = request.body || ({} as SecuritySettings);
       const result = await saveSecuritySettings(body);
@@ -127,7 +118,12 @@ export async function installRoutes(server: FastifyInstance) {
       reply.status(400);
       return { success: false, error: err?.message || 'Failed to save security settings' };
     }
-  });
+  };
+
+  server.get('/api/install/security-settings', handleGetSecurity);
+  server.get('/api/settings/security', handleGetSecurity);
+  server.post('/api/install/security-settings', handlePostSecurity);
+  server.post('/api/settings/security', handlePostSecurity);
 
   // Execute database setup & create initial developer user
   server.post('/api/install/setup', async (request: FastifyRequest<{ Body: SetupInput }>, reply: FastifyReply) => {

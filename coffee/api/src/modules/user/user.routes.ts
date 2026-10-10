@@ -51,7 +51,7 @@ export async function userRoutes(server: FastifyInstance) {
   server.post('/api/user/avatar', async (request: FastifyRequest, reply: FastifyReply) => {
     const user = await getAuthenticatedUser(request, reply);
     if (!user) {
-      return { success: false, error: 'Oturum açmanız gerekiyor.' };
+      return { success: false, error: 'Authentication required. Please log in.' };
     }
 
     // Check if multipart form data was sent
@@ -60,7 +60,7 @@ export async function userRoutes(server: FastifyInstance) {
         const part = await request.file();
         if (!part) {
           reply.status(400);
-          return { success: false, error: 'Yüklenecek dosya bulunamadı.' };
+          return { success: false, error: 'No file received in upload request.' };
         }
 
         const buffer = await part.toBuffer();
@@ -75,7 +75,7 @@ export async function userRoutes(server: FastifyInstance) {
         };
       } catch (err: any) {
         reply.status(400);
-        return { success: false, error: err?.message || 'Avatar yüklenemedi.' };
+        return { success: false, error: err?.message || 'Failed to upload avatar.' };
       }
     }
 
@@ -94,7 +94,7 @@ export async function userRoutes(server: FastifyInstance) {
         };
       } catch (err: any) {
         reply.status(400);
-        return { success: false, error: err?.message || 'Avatar güncellenemedi.' };
+        return { success: false, error: err?.message || 'Failed to select avatar.' };
       }
     }
 
@@ -121,12 +121,12 @@ export async function userRoutes(server: FastifyInstance) {
         };
       } catch (err: any) {
         reply.status(400);
-        return { success: false, error: err?.message || 'Avatar yüklenemedi.' };
+        return { success: false, error: err?.message || 'Failed to process avatar.' };
       }
     }
 
     reply.status(400);
-    return { success: false, error: 'Dosya veya avatar verisi bulunamadı.' };
+    return { success: false, error: 'No avatar payload or image file provided.' };
   });
 
   /**
@@ -138,13 +138,13 @@ export async function userRoutes(server: FastifyInstance) {
     async (request: FastifyRequest<{ Body: ChangePasswordBody }>, reply: FastifyReply) => {
       const user = await getAuthenticatedUser(request, reply);
       if (!user) {
-        return { success: false, error: 'Oturum açmanız gerekiyor.' };
+        return { success: false, error: 'Authentication required. Please log in.' };
       }
 
       const { oldPassword, newPassword } = request.body || {};
       if (!oldPassword || !newPassword) {
         reply.status(400);
-        return { success: false, error: 'Mevcut şifre ve yeni şifre zorunludur.' };
+        return { success: false, error: 'Both current password and new password are required.' };
       }
 
       try {
@@ -152,7 +152,7 @@ export async function userRoutes(server: FastifyInstance) {
         return result;
       } catch (err: any) {
         reply.status(400);
-        return { success: false, error: err?.message || 'Şifre değiştirme başarısız.' };
+        return { success: false, error: err?.message || 'Failed to change password.' };
       }
     }
   );
@@ -174,7 +174,7 @@ export async function userRoutes(server: FastifyInstance) {
   server.get('/api/user/profile', async (request: FastifyRequest, reply: FastifyReply) => {
     const user = await getAuthenticatedUser(request, reply);
     if (!user) {
-      return { success: false, error: 'Oturum açmanız gerekiyor.' };
+      return { success: false, error: 'Authentication required. Please log in.' };
     }
     return {
       success: true,

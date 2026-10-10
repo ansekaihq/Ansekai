@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { getAvatarUrl } from '@/lib/avatar';
 import {
@@ -13,6 +14,7 @@ import {
   Lock,
   Check,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   Layers,
   ArrowRight,
@@ -33,6 +35,10 @@ interface InstallStatus {
   connected: boolean;
   keyspaceExists: boolean;
   tableExists: boolean;
+  allTablesExist?: boolean;
+  missingTables?: string[];
+  requiredTables?: string[];
+  existingTables?: string[];
   staffCount: number;
   needsInstall: boolean;
   error?: string;
@@ -43,7 +49,8 @@ interface InstallStatus {
 }
 
 export default function InstallPage() {
-  const { completeInstall } = useAuth();
+  const router = useRouter();
+  const { completeInstall, isAuthenticated } = useAuth();
 
   // Wizard steps: 1 (Overview), 2 (Database Check), 3 (Schema Review & Init), 4 (Administrator Account)
   const [step, setStep] = useState<number>(1);
@@ -155,8 +162,10 @@ export default function InstallPage() {
         if (data.connected) {
           setDbTestResult({ ok: true });
         }
-        if (data.tableExists) {
+        if (data.allTablesExist) {
           setSchemaInitialized(true);
+        } else {
+          setSchemaInitialized(false);
         }
       }
     } catch (err) {
@@ -386,7 +395,7 @@ export default function InstallPage() {
   // Step completion criteria
   const isStep1Completed = true;
   const isStep2Completed = Boolean(dbTestResult?.ok || status?.connected);
-  const isStep3Completed = Boolean(schemaInitialized || (status?.keyspaceExists && status?.tableExists));
+  const isStep3Completed = Boolean(schemaInitialized || (status?.keyspaceExists && status?.allTablesExist));
   const isStep4Completed = Boolean(securitySaved || isStep3Completed);
 
   const canAccessStep = (targetStep: number): boolean => {
@@ -932,6 +941,50 @@ export default function InstallPage() {
               </p>
             </div>
 
+            {/* Missing Tables Notice for Existing Deployments */}
+            {status?.missingTables && status.missingTables.length > 0 && (
+              <div
+                style={{
+                  background: '#fef3c7',
+                  border: '1px solid #fde68a',
+                  borderRadius: '16px',
+                  padding: '18px 22px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '16px',
+                  color: '#92400e',
+                }}
+              >
+                <AlertTriangle size={24} color="#d97706" style={{ flexShrink: 0 }} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: '15px', fontWeight: 800 }}>
+                    Missing Database Tables Detected
+                  </div>
+                  <div style={{ fontSize: '13px', marginTop: '3px', color: '#b45309' }}>
+                    New table(s) declared in <code>metadata.sql</code> are missing from ScyllaDB: <strong>{status.missingTables.join(', ')}</strong>.
+                    Deploy schema to synchronize your database. Existing staff accounts and data will be preserved.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  style={{
+                    padding: '10px 18px',
+                    borderRadius: '10px',
+                    background: '#d97706',
+                    color: '#ffffff',
+                    border: 'none',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Synchronize in Step 3 →
+                </button>
+              </div>
+            )}
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px' }}>
               <div style={{
                 background: '#f8fafc',
@@ -1421,6 +1474,37 @@ export default function InstallPage() {
                       >
                         {activeSchema.keyspace}
                       </span>
+                      {status?.missingTables?.includes(table.name.toLowerCase()) ? (
+                        <span
+                          style={{
+                            marginLeft: 'auto',
+                            background: '#ef4444',
+                            color: '#ffffff',
+                            padding: '3px 10px',
+                            borderRadius: '100px',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            letterSpacing: '0.4px',
+                          }}
+                        >
+                          MISSING IN DB
+                        </span>
+                      ) : (
+                        <span
+                          style={{
+                            marginLeft: 'auto',
+                            background: 'rgba(34, 197, 94, 0.2)',
+                            color: '#4ade80',
+                            padding: '3px 10px',
+                            borderRadius: '100px',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            letterSpacing: '0.4px',
+                          }}
+                        >
+                          SYNCHRONIZED
+                        </span>
+                      )}
                     </div>
 
                     {/* SQL Table Schema Columns with Comfortable Padding */}
@@ -1646,31 +1730,61 @@ export default function InstallPage() {
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  disabled={!isStep3Completed}
-                  onClick={() => {
-                    if (isStep3Completed) setStep(4);
-                  }}
-                  style={{
-                    padding: '16px 36px',
-                    borderRadius: '100px',
-                    border: 'none',
-                    background: isStep3Completed ? '#facc15' : '#e2e8f0',
-                    color: isStep3Completed ? '#1c1c1e' : '#94a3b8',
-                    fontSize: '15px',
-                    fontWeight: 800,
-                    cursor: isStep3Completed ? 'pointer' : 'not-allowed',
-                    boxShadow: isStep3Completed ? '0 8px 24px -4px rgba(250, 204, 21, 0.5)' : 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px',
-                    transition: 'all 0.2s',
-                  }}
-                >
-                  <span>Continue to Security Setup</span>
-                  <ArrowRight size={18} />
-                </button>
+                {status?.staffCount && status.staffCount > 0 ? (
+                  <button
+                    type="button"
+                    disabled={!isStep3Completed}
+                    onClick={() => {
+                      if (isStep3Completed) {
+                        router.push(isAuthenticated ? '/dashboard' : '/login');
+                      }
+                    }}
+                    style={{
+                      padding: '16px 36px',
+                      borderRadius: '100px',
+                      border: 'none',
+                      background: isStep3Completed ? '#10b981' : '#e2e8f0',
+                      color: isStep3Completed ? '#ffffff' : '#94a3b8',
+                      fontSize: '15px',
+                      fontWeight: 800,
+                      cursor: isStep3Completed ? 'pointer' : 'not-allowed',
+                      boxShadow: isStep3Completed ? '0 8px 24px -4px rgba(16, 185, 129, 0.4)' : 'none',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      transition: 'all 0.2s',
+                    }}
+                  >
+                    <span>{isStep3Completed ? 'Schema Synchronized — Return to App' : 'Deploy Schema to Continue'}</span>
+                    <ArrowRight size={18} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!isStep3Completed}
+                    onClick={() => {
+                      if (isStep3Completed) setStep(4);
+                    }}
+                    style={{
+                      padding: '16px 36px',
+                      borderRadius: '100px',
+                      border: 'none',
+                      background: isStep3Completed ? '#facc15' : '#e2e8f0',
+                      color: isStep3Completed ? '#1c1c1e' : '#94a3b8',
+                      fontSize: '15px',
+                      fontWeight: 800,
+                      cursor: isStep3Completed ? 'pointer' : 'not-allowed',
+                      boxShadow: isStep3Completed ? '0 8px 24px -4px rgba(250, 204, 21, 0.5)' : 'none',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      transition: 'all 0.2s',
+                    }}
+                  >
+                    <span>Continue to Security Setup</span>
+                    <ArrowRight size={18} />
+                  </button>
+                )}
               </div>
             </div>
           </div>

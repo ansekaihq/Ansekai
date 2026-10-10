@@ -63,7 +63,7 @@ export default function Navbar() {
 
       <div className="nav-actions">
         {/* Notifications Icon Button */}
-        <button className="icon-btn" title="Bildirimler">
+        <button className="icon-btn" title="Notifications">
           <Bell size={18} />
         </button>
 
@@ -73,7 +73,7 @@ export default function Navbar() {
             type="button"
             className={`profile-avatar-btn ${isMenuOpen ? 'active' : ''}`}
             onClick={() => setIsMenuOpen(!isMenuOpen)}
-            title={user?.username || user?.name || 'Hesabım'}
+            title={user?.username || user?.name || 'Account'}
             style={{
               backgroundImage: `url("${avatarUrl}")`,
             }}
@@ -109,7 +109,7 @@ export default function Navbar() {
                 onClick={() => setIsMenuOpen(false)}
               >
                 <UserIcon size={16} />
-                <span>Profilim</span>
+                <span>Profile</span>
               </Link>
 
               <Link
@@ -118,7 +118,7 @@ export default function Navbar() {
                 onClick={() => setIsMenuOpen(false)}
               >
                 <Settings size={16} />
-                <span>Site Ayarları</span>
+                <span>Settings</span>
               </Link>
 
               <div className="popover-divider" />
@@ -133,7 +133,7 @@ export default function Navbar() {
                 }}
               >
                 <LogOut size={16} />
-                <span>Çıkış Yap</span>
+                <span>Log Out</span>
               </button>
             </div>
           )}

@@ -52,21 +52,41 @@ export interface DatabaseState {
   connected: boolean;
   keyspaceExists: boolean;
   tableExists: boolean;
+  allTablesExist: boolean;
+  missingTables: string[];
+  requiredTables: string[];
+  existingTables: string[];
   staffCount: number;
   needsInstall: boolean;
   error?: string;
 }
 
 /**
- * Check whether ScyllaDB has the keyspace, staff table, and existing staff users
+ * Check whether ScyllaDB has the keyspace, all tables from metadata.sql, and existing staff users.
+ * If ANY table declared in metadata.sql is missing, needsInstall is set to true.
  */
 export async function checkDatabaseState(): Promise<DatabaseState> {
+  let requiredTables: string[] = ['staff', 'settings', 'logs'];
+  try {
+    const sqlContent = await readMetadataSql();
+    const parsed = parseMetadataSql(sqlContent);
+    if (parsed.tables && parsed.tables.length > 0) {
+      requiredTables = parsed.tables.map((t) => t.name.toLowerCase());
+    }
+  } catch (err) {
+    console.warn('Error reading metadata.sql during state check:', err);
+  }
+
   const connTest = await testScyllaConnection();
   if (!connTest.ok) {
     return {
       connected: false,
       keyspaceExists: false,
       tableExists: false,
+      allTablesExist: false,
+      missingTables: requiredTables,
+      requiredTables,
+      existingTables: [],
       staffCount: 0,
       needsInstall: true,
       error: connTest.error,
@@ -88,40 +108,56 @@ export async function checkDatabaseState(): Promise<DatabaseState> {
         connected: true,
         keyspaceExists: false,
         tableExists: false,
+        allTablesExist: false,
+        missingTables: requiredTables,
+        requiredTables,
+        existingTables: [],
         staffCount: 0,
         needsInstall: true,
       };
     }
 
-    // 2. Check if table 'staff' exists
+    // 2. Query all existing tables in the keyspace
     const tableResult = await rootClient.execute(
-      "SELECT table_name FROM system_schema.tables WHERE keyspace_name = ? AND table_name = ?",
-      [config.scylla.keyspace, 'staff']
+      "SELECT table_name FROM system_schema.tables WHERE keyspace_name = ?",
+      [config.scylla.keyspace]
     );
-    const tableExists = tableResult.rowLength > 0;
+    const existingTables = tableResult.rows.map((r) => String(r['table_name']).toLowerCase());
+    const existingSet = new Set(existingTables);
 
-    if (!tableExists) {
-      return {
-        connected: true,
-        keyspaceExists: true,
-        tableExists: false,
-        staffCount: 0,
-        needsInstall: true,
-      };
+    // 3. Find any missing tables declared in metadata.sql
+    const missingTables = requiredTables.filter((t) => !existingSet.has(t));
+    const allTablesExist = missingTables.length === 0;
+    const staffTableExists = existingSet.has('staff');
+
+    // 4. Check staff count if staff table exists
+    let staffCount = 0;
+    if (staffTableExists) {
+      try {
+        const keyspaceClient = await getKeyspaceClient();
+        const countResult = await keyspaceClient.execute("SELECT count(*) FROM staff");
+        const countRow = countResult.first();
+        staffCount = countRow ? Number(countRow['count']) : 0;
+      } catch {
+        staffCount = 0;
+      }
     }
 
-    // 3. Check staff count
-    const keyspaceClient = await getKeyspaceClient();
-    const countResult = await keyspaceClient.execute("SELECT count(*) FROM staff");
-    const countRow = countResult.first();
-    const staffCount = countRow ? Number(countRow['count']) : 0;
+    // Needs installation / setup if:
+    // - Any table from metadata.sql is missing (!allTablesExist)
+    // - OR no staff developer accounts exist (staffCount === 0)
+    const needsInstall = !allTablesExist || staffCount === 0;
 
     return {
       connected: true,
       keyspaceExists: true,
-      tableExists: true,
+      tableExists: staffTableExists && allTablesExist,
+      allTablesExist,
+      missingTables,
+      requiredTables,
+      existingTables,
       staffCount,
-      needsInstall: staffCount === 0,
+      needsInstall,
     };
   } catch (err: any) {
     console.error('Error during database state check:', err);
@@ -129,13 +165,16 @@ export async function checkDatabaseState(): Promise<DatabaseState> {
       connected: true,
       keyspaceExists: false,
       tableExists: false,
+      allTablesExist: false,
+      missingTables: requiredTables,
+      requiredTables,
+      existingTables: [],
       staffCount: 0,
       needsInstall: true,
       error: err?.message,
     };
   }
 }
-
 
 /**
  * Create keyspace and tables according to metadata.sql specifications
@@ -174,11 +213,16 @@ export async function initializeMetadataSchema(): Promise<void> {
   const keyspaceClient = await getKeyspaceClient();
   for (const table of parsed.tables) {
     const colDefs = table.columns.map((c) => `${c.name} ${c.type}`);
-    const partition = table.columns.filter((c) => c.isPartitionKey).map((c) => c.name);
+    let partition = table.columns.filter((c) => c.isPartitionKey).map((c) => c.name);
     const clustering = table.columns.filter((c) => c.isClusteringKey).map((c) => c.name);
-    if (partition.length === 0) {
-      throw new Error(`Table "${table.name}" in metadata.sql has no PRIMARY KEY`);
+    
+    if (partition.length === 0 && table.columns.length > 0) {
+      partition = [table.columns[0].name];
     }
+    if (partition.length === 0) {
+      throw new Error(`Table "${table.name}" in metadata.sql has no columns or primary key`);
+    }
+
     const partitionDef = partition.length > 1 ? `(${partition.join(', ')})` : partition[0];
     const pkDef = `, PRIMARY KEY (${[partitionDef, ...clustering].join(', ')})`;
 

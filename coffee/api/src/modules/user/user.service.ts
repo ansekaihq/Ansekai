@@ -29,7 +29,7 @@ export async function updateUserAvatar(username: string, fileBuffer: Buffer, ext
   const cleanExt = extension.replace(/^\./, '').toLowerCase() || 'webp';
   const allowed = ['webp', 'png', 'jpg', 'jpeg', 'gif'];
   if (!allowed.includes(cleanExt)) {
-    throw new Error('Desteklenmeyen dosya formatı. İzin verilenler: webp, png, jpg, jpeg, gif');
+    throw new Error('Unsupported image format. Allowed: webp, png, jpg, jpeg, gif');
   }
 
   const filename = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${cleanExt}`;
@@ -64,7 +64,7 @@ export async function updateUserAvatar(username: string, fileBuffer: Buffer, ext
 export async function updateUserAvatarPreset(username: string, avatarPath: string) {
   const cleanPath = avatarPath.trim();
   if (!cleanPath.startsWith('/pp/')) {
-    throw new Error('Geçersiz profil fotoğrafı yolu.');
+    throw new Error('Invalid avatar path.');
   }
 
   try {
@@ -109,21 +109,21 @@ export async function changeUserPassword(username: string, oldPass: string, newP
   const newPassword = newPass?.trim();
 
   if (!cleanUser) {
-    throw new Error('Kullanıcı adı eksik.');
+    throw new Error('Username is missing.');
   }
   if (!oldPassword) {
-    throw new Error('Mevcut şifrenizi girmelisiniz.');
+    throw new Error('Current password is required.');
   }
   if (!newPassword) {
-    throw new Error('Yeni şifre boş olamaz.');
+    throw new Error('New password cannot be empty.');
   }
   if (oldPassword === newPassword) {
-    throw new Error('Yeni şifreniz mevcut şifrenizle aynı olamaz.');
+    throw new Error('New password cannot be the same as your current password.');
   }
 
   const validation = validatePasswordStrength(newPassword);
   if (!validation.valid) {
-    throw new Error(validation.error || 'Yeni şifre güvenlik kriterlerini karşılamıyor.');
+    throw new Error(validation.error || 'New password does not meet security requirements.');
   }
 
   // 1. Fetch current user password from ScyllaDB staff table
@@ -149,7 +149,7 @@ export async function changeUserPassword(username: string, oldPass: string, newP
   }
 
   if (!verified) {
-    throw new Error('Mevcut şifreniz hatalı. Lütfen eski şifrenizi kontrol edin.');
+    throw new Error('Current password is incorrect. Please check your credentials.');
   }
 
   // 2. Hash new password with Argon2
@@ -169,6 +169,6 @@ export async function changeUserPassword(username: string, oldPass: string, newP
 
   return {
     success: true,
-    message: 'Şifreniz başarıyla güncellendi.',
+    message: 'Password updated successfully.',
   };
 }

@@ -30,3 +30,40 @@ CREATE TABLE logs
     created DATE,
     PRIMARY KEY ((page), key)
 );
+
+CREATE TABLE plugins 
+(
+    id UUID,
+    path TEXT,
+    endpoint TEXT,
+    name TEXT,
+    description TEXT,
+    pp TEXT,
+    version TEXT,
+    created DATE,
+    updated DATE,
+    authority TEXT,
+    active INT,
+    PRIMARY KEY ((path), id)
+);
+
+CREATE TABLE files
+(
+    plugin UUID,
+    id UUID,
+    name TEXT,
+    upfolder UUID,
+    is_folder BOOLEAN,
+    created DATE,
+    updated DATE,
+    PRIMARY KEY ((plugin), id)
+);
+
+CREATE TABLE scripts 
+(
+    file UUID,
+    content BLOB,
+    created DATE,
+    updated DATE,
+    PRIMARY KEY (file)
+);
