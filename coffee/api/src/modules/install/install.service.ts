@@ -9,6 +9,7 @@ import {
 } from '../../db/metadata.js';
 import { getKeyspaceClient } from '../../db/scylla.js';
 import { hashPassword } from '../../utils/crypto.js';
+import { signUserToken } from '../../utils/jwt.js';
 
 export interface SecuritySettings {
   maxAttempts: number;
@@ -248,8 +249,12 @@ export async function performInstall(input: SetupInput) {
     { prepare: true }
   );
 
+  // Sign token containing ONLY the username in payload
+  const token = signUserToken(username);
+
   return {
     success: true,
+    token,
     user: {
       username,
       email,

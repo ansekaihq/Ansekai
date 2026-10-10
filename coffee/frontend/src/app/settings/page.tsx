@@ -5,7 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Database, ShieldAlert, KeyRound, AlertTriangle, X, User } from 'lucide-react';
 
 export default function SettingsPage() {
-  const { user, resetToInstall } = useAuth();
+  const { user, token, resetToInstall } = useAuth();
 
   const [password, setPassword] = useState('');
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -31,11 +31,16 @@ export default function SettingsPage() {
     setShowConfirmModal(false);
 
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
       const res = await fetch(`${apiUrl}/api/settings/reset`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify({ password }),
       });
 

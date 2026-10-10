@@ -543,12 +543,15 @@ export default function InstallPage() {
 
       setSuccessMsg('Initialization complete. Redirecting to management dashboard...');
       setTimeout(() => {
-        completeInstall({
-          name: data.user.username,
-          username: data.user.username,
-          email: data.user.email,
-          pp: data.user.pp,
-        });
+        completeInstall(
+          {
+            name: data.user.username,
+            username: data.user.username,
+            email: data.user.email,
+            pp: data.user.pp,
+          },
+          data.token
+        );
       }, 1200);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Network error during configuration.');

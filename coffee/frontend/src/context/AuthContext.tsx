@@ -16,10 +16,12 @@ interface AuthContextType {
   isLoading: boolean;
   needsInstall: boolean;
   user: UserSession | null;
+  token: string | null;
   login: (username: string, password: string) => Promise<boolean>;
   logout: () => void;
   checkInstallStatus: () => Promise<boolean>;
-  completeInstall: (user: UserSession) => void;
+  refreshUser: () => Promise<UserSession | null>;
+  completeInstall: (user: UserSession, token?: string) => void;
   resetToInstall: () => void;
 }
 
@@ -30,6 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [needsInstall, setNeedsInstall] = useState<boolean>(false);
   const [user, setUser] = useState<UserSession | null>(null);
+  const [token, setToken] = useState<string | null>(null);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -50,23 +53,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return false;
   };
 
-  useEffect(() => {
-    // Check local storage for session on mount
-    const session = localStorage.getItem('anteiku_session');
-    if (session) {
-      try {
-        const parsed = JSON.parse(session);
-        setIsAuthenticated(true);
-        setUser(parsed);
-      } catch (e) {
-        localStorage.removeItem('anteiku_session');
-      }
-    }
+  /**
+   * Verify session with JWT and fetch fresh user details directly from database
+   */
+  const verifySessionWithToken = async (authToken: string): Promise<UserSession | null> => {
+    try {
+      const res = await fetch(`${apiUrl}/api/auth/me`, {
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
 
-    // Check if the system requires installation
-    checkInstallStatus().finally(() => {
+      if (!res.ok) {
+        return null;
+      }
+
+      const data = await res.json();
+      if (data.success && data.user) {
+        return data.user;
+      }
+      return null;
+    } catch (err) {
+      console.warn('Session verification network error:', err);
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    const initializeAuth = async () => {
+      // Clean legacy unverified session data
+      localStorage.removeItem('anteiku_session');
+
+      // Check for JWT token
+      const savedToken = localStorage.getItem('anteiku_token');
+      if (savedToken) {
+        // ALWAYS fetch fresh user details from database ("her seferinde db'den al verileri")
+        const freshUser = await verifySessionWithToken(savedToken);
+        if (freshUser) {
+          setToken(savedToken);
+          setUser(freshUser);
+          setIsAuthenticated(true);
+        } else {
+          // Token expired or invalid, or user removed from DB
+          localStorage.removeItem('anteiku_token');
+          setToken(null);
+          setUser(null);
+          setIsAuthenticated(false);
+        }
+      } else {
+        setToken(null);
+        setUser(null);
+        setIsAuthenticated(false);
+      }
+
+      // Check if system requires initial setup
+      await checkInstallStatus();
       setIsLoading(false);
-    });
+    };
+
+    initializeAuth();
   }, []);
 
   useEffect(() => {
@@ -91,16 +136,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const data = await res.json();
-      if (data.success) {
+      if (data.success && data.token) {
+        const receivedToken = data.token;
+        localStorage.setItem('anteiku_token', receivedToken);
+        localStorage.removeItem('anteiku_session');
+        setToken(receivedToken);
+
         const userObj: UserSession = data.user || {
           name: username,
           username,
           email: `${username}@anteiku.game`,
           pp: '/pp/1791626085933.webp',
         };
-        localStorage.setItem('anteiku_session', JSON.stringify(userObj));
-        setIsAuthenticated(true);
         setUser(userObj);
+        setIsAuthenticated(true);
         router.push('/dashboard');
         return true;
       }
@@ -111,8 +160,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const completeInstall = (userObj: UserSession) => {
-    localStorage.setItem('anteiku_session', JSON.stringify(userObj));
+  const refreshUser = async (): Promise<UserSession | null> => {
+    const currentToken = token || localStorage.getItem('anteiku_token');
+    if (!currentToken) return null;
+    const freshUser = await verifySessionWithToken(currentToken);
+    if (freshUser) {
+      setUser(freshUser);
+      setIsAuthenticated(true);
+      return freshUser;
+    } else {
+      logout();
+      return null;
+    }
+  };
+
+  const completeInstall = (userObj: UserSession, initialToken?: string) => {
+    if (initialToken) {
+      localStorage.setItem('anteiku_token', initialToken);
+      setToken(initialToken);
+    }
+    localStorage.removeItem('anteiku_session');
     setIsAuthenticated(true);
     setUser(userObj);
     setNeedsInstall(false);
@@ -120,7 +187,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const resetToInstall = () => {
+    localStorage.removeItem('anteiku_token');
     localStorage.removeItem('anteiku_session');
+    setToken(null);
     setIsAuthenticated(false);
     setUser(null);
     setNeedsInstall(true);
@@ -128,7 +197,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    localStorage.removeItem('anteiku_token');
     localStorage.removeItem('anteiku_session');
+    setToken(null);
     setIsAuthenticated(false);
     setUser(null);
     router.push('/login');
@@ -141,9 +212,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         needsInstall,
         user,
+        token,
         login,
         logout,
         checkInstallStatus,
+        refreshUser,
         completeInstall,
         resetToInstall,
       }}

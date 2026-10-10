@@ -36,7 +36,12 @@ export default function DashboardPage() {
   const fetchFailedLogs = async () => {
     setLoadingLogs(true);
     try {
-      const res = await fetch(`${apiUrl}/api/dashboard/failed-logins`);
+      const token = typeof window !== 'undefined' ? localStorage.getItem('anteiku_token') : null;
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      const res = await fetch(`${apiUrl}/api/dashboard/failed-logins`, { headers });
       if (res.ok) {
         const data = await res.json();
         if (data.success && Array.isArray(data.logs)) {

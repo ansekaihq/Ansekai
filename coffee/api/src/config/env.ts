@@ -14,6 +14,8 @@ dotenv.config();
 export const config = {
   port: Number(process.env.PORT) || 4000,
   host: process.env.HOST || '0.0.0.0',
+  jwtSecret: process.env.JWT_SECRET || 'anteiku_jwt_super_secret_session_key_2026',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   scylla: {
     host: process.env.scylla_host || '127.0.0.1',
     port: process.env.scylla_port ? Number(process.env.scylla_port) : 9042,

@@ -3,6 +3,7 @@ import { getKeyspaceClient } from '../../db/scylla.js';
 import { verifyPassword } from '../../utils/crypto.js';
 import { config } from '../../config/env.js';
 import { getSecuritySettings } from '../install/install.service.js';
+import { signUserToken } from '../../utils/jwt.js';
 
 export interface LoginCredentials {
   username?: string;
@@ -11,6 +12,7 @@ export interface LoginCredentials {
 
 export interface AuthResult {
   success: boolean;
+  token?: string;
   user?: {
     name: string;
     username: string;
@@ -297,8 +299,11 @@ export async function authenticateStaff(
 
       if (isValid) {
         loginAttempts.delete(trackerKey);
+        // Only username is stored inside the token payload
+        const token = signUserToken(row['username']);
         return {
           success: true,
+          token,
           user: {
             name: row['username'],
             username: row['username'],
@@ -324,8 +329,11 @@ export async function authenticateStaff(
 
   if (username === envUsername && password === envPassword) {
     loginAttempts.delete(trackerKey);
+    // Only username is stored inside the token payload
+    const token = signUserToken(envUsername);
     return {
       success: true,
+      token,
       user: {
         name: envUsername,
         username: envUsername,
@@ -340,3 +348,49 @@ export async function authenticateStaff(
     error: recordFailedAttempt(),
   };
 }
+
+/**
+ * Fetch fresh user details directly from ScyllaDB on every request/session verification.
+ * Strictly adheres to requirement: "her seferinde db'den al verileri".
+ */
+export async function getUserByUsername(username: string): Promise<{
+  name: string;
+  username: string;
+  email: string;
+  pp: string;
+} | null> {
+  const cleanUsername = username?.trim();
+  if (!cleanUsername) return null;
+
+  // 1. Fetch user data directly from ScyllaDB 'staff' table
+  try {
+    const keyspaceClient = await getKeyspaceClient();
+    const query = 'SELECT username, email, pp FROM staff WHERE username = ?';
+    const result = await keyspaceClient.execute(query, [cleanUsername], { prepare: true });
+    const row = result.first();
+    if (row) {
+      return {
+        name: row['username'],
+        username: row['username'],
+        email: row['email'] || `${row['username']}@anteiku.game`,
+        pp: row['pp'] || '/pp/1791626085933.webp',
+      };
+    }
+  } catch (dbErr: any) {
+    console.warn('[ScyllaDB User Query Warning]:', dbErr?.message);
+  }
+
+  // 2. Fallback for env administrator credentials
+  const envUsername = config.panel.username.trim();
+  if (cleanUsername === envUsername) {
+    return {
+      name: envUsername,
+      username: envUsername,
+      email: `${envUsername}@anteiku.game`,
+      pp: '/pp/1791626085933.webp',
+    };
+  }
+
+  return null;
+}
+
