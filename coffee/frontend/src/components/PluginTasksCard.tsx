@@ -4,16 +4,16 @@ import { CheckCircle2, Circle } from 'lucide-react';
 
 export default function PluginTasksCard() {
   const tasks = [
-    { title: 'Anti-Cheat Plugin Güncellendi', time: '14:20', completed: true },
-    { title: 'Ekonomi Modülü Yapılandırıldı', time: '12:15', completed: true },
-    { title: 'PvP Rank Sistemi Entegre Edilecek', time: 'Yakında', completed: false },
-    { title: 'Discord Webhook Eventleri Devrede', time: 'Devam ediyor', completed: false },
+    { title: 'Anti-Cheat Module Updated', time: '14:20', completed: true },
+    { title: 'Economy Engine Configured', time: '12:15', completed: true },
+    { title: 'PvP Rating Pipeline Integration', time: 'Pending', completed: false },
+    { title: 'Discord Webhook Dispatcher', time: 'Running', completed: false },
   ];
 
   return (
     <div className="card card-dark" style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '16px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontWeight: '700', fontSize: '16px' }}>Plugin Görevleri</span>
+        <span style={{ fontWeight: '700', fontSize: '16px' }}>Plugin Runtime Tasks</span>
         <span className="badge badge-yellow">2 / 4</span>
       </div>
 
@@ -22,7 +22,7 @@ export default function PluginTasksCard() {
           <div key={idx} style={{ 
             display: 'flex', 
             alignItems: 'center', 
-            justify: 'space-between',
+            justifyContent: 'space-between',
             background: 'rgba(255, 255, 255, 0.07)', 
             padding: '12px 14px', 
             borderRadius: '14px' 

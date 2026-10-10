@@ -7,10 +7,10 @@ export default function ServerStatsCard() {
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '20px' }}>
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748b' }}>Sunucu Yükü</span>
+          <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748b' }}>Server Load</span>
           <ArrowUpRight size={18} color="#64748b" />
         </div>
-        <div style={{ fontSize: '28px', fontWeight: 800, color: '#0f172a' }}>%42.5</div>
+        <div style={{ fontSize: '28px', fontWeight: 800, color: '#0f172a' }}>42.5%</div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', height: '60px', marginTop: '16px' }}>
           {[30, 45, 25, 60, 40, 75, 42].map((height, i) => (
             <div 
@@ -28,7 +28,7 @@ export default function ServerStatsCard() {
 
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748b' }}>Ortalama Ping</span>
+          <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748b' }}>Average Latency</span>
           <Clock size={18} color="#64748b" />
         </div>
         <div style={{ fontSize: '28px', fontWeight: 800, color: '#0f172a' }}>18 ms</div>
@@ -41,11 +41,11 @@ export default function ServerStatsCard() {
             borderTopColor: '#0f172a',
             display: 'flex', 
             alignItems: 'center', 
-            justify: 'center',
+            justifyContent: 'center',
             fontSize: '12px',
             fontWeight: 700
           }}>
-            Stabil
+            Optimal
           </div>
         </div>
       </div>

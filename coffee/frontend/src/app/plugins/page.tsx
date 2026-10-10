@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Package, Download, CheckCircle, AlertCircle, ToggleLeft, ToggleRight, Search } from 'lucide-react';
+import { Package, Search, Download } from 'lucide-react';
 
 interface PluginItem {
   id: string;
@@ -19,52 +19,52 @@ export default function PluginsPage() {
     {
       id: '1',
       name: 'Anteiku Anti-Cheat Core',
-      category: 'Güvenlik',
+      category: 'Security',
       version: 'v3.1.0',
-      author: 'Anteiku Dev Team',
+      author: 'Anteiku Engineering',
       status: 'active',
       downloads: 4850,
-      description: 'Hile tespit motoru, hafıza tarayıcı ve otomatik ban sistemi.'
+      description: 'Heuristic anomaly detection engine, memory scanner, and automated quarantine policy.'
     },
     {
       id: '2',
       name: 'Economy & Trading Manager',
-      category: 'Ekonomi',
+      category: 'Economy',
       version: 'v1.8.4',
-      author: 'Anteiku Dev Team',
+      author: 'Anteiku Engineering',
       status: 'active',
       downloads: 3200,
-      description: 'Oyuncular arası takas, pazar yeri ve sanal para birimi yönetimi.'
+      description: 'Peer-to-peer exchange mechanisms, marketplace order books, and virtual currency ledger.'
     },
     {
       id: '3',
       name: 'Custom Inventory & Loot',
-      category: 'Oynanış',
+      category: 'Gameplay',
       version: 'v2.0.1',
       author: 'Community',
       status: 'inactive',
       downloads: 1940,
-      description: 'Özelleştirilebilir envanter slotları ve dinamik loot kutuları.'
+      description: 'Configurable inventory containers, weighted drop tables, and runtime loot generation.'
     },
     {
       id: '4',
       name: 'Discord Live Sync',
-      category: 'Entegrasyon',
+      category: 'Integration',
       version: 'v1.4.0',
-      author: 'Anteiku Dev Team',
+      author: 'Anteiku Engineering',
       status: 'active',
       downloads: 5120,
-      description: 'Discord sunucusu ile rol eşitleme ve anlık log yayınlama.'
+      description: 'Guild role synchronization, audit event dispatching, and webhook notifications.'
     },
     {
       id: '5',
       name: 'Leaderboard & Ranking',
-      category: 'İstatistik',
+      category: 'Telemetry',
       version: 'v2.2.0',
       author: 'Community',
       status: 'inactive',
       downloads: 2890,
-      description: 'Sezonluk liderlik tablosu ve sıralama ödülleri dağıtım aracı.'
+      description: 'Seasonal ladder indexing, MMR calculation algorithms, and payout distribution routines.'
     }
   ]);
 
@@ -80,9 +80,9 @@ export default function PluginsPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <h1 className="welcome-title">Plugins Yönetimi</h1>
+          <h1 className="welcome-title">Plugin Management</h1>
           <p style={{ color: '#64748b', fontSize: '14px', marginTop: '4px' }}>
-            Oyun sunucunuza yüklü olan eklentileri aktif/pasif edin veya yönetin.
+            Monitor and toggle active runtime extensions across game server nodes.
           </p>
         </div>
 
@@ -90,7 +90,7 @@ export default function PluginsPage() {
           <Search size={18} color="#64748b" />
           <input 
             type="text" 
-            placeholder="Plugin ara..." 
+            placeholder="Search plugins..." 
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: '14px' }}
@@ -114,7 +114,7 @@ export default function PluginsPage() {
                 </div>
 
                 <span className={`badge ${plugin.status === 'active' ? 'badge-green' : 'badge-yellow'}`}>
-                  {plugin.status === 'active' ? 'Aktif' : 'Pasif'}
+                  {plugin.status === 'active' ? 'Active' : 'Inactive'}
                 </span>
               </div>
 
@@ -126,7 +126,7 @@ export default function PluginsPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(0,0,0,0.06)', paddingTop: '14px', marginTop: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#64748b' }}>
                 <Download size={14} />
-                <span>{plugin.downloads} İndirme</span>
+                <span>{plugin.downloads} Deployments</span>
               </div>
 
               <button 
@@ -146,7 +146,7 @@ export default function PluginsPage() {
                   transition: 'all 0.2s ease'
                 }}
               >
-                {plugin.status === 'active' ? 'Devre Dışı Bırak' : 'Etkinleştir'}
+                {plugin.status === 'active' ? 'Disable' : 'Enable'}
               </button>
             </div>
           </div>

@@ -1,13 +1,61 @@
 'use client';
 
+import { useState, useEffect } from 'react';
 import HeaderBanner from '@/components/HeaderBanner';
 import { 
   ArrowUpRight, Play, Pause, RefreshCw, ChevronDown, 
   Database, Trophy, ShieldAlert, Server, 
-  Users, ShoppingCart, AlertTriangle, Key
+  Users, ShoppingCart, AlertTriangle, Key,
+  Lock, ShieldCheck, Activity, KeyRound
 } from 'lucide-react';
 
+interface DbLogRecord {
+  id: string;
+  page?: string;
+  key?: string;
+  value?: string;
+  ip?: string;
+  clientIp?: string;
+  userAgent?: string;
+  created?: string;
+  username: string;
+  attempt?: number;
+  maxAttempts?: number;
+  isRateLimited?: boolean;
+  formattedTime?: string;
+  reason: string;
+}
+
 export default function DashboardPage() {
+  const [failedLogs, setFailedLogs] = useState<DbLogRecord[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState<boolean>(false);
+  const [activeTelemetryTab, setActiveTelemetryTab] = useState<'failed_logins' | 'all_telemetry'>('failed_logins');
+
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+
+  const fetchFailedLogs = async () => {
+    setLoadingLogs(true);
+    try {
+      const res = await fetch(`${apiUrl}/api/dashboard/failed-logins`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.logs)) {
+          setFailedLogs(data.logs);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to fetch failed login telemetry:', err);
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchFailedLogs();
+    const interval = setInterval(fetchFailedLogs, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
       <HeaderBanner />
@@ -145,9 +193,9 @@ export default function DashboardPage() {
           {/* Schedule Calendar Widget (Game Backend Events) */}
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '16px', flex: 1 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 600, color: '#64748b', alignItems: 'center' }}>
-              <span>Bugün</span>
-              <span style={{ color: '#111827', fontWeight: 800, fontSize: '15px' }}>Planlı Oyun Etkinlikleri</span>
-              <span>Yarın</span>
+              <span>Today</span>
+              <span style={{ color: '#111827', fontWeight: 800, fontSize: '15px' }}>Scheduled Server Events</span>
+              <span>Tomorrow</span>
             </div>
             
             <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', gap: '24px', marginTop: '16px' }}>
@@ -332,44 +380,211 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Anteiku Detailed Live Logs (Dark Panel) */}
+          {/* Anteiku Security Audit & Live Telemetry (Dark Panel) */}
           <div className="card-dark" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '16px', fontWeight: 700 }}>Server Live Telemetry</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#facc15' }}>
-                <span style={{ width: '6px', height: '6px', background: '#facc15', borderRadius: '50%' }} />
-                Live Sync
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <ShieldAlert size={17} color="#ef4444" />
+                <span style={{ fontSize: '16px', fontWeight: 700, color: '#f8fafc' }}>Security Telemetry</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={fetchFailedLogs}
+                  title="Refresh Security Logs"
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    borderRadius: '50%',
+                    width: '28px',
+                    height: '28px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    color: '#94a3b8',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  <RefreshCw size={13} className={loadingLogs ? 'spin-anim' : ''} />
+                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, color: '#facc15' }}>
+                  <span style={{ width: '6px', height: '6px', background: '#facc15', borderRadius: '50%' }} />
+                  Live Sync
+                </div>
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', marginTop: '4px' }}>
-              {[
-                { title: 'Leaderboard_Reset_Hook', desc: 'Lua script executed successfully', time: '14:00:02', icon: Trophy, status: 'success' },
-                { title: 'Matchmaker_Ticket_Timeout', desc: 'Player ID: 48f2a... dropped', time: '14:01:15', icon: AlertTriangle, status: 'warning' },
-                { title: 'Agones_Fleet_Allocated', desc: 'Server ID: eu-game-42 started', time: '14:02:45', icon: Server, status: 'success' },
-                { title: 'IAP_Validation_Failed', desc: 'Receipt signature mismatch (Apple)', time: '14:05:12', icon: ShieldAlert, status: 'error' },
-                { title: 'DB_Replication_Sync', desc: 'CockroachDB Region: US-East synced', time: '14:08:30', icon: Database, status: 'success' },
-                { title: 'RPC_Custom_Match_Create', desc: 'Payload size: 2.4KB', time: '14:10:05', icon: Key, status: 'success' }
-              ].map((item, i) => {
-                const IconComp = item.icon;
-                const statusColor = item.status === 'success' ? '#22c55e' : item.status === 'warning' ? '#facc15' : '#ef4444';
-                
-                return (
-                  <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                      <div style={{ background: 'rgba(255,255,255,0.08)', padding: '8px', borderRadius: '10px' }}>
-                        <IconComp size={16} color={statusColor} />
-                      </div>
-                      <div>
-                        <div style={{ fontSize: '13px', fontWeight: 600, color: '#f8fafc' }}>{item.title}</div>
-                        <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>{item.desc}</div>
-                      </div>
-                    </div>
-                    <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600, whiteSpace: 'nowrap' }}>{item.time}</span>
-                  </div>
-                );
-              })}
+            {/* View Mode Switcher Pills */}
+            <div style={{
+              display: 'flex',
+              gap: '4px',
+              background: 'rgba(255,255,255,0.04)',
+              padding: '4px',
+              borderRadius: '100px',
+              border: '1px solid rgba(255,255,255,0.06)',
+            }}>
+              <button
+                type="button"
+                onClick={() => setActiveTelemetryTab('failed_logins')}
+                style={{
+                  flex: 1,
+                  padding: '6px 14px',
+                  borderRadius: '100px',
+                  border: 'none',
+                  background: activeTelemetryTab === 'failed_logins' ? '#ef4444' : 'transparent',
+                  color: activeTelemetryTab === 'failed_logins' ? '#ffffff' : '#94a3b8',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                <ShieldAlert size={12} />
+                <span>Failed Logins ({failedLogs.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTelemetryTab('all_telemetry')}
+                style={{
+                  flex: 1,
+                  padding: '6px 14px',
+                  borderRadius: '100px',
+                  border: 'none',
+                  background: activeTelemetryTab === 'all_telemetry' ? 'rgba(255,255,255,0.1)' : 'transparent',
+                  color: activeTelemetryTab === 'all_telemetry' ? '#ffffff' : '#94a3b8',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                <Server size={12} />
+                <span>System Events</span>
+              </button>
             </div>
+
+            {/* Content List with spacious, elegant row layout */}
+            {activeTelemetryTab === 'failed_logins' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', flex: 1, marginTop: '2px' }}>
+                {failedLogs.length === 0 ? (
+                  <div style={{
+                    padding: '36px 16px',
+                    textAlign: 'center',
+                    color: '#94a3b8',
+                    fontSize: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '10px',
+                  }}>
+                    <ShieldCheck size={32} color="#22c55e" />
+                    <span style={{ fontWeight: 700, color: '#f8fafc' }}>No Failed Logins</span>
+                    <span style={{ fontSize: '11px', color: '#64748b', maxWidth: '240px', lineHeight: 1.5 }}>
+                      All login attempts are passing security validation or rate limit is clear.
+                    </span>
+                  </div>
+                ) : (
+                  failedLogs.map((log) => {
+                    const isLocked = log.isRateLimited;
+                    return (
+                      <div
+                        key={log.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          justifyContent: 'space-between',
+                          gap: '12px',
+                          paddingBottom: '14px',
+                          borderBottom: '1px solid rgba(255,255,255,0.05)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', minWidth: 0 }}>
+                          <div style={{
+                            width: '32px',
+                            height: '32px',
+                            borderRadius: '10px',
+                            background: isLocked ? 'rgba(239, 68, 68, 0.16)' : 'rgba(249, 115, 22, 0.14)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}>
+                            {isLocked ? <Lock size={15} color="#ef4444" /> : <ShieldAlert size={15} color="#f97316" />}
+                          </div>
+
+                          <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '13px', fontWeight: 700, color: '#f8fafc' }}>
+                                {log.username}
+                              </span>
+                              <span style={{
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                padding: '1px 7px',
+                                borderRadius: '100px',
+                                background: isLocked ? 'rgba(239, 68, 68, 0.2)' : 'rgba(249, 115, 22, 0.18)',
+                                color: isLocked ? '#fca5a5' : '#fdba74',
+                                letterSpacing: '0.2px',
+                              }}>
+                                {isLocked ? '429 Locked' : `Attempt ${log.attempt}/${log.maxAttempts}`}
+                              </span>
+                            </div>
+
+                            <div style={{ fontSize: '11px', color: '#94a3b8', lineHeight: 1.4 }}>
+                              <span style={{ color: '#cbd5e1', fontFamily: 'monospace' }}>{log.ip || log.clientIp}</span>
+                              <span style={{ color: '#475569', margin: '0 6px' }}>•</span>
+                              <span style={{ color: '#64748b' }}>{log.reason}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, whiteSpace: 'nowrap', paddingTop: '1px' }}>
+                          {log.formattedTime}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginTop: '4px' }}>
+                {[
+                  { title: 'Leaderboard_Reset_Hook', desc: 'Lua script executed successfully', time: '14:00:02', icon: Trophy, status: 'success' },
+                  { title: 'Matchmaker_Ticket_Timeout', desc: 'Player ID: 48f2a... dropped', time: '14:01:15', icon: AlertTriangle, status: 'warning' },
+                  { title: 'Agones_Fleet_Allocated', desc: 'Server ID: eu-game-42 started', time: '14:02:45', icon: Server, status: 'success' },
+                  { title: 'RPC_Custom_Match_Create', desc: 'Payload size: 2.4KB', time: '14:10:05', icon: Key, status: 'success' }
+                ].map((item, i) => {
+                  const IconComp = item.icon;
+                  const statusColor = item.status === 'success' ? '#22c55e' : item.status === 'warning' ? '#facc15' : '#ef4444';
+                  
+                  return (
+                    <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                        <div style={{ background: 'rgba(255,255,255,0.08)', width: '32px', height: '32px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <IconComp size={15} color={statusColor} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '13px', fontWeight: 600, color: '#f8fafc' }}>{item.title}</div>
+                          <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>{item.desc}</div>
+                        </div>
+                      </div>
+                      <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, whiteSpace: 'nowrap' }}>{item.time}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>

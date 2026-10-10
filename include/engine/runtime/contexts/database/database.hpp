@@ -33,14 +33,14 @@ namespace engine::runtime::contexts::database
             const int64_t* data;
             size_t size;
         };
-        int64_t     ReadAsI64(std::string path); // Read As I64
+        I64         ReadAsI64(std::string path); // Read As I64
 
         struct Bool 
         {
             const bool* data;
             size_t size;
         };
-        bool        ReadAsBool(std::string path); // Read As Bool
+        Bool        ReadAsBool(std::string path); // Read As Bool
         // clang-format on
 
         /**

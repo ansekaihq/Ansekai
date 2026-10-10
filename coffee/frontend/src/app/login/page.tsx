@@ -7,13 +7,22 @@ export default function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const { login } = useAuth();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const success = login(username, password);
-    if (!success) {
-      setError('Invalid username or password (Hint: 1 & 1)');
+    setError('');
+    setSubmitting(true);
+    try {
+      const success = await login(username, password);
+      if (!success) {
+        setError('Invalid username or password');
+      }
+    } catch {
+      setError('An error occurred during sign in');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -48,7 +57,7 @@ export default function LoginPage() {
                   type="text" 
                   value={username} onChange={(e) => setUsername(e.target.value)} required
                   style={{ width: '100%', padding: '16px 20px', borderRadius: '100px', border: '1px solid rgba(0,0,0,0.05)', outline: 'none', fontSize: '14px', background: 'rgba(255,255,255,0.9)', color: '#1e293b', fontWeight: 600, boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.02)' }}
-                  placeholder="e.g. 1"
+                  placeholder="Enter username"
                 />
               </div>
 
@@ -62,8 +71,8 @@ export default function LoginPage() {
                 />
               </div>
 
-              <button type="submit" style={{ width: '100%', padding: '16px', borderRadius: '100px', border: 'none', background: '#facc15', color: '#1e293b', fontWeight: 800, fontSize: '15px', cursor: 'pointer', marginTop: '12px', boxShadow: '0 4px 14px rgba(250, 204, 21, 0.4)', transition: 'all 0.2s' }}>
-                Submit
+              <button type="submit" disabled={submitting} style={{ width: '100%', padding: '16px', borderRadius: '100px', border: 'none', background: '#facc15', color: '#1e293b', fontWeight: 800, fontSize: '15px', cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.7 : 1, marginTop: '12px', boxShadow: '0 4px 14px rgba(250, 204, 21, 0.4)', transition: 'all 0.2s' }}>
+                {submitting ? 'Signing in...' : 'Submit'}
               </button>
             </form>
           </div>
