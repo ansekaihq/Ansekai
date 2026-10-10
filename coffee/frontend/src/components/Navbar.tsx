@@ -2,12 +2,39 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { Settings, Bell, User as UserIcon, LogOut } from 'lucide-react';
+import { getAvatarUrl } from '@/lib/avatar';
+import { Settings, Bell, User as UserIcon, LogOut, ChevronDown } from 'lucide-react';
 
 export default function Navbar() {
   const pathname = usePathname();
   const { user, logout } = useAuth();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setIsMenuOpen(false);
+      }
+    };
+
+    if (isMenuOpen) {
+      document.addEventListener('mousedown', handleOutsideClick);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
+  }, [isMenuOpen]);
+
+  // Close dropdown when pathname changes
+  useEffect(() => {
+    setIsMenuOpen(false);
+  }, [pathname]);
+
+  const avatarUrl = getAvatarUrl(user?.pp);
 
   return (
     <nav className="navbar">
@@ -35,44 +62,82 @@ export default function Navbar() {
       </div>
 
       <div className="nav-actions">
-        {user?.pp ? (
-          <Link 
-            href="/settings"
-            title={user.username || user.name}
-            style={{ 
-              width: '36px', 
-              height: '36px', 
-              borderRadius: '10px', 
-              backgroundImage: `url(${user.pp})`, 
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-              border: '1.5px solid rgba(255, 255, 255, 0.8)',
-              boxShadow: '0 2px 8px rgba(0, 0, 0, 0.08)',
-              display: 'inline-block',
-              flexShrink: 0,
-              cursor: 'pointer',
-              transition: 'transform 0.15s ease',
-            }} 
-          />
-        ) : (
-          <button className="icon-btn" title="User Profile" style={{ borderRadius: '10px' }}>
-            <UserIcon size={18} />
-          </button>
-        )}
-        <Link
-          href="/settings"
-          className={`icon-btn ${pathname === '/settings' ? 'active' : ''}`}
-          title="Settings"
-          style={{ textDecoration: 'none' }}
-        >
-          <Settings size={18} />
-        </Link>
-        <button className="icon-btn" title="Notifications">
+        {/* Notifications Icon Button */}
+        <button className="icon-btn" title="Bildirimler">
           <Bell size={18} />
         </button>
-        <button className="icon-btn" onClick={logout} title="Sign Out">
-          <LogOut size={18} color="#ef4444" />
-        </button>
+
+        {/* Profile Dropdown Area */}
+        <div className="profile-dropdown-container" ref={menuRef}>
+          <button
+            type="button"
+            className={`profile-avatar-btn ${isMenuOpen ? 'active' : ''}`}
+            onClick={() => setIsMenuOpen(!isMenuOpen)}
+            title={user?.username || user?.name || 'Hesabım'}
+            style={{
+              backgroundImage: `url("${avatarUrl}")`,
+            }}
+          >
+            {!user?.pp && <UserIcon size={18} color="#475569" />}
+          </button>
+
+          {/* Popover Dropdown Menu */}
+          {isMenuOpen && (
+            <div className="profile-popover">
+              {/* User Header Summary */}
+              <div className="popover-user-info">
+                <div
+                  className="popover-user-avatar"
+                  style={{
+                    backgroundImage: `url("${avatarUrl}")`,
+                  }}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="popover-user-name">
+                    {user?.name || user?.username || 'Staff'}
+                  </div>
+                  <div className="popover-user-email">
+                    {user?.email || 'staff@anteiku.game'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Menu Links */}
+              <Link
+                href="/profile"
+                className="popover-item"
+                onClick={() => setIsMenuOpen(false)}
+              >
+                <UserIcon size={16} />
+                <span>Profilim</span>
+              </Link>
+
+              <Link
+                href="/settings"
+                className="popover-item"
+                onClick={() => setIsMenuOpen(false)}
+              >
+                <Settings size={16} />
+                <span>Site Ayarları</span>
+              </Link>
+
+              <div className="popover-divider" />
+
+              {/* Logout Button */}
+              <button
+                type="button"
+                className="popover-item danger"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  logout();
+                }}
+              >
+                <LogOut size={16} />
+                <span>Çıkış Yap</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </nav>
   );

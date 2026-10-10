@@ -1,0 +1,7 @@
+# LLM Access & Scraper Policy
+# Domain: Anteiku Private Dashboard & Server Infrastructure
+
+User-agent: *
+Disallow: /
+
+Policy: All automated AI scraping, LLM model training, ingestion, caching, and evaluation of any assets, endpoints, or data on this origin are strictly forbidden. This application is an internal, non-public administrative panel.

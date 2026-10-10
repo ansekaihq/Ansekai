@@ -1,8 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
-import { Database, ShieldAlert, KeyRound, AlertTriangle, X, User } from 'lucide-react';
+import { getAvatarUrl } from '@/lib/avatar';
+import { Database, ShieldAlert, KeyRound, AlertTriangle, X, User, ArrowRight } from 'lucide-react';
 
 export default function SettingsPage() {
   const { user, token, resetToInstall } = useAuth();
@@ -179,7 +181,7 @@ export default function SettingsPage() {
               width: '64px',
               height: '64px',
               borderRadius: '20px',
-              backgroundImage: user?.pp ? `url(${user.pp})` : 'none',
+              backgroundImage: user?.pp ? `url(${getAvatarUrl(user.pp)})` : 'none',
               backgroundSize: 'cover',
               backgroundPosition: 'center',
               backgroundColor: '#f1f5f9',
@@ -192,7 +194,7 @@ export default function SettingsPage() {
               {!user?.pp && <User size={28} color="#64748b" />}
             </div>
 
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
                   {user?.username || user?.name || 'Administrator'}
@@ -209,6 +211,22 @@ export default function SettingsPage() {
               <div style={{ fontSize: '13px', color: '#64748b', marginTop: '2px' }}>
                 {user?.email || 'admin@anteiku.game'}
               </div>
+              <Link
+                href="/profile"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: '#0f172a',
+                  textDecoration: 'none',
+                  marginTop: '8px',
+                }}
+              >
+                <span>Profilim & Şifre Değiştir</span>
+                <ArrowRight size={13} />
+              </Link>
             </div>
           </div>
 

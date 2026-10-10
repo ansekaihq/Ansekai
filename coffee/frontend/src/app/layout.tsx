@@ -136,6 +136,11 @@ export default function RootLayout({
       <head>
         <title>Anteiku - Management Dashboard</title>
         <meta name="description" content="Anteiku Game Backend & Plugins Management Dashboard" />
+        <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, nocache, notranslate" />
+        <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
+        <meta name="bingbot" content="noindex, nofollow, noarchive, nosnippet" />
+        <meta name="slurp" content="noindex, nofollow" />
+        <meta name="referrer" content="no-referrer" />
       </head>
       <body>
         <AuthProvider>

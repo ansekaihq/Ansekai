@@ -30,9 +30,9 @@ export interface SetupInput {
  */
 export async function getAvailableAvatars(): Promise<string[]> {
   const possibleDirs = [
-    path.resolve(process.cwd(), '../frontend/public/pp'),
-    path.resolve(process.cwd(), 'frontend/public/pp'),
-    path.resolve(process.cwd(), '../../coffee/frontend/public/pp'),
+    path.resolve(process.cwd(), 'uploads/pp'),
+    path.resolve(process.cwd(), 'api/uploads/pp'),
+    path.resolve(process.cwd(), '../api/uploads/pp'),
   ];
 
   for (const dir of possibleDirs) {

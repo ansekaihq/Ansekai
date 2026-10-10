@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
+import { getAvatarUrl } from '@/lib/avatar';
 import {
   Database,
   Shield,
@@ -2426,7 +2427,7 @@ export default function InstallPage() {
                             width: '56px',
                             height: '56px',
                             borderRadius: '18px',
-                            backgroundImage: `url(${av})`,
+                            backgroundImage: `url(${getAvatarUrl(av)})`,
                             backgroundSize: 'cover',
                             backgroundPosition: 'center',
                             cursor: 'pointer',
