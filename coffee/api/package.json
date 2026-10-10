@@ -1,7 +1,7 @@
 {
-  "name": "coffee-api",
+  "name": "anteiku-api",
   "version": "1.0.0",
-  "description": "Coffee Shop API built with Fastify & TypeScript",
+  "description": "Anteiku API built with Fastify & TypeScript",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -10,12 +10,15 @@
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
+    "@node-rs/argon2": "^2.2.2",
+    "cassandra-driver": "^4.10.0",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1"
   },
   "devDependencies": {
+    "@types/cassandra-driver": "^4.2.4",
     "@types/node": "^22.13.10",
-    "typescript": "^5.8.2",
-    "tsx": "^4.19.3"
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
   }
 }

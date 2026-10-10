@@ -1,14 +1,16 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
-import { COFFEE_MENU, ORDERS_DB } from './data.js';
-import { CreateOrderInput, Order } from './types.js';
+import { config } from './config/env.js';
+import { authRoutes } from './modules/auth/auth.routes.js';
+import { installRoutes } from './modules/install/install.routes.js';
+import { checkDatabaseState } from './db/metadata.js';
 
 const server = Fastify({
-  logger: true
+  logger: true,
 });
 
 server.register(cors, {
-  origin: '*'
+  origin: '*',
 });
 
 // Health check endpoint
@@ -16,78 +18,29 @@ server.get('/health', async () => {
   return { status: 'ok', timestamp: new Date().toISOString() };
 });
 
-// Get full coffee menu
-server.get('/api/coffee', async (request, reply) => {
-  const { category } = request.query as { category?: string };
-  if (category) {
-    return COFFEE_MENU.filter(c => c.category === category);
-  }
-  return COFFEE_MENU;
-});
-
-// Get single coffee item by ID
-server.get('/api/coffee/:id', async (request, reply) => {
-  const { id } = request.params as { id: string };
-  const coffee = COFFEE_MENU.find(c => c.id === id);
-  
-  if (!coffee) {
-    reply.status(404);
-    return { error: 'Coffee not found' };
-  }
-  
-  return coffee;
-});
-
-// Get all orders
-server.get('/api/orders', async () => {
-  return ORDERS_DB;
-});
-
-// Create new order
-server.post('/api/orders', async (request, reply) => {
-  const body = request.body as CreateOrderInput;
-
-  if (!body.customerName || !body.items || body.items.length === 0) {
-    reply.status(400);
-    return { error: 'customerName and at least one item are required' };
-  }
-
-  const orderItems = [];
-  let totalPrice = 0;
-
-  for (const item of body.items) {
-    const coffee = COFFEE_MENU.find(c => c.id === item.coffeeId);
-    if (!coffee) {
-      reply.status(400);
-      return { error: `Invalid coffee ID: ${item.coffeeId}` };
-    }
-    const quantity = item.quantity > 0 ? item.quantity : 1;
-    orderItems.push({ coffee, quantity });
-    totalPrice += coffee.price * quantity;
-  }
-
-  const newOrder: Order = {
-    id: `order-${Date.now()}`,
-    customerName: body.customerName,
-    items: orderItems,
-    totalPrice,
-    createdAt: new Date().toISOString(),
-    status: 'Pending'
-  };
-
-  ORDERS_DB.push(newOrder);
-
-  reply.status(201);
-  return newOrder;
-});
-
-const PORT = Number(process.env.PORT) || 4000;
-const HOST = process.env.HOST || '0.0.0.0';
+// Register modular routes
+server.register(authRoutes);
+server.register(installRoutes);
 
 const start = async () => {
   try {
-    await server.listen({ port: PORT, host: HOST });
-    console.log(`Server is running at http://localhost:${PORT}`);
+    await server.listen({ port: config.port, host: config.host });
+    console.log(`Anteiku API server running at http://localhost:${config.port}`);
+
+    // Perform non-blocking database state check on startup
+    checkDatabaseState()
+      .then((state) => {
+        if (!state.connected) {
+          console.warn(`[ScyllaDB] Not connected yet (${state.error || 'Connection refused'}). Install wizard will be available at /install when Scylla is ready.`);
+        } else if (state.needsInstall) {
+          console.log('[ScyllaDB] Connected. No staff users found or schema not yet initialized. Install wizard is required.');
+        } else {
+          console.log(`[ScyllaDB] Connected. Staff table found with ${state.staffCount} user(s).`);
+        }
+      })
+      .catch((err) => {
+        console.warn('[ScyllaDB Check Warning]:', err?.message);
+      });
   } catch (err) {
     server.log.error(err);
     process.exit(1);
