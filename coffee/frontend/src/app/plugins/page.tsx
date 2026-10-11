@@ -87,6 +87,40 @@ export default function PluginsPage() {
   const [showNewFolderModal, setShowNewFolderModal] = useState<boolean>(false);
   const [showNewScriptModal, setShowNewScriptModal] = useState<boolean>(false);
 
+  // Custom Confirmation Modal state
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    isDanger?: boolean;
+    onConfirm: () => void;
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    confirmLabel: 'Confirm',
+    isDanger: true,
+    onConfirm: () => {},
+  });
+
+  const openConfirmModal = (options: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    isDanger?: boolean;
+    onConfirm: () => void;
+  }) => {
+    setConfirmModal({
+      isOpen: true,
+      ...options,
+    });
+  };
+
+  const closeConfirmModal = () => {
+    setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+  };
+
   // New Plugin Form
   const [newPluginName, setNewPluginName] = useState('');
   const [newPluginPath, setNewPluginPath] = useState('');
@@ -198,26 +232,35 @@ export default function PluginsPage() {
     }
   };
 
-  // Delete plugin
-  const handleDeletePlugin = async (pluginId: string, e?: React.MouseEvent) => {
+  // Delete plugin with custom confirmation modal
+  const handleDeletePlugin = (pluginId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (!confirm('Are you sure you want to delete this plugin and all its files and scripts?')) {
-      return;
-    }
-    try {
-      const res = await fetch(`${apiUrl}/api/plugins/${pluginId}`, {
-        method: 'DELETE',
-      });
-      const data = await res.json();
-      if (data.success) {
-        setPlugins((prev) => prev.filter((p) => p.id !== pluginId));
-        if (activePlugin && activePlugin.id === pluginId) {
-          setActivePlugin(null);
+    const plugin = plugins.find((p) => p.id === pluginId);
+    const pluginName = plugin ? plugin.name : 'this plugin';
+
+    openConfirmModal({
+      title: 'Delete Plugin',
+      message: `Are you sure you want to delete "${pluginName}"? This will permanently delete the plugin, all its directories, and all associated Rust scripts from ScyllaDB.`,
+      confirmLabel: 'Delete Plugin',
+      isDanger: true,
+      onConfirm: async () => {
+        closeConfirmModal();
+        try {
+          const res = await fetch(`${apiUrl}/api/plugins/${pluginId}`, {
+            method: 'DELETE',
+          });
+          const data = await res.json();
+          if (data.success) {
+            setPlugins((prev) => prev.filter((p) => p.id !== pluginId));
+            if (activePlugin && activePlugin.id === pluginId) {
+              setActivePlugin(null);
+            }
+          }
+        } catch (err) {
+          console.error('Error deleting plugin:', err);
         }
-      }
-    } catch (err) {
-      console.error('Error deleting plugin:', err);
-    }
+      },
+    });
   };
 
   // Select script file and load content
@@ -426,28 +469,36 @@ export default function PluginsPage() {
     }
   };
 
-  // Delete File or Folder
-  const handleDeleteFileOrFolder = async (item: FileItem, e: React.MouseEvent) => {
+  // Delete File or Folder with custom confirmation modal
+  const handleDeleteFileOrFolder = (item: FileItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    const typeLabel = item.is_folder ? 'folder and all its files' : `Rust script "${item.name}"`;
-    if (!confirm(`Are you sure you want to delete this ${typeLabel}?`)) return;
+    const typeLabel = item.is_folder ? `folder "${item.name}" and all files inside it` : `Rust script "${item.name}"`;
 
-    try {
-      const res = await fetch(`${apiUrl}/api/plugins/${item.plugin}/files/${item.id}`, {
-        method: 'DELETE',
-      });
-      const data = await res.json();
-      if (data.success) {
-        setFiles((prev) => prev.filter((f) => f.id !== item.id && f.upfolder !== item.id));
-        if (selectedScriptFile && selectedScriptFile.id === item.id) {
-          setSelectedScriptFile(null);
-          setScriptContent('');
-          setSavedScriptContent('');
+    openConfirmModal({
+      title: item.is_folder ? 'Delete Folder' : 'Delete Rust Script',
+      message: `Are you sure you want to delete ${typeLabel}? This file and its code will be permanently removed from ScyllaDB.`,
+      confirmLabel: 'Delete',
+      isDanger: true,
+      onConfirm: async () => {
+        closeConfirmModal();
+        try {
+          const res = await fetch(`${apiUrl}/api/plugins/${item.plugin}/files/${item.id}`, {
+            method: 'DELETE',
+          });
+          const data = await res.json();
+          if (data.success) {
+            setFiles((prev) => prev.filter((f) => f.id !== item.id && f.upfolder !== item.id));
+            if (selectedScriptFile && selectedScriptFile.id === item.id) {
+              setSelectedScriptFile(null);
+              setScriptContent('');
+              setSavedScriptContent('');
+            }
+          }
+        } catch (err) {
+          console.error('Error deleting item:', err);
         }
-      }
-    } catch (err) {
-      console.error('Error deleting item:', err);
-    }
+      },
+    });
   };
 
   // Create Plugin
@@ -2327,6 +2378,103 @@ export default function PluginsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==========================================================
+          MODAL: CONFIRMATION / DELETE DIALOG
+          ========================================================== */}
+      {confirmModal.isOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.45)',
+            backdropFilter: 'blur(10px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+          }}
+          onClick={closeConfirmModal}
+        >
+          <div
+            className="card"
+            style={{
+              width: '440px',
+              maxWidth: '90vw',
+              padding: '28px',
+              background: '#ffffff',
+              boxShadow: '0 25px 60px rgba(0, 0, 0, 0.25)',
+              borderRadius: '26px',
+              border: '1px solid rgba(255, 255, 255, 0.9)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', marginBottom: '16px' }}>
+              <div
+                style={{
+                  width: '46px',
+                  height: '46px',
+                  borderRadius: '16px',
+                  background: confirmModal.isDanger ? 'rgba(239, 68, 68, 0.12)' : 'rgba(15, 23, 42, 0.08)',
+                  color: confirmModal.isDanger ? '#ef4444' : '#0f172a',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Trash2 size={22} />
+              </div>
+              <div>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                  {confirmModal.title}
+                </h3>
+                <p style={{ fontSize: '13.5px', color: '#64748b', marginTop: '6px', lineHeight: '1.55' }}>
+                  {confirmModal.message}
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '22px' }}>
+              <button
+                type="button"
+                onClick={closeConfirmModal}
+                style={{
+                  padding: '10px 18px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  background: '#f1f5f9',
+                  color: '#475569',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmModal.onConfirm}
+                style={{
+                  padding: '10px 22px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  background: confirmModal.isDanger ? '#ef4444' : '#0f172a',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  boxShadow: confirmModal.isDanger ? '0 4px 14px rgba(239, 68, 68, 0.3)' : 'none',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                {confirmModal.confirmLabel || 'Confirm'}
+              </button>
+            </div>
           </div>
         </div>
       )}
