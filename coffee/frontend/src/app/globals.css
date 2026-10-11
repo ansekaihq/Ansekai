@@ -367,7 +367,7 @@ html, body {
   }
 }
 
-.spin-anim {
+.spin-anim, .spin-icon {
   animation: spin 0.9s linear infinite;
 }
 
