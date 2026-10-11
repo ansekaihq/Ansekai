@@ -699,3 +699,52 @@ export async function deleteFileOrFolder(pluginIdStr: string, fileIdStr: string)
 
   return true;
 }
+
+/**
+ * Format Rust source code using system rustfmt
+ */
+export async function formatRustCode(
+  code: string
+): Promise<{ success: boolean; formatted?: string; error?: string }> {
+  const trimmed = code.trim();
+  if (!trimmed) {
+    return { success: true, formatted: code };
+  }
+
+  return new Promise((resolve) => {
+    try {
+      const { spawn } = require('child_process');
+      const child = spawn('/usr/bin/rustfmt', ['--emit', 'stdout']);
+      let stdout = '';
+      let stderr = '';
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf-8');
+      });
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf-8');
+      });
+
+      child.on('error', (err: any) => {
+        resolve({ success: false, error: `rustfmt error: ${err?.message || 'not found'}` });
+      });
+
+      child.on('close', (exitCode: number) => {
+        if (exitCode === 0 && stdout) {
+          resolve({ success: true, formatted: stdout });
+        } else {
+          resolve({
+            success: false,
+            error: stderr ? stderr.trim() : 'rustfmt syntax check failed.',
+          });
+        }
+      });
+
+      child.stdin.write(code);
+      child.stdin.end();
+    } catch (err: any) {
+      resolve({ success: false, error: err?.message || 'Failed to execute rustfmt' });
+    }
+  });
+}

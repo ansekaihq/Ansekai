@@ -24,7 +24,12 @@ import {
   Cpu,
   Layers,
   Sparkles,
+  ArrowLeft,
+  Copy,
+  Terminal,
+  Wand2,
 } from 'lucide-react';
+import RustCodeEditor from '@/components/RustCodeEditor';
 
 interface PluginItem {
   id: string;
@@ -74,6 +79,7 @@ export default function PluginsPage() {
   const [loadingContent, setLoadingContent] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
 
   // Modals state
   const [showNewPluginModal, setShowNewPluginModal] = useState<boolean>(false);
@@ -144,6 +150,14 @@ export default function PluginsPage() {
       const data = await res.json();
       if (data.success && Array.isArray(data.files)) {
         setFiles(data.files);
+        // Automatically select main.rs if available
+        const mainFile = data.files.find((f: FileItem) => !f.is_folder && f.name.toLowerCase() === 'main.rs');
+        if (mainFile) {
+          handleSelectScript(mainFile);
+        } else {
+          const firstFile = data.files.find((f: FileItem) => !f.is_folder);
+          if (firstFile) handleSelectScript(firstFile);
+        }
       }
     } catch (err) {
       console.error('Error fetching files:', err);
@@ -243,14 +257,52 @@ export default function PluginsPage() {
       const data = await res.json();
       if (data.success) {
         setSavedScriptContent(scriptContent);
-        setSaveMessage('Saved to ScyllaDB successfully.');
+        setSaveMessage('Saved to ScyllaDB');
         setTimeout(() => setSaveMessage(null), 3000);
       }
     } catch (err) {
       console.error('Error saving script:', err);
-      setSaveMessage('Failed to save changes.');
+      setSaveMessage('Failed to save');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  // Copy code to clipboard
+  const handleCopyCode = () => {
+    if (!scriptContent) return;
+    navigator.clipboard.writeText(scriptContent);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  // Format Rust code using rustfmt
+  const [isFormatting, setIsFormatting] = useState<boolean>(false);
+  const [formatMessage, setFormatMessage] = useState<string | null>(null);
+
+  const handleFormatRust = async () => {
+    if (!scriptContent || !scriptContent.trim()) return;
+    try {
+      setIsFormatting(true);
+      setFormatMessage(null);
+      const res = await fetch(`${apiUrl}/api/plugins/format-rust`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: scriptContent }),
+      });
+      const data = await res.json();
+      if (data.success && data.formatted) {
+        setScriptContent(data.formatted);
+        setFormatMessage('Formatted with rustfmt');
+        setTimeout(() => setFormatMessage(null), 3000);
+      } else if (data.error) {
+        setFormatMessage('Syntax check failed in rustfmt');
+        setTimeout(() => setFormatMessage(null), 4000);
+      }
+    } catch (err: any) {
+      console.error('Format error:', err);
+    } finally {
+      setIsFormatting(false);
     }
   };
 
@@ -493,225 +545,154 @@ export default function PluginsPage() {
 
   // Has unsaved script changes
   const hasUnsavedChanges = selectedScriptFile && scriptContent !== savedScriptContent;
+  const scriptLineCount = scriptContent ? scriptContent.split('\n').length : 0;
+  const scriptCharCount = scriptContent ? scriptContent.length : 0;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      {/* Top Banner / Navigation */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <h1 className="welcome-title">Plugin Management</h1>
-            <span
-              style={{
-                fontSize: '11px',
-                fontWeight: 700,
-                letterSpacing: '0.5px',
-                textTransform: 'uppercase',
-                background: '#ea580c',
-                color: '#fff',
-                padding: '4px 10px',
-                borderRadius: '100px',
-                boxShadow: '0 2px 8px rgba(234, 88, 12, 0.35)',
-              }}
-            >
-              Rust Native Engine
-            </span>
-          </div>
-          <p style={{ color: '#64748b', fontSize: '14px', marginTop: '4px' }}>
-            Direct ScyllaDB-backed extensions, folder hierarchies, and strictly Rust (.rs) runtime scripts.
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          {/* Search bar */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              background: 'rgba(255, 255, 255, 0.7)',
-              padding: '10px 18px',
-              borderRadius: '16px',
-              border: '1px solid rgba(255,255,255,0.8)',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
-            }}
-          >
-            <Search size={18} color="#64748b" />
-            <input
-              type="text"
-              placeholder="Search plugins..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', width: '160px' }}
-            />
-          </div>
-
-          {/* Refresh button */}
-          <button
-            onClick={fetchPlugins}
-            title="Refresh from ScyllaDB"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: '42px',
-              height: '42px',
-              borderRadius: '14px',
-              border: '1px solid rgba(255,255,255,0.8)',
-              background: 'rgba(255,255,255,0.7)',
-              color: '#334155',
-              cursor: 'pointer',
-              transition: 'all 0.2s ease',
-            }}
-          >
-            <RefreshCw size={17} className={loading ? 'spin-icon' : ''} />
-          </button>
-
-          {/* New Plugin Button */}
-          <button
-            onClick={() => setShowNewPluginModal(true)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 20px',
-              borderRadius: '16px',
-              border: 'none',
-              background: '#0f172a',
-              color: '#ffffff',
-              fontWeight: 600,
-              fontSize: '13px',
-              cursor: 'pointer',
-              boxShadow: '0 4px 14px rgba(15, 23, 42, 0.2)',
-              transition: 'all 0.2s ease',
-            }}
-          >
-            <Plus size={16} />
-            Create Plugin
-          </button>
-        </div>
-      </div>
-
-      {/* Error Banner */}
-      {errorBanner && (
-        <div
-          style={{
-            background: 'rgba(239, 68, 68, 0.1)',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            padding: '12px 18px',
-            borderRadius: '16px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            color: '#b91c1c',
-            fontSize: '13px',
-            fontWeight: 500,
-          }}
-        >
-          <AlertCircle size={18} />
-          <span>{errorBanner}</span>
-        </div>
-      )}
-
-      {/* Main Content: If a plugin is selected, show Workspace; otherwise show Plugin Grid */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', width: '100%' }}>
+      {/* ==========================================================
+          VIEW A: WORKSPACE / CODE STUDIO (WHEN A PLUGIN IS OPEN)
+          ========================================================== */}
       {activePlugin ? (
-        /* ==========================================================
-           PLUGIN WORKSPACE & FILE EXPLORER VIEW
-           ========================================================== */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* Workspace Top Bar */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>
+          {/* Spacious Workspace Header */}
           <div
             className="card"
             style={{
-              padding: '20px 28px',
+              padding: '26px 32px',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
               flexWrap: 'wrap',
-              gap: '16px',
+              gap: '24px',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-              <div
+            {/* Left: Back button + Plugin Identity */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+              <button
+                onClick={() => setActivePlugin(null)}
                 style={{
-                  width: '48px',
-                  height: '48px',
-                  borderRadius: '16px',
-                  background: '#0f172a',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#fff',
-                  boxShadow: '0 8px 16px rgba(15, 23, 42, 0.15)',
+                  gap: '8px',
+                  padding: '12px 20px',
+                  borderRadius: '16px',
+                  border: '1px solid rgba(0,0,0,0.08)',
+                  background: 'rgba(255,255,255,0.85)',
+                  color: '#0f172a',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.transform = 'translateX(-2px)';
+                  e.currentTarget.style.background = '#ffffff';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.transform = 'none';
+                  e.currentTarget.style.background = 'rgba(255,255,255,0.85)';
                 }}
               >
-                <Package size={24} />
-              </div>
+                <ArrowLeft size={16} />
+                <span>All Plugins</span>
+              </button>
 
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{activePlugin.name}</h2>
-                  <span
-                    style={{
-                      background: 'rgba(15, 23, 42, 0.08)',
-                      padding: '3px 10px',
-                      borderRadius: '100px',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: '#0f172a',
-                    }}
-                  >
-                    {activePlugin.version}
-                  </span>
-                  <span
-                    className={`badge ${activePlugin.active === 1 ? 'badge-green' : 'badge-yellow'}`}
-                    style={{ fontSize: '11px', padding: '3px 10px' }}
-                  >
-                    {activePlugin.active === 1 ? 'Active' : 'Disabled'}
-                  </span>
-                  <span
-                    style={{
-                      background: 'rgba(234, 88, 12, 0.12)',
-                      color: '#ea580c',
-                      border: '1px solid rgba(234, 88, 12, 0.25)',
-                      padding: '3px 10px',
-                      borderRadius: '100px',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                    }}
-                  >
-                    Rust Runtime
-                  </span>
+              <div style={{ width: '1px', height: '40px', background: 'rgba(0,0,0,0.08)' }} />
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                <div
+                  style={{
+                    width: '52px',
+                    height: '52px',
+                    borderRadius: '18px',
+                    background: '#0f172a',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#fff',
+                    boxShadow: '0 8px 18px rgba(15, 23, 42, 0.18)',
+                  }}
+                >
+                  <Package size={26} />
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px', fontSize: '12px', color: '#64748b' }}>
-                  <span>Path: <strong style={{ color: '#334155' }}>{activePlugin.path}</strong></span>
-                  <span>•</span>
-                  <span>Endpoint: <strong style={{ color: '#334155' }}>{activePlugin.endpoint}</strong></span>
-                  <span>•</span>
-                  <span>Authority: <strong style={{ color: '#334155' }}>{activePlugin.authority}</strong></span>
+
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                    <h2 style={{ fontSize: '24px', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.5px' }}>
+                      {activePlugin.name}
+                    </h2>
+
+                    <span
+                      style={{
+                        background: 'rgba(15, 23, 42, 0.08)',
+                        padding: '4px 12px',
+                        borderRadius: '100px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: '#0f172a',
+                      }}
+                    >
+                      {activePlugin.version}
+                    </span>
+
+                    <span
+                      className={`badge ${activePlugin.active === 1 ? 'badge-green' : 'badge-yellow'}`}
+                      style={{ fontSize: '12px', padding: '4px 14px' }}
+                    >
+                      {activePlugin.active === 1 ? 'Active' : 'Disabled'}
+                    </span>
+
+                    <span
+                      style={{
+                        background: 'linear-gradient(135deg, #ea580c 0%, #c2410c 100%)',
+                        color: '#ffffff',
+                        padding: '4px 14px',
+                        borderRadius: '100px',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        letterSpacing: '0.4px',
+                        textTransform: 'uppercase',
+                        boxShadow: '0 2px 8px rgba(234, 88, 12, 0.3)',
+                      }}
+                    >
+                      Rust Engine
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px', fontSize: '13px', color: '#64748b' }}>
+                    <span>Path: <strong style={{ color: '#1e293b', fontFamily: 'monospace' }}>{activePlugin.path}</strong></span>
+                    <span>•</span>
+                    <span>Endpoint: <strong style={{ color: '#1e293b', fontFamily: 'monospace' }}>{activePlugin.endpoint}</strong></span>
+                    <span>•</span>
+                    <span>Authority: <strong style={{ color: '#1e293b' }}>{activePlugin.authority}</strong></span>
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {/* Right: Actions */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <button
                 onClick={() => handleToggleActive(activePlugin.id)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  padding: '9px 16px',
+                  gap: '8px',
+                  padding: '11px 20px',
                   borderRadius: '14px',
                   border: 'none',
                   background: activePlugin.active === 1 ? '#fee2e2' : '#0f172a',
                   color: activePlugin.active === 1 ? '#ef4444' : '#ffffff',
-                  fontWeight: 600,
-                  fontSize: '12px',
+                  fontWeight: 700,
+                  fontSize: '13px',
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
+                  boxShadow: activePlugin.active === 1 ? 'none' : '0 4px 12px rgba(15,23,42,0.15)',
                 }}
               >
-                {activePlugin.active === 1 ? 'Deactivate' : 'Activate'}
+                {activePlugin.active === 1 ? 'Deactivate Plugin' : 'Activate Plugin'}
               </button>
 
               <button
@@ -719,125 +700,126 @@ export default function PluginsPage() {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  padding: '9px 16px',
+                  gap: '8px',
+                  padding: '11px 20px',
                   borderRadius: '14px',
                   border: '1px solid rgba(0,0,0,0.1)',
-                  background: 'rgba(255,255,255,0.7)',
+                  background: 'rgba(255,255,255,0.85)',
                   color: '#334155',
-                  fontWeight: 600,
-                  fontSize: '12px',
+                  fontWeight: 700,
+                  fontSize: '13px',
                   cursor: 'pointer',
+                  transition: 'all 0.2s ease',
                 }}
               >
-                <Sliders size={14} />
-                Plugin Settings
-              </button>
-
-              <button
-                onClick={() => setActivePlugin(null)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '9px 16px',
-                  borderRadius: '14px',
-                  border: 'none',
-                  background: '#f1f5f9',
-                  color: '#475569',
-                  fontWeight: 600,
-                  fontSize: '12px',
-                  cursor: 'pointer',
-                }}
-              >
-                <X size={15} />
-                Back to Plugins
+                <Sliders size={16} />
+                Settings
               </button>
             </div>
           </div>
 
-          {/* Split View: Explorer on left, Rust Editor on right */}
-          <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: '20px', minHeight: '620px' }}>
+          {/* Spacious Split View: Explorer on left (340px), Rust Studio on right */}
+          <div style={{ display: 'grid', gridTemplateColumns: '340px 1fr', gap: '28px', minHeight: '660px', width: '100%' }}>
             {/* LEFT COLUMN: File & Folder Explorer */}
             <div
               className="card"
               style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '16px',
-                padding: '20px',
+                gap: '20px',
+                padding: '26px 22px',
                 background: 'rgba(255, 255, 255, 0.75)',
+                boxShadow: '0 12px 30px rgba(0, 0, 0, 0.03)',
               }}
             >
-              {/* Explorer Header & Action Buttons */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(0,0,0,0.06)', paddingBottom: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FolderOpen size={18} color="#0f172a" />
-                  <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>Files & Folders</span>
+              {/* Header */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <FolderOpen size={20} color="#0f172a" />
+                  <span style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>Files & Folders</span>
                 </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  {/* New Folder */}
-                  <button
-                    onClick={() => setShowNewFolderModal(true)}
-                    title="Create New Folder"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '6px 10px',
-                      borderRadius: '10px',
-                      border: '1px solid rgba(0,0,0,0.08)',
-                      background: '#ffffff',
-                      color: '#0f172a',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <FolderPlus size={13} />
-                    Folder
-                  </button>
-
-                  {/* New Script (.rs) */}
-                  <button
-                    onClick={() => {
-                      setScriptError(null);
-                      setShowNewScriptModal(true);
-                    }}
-                    title="Create New Rust Script (.rs)"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '6px 10px',
-                      borderRadius: '10px',
-                      border: 'none',
-                      background: '#ea580c',
-                      color: '#ffffff',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 6px rgba(234, 88, 12, 0.25)',
-                    }}
-                  >
-                    <FilePlus size={13} />
-                    + Rust (.rs)
-                  </button>
-                </div>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    background: 'rgba(0,0,0,0.06)',
+                    color: '#475569',
+                    padding: '3px 10px',
+                    borderRadius: '100px',
+                  }}
+                >
+                  {files.length} items
+                </span>
               </div>
 
-              {/* Breadcrumbs Navigation */}
+              {/* Action Buttons: Spacious and clearly separated */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <button
+                  onClick={() => setShowNewFolderModal(true)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px',
+                    padding: '11px 14px',
+                    borderRadius: '14px',
+                    border: '1px solid rgba(0,0,0,0.08)',
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 6px rgba(0,0,0,0.02)',
+                    transition: 'all 0.15s ease',
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.borderColor = '#94a3b8')}
+                  onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'rgba(0,0,0,0.08)')}
+                >
+                  <FolderPlus size={16} color="#f59e0b" />
+                  <span>New Folder</span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    setScriptError(null);
+                    setShowNewScriptModal(true);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px',
+                    padding: '11px 14px',
+                    borderRadius: '14px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #ea580c 0%, #c2410c 100%)',
+                    color: '#ffffff',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    boxShadow: '0 4px 12px rgba(234, 88, 12, 0.28)',
+                    transition: 'all 0.15s ease',
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.transform = 'translateY(-1px)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.transform = 'none')}
+                >
+                  <FilePlus size={16} />
+                  <span>+ Rust (.rs)</span>
+                </button>
+              </div>
+
+              {/* Breadcrumb Path Bar */}
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '12px',
+                  gap: '8px',
+                  fontSize: '13px',
                   color: '#64748b',
                   background: 'rgba(0,0,0,0.03)',
-                  padding: '6px 12px',
-                  borderRadius: '10px',
+                  padding: '9px 14px',
+                  borderRadius: '12px',
+                  border: '1px solid rgba(0,0,0,0.03)',
                 }}
               >
                 <span
@@ -852,44 +834,44 @@ export default function PluginsPage() {
                 </span>
                 {currentFolderObj && (
                   <>
-                    <ChevronRight size={13} />
+                    <ChevronRight size={14} color="#94a3b8" />
                     <span style={{ fontWeight: 700, color: '#0f172a' }}>{currentFolderObj.name}</span>
                   </>
                 )}
               </div>
 
               {/* Items List */}
-              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {/* Back up to root button if inside a folder */}
+              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', paddingRight: '2px' }}>
                 {currentFolderId !== null && (
                   <div
                     onClick={() => setCurrentFolderId(null)}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '8px',
-                      padding: '8px 12px',
-                      borderRadius: '12px',
+                      gap: '10px',
+                      padding: '10px 14px',
+                      borderRadius: '14px',
                       cursor: 'pointer',
-                      color: '#64748b',
-                      fontSize: '12px',
+                      color: '#475569',
+                      fontSize: '13px',
                       fontWeight: 600,
                       background: 'rgba(0,0,0,0.02)',
                     }}
                   >
-                    <ChevronRight size={14} style={{ transform: 'rotate(180deg)' }} />
-                    <span>Back to root</span>
+                    <ArrowLeft size={15} />
+                    <span>Back to root folder</span>
                   </div>
                 )}
 
                 {loadingFiles ? (
-                  <div style={{ padding: '24px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
-                    Loading plugin files...
+                  <div style={{ padding: '36px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
+                    <RefreshCw size={20} className="spin-icon" style={{ margin: '0 auto 10px auto' }} />
+                    Loading files...
                   </div>
                 ) : currentFolderFiles.length === 0 ? (
-                  <div style={{ padding: '32px 16px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
-                    <p>Folder is empty.</p>
-                    <p style={{ fontSize: '11px', marginTop: '4px' }}>Click "+ Rust (.rs)" above to create a script.</p>
+                  <div style={{ padding: '48px 16px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
+                    <p style={{ fontWeight: 600, color: '#64748b' }}>Folder is empty</p>
+                    <p style={{ fontSize: '12px', marginTop: '6px' }}>Click <strong>+ Rust (.rs)</strong> above to create a new script file.</p>
                   </div>
                 ) : (
                   currentFolderFiles.map((item) => {
@@ -908,35 +890,37 @@ export default function PluginsPage() {
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          padding: '10px 12px',
-                          borderRadius: '12px',
+                          padding: '12px 14px',
+                          borderRadius: '14px',
                           cursor: 'pointer',
                           background: isSelected
                             ? '#0f172a'
                             : item.is_folder
-                            ? 'rgba(0,0,0,0.03)'
-                            : 'rgba(255,255,255,0.7)',
+                            ? 'rgba(0,0,0,0.025)'
+                            : 'rgba(255,255,255,0.85)',
                           color: isSelected ? '#ffffff' : '#0f172a',
-                          border: isSelected ? '1px solid #0f172a' : '1px solid rgba(0,0,0,0.04)',
+                          border: isSelected ? '1px solid #0f172a' : '1px solid rgba(0,0,0,0.05)',
+                          boxShadow: isSelected ? '0 4px 12px rgba(15,23,42,0.15)' : 'none',
                           transition: 'all 0.15s ease',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', overflow: 'hidden' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', overflow: 'hidden' }}>
                           {item.is_folder ? (
-                            <Folder size={17} color="#f59e0b" />
+                            <Folder size={19} color="#f59e0b" style={{ flexShrink: 0 }} />
                           ) : (
                             <div
                               style={{
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                width: '22px',
-                                height: '22px',
-                                borderRadius: '6px',
-                                background: isSelected ? '#ea580c' : 'rgba(234, 88, 12, 0.15)',
+                                width: '26px',
+                                height: '26px',
+                                borderRadius: '8px',
+                                background: isSelected ? '#ea580c' : 'rgba(234, 88, 12, 0.12)',
                                 color: isSelected ? '#ffffff' : '#ea580c',
-                                fontSize: '10px',
+                                fontSize: '11px',
                                 fontWeight: 800,
+                                flexShrink: 0,
                               }}
                             >
                               rs
@@ -945,20 +929,20 @@ export default function PluginsPage() {
 
                           <span
                             style={{
-                              fontSize: '13px',
+                              fontSize: '13.5px',
                               fontWeight: item.is_folder ? 600 : 500,
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
-                              fontFamily: item.is_folder ? 'inherit' : 'monospace',
+                              fontFamily: item.is_folder ? 'inherit' : "'JetBrains Mono', monospace",
                             }}
                           >
                             {item.name}
                           </span>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          {item.is_folder && <ChevronRight size={14} color="#94a3b8" />}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          {item.is_folder && <ChevronRight size={15} color="#94a3b8" />}
                           <button
                             onClick={(e) => handleDeleteFileOrFolder(item, e)}
                             title="Delete"
@@ -967,15 +951,16 @@ export default function PluginsPage() {
                               border: 'none',
                               color: isSelected ? 'rgba(255,255,255,0.6)' : '#94a3b8',
                               cursor: 'pointer',
-                              padding: '2px',
-                              borderRadius: '4px',
+                              padding: '4px',
+                              borderRadius: '6px',
+                              transition: 'color 0.15s ease',
                             }}
                             onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
                             onMouseLeave={(e) =>
                               (e.currentTarget.style.color = isSelected ? 'rgba(255,255,255,0.6)' : '#94a3b8')
                             }
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </div>
@@ -984,28 +969,27 @@ export default function PluginsPage() {
                 )}
               </div>
 
-              {/* Strict Rust notice banner in explorer bottom */}
+              {/* Clean Bottom Status Indicator */}
               <div
                 style={{
-                  background: 'rgba(234, 88, 12, 0.08)',
-                  border: '1px solid rgba(234, 88, 12, 0.2)',
-                  padding: '10px 12px',
-                  borderRadius: '12px',
-                  fontSize: '11px',
-                  color: '#9a3412',
+                  paddingTop: '14px',
+                  borderTop: '1px solid rgba(0,0,0,0.06)',
                   display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '8px',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  fontSize: '11px',
+                  color: '#64748b',
                 }}
               >
-                <Cpu size={14} style={{ marginTop: '2px', flexShrink: 0 }} />
-                <span>
-                  <strong>Strict Policy:</strong> All script files must strictly be Rust (<code>.rs</code>). Non-Rust scripts are rejected by the engine.
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#10b981' }} />
+                  <span>ScyllaDB Synced</span>
+                </div>
+                <span style={{ fontWeight: 600, color: '#ea580c' }}>Only .rs scripts</span>
               </div>
             </div>
 
-            {/* RIGHT COLUMN: Rust Code Editor & Viewer */}
+            {/* RIGHT COLUMN: Rust Code Studio & Editor */}
             <div
               className="card-dark"
               style={{
@@ -1014,86 +998,166 @@ export default function PluginsPage() {
                 gap: '0px',
                 padding: '0px',
                 overflow: 'hidden',
-                background: '#090d16',
+                background: '#0a0e17',
                 border: '1px solid rgba(255,255,255,0.1)',
-                boxShadow: '0 20px 40px rgba(0,0,0,0.3)',
+                borderRadius: '28px',
+                boxShadow: '0 24px 50px rgba(0,0,0,0.25)',
               }}
             >
               {selectedScriptFile ? (
                 <>
-                  {/* Editor Toolbar Header */}
+                  {/* Studio Toolbar Header */}
                   <div
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                      padding: '16px 20px',
-                      background: 'rgba(255,255,255,0.03)',
-                      borderBottom: '1px solid rgba(255,255,255,0.08)',
+                      padding: '18px 26px',
+                      background: 'rgba(255,255,255,0.025)',
+                      borderBottom: '1px solid rgba(255,255,255,0.07)',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                      {/* Active File Tab */}
                       <div
                         style={{
-                          background: '#ea580c',
-                          color: '#fff',
-                          width: '26px',
-                          height: '26px',
-                          borderRadius: '8px',
                           display: 'flex',
                           alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: '11px',
-                          fontWeight: 800,
+                          gap: '10px',
+                          background: '#131926',
+                          padding: '8px 16px',
+                          borderRadius: '12px',
+                          border: '1px solid rgba(255,255,255,0.08)',
                         }}
                       >
-                        rs
-                      </div>
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ fontSize: '14px', fontWeight: 700, color: '#f8fafc', fontFamily: 'monospace' }}>
-                            {selectedScriptFile.name}
-                          </span>
-                          <span
-                            style={{
-                              background: 'rgba(234, 88, 12, 0.2)',
-                              color: '#fb923c',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              padding: '2px 8px',
-                              borderRadius: '100px',
-                            }}
-                          >
-                            Rust Script
-                          </span>
-                          {hasUnsavedChanges && (
-                            <span
-                              style={{
-                                color: '#f59e0b',
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                              }}
-                            >
-                              • Unsaved Changes
-                            </span>
-                          )}
+                        <div
+                          style={{
+                            background: '#ea580c',
+                            color: '#fff',
+                            width: '22px',
+                            height: '22px',
+                            borderRadius: '6px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '10px',
+                            fontWeight: 800,
+                          }}
+                        >
+                          rs
                         </div>
-                        <span style={{ fontSize: '11px', color: '#64748b' }}>
-                          Last synchronized: {selectedScriptFile.updated || 'Today'}
+                        <span style={{ fontSize: '14px', fontWeight: 700, color: '#f8fafc', fontFamily: "'JetBrains Mono', monospace" }}>
+                          {selectedScriptFile.name}
                         </span>
+                        {hasUnsavedChanges && (
+                          <span
+                            title="Unsaved changes"
+                            style={{
+                              width: '8px',
+                              height: '8px',
+                              borderRadius: '50%',
+                              background: '#f59e0b',
+                              marginLeft: '2px',
+                            }}
+                          />
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12px', color: '#64748b' }}>
+                        <span>Rust Runtime Engine</span>
+                        <span>•</span>
+                        <span>UTF-8</span>
                       </div>
                     </div>
 
+                    {/* Toolbar Actions */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      {formatMessage && (
+                        <span
+                          style={{
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            color: '#38bdf8',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            background: 'rgba(56, 189, 248, 0.1)',
+                            padding: '6px 12px',
+                            borderRadius: '10px',
+                            border: '1px solid rgba(56, 189, 248, 0.25)',
+                          }}
+                        >
+                          <Sparkles size={14} />
+                          {formatMessage}
+                        </span>
+                      )}
+
                       {saveMessage && (
-                        <span style={{ fontSize: '12px', color: '#10b981', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <span
+                          style={{
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            color: '#10b981',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            background: 'rgba(16, 185, 129, 0.1)',
+                            padding: '6px 12px',
+                            borderRadius: '10px',
+                          }}
+                        >
                           <Check size={14} />
                           {saveMessage}
                         </span>
                       )}
+
+                      {/* Format Rust code with rustfmt */}
+                      <button
+                        onClick={handleFormatRust}
+                        disabled={isFormatting}
+                        title="Auto-format Rust code using rustfmt (Shift+Alt+F)"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '9px 16px',
+                          borderRadius: '12px',
+                          border: '1px solid rgba(234, 88, 12, 0.35)',
+                          background: 'rgba(234, 88, 12, 0.12)',
+                          color: '#fb923c',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: isFormatting ? 'not-allowed' : 'pointer',
+                          transition: 'all 0.2s ease',
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(234, 88, 12, 0.2)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = 'rgba(234, 88, 12, 0.12)')}
+                      >
+                        <Wand2 size={14} className={isFormatting ? 'spin-icon' : ''} />
+                        <span>{isFormatting ? 'Formatting...' : 'Format (rustfmt)'}</span>
+                      </button>
+
+                      <button
+                        onClick={handleCopyCode}
+                        title="Copy code to clipboard"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '9px 14px',
+                          borderRadius: '12px',
+                          border: '1px solid rgba(255,255,255,0.1)',
+                          background: 'rgba(255,255,255,0.05)',
+                          color: '#94a3b8',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease',
+                        }}
+                      >
+                        <Copy size={14} />
+                        {copiedCode ? 'Copied' : 'Copy'}
+                      </button>
 
                       <button
                         onClick={handleSaveScript}
@@ -1101,27 +1165,29 @@ export default function PluginsPage() {
                         style={{
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '6px',
-                          padding: '8px 16px',
+                          gap: '8px',
+                          padding: '9px 20px',
                           borderRadius: '12px',
                           border: 'none',
-                          background: hasUnsavedChanges ? '#ea580c' : '#334155',
+                          background: hasUnsavedChanges
+                            ? 'linear-gradient(135deg, #ea580c 0%, #c2410c 100%)'
+                            : '#1e293b',
                           color: '#ffffff',
-                          fontWeight: 600,
-                          fontSize: '12px',
+                          fontWeight: 700,
+                          fontSize: '13px',
                           cursor: isSaving ? 'not-allowed' : 'pointer',
                           transition: 'all 0.2s ease',
-                          boxShadow: hasUnsavedChanges ? '0 4px 12px rgba(234, 88, 12, 0.3)' : 'none',
+                          boxShadow: hasUnsavedChanges ? '0 4px 14px rgba(234, 88, 12, 0.35)' : 'none',
                         }}
                       >
-                        <Save size={14} />
-                        {isSaving ? 'Saving...' : 'Save Script (Ctrl+S)'}
+                        <Save size={15} />
+                        <span>{isSaving ? 'Saving...' : 'Save Script (Ctrl+S)'}</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* Editor Code Area with Line Numbers */}
-                  <div style={{ flex: 1, display: 'flex', position: 'relative', minHeight: '520px', background: '#090d16' }}>
+                  {/* Code Editor Body - Powered by Monaco */}
+                  <div style={{ flex: 1, display: 'flex', position: 'relative', minHeight: '560px', background: '#090d16' }}>
                     {loadingContent ? (
                       <div
                         style={{
@@ -1131,62 +1197,52 @@ export default function PluginsPage() {
                           justifyContent: 'center',
                           color: '#64748b',
                           fontSize: '14px',
+                          gap: '10px',
                         }}
                       >
+                        <RefreshCw size={20} className="spin-icon" />
                         Loading script from ScyllaDB...
                       </div>
                     ) : (
-                      <div style={{ display: 'flex', width: '100%', height: '100%', position: 'relative' }}>
-                        {/* Line Numbers Column */}
-                        <div
-                          style={{
-                            width: '48px',
-                            background: '#070a10',
-                            borderRight: '1px solid rgba(255,255,255,0.06)',
-                            padding: '16px 8px',
-                            textAlign: 'right',
-                            color: '#334155',
-                            fontFamily: 'monospace',
-                            fontSize: '13px',
-                            lineHeight: '1.6',
-                            userSelect: 'none',
-                          }}
-                        >
-                          {scriptContent.split('\n').map((_, i) => (
-                            <div key={i}>{i + 1}</div>
-                          ))}
-                        </div>
-
-                        {/* Textarea code editor */}
-                        <textarea
-                          ref={textareaRef}
-                          value={scriptContent}
-                          onChange={(e) => setScriptContent(e.target.value)}
-                          onKeyDown={handleEditorKeyDown}
-                          spellCheck={false}
-                          style={{
-                            flex: 1,
-                            background: 'transparent',
-                            color: '#e2e8f0',
-                            border: 'none',
-                            outline: 'none',
-                            padding: '16px',
-                            fontFamily: "'JetBrains Mono', 'Fira Code', 'Menlo', monospace",
-                            fontSize: '13px',
-                            lineHeight: '1.6',
-                            resize: 'none',
-                            tabSize: 4,
-                            whiteSpace: 'pre',
-                            overflowWrap: 'normal',
-                            overflowX: 'auto',
-                          }}
-                        />
-                      </div>
+                      <RustCodeEditor
+                        code={scriptContent}
+                        onChange={setScriptContent}
+                        onSave={handleSaveScript}
+                        filename={selectedScriptFile.name}
+                        apiUrl={apiUrl}
+                      />
                     )}
+                  </div>
+
+                  {/* Editor Bottom Status Bar */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '10px 24px',
+                      background: '#070a10',
+                      borderTop: '1px solid rgba(255,255,255,0.06)',
+                      fontSize: '12px',
+                      color: '#64748b',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                      <span>Lines: <strong style={{ color: '#94a3b8' }}>{scriptLineCount}</strong></span>
+                      <span>•</span>
+                      <span>Length: <strong style={{ color: '#94a3b8' }}>{scriptCharCount} chars</strong></span>
+                      <span>•</span>
+                      <span>Encoding: <strong style={{ color: '#94a3b8' }}>UTF-8</strong></span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                      <span style={{ color: '#ea580c', fontWeight: 700 }}>Rust Language Mode (.rs)</span>
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10b981' }} />
+                    </div>
                   </div>
                 </>
               ) : (
-                /* Empty state when no script is selected */
+                /* Empty state when no script selected */
                 <div
                   style={{
                     flex: 1,
@@ -1194,33 +1250,33 @@ export default function PluginsPage() {
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: '16px',
-                    padding: '48px',
+                    gap: '20px',
+                    padding: '60px 32px',
                     textAlign: 'center',
                   }}
                 >
                   <div
                     style={{
-                      width: '64px',
-                      height: '64px',
-                      borderRadius: '24px',
+                      width: '76px',
+                      height: '76px',
+                      borderRadius: '26px',
                       background: 'rgba(234, 88, 12, 0.1)',
-                      border: '1px solid rgba(234, 88, 12, 0.2)',
+                      border: '1px solid rgba(234, 88, 12, 0.25)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       color: '#ea580c',
                     }}
                   >
-                    <Code2 size={32} />
+                    <Code2 size={38} />
                   </div>
 
                   <div>
-                    <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#f8fafc' }}>
-                      Rust Script Editor
+                    <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#f8fafc' }}>
+                      Anteiku Rust Code Studio
                     </h3>
-                    <p style={{ color: '#64748b', fontSize: '13px', maxWidth: '360px', marginTop: '6px', lineHeight: '1.5' }}>
-                      Select a Rust script (<code>.rs</code>) from the explorer on the left to inspect and edit its code, or create a new file or folder.
+                    <p style={{ color: '#64748b', fontSize: '14px', maxWidth: '420px', marginTop: '8px', lineHeight: '1.6' }}>
+                      Select a Rust script (<code>.rs</code>) from the explorer on the left to start editing, or create a new script file.
                     </p>
                   </div>
 
@@ -1232,20 +1288,19 @@ export default function PluginsPage() {
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '8px',
-                      padding: '10px 20px',
-                      borderRadius: '14px',
+                      gap: '10px',
+                      padding: '12px 24px',
+                      borderRadius: '16px',
                       border: 'none',
-                      background: '#ea580c',
+                      background: 'linear-gradient(135deg, #ea580c 0%, #c2410c 100%)',
                       color: '#ffffff',
-                      fontWeight: 600,
+                      fontWeight: 700,
                       fontSize: '13px',
                       cursor: 'pointer',
-                      marginTop: '8px',
-                      boxShadow: '0 4px 14px rgba(234, 88, 12, 0.3)',
+                      boxShadow: '0 4px 16px rgba(234, 88, 12, 0.35)',
                     }}
                   >
-                    <FilePlus size={16} />
+                    <FilePlus size={17} />
                     Create New Rust Script (.rs)
                   </button>
                 </div>
@@ -1255,29 +1310,147 @@ export default function PluginsPage() {
         </div>
       ) : (
         /* ==========================================================
-           MAIN PLUGIN DASHBOARD & CARDS VIEW
+           VIEW B: MAIN PLUGINS DASHBOARD & CARDS
            ========================================================== */
-        <div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', width: '100%' }}>
+          {/* Top Banner */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '20px' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <h1 className="welcome-title">Plugin Management</h1>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    letterSpacing: '0.5px',
+                    textTransform: 'uppercase',
+                    background: 'linear-gradient(135deg, #ea580c 0%, #c2410c 100%)',
+                    color: '#fff',
+                    padding: '5px 12px',
+                    borderRadius: '100px',
+                    boxShadow: '0 2px 8px rgba(234, 88, 12, 0.35)',
+                  }}
+                >
+                  Rust Native Engine
+                </span>
+              </div>
+              <p style={{ color: '#64748b', fontSize: '15px', marginTop: '6px' }}>
+                Direct ScyllaDB-backed runtime extensions, folder tree management, and strict Rust (.rs) scripts.
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+              {/* Search */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  background: 'rgba(255, 255, 255, 0.75)',
+                  padding: '12px 20px',
+                  borderRadius: '18px',
+                  border: '1px solid rgba(255,255,255,0.85)',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
+                }}
+              >
+                <Search size={18} color="#64748b" />
+                <input
+                  type="text"
+                  placeholder="Search plugins..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', width: '180px' }}
+                />
+              </div>
+
+              {/* Refresh */}
+              <button
+                onClick={fetchPlugins}
+                title="Refresh from ScyllaDB"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: '46px',
+                  height: '46px',
+                  borderRadius: '16px',
+                  border: '1px solid rgba(255,255,255,0.85)',
+                  background: 'rgba(255,255,255,0.75)',
+                  color: '#334155',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                <RefreshCw size={18} className={loading ? 'spin-icon' : ''} />
+              </button>
+
+              {/* New Plugin */}
+              <button
+                onClick={() => setShowNewPluginModal(true)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '12px 22px',
+                  borderRadius: '18px',
+                  border: 'none',
+                  background: '#0f172a',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '14px',
+                  cursor: 'pointer',
+                  boxShadow: '0 6px 18px rgba(15, 23, 42, 0.22)',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                <Plus size={18} />
+                Create Plugin
+              </button>
+            </div>
+          </div>
+
+          {/* Error Banner */}
+          {errorBanner && (
+            <div
+              style={{
+                background: 'rgba(239, 68, 68, 0.1)',
+                border: '1px solid rgba(239, 68, 68, 0.3)',
+                padding: '14px 20px',
+                borderRadius: '18px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '12px',
+                color: '#b91c1c',
+                fontSize: '14px',
+                fontWeight: 600,
+              }}
+            >
+              <AlertCircle size={20} />
+              <span>{errorBanner}</span>
+            </div>
+          )}
+
+          {/* Cards Grid */}
           {loading ? (
-            <div style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
-              <RefreshCw size={28} className="spin-icon" style={{ margin: '0 auto 12px auto' }} />
-              <p style={{ fontWeight: 600 }}>Loading plugins from ScyllaDB...</p>
+            <div style={{ padding: '80px', textAlign: 'center', color: '#64748b' }}>
+              <RefreshCw size={32} className="spin-icon" style={{ margin: '0 auto 16px auto' }} />
+              <p style={{ fontWeight: 700, fontSize: '15px' }}>Loading plugins from ScyllaDB...</p>
             </div>
           ) : filteredPlugins.length === 0 ? (
             <div
               className="card"
               style={{
-                padding: '60px 24px',
+                padding: '70px 32px',
                 textAlign: 'center',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                gap: '12px',
+                gap: '14px',
               }}
             >
-              <Package size={42} color="#94a3b8" />
-              <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>No plugins found</h3>
-              <p style={{ fontSize: '13px', color: '#64748b', maxWidth: '380px' }}>
+              <Package size={48} color="#94a3b8" />
+              <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>No plugins found</h3>
+              <p style={{ fontSize: '14px', color: '#64748b', maxWidth: '420px', lineHeight: '1.6' }}>
                 There are no plugins matching your query in ScyllaDB. Create a new plugin to start managing runtime extensions.
               </p>
               <button
@@ -1286,23 +1459,23 @@ export default function PluginsPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '8px',
-                  padding: '10px 20px',
-                  borderRadius: '14px',
+                  padding: '12px 24px',
+                  borderRadius: '16px',
                   border: 'none',
                   background: '#0f172a',
                   color: '#ffffff',
-                  fontWeight: 600,
-                  fontSize: '13px',
+                  fontWeight: 700,
+                  fontSize: '14px',
                   cursor: 'pointer',
                   marginTop: '12px',
                 }}
               >
-                <Plus size={16} />
+                <Plus size={18} />
                 Create First Plugin
               </button>
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '24px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: '28px' }}>
               {filteredPlugins.map((plugin) => (
                 <div
                   key={plugin.id}
@@ -1311,55 +1484,58 @@ export default function PluginsPage() {
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
-                    gap: '18px',
+                    gap: '20px',
+                    padding: '28px',
                     cursor: 'pointer',
                     transition: 'all 0.2s ease',
                   }}
                   onClick={() => openWorkspace(plugin)}
+                  onMouseEnter={(e) => (e.currentTarget.style.transform = 'translateY(-2px)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.transform = 'none')}
                 >
                   <div>
                     {/* Card Top Row */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                         <div
                           style={{
                             background: '#0f172a',
-                            padding: '10px',
-                            borderRadius: '16px',
+                            padding: '12px',
+                            borderRadius: '18px',
                             color: '#fff',
-                            boxShadow: '0 4px 10px rgba(15,23,42,0.15)',
+                            boxShadow: '0 6px 14px rgba(15,23,42,0.18)',
                           }}
                         >
-                          <Package size={22} />
+                          <Package size={24} />
                         </div>
                         <div>
-                          <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>{plugin.name}</h3>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
-                            <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>{plugin.version}</span>
-                            <span style={{ fontSize: '12px', color: '#94a3b8' }}>•</span>
-                            <span style={{ fontSize: '11px', color: '#64748b' }}>{plugin.authority}</span>
+                          <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>{plugin.name}</h3>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '3px' }}>
+                            <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 700 }}>{plugin.version}</span>
+                            <span style={{ fontSize: '12px', color: '#cbd5e1' }}>•</span>
+                            <span style={{ fontSize: '12px', color: '#64748b' }}>{plugin.authority}</span>
                           </div>
                         </div>
                       </div>
 
-                      <span className={`badge ${plugin.active === 1 ? 'badge-green' : 'badge-yellow'}`}>
+                      <span className={`badge ${plugin.active === 1 ? 'badge-green' : 'badge-yellow'}`} style={{ padding: '4px 12px' }}>
                         {plugin.active === 1 ? 'Active' : 'Disabled'}
                       </span>
                     </div>
 
-                    <p style={{ fontSize: '13px', color: '#475569', lineHeight: '1.6' }}>
+                    <p style={{ fontSize: '13.5px', color: '#475569', lineHeight: '1.6' }}>
                       {plugin.description}
                     </p>
 
-                    <div style={{ marginTop: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span
                         style={{
                           background: 'rgba(234, 88, 12, 0.1)',
                           color: '#ea580c',
-                          padding: '3px 8px',
+                          padding: '4px 10px',
                           borderRadius: '8px',
                           fontSize: '11px',
-                          fontWeight: 700,
+                          fontWeight: 800,
                         }}
                       >
                         Rust (.rs)
@@ -1368,7 +1544,7 @@ export default function PluginsPage() {
                         style={{
                           background: 'rgba(0,0,0,0.04)',
                           color: '#64748b',
-                          padding: '3px 8px',
+                          padding: '4px 10px',
                           borderRadius: '8px',
                           fontSize: '11px',
                           fontFamily: 'monospace',
@@ -1386,7 +1562,7 @@ export default function PluginsPage() {
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       borderTop: '1px solid rgba(0,0,0,0.06)',
-                      paddingTop: '16px',
+                      paddingTop: '18px',
                     }}
                   >
                     <button
@@ -1397,18 +1573,19 @@ export default function PluginsPage() {
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '6px',
-                        padding: '8px 14px',
-                        borderRadius: '12px',
+                        gap: '8px',
+                        padding: '10px 18px',
+                        borderRadius: '14px',
                         border: 'none',
                         background: '#0f172a',
                         color: '#ffffff',
-                        fontWeight: 600,
-                        fontSize: '12px',
+                        fontWeight: 700,
+                        fontSize: '13px',
                         cursor: 'pointer',
+                        transition: 'all 0.15s ease',
                       }}
                     >
-                      <FolderOpen size={14} />
+                      <FolderOpen size={15} />
                       Files & Scripts
                     </button>
 
@@ -1419,13 +1596,13 @@ export default function PluginsPage() {
                           display: 'flex',
                           alignItems: 'center',
                           gap: '6px',
-                          padding: '8px 14px',
-                          borderRadius: '12px',
+                          padding: '10px 16px',
+                          borderRadius: '14px',
                           border: 'none',
                           background: plugin.active === 1 ? '#fee2e2' : 'rgba(15,23,42,0.08)',
                           color: plugin.active === 1 ? '#ef4444' : '#0f172a',
-                          fontWeight: 600,
-                          fontSize: '12px',
+                          fontWeight: 700,
+                          fontSize: '13px',
                           cursor: 'pointer',
                         }}
                       >
@@ -1440,13 +1617,13 @@ export default function PluginsPage() {
                           border: 'none',
                           color: '#94a3b8',
                           cursor: 'pointer',
-                          padding: '6px',
-                          borderRadius: '8px',
+                          padding: '8px',
+                          borderRadius: '10px',
                         }}
                         onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
                         onMouseLeave={(e) => (e.currentTarget.style.color = '#94a3b8')}
                       >
-                        <Trash2 size={15} />
+                        <Trash2 size={16} />
                       </button>
                     </div>
                   </div>
@@ -1465,7 +1642,7 @@ export default function PluginsPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0, 0, 0, 0.4)',
+            background: 'rgba(0, 0, 0, 0.45)',
             backdropFilter: 'blur(8px)',
             display: 'flex',
             alignItems: 'center',
@@ -1477,30 +1654,31 @@ export default function PluginsPage() {
           <div
             className="card"
             style={{
-              width: '480px',
+              width: '520px',
               maxWidth: '90vw',
-              padding: '28px',
+              padding: '32px',
               background: '#ffffff',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.2)',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.22)',
+              borderRadius: '28px',
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <Package size={20} color="#0f172a" />
-                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>Create New Plugin</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <Package size={24} color="#0f172a" />
+                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>Create New Plugin</h3>
               </div>
               <button
                 onClick={() => setShowNewPluginModal(false)}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b' }}
               >
-                <X size={18} />
+                <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleCreatePlugin} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <form onSubmit={handleCreatePlugin} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                   Plugin Name *
                 </label>
                 <input
@@ -1516,8 +1694,8 @@ export default function PluginsPage() {
                   required
                   style={{
                     width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    borderRadius: '14px',
                     border: '1px solid #cbd5e1',
                     fontSize: '14px',
                     outline: 'none',
@@ -1526,8 +1704,8 @@ export default function PluginsPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
-                  Path / Identifier
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  Path / Slug
                 </label>
                 <input
                   type="text"
@@ -1536,8 +1714,8 @@ export default function PluginsPage() {
                   onChange={(e) => setNewPluginPath(e.target.value)}
                   style={{
                     width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    borderRadius: '14px',
                     border: '1px solid #cbd5e1',
                     fontSize: '14px',
                     outline: 'none',
@@ -1546,7 +1724,7 @@ export default function PluginsPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                   Description
                 </label>
                 <textarea
@@ -1556,19 +1734,20 @@ export default function PluginsPage() {
                   rows={3}
                   style={{
                     width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    borderRadius: '14px',
                     border: '1px solid #cbd5e1',
-                    fontSize: '13px',
+                    fontSize: '13.5px',
                     outline: 'none',
                     resize: 'none',
+                    lineHeight: '1.5',
                   }}
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                 <div>
-                  <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                     Version
                   </label>
                   <input
@@ -1577,8 +1756,8 @@ export default function PluginsPage() {
                     onChange={(e) => setNewPluginVersion(e.target.value)}
                     style={{
                       width: '100%',
-                      padding: '10px 14px',
-                      borderRadius: '12px',
+                      padding: '12px 16px',
+                      borderRadius: '14px',
                       border: '1px solid #cbd5e1',
                       fontSize: '14px',
                       outline: 'none',
@@ -1586,7 +1765,7 @@ export default function PluginsPage() {
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                     Authority
                   </label>
                   <input
@@ -1595,8 +1774,8 @@ export default function PluginsPage() {
                     onChange={(e) => setNewPluginAuthority(e.target.value)}
                     style={{
                       width: '100%',
-                      padding: '10px 14px',
-                      borderRadius: '12px',
+                      padding: '12px 16px',
+                      borderRadius: '14px',
                       border: '1px solid #cbd5e1',
                       fontSize: '14px',
                       outline: 'none',
@@ -1608,27 +1787,28 @@ export default function PluginsPage() {
               <div
                 style={{
                   background: 'rgba(234, 88, 12, 0.08)',
-                  padding: '10px 14px',
-                  borderRadius: '12px',
+                  padding: '12px 16px',
+                  borderRadius: '14px',
                   fontSize: '12px',
                   color: '#9a3412',
+                  lineHeight: '1.5',
                 }}
               >
-                Note: Creating this plugin will automatically initialize a default <code>main.rs</code> Rust script entrypoint.
+                Note: Creating this plugin will automatically initialize an entrypoint <code>main.rs</code> Rust script file.
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '10px' }}>
                 <button
                   type="button"
                   onClick={() => setShowNewPluginModal(false)}
                   style={{
-                    padding: '10px 18px',
-                    borderRadius: '12px',
+                    padding: '12px 20px',
+                    borderRadius: '14px',
                     border: 'none',
                     background: '#f1f5f9',
                     color: '#475569',
-                    fontWeight: 600,
-                    fontSize: '13px',
+                    fontWeight: 700,
+                    fontSize: '13.5px',
                     cursor: 'pointer',
                   }}
                 >
@@ -1638,13 +1818,13 @@ export default function PluginsPage() {
                   type="submit"
                   disabled={creatingPlugin}
                   style={{
-                    padding: '10px 20px',
-                    borderRadius: '12px',
+                    padding: '12px 24px',
+                    borderRadius: '14px',
                     border: 'none',
                     background: '#0f172a',
                     color: '#ffffff',
-                    fontWeight: 600,
-                    fontSize: '13px',
+                    fontWeight: 700,
+                    fontSize: '13.5px',
                     cursor: creatingPlugin ? 'not-allowed' : 'pointer',
                   }}
                 >
@@ -1664,7 +1844,7 @@ export default function PluginsPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0, 0, 0, 0.4)',
+            background: 'rgba(0, 0, 0, 0.45)',
             backdropFilter: 'blur(8px)',
             display: 'flex',
             alignItems: 'center',
@@ -1676,30 +1856,31 @@ export default function PluginsPage() {
           <div
             className="card"
             style={{
-              width: '480px',
+              width: '520px',
               maxWidth: '90vw',
-              padding: '28px',
+              padding: '32px',
               background: '#ffffff',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.2)',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.22)',
+              borderRadius: '28px',
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <Sliders size={20} color="#0f172a" />
-                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>Plugin Configuration</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <Sliders size={22} color="#0f172a" />
+                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>Plugin Configuration</h3>
               </div>
               <button
                 onClick={() => setShowSettingsModal(false)}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b' }}
               >
-                <X size={18} />
+                <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                   Plugin Name
                 </label>
                 <input
@@ -1709,8 +1890,8 @@ export default function PluginsPage() {
                   required
                   style={{
                     width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    borderRadius: '14px',
                     border: '1px solid #cbd5e1',
                     fontSize: '14px',
                     outline: 'none',
@@ -1719,7 +1900,7 @@ export default function PluginsPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                   Endpoint
                 </label>
                 <input
@@ -1728,8 +1909,8 @@ export default function PluginsPage() {
                   onChange={(e) => setEditEndpoint(e.target.value)}
                   style={{
                     width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    borderRadius: '14px',
                     border: '1px solid #cbd5e1',
                     fontSize: '14px',
                     outline: 'none',
@@ -1738,7 +1919,7 @@ export default function PluginsPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                   Description
                 </label>
                 <textarea
@@ -1747,19 +1928,20 @@ export default function PluginsPage() {
                   rows={3}
                   style={{
                     width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    borderRadius: '14px',
                     border: '1px solid #cbd5e1',
-                    fontSize: '13px',
+                    fontSize: '13.5px',
                     outline: 'none',
                     resize: 'none',
+                    lineHeight: '1.5',
                   }}
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                 <div>
-                  <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                     Version
                   </label>
                   <input
@@ -1768,8 +1950,8 @@ export default function PluginsPage() {
                     onChange={(e) => setEditVersion(e.target.value)}
                     style={{
                       width: '100%',
-                      padding: '10px 14px',
-                      borderRadius: '12px',
+                      padding: '12px 16px',
+                      borderRadius: '14px',
                       border: '1px solid #cbd5e1',
                       fontSize: '14px',
                       outline: 'none',
@@ -1777,7 +1959,7 @@ export default function PluginsPage() {
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                     Authority
                   </label>
                   <input
@@ -1786,8 +1968,8 @@ export default function PluginsPage() {
                     onChange={(e) => setEditAuthority(e.target.value)}
                     style={{
                       width: '100%',
-                      padding: '10px 14px',
-                      borderRadius: '12px',
+                      padding: '12px 16px',
+                      borderRadius: '14px',
                       border: '1px solid #cbd5e1',
                       fontSize: '14px',
                       outline: 'none',
@@ -1796,18 +1978,18 @@ export default function PluginsPage() {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '10px' }}>
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(false)}
                   style={{
-                    padding: '10px 18px',
-                    borderRadius: '12px',
+                    padding: '12px 20px',
+                    borderRadius: '14px',
                     border: 'none',
                     background: '#f1f5f9',
                     color: '#475569',
-                    fontWeight: 600,
-                    fontSize: '13px',
+                    fontWeight: 700,
+                    fontSize: '13.5px',
                     cursor: 'pointer',
                   }}
                 >
@@ -1817,13 +1999,13 @@ export default function PluginsPage() {
                   type="submit"
                   disabled={savingSettings}
                   style={{
-                    padding: '10px 20px',
-                    borderRadius: '12px',
+                    padding: '12px 24px',
+                    borderRadius: '14px',
                     border: 'none',
                     background: '#0f172a',
                     color: '#ffffff',
-                    fontWeight: 600,
-                    fontSize: '13px',
+                    fontWeight: 700,
+                    fontSize: '13.5px',
                     cursor: savingSettings ? 'not-allowed' : 'pointer',
                   }}
                 >
@@ -1843,7 +2025,7 @@ export default function PluginsPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0, 0, 0, 0.4)',
+            background: 'rgba(0, 0, 0, 0.45)',
             backdropFilter: 'blur(8px)',
             display: 'flex',
             alignItems: 'center',
@@ -1855,30 +2037,31 @@ export default function PluginsPage() {
           <div
             className="card"
             style={{
-              width: '400px',
+              width: '440px',
               maxWidth: '90vw',
-              padding: '24px',
+              padding: '28px',
               background: '#ffffff',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.2)',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.22)',
+              borderRadius: '26px',
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FolderPlus size={18} color="#f59e0b" />
-                <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>New Folder</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <FolderPlus size={20} color="#f59e0b" />
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>New Folder</h3>
               </div>
               <button
                 onClick={() => setShowNewFolderModal(false)}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b' }}
               >
-                <X size={16} />
+                <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateFolder} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <form onSubmit={handleCreateFolder} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                   Folder Name
                 </label>
                 <input
@@ -1890,8 +2073,8 @@ export default function PluginsPage() {
                   required
                   style={{
                     width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    borderRadius: '14px',
                     border: '1px solid #cbd5e1',
                     fontSize: '14px',
                     outline: 'none',
@@ -1899,22 +2082,22 @@ export default function PluginsPage() {
                 />
               </div>
 
-              <div style={{ fontSize: '12px', color: '#64748b' }}>
-                Creating inside: <strong>{currentFolderObj ? currentFolderObj.name : 'root'}</strong>
+              <div style={{ fontSize: '12.5px', color: '#64748b' }}>
+                Creating inside: <strong>{currentFolderObj ? currentFolderObj.name : 'root directory'}</strong>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
                 <button
                   type="button"
                   onClick={() => setShowNewFolderModal(false)}
                   style={{
-                    padding: '8px 16px',
+                    padding: '10px 18px',
                     borderRadius: '12px',
                     border: 'none',
                     background: '#f1f5f9',
                     color: '#475569',
-                    fontWeight: 600,
-                    fontSize: '12px',
+                    fontWeight: 700,
+                    fontSize: '13px',
                     cursor: 'pointer',
                   }}
                 >
@@ -1924,13 +2107,13 @@ export default function PluginsPage() {
                   type="submit"
                   disabled={creatingFolder}
                   style={{
-                    padding: '8px 18px',
+                    padding: '10px 22px',
                     borderRadius: '12px',
                     border: 'none',
                     background: '#0f172a',
                     color: '#ffffff',
-                    fontWeight: 600,
-                    fontSize: '12px',
+                    fontWeight: 700,
+                    fontSize: '13px',
                     cursor: creatingFolder ? 'not-allowed' : 'pointer',
                   }}
                 >
@@ -1950,7 +2133,7 @@ export default function PluginsPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0, 0, 0, 0.4)',
+            background: 'rgba(0, 0, 0, 0.45)',
             backdropFilter: 'blur(8px)',
             display: 'flex',
             alignItems: 'center',
@@ -1962,21 +2145,22 @@ export default function PluginsPage() {
           <div
             className="card"
             style={{
-              width: '460px',
+              width: '500px',
               maxWidth: '90vw',
-              padding: '24px',
+              padding: '30px',
               background: '#ffffff',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.2)',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.22)',
+              borderRadius: '26px',
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <div
                   style={{
-                    width: '24px',
-                    height: '24px',
-                    borderRadius: '6px',
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: '8px',
                     background: '#ea580c',
                     color: '#fff',
                     display: 'flex',
@@ -1988,15 +2172,15 @@ export default function PluginsPage() {
                 >
                   rs
                 </div>
-                <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                  New Rust Script File
+                <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#0f172a' }}>
+                  New Rust Script (.rs)
                 </h3>
               </div>
               <button
                 onClick={() => setShowNewScriptModal(false)}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b' }}
               >
-                <X size={16} />
+                <X size={18} />
               </button>
             </div>
 
@@ -2005,24 +2189,25 @@ export default function PluginsPage() {
                 style={{
                   background: 'rgba(239, 68, 68, 0.1)',
                   border: '1px solid rgba(239, 68, 68, 0.3)',
-                  padding: '8px 12px',
-                  borderRadius: '10px',
+                  padding: '10px 14px',
+                  borderRadius: '12px',
                   color: '#b91c1c',
-                  fontSize: '12px',
-                  marginBottom: '12px',
+                  fontSize: '13px',
+                  marginBottom: '14px',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
+                  gap: '8px',
+                  fontWeight: 600,
                 }}
               >
-                <AlertCircle size={14} />
+                <AlertCircle size={16} />
                 <span>{scriptError}</span>
               </div>
             )}
 
-            <form onSubmit={handleCreateScript} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <form onSubmit={handleCreateScript} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
                   Script Filename (Rust only) *
                 </label>
                 <div
@@ -2030,7 +2215,7 @@ export default function PluginsPage() {
                     display: 'flex',
                     alignItems: 'center',
                     border: '1px solid #cbd5e1',
-                    borderRadius: '12px',
+                    borderRadius: '14px',
                     overflow: 'hidden',
                     background: '#f8fafc',
                   }}
@@ -2044,12 +2229,12 @@ export default function PluginsPage() {
                     required
                     style={{
                       flex: 1,
-                      padding: '10px 14px',
+                      padding: '12px 16px',
                       border: 'none',
                       background: 'transparent',
-                      fontSize: '14px',
+                      fontSize: '14.5px',
                       outline: 'none',
-                      fontFamily: 'monospace',
+                      fontFamily: "'JetBrains Mono', monospace",
                     }}
                   />
                   <div
@@ -2057,24 +2242,24 @@ export default function PluginsPage() {
                       background: '#ea580c',
                       color: '#ffffff',
                       fontWeight: 800,
-                      fontSize: '12px',
-                      padding: '10px 14px',
+                      fontSize: '13px',
+                      padding: '12px 18px',
                       letterSpacing: '0.5px',
                     }}
                   >
                     .rs
                   </div>
                 </div>
-                <span style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', display: 'block' }}>
-                  Strict rule: All script files must use the <strong>.rs</strong> extension. If omitted, it will be automatically attached.
+                <span style={{ fontSize: '12px', color: '#64748b', marginTop: '6px', display: 'block' }}>
+                  Strict rule: All script files must use the <strong>.rs</strong> extension. Non-Rust files will be rejected.
                 </span>
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '8px' }}>
                   Starter Template
                 </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
                   {[
                     { id: 'module', label: 'Module Engine' },
                     { id: 'hook', label: 'Event Hook' },
@@ -2084,15 +2269,16 @@ export default function PluginsPage() {
                       key={tpl.id}
                       onClick={() => setScriptTemplate(tpl.id as any)}
                       style={{
-                        padding: '8px 10px',
-                        borderRadius: '10px',
+                        padding: '10px 12px',
+                        borderRadius: '12px',
                         border: scriptTemplate === tpl.id ? '2px solid #ea580c' : '1px solid #e2e8f0',
-                        background: scriptTemplate === tpl.id ? 'rgba(234, 88, 12, 0.05)' : '#ffffff',
+                        background: scriptTemplate === tpl.id ? 'rgba(234, 88, 12, 0.06)' : '#ffffff',
                         textAlign: 'center',
-                        fontSize: '11px',
-                        fontWeight: 600,
+                        fontSize: '12px',
+                        fontWeight: 700,
                         cursor: 'pointer',
                         color: scriptTemplate === tpl.id ? '#ea580c' : '#475569',
+                        transition: 'all 0.15s ease',
                       }}
                     >
                       {tpl.label}
@@ -2101,22 +2287,22 @@ export default function PluginsPage() {
                 </div>
               </div>
 
-              <div style={{ fontSize: '12px', color: '#64748b' }}>
+              <div style={{ fontSize: '12.5px', color: '#64748b' }}>
                 Destination: <strong>{currentFolderObj ? currentFolderObj.name : 'root directory'}</strong>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
                 <button
                   type="button"
                   onClick={() => setShowNewScriptModal(false)}
                   style={{
-                    padding: '8px 16px',
+                    padding: '10px 18px',
                     borderRadius: '12px',
                     border: 'none',
                     background: '#f1f5f9',
                     color: '#475569',
-                    fontWeight: 600,
-                    fontSize: '12px',
+                    fontWeight: 700,
+                    fontSize: '13px',
                     cursor: 'pointer',
                   }}
                 >
@@ -2126,15 +2312,15 @@ export default function PluginsPage() {
                   type="submit"
                   disabled={creatingScript}
                   style={{
-                    padding: '8px 18px',
+                    padding: '10px 22px',
                     borderRadius: '12px',
                     border: 'none',
-                    background: '#ea580c',
+                    background: 'linear-gradient(135deg, #ea580c 0%, #c2410c 100%)',
                     color: '#ffffff',
                     fontWeight: 700,
-                    fontSize: '12px',
+                    fontSize: '13px',
                     cursor: creatingScript ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 2px 8px rgba(234, 88, 12, 0.3)',
+                    boxShadow: '0 4px 12px rgba(234, 88, 12, 0.3)',
                   }}
                 >
                   {creatingScript ? 'Creating...' : 'Create Rust Script (.rs)'}

@@ -12,6 +12,7 @@ import {
   getScriptContent,
   updateScriptContent,
   deleteFileOrFolder,
+  formatRustCode,
 } from './plugin.service.js';
 
 interface PluginParam {
@@ -269,6 +270,21 @@ export async function pluginRoutes(server: FastifyInstance) {
       server.log.error(err);
       reply.status(500);
       return { success: false, error: err.message || 'Failed to delete file or folder.' };
+    }
+  });
+
+  /**
+   * POST /api/plugins/format-rust - Format Rust code using system rustfmt
+   */
+  server.post<{ Body: { code: string } }>('/api/plugins/format-rust', async (request, reply) => {
+    try {
+      const { code } = request.body || {};
+      const result = await formatRustCode(code || '');
+      return result;
+    } catch (err: any) {
+      server.log.error(err);
+      reply.status(400);
+      return { success: false, error: err.message || 'Failed to format Rust code.' };
     }
   });
 }
