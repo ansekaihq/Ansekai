@@ -1019,25 +1019,6 @@ export default function PluginsPage() {
                   })
                 )}
               </div>
-
-              {/* Clean Bottom Status Indicator */}
-              <div
-                style={{
-                  paddingTop: '14px',
-                  borderTop: '1px solid rgba(0,0,0,0.06)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: '11px',
-                  color: '#64748b',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#10b981' }} />
-                  <span>ScyllaDB Synced</span>
-                </div>
-                <span style={{ fontWeight: 600, color: '#ea580c' }}>Only .rs scripts</span>
-              </div>
             </div>
 
             {/* RIGHT COLUMN: Rust Code Studio & Editor */}
