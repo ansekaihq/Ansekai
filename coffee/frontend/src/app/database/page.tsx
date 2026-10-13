@@ -1384,8 +1384,13 @@ export default function DatabasePage() {
                   </div>
 
                   {/* Actions (ALTER & Drop) */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'default' }}
+                  >
                     <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         setAlterTableTarget(table);
@@ -1415,6 +1420,8 @@ export default function DatabasePage() {
                     </button>
 
                     <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         setDropTableTarget(table);
