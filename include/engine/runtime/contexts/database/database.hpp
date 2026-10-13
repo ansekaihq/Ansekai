@@ -58,7 +58,7 @@ namespace engine::runtime::contexts::database
         /**
          * Read Function
          */
-        Response Read(const char *table, const char **columns, const char **conditions);
+        Response Read(const char *table, const char **columns, size_t columns_size, const char **conditions, size_t conditions_size);
 
         /**
          * Write Function
