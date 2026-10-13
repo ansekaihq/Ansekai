@@ -6,6 +6,8 @@
 #include <fmt/core.h>
 #include <fmt/color.h>
 
+#include <cassandra.h>
+
 /**
  * Internal Anteiku modules
  */
@@ -18,30 +20,45 @@ namespace engine::runtime::contexts::database
         Database();
 
         /**
-         * Read Functions
+         * Read Prepares
          */
-        // clang-format off
-        struct String 
+        enum class DataType
         {
-            const char** data;
-            size_t size;
+            TypeChar,
+            TypeInt64,
+            TypeInt32,
+            TypeInt16,
+            TypeBool
         };
-        String      ReadAsStr(std::string path); // Read As String
 
-        struct I64 
+        union DataValue
         {
-            const int64_t* data;
-            size_t size;
-        };
-        I64         ReadAsI64(std::string path); // Read As I64
+            const char *char_data_;
 
-        struct Bool 
+            int64_t int64_data_;
+            int32_t int32_data_;
+            int16_t int16_data_;
+
+            bool bool_data_;
+        };
+
+        struct Pair
         {
-            const bool* data;
+            const char *key_;
+            DataType type_;
+            DataValue value_;
+        };
+
+        struct Response
+        {
+            Pair *pair;
             size_t size;
         };
-        Bool        ReadAsBool(std::string path); // Read As Bool
-        // clang-format on
+
+        /**
+         * Read Function
+         */
+        Response Read(const char *path);
 
         /**
          * Write Function
