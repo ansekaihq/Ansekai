@@ -67,3 +67,10 @@ CREATE TABLE scripts
     updated DATE,
     PRIMARY KEY (file)
 );
+
+
+CREATE TABLE tables 
+(
+    name TEXT,
+    PRIMARY KEY (name)
+);

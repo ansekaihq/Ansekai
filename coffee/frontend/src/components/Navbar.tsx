@@ -50,6 +50,12 @@ export default function Navbar() {
           Dashboard
         </Link>
         <Link 
+          href="/database" 
+          className={`nav-item ${pathname === '/database' ? 'active' : ''}`}
+        >
+          Database
+        </Link>
+        <Link 
           href="/plugins" 
           className={`nav-item ${pathname === '/plugins' ? 'active' : ''}`}
         >
@@ -57,7 +63,6 @@ export default function Navbar() {
         </Link>
         <span className="nav-item">Players</span>
         <span className="nav-item">Servers</span>
-        <span className="nav-item">Economy</span>
         <span className="nav-item">Reports</span>
       </div>
 

@@ -101,7 +101,7 @@ export default function PluginsPage() {
     message: '',
     confirmLabel: 'Confirm',
     isDanger: true,
-    onConfirm: () => {},
+    onConfirm: () => { },
   });
 
   const openConfirmModal = (options: {
@@ -947,8 +947,8 @@ export default function PluginsPage() {
                           background: isSelected
                             ? '#0f172a'
                             : item.is_folder
-                            ? 'rgba(0,0,0,0.025)'
-                            : 'rgba(255,255,255,0.85)',
+                              ? 'rgba(0,0,0,0.025)'
+                              : 'rgba(255,255,255,0.85)',
                           color: isSelected ? '#ffffff' : '#0f172a',
                           border: isSelected ? '1px solid #0f172a' : '1px solid rgba(0,0,0,0.05)',
                           boxShadow: isSelected ? '0 4px 12px rgba(15,23,42,0.15)' : 'none',

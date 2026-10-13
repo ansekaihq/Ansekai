@@ -7,6 +7,7 @@ import { authRoutes } from './modules/auth/auth.routes.js';
 import { installRoutes } from './modules/install/install.routes.js';
 import { userRoutes } from './modules/user/user.routes.js';
 import { pluginRoutes } from './modules/plugin/plugin.routes.js';
+import { databaseRoutes } from './modules/database/database.routes.js';
 import { getUploadsPpDir } from './modules/user/user.service.js';
 import { checkDatabaseState } from './db/metadata.js';
 
@@ -62,6 +63,7 @@ server.register(authRoutes);
 server.register(installRoutes);
 server.register(userRoutes);
 server.register(pluginRoutes);
+server.register(databaseRoutes);
 
 const start = async () => {
   try {
