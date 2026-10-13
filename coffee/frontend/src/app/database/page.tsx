@@ -1,32 +1,27 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useLayoutEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   Database,
   Table as TableIcon,
   Plus,
   Trash2,
-  Edit3,
   GripVertical,
   RefreshCw,
   Search,
   Key,
   KeyRound,
-  Check,
   AlertTriangle,
   X,
   Terminal,
   ZoomIn,
   ZoomOut,
-  Maximize2,
   Sliders,
-  Layers,
-  Lock,
-  ChevronRight,
   Code2,
   Play,
   RotateCcw,
-  Sparkles,
+  Move,
+  Layers,
 } from 'lucide-react';
 
 interface TableColumn {
@@ -176,10 +171,19 @@ export default function DatabasePage() {
   const [successToast, setSuccessToast] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Canvas zoom & view
+  // Canvas pan & zoom
   const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState<boolean>(false);
+  const panStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const initialPanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
   const canvasRef = useRef<HTMLDivElement>(null);
   const keyspaceCardRef = useRef<HTMLDivElement>(null);
+
+  // Movable Keyspace node position
+  const [keyspacePos, setKeyspacePos] = useState<{ x: number; y: number }>({ x: 500, y: 24 });
+  const [draggingKeyspace, setDraggingKeyspace] = useState<boolean>(false);
 
   // Movable table card positions: { [tableName]: { x: number, y: number } }
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
@@ -234,7 +238,7 @@ export default function DatabasePage() {
     }
   }, [successToast]);
 
-  // Fetch Database Schema from API
+  // Fetch Database Schema from API (excluding system metadata tables)
   const fetchSchema = useCallback(async () => {
     setLoading(true);
     setErrorBanner(null);
@@ -266,7 +270,6 @@ export default function DatabasePage() {
       const gapY = 44;
       const startY = 160;
 
-      // Try reading saved positions from localStorage
       let saved: Record<string, { x: number; y: number }> = {};
       try {
         const stored = localStorage.getItem('anteiku_schema_diagram_positions');
@@ -275,10 +278,10 @@ export default function DatabasePage() {
         }
       } catch {}
 
-      const colsPerRow = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(tables.length))));
+      const colsPerRow = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(tables.length || 1))));
       const totalRowWidth = colsPerRow * cardWidth + (colsPerRow - 1) * gapX;
-      const canvasWidth = 1400; // virtual canvas width
-      const startX = Math.max(30, (canvasWidth - totalRowWidth) / 2);
+      const canvasWidth = 1400;
+      const startX = Math.max(40, (canvasWidth - totalRowWidth) / 2);
 
       const nextPos: Record<string, { x: number; y: number }> = {};
 
@@ -307,7 +310,6 @@ export default function DatabasePage() {
         const hasExisting = Object.keys(prev).length > 0;
         const next = calculateDefaultPositions(schema.tables);
         if (!hasExisting) return next;
-        // Merge in any new tables that didn't have positions
         const merged = { ...prev };
         for (const t of schema.tables) {
           if (!merged[t.name]) {
@@ -319,40 +321,116 @@ export default function DatabasePage() {
     }
   }, [schema, calculateDefaultPositions]);
 
-  // Dragging event handlers
-  const handlePointerDown = (e: React.PointerEvent, tableName: string) => {
+  // Center Keyspace node on mount
+  useEffect(() => {
+    if (canvasRef.current) {
+      const w = canvasRef.current.clientWidth;
+      if (w > 400) {
+        setKeyspacePos({ x: Math.round((w - 400) / 2), y: 24 });
+      }
+    }
+  }, []);
+
+  // Right-click Panning + Card/Keyspace Dragging Handlers
+  const handleCanvasPointerDown = (e: React.PointerEvent) => {
+    if (e.button === 2) {
+      // Right-click initiated: Start canvas panning
+      e.preventDefault();
+      setIsPanning(true);
+      panStartRef.current = { x: e.clientX, y: e.clientY };
+      initialPanRef.current = { ...panOffset };
+      (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
+    }
+  };
+
+  const handleKeyspacePointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
     e.stopPropagation();
-    const current = positions[tableName] || { x: 100, y: 180 };
+    const canvasMouseX = (e.clientX - panOffset.x) / zoomLevel;
+    const canvasMouseY = (e.clientY - panOffset.y) / zoomLevel;
     dragOffsetRef.current = {
-      x: e.clientX - current.x,
-      y: e.clientY - current.y,
+      x: canvasMouseX - keyspacePos.x,
+      y: canvasMouseY - keyspacePos.y,
+    };
+    setDraggingKeyspace(true);
+    (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
+  };
+
+  const handleCardPointerDown = (e: React.PointerEvent, tableName: string) => {
+    // Only drag cards on left click
+    if (e.button !== 0) return;
+    e.stopPropagation();
+
+    const current = positions[tableName] || { x: 100, y: 180 };
+    const canvasMouseX = (e.clientX - panOffset.x) / zoomLevel;
+    const canvasMouseY = (e.clientY - panOffset.y) / zoomLevel;
+
+    dragOffsetRef.current = {
+      x: canvasMouseX - current.x,
+      y: canvasMouseY - current.y,
     };
     setDraggingTable(tableName);
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
   };
 
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!draggingTable) return;
-    const newX = Math.max(10, e.clientX - dragOffsetRef.current.x);
-    const newY = Math.max(120, e.clientY - dragOffsetRef.current.y);
+  const handleCanvasPointerMove = (e: React.PointerEvent) => {
+    if (isPanning) {
+      // Right-click drag: pan canvas horizontally and vertically
+      const dx = e.clientX - panStartRef.current.x;
+      const dy = e.clientY - panStartRef.current.y;
+      setPanOffset({
+        x: initialPanRef.current.x + dx,
+        y: initialPanRef.current.y + dy,
+      });
+      return;
+    }
 
-    setPositions((prev) => ({
-      ...prev,
-      [draggingTable]: { x: newX, y: newY },
-    }));
+    if (draggingKeyspace) {
+      const canvasMouseX = (e.clientX - panOffset.x) / zoomLevel;
+      const canvasMouseY = (e.clientY - panOffset.y) / zoomLevel;
+      setKeyspacePos({
+        x: canvasMouseX - dragOffsetRef.current.x,
+        y: Math.max(10, canvasMouseY - dragOffsetRef.current.y),
+      });
+      return;
+    }
+
+    if (draggingTable) {
+      // Left-click drag on card: move card within scaled/panned canvas
+      const canvasMouseX = (e.clientX - panOffset.x) / zoomLevel;
+      const canvasMouseY = (e.clientY - panOffset.y) / zoomLevel;
+      const newX = canvasMouseX - dragOffsetRef.current.x;
+      const newY = canvasMouseY - dragOffsetRef.current.y;
+
+      setPositions((prev) => ({
+        ...prev,
+        [draggingTable]: { x: newX, y: newY },
+      }));
+    }
   };
 
-  const handlePointerUp = (e: React.PointerEvent) => {
-    if (!draggingTable) return;
-    setDraggingTable(null);
-    try {
-      localStorage.setItem('anteiku_schema_diagram_positions', JSON.stringify(positions));
-    } catch {}
+  const handleCanvasPointerUp = (e: React.PointerEvent) => {
+    if (isPanning) {
+      setIsPanning(false);
+    }
+    if (draggingKeyspace) {
+      setDraggingKeyspace(false);
+    }
+    if (draggingTable) {
+      setDraggingTable(null);
+      try {
+        localStorage.setItem('anteiku_schema_diagram_positions', JSON.stringify(positions));
+      } catch {}
+    }
   };
 
   // Reset layout to balanced grid
   const handleAutoArrange = () => {
-    if (!schema?.tables) return;
+    const w = canvasRef.current?.clientWidth || 1200;
+    const ksX = Math.max(40, Math.round((w - 400) / 2));
+    setKeyspacePos({ x: ksX, y: 24 });
+
+    if (!schema?.tables || schema.tables.length === 0) return;
     const cardWidth = 290;
     const cardHeight = 230;
     const gapX = 36;
@@ -361,8 +439,7 @@ export default function DatabasePage() {
 
     const colsPerRow = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(schema.tables.length))));
     const totalRowWidth = colsPerRow * cardWidth + (colsPerRow - 1) * gapX;
-    const canvasWidth = 1400;
-    const startX = Math.max(40, (canvasWidth - totalRowWidth) / 2);
+    const startX = Math.max(40, (w - totalRowWidth) / 2);
 
     const nextPos: Record<string, { x: number; y: number }> = {};
     schema.tables.forEach((t, i) => {
@@ -375,21 +452,29 @@ export default function DatabasePage() {
     });
 
     setPositions(nextPos);
+    setPanOffset({ x: 0, y: 0 });
     try {
       localStorage.setItem('anteiku_schema_diagram_positions', JSON.stringify(nextPos));
     } catch {}
     setSuccessToast('Layout auto-arranged into balanced grid.');
   };
 
-  // Connector paths computation
+  const handleResetView = () => {
+    setPanOffset({ x: 0, y: 0 });
+    setZoomLevel(1);
+  };
+
+  // Connector paths computation between Keyspace and User Tables
   const connectors = useMemo(() => {
     if (!schema?.tables || schema.tables.length === 0) return [];
 
-    const ksCenter = 700; // keyspace top-center (virtual canvas center)
-    const ksY0 = 78; // bottom of keyspace badge
+    const ksWidth = 400;
+    const ksHeight = 58;
+    const ksCenter = keyspacePos.x + ksWidth / 2;
+    const ksY0 = keyspacePos.y + ksHeight;
     const cardWidth = 290;
     const count = schema.tables.length;
-    const spread = Math.min(420, Math.max(60, (count - 1) * 44));
+    const spread = count <= 1 ? 0 : Math.min(ksWidth * 0.7, (count - 1) * 36);
 
     return schema.tables.map((table, idx) => {
       const pos = positions[table.name] || { x: 100, y: 180 };
@@ -400,11 +485,10 @@ export default function DatabasePage() {
         count <= 1 ? ksCenter : ksCenter - spread / 2 + (idx / (count - 1)) * spread;
       const y0 = ksY0;
 
-      // Orthogonal stepped routing
-      const busY = Math.min(y1 - 20, y0 + 28 + (idx % 6) * 7);
+      const busY = Math.min(y1 - 20, y0 + 24 + (idx % 6) * 8);
 
       let points: DiagramPoint[];
-      if (y1 > y0 + 40) {
+      if (y1 > y0 + 35) {
         if (Math.abs(x1 - x0) <= 4) {
           points = [
             { x: x1, y: y0 },
@@ -419,12 +503,10 @@ export default function DatabasePage() {
           ];
         }
       } else {
-        // If card was moved above or near keyspace level
-        const midY = (y0 + y1) / 2;
         points = [
           { x: x0, y: y0 },
-          { x: x0, y: y0 + 15 },
-          { x: x1, y: y0 + 15 },
+          { x: x0, y: y0 + 20 },
+          { x: x1, y: y0 + 20 },
           { x: x1, y: y1 },
         ];
       }
@@ -432,9 +514,9 @@ export default function DatabasePage() {
       const d = buildSvgPath(points, 8);
       return { tableName: table.name, d, x0, y0, x1, y1 };
     });
-  }, [schema?.tables, positions]);
+  }, [schema?.tables, positions, keyspacePos]);
 
-  // Filtered tables based on search
+  // Filtered tables based on search query
   const filteredTables = useMemo(() => {
     if (!schema?.tables) return [];
     if (!searchQuery.trim()) return schema.tables;
@@ -448,7 +530,7 @@ export default function DatabasePage() {
 
   // Generated CQL preview for Create Table
   const generatedCreateCql = useMemo(() => {
-    const tName = (newTableName.trim().toLowerCase() || 'new_table');
+    const tName = newTableName.trim().toLowerCase() || 'new_table';
     const cols = newColumns.map((c) => {
       const n = c.name.trim().toLowerCase() || 'col';
       return `    ${n} ${c.type}`;
@@ -612,7 +694,7 @@ export default function DatabasePage() {
     }
   };
 
-  // Handle Raw CQL Console execution
+  // Handle Raw CQL Console Execution
   const handleExecuteConsole = async () => {
     if (!consoleQuery.trim()) return;
     setConsoleLoading(true);
@@ -630,7 +712,6 @@ export default function DatabasePage() {
         throw new Error(data.error || 'Query failed.');
       }
       setConsoleResult(data);
-      // If query was DDL, refresh schema
       if (/create|alter|drop/i.test(consoleQuery)) {
         fetchSchema();
       }
@@ -739,17 +820,17 @@ export default function DatabasePage() {
                     background: '#10b981',
                   }}
                 />
-                ScyllaDB Synced
+                Live Cluster
               </span>
             </div>
             <p style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-              Interactive CQL Visual Schema Editor • Movable Nodes & Live ALTER Management
+              Custom Tables Manager • Hold <strong>Right-Click</strong> to Pan Canvas
             </p>
           </div>
         </div>
 
         {/* Center: Search Filter */}
-        <div style={{ flex: 1, maxWidth: '340px', position: 'relative' }}>
+        <div style={{ flex: 1, maxWidth: '320px', position: 'relative' }}>
           <Search
             size={16}
             style={{
@@ -762,7 +843,7 @@ export default function DatabasePage() {
           />
           <input
             type="text"
-            placeholder="Filter tables or columns..."
+            placeholder="Filter custom tables..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             style={{
@@ -780,7 +861,7 @@ export default function DatabasePage() {
 
         {/* Right: Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          {/* Zoom controls */}
+          {/* Pan & Zoom Controls */}
           <div
             style={{
               display: 'flex',
@@ -824,8 +905,8 @@ export default function DatabasePage() {
               <ZoomIn size={15} />
             </button>
             <button
-              onClick={() => setZoomLevel(1)}
-              title="Reset Zoom"
+              onClick={handleResetView}
+              title="Reset Pan & Zoom (Center View)"
               style={{
                 background: 'transparent',
                 border: 'none',
@@ -836,14 +917,14 @@ export default function DatabasePage() {
                 color: '#475569',
               }}
             >
-              1:1
+              Reset
             </button>
           </div>
 
           {/* Auto Arrange Layout */}
           <button
             onClick={handleAutoArrange}
-            title="Auto-arrange movable schema cards into clean grid"
+            title="Auto-arrange table cards"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -959,11 +1040,13 @@ export default function DatabasePage() {
         </div>
       )}
 
-      {/* Interactive Movable Canvas Workspace */}
+      {/* Interactive Movable Canvas Workspace (Supports Right-Click Panning) */}
       <div
         ref={canvasRef}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
+        onContextMenu={(e) => e.preventDefault()} // Disables browser context menu on right click
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={handleCanvasPointerUp}
         style={{
           flex: 1,
           minHeight: '740px',
@@ -979,16 +1062,47 @@ export default function DatabasePage() {
           backgroundSize: '24px 24px',
           userSelect: 'none',
           touchAction: 'none',
+          cursor: isPanning ? 'grabbing' : 'default',
         }}
       >
-        {/* Scaled Canvas Layer */}
+        {/* Right-click Pan Hint Badge */}
+        <div
+          style={{
+            position: 'absolute',
+            bottom: '16px',
+            left: '20px',
+            zIndex: 30,
+            background: 'rgba(255, 255, 255, 0.85)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(0,0,0,0.08)',
+            padding: '6px 12px',
+            borderRadius: '100px',
+            fontSize: '11px',
+            fontWeight: 600,
+            color: '#64748b',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            pointerEvents: 'none',
+          }}
+        >
+          <Move size={12} color="#0f172a" />
+          <span>Hold <strong>Right-Click</strong> to Pan Canvas</span>
+          {(panOffset.x !== 0 || panOffset.y !== 0) && (
+            <span style={{ color: '#0f172a', fontWeight: 700, marginLeft: '4px' }}>
+              ({Math.round(panOffset.x)}px, {Math.round(panOffset.y)}px)
+            </span>
+          )}
+        </div>
+
+        {/* Scaled & Panned Canvas Layer */}
         <div
           style={{
             position: 'absolute',
             inset: 0,
-            transform: `scale(${zoomLevel})`,
+            transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomLevel})`,
             transformOrigin: 'top center',
-            transition: draggingTable ? 'none' : 'transform 0.15s ease-out',
+            transition: isPanning || draggingTable ? 'none' : 'transform 0.1s ease-out',
             width: '100%',
             height: '100%',
           }}
@@ -1024,43 +1138,56 @@ export default function DatabasePage() {
             ))}
           </svg>
 
-          {/* ROOT NODE: Keyspace Card (Anchored at Top Center) */}
+          {/* ROOT NODE: Keyspace Card (Movable / Draggable Node) */}
           <div
             ref={keyspaceCardRef}
+            onPointerDown={handleKeyspacePointerDown}
             style={{
               position: 'absolute',
-              top: '24px',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              zIndex: 10,
-              display: 'inline-flex',
+              left: `${keyspacePos.x}px`,
+              top: `${keyspacePos.y}px`,
+              width: '400px',
+              height: '58px',
+              zIndex: draggingKeyspace ? 50 : 15,
+              display: 'flex',
               alignItems: 'center',
-              gap: '14px',
-              padding: '12px 26px',
+              gap: '12px',
+              padding: '10px 18px',
               background: '#ffffff',
-              border: '1.5px solid #e2e8f0',
+              border: draggingKeyspace ? '2px solid #0f172a' : '1.5px solid #e2e8f0',
               borderRadius: '20px',
-              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.06)',
+              boxShadow: draggingKeyspace
+                ? '0 20px 40px rgba(15, 23, 42, 0.2)'
+                : '0 8px 24px rgba(0, 0, 0, 0.06)',
+              cursor: draggingKeyspace ? 'grabbing' : 'grab',
+              transition: draggingKeyspace ? 'none' : 'box-shadow 0.2s, border-color 0.2s',
             }}
           >
             <div
+              title="Drag to move Keyspace node"
+              style={{ color: '#94a3b8', display: 'flex', alignItems: 'center' }}
+            >
+              <GripVertical size={16} />
+            </div>
+            <div
               style={{
-                width: '36px',
-                height: '36px',
+                width: '34px',
+                height: '34px',
                 borderRadius: '10px',
                 background: '#0f172a',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: '#ffffff',
+                flexShrink: 0,
               }}
             >
-              <Database size={18} />
+              <Database size={17} />
             </div>
-            <div>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <div
                 style={{
-                  fontSize: '10px',
+                  fontSize: '9.5px',
                   fontWeight: 800,
                   letterSpacing: '0.8px',
                   textTransform: 'uppercase',
@@ -1071,17 +1198,20 @@ export default function DatabasePage() {
               </div>
               <div
                 style={{
-                  fontSize: '16px',
+                  fontSize: '15px',
                   fontWeight: 800,
                   fontFamily: "'JetBrains Mono', monospace",
                   color: '#0f172a',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
               >
                 {schema?.keyspace || 'anteiku'}
               </div>
             </div>
-            <div style={{ height: '24px', width: '1px', background: '#e2e8f0', margin: '0 4px' }} />
-            <div style={{ fontSize: '11px', color: '#64748b' }}>
+            <div style={{ height: '22px', width: '1px', background: '#e2e8f0' }} />
+            <div style={{ fontSize: '10.5px', color: '#64748b', flexShrink: 0 }}>
               <div>
                 Strategy:{' '}
                 <strong style={{ color: '#0f172a' }}>
@@ -1089,7 +1219,7 @@ export default function DatabasePage() {
                 </strong>
               </div>
               <div>
-                Node:{' '}
+                Cluster Node:{' '}
                 <span style={{ fontFamily: 'monospace', color: '#0f172a' }}>
                   {schema?.contactPoint || '13.140.157.112'}:{schema?.port || 9042}
                 </span>
@@ -1097,11 +1227,75 @@ export default function DatabasePage() {
             </div>
           </div>
 
+          {/* EMPTY STATE: When no user tables have been created yet */}
+          {(!schema?.tables || schema.tables.length === 0) && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '200px',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                width: '420px',
+                padding: '36px 28px',
+                background: '#ffffff',
+                border: '1.5px dashed #cbd5e1',
+                borderRadius: '24px',
+                boxShadow: '0 12px 30px rgba(0,0,0,0.03)',
+                textAlign: 'center',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '12px',
+                zIndex: 5,
+              }}
+            >
+              <div
+                style={{
+                  width: '48px',
+                  height: '48px',
+                  borderRadius: '14px',
+                  background: '#f1f5f9',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#64748b',
+                }}
+              >
+                <Layers size={24} />
+              </div>
+              <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                No Custom Tables Yet
+              </h3>
+              <p style={{ fontSize: '12.5px', color: '#64748b', margin: 0, lineHeight: '1.5' }}>
+                System metadata tables are hidden and protected. Create your first ScyllaDB runtime table to visualize and manage schema models.
+              </p>
+              <button
+                onClick={() => setIsCreateModalOpen(true)}
+                style={{
+                  marginTop: '8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '9px 20px',
+                  borderRadius: '100px',
+                  background: '#0f172a',
+                  color: '#ffffff',
+                  border: 'none',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 14px rgba(15, 23, 42, 0.2)',
+                }}
+              >
+                <Plus size={15} /> Create First Table
+              </button>
+            </div>
+          )}
+
           {/* MOVABLE TABLE CARDS */}
           {filteredTables.map((table) => {
             const pos = positions[table.name] || { x: 100, y: 180 };
             const isDragging = draggingTable === table.name;
-            const isRegisteredInTables = table.isRegisteredInTablesTable;
 
             return (
               <div
@@ -1115,9 +1309,7 @@ export default function DatabasePage() {
                   background: '#ffffff',
                   border: isDragging
                     ? '2px solid #0f172a'
-                    : isRegisteredInTables
-                    ? '1.5px solid #6366f1'
-                    : '1.5px solid #e2e8f0',
+                    : '1.5px solid #6366f1',
                   borderRadius: '20px',
                   boxShadow: isDragging
                     ? '0 24px 48px rgba(15, 23, 42, 0.2)'
@@ -1131,12 +1323,10 @@ export default function DatabasePage() {
               >
                 {/* Table Card Header with Drag Handle */}
                 <div
-                  onPointerDown={(e) => handlePointerDown(e, table.name)}
+                  onPointerDown={(e) => handleCardPointerDown(e, table.name)}
                   style={{
                     padding: '12px 14px',
-                    background: isRegisteredInTables
-                      ? 'linear-gradient(135deg, rgba(99, 102, 241, 0.08), rgba(255, 255, 255, 0.9))'
-                      : 'rgba(248, 250, 252, 0.85)',
+                    background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.08), rgba(255, 255, 255, 0.9))',
                     borderBottom: '1px solid #f1f5f9',
                     display: 'flex',
                     alignItems: 'center',
@@ -1146,7 +1336,7 @@ export default function DatabasePage() {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <div
-                      title="Drag to move card"
+                      title="Left-click & drag to move card"
                       style={{ color: '#94a3b8', display: 'flex', alignItems: 'center' }}
                     >
                       <GripVertical size={16} />
@@ -1156,7 +1346,7 @@ export default function DatabasePage() {
                         width: '24px',
                         height: '24px',
                         borderRadius: '7px',
-                        background: isRegisteredInTables ? '#4f46e5' : '#0f172a',
+                        background: '#4f46e5',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -1177,38 +1367,23 @@ export default function DatabasePage() {
                         {table.name}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        {isRegisteredInTables ? (
-                          <span
-                            style={{
-                              fontSize: '9.5px',
-                              fontWeight: 700,
-                              color: '#4f46e5',
-                              background: '#e0e7ff',
-                              padding: '1px 6px',
-                              borderRadius: '4px',
-                            }}
-                          >
-                            tables Synced
-                          </span>
-                        ) : table.isCoreTable ? (
-                          <span
-                            style={{
-                              fontSize: '9.5px',
-                              fontWeight: 600,
-                              color: '#64748b',
-                              background: '#f1f5f9',
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                            }}
-                          >
-                            core
-                          </span>
-                        ) : null}
+                        <span
+                          style={{
+                            fontSize: '9.5px',
+                            fontWeight: 700,
+                            color: '#4f46e5',
+                            background: '#e0e7ff',
+                            padding: '1px 6px',
+                            borderRadius: '4px',
+                          }}
+                        >
+                          tables Synced
+                        </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Quick Actions (ALTER & Drop) */}
+                  {/* Actions (ALTER & Drop) */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                     <button
                       onClick={(e) => {
@@ -1974,7 +2149,7 @@ export default function DatabasePage() {
                         ))}
                     </select>
                     <p style={{ fontSize: '11px', color: '#64748b', marginTop: '6px' }}>
-                      Note: Primary key columns are omitted as ScyllaDB forbids dropping them.
+                      Note: Primary key columns cannot be dropped in ScyllaDB.
                     </p>
                   </div>
                   {alterDropColName && (
@@ -2353,21 +2528,6 @@ export default function DatabasePage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConsoleQuery('SELECT username, email, pp FROM anteiku.staff;')}
-                    style={{
-                      padding: '4px 8px',
-                      borderRadius: '6px',
-                      background: '#f1f5f9',
-                      border: 'none',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    SELECT staff
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setConsoleQuery('SELECT table_name FROM system_schema.tables WHERE keyspace_name=\'anteiku\';')}
                     style={{
                       padding: '4px 8px',
@@ -2379,7 +2539,7 @@ export default function DatabasePage() {
                       cursor: 'pointer',
                     }}
                   >
-                    system_schema
+                    system_schema.tables
                   </button>
                 </div>
 
