@@ -36,4 +36,6 @@ target_include_directories(Anteiku PRIVATE
 target_link_libraries(Anteiku
                         Threads::Threads
                         fmt::fmt
-                        PkgConfig::URING)
+                        PkgConfig::URING
+                        Dotenv
+                        cassandra)

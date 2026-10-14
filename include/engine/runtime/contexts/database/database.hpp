@@ -3,14 +3,13 @@
 /**
  * Sys modules
  */
-#include <fmt/core.h>
-#include <fmt/color.h>
-
 #include <cassandra.h>
+#include "Dotenv/Dotenv.hpp"
 
 /**
  * Internal Anteiku modules
  */
+#include "engine/runtime/log/log.hpp"
 
 namespace engine::runtime::contexts::database
 {
@@ -18,6 +17,11 @@ namespace engine::runtime::contexts::database
     {
     public:
         Database();
+
+        /**
+         * Init Function
+         */
+        void Init();
 
         /**
          * Read Prepares
@@ -70,5 +74,12 @@ namespace engine::runtime::contexts::database
          * Delete Function
          */
         bool Delete();
+
+    private:
+        Dotenv *env_;
+
+        CassFuture *future_ = NULL;
+        CassCluster *cluster_ = cass_cluster_new();
+        CassSession *session_ = cass_session_new();
     };
 }

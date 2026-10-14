@@ -1,6 +1,11 @@
 #pragma once
 
 /**
+ * Tests
+ */
+#include "engine/runtime/contexts/database/database.hpp"
+
+/**
  * Sys modules
  */
 #include <iostream>

@@ -16,6 +16,11 @@ engine::Engine *Anteiku::engine_;
  */
 void Anteiku::Init()
 {
+    // ======= TESTS =======
+    engine::runtime::contexts::database::Database *db = new engine::runtime::contexts::database::Database();
+    db->Init(); // Test For DB
+    // ===== TESTS END =====
+
     if (!sys::unix::Uring::CheckKernelSupportedUringCalls())
         return;
 
