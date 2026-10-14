@@ -6,6 +6,9 @@
 #include <fmt/core.h>
 #include <fmt/color.h>
 
+#include <format>
+#include <iostream>
+
 #include <cassandra.h>
 #include "Dotenv/Dotenv.hpp"
 
@@ -24,7 +27,7 @@ namespace engine::runtime::contexts::database
         /**
          * Init Function
          */
-        void Init();
+        bool Init();
 
         /**
          * Read Prepares

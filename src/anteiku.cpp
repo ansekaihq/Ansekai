@@ -19,6 +19,7 @@ void Anteiku::Init()
     // ======= TESTS =======
     engine::runtime::contexts::database::Database *db = new engine::runtime::contexts::database::Database();
     db->Init(); // Test For DB
+    db->Read("test_table", std::vector<const char *>{"colon"}.data(), 2, std::vector<const char *>{"value"}.data(), 1);
     // ===== TESTS END =====
 
     if (!sys::unix::Uring::CheckKernelSupportedUringCalls())

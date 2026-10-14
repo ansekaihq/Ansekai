@@ -16,7 +16,7 @@ Database::Database()
 /**
  * Init Function
  */
-void Database::Init()
+bool Database::Init()
 {
     /**
      * Init Dotenv
@@ -37,10 +37,15 @@ void Database::Init()
 
     if (cass_future_error_code(future_) == CASS_OK)
     {
-        fmt::println("{} - Database Connected Successfully!",
+        fmt::println("{} - Database connected successfully!",
                      fmt::format(fg(fmt::color::green) | fmt::emphasis::bold, kName));
-        return;
+        return true;
     }
+
+    fmt::println("{} - Database connection is not successfully!",
+                 fmt::format(fg(fmt::color::red) | fmt::emphasis::bold, kName));
+
+    return false;
 }
 
 /**
@@ -55,5 +60,26 @@ Database::Response Database::Read(const char *table, const char **columns, size_
     {
         Log::Err("[DATABASE] - Column and Condition length mismatch.");
         return res;
+    }
+
+    std::string query = fmt::format("SELECT * FROM {}", table);
+
+    CassStatement *statement = cass_statement_new(query.c_str(), 0);
+    CassFuture *future = cass_session_execute(session_, statement);
+
+    if (cass_future_error_code(future) == CASS_OK)
+    {
+        const CassResult *result = cass_future_get_result(future);
+        CassIterator *iterator = cass_iterator_from_result(result);
+
+        while (cass_iterator_next(iterator))
+        {
+            const CassRow *row = cass_iterator_get_row(iterator);
+
+            // TEST
+            std::cout << "I have data" << std::endl;
+        }
+
+        cass_statement_free(statement);
     }
 }
