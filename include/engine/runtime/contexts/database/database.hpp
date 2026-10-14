@@ -3,6 +3,9 @@
 /**
  * Sys modules
  */
+#include <fmt/core.h>
+#include <fmt/color.h>
+
 #include <cassandra.h>
 #include "Dotenv/Dotenv.hpp"
 
@@ -76,6 +79,8 @@ namespace engine::runtime::contexts::database
         bool Delete();
 
     private:
+        const inline static std::string_view kName = "[DATABASE]";
+
         Dotenv *env_;
 
         CassFuture *future_ = NULL;

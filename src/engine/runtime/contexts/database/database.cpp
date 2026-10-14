@@ -37,7 +37,9 @@ void Database::Init()
 
     if (cass_future_error_code(future_) == CASS_OK)
     {
-        std::cout << "success" << std::endl;
+        fmt::println("{} - Database Connected Successfully!",
+                     fmt::format(fg(fmt::color::green) | fmt::emphasis::bold, kName));
+        return;
     }
 }
 
