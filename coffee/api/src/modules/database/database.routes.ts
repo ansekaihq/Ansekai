@@ -5,8 +5,10 @@ import {
   dropTable,
   alterTable,
   executeRawCql,
+  insertIntoTable,
   CreateTablePayload,
   AlterTablePayload,
+  InsertRowPayload,
 } from './database.service.js';
 
 interface TableNameParam {
@@ -102,6 +104,30 @@ export async function databaseRoutes(server: FastifyInstance) {
         server.log.error(err);
         reply.status(400);
         return { success: false, error: err.message || 'Failed to alter table.' };
+      }
+    }
+  );
+
+  /**
+   * POST /api/database/tables/:name/insert - Insert a row into a table
+   */
+  server.post<{ Params: TableNameParam; Body: InsertRowPayload }>(
+    '/api/database/tables/:name/insert',
+    async (request, reply) => {
+      try {
+        const { name } = request.params;
+        const body = request.body;
+        if (!body || !body.data || typeof body.data !== 'object') {
+          reply.status(400);
+          return { success: false, error: 'Row data object is required.' };
+        }
+
+        const result = await insertIntoTable(name, body);
+        return { success: true, ...result };
+      } catch (err: any) {
+        server.log.error(err);
+        reply.status(400);
+        return { success: false, error: err.message || 'Failed to insert row.' };
       }
     }
   );

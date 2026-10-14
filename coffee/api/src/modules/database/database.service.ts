@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import cassandra from 'cassandra-driver';
 import { getRootClient, getKeyspaceClient } from '../../db/scylla.js';
 import { config } from '../../config/env.js';
 import { readMetadataSql, parseMetadataSql } from '../../db/metadata.js';
@@ -533,5 +534,150 @@ export async function executeRawCql(cql: string): Promise<{
     columns,
     rowLength: res.rowLength ?? rows.length,
     message: `Query executed successfully (${res.rowLength ?? 0} rows).`,
+  };
+}
+
+export interface InsertRowPayload {
+  data: Record<string, any>;
+}
+
+/**
+ * Insert a row into a table with CQL data type validation and preparation
+ */
+export async function insertIntoTable(
+  tableName: string,
+  payload: InsertRowPayload
+): Promise<{ message: string; cql: string; insertedData: Record<string, any> }> {
+  const cleanName = tableName.trim().toLowerCase();
+  validateIdentifier(cleanName, 'Table name');
+
+  const systemTables = await getMetadataSystemTables();
+  if (systemTables.has(cleanName)) {
+    throw new Error(`System table "${cleanName}" cannot be modified directly via schema editor.`);
+  }
+
+  const keyspaceClient = await getKeyspaceClient();
+  const rootClient = await getRootClient();
+
+  const colsRes = await rootClient.execute(
+    'SELECT column_name, type, kind FROM system_schema.columns WHERE keyspace_name = ? AND table_name = ?',
+    [config.scylla.keyspace, cleanName]
+  );
+
+  if (colsRes.rows.length === 0) {
+    throw new Error(`Table "${cleanName}" does not exist in keyspace ${config.scylla.keyspace}.`);
+  }
+
+  const validColumns = new Map<string, { type: string; kind: string }>();
+  for (const r of colsRes.rows) {
+    validColumns.set(String(r['column_name']).toLowerCase(), {
+      type: String(r['type']).toLowerCase(),
+      kind: String(r['kind']).toLowerCase(),
+    });
+  }
+
+  const inputData = payload.data || {};
+  const entries = Object.entries(inputData).filter(([k, v]) => {
+    return validColumns.has(k.toLowerCase()) && v !== undefined && v !== null && v !== '';
+  });
+
+  if (entries.length === 0) {
+    throw new Error('At least one column value must be provided for INSERT.');
+  }
+
+  const colNames: string[] = [];
+  const colPlaceholders: string[] = [];
+  const values: any[] = [];
+  const previewVals: string[] = [];
+  const insertedData: Record<string, any> = {};
+
+  for (const [colName, rawVal] of entries) {
+    const lowerCol = colName.toLowerCase();
+    const colMeta = validColumns.get(lowerCol)!;
+    const colType = colMeta.type;
+
+    let parsedVal: any = rawVal;
+    let previewValStr = '';
+
+    try {
+      if (colType === 'int' || colType === 'smallint' || colType === 'tinyint') {
+        const num = parseInt(String(rawVal).trim(), 10);
+        if (isNaN(num)) throw new Error(`Invalid integer value "${rawVal}"`);
+        parsedVal = num;
+        previewValStr = String(num);
+      } else if (colType === 'bigint' || colType === 'counter') {
+        parsedVal = cassandra.types.Long.fromString(String(rawVal).trim());
+        previewValStr = String(rawVal).trim();
+      } else if (colType === 'float' || colType === 'double') {
+        const num = parseFloat(String(rawVal).trim());
+        if (isNaN(num)) throw new Error(`Invalid numeric value "${rawVal}"`);
+        parsedVal = num;
+        previewValStr = String(num);
+      } else if (colType === 'decimal') {
+        parsedVal = cassandra.types.BigDecimal.fromString(String(rawVal).trim());
+        previewValStr = String(rawVal).trim();
+      } else if (colType === 'boolean') {
+        const str = String(rawVal).trim().toLowerCase();
+        parsedVal = str === 'true' || str === '1';
+        previewValStr = parsedVal ? 'true' : 'false';
+      } else if (colType === 'uuid') {
+        const str = String(rawVal).trim();
+        parsedVal = cassandra.types.Uuid.fromString(str);
+        previewValStr = str;
+      } else if (colType === 'timeuuid') {
+        const str = String(rawVal).trim();
+        parsedVal = cassandra.types.TimeUuid.fromString(str);
+        previewValStr = str;
+      } else if (colType === 'timestamp') {
+        const d = new Date(String(rawVal).trim());
+        if (isNaN(d.getTime())) throw new Error(`Invalid timestamp format "${rawVal}"`);
+        parsedVal = d;
+        previewValStr = `'${d.toISOString()}'`;
+      } else if (colType === 'date') {
+        const str = String(rawVal).trim();
+        parsedVal = cassandra.types.LocalDate.fromString(str);
+        previewValStr = `'${str}'`;
+      } else if (colType === 'inet') {
+        const str = String(rawVal).trim();
+        parsedVal = cassandra.types.InetAddress.fromString(str);
+        previewValStr = `'${str}'`;
+      } else if (colType === 'blob') {
+        const str = String(rawVal);
+        if (str.startsWith('0x')) {
+          parsedVal = Buffer.from(str.slice(2), 'hex');
+        } else {
+          parsedVal = Buffer.from(str, 'utf-8');
+        }
+        previewValStr = `textAsBlob('${str}')`;
+      } else {
+        // text, varchar, ascii
+        parsedVal = String(rawVal);
+        previewValStr = `'${String(rawVal).replace(/'/g, "''")}'`;
+      }
+    } catch (parseErr: any) {
+      throw new Error(`Column "${lowerCol}" (${colType}): ${parseErr.message || 'Invalid format'}`);
+    }
+
+    colNames.push(lowerCol);
+    colPlaceholders.push('?');
+    values.push(parsedVal);
+    previewVals.push(previewValStr);
+    insertedData[lowerCol] =
+      parsedVal instanceof cassandra.types.Uuid || parsedVal instanceof cassandra.types.TimeUuid
+        ? parsedVal.toString()
+        : parsedVal instanceof Date
+        ? parsedVal.toISOString()
+        : rawVal;
+  }
+
+  const paramCql = `INSERT INTO ${cleanName} (${colNames.join(', ')}) VALUES (${colPlaceholders.join(', ')})`;
+  const previewCql = `INSERT INTO anteiku.${cleanName} (${colNames.join(', ')}) VALUES (${previewVals.join(', ')});`;
+
+  await keyspaceClient.execute(paramCql, values, { prepare: true });
+
+  return {
+    message: `Row successfully inserted into table "${cleanName}".`,
+    cql: previewCql,
+    insertedData,
   };
 }
