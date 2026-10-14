@@ -22,6 +22,12 @@ import {
   RotateCcw,
   Move,
   Layers,
+  Sparkles,
+  Clock,
+  Calendar,
+  Shuffle,
+  Check,
+  Copy,
 } from 'lucide-react';
 
 interface TableColumn {
@@ -83,6 +89,59 @@ const CQL_TYPES = [
   'TINYINT',
   'ASCII',
 ];
+
+/**
+ * Generate a standard UUID v4 string
+ */
+function generateUUID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+/**
+ * Returns default or generated value based on CQL data type
+ */
+function getDefaultValueForType(type: string, colName = '', forceGenerate = false, fillTextSample = false): string {
+  const t = (type || '').toUpperCase();
+  if (t === 'UUID' || t === 'TIMEUUID') {
+    return generateUUID();
+  }
+  if (t === 'TIMESTAMP') {
+    return new Date().toISOString();
+  }
+  if (t === 'DATE') {
+    return new Date().toISOString().slice(0, 10);
+  }
+  if (t === 'BOOLEAN') {
+    return 'true';
+  }
+  if (t === 'INT' || t === 'SMALLINT' || t === 'TINYINT') {
+    return forceGenerate ? String(Math.floor(Math.random() * 900) + 100) : '';
+  }
+  if (t === 'BIGINT') {
+    return forceGenerate ? String(Date.now()) : '';
+  }
+  if (t === 'FLOAT' || t === 'DOUBLE' || t === 'DECIMAL') {
+    return forceGenerate ? (Math.random() * 90 + 10).toFixed(2) : '';
+  }
+  if (fillTextSample) {
+    const lower = colName.toLowerCase();
+    if (lower.includes('email')) {
+      return `user_${Math.floor(Math.random() * 1000)}@example.com`;
+    }
+    if (lower.includes('name') || lower.includes('title')) {
+      return `Demo ${colName.charAt(0).toUpperCase() + colName.slice(1)}`;
+    }
+    return `val_${Math.floor(Math.random() * 1000)}`;
+  }
+  return '';
+}
 
 /**
  * Builds smooth stepped SVG connector path with rounded corners
@@ -205,6 +264,13 @@ export default function DatabasePage() {
     { name: 'name', type: 'TEXT', isPartitionKey: false, isClusteringKey: false },
   ]);
   const [submittingCreate, setSubmittingCreate] = useState(false);
+
+  // Insert Row Form State
+  const [insertTableTarget, setInsertTableTarget] = useState<TableSummary | null>(null);
+  const [insertFormData, setInsertFormData] = useState<Record<string, string>>({});
+  const [submittingInsert, setSubmittingInsert] = useState(false);
+  const [insertError, setInsertError] = useState<string | null>(null);
+  const [cqlCopied, setCqlCopied] = useState(false);
 
   // Alter Table Form State
   const [alterTab, setAlterTab] = useState<'ADD' | 'DROP' | 'COMMENT' | 'RAW'>('ADD');
