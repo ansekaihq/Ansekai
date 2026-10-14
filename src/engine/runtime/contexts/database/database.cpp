@@ -82,4 +82,6 @@ Database::Response Database::Read(const char *table, const char **columns, size_
 
         cass_statement_free(statement);
     }
+
+    return res;
 }

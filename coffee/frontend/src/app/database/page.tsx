@@ -788,6 +788,104 @@ export default function DatabasePage() {
     }
   };
 
+  // Handle Open Insert Modal (Populate defaults)
+  const handleOpenInsertModal = (table: TableSummary) => {
+    const initialData: Record<string, string> = {};
+    table.columns.forEach((col) => {
+      initialData[col.name] = getDefaultValueForType(col.type, col.name);
+    });
+    setInsertTableTarget(table);
+    setInsertFormData(initialData);
+    setInsertError(null);
+  };
+
+  // Generate single field value
+  const handleGenerateField = (colName: string, colType: string) => {
+    const val = getDefaultValueForType(colType, colName, true, true);
+    setInsertFormData((prev) => ({
+      ...prev,
+      [colName]: val,
+    }));
+  };
+
+  // Generate all fields with defaults/samples
+  const handleGenerateAllFields = () => {
+    if (!insertTableTarget) return;
+    const nextData: Record<string, string> = {};
+    insertTableTarget.columns.forEach((col) => {
+      nextData[col.name] = getDefaultValueForType(col.type, col.name, true, true);
+    });
+    setInsertFormData(nextData);
+  };
+
+  // Live CQL preview for INSERT INTO
+  const generatedInsertCql = useMemo(() => {
+    if (!insertTableTarget) return '';
+    const cols = insertTableTarget.columns;
+    const filledCols = cols.filter(
+      (c) => insertFormData[c.name] !== undefined && insertFormData[c.name].trim() !== ''
+    );
+    if (filledCols.length === 0) {
+      return `-- Sütunları doldurarak canlı CQL INSERT INTO sorgusunu görebilirsiniz`;
+    }
+    const colNames = filledCols.map((c) => c.name).join(', ');
+    const valStrings = filledCols
+      .map((c) => {
+        const raw = insertFormData[c.name].trim();
+        const t = c.type.toUpperCase();
+        if (
+          t === 'UUID' ||
+          t === 'TIMEUUID' ||
+          t === 'INT' ||
+          t === 'BIGINT' ||
+          t === 'SMALLINT' ||
+          t === 'TINYINT' ||
+          t === 'FLOAT' ||
+          t === 'DOUBLE' ||
+          t === 'DECIMAL' ||
+          t === 'BOOLEAN'
+        ) {
+          return raw;
+        }
+        return `'${raw.replace(/'/g, "''")}'`;
+      })
+      .join(', ');
+
+    return `INSERT INTO anteiku.${insertTableTarget.name} (${colNames})\nVALUES (${valStrings});`;
+  }, [insertTableTarget, insertFormData]);
+
+  // Handle Insert Submission
+  const handleInsertSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!insertTableTarget) return;
+
+    setSubmittingInsert(true);
+    setInsertError(null);
+    try {
+      const res = await fetch(`${apiUrl}/api/database/tables/${insertTableTarget.name}/insert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          data: insertFormData,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Satır eklenemedi.');
+      }
+
+      setSuccessToast(`"${insertTableTarget.name}" tablosuna yeni satır başarıyla eklendi! (INSERT INTO başarılı)`);
+      setInsertTableTarget(null);
+      setInsertFormData({});
+    } catch (err: any) {
+      console.error(err);
+      setInsertError(err.message || 'Satır ekleme sırasında hata oluştu.');
+    } finally {
+      setSubmittingInsert(false);
+    }
+  };
+
   return (
     <div
       style={{
@@ -1366,6 +1464,16 @@ export default function DatabasePage() {
             return (
               <div
                 key={table.name}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleOpenInsertModal(table);
+                }}
+                onPointerDown={(e) => {
+                  if (e.button === 2) {
+                    e.stopPropagation(); // prevent right-click canvas panning when clicking directly on a card
+                  }
+                }}
                 style={{
                   position: 'absolute',
                   left: `${pos.x}px`,
@@ -1449,11 +1557,40 @@ export default function DatabasePage() {
                     </div>
                   </div>
 
-                  {/* Actions (ALTER & Drop) */}
+                  {/* Actions (INSERT, ALTER & Drop) */}
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
                     style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'default' }}
                   >
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenInsertModal(table);
+                      }}
+                      title="Sağ tık ile veya buraya basarak INSERT INTO yapın"
+                      style={{
+                        background: 'rgba(16, 185, 129, 0.1)',
+                        border: '1px solid rgba(16, 185, 129, 0.3)',
+                        cursor: 'pointer',
+                        padding: '3px 7px',
+                        borderRadius: '6px',
+                        color: '#059669',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        transition: 'background 0.15s',
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(16, 185, 129, 0.2)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = 'rgba(16, 185, 129, 0.1)')}
+                    >
+                      <Plus size={12} />
+                      <span>INSERT</span>
+                    </button>
+
                     <button
                       type="button"
                       onPointerDown={(e) => e.stopPropagation()}
@@ -1628,10 +1765,32 @@ export default function DatabasePage() {
                     color: '#94a3b8',
                   }}
                 >
-                  <span>{table.columns.length} columns</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenInsertModal(table);
+                    }}
+                    title="Bu tabloya INSERT INTO yapmak için tıklayın veya sağ tıklayın"
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      color: '#059669',
+                      fontWeight: 700,
+                      padding: 0,
+                    }}
+                  >
+                    <Plus size={11} />
+                    <span>Sağ Tık: INSERT INTO</span>
+                  </button>
                   <span>
-                    {table.columns.filter((c) => c.isPartitionKey).length} PK •{' '}
-                    {table.columns.filter((c) => c.isClusteringKey).length} CK
+                    {table.columns.length} cols •{' '}
+                    {table.columns.filter((c) => c.isPartitionKey).length} PK
                   </span>
                 </div>
               </div>
@@ -1639,6 +1798,589 @@ export default function DatabasePage() {
           })}
         </div>
       </div>
+
+      {/* INSERT INTO MODAL */}
+      {insertTableTarget && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '720px',
+              background: '#ffffff',
+              borderRadius: '28px',
+              boxShadow: '0 25px 60px rgba(0, 0, 0, 0.25)',
+              border: '1.5px solid rgba(255, 255, 255, 0.9)',
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+              maxHeight: '92vh',
+            }}
+          >
+            {/* Modal Header */}
+            <div
+              style={{
+                padding: '20px 28px',
+                borderBottom: '1px solid #f1f5f9',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08), #ffffff)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div
+                  style={{
+                    width: '38px',
+                    height: '38px',
+                    borderRadius: '12px',
+                    background: '#059669',
+                    color: '#ffffff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 6px 14px rgba(5, 150, 105, 0.25)',
+                  }}
+                >
+                  <Plus size={20} />
+                </div>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <h3 style={{ fontSize: '18px', fontWeight: 800, margin: 0, color: '#0f172a' }}>
+                      INSERT INTO
+                    </h3>
+                    <span
+                      style={{
+                        fontFamily: "'JetBrains Mono', monospace",
+                        fontSize: '14px',
+                        fontWeight: 700,
+                        color: '#059669',
+                        background: '#d1fae5',
+                        padding: '2px 8px',
+                        borderRadius: '6px',
+                      }}
+                    >
+                      anteiku.{insertTableTarget.name}
+                    </span>
+                  </div>
+                  <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0' }}>
+                    ScyllaDB tablosuna yeni kayıt ekleyin. UUID ve zaman damgalarını otomatik oluşturabilirsiniz.
+                  </p>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={handleGenerateAllFields}
+                  title="Tüm alanları varsayılan / otomatik değerlerle doldur"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    background: '#f0fdf4',
+                    border: '1px solid #bbf7d0',
+                    color: '#166534',
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s',
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = '#dcfce7')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = '#f0fdf4')}
+                >
+                  <Sparkles size={13} color="#16a34a" />
+                  <span>Otomatik Doldur</span>
+                </button>
+
+                <button
+                  onClick={() => setInsertTableTarget(null)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '6px',
+                    color: '#64748b',
+                    borderRadius: '8px',
+                  }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Body / Column Inputs */}
+            <form
+              onSubmit={handleInsertSubmit}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                flex: 1,
+                overflowY: 'auto',
+                padding: '22px 28px',
+                gap: '18px',
+              }}
+            >
+              {insertError && (
+                <div
+                  style={{
+                    padding: '12px 16px',
+                    borderRadius: '12px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    fontSize: '12.5px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  <AlertTriangle size={16} />
+                  <span>{insertError}</span>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.6px',
+                    color: '#94a3b8',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <span>Sütun Değerleri ({insertTableTarget.columns.length})</span>
+                  <span>CQL Türü & Otomatik Üreticiler</span>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                    maxHeight: '320px',
+                    overflowY: 'auto',
+                    paddingRight: '4px',
+                  }}
+                >
+                  {insertTableTarget.columns.map((col) => {
+                    const colTypeUpper = col.type.toUpperCase();
+                    const isUuid = colTypeUpper === 'UUID' || colTypeUpper === 'TIMEUUID';
+                    const isTimestamp = colTypeUpper === 'TIMESTAMP';
+                    const isDate = colTypeUpper === 'DATE';
+                    const isBoolean = colTypeUpper === 'BOOLEAN';
+                    const isNumber =
+                      colTypeUpper === 'INT' ||
+                      colTypeUpper === 'BIGINT' ||
+                      colTypeUpper === 'SMALLINT' ||
+                      colTypeUpper === 'TINYINT' ||
+                      colTypeUpper === 'FLOAT' ||
+                      colTypeUpper === 'DOUBLE' ||
+                      colTypeUpper === 'DECIMAL';
+
+                    return (
+                      <div
+                        key={col.name}
+                        style={{
+                          padding: '10px 14px',
+                          borderRadius: '14px',
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            {col.isPartitionKey ? (
+                              <span
+                                style={{
+                                  fontSize: '9px',
+                                  fontWeight: 800,
+                                  background: '#fef3c7',
+                                  color: '#b45309',
+                                  padding: '1px 5px',
+                                  borderRadius: '4px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '2px',
+                                }}
+                              >
+                                <Key size={10} /> PK
+                              </span>
+                            ) : col.isClusteringKey ? (
+                              <span
+                                style={{
+                                  fontSize: '9px',
+                                  fontWeight: 800,
+                                  background: '#f3e8ff',
+                                  color: '#7e22ce',
+                                  padding: '1px 5px',
+                                  borderRadius: '4px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '2px',
+                                }}
+                              >
+                                <KeyRound size={10} /> CK
+                              </span>
+                            ) : null}
+
+                            <span
+                              style={{
+                                fontFamily: "'JetBrains Mono', monospace",
+                                fontSize: '13px',
+                                fontWeight: 700,
+                                color: '#0f172a',
+                              }}
+                            >
+                              {col.name}
+                            </span>
+                            {col.isPrimaryKey && (
+                              <span style={{ fontSize: '10px', color: '#ef4444', fontWeight: 700 }}>*</span>
+                            )}
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span
+                              style={{
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                color: '#475569',
+                                background: '#e2e8f0',
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                fontFamily: 'monospace',
+                              }}
+                            >
+                              {col.type}
+                            </span>
+
+                            {/* Auto Generator Buttons per Type */}
+                            {isUuid && (
+                              <button
+                                type="button"
+                                onClick={() => handleGenerateField(col.name, col.type)}
+                                title="Yeni rastgele UUID v4 üret"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  background: '#e0e7ff',
+                                  color: '#4338ca',
+                                  border: '1px solid #c7d2fe',
+                                  fontSize: '10.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <Sparkles size={11} /> Auto UUID
+                              </button>
+                            )}
+
+                            {isTimestamp && (
+                              <button
+                                type="button"
+                                onClick={() => handleGenerateField(col.name, col.type)}
+                                title="Şimdiki ISO zaman damgasını ata"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  background: '#dbeafe',
+                                  color: '#1d4ed8',
+                                  border: '1px solid #bfdbfe',
+                                  fontSize: '10.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <Clock size={11} /> Now (Şimdi)
+                              </button>
+                            )}
+
+                            {isDate && (
+                              <button
+                                type="button"
+                                onClick={() => handleGenerateField(col.name, col.type)}
+                                title="Bugünün tarihini ata"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  background: '#ecfdf5',
+                                  color: '#047857',
+                                  border: '1px solid #a7f3d0',
+                                  fontSize: '10.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <Calendar size={11} /> Today (Bugün)
+                              </button>
+                            )}
+
+                            {isNumber && (
+                              <button
+                                type="button"
+                                onClick={() => handleGenerateField(col.name, col.type)}
+                                title="Rastgele sayı ata"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  background: '#fef3c7',
+                                  color: '#b45309',
+                                  border: '1px solid #fde68a',
+                                  fontSize: '10.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <Shuffle size={11} /> Random
+                              </button>
+                            )}
+
+                            {!isUuid && !isTimestamp && !isDate && !isNumber && !isBoolean && (
+                              <button
+                                type="button"
+                                onClick={() => handleGenerateField(col.name, col.type)}
+                                title="Örnek metin oluştur"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  background: '#f1f5f9',
+                                  color: '#475569',
+                                  border: '1px solid #cbd5e1',
+                                  fontSize: '10.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <Shuffle size={11} /> Örnek
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Input Control */}
+                        {isBoolean ? (
+                          <select
+                            value={insertFormData[col.name] ?? 'true'}
+                            onChange={(e) =>
+                              setInsertFormData((prev) => ({
+                                ...prev,
+                                [col.name]: e.target.value,
+                              }))
+                            }
+                            style={{
+                              width: '100%',
+                              padding: '8px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #cbd5e1',
+                              fontSize: '13px',
+                              fontFamily: "'JetBrains Mono', monospace",
+                              outline: 'none',
+                              background: '#ffffff',
+                            }}
+                          >
+                            <option value="true">true</option>
+                            <option value="false">false</option>
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={insertFormData[col.name] ?? ''}
+                            onChange={(e) =>
+                              setInsertFormData((prev) => ({
+                                ...prev,
+                                [col.name]: e.target.value,
+                              }))
+                            }
+                            placeholder={
+                              isUuid
+                                ? 'e.g. 550e8400-e29b-41d4-a716-446655440000'
+                                : isTimestamp
+                                ? 'e.g. 2026-10-14T22:30:00.000Z'
+                                : `Enter ${col.name} (${col.type})`
+                            }
+                            style={{
+                              width: '100%',
+                              padding: '8px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid #cbd5e1',
+                              fontSize: '13px',
+                              fontFamily: "'JetBrains Mono', monospace",
+                              outline: 'none',
+                              background: '#ffffff',
+                              color: '#0f172a',
+                            }}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Live Generated CQL Preview */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.6px',
+                      color: '#64748b',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                    }}
+                  >
+                    <Code2 size={13} /> Canlı ScyllaDB CQL Önizleme
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(generatedInsertCql);
+                      setCqlCopied(true);
+                      setTimeout(() => setCqlCopied(false), 2000);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      background: 'transparent',
+                      border: 'none',
+                      color: cqlCopied ? '#059669' : '#64748b',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {cqlCopied ? <Check size={12} /> : <Copy size={12} />}
+                    {cqlCopied ? 'Kopyalandı!' : 'Kopyala'}
+                  </button>
+                </div>
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: '12px 16px',
+                    background: '#0f172a',
+                    color: '#38bdf8',
+                    borderRadius: '12px',
+                    fontSize: '12px',
+                    fontFamily: "'JetBrains Mono', monospace",
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-all',
+                    lineHeight: '1.5',
+                  }}
+                >
+                  {generatedInsertCql}
+                </pre>
+              </div>
+
+              {/* Modal Actions */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                  gap: '12px',
+                  paddingTop: '8px',
+                  borderTop: '1px solid #f1f5f9',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setInsertTableTarget(null)}
+                  style={{
+                    padding: '10px 18px',
+                    borderRadius: '12px',
+                    background: '#f1f5f9',
+                    border: 'none',
+                    color: '#475569',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  İptal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingInsert}
+                  style={{
+                    padding: '10px 24px',
+                    borderRadius: '12px',
+                    background: '#059669',
+                    border: 'none',
+                    color: '#ffffff',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: submittingInsert ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    boxShadow: '0 4px 14px rgba(5, 150, 105, 0.3)',
+                  }}
+                >
+                  {submittingInsert ? (
+                    <>
+                      <RefreshCw size={14} className="spin-anim" /> Satır Ekleniyor...
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={15} /> Satırı Ekle (INSERT INTO)
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* CREATE TABLE MODAL */}
       {isCreateModalOpen && (
