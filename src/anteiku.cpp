@@ -23,16 +23,7 @@ void Anteiku::Init()
 
     for (int i = 0; i < res.size; ++i)
     {
-        switch (res.pair[i].type_)
-        {
-        case engine::runtime::contexts::database::Database::DataType::TypeText:
-            std::cout << (res.pair + i)->value_.text_data << std::endl;
-            break;
-
-        case engine::runtime::contexts::database::Database::DataType::TypeUndefined:
-            std::cout << "D: " << (res.pair + i)->value_.text_data << std::endl;
-            break;
-        }
+        std::cout << res.pair[i].key_ << std::endl;
     }
 
     // ===== TESTS END =====

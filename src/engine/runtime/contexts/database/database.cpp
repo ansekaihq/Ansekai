@@ -72,7 +72,6 @@ Database::Response Database::Read(const char *table, const char **columns, size_
         const CassResult *result = cass_future_get_result(future);
 
         size_t size = cass_result_column_count(result);
-        res.size = size;
 
         // First decide columns and column types
         std::unordered_map<const char *, DataType> columns_map;
@@ -124,11 +123,13 @@ Database::Response Database::Read(const char *table, const char **columns, size_
 
         // Take it column's values to res
         CassIterator *iterator = cass_iterator_from_result(result);
+        size_t count = cass_result_row_count(result);
         while (cass_iterator_next(iterator))
         {
             const CassRow *row = cass_iterator_get_row(iterator);
 
-            res.pair = new Pair[columns_map.size()];
+            res.pair = new Pair[count];
+            res.size = count;
 
             int index = 0;
             for (auto column : columns_map)
