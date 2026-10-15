@@ -72,11 +72,51 @@ Database::Response Database::Read(const char *table, const char **columns, size_
         const CassResult *result = cass_future_get_result(future);
 
         size_t size = cass_result_column_count(result);
+
+        std::unordered_map<const char *, DataType> columns_map;
         for (int i = 0; i < size; ++i)
         {
-            const char *column;
             size_t size;
+            const char *column;
             cass_result_column_name(result, i, &column, &size);
+
+            const CassDataType *data_type = cass_result_column_data_type(result, i);
+            CassValueType value_type = cass_data_type_type(data_type);
+
+            switch (value_type)
+            {
+            case CASS_VALUE_TYPE_UUID:
+                columns_map[column] = DataType::TypeUuid;
+                break;
+
+            case CASS_VALUE_TYPE_TINY_INT: // 8 Bit - 1 Byte (Char)
+                columns_map[column] = DataType::TypeChar;
+                break;
+
+            case CASS_VALUE_TYPE_TEXT:
+                columns_map[column] = DataType::TypeText;
+                break;
+
+            case CASS_VALUE_TYPE_SMALL_INT: // 16 Bit - 2 Byte
+                columns_map[column] = DataType::TypeInt16;
+                break;
+
+            case CASS_VALUE_TYPE_INT: // 32 Bit - 4 Byte
+                columns_map[column] = DataType::TypeInt32;
+                break;
+
+            case CASS_VALUE_TYPE_BIGINT: // 64 Bit - 8 Byte
+                columns_map[column] = DataType::TypeInt64;
+                break;
+
+            case CASS_VALUE_TYPE_BOOLEAN:
+                columns_map[column] = DataType::TypeBool;
+                break;
+
+            default:
+                columns_map[column] = DataType::TypeUndefined; // Read Response As Text
+                break;
+            }
         }
 
         CassIterator *iterator = cass_iterator_from_result(result);

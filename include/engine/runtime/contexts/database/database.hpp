@@ -9,6 +9,9 @@
 #include <format>
 #include <iostream>
 
+#include <vector>
+#include <unordered_map>
+
 #include <cassandra.h>
 #include "Dotenv/Dotenv.hpp"
 
@@ -36,10 +39,12 @@ namespace engine::runtime::contexts::database
         {
             TypeUuid,
             TypeChar,
+            TypeText,
             TypeInt64,
             TypeInt32,
             TypeInt16,
-            TypeBool
+            TypeBool,
+            TypeUndefined // Save As Text
         };
 
         union DataValue
