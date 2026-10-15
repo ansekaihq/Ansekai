@@ -34,6 +34,7 @@ namespace engine::runtime::contexts::database
          */
         enum class DataType
         {
+            TypeUuid,
             TypeChar,
             TypeInt64,
             TypeInt32,
@@ -43,6 +44,8 @@ namespace engine::runtime::contexts::database
 
         union DataValue
         {
+            CassUuid uuid_data_;
+
             const char *char_data_;
 
             int64_t int64_data_;

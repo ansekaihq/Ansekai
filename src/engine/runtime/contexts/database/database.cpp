@@ -70,14 +70,19 @@ Database::Response Database::Read(const char *table, const char **columns, size_
     if (cass_future_error_code(future) == CASS_OK)
     {
         const CassResult *result = cass_future_get_result(future);
-        CassIterator *iterator = cass_iterator_from_result(result);
 
+        size_t size = cass_result_column_count(result);
+        for (int i = 0; i < size; ++i)
+        {
+            const char *column;
+            size_t size;
+            cass_result_column_name(result, i, &column, &size);
+        }
+
+        CassIterator *iterator = cass_iterator_from_result(result);
         while (cass_iterator_next(iterator))
         {
             const CassRow *row = cass_iterator_get_row(iterator);
-
-            // TEST
-            std::cout << "I have data" << std::endl;
         }
 
         cass_statement_free(statement);
