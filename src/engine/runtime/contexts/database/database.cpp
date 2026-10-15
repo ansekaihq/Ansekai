@@ -72,7 +72,9 @@ Database::Response Database::Read(const char *table, const char **columns, size_
         const CassResult *result = cass_future_get_result(future);
 
         size_t size = cass_result_column_count(result);
+        res.size = size;
 
+        // First decide columns and column types
         std::unordered_map<const char *, DataType> columns_map;
         for (int i = 0; i < size; ++i)
         {
@@ -93,6 +95,7 @@ Database::Response Database::Read(const char *table, const char **columns, size_
                 columns_map[column] = DataType::TypeChar;
                 break;
 
+            case CASS_VALUE_TYPE_VARCHAR:
             case CASS_VALUE_TYPE_TEXT:
                 columns_map[column] = DataType::TypeText;
                 break;
@@ -119,10 +122,61 @@ Database::Response Database::Read(const char *table, const char **columns, size_
             }
         }
 
+        // Take it column's values to res
         CassIterator *iterator = cass_iterator_from_result(result);
         while (cass_iterator_next(iterator))
         {
             const CassRow *row = cass_iterator_get_row(iterator);
+
+            res.pair = new Pair[columns_map.size()];
+
+            int index = 0;
+            for (auto column : columns_map)
+            {
+                res.pair[index].key_ = column.first;
+                res.pair[index].type_ = column.second;
+
+                const CassValue *val = cass_row_get_column_by_name(row, column.first);
+
+                switch (column.second)
+                {
+                case DataType::TypeUuid:
+                    cass_value_get_uuid(val, &res.pair[index].value_.uuid_data_);
+                    break;
+
+                case DataType::TypeChar:
+                    cass_value_get_int8(val, &res.pair[index].value_.int8_data);
+                    break;
+
+                case DataType::TypeText:
+                    size_t str_len;
+                    cass_value_get_string(val, &res.pair[index].value_.text_data, &str_len);
+                    break;
+
+                case DataType::TypeInt16:
+                    cass_value_get_int16(val, &res.pair[index].value_.int16_data_);
+                    break;
+
+                case DataType::TypeInt32:
+                    cass_value_get_int32(val, &res.pair[index].value_.int32_data_);
+                    break;
+
+                case DataType::TypeInt64:
+                    cass_value_get_int64(val, &res.pair[index].value_.int64_data_);
+                    break;
+
+                case DataType::TypeBool:
+                    cass_value_get_bool(val, &res.pair[index].value_.bool_data_);
+                    break;
+
+                case DataType::TypeUndefined:
+                    size_t len;
+                    cass_value_get_string(val, &res.pair[index].value_.text_data, &len);
+                    break;
+                }
+
+                ++index;
+            }
         }
 
         cass_statement_free(statement);

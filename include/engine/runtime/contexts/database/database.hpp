@@ -51,13 +51,14 @@ namespace engine::runtime::contexts::database
         {
             CassUuid uuid_data_;
 
-            const char *char_data_;
+            const char *text_data;
 
-            int64_t int64_data_;
-            int32_t int32_data_;
-            int16_t int16_data_;
+            cass_int8_t int8_data;
+            cass_int64_t int64_data_;
+            cass_int32_t int32_data_;
+            cass_int16_t int16_data_;
 
-            bool bool_data_;
+            cass_bool_t bool_data_;
         };
 
         struct Pair

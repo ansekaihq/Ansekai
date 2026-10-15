@@ -19,7 +19,22 @@ void Anteiku::Init()
     // ======= TESTS =======
     engine::runtime::contexts::database::Database *db = new engine::runtime::contexts::database::Database();
     db->Init(); // Test For DB
-    db->Read("anteiku.test_table", std::vector<const char *>{"colon"}.data(), 2, std::vector<const char *>{"value"}.data(), 2);
+    auto res = db->Read("anteiku.test_table", std::vector<const char *>{"colon"}.data(), 2, std::vector<const char *>{"value"}.data(), 2);
+
+    for (int i = 0; i < res.size; ++i)
+    {
+        switch (res.pair[i].type_)
+        {
+        case engine::runtime::contexts::database::Database::DataType::TypeText:
+            std::cout << (res.pair + i)->value_.text_data << std::endl;
+            break;
+
+        case engine::runtime::contexts::database::Database::DataType::TypeUndefined:
+            std::cout << "D: " << (res.pair + i)->value_.text_data << std::endl;
+            break;
+        }
+    }
+
     // ===== TESTS END =====
 
     if (!sys::unix::Uring::CheckKernelSupportedUringCalls())
