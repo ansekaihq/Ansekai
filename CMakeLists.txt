@@ -4,6 +4,7 @@ project(Anteiku VERSION 1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 include(FetchContent)
 
@@ -28,14 +29,28 @@ file(GLOB_RECURSE SOURCES "src/*.cpp")
 file(GLOB_RECURSE HEADERS "include/*.hpp")
 
 add_executable(Anteiku ${SOURCES} ${HEADERS})
-
-target_include_directories(Anteiku PRIVATE
-                            ${CMAKE_CURRENT_SOURCE_DIR}/include)
-
-
+target_include_directories(Anteiku PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(Anteiku
-                        Threads::Threads
-                        fmt::fmt
-                        PkgConfig::URING
-                        Dotenv
-                        cassandra)
+    PRIVATE
+        Threads::Threads
+        fmt::fmt
+        PkgConfig::URING
+        Dotenv
+        cassandra
+        OpenSSL::SSL
+        OpenSSL::Crypto
+)
+
+add_library(AnteikuShared SHARED ${SOURCES} ${HEADERS})
+set_target_properties(AnteikuShared PROPERTIES OUTPUT_NAME "Anteiku")
+
+target_include_directories(AnteikuShared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(AnteikuShared
+    PRIVATE
+        Threads::Threads
+        fmt::fmt
+        PkgConfig::URING
+        cassandra
+        OpenSSL::SSL
+        OpenSSL::Crypto
+)

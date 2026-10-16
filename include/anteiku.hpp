@@ -1,11 +1,6 @@
 #pragma once
 
 /**
- * Tests
- */
-#include "engine/runtime/contexts/database/database.hpp"
-
-/**
  * Sys modules
  */
 #include <iostream>
@@ -21,11 +16,6 @@
 #include "sys/unix/huge-pages/huge-pages.hpp"
 #include "sys/unix/uring.hpp"
 #include "sys/unix/nic.hpp"
-
-// clang-format off
-#define _NAME           "[ANTEIKU]"
-#define _LOGGING        config::Config::is_logging_
-// clang-format on
 
 class Anteiku
 {

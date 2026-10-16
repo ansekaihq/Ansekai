@@ -16,21 +16,6 @@ engine::Engine *Anteiku::engine_;
  */
 void Anteiku::Init()
 {
-    // ======= TESTS =======
-    engine::runtime::contexts::database::Database *db = new engine::runtime::contexts::database::Database();
-    db->Init(); // Test For DB
-    auto res = db->Read("anteiku.test_table", std::vector<const char *>{"colon"}.data(), 2, std::vector<const char *>{"value"}.data(), 2);
-
-    for (int i = 0; i < res.size; ++i)
-    {
-        for (int c = 0; c < res.rows[i].column_size; ++c)
-        {
-            // std::cout << res.rows[i].columns[c].key_ << ": " << res.rows[i].columns[c].value_.text_data << std::endl;
-        }
-    }
-
-    // ===== TESTS END =====
-
     if (!sys::unix::Uring::CheckKernelSupportedUringCalls())
         return;
 
