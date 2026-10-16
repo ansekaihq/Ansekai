@@ -61,17 +61,22 @@ namespace engine::runtime::contexts::database
             cass_bool_t bool_data_;
         };
 
-        struct Pair
+        struct Column
         {
-            // There are a problem in here
             const char *key_;
             DataType type_;
             DataValue value_;
         };
 
+        struct Row
+        {
+            Column *columns;
+            size_t column_size;
+        };
+
         struct Response
         {
-            Pair *pair;
+            Row *rows;
             size_t size;
         };
 

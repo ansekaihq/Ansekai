@@ -23,7 +23,10 @@ void Anteiku::Init()
 
     for (int i = 0; i < res.size; ++i)
     {
-        std::cout << res.pair[i].key_ << std::endl;
+        for (int c = 0; c < res.rows[i].column_size; ++c)
+        {
+            // std::cout << res.rows[i].columns[c].key_ << ": " << res.rows[i].columns[c].value_.text_data << std::endl;
+        }
     }
 
     // ===== TESTS END =====
