@@ -41,8 +41,20 @@ target_link_libraries(Anteiku
         OpenSSL::Crypto
 )
 
-add_library(AnteikuShared SHARED ${SOURCES} ${HEADERS})
-set_target_properties(AnteikuShared PROPERTIES OUTPUT_NAME "Anteiku")
+file(GLOB_RECURSE FFI_SOURCES "ffi/*.cpp")
+file(GLOB_RECURSE FFI_HEADERS "ffi/*.hpp")
+
+add_library(AnteikuShared SHARED 
+    ${SOURCES} 
+    ${HEADERS}
+    ${FFI_SOURCES}
+    ${FFI_HEADERS}
+)
+
+target_include_directories(AnteikuShared PUBLIC 
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/ffi
+)
 
 target_include_directories(AnteikuShared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(AnteikuShared
@@ -50,6 +62,7 @@ target_link_libraries(AnteikuShared
         Threads::Threads
         fmt::fmt
         PkgConfig::URING
+        Dotenv
         cassandra
         OpenSSL::SSL
         OpenSSL::Crypto
