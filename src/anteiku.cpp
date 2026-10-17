@@ -16,6 +16,32 @@ engine::Engine *Anteiku::engine_;
  */
 void Anteiku::Init()
 {
+    // Test For FFI
+    void *handle = dlopen("./plugins/test/target/debug/librust_plugin.so", RTLD_LAZY);
+    if (!handle)
+    {
+        std::cout << "err: " << dlerror() << std::endl;
+    }
+
+    dlerror();
+
+    StartPluginFn start_plugin = (StartPluginFn)dlsym(handle, "StartPlugin");
+
+    char *error = dlerror();
+    if (error != nullptr)
+    {
+        std::cerr << "err (dlsym): " << error << std::endl;
+        dlclose(handle);
+    }
+
+    std::cout << "[C++] StartPlugin is running..." << std::endl;
+
+    engine::runtime::contexts::database::Database *db = new engine::runtime::contexts::database::Database();
+    db->Init();
+
+    start_plugin(db);
+    // End For Test FFI
+
     if (!sys::unix::Uring::CheckKernelSupportedUringCalls())
         return;
 

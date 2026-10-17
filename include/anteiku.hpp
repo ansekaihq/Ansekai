@@ -1,5 +1,9 @@
 #pragma once
 
+// Tests
+#include <dlfcn.h>
+#include "ffi.h"
+
 /**
  * Sys modules
  */
@@ -17,6 +21,8 @@
 #include "sys/unix/uring.hpp"
 #include "sys/unix/nic.hpp"
 
+#include "engine/runtime/contexts/database/database.hpp"
+
 class Anteiku
 {
 public:
@@ -25,6 +31,9 @@ public:
      * Main Init func
      */
     static void Init();
+
+    // Tests
+    typedef void (*StartPluginFn)(engine::runtime::contexts::database::Database *);
 
 private:
     const inline static std::string_view kName = "[ANTEIKU]";

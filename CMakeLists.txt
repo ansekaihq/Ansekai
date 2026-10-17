@@ -35,41 +35,24 @@ pkg_check_modules(URING REQUIRED IMPORTED_TARGET liburing)
 
 file(GLOB_RECURSE SOURCES "src/*.cpp")
 file(GLOB_RECURSE HEADERS "include/*.hpp")
+file(GLOB_RECURSE FFI_SOURCES "ffi/*.cpp")
+file(GLOB_RECURSE FFI_HEADERS "ffi/*.hpp")
 
-add_executable(Anteiku ${SOURCES} ${HEADERS})
-target_include_directories(Anteiku PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_executable(Anteiku ${SOURCES} ${HEADERS} ${FFI_SOURCES} ${FFI_HEADERS})
+
+set_target_properties(Anteiku PROPERTIES ENABLE_EXPORTS ON)
+
+target_include_directories(Anteiku PRIVATE 
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/ffi
+)
+
 target_link_libraries(Anteiku
     PRIVATE
         Threads::Threads
         fmt::fmt
         PkgConfig::URING
         Dotenv
-        cassandra
-        OpenSSL::SSL
-        OpenSSL::Crypto
-)
-
-file(GLOB_RECURSE FFI_SOURCES "ffi/*.cpp")
-file(GLOB_RECURSE FFI_HEADERS "ffi/*.hpp")
-
-add_library(AnteikuShared SHARED 
-    ${SOURCES} 
-    ${HEADERS}
-    ${FFI_SOURCES}
-    ${FFI_HEADERS}
-)
-
-target_include_directories(AnteikuShared PUBLIC 
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/ffi
-)
-
-target_include_directories(AnteikuShared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(AnteikuShared
-    PRIVATE
-        Threads::Threads
-        fmt::fmt
-        PkgConfig::URING
         cassandra
         OpenSSL::SSL
         OpenSSL::Crypto
