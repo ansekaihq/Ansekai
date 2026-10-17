@@ -207,3 +207,17 @@ Database::Response Database::Read(const char *table, const char **columns, size_
 
     return res;
 }
+
+/**
+ * Check if still connection alive
+ */
+bool Database::IsConnected()
+{
+    if (session_ == nullptr)
+        return false;
+
+    CassMetrics metrics;
+    cass_session_get_metrics(session_, &metrics);
+
+    return metrics.stats.total_connections > 0;
+}

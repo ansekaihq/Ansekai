@@ -17,6 +17,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(fmt)
 
+# Dotenv
+FetchContent_Declare(
+  dotenv
+  GIT_REPOSITORY https://github.com/wyrexdev/Dotenv
+  GIT_TAG        master
+)
+FetchContent_MakeAvailable(dotenv)
+
 add_compile_options(-Wall -Wextra -Wpedantic -O3)
 
 find_package(Threads REQUIRED)
@@ -62,7 +70,6 @@ target_link_libraries(AnteikuShared
         Threads::Threads
         fmt::fmt
         PkgConfig::URING
-        Dotenv
         cassandra
         OpenSSL::SSL
         OpenSSL::Crypto

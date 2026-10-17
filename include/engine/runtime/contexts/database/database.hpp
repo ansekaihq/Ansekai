@@ -96,6 +96,11 @@ namespace engine::runtime::contexts::database
          */
         bool Delete();
 
+        /**
+         * Check if still connection alive
+         */
+        bool IsConnected();
+
     private:
         const inline static std::string_view kName = "[DATABASE]";
 
