@@ -6,6 +6,8 @@
 using Config = config::Config;
 using Engine = engine::Engine;
 using Thread = engine::thread::Thread;
+using NetworkThread = engine::thread::network::NetworkThread;
+using RuntimeThread = engine::thread::runtime::RuntimeThread;
 using Loop = engine::loop::Loop;
 
 /**
@@ -26,7 +28,7 @@ void Engine::Init()
     {
         threads_.push_back(std::thread([this, i]()
                                        { 
-                            thread_ = new Thread(i);
+                            thread_ = (Thread*)new NetworkThread(i);
 
                             // Init thread and loop
                             thread_->Init();

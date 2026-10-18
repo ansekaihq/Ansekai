@@ -12,6 +12,7 @@
  */
 #include "config/config.hpp"
 #include "engine/thread/thread.hpp"
+#include "engine/thread/network/network-thread.hpp"
 #include "engine/net/uring/uring.hpp"
 #include "engine/net/connection/connection.hpp"
 

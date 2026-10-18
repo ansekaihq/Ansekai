@@ -86,7 +86,6 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
          */
         uring_->GetRXPool()->Release(box->GetIDX());
 
-
         if (a == "Ping")
             tcp_dispatcher_->ZcTX(conn);
 

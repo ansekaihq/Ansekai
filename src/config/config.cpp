@@ -81,6 +81,10 @@ int Config::GetQueueDepth()
 // ======= PORT SETTINGS =======
 // =============================
 
+// IPC will run on port 13343 as default
+// In firewall, port 13343 should be deny status
+// UDP and TCP sockets will run on port 13342 as default
+
 /**
  * Set
  */
@@ -100,6 +104,14 @@ void Config::SetUdpPort(int port)
         udp_port_ = 13342;
 }
 
+void Config::SetIPCPort(int port)
+{
+    ipc_port_ = port;
+
+    if (ipc_port_ == 0)
+        ipc_port_ = 13343;
+}
+
 /**
  * Get
  */
@@ -117,6 +129,14 @@ int Config::GetUdpPort()
         return 13342;
 
     return udp_port_;
+}
+
+int Config::GetIPCPort()
+{
+    if (ipc_port_ <= 0)
+        return 13343;
+
+    return ipc_port_;
 }
 
 /**

@@ -37,9 +37,11 @@ namespace config
          */
         static void SetTcpPort(int port);
         static void SetUdpPort(int port);
+        static void SetIPCPort(int port);
 
         static int GetTcpPort();
         static int GetUdpPort();
+        static int GetIPCPort();
 
         /**
          * Zero Copy RX
@@ -82,6 +84,7 @@ namespace config
          */
         inline static int udp_port_ = -1;
         inline static int tcp_port_ = -1;
+        inline static int ipc_port_ = -1; // This socket will run on TCP
 
         /**
          * Machine Settings

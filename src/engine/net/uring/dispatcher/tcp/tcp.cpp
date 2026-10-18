@@ -10,6 +10,7 @@ using Socket = engine::net::socket::Socket;
 using IoOp = engine::net::uring::op::IoOp;
 using Uring = engine::net::uring::Uring;
 using Thread = engine::thread::Thread;
+using NetworkThread = engine::thread::network::NetworkThread;
 
 /**
  * Constructor
@@ -28,7 +29,7 @@ void TCP::Accept()
     if (!sqe)
         return;
 
-    int fd = GetThread()->GetTCPSocket()->GetFileDescriptor();
+    int fd = ((NetworkThread *)GetThread())->GetTCPSocket()->GetFileDescriptor();
 
     // Create User Data
     int udata = OpIntoBox(fd, IoOp::Type::ACCEPT, 0);

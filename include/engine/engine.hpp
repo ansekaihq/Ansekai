@@ -12,6 +12,8 @@
  */
 #include "config/config.hpp"
 #include "engine/thread/thread.hpp"
+#include "engine/thread/network/network-thread.hpp"
+#include "engine/thread/runtime/runtime-thread.hpp"
 #include "engine/loop/loop.hpp"
 
 namespace engine

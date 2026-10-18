@@ -34,12 +34,12 @@ namespace engine::thread
         /**
          * Initialization Thread
          */
-        void Init();
+        virtual void Init();
 
         /**
          * Get Loop
          */
-        engine::loop::Loop *GetLoop();
+        virtual engine::loop::Loop *GetLoop() = 0;
 
         /**
          * Get IO Ops
@@ -47,13 +47,6 @@ namespace engine::thread
         uint64_t *GetIoOpsIndex();
         std::unordered_map<int, std::unique_ptr<engine::net::uring::op::IoOp>> *GetIoOps();
         std::vector<int> *GetFreeIoOps();
-
-        /**
-         * Sockets
-         * TCP & UDP
-         */
-        engine::net::socket::Socket *GetTCPSocket();
-        engine::net::socket::Socket *GetUDPSocket();
 
         /**
          * Connections
@@ -86,20 +79,9 @@ namespace engine::thread
         std::unordered_map<int, std::unique_ptr<engine::net::connection::Connection>> connections_;
 
         /**
-         * Thread main loop
-         */
-        engine::loop::Loop *loop_;
-
-        /**
          * Thread settings
          * Thread ID
          */
         int id_ = 0;
-
-        /**
-         * Tcp and Udp Listener Sockets
-         */
-        engine::net::socket::Socket *tcp_socket_;
-        engine::net::socket::Socket *udp_socket_;
     };
 }
