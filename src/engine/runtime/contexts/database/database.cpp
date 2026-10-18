@@ -209,6 +209,63 @@ Database::Response Database::Read(const char *table, const char **columns, size_
 }
 
 /**
+ * Write to database
+ */
+bool Database::Write()
+{
+    const char *query = "INSERT INTO anteiku.test_table (id, created_at, name) VALUES (6f9ea351-e08d-4c26-af58-9af14fdbadb3, '2026-10-18T15:39:53.134Z', 'Demo Name');";
+
+    CassFuture *future = cass_session_prepare(session_, query);
+
+    if (!cass_future_wait_timed(future, 5000000))
+    {
+        cass_future_free(future);
+        return false;
+    }
+
+    if (cass_future_error_code(future) != CASS_OK)
+    {
+        const char *message;
+        size_t len;
+        cass_future_error_message(future, &message, &len);
+        // std::string(message, len);
+        cass_future_free(future);
+        return false;
+    }
+
+    const CassPrepared *prepared = cass_future_get_prepared(future);
+    cass_future_free(future);
+    CassStatement *statement = cass_prepared_bind(prepared);
+    CassFuture *exec_future = cass_session_execute(session_, statement);
+
+    if (!cass_future_wait_timed(exec_future, 5000000))
+    {
+        cass_statement_free(statement);
+        cass_prepared_free(prepared);
+        cass_future_free(exec_future);
+        return false;
+    }
+
+    if (cass_future_error_code(exec_future) != CASS_OK)
+    {
+        const char *message;
+        size_t len;
+        cass_future_error_message(exec_future, &message, &len);
+
+        cass_statement_free(statement);
+        cass_prepared_free(prepared);
+        cass_future_free(exec_future);
+        return false;
+    }
+
+    cass_statement_free(statement);
+    cass_prepared_free(prepared);
+    cass_future_free(exec_future);
+
+    return true;
+}
+
+/**
  * Check if still connection alive
  */
 bool Database::IsConnected()

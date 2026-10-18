@@ -14,7 +14,7 @@ pub struct Database {
 
 extern "C" {
     pub fn ConnectionStatus(db: *mut Database) -> Status;
-    pub fn Write();
+    pub fn Write(db: *mut Database);
     pub fn Read();
 }
 
@@ -22,6 +22,8 @@ extern "C" {
 pub extern "C" fn StartPlugin(db: *mut Database) {
     unsafe {
         let status = ConnectionStatus(db);
+
+        Write(db);
 
         match status {
             Status::Healthy => println!("[Rust] Connection is healthy!"),

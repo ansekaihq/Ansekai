@@ -19,6 +19,17 @@ extern "C"
         return Status::LOST;
     }
 
+    /**
+     * Write to db
+     */
+    void Write(Database *db)
+    {
+        if (!db->IsConnected())
+            return;
+
+        db->Write();
+    }
+
     // -----------------------------------------------------------------------------
     // Database Context End
     // Contexts End

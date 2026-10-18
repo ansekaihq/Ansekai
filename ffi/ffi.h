@@ -36,7 +36,7 @@ extern "C"
     /**
      * Not Completed Just Definitions
      */
-    void Write();
+    void Write(Database *db);
     void Read();
     // -----------------------------------------------------------------------------
     // Database Context End
