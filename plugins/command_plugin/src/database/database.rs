@@ -1,9 +1,8 @@
 use serde_json::Value;
 use std::ffi::CString;
 use std::os::raw::c_char;
-use std::os::raw::c_void;
-
-use std::collections::HashMap;
+use std::sync::OnceLock;
+use tokio::runtime::Runtime;
 
 extern "C" {
     pub fn ConnectionStatus_(db: *mut Database) -> Status;
@@ -22,15 +21,34 @@ pub struct Database {
     _private: [u8; 0],
 }
 
+static TOKIO_RT: OnceLock<Runtime> = OnceLock::new();
+
+fn get_runtime() -> &'static Runtime {
+    TOKIO_RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("anteiku-db-async")
+            .enable_all()
+            .build()
+            .expect("[Rust Plugin] Tokio Runtime cannot started!")
+    })
+}
+
 impl Database {
     pub fn Write(db: *mut Database, table: &str, data: Value) {
-        let obj = data.as_object().expect("Veri bir JSON objesi olmalı!");
+        let obj = match data.as_object() {
+            Some(o) => o.clone(),
+            None => {
+                eprintln!("[Rust DB] Err: Data should be an valid JSON Object!");
+                return;
+            }
+        };
 
         let mut columns = Vec::new();
         let mut values = Vec::new();
 
         for (key, val) in obj {
-            columns.push(key.clone());
+            columns.push(key);
 
             let formatted_val = match val {
                 Value::String(s) => {
@@ -56,10 +74,20 @@ impl Database {
             values.join(", ")
         );
 
-        let query = CString::new(query_str).expect("CString oluşturulamadı!");
+        let db_addr = db as usize;
+        let rt = get_runtime();
 
-        unsafe {
-            Execute_(db, query.as_ptr());
-        }
+        rt.spawn(async move {
+            tokio::task::spawn_blocking(move || {
+                let db_ptr = db_addr as *mut Database;
+                if let Ok(query_c) = CString::new(query_str) {
+                    unsafe {
+                        Execute_(db_ptr, query_c.as_ptr());
+                    }
+                }
+            })
+            .await
+            .ok();
+        });
     }
 }
