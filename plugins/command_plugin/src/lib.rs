@@ -19,15 +19,12 @@ extern "C" {
 }
 
 #[no_mangle]
-pub extern "C" fn StartPlugin(db: *mut Database) {
+pub extern "C" fn Execute(db: *mut Database) {
+    WriteToDb(db);
+}
+
+pub fn WriteToDb(db: *mut Database) {
     unsafe {
-        let status = ConnectionStatus(db);
-
         Write(db);
-
-        match status {
-            Status::Healthy => println!("[Rust] Connection is healthy!"),
-            Status::Lost => println!("[Rust] Connection is lost!"),
-        }
     }
 }

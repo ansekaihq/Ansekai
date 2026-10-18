@@ -33,7 +33,7 @@ public:
     static void Init();
 
     // Tests
-    typedef void (*StartPluginFn)(engine::runtime::contexts::database::Database *);
+    typedef void (*ExecuteFn)(engine::runtime::contexts::database::Database *);
 
 private:
     const inline static std::string_view kName = "[ANTEIKU]";
