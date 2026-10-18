@@ -1,9 +1,10 @@
+use std::ffi::CString;
+use std::os::raw::c_char;
 use std::os::raw::c_void;
 
 extern "C" {
     pub fn ConnectionStatus_(db: *mut Database) -> Status;
-    pub fn Write_(db: *mut Database);
-    pub fn Read_();
+    pub fn Execute_(db: *mut Database, query: *const c_char);
 }
 
 #[repr(i32)]
@@ -19,10 +20,13 @@ pub struct Database {
 }
 
 impl Database {
-    // For now we will go with sync call
     pub fn Write(db: *mut Database) {
+        let query = CString::new(
+            "INSERT INTO anteiku.test_table (id, created_at, name) VALUES (3ccbb4db-769b-4b65-a614-58ca2cfe3b3d, '2026-10-18T17:59:55.398Z', 'TEST');"
+        ).expect("CString oluşturulamadı!");
+
         unsafe {
-            Write_(db);
+            Execute_(db, query.as_ptr());
         }
     }
 }

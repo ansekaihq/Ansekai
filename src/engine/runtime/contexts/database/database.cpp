@@ -209,12 +209,10 @@ Database::Response Database::Read(const char *table, const char **columns, size_
 }
 
 /**
- * Write to database
+ * Execute
  */
-bool Database::Write()
+bool Database::Execute(const char *query)
 {
-    const char *query = "INSERT INTO anteiku.test_table (id, created_at, name) VALUES (6f9ea351-e08d-4c26-af58-9af14fdbadb3, '2026-10-18T15:39:53.134Z', 'Demo Name');";
-
     CassFuture *future = cass_session_prepare(session_, query);
 
     if (!cass_future_wait_timed(future, 5000000))

@@ -22,12 +22,12 @@ extern "C"
     /**
      * Write to db
      */
-    void Write_(Database *db)
+    void Execute_(Database *db, const char *query)
     {
         if (!db->IsConnected())
             return;
 
-        db->Write();
+        db->Execute(query);
     }
 
     // -----------------------------------------------------------------------------

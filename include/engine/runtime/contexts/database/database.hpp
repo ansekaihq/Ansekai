@@ -86,15 +86,9 @@ namespace engine::runtime::contexts::database
         Response Read(const char *table, const char **columns, size_t columns_size, const char **conditions, size_t conditions_size);
 
         /**
-         * Write Function
+         * Execute Function
          */
-        bool Write();
-        // bool WriteAsBatch();
-
-        /**
-         * Delete Function
-         */
-        bool Delete();
+        bool Execute(const char *query);
 
         /**
          * Check if still connection alive

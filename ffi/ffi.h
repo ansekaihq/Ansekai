@@ -36,8 +36,7 @@ extern "C"
     /**
      * Not Completed Just Definitions
      */
-    void Write_(Database *db);
-    void Read_();
+    void Execute_(Database *db, const char *query);
     // -----------------------------------------------------------------------------
     // Database Context End
     // Contexts End
