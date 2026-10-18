@@ -31,13 +31,13 @@ extern "C"
     /**
      * Check Connection Status
      */
-    Status ConnectionStatus(Database *db);
+    Status ConnectionStatus_(Database *db);
 
     /**
      * Not Completed Just Definitions
      */
-    void Write(Database *db);
-    void Read();
+    void Write_(Database *db);
+    void Read_();
     // -----------------------------------------------------------------------------
     // Database Context End
     // Contexts End

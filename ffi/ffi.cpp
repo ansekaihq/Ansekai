@@ -11,7 +11,7 @@ extern "C"
     /**
      * Check Connection Status
      */
-    Status ConnectionStatus(Database *db)
+    Status ConnectionStatus_(Database *db)
     {
         if (db->IsConnected())
             return Status::HEALTHY;
@@ -22,7 +22,7 @@ extern "C"
     /**
      * Write to db
      */
-    void Write(Database *db)
+    void Write_(Database *db)
     {
         if (!db->IsConnected())
             return;
