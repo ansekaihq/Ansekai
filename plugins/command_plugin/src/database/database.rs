@@ -1,6 +1,9 @@
+use serde_json::Value;
 use std::ffi::CString;
 use std::os::raw::c_char;
 use std::os::raw::c_void;
+
+use std::collections::HashMap;
 
 extern "C" {
     pub fn ConnectionStatus_(db: *mut Database) -> Status;
@@ -20,10 +23,40 @@ pub struct Database {
 }
 
 impl Database {
-    pub fn Write(db: *mut Database) {
-        let query = CString::new(
-            "INSERT INTO anteiku.test_table (id, created_at, name) VALUES (3ccbb4db-769b-4b65-a614-58ca2cfe3b3d, '2026-10-18T17:59:55.398Z', 'TEST');"
-        ).expect("CString oluşturulamadı!");
+    pub fn Write(db: *mut Database, table: &str, data: Value) {
+        let obj = data.as_object().expect("Veri bir JSON objesi olmalı!");
+
+        let mut columns = Vec::new();
+        let mut values = Vec::new();
+
+        for (key, val) in obj {
+            columns.push(key.clone());
+
+            let formatted_val = match val {
+                Value::String(s) => {
+                    if let Some(raw_val) = s.strip_prefix("RAW:") {
+                        raw_val.to_string()
+                    } else {
+                        format!("'{}'", s)
+                    }
+                }
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                Value::Null => "NULL".to_string(),
+                _ => format!("'{}'", val),
+            };
+
+            values.push(formatted_val);
+        }
+
+        let query_str = format!(
+            "INSERT INTO {} ({}) VALUES ({});",
+            table,
+            columns.join(", "),
+            values.join(", ")
+        );
+
+        let query = CString::new(query_str).expect("CString oluşturulamadı!");
 
         unsafe {
             Execute_(db, query.as_ptr());
