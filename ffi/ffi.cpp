@@ -30,6 +30,20 @@ extern "C"
         db->Execute(query);
     }
 
+    /**
+     * Read from db
+     */
+    Database::Response Read_(Database *db, const char *table, const char **columns, size_t columns_size, const char **conditions, size_t conditions_size)
+    {
+        Database::Response res{};
+
+        if (!db->IsConnected())
+            return res;
+
+        res = db->Read(table, columns, columns_size, conditions, conditions_size);
+        return res;
+    }
+
     // -----------------------------------------------------------------------------
     // Database Context End
     // Contexts End

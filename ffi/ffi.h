@@ -37,6 +37,11 @@ extern "C"
      * Not Completed Just Definitions
      */
     void Execute_(Database *db, const char *query);
+
+    /**
+     * Read From Database
+     */
+    Database::Response Read_(Database *db, const char *table, const char **columns, size_t columns_size, const char **conditions, size_t conditions_size);
     // -----------------------------------------------------------------------------
     // Database Context End
     // Contexts End
