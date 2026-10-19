@@ -15,7 +15,7 @@
 #include "engine/thread/thread.hpp"
 #include "engine/loop/loop.hpp"
 
-namespace engine::loop::tcp
+namespace engine::loop::protocols::tcp
 {
     class TcpEventLoop
     {

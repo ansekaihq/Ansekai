@@ -17,7 +17,7 @@ void Config::SetConcurrentThreadCount(int thread_count)
     /**
      * If thread count sends zero, get machine thread count
      */
-    if (thread_count == 0)
+    if (thread_count <= 0)
         thread_count_ = std::thread::hardware_concurrency();
     else
         thread_count_ = thread_count;
@@ -28,6 +28,9 @@ void Config::SetConcurrentThreadCount(int thread_count)
  */
 int Config::GetConcurrentThreadCount()
 {
+    if (thread_count_ < 2)
+        return 2;
+
     return thread_count_;
 }
 

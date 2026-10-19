@@ -27,6 +27,8 @@ namespace engine::thread::network
         engine::loop::Loop *GetLoop() override;
 
     private:
+        const inline static std::string_view kName = "[NETWORK-THREAD]";
+
         /**
          * Tcp and Udp Listener Sockets
          */

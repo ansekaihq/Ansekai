@@ -28,7 +28,10 @@ void Engine::Init()
     {
         threads_.push_back(std::thread([this, i]()
                                        { 
-                            thread_ = (Thread*)new NetworkThread(i);
+                            if((i + 1) == Config::GetConcurrentThreadCount())
+                                thread_ = (Thread*)new RuntimeThread(i);
+                            else 
+                                thread_ = (Thread*)new NetworkThread(i);
 
                             // Init thread and loop
                             thread_->Init();

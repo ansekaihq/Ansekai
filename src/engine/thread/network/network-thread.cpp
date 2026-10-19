@@ -6,6 +6,7 @@
 using NetworkThread = engine::thread::network::NetworkThread;
 using Socket = engine::net::socket::Socket;
 using Loop = engine::loop::Loop;
+using Config = config::Config;
 
 /**
  * Internal Anteiku modules (Prevention Infinite Loop)
@@ -21,6 +22,12 @@ NetworkThread::NetworkThread(int thread_id) : Thread(thread_id)
 
 void NetworkThread::Init()
 {
+    if (Config::GetLogging())
+        fmt::println("{} {} Network Thread {} initialized successfully.",
+                     fmt::format(fg(fmt::color::orange) | fmt::emphasis::faint, "{}", kName),
+                     fmt::format(fg(fmt::color::light_green) | fmt::emphasis::faint, "[{}]", std::this_thread::get_id()),
+                     fmt::format(fg(fmt::color::cornsilk) | fmt::emphasis::bold, "{}", GetThreadId()));
+
     tcp_socket_ = new Socket(Socket::Type::LISTENER, Socket::Mode::TCP);
     tcp_socket_->Init();
 

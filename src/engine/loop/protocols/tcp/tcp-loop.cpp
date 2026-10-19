@@ -1,4 +1,4 @@
-#include "engine/loop/tcp/tcp-loop.hpp"
+#include "engine/loop/protocols/tcp/tcp-loop.hpp"
 
 /**
  * Usings
@@ -6,7 +6,7 @@
 using Config = config::Config;
 
 // Event Loops
-using TcpEventLoop = engine::loop::tcp::TcpEventLoop;
+using TcpEventLoop = engine::loop::protocols::tcp::TcpEventLoop;
 
 using Loop = engine::loop::Loop;
 using Thread = engine::thread::Thread;

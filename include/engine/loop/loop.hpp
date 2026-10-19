@@ -27,7 +27,7 @@ namespace engine
         } // namespace udp
     }
 
-    namespace loop::tcp
+    namespace loop::protocols::tcp
     {
         class TcpEventLoop;
     } // namespace loop
@@ -95,6 +95,6 @@ namespace engine::loop
         /**
          * TCP & UDP Loops
          */
-        engine::loop::tcp::TcpEventLoop *tcp_event_loop_;
+        engine::loop::protocols::tcp::TcpEventLoop *tcp_event_loop_;
     };
 }

@@ -26,6 +26,8 @@ namespace engine::thread::runtime
         engine::loop::Loop *GetLoop() override;
 
     private:
+        const inline static std::string_view kName = "[RUNTIME-THREAD]";
+
         /**
          * Tcp and Udp Listener Sockets
          */
