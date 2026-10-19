@@ -16,6 +16,7 @@
  * Usings
  */
 using Loop = engine::loop::Loop;
+using Config = config::Config;
 
 // Dispatchers
 using TCP = engine::net::uring::dispatcher::tcp::TCP;
@@ -27,6 +28,8 @@ using TcpEventLoop = engine::loop::protocols::tcp::TcpEventLoop;
 using Socket = engine::net::socket::Socket;
 using Uring = engine::net::uring::Uring;
 using Thread = engine::thread::Thread;
+using NetworkThread = engine::thread::network::NetworkThread;
+using RuntimeThread = engine::thread::runtime::RuntimeThread;
 
 using IoOp = engine::net::uring::op::IoOp;
 
@@ -45,11 +48,17 @@ void Loop::Start()
     uring_ = new Uring(thread_);
 
     tcp_dispatcher_ = new TCP(uring_, thread_);
-    udp_dispatcher_ = new UDP(uring_, thread_);
+
+    if (GetThread()->GetThreadType() == Thread::Type::NETWORK)
+        udp_dispatcher_ = new UDP(uring_, thread_);
 
     tcp_event_loop_ = new TcpEventLoop(uring_, thread_, tcp_dispatcher_);
 
-    tcp_dispatcher_->Accept();
+    if (GetThread()->GetThreadType() == Thread::Type::NETWORK)
+        tcp_dispatcher_->Accept();
+    else
+        tcp_dispatcher_->Accept(((RuntimeThread *)GetThread())->GetIPCSocket()->GetFileDescriptor());
+
     io_uring_submit(uring_->GetUring());
 }
 

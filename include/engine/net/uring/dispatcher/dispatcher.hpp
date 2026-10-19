@@ -29,6 +29,7 @@ namespace engine::net::uring::dispatcher
         /**
          * Accept methods
          */
+        virtual void Accept(int op);
         virtual void Accept();
 
         /**

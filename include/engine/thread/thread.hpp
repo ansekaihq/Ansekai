@@ -32,6 +32,15 @@ namespace engine::thread
         Thread(int thread_id);
 
         /**
+         * Thread Type
+         */
+        enum class Type
+        {
+            RUNTIME = 0,
+            NETWORK = 1
+        };
+
+        /**
          * Initialization Thread
          */
         virtual void Init();
@@ -58,6 +67,16 @@ namespace engine::thread
          */
         int GetThreadId();
 
+        /**
+         * Set Thread Type
+         */
+        void SetThreadType(Type type);
+
+        /**
+         * Get Thread Type
+         */
+        Type GetThreadType();
+
     private:
         const inline static std::string_view kName = "[THREAD]";
 
@@ -83,5 +102,10 @@ namespace engine::thread
          * Thread ID
          */
         int id_ = 0;
+
+        /**
+         * Thread Type
+         */
+        Type type_;
     };
 }

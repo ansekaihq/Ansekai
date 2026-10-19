@@ -22,6 +22,8 @@ NetworkThread::NetworkThread(int thread_id) : Thread(thread_id)
 
 void NetworkThread::Init()
 {
+    SetThreadType(Type::NETWORK);
+
     if (Config::GetLogging())
         fmt::println("{} {} Network Thread {} initialized successfully.",
                      fmt::format(fg(fmt::color::orange) | fmt::emphasis::faint, "{}", kName),

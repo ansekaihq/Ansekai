@@ -16,6 +16,8 @@
  */
 #include "config/config.hpp"
 #include "engine/thread/thread.hpp"
+#include "engine/thread/runtime/runtime-thread.hpp"
+#include "engine/thread/network/network-thread.hpp"
 #include "sys/unix/huge-pages/huge-pages.hpp"
 #include "sys/unix/mmap/mmap.hpp"
 #include "sys/unix/nic.hpp"

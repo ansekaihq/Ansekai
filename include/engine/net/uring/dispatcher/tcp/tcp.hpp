@@ -18,6 +18,7 @@ namespace engine::net::uring::dispatcher::tcp
         /**
          * Accept methods
          */
+        void Accept(int fd) override;
         void Accept() override;
 
         /**

@@ -57,3 +57,19 @@ int Thread::GetThreadId()
 {
     return id_;
 }
+
+/**
+ * Set Thread Type
+ */
+void Thread::SetThreadType(Thread::Type type)
+{
+    type_ = type;
+}
+
+/**
+ * Get Thread Type
+ */
+Thread::Type Thread::GetThreadType()
+{
+    return type_;
+}

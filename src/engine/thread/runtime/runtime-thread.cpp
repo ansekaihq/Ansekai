@@ -22,6 +22,8 @@ RuntimeThread::RuntimeThread(int thread_id) : Thread(thread_id)
 
 void RuntimeThread::Init()
 {
+    SetThreadType(Type::RUNTIME);
+
     if (Config::GetLogging())
         fmt::println("{} {} Runtime Thread {} initialized successfully.",
                      fmt::format(fg(fmt::color::orange) | fmt::emphasis::faint, "{}", kName),

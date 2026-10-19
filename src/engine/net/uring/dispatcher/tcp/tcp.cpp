@@ -23,6 +23,27 @@ TCP::TCP(Uring *uring, Thread *thread) : Dispatcher(uring, thread)
 /**
  * Accept methods
  */
+void TCP::Accept(int fd)
+{
+    io_uring_sqe *sqe = GetSqe();
+    if (!sqe)
+        return;
+
+    // Create User Data
+    int udata = OpIntoBox(fd, IoOp::Type::ACCEPT, 0);
+
+    io_uring_prep_multishot_accept(
+        sqe,          // Submission Queue Entry
+        fd,           // File Descriptor
+        nullptr,      // Addr
+        nullptr,      // Addr Size
+        SOCK_NONBLOCK // Flags
+    );
+
+    // Submit User Data
+    io_uring_sqe_set_data64(sqe, udata);
+}
+
 void TCP::Accept()
 {
     io_uring_sqe *sqe = GetSqe();

@@ -18,6 +18,10 @@ UDP::UDP(Uring *uring, Thread *thread) : Dispatcher(uring, thread)
 /**
  * Accept methods
  */
+void UDP::Accept(int fd)
+{
+}
+
 void UDP::Accept()
 {
 }
