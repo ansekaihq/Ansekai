@@ -61,17 +61,22 @@ namespace engine::loop
         /**
          * Setup Loop Settings
          */
-        void Start();
+        virtual void Start();
 
         /**
          * Loop (While)
          */
-        Result Tick();
+        virtual Result Tick() = 0;
 
         /**
          * Get Thread of this loop
          */
         engine::thread::Thread *GetThread();
+
+        /**
+         * Get Uring of this loop
+         */
+        engine::net::uring::Uring *GetUring();
 
     private:
         const inline static std::string_view kName = "[LOOP]";
@@ -85,16 +90,5 @@ namespace engine::loop
          * Thread
          */
         engine::thread::Thread *thread_;
-
-        /**
-         * Dispatchers
-         */
-        engine::net::uring::dispatcher::tcp::TCP *tcp_dispatcher_;
-        engine::net::uring::dispatcher::udp::UDP *udp_dispatcher_;
-
-        /**
-         * TCP & UDP Loops
-         */
-        engine::loop::protocols::tcp::TcpEventLoop *tcp_event_loop_;
     };
 }

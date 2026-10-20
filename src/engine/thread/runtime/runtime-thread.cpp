@@ -6,12 +6,14 @@
 using RuntimeThread = engine::thread::runtime::RuntimeThread;
 using Socket = engine::net::socket::Socket;
 using Loop = engine::loop::Loop;
+using Loop = engine::loop::runtime::RuntimeLoop;
 using Config = config::Config;
 
 /**
  * Internal Anteiku modules (Prevention Infinite Loop)
  */
 #include "engine/loop/loop.hpp"
+#include "engine/loop/runtime-loop/runtime-loop.hpp"
 
 /**
  * Constructor

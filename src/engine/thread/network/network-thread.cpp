@@ -6,12 +6,14 @@
 using NetworkThread = engine::thread::network::NetworkThread;
 using Socket = engine::net::socket::Socket;
 using Loop = engine::loop::Loop;
+using NetworkLoop = engine::loop::network::NetworkLoop;
 using Config = config::Config;
 
 /**
  * Internal Anteiku modules (Prevention Infinite Loop)
  */
 #include "engine/loop/loop.hpp"
+#include "engine/loop/network-loop/network-loop.hpp"
 
 /**
  * Constructor
@@ -36,7 +38,7 @@ void NetworkThread::Init()
     udp_socket_ = new Socket(Socket::Type::LISTENER, Socket::Mode::UDP);
     udp_socket_->Init();
 
-    loop_ = new Loop(*this);
+    loop_ = new NetworkLoop(*this);
     loop_->Start();
 }
 
