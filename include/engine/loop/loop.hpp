@@ -25,6 +25,12 @@ namespace engine
         {
             class UDP;
         } // namespace udp
+
+        namespace ipc
+        {
+            class IPC;
+        } // namespace IPC
+
     }
 
     namespace loop::protocols::tcp

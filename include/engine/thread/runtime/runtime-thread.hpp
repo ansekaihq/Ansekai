@@ -36,6 +36,6 @@ namespace engine::thread::runtime
         /**
          * Thread main loop
          */
-        engine::loop::Loop *loop_;
+        engine::loop::runtime::RuntimeLoop *loop_;
     };
 }

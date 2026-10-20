@@ -38,6 +38,6 @@ namespace engine::thread::network
         /**
          * Thread main loop
          */
-        engine::loop::Loop *loop_;
+        engine::loop::network::NetworkLoop *loop_;
     };
 }

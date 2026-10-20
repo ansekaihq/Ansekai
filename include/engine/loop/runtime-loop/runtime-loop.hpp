@@ -23,5 +23,9 @@ namespace engine::loop::runtime
         Result Tick() override;
 
     private:
+        /**
+         * Dispatchers
+         */
+        engine::net::uring::dispatcher::ipc::IPC *ipc_dispatcher_;
     };
 }

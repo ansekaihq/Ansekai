@@ -6,8 +6,7 @@
 #include "engine/thread/thread.hpp"
 
 // Dispatchers
-#include "engine/net/uring/dispatcher/tcp/tcp.hpp"
-#include "engine/net/uring/dispatcher/udp/udp.hpp"
+#include "engine/net/uring/dispatcher/ipc/ipc.hpp"
 
 // Event Loops
 #include "engine/loop/protocols/tcp/tcp-loop.hpp"
@@ -19,8 +18,7 @@ using RuntimeLoop = engine::loop::runtime::RuntimeLoop;
 using Config = config::Config;
 
 // Dispatchers
-using TCP = engine::net::uring::dispatcher::tcp::TCP;
-using UDP = engine::net::uring::dispatcher::udp::UDP;
+using IPC = engine::net::uring::dispatcher::ipc::IPC;
 
 // Event Loops
 using TcpEventLoop = engine::loop::protocols::tcp::TcpEventLoop;
@@ -40,6 +38,8 @@ RuntimeLoop::RuntimeLoop(Thread &thread) : Loop(thread)
  */
 void RuntimeLoop::Start()
 {
+    ipc_dispatcher_ = new IPC(GetUring(), GetThread());
+
     io_uring_submit(GetUring()->GetUring());
 }
 
@@ -53,7 +53,7 @@ RuntimeLoop::Result RuntimeLoop::Tick()
     io_uring_cqe_seen(GetUring()->GetUring(), cqe);
 
     uint64_t udata = (uint64_t)io_uring_cqe_get_data64(cqe);
-    auto box = tcp_dispatcher_->OpFromBox(udata);
+    auto box = ipc_dispatcher_->OpFromBox(udata);
 
     if (box == nullptr)
         return Result::CONTINUE;
@@ -77,18 +77,5 @@ RuntimeLoop::Result RuntimeLoop::Tick()
         return Result::CONTINUE;
     }*/
 
-    switch (box->GetMode())
-    {
-    case Socket::Mode::TCP:
-    {
-        return tcp_event_loop_->Tick(res, box, has_more, is_notif, conn);
-    }
-
-    case Socket::Mode::UDP:
-    {
-        break;
-    }
-    }
-
-    return Result::CONTINUE;
+    // return tcp_event_loop_->Tick(res, box, has_more, is_notif, conn);
 }

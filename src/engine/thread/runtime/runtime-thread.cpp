@@ -6,7 +6,7 @@
 using RuntimeThread = engine::thread::runtime::RuntimeThread;
 using Socket = engine::net::socket::Socket;
 using Loop = engine::loop::Loop;
-using Loop = engine::loop::runtime::RuntimeLoop;
+using RuntimeLoop = engine::loop::runtime::RuntimeLoop;
 using Config = config::Config;
 
 /**
@@ -35,7 +35,7 @@ void RuntimeThread::Init()
     ipc_socket_ = new Socket(Socket::Type::LISTENER, Socket::Mode::TCP);
     ipc_socket_->Init();
 
-    loop_ = new Loop(*this);
+    loop_ = new RuntimeLoop(*this);
     loop_->Start();
 }
 
