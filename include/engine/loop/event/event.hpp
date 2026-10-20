@@ -20,7 +20,7 @@ namespace engine::loop::event
     class Event
     {
     public:
-        Event(engine::net::uring::Uring *uring, engine::thread::Thread *thread, engine::net::uring::dispatcher::tcp::TCP *tcp_dispatcher);
+        Event(engine::net::uring::Uring *uring, engine::thread::Thread *thread);
 
         virtual void Start();
         virtual engine::loop::Loop::Result Tick(int res, engine::net::uring::op::IoOp *box,

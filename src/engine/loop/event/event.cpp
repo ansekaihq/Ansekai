@@ -18,7 +18,7 @@ using Connection = engine::net::connection::Connection;
 /**
  * Constructor
  */
-Event::Event(Uring *uring, Thread *thread, TCP *tcp_dispatcher)
+Event::Event(Uring *uring, Thread *thread)
 {
     uring_ = uring;
     thread_ = thread;
@@ -36,4 +36,20 @@ void Event::Start()
  */
 Loop::Result Event::Tick(int res, IoOp *box, bool has_more, bool is_notif, Connection *conn)
 {
+}
+
+/**
+ * Get Uring
+ */
+Uring *Event::GetUring()
+{
+    return uring_;
+}
+
+/**
+ * Get Thread
+ */
+Thread *Event::GetThread()
+{
+    return thread_;
 }

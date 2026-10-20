@@ -1,4 +1,4 @@
-#include "engine/loop/protocols/tcp/tcp-loop.hpp"
+#include "engine/loop/event/tcp/tcp-loop.hpp"
 
 /**
  * Usings
@@ -6,7 +6,7 @@
 using Config = config::Config;
 
 // Event Loops
-using TcpEventLoop = engine::loop::protocols::tcp::TcpEventLoop;
+using TcpEventLoop = engine::loop::event::tcp::TcpEventLoop;
 
 using Loop = engine::loop::Loop;
 using Thread = engine::thread::Thread;
@@ -18,11 +18,8 @@ using Connection = engine::net::connection::Connection;
 /**
  * Constructor
  */
-TcpEventLoop::TcpEventLoop(Uring *uring, Thread *thread, TCP *tcp_dispatcher)
+TcpEventLoop::TcpEventLoop(Uring *uring, Thread *thread, TCP *tcp_dispatcher) : Event(uring, thread)
 {
-    uring_ = uring;
-    thread_ = thread;
-
     tcp_dispatcher_ = tcp_dispatcher;
 }
 
@@ -46,7 +43,7 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
         if (!has_more)
             tcp_dispatcher_->Accept();
 
-        io_uring_submit(uring_->GetUring());
+        io_uring_submit(GetUring()->GetUring());
         break;
     }
 
@@ -55,7 +52,7 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
      */
     case IoOp::Type::ZCRX:
     {
-        io_uring_submit(uring_->GetUring());
+        io_uring_submit(GetUring()->GetUring());
         break;
     }
 
@@ -75,21 +72,21 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
              * Fix
              */
             close(box->GetFileDescriptor());
-            io_uring_submit(uring_->GetUring());
+            io_uring_submit(GetUring()->GetUring());
             break;
         }
 
-        std::string a = std::string((static_cast<char *>(uring_->GetArea()) + (box->GetIDX() * uring_->GetBufferSize())), res);
+        std::string a = std::string((static_cast<char *>(GetUring()->GetArea()) + (box->GetIDX() * GetUring()->GetBufferSize())), res);
 
         /**
          * Release Buffer Pool IDX
          */
-        uring_->GetRXPool()->Release(box->GetIDX());
+        GetUring()->GetRXPool()->Release(box->GetIDX());
 
         if (a == "Ping")
             tcp_dispatcher_->ZcTX(conn);
 
-        io_uring_submit(uring_->GetUring());
+        io_uring_submit(GetUring()->GetUring());
         break;
     }
 
@@ -106,7 +103,7 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
             break;
 
         tcp_dispatcher_->ZcRX(conn);
-        io_uring_submit(uring_->GetUring());
+        io_uring_submit(GetUring()->GetUring());
         break;
     }
     }
