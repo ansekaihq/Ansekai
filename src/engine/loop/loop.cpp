@@ -10,7 +10,7 @@
 #include "engine/net/uring/dispatcher/udp/udp.hpp"
 
 // Event Loops
-#include "engine/loop/protocols/tcp/tcp-loop.hpp"
+#include "engine/loop/event/tcp/tcp-loop.hpp"
 
 /**
  * Usings
@@ -23,7 +23,7 @@ using TCP = engine::net::uring::dispatcher::tcp::TCP;
 using UDP = engine::net::uring::dispatcher::udp::UDP;
 
 // Event Loops
-using TcpEventLoop = engine::loop::protocols::tcp::TcpEventLoop;
+using TcpEventLoop = engine::loop::event::tcp::TcpEventLoop;
 
 using Socket = engine::net::socket::Socket;
 using Uring = engine::net::uring::Uring;

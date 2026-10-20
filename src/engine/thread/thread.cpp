@@ -14,10 +14,6 @@ using Thread = engine::thread::Thread;
  */
 Thread::Thread(int thread_id) : id_(thread_id) {}
 
-void Thread::Init()
-{
-}
-
 /**
  * Get Last Io Ops Map Index
  */

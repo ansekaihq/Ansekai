@@ -33,7 +33,7 @@ namespace engine
 
     }
 
-    namespace loop::protocols::tcp
+    namespace loop::event::tcp
     {
         class TcpEventLoop;
     } // namespace loop

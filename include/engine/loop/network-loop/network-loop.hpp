@@ -32,6 +32,6 @@ namespace engine::loop::network
         /**
          * TCP & UDP Loops
          */
-        engine::loop::protocols::tcp::TcpEventLoop *tcp_event_loop_;
+        engine::loop::event::tcp::TcpEventLoop *tcp_event_loop_;
     };
 }

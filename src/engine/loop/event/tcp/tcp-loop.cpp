@@ -77,6 +77,7 @@ Loop::Result TcpEventLoop::Tick(int res, IoOp *box, bool has_more, bool is_notif
         }
 
         std::string a = std::string((static_cast<char *>(GetUring()->GetArea()) + (box->GetIDX() * GetUring()->GetBufferSize())), res);
+        std::cout << a << std::endl;
 
         /**
          * Release Buffer Pool IDX

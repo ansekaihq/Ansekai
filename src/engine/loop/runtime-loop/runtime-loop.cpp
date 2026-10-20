@@ -9,7 +9,7 @@
 #include "engine/net/uring/dispatcher/ipc/ipc.hpp"
 
 // Event Loops
-#include "engine/loop/protocols/tcp/tcp-loop.hpp"
+#include "engine/loop/event/tcp/tcp-loop.hpp"
 
 /**
  * Usings
@@ -21,7 +21,7 @@ using Config = config::Config;
 using IPC = engine::net::uring::dispatcher::ipc::IPC;
 
 // Event Loops
-using TcpEventLoop = engine::loop::protocols::tcp::TcpEventLoop;
+using TcpEventLoop = engine::loop::event::tcp::TcpEventLoop;
 
 using Socket = engine::net::socket::Socket;
 using Thread = engine::thread::Thread;
@@ -38,6 +38,8 @@ RuntimeLoop::RuntimeLoop(Thread &thread) : Loop(thread)
  */
 void RuntimeLoop::Start()
 {
+    Loop::Start();
+
     ipc_dispatcher_ = new IPC(GetUring(), GetThread());
 
     io_uring_submit(GetUring()->GetUring());

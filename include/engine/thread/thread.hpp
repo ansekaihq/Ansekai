@@ -18,6 +18,16 @@
 
 namespace engine::loop
 {
+    namespace runtime
+    {
+        class RuntimeLoop;
+    } // namespace runtime
+
+    namespace network
+    {
+        class NetworkLoop;
+    } // namespace network
+
     class Loop;
 }
 
@@ -43,7 +53,7 @@ namespace engine::thread
         /**
          * Initialization Thread
          */
-        virtual void Init();
+        virtual void Init() = 0;
 
         /**
          * Get Loop
