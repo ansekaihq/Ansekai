@@ -1,0 +1,20 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+
+namespace anteiku::http
+{
+    struct Response
+    {
+        int status = 200;
+        std::string_view content_type = "application/json";
+        std::string body;
+    };
+
+    // Get the reason text of a status
+    std::string_view status_text(int status);
+
+    // Get the text of the status line and the headers
+    std::string response_head(const Response &response, bool keep_alive);
+} // namespace anteiku::http

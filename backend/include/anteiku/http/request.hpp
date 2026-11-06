@@ -1,0 +1,46 @@
+#pragma once
+
+#include <cstddef>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace anteiku::http
+{
+    // Most bytes of a request, bigger ones are refused
+    inline constexpr std::size_t kMaxRequestSize = 16 * 1024;
+
+    enum class ParseStatus
+    {
+        Done,       // A whole request is ready
+        Incomplete, // More bytes are needed
+        Invalid,    // It is not HTTP
+        TooLarge,   // It is above kMaxRequestSize
+        Unsupported // Valid HTTP that this server doesn't speak, like chunked bodies
+    };
+
+    // Everything points to the bytes that were parsed, they must stay alive
+    struct Request
+    {
+        std::string_view method;
+        std::string_view path; // Without the query
+        std::string_view query;
+        std::string_view body;
+        std::vector<std::pair<std::string_view, std::string_view>> headers;
+
+        // Get the value of a header, names are not case sensitive
+        std::string_view header(std::string_view name) const;
+
+        // Does the client want to use this connection again
+        bool keep_alive() const;
+    };
+
+    struct ParseResult
+    {
+        ParseStatus status;
+        std::size_t consumed; // Bytes of this request
+    };
+
+    // Read the first request of the bytes
+    ParseResult parse_request(std::string_view data, Request &request);
+} // namespace anteiku::http
