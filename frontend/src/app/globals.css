@@ -22,6 +22,7 @@ body {
 }
 
 body {
+  overflow-x: clip;
   font-family: var(--body);
   font-size: 17px;
   line-height: 1.55;

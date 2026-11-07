@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
-import { HeroStage } from "@/components/world/hero-stage";
+import { ModelStage } from "@/components/world/model-stage";
 
 import styles from "./login.module.css";
 
@@ -75,7 +75,7 @@ export function AuthForm() {
     <div className={styles.wrap}>
       {/* The guide turns its back while a password is being typed */}
       <div className={styles.guide}>
-        <HeroStage hero="bean" pose={pending ? "wave" : "idle"} lookAway={typingPassword && !showPassword} />
+        <ModelStage model="robot" clip={pending ? "Dance" : "Idle"} lookAway={typingPassword && !showPassword} />
       </div>
 
       <div className={styles.card}>

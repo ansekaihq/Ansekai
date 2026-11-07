@@ -1,0 +1,109 @@
+.track {
+  width: 100vw;
+  height: 400vh;
+  margin-top: clamp(4rem, 9vw, 7rem);
+  margin-left: calc(50% - 50vw);
+}
+
+/* Sits behind the whole page, the points and words wait until it is dark enough for them */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  opacity: var(--dark, 0);
+  background: radial-gradient(circle at 34% 50%, #10143a, #05060f 70%);
+  pointer-events: none;
+}
+
+.pin {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: hidden;
+  color: #fff;
+  pointer-events: none;
+}
+
+.field {
+  position: absolute;
+  inset: 0;
+  opacity: calc((var(--dark, 0) - 0.7) / 0.3);
+}
+
+.stops {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(1.75rem, 5vh, 3.25rem);
+  width: 46%;
+  margin: 0;
+  opacity: calc((var(--dark, 0) - 0.7) / 0.3);
+  padding: 5rem clamp(2rem, 6vw, 7rem) 2rem clamp(4rem, 8vw, 9rem);
+  list-style: none;
+  }
+
+.stops li {
+  padding-left: 1.5rem;
+  border-left: 0.3rem solid rgba(255, 255, 255, 0.16);
+  opacity: 0.5;
+  transition:
+    opacity 350ms ease,
+    border-color 350ms ease;
+}
+
+.stops li.current {
+  border-color: #ffb347;
+  opacity: 1;
+}
+
+.stops h2 {
+  font-size: clamp(1.75rem, 3vw, 3rem);
+  line-height: 1.1;
+}
+
+.stops p {
+  margin-top: 0.6rem;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: clamp(1.05rem, 1.25vw, 1.25rem);
+  line-height: 1.45;
+}
+
+@media (max-width: 860px) {
+  .stops {
+    bottom: auto;
+    left: 0;
+    width: auto;
+    padding: 6rem 1.5rem 3.5rem;
+  }
+
+  .stops li {
+    display: none;
+    opacity: 1;
+    border-color: #ffb347;
+  }
+
+  .stops li.current {
+    display: block;
+    min-height: 8rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track {
+    height: 100vh;
+  }
+
+  .stops li {
+    display: block;
+    opacity: 1;
+    transition: none;
+  }
+
+  .stops li.current {
+    min-height: 0;
+  }
+}

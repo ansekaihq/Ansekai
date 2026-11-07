@@ -1,10 +1,10 @@
 // Sample figures for the landing page, only the Kagune numbers are measured
 
 export const crew = [
-  { hero: "bean", title: "Party games", text: "Lobbies, invites and quick rounds for friends.", tone: "#ffe3d8" },
-  { hero: "slime", title: "RPGs", text: "Saves, inventories and worlds that stay online.", tone: "#d7f1fc" },
-  { hero: "robot", title: "Sci-fi shooters", text: "Fast sessions with the server as referee.", tone: "#e6e0ff" },
-  { hero: "blocky", title: "Sandbox", text: "Big persistent builds shared by many players.", tone: "#dcf3e1" },
+  { image: "/characters/barbarian.webp", width: 386, height: 710, title: "Action", text: "Lobbies, invites and quick rounds with friends.", tone: "#ffe0d2" },
+  { image: "/characters/knight.webp", width: 454, height: 708, title: "Adventure", text: "Saves and worlds that are still there tomorrow.", tone: "#d5e9f6" },
+  { image: "/characters/mage.webp", width: 626, height: 808, title: "RPG", text: "Guilds, inventories and progress on every account.", tone: "#e4dff7" },
+  { image: "/characters/rogue.webp", width: 488, height: 631, title: "Survival", text: "Shared bases, loot and wipes on your schedule.", tone: "#dbf3e0" },
 ] as const;
 
 export const panelGames = [
@@ -27,7 +27,7 @@ export const regions = [
 export const seasonTiers = ["Daily quests", "Limited skins", "Double XP weekend", "Guild war", "Season finale"];
 
 export const plans = [
-  { name: "Solo", price: "$0", note: "For your first game", perks: ["1 game", "1,000 monthly players", "Community support"] },
-  { name: "Studio", price: "$49", note: "per month", perks: ["5 games", "50,000 monthly players", "Team roles"] },
-  { name: "Live", price: "$299", note: "per month", perks: ["Unlimited games", "500,000 monthly players", "Priority support"] },
+  { name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1,000 monthly players", "Community support"] },
+  { name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50,000 monthly players", "Team roles"] },
+  { name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500,000 monthly players", "Priority support"] },
 ];

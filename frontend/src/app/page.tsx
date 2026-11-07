@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 
 import { Logo } from "@/components/logo";
@@ -5,8 +6,8 @@ import { Reveal } from "@/components/motion/reveal";
 import { TiltCard } from "@/components/motion/tilt-card";
 import { Gauge } from "@/components/site/gauge";
 import { StartLink } from "@/components/site/start-link";
-import { HeroStage } from "@/components/world/hero-stage";
-import { WorldSwitcher } from "@/components/world/world-switcher";
+import { ModelStage } from "@/components/world/model-stage";
+import { ScrollWorld } from "@/components/world/scroll-world";
 import { crew, panelChart, panelGames, plans, regions, seasonTiers } from "@/lib/site-data";
 
 import styles from "./page.module.css";
@@ -38,9 +39,11 @@ export default function LandingPage() {
           </Reveal>
 
           <Reveal delay={180} className={styles.heroStage}>
-            <WorldSwitcher />
+            <ModelStage model="world" />
           </Reveal>
         </section>
+
+        <ScrollWorld />
 
         <section id="games" className={styles.section}>
           <Reveal>
@@ -53,7 +56,7 @@ export default function LandingPage() {
                 <Reveal delay={index * 90}>
                   <TiltCard className={styles.member}>
                     <div className={styles.portrait} style={{ background: member.tone }}>
-                      <HeroStage hero={member.hero} />
+                      <Image className={styles.character} src={member.image} width={member.width} height={member.height} alt="" />
                     </div>
                     <h3>{member.title}</h3>
                     <p>{member.text}</p>
@@ -188,7 +191,7 @@ export default function LandingPage() {
         </section>
 
         <section id="engine" className={styles.engine}>
-          <Reveal>
+          <Reveal className={styles.engineText}>
             <h2 className={styles.title}>Under the hood, an engine we wrote ourselves</h2>
             <p className={styles.engineLead}>Kagune is our C++ network engine on Linux io_uring.</p>
           </Reveal>
@@ -211,8 +214,11 @@ export default function LandingPage() {
             {plans.map((plan, index) => (
               <li key={plan.name}>
                 <Reveal delay={index * 90} className={styles.planWrap}>
-                  <div className={styles.plan}>
-                    <h3>{plan.name}</h3>
+                  <div className={`${styles.plan} ${plan.featured ? styles.featured : ""}`}>
+                    <h3>
+                      {plan.name}
+                      {plan.featured && <span className={styles.popular}>Most popular</span>}
+                    </h3>
                     <p className={styles.price}>{plan.price}</p>
                     <p className={styles.note}>{plan.note}</p>
                     <ul>
@@ -220,7 +226,10 @@ export default function LandingPage() {
                         <li key={perk}>{perk}</li>
                       ))}
                     </ul>
-                    <Link href="/login">Choose {plan.name}</Link>
+                    <Link className={styles.choose} href="/login">
+                      {plan.action}
+                      <span aria-hidden="true">→</span>
+                    </Link>
                   </div>
                 </Reveal>
               </li>
@@ -237,6 +246,9 @@ export default function LandingPage() {
       <footer className={styles.footer}>
         <span>Anteiku</span>
         <span>Games, studios and figures here are samples, except the engine numbers.</span>
+        <span>
+          Art: Medieval Hexagon and Adventurers packs by Kay Lousberg (CC0), RobotExpressive by Tomás Laulhé (CC0).
+        </span>
       </footer>
     </>
   );

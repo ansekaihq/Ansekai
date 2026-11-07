@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { Logo } from "@/components/logo";
-import { HeroStage } from "@/components/world/hero-stage";
+import { ModelStage } from "@/components/world/model-stage";
 import { getCurrentUser } from "@/lib/auth";
 
 import styles from "./dashboard.module.css";
@@ -23,7 +23,7 @@ async function Welcome() {
   return (
     <section className={styles.welcome}>
       <div className={styles.guide}>
-        <HeroStage hero="bean" pose="wave" />
+        <ModelStage model="robot" clip="Wave" />
       </div>
 
       <div>

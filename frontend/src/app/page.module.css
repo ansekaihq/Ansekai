@@ -43,6 +43,14 @@
   padding-top: clamp(2.5rem, 6vw, 4.5rem);
 }
 
+.heroStage {
+  grid-column: 1 / -1;
+  height: clamp(26rem, 68vh, 46rem);
+  overflow: hidden;
+  border-radius: 2.5rem;
+  background: linear-gradient(#a9dcf0, #e8f6f2);
+}
+
 .headline {
   font-size: clamp(2.9rem, 5.6vw, 4.9rem);
 }
@@ -55,10 +63,6 @@
   margin-bottom: 1.1rem;
   color: var(--ink-soft);
   font-size: 1.1rem;
-}
-
-.heroStage {
-  grid-column: 1 / -1;
 }
 
 .section {
@@ -86,19 +90,39 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1rem;
-  margin-top: 2.5rem;
+  margin-top: 7rem;
 }
 
-.member {
+.crew .member {
   height: 100%;
   padding: 0.75rem 0.75rem 1.25rem;
+  overflow: visible;
   background: var(--card);
 }
 
 .portrait {
-  height: 17rem;
+  position: relative;
+  height: 14rem;
   margin-bottom: 1rem;
   border-radius: 1.5rem;
+}
+
+/* Taller than its card, so the character steps out over the top edge */
+.character {
+  position: absolute;
+  left: 50%;
+  bottom: 0.5rem;
+  width: auto;
+  height: 19.5rem;
+  max-width: 105%;
+  object-fit: contain;
+  filter: drop-shadow(0 0.7rem 0.6rem rgba(23, 21, 31, 0.2));
+  transform: translateX(-50%);
+  transition: transform 500ms var(--ease-out);
+}
+
+.member:hover .character {
+  transform: translateX(-50%) translateY(-0.6rem) scale(1.06);
 }
 
 .member h3,
@@ -476,12 +500,20 @@
 }
 
 .engine {
+  position: relative;
   margin-top: clamp(5rem, 11vw, 9rem);
   padding: clamp(2rem, 6vw, 4.5rem);
+  overflow: hidden;
   border-radius: 2.5rem;
-  background: #14131c;
+  background: #06070d;
   color: #fff;
   scroll-margin-top: 5rem;
+}
+
+.engineText,
+.gauges,
+.footnote {
+  position: relative;
 }
 
 .engineLead {
@@ -546,12 +578,104 @@
 }
 
 .plan ul {
+  display: grid;
   flex: 1;
-  margin: 1rem 0 1.25rem;
+  gap: 0.55rem;
+  margin: 1.25rem 0 1.5rem;
+  list-style: none;
 }
 
-.plan a {
+.plan li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.plan li::before {
+  content: "✓";
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  color: var(--brand);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.plan h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.popular {
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-family: var(--body);
+  font-size: 0.78rem;
   font-weight: 600;
+}
+
+.choose {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.95rem 1.25rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background 220ms ease,
+    color 220ms ease,
+    transform 220ms var(--ease-out);
+}
+
+.choose span {
+  transition: transform 300ms var(--ease-out);
+}
+
+.choose:hover {
+  background: var(--ink);
+  color: #fff;
+  transform: scale(1.02);
+}
+
+.choose:hover span {
+  transform: translateX(0.3rem);
+}
+
+.featured {
+  background: var(--ink);
+  color: #fff;
+}
+
+.featured .note {
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.featured li::before {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.featured .choose {
+  background: var(--brand);
+  color: #fff;
+}
+
+.featured .choose:hover {
+  background: #fff;
+  color: var(--ink);
 }
 
 .closing {
@@ -596,6 +720,7 @@
 @media (max-width: 960px) {
   .crew {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 7rem;
   }
 
   .bento {
@@ -672,11 +797,18 @@
 
   .vs,
   .cards span,
+  .character,
+  .choose,
+  .choose span,
   .plan {
     transition: none;
   }
 
   .plan:hover {
     transform: none;
+  }
+
+  .member:hover .character {
+    transform: translateX(-50%);
   }
 }

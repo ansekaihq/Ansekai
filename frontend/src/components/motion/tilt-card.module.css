@@ -18,6 +18,7 @@
 .shine {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   opacity: var(--shine);
   background: radial-gradient(circle at var(--shine-x) var(--shine-y), rgba(255, 255, 255, 0.4), transparent 45%);
   transition: opacity 400ms ease;
