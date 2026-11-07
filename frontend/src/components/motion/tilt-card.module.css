@@ -1,0 +1,32 @@
+.card {
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+  --shine-x: 50%;
+  --shine-y: 50%;
+  --shine: 0;
+  position: relative;
+  overflow: hidden;
+  border-radius: 2rem;
+  transform: perspective(1000px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
+  transition: transform 500ms var(--ease-out);
+}
+
+.card:hover {
+  transition-duration: 120ms;
+}
+
+.shine {
+  position: absolute;
+  inset: 0;
+  opacity: var(--shine);
+  background: radial-gradient(circle at var(--shine-x) var(--shine-y), rgba(255, 255, 255, 0.4), transparent 45%);
+  transition: opacity 400ms ease;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transform: none;
+    transition: none;
+  }
+}

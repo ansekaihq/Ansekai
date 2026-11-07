@@ -2,75 +2,69 @@
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-  padding: 1.25rem clamp(1rem, 3vw, 2rem);
-  background-image: linear-gradient(var(--panel) 2px, transparent 2px), linear-gradient(90deg, var(--panel) 2px, transparent 2px);
-  background-size: 48px 48px;
+  background: var(--page);
+}
+
+.header {
+  padding: 1.1rem clamp(1.1rem, 4vw, 3rem);
 }
 
 .main {
   display: grid;
   flex: 1;
   place-items: center;
-  padding: 1.5rem 0;
+  padding: 7rem 1rem 3rem;
 }
 
-.reveal {
-  width: min(100%, 31rem);
+/* The character stands on the top edge of the card */
+.wrap {
+  position: relative;
+  width: min(100%, 28rem);
+}
+
+.guide {
+  position: absolute;
+  top: -11.1rem;
+  right: 1.5rem;
+  width: 10rem;
+  height: 11.6rem;
+  pointer-events: none;
 }
 
 .card {
-  padding: clamp(1.25rem, 4vw, 2rem);
+  padding: clamp(1.4rem, 4vw, 2rem);
+  border-radius: 2rem;
+  background: var(--card);
+  box-shadow: 0 24px 60px rgba(23, 21, 31, 0.1);
 }
 
 .title {
-  font-size: clamp(2.4rem, 7vw, 3.5rem);
-  color: var(--signal);
-}
-
-.subtitle {
-  margin-top: 0.2rem;
-  color: var(--muted);
-  font-size: 0.88rem;
+  font-size: clamp(2.25rem, 7vw, 3rem);
 }
 
 .tabs {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin-top: 1.25rem;
-  background: var(--void);
-}
-
-.tabs::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 50%;
-  background: var(--signal);
-  transition: transform 320ms var(--ease-out);
-  will-change: transform;
-}
-
-.tabs[data-mode="signup"]::before {
-  transform: translate3d(100%, 0, 0);
+  display: flex;
+  gap: 0.25rem;
+  margin-top: 1rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--page);
 }
 
 .tabs button {
-  position: relative;
-  padding: 0.55rem 0.5rem;
+  flex: 1;
+  padding: 0.5rem 0.75rem;
   border: 0;
+  border-radius: 999px;
   background: transparent;
-  color: var(--muted);
-  font-family: var(--pixel);
-  font-size: 1.1rem;
-  line-height: 1;
-  transition: color 160ms linear;
+  color: var(--ink-soft);
+  font-weight: 600;
+  transition: background 240ms ease, color 240ms ease;
 }
 
 .tabs button[aria-pressed="true"] {
-  color: var(--ink);
+  background: var(--ink);
+  color: #fff;
 }
 
 .google {
@@ -78,24 +72,24 @@
   align-items: center;
   justify-content: center;
   gap: 0.65rem;
-  margin-top: 1rem;
+  margin-top: 1.15rem;
   padding: 0.7rem 1rem;
-  border: 3px solid var(--panel-line);
-  background: var(--void);
-  font-size: 0.9rem;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--line);
+  font-weight: 600;
   text-decoration: none;
-  transition: border-color 120ms linear;
+  transition: transform 160ms var(--ease-out);
 }
 
 .google:hover {
-  border-color: var(--bone);
+  transform: translate3d(0, -2px, 0);
 }
 
 .divider {
-  margin: 0.9rem 0;
-  font-size: 0.72rem;
-  letter-spacing: 0.14em;
-  color: var(--muted);
+  margin: 0.95rem 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
   text-align: center;
 }
 
@@ -109,36 +103,29 @@
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  font-size: 0.72rem;
-  letter-spacing: 0.12em;
-  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 500;
 }
 
 .field input {
   width: 100%;
-  padding: 0.65rem 0.8rem;
-  border: 3px solid var(--panel-line);
-  border-radius: 0;
-  background: var(--void);
-  color: var(--bone);
+  padding: 0.7rem 1rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--page);
   font-size: 1rem;
-  letter-spacing: 0;
-  transition: border-color 120ms linear;
+  font-weight: 400;
+  transition: box-shadow 180ms ease, background 180ms ease;
 }
 
 .field input::placeholder {
-  color: #6d6556;
+  color: #8d877b;
 }
 
 .field input:focus {
   outline: none;
-  border-color: var(--signal);
-}
-
-/* Autofill paints its own background over the field */
-.field input:-webkit-autofill {
-  -webkit-text-fill-color: var(--bone);
-  -webkit-box-shadow: 0 0 0 40px var(--void) inset;
+  background: #fff;
+  box-shadow: 0 0 0 3px var(--brand);
 }
 
 .password {
@@ -154,19 +141,20 @@
   position: absolute;
   top: 50%;
   right: 0.4rem;
-  padding: 0.2rem 0.45rem;
+  padding: 0.2rem 0.4rem;
   transform: translateY(-50%);
   border: 0;
   background: transparent;
-  color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 600;
 }
 
 .error {
   min-height: 1.3rem;
-  font-size: 0.82rem;
+  font-size: 0.9rem;
+  font-weight: 600;
   line-height: 1.3;
-  color: var(--hit);
+  color: #b3261e;
 }
 
 /* The name field opens and closes instead of jumping */
@@ -180,6 +168,8 @@
 
 .collapse > * {
   min-height: 0;
+  padding: 3px;
+  margin: -3px;
   overflow: hidden;
 }
 
@@ -193,15 +183,7 @@
   width: 100%;
 }
 
-.tip {
-  font-size: 0.75rem;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  text-align: center;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .tabs::before,
   .tabs button,
   .google,
   .collapse {

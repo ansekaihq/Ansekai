@@ -2,8 +2,7 @@
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-  background-image: linear-gradient(var(--panel) 2px, transparent 2px), linear-gradient(90deg, var(--panel) 2px, transparent 2px);
-  background-size: 48px 48px;
+  background: var(--page);
 }
 
 .header {
@@ -11,83 +10,54 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.75rem clamp(1rem, 3vw, 2rem);
-  background: var(--void);
-  border-bottom: 4px solid var(--panel-line);
+  padding: 1.1rem clamp(1.1rem, 4vw, 3rem);
 }
 
 .signOut {
-  padding: 0.35rem 0.8rem;
-  border: 3px solid var(--panel-line);
-  background: transparent;
-  font-family: var(--pixel);
-  font-size: 1rem;
-  line-height: 1.2;
-  transition: border-color 120ms linear, color 120ms linear;
+  padding: 0.5rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--card);
+  font-weight: 600;
 }
 
 .signOut:hover:not(:disabled) {
-  border-color: var(--signal);
-  color: var(--signal);
+  background: #ede8df;
 }
 
 .main {
   display: grid;
   flex: 1;
   place-items: center;
-  padding: 1.5rem 1rem;
+  padding: 1.5rem 1rem 4rem;
 }
 
-.reveal {
-  width: min(100%, 36rem);
-}
-
-.card {
-  min-height: 16rem;
-  padding: clamp(1.75rem, 6vw, 3rem);
+.welcome {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2.5rem;
+  align-items: center;
+  justify-content: center;
   overflow-wrap: anywhere;
 }
 
-.level {
-  font-size: 0.75rem;
-  letter-spacing: 0.14em;
-  color: var(--muted);
+.guide {
+  width: 16rem;
+  height: 19rem;
 }
 
 .title {
-  margin-top: 0.3rem;
-  font-size: clamp(3.5rem, 12vw, 6rem);
-  color: var(--signal);
+  font-size: clamp(5rem, 15vw, 11rem);
+  color: var(--ink);
 }
 
 .name {
-  margin-top: 0.75rem;
-  font-family: var(--pixel);
-  font-size: 1.6rem;
-  line-height: 1.1;
+  margin-top: 0.5rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .email {
-  color: var(--muted);
-  font-size: 0.88rem;
-}
-
-.xp {
-  height: 12px;
-  margin-top: 1.5rem;
-  overflow: hidden;
-  background: var(--void);
-}
-
-.xp span {
-  display: block;
-  width: 12%;
-  height: 100%;
-  background: repeating-linear-gradient(90deg, var(--signal) 0 8px, transparent 8px 10px);
-}
-
-.quest {
-  margin-top: 0.5rem;
-  font-size: 0.8rem;
-  color: var(--muted);
+  color: var(--ink-soft);
 }

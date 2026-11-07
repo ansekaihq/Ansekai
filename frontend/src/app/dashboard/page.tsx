@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { Logo } from "@/components/logo";
-import { Reveal } from "@/components/motion/reveal";
+import { HeroStage } from "@/components/world/hero-stage";
 import { getCurrentUser } from "@/lib/auth";
 
 import styles from "./dashboard.module.css";
@@ -21,16 +21,16 @@ async function Welcome() {
   }
 
   return (
-    <section className={`${styles.card} pixel-box`}>
-      <p className={styles.level}>LV 01 — NEW PLAYER</p>
-      <h1 className={styles.title}>Welcome</h1>
-      <p className={styles.name}>{user.displayName}</p>
-      <p className={styles.email}>{user.email}</p>
-
-      <div className={styles.xp} aria-hidden="true">
-        <span />
+    <section className={styles.welcome}>
+      <div className={styles.guide}>
+        <HeroStage hero="bean" pose="wave" />
       </div>
-      <p className={styles.quest}>NEXT QUEST: Register your first game</p>
+
+      <div>
+        <h1 className={styles.title}>Welcome</h1>
+        <p className={styles.name}>{user.displayName}</p>
+        <p className={styles.email}>{user.email}</p>
+      </div>
     </section>
   );
 }
@@ -44,11 +44,9 @@ export default function DashboardPage() {
       </header>
 
       <main className={styles.main}>
-        <Reveal className={styles.reveal}>
-          <Suspense fallback={<section className={`${styles.card} pixel-box`} />}>
-            <Welcome />
-          </Suspense>
-        </Reveal>
+        <Suspense fallback={<section className={styles.welcome} />}>
+          <Welcome />
+        </Suspense>
       </main>
     </div>
   );

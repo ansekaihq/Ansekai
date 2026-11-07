@@ -1,0 +1,43 @@
+/* A small hole with a huge shadow around it, scaling it never repaints the page */
+.iris {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 100;
+  width: 200px;
+  height: 200px;
+  margin: -100px 0 0 -100px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 300vmax var(--ink);
+  transform: scale(14);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.iris[data-state="closing"] {
+  opacity: 1;
+  animation: close 520ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+.iris[data-state="opening"] {
+  opacity: 1;
+  animation: open 620ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+@keyframes close {
+  from {
+    transform: scale(14);
+  }
+  to {
+    transform: scale(0);
+  }
+}
+
+@keyframes open {
+  from {
+    transform: scale(0);
+  }
+  to {
+    transform: scale(14);
+  }
+}

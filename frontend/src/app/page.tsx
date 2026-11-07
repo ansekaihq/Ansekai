@@ -1,168 +1,242 @@
 import Link from "next/link";
-import { Suspense } from "react";
 
-import { Achievements } from "@/components/landing/achievements";
-import { BossFight } from "@/components/landing/boss-fight";
-import { CheatCodes } from "@/components/landing/cheat-codes";
-import { ContinueScreen } from "@/components/landing/continue-screen";
-import { Difficulty } from "@/components/landing/difficulty";
-import { GameHud } from "@/components/landing/game-hud";
-import { GenreSelect } from "@/components/landing/genre-select";
-import { Inventory } from "@/components/landing/inventory";
-import { Leaderboard } from "@/components/landing/leaderboard";
-import { NpcDialog } from "@/components/landing/npc-dialog";
-import { Overworld } from "@/components/landing/overworld";
-import { PacketPanic } from "@/components/landing/packet-panic";
-import { PatchNotes } from "@/components/landing/patch-notes";
-import { QuestLog } from "@/components/landing/quest-log";
-import { Section } from "@/components/landing/section";
-import { Ticker } from "@/components/landing/ticker";
+import { Logo } from "@/components/logo";
 import { Reveal } from "@/components/motion/reveal";
-import { getCurrentUser } from "@/lib/auth";
+import { TiltCard } from "@/components/motion/tilt-card";
+import { Gauge } from "@/components/site/gauge";
+import { StartLink } from "@/components/site/start-link";
+import { HeroStage } from "@/components/world/hero-stage";
+import { WorldSwitcher } from "@/components/world/world-switcher";
+import { crew, panelChart, panelGames, plans, regions, seasonTiers } from "@/lib/site-data";
 
 import styles from "./page.module.css";
-
-// The session is only known at request time, so this streams into the static page
-async function StartLink({ label }: { label: string }) {
-  const user = await getCurrentUser();
-
-  return (
-    <Link className="button" href={user ? "/dashboard" : "/login"}>
-      {user ? "CONTINUE" : label}
-    </Link>
-  );
-}
-
-function FallbackLink({ label }: { label: string }) {
-  return (
-    <Link className="button" href="/login">
-      {label}
-    </Link>
-  );
-}
 
 export default function LandingPage() {
   return (
     <>
-      <GameHud
-        action={
-          <Suspense fallback={<FallbackLink label="START" />}>
-            <StartLink label="START" />
-          </Suspense>
-        }
-      />
+      <header className={styles.nav}>
+        <Logo href="/" />
+        <nav className={styles.links} aria-label="Sections">
+          <a href="#games">Games</a>
+          <a href="#features">Features</a>
+          <a href="#panel">Panel</a>
+          <a href="#engine">Engine</a>
+          <a href="#pricing">Pricing</a>
+        </nav>
+        <StartLink label="Get started" />
+      </header>
 
-      <Achievements />
-
-      <main>
-        <section data-stage="TITLE SCREEN" className={styles.title}>
-          <Reveal className={styles.logo}>
-            <p className={styles.kicker}>GAME BACKEND // WEB PANEL</p>
-            <h1>ANTEIKU</h1>
-            <p className={styles.lead}>Every game needs a server that doesn&apos;t rage quit.</p>
+      <main className={styles.main}>
+        <section className={styles.hero}>
+          <Reveal>
+            <h1 className={styles.headline}>One backend for every kind of world</h1>
           </Reveal>
 
-          <Reveal delay={150} className={styles.game}>
-            <PacketPanic />
+          <Reveal delay={100} className={styles.heroSide}>
+            <p>Servers, matchmaking, player data and a panel to run them, whatever you&apos;re building.</p>
+            <StartLink label="Start building" />
           </Reveal>
 
-          <Reveal delay={260} className={styles.start}>
-            <Suspense fallback={<FallbackLink label="PRESS START" />}>
-              <StartLink label="PRESS START" />
-            </Suspense>
-            <a className={styles.manual} href="#genre">
-              READ THE MANUAL ▼
-            </a>
+          <Reveal delay={180} className={styles.heroStage}>
+            <WorldSwitcher />
           </Reveal>
         </section>
 
-        <Ticker />
+        <section id="games" className={styles.section}>
+          <Reveal>
+            <h2 className={styles.title}>Built for the game you&apos;re making</h2>
+          </Reveal>
 
-        <Section
-          id="genre"
-          stage="SELECT YOUR GENRE"
-          eyebrow="CHAPTER 1"
-          title="Select your genre"
-          intro="A shooter and a card battler don't want the same server. Pick yours and see the loadout."
-        >
-          <GenreSelect />
-        </Section>
+          <ul className={styles.crew}>
+            {crew.map((member, index) => (
+              <li key={member.title}>
+                <Reveal delay={index * 90}>
+                  <TiltCard className={styles.member}>
+                    <div className={styles.portrait} style={{ background: member.tone }}>
+                      <HeroStage hero={member.hero} />
+                    </div>
+                    <h3>{member.title}</h3>
+                    <p>{member.text}</p>
+                  </TiltCard>
+                </Reveal>
+              </li>
+            ))}
+          </ul>
+        </section>
 
-        <Section
-          id="inventory"
-          paper
-          stage="INVENTORY"
-          eyebrow="CHAPTER 2"
-          title="Your inventory"
-          intro="Everything a live game needs, already looted. Equip what you use."
-        >
-          <Inventory />
-        </Section>
+        <section id="features" className={styles.section}>
+          <Reveal>
+            <h2 className={styles.title}>Everything players expect, ready on day one</h2>
+          </Reveal>
 
-        <Section
-          id="boss"
-          stage="BOSS FIGHT"
-          eyebrow="CHAPTER 3"
-          title="Final boss: launch day"
-          intro="Every studio meets it once. Press attack and see how this one ends."
-          demo={false}
-        >
-          <BossFight />
-        </Section>
+          <div className={styles.bento}>
+            <Reveal className={styles.versusCell}>
+              <div className={styles.versus}>
+                <div className={styles.fighters}>
+                  <span className={styles.fighter}>
+                    <b>KAYRA</b> 1,842
+                  </span>
+                  <span className={styles.vs}>VS</span>
+                  <span className={styles.fighter}>
+                    <b>MOONWORM</b> 1,851
+                  </span>
+                </div>
+                <h3>Matchmaking</h3>
+                <p>Fair fights by skill, ping and party size.</p>
+              </div>
+            </Reveal>
 
-        <Section
-          id="world"
-          paper
-          stage="OVERWORLD"
-          eyebrow="CHAPTER 4"
-          title="The overworld"
-          intro="Players connect to the nearest stage. Fast travel is included."
-        >
-          <Overworld />
-        </Section>
+            <Reveal delay={80} className={styles.radarCell}>
+              <div className={styles.radar}>
+                <div className={styles.minimap} aria-hidden="true">
+                  <span className={styles.zone} />
+                  <span className={styles.sweep} />
+                  {regions.map((region) => (
+                    <i key={region.name} style={{ left: `${region.x}%`, top: `${region.y}%` }} />
+                  ))}
+                </div>
+                <h3>Global regions</h3>
+                <p>Players land on the closest server.</p>
+              </div>
+            </Reveal>
 
-        <Section
-          id="scores"
-          stage="HIGH SCORES"
-          eyebrow="CHAPTER 5"
-          title="High scores"
-          intro="Fictional studios, fictional games, very real respect."
-        >
-          <Leaderboard />
-        </Section>
+            <Reveal delay={120} className={styles.potionCell}>
+              <div className={styles.saves}>
+                <div className={styles.bars} aria-hidden="true">
+                  <span className={styles.health}>
+                    <i />
+                  </span>
+                  <span className={styles.mana}>
+                    <i />
+                  </span>
+                </div>
+                <h3>Cloud saves</h3>
+                <p>Progress follows players across devices.</p>
+              </div>
+            </Reveal>
 
-        <Section id="quests" paper stage="QUEST LOG" eyebrow="CHAPTER 6" title="Your quest log" intro="Five quests between you and a live game.">
-          <QuestLog />
-        </Section>
+            <Reveal delay={160} className={styles.seasonCell}>
+              <div className={styles.season}>
+                <h3>Live ops</h3>
+                <p>Run a season from the browser, without shipping a patch.</p>
+                <ol className={styles.track}>
+                  {seasonTiers.map((tier, index) => (
+                    <li key={tier} className={index < 2 ? styles.tierDone : ""}>
+                      <span>{index + 1}</span>
+                      {tier}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </Reveal>
 
-        <Section
-          id="codes"
-          stage="CHEAT CODES"
-          eyebrow="CHAPTER 7"
-          title="Cheat codes"
-          intro="The only ones we allow. This is how the SDK should feel, it isn't out yet."
-        >
-          <CheatCodes />
-        </Section>
+            <Reveal delay={200} className={styles.lootCell}>
+              <TiltCard className={styles.loot}>
+                <h3>Economy</h3>
+                <p>Stores, currencies and a ledger for every item.</p>
+                <div className={styles.cards} aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              </TiltCard>
+            </Reveal>
+          </div>
+        </section>
 
-        <Section id="tavern" paper stage="THE TAVERN" eyebrow="CHAPTER 8" title="Word in the tavern" intro="Click the box. They have a lot to say.">
-          <NpcDialog />
-        </Section>
+        <section id="panel" className={styles.section}>
+          <Reveal className={styles.lead}>
+            <h2 className={styles.title}>All your games, on one screen</h2>
+            <p>One account for the whole studio. See who is online and step in when something breaks.</p>
+          </Reveal>
 
-        <Section id="difficulty" stage="DIFFICULTY" eyebrow="CHAPTER 9" title="Choose your difficulty" intro="No refunds on Nightmare.">
-          <Difficulty />
-        </Section>
+          <Reveal delay={100}>
+            <div className={styles.panel} role="img" aria-label="Preview of the panel with a list of games and a chart of players online">
+              <aside className={styles.panelSide}>
+                <strong>Blackwell Forge</strong>
+                {panelGames.map((game, index) => (
+                  <span key={game.name} className={index === 0 ? styles.panelActive : ""}>
+                    {game.name}
+                  </span>
+                ))}
+              </aside>
 
-        <Section id="patch" paper stage="PATCH NOTES" eyebrow="CHAPTER 10" title="Patch notes" demo={false}>
-          <PatchNotes />
-        </Section>
+              <div className={styles.panelMain}>
+                <div className={styles.panelHead}>
+                  <div>
+                    <small>Players online</small>
+                    <b>184,392</b>
+                  </div>
+                  <div>
+                    <small>Matches running</small>
+                    <b>12,806</b>
+                  </div>
+                  <div>
+                    <small>Median ping</small>
+                    <b>19 ms</b>
+                  </div>
+                </div>
 
-        <ContinueScreen href="/login" />
+                <div className={styles.chart}>
+                  {panelChart.map((value, index) => (
+                    <i key={index} style={{ height: `${value}%` }} />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </Reveal>
+        </section>
+
+        <section id="engine" className={styles.engine}>
+          <Reveal>
+            <h2 className={styles.title}>Under the hood, an engine we wrote ourselves</h2>
+            <p className={styles.engineLead}>Kagune is our C++ network engine on Linux io_uring.</p>
+          </Reveal>
+
+          <div className={styles.gauges}>
+            <Gauge value="1.84M" label="HTTP requests a second" fill={0.72} />
+            <Gauge value="4M" label="UDP packets received a second" fill={0.9} />
+            <Gauge value="4.6 µs" label="Average UDP latency" fill={0.56} />
+          </div>
+
+          <p className={styles.footnote}>Measured on one 16 core machine over loopback. Real networks add their own latency.</p>
+        </section>
+
+        <section id="pricing" className={styles.section}>
+          <Reveal>
+            <h2 className={styles.title}>Start small, level up with your players</h2>
+          </Reveal>
+
+          <ul className={styles.plans}>
+            {plans.map((plan, index) => (
+              <li key={plan.name}>
+                <Reveal delay={index * 90} className={styles.planWrap}>
+                  <div className={styles.plan}>
+                    <h3>{plan.name}</h3>
+                    <p className={styles.price}>{plan.price}</p>
+                    <p className={styles.note}>{plan.note}</p>
+                    <ul>
+                      {plan.perks.map((perk) => (
+                        <li key={perk}>{perk}</li>
+                      ))}
+                    </ul>
+                    <Link href="/login">Choose {plan.name}</Link>
+                  </div>
+                </Reveal>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className={styles.closing}>
+          <h2>Your players will never see any of this</h2>
+          <StartLink label="Start building" />
+        </section>
       </main>
 
       <footer className={styles.footer}>
-        <span>ANTEIKU — 1 PLAYER SO FAR</span>
-        <span>INSERT COIN NOT REQUIRED</span>
+        <span>Anteiku</span>
+        <span>Games, studios and figures here are samples, except the engine numbers.</span>
       </footer>
     </>
   );

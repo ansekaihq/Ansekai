@@ -1,0 +1,52 @@
+.gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.gauge svg {
+  width: min(100%, 15rem);
+}
+
+.track,
+.fill {
+  fill: none;
+  stroke-width: 15;
+  stroke-linecap: round;
+}
+
+.track {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+.fill {
+  stroke: #ff5f6d;
+  transition: stroke-dashoffset 1800ms var(--ease-out);
+}
+
+.needle {
+  fill: #fff;
+  transform-origin: 100px 100px;
+  transition: transform 1800ms var(--ease-out);
+}
+
+.value {
+  margin-top: -2.6rem;
+  font-family: var(--display);
+  font-size: clamp(2.5rem, 5vw, 3.5rem);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.label {
+  margin-top: 0.3rem;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill,
+  .needle {
+    transition: none;
+  }
+}

@@ -3,6 +3,8 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+import { HeroStage } from "@/components/world/hero-stage";
+
 import styles from "./login.module.css";
 
 type Mode = "signin" | "signup";
@@ -30,6 +32,7 @@ export function AuthForm() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
+  const [typingPassword, setTypingPassword] = useState(false);
   const [error, setError] = useState<string | null>(
     redirectError ? (errorMessages[redirectError] ?? defaultError) : null,
   );
@@ -69,18 +72,21 @@ export function AuthForm() {
   }
 
   return (
-    <div className={`${styles.card} pixel-box`}>
-      <h2 className={styles.title}>{signingUp ? "NEW GAME" : "LOAD GAME"}</h2>
-      <p className={styles.subtitle}>
-        {signingUp ? "Create your save file." : "Pick up where you left off."}
-      </p>
+    <div className={styles.wrap}>
+      {/* The guide turns its back while a password is being typed */}
+      <div className={styles.guide}>
+        <HeroStage hero="bean" pose={pending ? "wave" : "idle"} lookAway={typingPassword && !showPassword} />
+      </div>
+
+      <div className={styles.card}>
+      <h1 className={styles.title}>{signingUp ? "Join Anteiku" : "Welcome back"}</h1>
 
       <div className={styles.tabs} data-mode={mode} role="group" aria-label="Sign in or create an account">
         <button type="button" aria-pressed={!signingUp} onClick={() => changeMode("signin")}>
-          LOAD GAME
+          Sign in
         </button>
         <button type="button" aria-pressed={signingUp} onClick={() => changeMode("signup")}>
-          NEW GAME
+          Create account
         </button>
       </div>
 
@@ -95,13 +101,13 @@ export function AuthForm() {
       </a>
 
       <p className={styles.divider}>
-        <span>— OR —</span>
+        <span>or with email</span>
       </p>
 
       <form className={styles.form} onSubmit={submit}>
         <div className={styles.collapse} data-open={signingUp}>
           <label className={styles.field}>
-            <span>PLAYER NAME</span>
+            <span>Name</span>
             <input
               type="text"
               name="name"
@@ -116,7 +122,7 @@ export function AuthForm() {
         </div>
 
         <label className={styles.field}>
-          <span>EMAIL</span>
+          <span>Email</span>
           <input
             type="email"
             name="email"
@@ -129,7 +135,7 @@ export function AuthForm() {
         </label>
 
         <label className={styles.field}>
-          <span>PASSWORD</span>
+          <span>Password</span>
           <span className={styles.password}>
             <input
               type={showPassword ? "text" : "password"}
@@ -141,6 +147,8 @@ export function AuthForm() {
               placeholder={signingUp ? "At least 8 characters" : "Your password"}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
+              onFocus={() => setTypingPassword(true)}
+              onBlur={() => setTypingPassword(false)}
             />
             <button
               type="button"
@@ -157,9 +165,10 @@ export function AuthForm() {
         </p>
 
         <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
-          {pending ? "LOADING..." : signingUp ? "START NEW GAME" : "CONTINUE"}
+          {pending ? "One moment..." : signingUp ? "Create account" : "Sign in"}
         </button>
       </form>
+      </div>
     </div>
   );
 }

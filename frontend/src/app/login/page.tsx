@@ -3,14 +3,13 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { Logo } from "@/components/logo";
-import { Reveal } from "@/components/motion/reveal";
 import { getCurrentUser } from "@/lib/auth";
 
 import { AuthForm } from "./auth-form";
 import styles from "./login.module.css";
 
 export const metadata: Metadata = {
-  title: "Load game · Anteiku",
+  title: "Sign in · Anteiku",
 };
 
 // Someone with a valid session has nothing to do here
@@ -34,16 +33,10 @@ export default function LoginPage() {
       </header>
 
       <main className={styles.main}>
-        <Reveal className={styles.reveal}>
-          <Suspense fallback={<div className={`${styles.card} pixel-box`} />}>
-            <AuthForm />
-          </Suspense>
-        </Reveal>
+        <Suspense fallback={<div className={styles.card} />}>
+          <AuthForm />
+        </Suspense>
       </main>
-
-      <footer className={styles.tip}>
-        TIP: Servers don&apos;t get tired. You do. Save often.
-      </footer>
     </div>
   );
 }

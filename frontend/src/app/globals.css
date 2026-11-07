@@ -1,17 +1,13 @@
 :root {
-  --void: #12100e;
-  --panel: #1d1a16;
-  --panel-line: #3a342b;
-  --bone: #efe6d2;
-  --bone-deep: #e0d4ba;
-  --ink: #16130f;
-  --signal: #ffcf33;
-  --hit: #ff4d3d;
-  --muted: #a89f8d;
-  --muted-ink: #5f5748;
+  --page: #f6f3ee;
+  --card: #ffffff;
+  --ink: #17151f;
+  --ink-soft: #5d5966;
+  --line: #e4dfd6;
+  --brand: #5b4bff;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --pixel: var(--font-pixel), monospace;
-  --mono: var(--font-mono), monospace;
+  --display: var(--font-display), system-ui, sans-serif;
+  --body: var(--font-body), system-ui, sans-serif;
 }
 
 * {
@@ -26,11 +22,11 @@ body {
 }
 
 body {
-  font-family: var(--mono);
-  font-size: 15px;
-  line-height: 1.6;
-  background: var(--void);
-  color: var(--bone);
+  font-family: var(--body);
+  font-size: 17px;
+  line-height: 1.55;
+  background: var(--page);
+  color: var(--ink);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -56,61 +52,41 @@ ol {
 h1,
 h2,
 h3 {
-  font-family: var(--pixel);
+  font-family: var(--display);
   font-weight: 600;
-  line-height: 1.05;
+  line-height: 1.04;
+  letter-spacing: -0.015em;
 }
 
 :focus-visible {
-  outline: 3px solid var(--signal);
+  outline: 3px solid var(--brand);
   outline-offset: 3px;
 }
 
-/* Corners cut like a sprite, built from shadows so it needs no images */
-.pixel-box {
-  background: var(--panel);
-  margin: 4px;
-  box-shadow: 0 -4px 0 0 var(--box, var(--panel-line)), 0 4px 0 0 var(--box, var(--panel-line)),
-    -4px 0 0 0 var(--box, var(--panel-line)), 4px 0 0 0 var(--box, var(--panel-line));
-}
-
-/* The big arcade button, it sinks into its shadow when pressed */
 .button {
   display: inline-block;
-  padding: 0.85rem 1.5rem;
+  padding: 0.8rem 1.5rem;
   border: 0;
-  background: var(--signal);
-  color: var(--ink);
-  font-family: var(--pixel);
-  font-size: 1.2rem;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font-family: var(--display);
+  font-size: 1.1rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1;
+  line-height: 1.1;
   text-decoration: none;
   white-space: nowrap;
-  box-shadow: 0 -4px 0 0 var(--ink), 0 4px 0 0 var(--ink), -4px 0 0 0 var(--ink), 4px 0 0 0 var(--ink),
-    6px 8px 0 0 rgba(0, 0, 0, 0.55);
-  transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+  transition: transform 300ms var(--ease-out), background 200ms ease;
 }
 
 .button:hover {
-  transform: translate3d(-2px, -2px, 0);
+  background: var(--brand);
+  transform: translate3d(0, -2px, 0) scale(1.03);
 }
 
 .button:active {
-  transform: translate3d(5px, 7px, 0);
-  box-shadow: 0 -4px 0 0 var(--ink), 0 4px 0 0 var(--ink), -4px 0 0 0 var(--ink), 4px 0 0 0 var(--ink);
-  transition-duration: 60ms;
-}
-
-.page-in {
-  animation: page-in 500ms ease-out both;
-}
-
-@keyframes page-in {
-  from {
-    opacity: 0;
-  }
+  transform: scale(0.97);
+  transition-duration: 80ms;
 }
 
 .lenis.lenis-smooth {
@@ -118,16 +94,12 @@ h3 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .page-in {
-    animation: none;
-  }
-
   .button {
     transition: none;
   }
-}
 
-/* The secret code swaps the cabinet color */
-.god-mode {
-  filter: invert(1) hue-rotate(180deg);
+  .button:hover,
+  .button:active {
+    transform: none;
+  }
 }

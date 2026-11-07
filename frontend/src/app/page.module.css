@@ -1,98 +1,682 @@
-.title {
+.nav {
+  position: sticky;
+  top: 0.9rem;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  width: min(calc(100% - 1.5rem), 80rem);
+  margin: 0.9rem auto 0;
+  padding: 0.55rem 0.6rem 0.55rem 1.2rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 8px 30px rgba(23, 21, 31, 0.08);
+}
+
+.links {
+  display: flex;
+  gap: 1.4rem;
+  margin-left: auto;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.links a {
+  text-decoration: none;
+  transition: color 180ms ease;
+}
+
+.links a:hover {
+  color: var(--brand);
+}
+
+.main {
+  width: min(calc(100% - 2rem), 80rem);
+  margin: 0 auto;
+}
+
+.hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  grid-template-areas: "logo game" "start game";
-  gap: 1.5rem clamp(2rem, 5vw, 4.5rem);
-  align-content: center;
-  min-height: 100dvh;
-  padding: 6.5rem clamp(1.1rem, 4vw, 3rem) 3.5rem;
-  background-image: linear-gradient(var(--panel) 2px, transparent 2px), linear-gradient(90deg, var(--panel) 2px, transparent 2px);
-  background-size: 48px 48px;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 1.5rem 3rem;
+  align-items: end;
+  padding-top: clamp(2.5rem, 6vw, 4.5rem);
 }
 
-.logo {
-  grid-area: logo;
-  align-self: end;
+.headline {
+  font-size: clamp(2.9rem, 5.6vw, 4.9rem);
 }
 
-.kicker {
-  font-size: 0.75rem;
-  letter-spacing: 0.16em;
-  color: var(--muted);
+.heroSide {
+  padding-bottom: 0.5rem;
 }
 
-.logo h1 {
-  margin-top: 0.4rem;
-  font-size: clamp(3.75rem, 9.5vw, 8.25rem);
-  font-weight: 700;
-  line-height: 0.95;
-  color: var(--signal);
-  text-shadow: 5px 5px 0 var(--hit-shadow, #4a3a12);
+.heroSide p {
+  margin-bottom: 1.1rem;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+}
+
+.heroStage {
+  grid-column: 1 / -1;
+}
+
+.section {
+  padding-top: clamp(5rem, 11vw, 9rem);
+  scroll-margin-top: 3rem;
+}
+
+.title {
+  max-width: 19ch;
+  font-size: clamp(2.4rem, 5.2vw, 4.25rem);
 }
 
 .lead {
-  margin-top: 0.9rem;
-  font-size: 1.05rem;
-  color: var(--bone);
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 2rem;
+  align-items: end;
 }
 
-.game {
-  grid-area: game;
-  align-self: center;
+.lead p {
+  color: var(--ink-soft);
 }
 
-.start {
-  grid-area: start;
+.crew {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+
+.member {
+  height: 100%;
+  padding: 0.75rem 0.75rem 1.25rem;
+  background: var(--card);
+}
+
+.portrait {
+  height: 17rem;
+  margin-bottom: 1rem;
+  border-radius: 1.5rem;
+}
+
+.member h3,
+.member p {
+  padding: 0 0.6rem;
+}
+
+.member h3 {
+  font-size: 1.5rem;
+}
+
+.member p {
+  margin-top: 0.25rem;
+  color: var(--ink-soft);
+  font-size: 0.97rem;
+  line-height: 1.4;
+}
+
+.bento {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+
+.bento h3 {
+  font-size: 1.7rem;
+}
+
+.versusCell {
+  grid-column: span 4;
+}
+
+.radarCell {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+.potionCell {
+  grid-column: span 2;
+}
+
+.lootCell {
+  grid-column: span 2;
+}
+
+.seasonCell {
+  grid-column: span 6;
+}
+
+.seasonCell {
+  order: 5;
+}
+
+.versus,
+.radar,
+.saves,
+.season,
+.loot {
+  height: 100%;
+  min-height: 15rem;
+  padding: 1.6rem;
+  border-radius: 2rem;
+}
+
+/* Two fighters on a slanted split, the screen before every round */
+.versus {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  background: linear-gradient(115deg, #ff5f6d 0 49.7%, #17151f 49.8% 50.2%, #4b7bff 50.3%);
+  color: #fff;
+}
+
+.fighters {
+  display: flex;
+  flex: 1;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.fighter {
+  font-size: 0.9rem;
+}
+
+.fighter b {
+  display: block;
+  font-family: var(--display);
+  font-size: clamp(1.4rem, 3vw, 2.2rem);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.fighter:last-child {
+  text-align: right;
+}
+
+.vs {
+  display: grid;
+  flex: none;
+  width: 4.5rem;
+  height: 4.5rem;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.6rem;
+  font-weight: 700;
+  transition: transform 400ms var(--ease-out);
+}
+
+.versus:hover .vs {
+  transform: scale(1.15) rotate(-8deg);
+}
+
+/* A minimap with the closing circle of a battle royale */
+.radar {
+  display: flex;
+  flex-direction: column;
+  background: #10231f;
+  color: #fff;
+}
+
+.minimap {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 15rem;
+  margin-bottom: 1rem;
+  overflow: hidden;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  background: radial-gradient(circle, #1f4a3f, #15332c);
+}
+
+.minimap i {
+  position: absolute;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin: -0.35rem;
+  border-radius: 50%;
+  background: #7ff0c1;
+}
+
+.zone {
+  position: absolute;
+  inset: 14%;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  animation: zone 7s ease-in-out infinite alternate;
+}
+
+.sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(rgba(127, 240, 193, 0.4), transparent 22%);
+  animation: sweep 4s linear infinite;
+}
+
+/* The two bars at the corner of every RPG screen */
+.saves {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: #2a1a4a;
+  color: #fff;
+}
+
+.bars {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.bars span {
+  display: block;
+  height: 1rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.bars i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.health i {
+  width: 82%;
+  background: #ff5f6d;
+}
+
+.mana i {
+  width: 58%;
+  background: #5b8cff;
+}
+
+/* The reward track of a season pass */
+.season {
+  min-height: 0;
+  background: #ffd24d;
+}
+
+.season p {
+  margin-top: 0.2rem;
+}
+
+.track {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-top: 1.25rem;
+}
+
+.track li {
+  padding: 0.75rem;
+  border-radius: 1.25rem;
+  background: rgba(255, 255, 255, 0.55);
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.track span {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  margin-bottom: 0.5rem;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.tierDone {
+  background: var(--ink) !important;
+  color: #fff;
+}
+
+.tierDone span {
+  color: var(--ink);
+}
+
+/* A fanned hand of foil cards */
+.loot {
+  background: #ffe8ee;
+}
+
+.loot h3 {
+  color: var(--ink);
+}
+
+.cards {
+  position: relative;
+  height: 6.5rem;
+  margin-top: 1rem;
+}
+
+.cards span {
+  position: absolute;
+  bottom: -2.5rem;
+  left: 50%;
+  width: 4.75rem;
+  height: 6.5rem;
+  margin-left: -2.4rem;
+  border: 3px solid #fff;
+  border-radius: 0.8rem;
+  background: linear-gradient(145deg, #ff8fb1, #ffc56b);
+  transition: transform 450ms var(--ease-out);
+}
+
+.cards span:nth-child(1) {
+  transform: rotate(-14deg) translateX(-2.6rem);
+}
+
+.cards span:nth-child(2) {
+  transform: translateY(-0.4rem);
+}
+
+.cards span:nth-child(3) {
+  transform: rotate(14deg) translateX(2.6rem);
+}
+
+.loot:hover .cards span:nth-child(1) {
+  transform: rotate(-22deg) translateX(-3.4rem);
+}
+
+.loot:hover .cards span:nth-child(3) {
+  transform: rotate(22deg) translateX(3.4rem);
+}
+
+.panel {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  margin-top: 2.5rem;
+  overflow: hidden;
+  border-radius: 2rem;
+  background: var(--card);
+  box-shadow: 0 24px 60px rgba(23, 21, 31, 0.1);
+}
+
+.panelSide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 1.25rem;
+  background: #efeafc;
+  font-size: 0.95rem;
+}
+
+.panelSide strong {
+  margin-bottom: 0.5rem;
+}
+
+.panelSide span {
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.9rem;
+}
+
+.panelActive {
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
+
+.panelMain {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 1.75rem);
+}
+
+.panelHead {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.panelHead small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.panelHead b {
+  font-family: var(--display);
+  font-size: clamp(1.5rem, 3.6vw, 2.4rem);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.chart {
+  display: flex;
+  gap: 5px;
+  align-items: flex-end;
+  height: 14rem;
+  margin-top: 1.5rem;
+}
+
+.chart i {
+  flex: 1;
+  border-radius: 8px 8px 3px 3px;
+  background: var(--brand);
+  opacity: 0.85;
+  transition: opacity 160ms ease;
+}
+
+.chart i:hover {
+  opacity: 1;
+}
+
+.engine {
+  margin-top: clamp(5rem, 11vw, 9rem);
+  padding: clamp(2rem, 6vw, 4.5rem);
+  border-radius: 2.5rem;
+  background: #14131c;
+  color: #fff;
+  scroll-margin-top: 5rem;
+}
+
+.engineLead {
+  margin-top: 0.75rem;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.gauges {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1.5rem;
-  align-self: start;
+  margin-top: 2.5rem;
 }
 
-.start :global(.button) {
-  animation: blink 1.6s steps(1) infinite;
+.footnote {
+  margin-top: 2rem;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.88rem;
+  text-align: center;
 }
 
-.manual {
-  font-size: 0.82rem;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  text-decoration: none;
+.plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.5rem;
 }
 
-.manual:hover {
-  color: var(--bone);
+.planWrap {
+  height: 100%;
+}
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 1.6rem;
+  border-radius: 2rem;
+  background: var(--card);
+  transition: transform 400ms var(--ease-out);
+}
+
+.plan:hover {
+  transform: translate3d(0, -6px, 0);
+}
+
+.plan h3 {
+  font-size: 1.5rem;
+}
+
+.price {
+  margin-top: 0.5rem;
+  font-family: var(--display);
+  font-size: 3.5rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.note {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.plan ul {
+  flex: 1;
+  margin: 1rem 0 1.25rem;
+}
+
+.plan a {
+  font-weight: 600;
+}
+
+.closing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.75rem;
+  padding: clamp(6rem, 13vw, 10rem) 0;
+  text-align: center;
+}
+
+.closing h2 {
+  max-width: 15ch;
+  font-size: clamp(2.75rem, 7vw, 5.5rem);
 }
 
 .footer {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.5rem 1.5rem;
-  padding: 1.25rem clamp(1.1rem, 4vw, 3rem);
-  border-top: 4px solid var(--panel-line);
-  font-size: 0.72rem;
-  letter-spacing: 0.1em;
-  color: var(--muted);
+  gap: 0.4rem 1.5rem;
+  width: min(calc(100% - 2rem), 80rem);
+  margin: 0 auto;
+  padding: 1.25rem 0 2rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 0.88rem;
 }
 
-@keyframes blink {
-  50% {
-    background: var(--bone);
+@keyframes sweep {
+  to {
+    transform: rotate(360deg);
   }
 }
 
-@media (max-width: 900px) {
-  .title {
+@keyframes zone {
+  to {
+    transform: scale(0.72) translate3d(8%, -6%, 0);
+  }
+}
+
+@media (max-width: 960px) {
+  .crew {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bento {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "logo" "game" "start";
-    padding-top: 5.5rem;
+  }
+
+  .versusCell,
+  .radarCell,
+  .potionCell,
+  .lootCell,
+  .seasonCell {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  .track {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hero,
+  .lead {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .links {
+    display: none;
+  }
+
+  .nav {
+    justify-content: space-between;
+  }
+
+  .gauges,
+  .plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panelSide {
+    display: none;
+  }
+
+  .chart {
+    height: 10rem;
+  }
+}
+
+@media (max-width: 460px) {
+  .crew {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fighter b {
+    font-size: 1.15rem;
+  }
+
+  .vs {
+    width: 3.25rem;
+    height: 3.25rem;
+    font-size: 1.15rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .start :global(.button) {
+  .zone,
+  .sweep {
     animation: none;
+  }
+
+  .vs,
+  .cards span,
+  .plan {
+    transition: none;
+  }
+
+  .plan:hover {
+    transform: none;
   }
 }
