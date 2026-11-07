@@ -69,18 +69,18 @@ export function AuthForm() {
   }
 
   return (
-    <div className={`${styles.card} glass`}>
-      <h2 className={styles.title}>{signingUp ? "Create your account" : "Welcome back"}</h2>
+    <div className={`${styles.card} pixel-box`}>
+      <h2 className={styles.title}>{signingUp ? "NEW GAME" : "LOAD GAME"}</h2>
       <p className={styles.subtitle}>
-        {signingUp ? "Start managing your games." : "Sign in to your panel."}
+        {signingUp ? "Create your save file." : "Pick up where you left off."}
       </p>
 
       <div className={styles.tabs} data-mode={mode} role="group" aria-label="Sign in or create an account">
         <button type="button" aria-pressed={!signingUp} onClick={() => changeMode("signin")}>
-          Sign in
+          LOAD GAME
         </button>
         <button type="button" aria-pressed={signingUp} onClick={() => changeMode("signup")}>
-          Create account
+          NEW GAME
         </button>
       </div>
 
@@ -95,20 +95,20 @@ export function AuthForm() {
       </a>
 
       <p className={styles.divider}>
-        <span>or with email</span>
+        <span>— OR —</span>
       </p>
 
       <form className={styles.form} onSubmit={submit}>
         <div className={styles.collapse} data-open={signingUp}>
           <label className={styles.field}>
-            <span>Name</span>
+            <span>PLAYER NAME</span>
             <input
               type="text"
               name="name"
               autoComplete="name"
               maxLength={80}
               tabIndex={signingUp ? 0 : -1}
-              placeholder="How should we call you?"
+              placeholder="What should we call you?"
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
             />
@@ -116,7 +116,7 @@ export function AuthForm() {
         </div>
 
         <label className={styles.field}>
-          <span>Email</span>
+          <span>EMAIL</span>
           <input
             type="email"
             name="email"
@@ -129,7 +129,7 @@ export function AuthForm() {
         </label>
 
         <label className={styles.field}>
-          <span>Password</span>
+          <span>PASSWORD</span>
           <span className={styles.password}>
             <input
               type={showPassword ? "text" : "password"}
@@ -156,8 +156,8 @@ export function AuthForm() {
           {error}
         </p>
 
-        <button className={styles.submit} type="submit" disabled={pending}>
-          {pending ? "One moment..." : signingUp ? "Create account" : "Sign in"}
+        <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
+          {pending ? "LOADING..." : signingUp ? "START NEW GAME" : "CONTINUE"}
         </button>
       </form>
     </div>

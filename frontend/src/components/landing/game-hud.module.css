@@ -1,0 +1,94 @@
+.hud {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.6rem clamp(1rem, 3vw, 2rem);
+  background: var(--void);
+  border-bottom: 4px solid var(--panel-line);
+}
+
+.status {
+  flex: 1;
+  min-width: 0;
+}
+
+.stage {
+  display: block;
+  overflow: hidden;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.stage b {
+  margin-left: 0.5rem;
+  color: var(--bone);
+  font-weight: 500;
+}
+
+.track {
+  display: block;
+  height: 8px;
+  margin-top: 0.2rem;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.bar {
+  display: block;
+  height: 100%;
+  background: repeating-linear-gradient(90deg, var(--signal) 0 10px, transparent 10px 12px);
+  transform: scaleX(0);
+  transform-origin: left;
+  will-change: transform;
+}
+
+.coins {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--pixel);
+  font-size: 1.1rem;
+}
+
+.coins i {
+  width: 0.8rem;
+  height: 0.8rem;
+  background: var(--signal);
+  animation: spin 1s steps(4) infinite;
+}
+
+.action :global(.button) {
+  padding: 0.5rem 0.9rem;
+  font-size: 1rem;
+  box-shadow: 0 -3px 0 0 var(--ink), 0 3px 0 0 var(--ink), -3px 0 0 0 var(--ink), 3px 0 0 0 var(--ink);
+}
+
+@keyframes spin {
+  50% {
+    transform: scaleX(0.2);
+  }
+}
+
+@media (max-width: 640px) {
+  .coins {
+    display: none;
+  }
+
+  .hud {
+    gap: 0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coins i {
+    animation: none;
+  }
+}

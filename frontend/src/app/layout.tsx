@@ -1,30 +1,28 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import { Backdrop } from "@/components/backdrop";
+import { JetBrains_Mono, Pixelify_Sans } from "next/font/google";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
 
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const pixel = Pixelify_Sans({
+  variable: "--font-pixel",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const mono = JetBrains_Mono({
+  variable: "--font-mono",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
   title: "Anteiku",
-  description: "One panel for all your games",
+  description: "The backend your game deserves",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
+    <html lang="en" className={`${pixel.variable} ${mono.variable}`}>
       <body>
-        <Backdrop />
         <SmoothScroll />
         {children}
       </body>

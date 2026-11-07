@@ -1,15 +1,17 @@
 :root {
-  --ink: #f3eff1;
-  --ink-soft: rgba(243, 239, 241, 0.62);
-  --ink-faint: rgba(243, 239, 241, 0.38);
-  --night: #0b0a0d;
-  --plum: #8d5a84;
-  --plum-soft: rgba(141, 90, 132, 0.28);
-  --danger: #eeb1bf;
-  --line: rgba(255, 255, 255, 0.1);
-  --line-strong: rgba(255, 255, 255, 0.16);
+  --void: #12100e;
+  --panel: #1d1a16;
+  --panel-line: #3a342b;
+  --bone: #efe6d2;
+  --bone-deep: #e0d4ba;
+  --ink: #16130f;
+  --signal: #ffcf33;
+  --hit: #ff4d3d;
+  --muted: #a89f8d;
+  --muted-ink: #5f5748;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-soft: cubic-bezier(0.33, 1, 0.68, 1);
+  --pixel: var(--font-pixel), monospace;
+  --mono: var(--font-mono), monospace;
 }
 
 * {
@@ -24,9 +26,11 @@ body {
 }
 
 body {
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
-  background: var(--night);
-  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 15px;
+  line-height: 1.6;
+  background: var(--void);
+  color: var(--bone);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -44,29 +48,63 @@ a {
   color: inherit;
 }
 
+ul,
+ol {
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--pixel);
+  font-weight: 600;
+  line-height: 1.05;
+}
+
 :focus-visible {
-  outline: 2px solid rgba(243, 239, 241, 0.7);
-  outline-offset: 2px;
+  outline: 3px solid var(--signal);
+  outline-offset: 3px;
 }
 
-/* Real blur is expensive, only the few surfaces above moving content use it */
-.glass {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--line-strong);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+/* Corners cut like a sprite, built from shadows so it needs no images */
+.pixel-box {
+  background: var(--panel);
+  margin: 4px;
+  box-shadow: 0 -4px 0 0 var(--box, var(--panel-line)), 0 4px 0 0 var(--box, var(--panel-line)),
+    -4px 0 0 0 var(--box, var(--panel-line)), 4px 0 0 0 var(--box, var(--panel-line));
 }
 
-/* Same look for surfaces over the still background, it costs nothing while scrolling */
-.glass-still {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
-  border: 1px solid var(--line);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+/* The big arcade button, it sinks into its shadow when pressed */
+.button {
+  display: inline-block;
+  padding: 0.85rem 1.5rem;
+  border: 0;
+  background: var(--signal);
+  color: var(--ink);
+  font-family: var(--pixel);
+  font-size: 1.2rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 -4px 0 0 var(--ink), 0 4px 0 0 var(--ink), -4px 0 0 0 var(--ink), 4px 0 0 0 var(--ink),
+    6px 8px 0 0 rgba(0, 0, 0, 0.55);
+  transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+}
+
+.button:hover {
+  transform: translate3d(-2px, -2px, 0);
+}
+
+.button:active {
+  transform: translate3d(5px, 7px, 0);
+  box-shadow: 0 -4px 0 0 var(--ink), 0 4px 0 0 var(--ink), -4px 0 0 0 var(--ink), 4px 0 0 0 var(--ink);
+  transition-duration: 60ms;
 }
 
 .page-in {
-  animation: page-in 700ms var(--ease-soft) both;
+  animation: page-in 500ms ease-out both;
 }
 
 @keyframes page-in {
@@ -83,4 +121,13 @@ a {
   .page-in {
     animation: none;
   }
+
+  .button {
+    transition: none;
+  }
+}
+
+/* The secret code swaps the cabinet color */
+.god-mode {
+  filter: invert(1) hue-rotate(180deg);
 }

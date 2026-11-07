@@ -1,0 +1,108 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.grid > li {
+  display: flex;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 1.25rem;
+  border: 4px solid var(--panel-line);
+  background: var(--panel);
+  transition: transform 220ms var(--ease-out);
+}
+
+.card:hover {
+  transform: translate3d(0, -6px, 0);
+}
+
+.featured {
+  border-color: var(--signal);
+}
+
+.level {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.level span {
+  color: var(--signal);
+}
+
+.card h3 {
+  margin-top: 0.4rem;
+  font-size: 1.6rem;
+}
+
+.price {
+  margin-top: 0.6rem;
+  font-family: var(--pixel);
+  font-size: 2.25rem;
+  line-height: 1.1;
+}
+
+.price small {
+  display: block;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.perks {
+  flex: 1;
+  margin: 1rem 0;
+  font-size: 0.82rem;
+}
+
+.perks li::before {
+  content: "+ ";
+  color: var(--signal);
+}
+
+.pick {
+  padding: 0.45rem;
+  border: 3px solid var(--bone);
+  font-family: var(--pixel);
+  font-size: 1.05rem;
+  text-align: center;
+  text-decoration: none;
+  transition: background 120ms linear, color 120ms linear;
+}
+
+.pick:hover {
+  background: var(--signal);
+  border-color: var(--signal);
+  color: var(--ink);
+}
+
+@media (max-width: 960px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+
+  .card:hover {
+    transform: none;
+  }
+}

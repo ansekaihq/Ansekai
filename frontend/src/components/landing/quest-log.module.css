@@ -1,0 +1,53 @@
+.log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.quest {
+  display: grid;
+  grid-template-columns: 2.2rem minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 1rem;
+  border: 4px solid var(--ink);
+  background: var(--bone);
+  box-shadow: 6px 6px 0 0 var(--ink);
+}
+
+.quest h3 {
+  font-size: 1.4rem;
+}
+
+.quest p {
+  font-size: 0.82rem;
+}
+
+.box {
+  display: grid;
+  width: 2.2rem;
+  height: 2.2rem;
+  place-items: center;
+  border: 4px solid var(--ink);
+  font-weight: 800;
+}
+
+.done .box {
+  background: var(--signal);
+}
+
+.xp {
+  font-family: var(--pixel);
+  font-size: 1.15rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .quest {
+    grid-template-columns: 2.2rem minmax(0, 1fr);
+  }
+
+  .xp {
+    grid-column: 2;
+  }
+}

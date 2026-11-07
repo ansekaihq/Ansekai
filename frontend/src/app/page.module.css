@@ -1,0 +1,98 @@
+.title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  grid-template-areas: "logo game" "start game";
+  gap: 1.5rem clamp(2rem, 5vw, 4.5rem);
+  align-content: center;
+  min-height: 100dvh;
+  padding: 6.5rem clamp(1.1rem, 4vw, 3rem) 3.5rem;
+  background-image: linear-gradient(var(--panel) 2px, transparent 2px), linear-gradient(90deg, var(--panel) 2px, transparent 2px);
+  background-size: 48px 48px;
+}
+
+.logo {
+  grid-area: logo;
+  align-self: end;
+}
+
+.kicker {
+  font-size: 0.75rem;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.logo h1 {
+  margin-top: 0.4rem;
+  font-size: clamp(3.75rem, 9.5vw, 8.25rem);
+  font-weight: 700;
+  line-height: 0.95;
+  color: var(--signal);
+  text-shadow: 5px 5px 0 var(--hit-shadow, #4a3a12);
+}
+
+.lead {
+  margin-top: 0.9rem;
+  font-size: 1.05rem;
+  color: var(--bone);
+}
+
+.game {
+  grid-area: game;
+  align-self: center;
+}
+
+.start {
+  grid-area: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.5rem;
+  align-self: start;
+}
+
+.start :global(.button) {
+  animation: blink 1.6s steps(1) infinite;
+}
+
+.manual {
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.manual:hover {
+  color: var(--bone);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding: 1.25rem clamp(1.1rem, 4vw, 3rem);
+  border-top: 4px solid var(--panel-line);
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+@keyframes blink {
+  50% {
+    background: var(--bone);
+  }
+}
+
+@media (max-width: 900px) {
+  .title {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "logo" "game" "start";
+    padding-top: 5.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .start :global(.button) {
+    animation: none;
+  }
+}

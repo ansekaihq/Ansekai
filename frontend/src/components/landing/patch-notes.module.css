@@ -1,0 +1,37 @@
+.notes {
+  display: flex;
+  flex-direction: column;
+}
+
+.patch {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 1.25rem;
+  padding: 1.25rem 0;
+  border-top: 4px solid var(--ink);
+}
+
+.version {
+  font-family: var(--pixel);
+  font-size: 1.3rem;
+}
+
+.patch h3 {
+  font-size: 1.5rem;
+}
+
+.patch ul {
+  margin-top: 0.3rem;
+  font-size: 0.86rem;
+}
+
+.patch li li::before {
+  content: "- ";
+}
+
+@media (max-width: 480px) {
+  .patch {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+  }
+}

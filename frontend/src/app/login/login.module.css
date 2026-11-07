@@ -1,102 +1,55 @@
 .page {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 2rem;
+  display: flex;
+  flex-direction: column;
   min-height: 100dvh;
-  padding: clamp(1.5rem, 4vw, 3.5rem);
-  align-items: center;
+  padding: 1.25rem clamp(1rem, 3vw, 2rem);
+  background-image: linear-gradient(var(--panel) 2px, transparent 2px), linear-gradient(90deg, var(--panel) 2px, transparent 2px);
+  background-size: 48px 48px;
 }
 
-.intro {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  align-self: stretch;
-  justify-content: space-between;
-  gap: 2.5rem;
-  padding: 0.5rem 0;
-}
-
-.headline {
-  font-size: clamp(2.5rem, 5.4vw, 4.75rem);
-  font-weight: 650;
-  line-height: 1.04;
-  letter-spacing: -0.035em;
-}
-
-.highlights {
+.main {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 12.5rem));
-  gap: 0.85rem;
-  list-style: none;
+  flex: 1;
+  place-items: center;
+  padding: 1.5rem 0;
 }
 
-.highlight {
-  display: flex;
-  height: 100%;
-  flex-direction: column;
-  gap: 0.3rem;
-  padding: 1rem 1.1rem;
-  border-radius: 1.25rem;
-  font-size: 0.85rem;
-  color: var(--ink-soft);
-}
-
-.highlight strong {
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.panel {
-  display: flex;
-  justify-content: center;
-}
-
-.formReveal {
-  width: min(100%, 27rem);
+.reveal {
+  width: min(100%, 31rem);
 }
 
 .card {
-  width: 100%;
-  min-height: 34rem;
-  padding: clamp(1.5rem, 3vw, 2.25rem);
-  border-radius: 2rem;
+  padding: clamp(1.25rem, 4vw, 2rem);
 }
 
 .title {
-  font-size: 1.75rem;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-size: clamp(2.4rem, 7vw, 3.5rem);
+  color: var(--signal);
 }
 
 .subtitle {
-  margin-top: 0.3rem;
-  color: var(--ink-soft);
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.88rem;
 }
 
 .tabs {
   position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  margin-top: 1.5rem;
-  padding: 0.25rem;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--line);
+  margin-top: 1.25rem;
+  background: var(--void);
 }
 
-/* The light pill slides between the two options */
 .tabs::before {
   content: "";
   position: absolute;
-  top: 0.25rem;
-  bottom: 0.25rem;
-  left: 0.25rem;
-  width: calc(50% - 0.25rem);
-  border-radius: 999px;
-  background: #f3eff1;
-  transition: transform 600ms var(--ease-out);
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 50%;
+  background: var(--signal);
+  transition: transform 320ms var(--ease-out);
   will-change: transform;
 }
 
@@ -106,18 +59,18 @@
 
 .tabs button {
   position: relative;
-  padding: 0.55rem 0.75rem;
+  padding: 0.55rem 0.5rem;
   border: 0;
-  border-radius: 999px;
   background: transparent;
-  color: var(--ink-soft);
-  font-size: 0.9rem;
-  transition: color 350ms ease;
+  color: var(--muted);
+  font-family: var(--pixel);
+  font-size: 1.1rem;
+  line-height: 1;
+  transition: color 160ms linear;
 }
 
 .tabs button[aria-pressed="true"] {
-  color: #141116;
-  font-weight: 550;
+  color: var(--ink);
 }
 
 .google {
@@ -125,82 +78,67 @@
   align-items: center;
   justify-content: center;
   gap: 0.65rem;
-  margin-top: 1.1rem;
-  padding: 0.8rem 1rem;
-  border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--line-strong);
-  font-weight: 500;
+  margin-top: 1rem;
+  padding: 0.7rem 1rem;
+  border: 3px solid var(--panel-line);
+  background: var(--void);
+  font-size: 0.9rem;
   text-decoration: none;
-  transition: background 400ms ease, transform 500ms var(--ease-out);
+  transition: border-color 120ms linear;
 }
 
 .google:hover {
-  background: rgba(255, 255, 255, 0.11);
-}
-
-.google:active {
-  transform: scale(0.985);
-  transition-duration: 120ms;
+  border-color: var(--bone);
 }
 
 .divider {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 1.1rem 0;
-  font-size: 0.8rem;
-  color: var(--ink-faint);
-}
-
-.divider::before,
-.divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--line);
+  margin: 0.9rem 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  text-align: center;
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 0.8rem;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  font-size: 0.85rem;
-  color: var(--ink-soft);
+  gap: 0.2rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  color: var(--muted);
 }
 
 .field input {
   width: 100%;
-  padding: 0.75rem 0.95rem;
-  border-radius: 0.9rem;
-  border: 1px solid var(--line);
-  background: rgba(0, 0, 0, 0.28);
-  color: var(--ink);
+  padding: 0.65rem 0.8rem;
+  border: 3px solid var(--panel-line);
+  border-radius: 0;
+  background: var(--void);
+  color: var(--bone);
   font-size: 1rem;
-  transition: border-color 350ms ease, background 350ms ease, box-shadow 350ms ease;
+  letter-spacing: 0;
+  transition: border-color 120ms linear;
 }
 
 .field input::placeholder {
-  color: var(--ink-faint);
+  color: #6d6556;
 }
 
 .field input:focus {
   outline: none;
-  border-color: rgba(243, 239, 241, 0.42);
-  background: rgba(0, 0, 0, 0.38);
-  box-shadow: 0 0 0 4px var(--plum-soft);
+  border-color: var(--signal);
 }
 
-/* Autofill paints its own background over the glass */
+/* Autofill paints its own background over the field */
 .field input:-webkit-autofill {
-  -webkit-text-fill-color: var(--ink);
-  -webkit-box-shadow: 0 0 0 40px #1c171d inset;
+  -webkit-text-fill-color: var(--bone);
+  -webkit-box-shadow: 0 0 0 40px var(--void) inset;
 }
 
 .password {
@@ -215,38 +153,29 @@
 .password button {
   position: absolute;
   top: 50%;
-  right: 0.5rem;
-  padding: 0.25rem 0.5rem;
+  right: 0.4rem;
+  padding: 0.2rem 0.45rem;
   transform: translateY(-50%);
   border: 0;
-  border-radius: 0.5rem;
   background: transparent;
-  color: var(--ink-soft);
-  font-size: 0.8rem;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 
 .error {
-  min-height: 1.25rem;
-  font-size: 0.85rem;
-  line-height: 1.25;
-  color: var(--danger);
-  animation: error-in 500ms var(--ease-out);
-}
-
-@keyframes error-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0);
-  }
+  min-height: 1.3rem;
+  font-size: 0.82rem;
+  line-height: 1.3;
+  color: var(--hit);
 }
 
 /* The name field opens and closes instead of jumping */
 .collapse {
   display: grid;
   grid-template-rows: 0fr;
+  margin-bottom: -0.8rem;
   opacity: 0;
-  margin-bottom: -0.85rem;
-  transition: grid-template-rows 600ms var(--ease-out), opacity 350ms ease, margin-bottom 600ms var(--ease-out);
+  transition: grid-template-rows 350ms var(--ease-out), opacity 200ms linear, margin-bottom 350ms var(--ease-out);
 }
 
 .collapse > * {
@@ -256,79 +185,26 @@
 
 .collapse[data-open="true"] {
   grid-template-rows: 1fr;
-  opacity: 1;
   margin-bottom: 0;
+  opacity: 1;
 }
 
 .submit {
-  padding: 0.85rem 1rem;
-  border: 0;
-  border-radius: 1rem;
-  background: #f3eff1;
-  color: #141116;
-  font-weight: 600;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
-  transition: background 300ms ease, transform 500ms var(--ease-out), box-shadow 500ms var(--ease-out), opacity 300ms ease;
+  width: 100%;
 }
 
-.submit:hover:not(:disabled) {
-  background: #fff;
-  transform: translate3d(0, -2px, 0);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
-}
-
-.submit:active:not(:disabled) {
-  transform: scale(0.98);
-  transition-duration: 120ms;
-}
-
-.submit:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-@media (max-width: 960px) {
-  .page {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.75rem;
-    padding: 1.25rem 1rem;
-    align-content: start;
-  }
-
-  .intro {
-    align-self: auto;
-    gap: 1.25rem;
-  }
-
-  .headline {
-    font-size: clamp(2rem, 8vw, 3rem);
-  }
-
-  .highlights {
-    display: none;
-  }
-
-  .card {
-    min-height: 0;
-  }
+.tip {
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  text-align: center;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .submit,
   .tabs::before,
   .tabs button,
   .google,
   .collapse {
     transition: none;
-  }
-
-  .error {
-    animation: none;
-  }
-
-  .submit:hover:not(:disabled),
-  .submit:active:not(:disabled),
-  .google:active {
-    transform: none;
   }
 }

@@ -25,7 +25,7 @@ export function SignOutButton() {
 
   return (
     <button className={styles.signOut} type="button" disabled={pending} onClick={signOut}>
-      Sign out
+      SAVE &amp; QUIT
     </button>
   );
 }
