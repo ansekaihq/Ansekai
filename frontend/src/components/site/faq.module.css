@@ -4,66 +4,108 @@
   min-width: 0;
 }
 
-.faq details {
-  overflow: hidden;
+.item {
   border-radius: 1.5rem;
   background: var(--card);
-  interpolate-size: allow-keywords;
 }
 
-.faq details::details-content {
-  height: 0;
-  overflow: hidden;
-  transition:
-    height 350ms var(--ease-out),
-    content-visibility 350ms allow-discrete;
-}
-
-.faq details[open]::details-content {
-  height: auto;
-}
-
-.faq summary {
+.item button {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  width: 100%;
   padding: 1.05rem 1.35rem;
+  border: 0;
+  border-radius: 1.5rem;
+  background: none;
+  color: inherit;
   font-family: var(--display);
   font-size: 1.15rem;
   font-weight: 600;
-  list-style: none;
+  text-align: left;
   cursor: pointer;
 }
 
-.faq summary::-webkit-details-marker {
-  display: none;
-}
-
-.faq summary::after {
-  content: "+";
-  display: grid;
+/* A plus drawn from two bars, a quarter turn and one hidden bar make it a minus */
+.item i {
+  position: relative;
   flex: none;
-  place-items: center;
   width: 1.8rem;
   height: 1.8rem;
   border-radius: 50%;
   background: var(--page);
-  transition: transform 300ms var(--ease-out);
+  transition: transform 400ms var(--ease-out);
 }
 
-.faq details[open] summary::after {
-  transform: rotate(45deg);
+.item i::before,
+.item i::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0.75rem;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+  transform: translate(-50%, -50%);
+  transition:
+    transform 400ms var(--ease-out),
+    opacity 250ms ease;
 }
 
-.faq p {
+.item i::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.opened i {
+  transform: rotate(180deg);
+}
+
+.opened i::after {
+  opacity: 0;
+  transform: translate(-50%, -50%) rotate(0deg);
+}
+
+.answer {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows 420ms var(--ease-out),
+    opacity 300ms ease,
+    visibility 420ms;
+}
+
+.opened .answer {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+}
+
+.answer > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.answer p {
   padding: 0 1.35rem 1.2rem;
   color: var(--ink-soft);
+  transform: translate3d(0, -0.4rem, 0);
+  transition: transform 420ms var(--ease-out);
+}
+
+.opened .answer p {
+  transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .faq details::details-content,
-  .faq summary::after {
+  .item i,
+  .item i::before,
+  .item i::after,
+  .answer,
+  .answer p {
     transition: none;
   }
 }
