@@ -1,0 +1,263 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 2rem;
+  min-height: 100dvh;
+  padding: clamp(1.5rem, 4vw, 3.5rem);
+  align-items: center;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: stretch;
+  justify-content: space-between;
+  gap: 2.5rem;
+  padding: 0.5rem 0;
+}
+
+.headline {
+  font-size: clamp(2.5rem, 5.4vw, 4.75rem);
+  font-weight: 650;
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+}
+
+.highlights {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 12.5rem));
+  gap: 0.85rem;
+  list-style: none;
+}
+
+.highlight {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 1rem 1.1rem;
+  border-radius: 1.25rem;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.highlight strong {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.panel {
+  display: flex;
+  justify-content: center;
+}
+
+.card {
+  width: min(100%, 27rem);
+  min-height: 34rem;
+  padding: clamp(1.5rem, 3vw, 2.25rem);
+  border-radius: 2rem;
+}
+
+.title {
+  font-size: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  margin-top: 0.3rem;
+  color: var(--ink-soft);
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem;
+  margin-top: 1.5rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: rgba(10, 4, 30, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.tabs button {
+  padding: 0.55rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.tabs button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.92);
+  color: #1b1030;
+  font-weight: 550;
+}
+
+.google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  margin-top: 1.1rem;
+  padding: 0.8rem 1rem;
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--glass-line);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 160ms ease;
+}
+
+.google:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.1rem 0;
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+}
+
+.divider::before,
+.divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.field input {
+  width: 100%;
+  padding: 0.75rem 0.95rem;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 4, 30, 0.3);
+  color: var(--ink);
+  font-size: 1rem;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.field input::placeholder {
+  color: var(--ink-faint);
+}
+
+.field input:focus {
+  outline: none;
+  border-color: var(--accent-bright);
+  background: rgba(10, 4, 30, 0.42);
+}
+
+/* Autofill paints its own background over the glass */
+.field input:-webkit-autofill {
+  -webkit-text-fill-color: var(--ink);
+  -webkit-box-shadow: 0 0 0 40px #2a1b4d inset;
+}
+
+.password {
+  position: relative;
+  display: block;
+}
+
+.password input {
+  padding-right: 4rem;
+}
+
+.password button {
+  position: absolute;
+  top: 50%;
+  right: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.error {
+  min-height: 1.25rem;
+  font-size: 0.85rem;
+  line-height: 1.25;
+  color: var(--danger);
+}
+
+.submit {
+  padding: 0.85rem 1rem;
+  border: 0;
+  border-radius: 1rem;
+  background: linear-gradient(135deg, #8b5cf6, #6d3df0);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 12px 28px rgba(109, 61, 240, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transition: filter 160ms ease, transform 160ms ease;
+}
+
+.submit:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.submit:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+@media (max-width: 960px) {
+  .page {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.75rem;
+    padding: 1.25rem 1rem;
+    align-content: start;
+  }
+
+  .intro {
+    align-self: auto;
+    gap: 1.25rem;
+  }
+
+  .headline {
+    font-size: clamp(2rem, 8vw, 3rem);
+  }
+
+  .highlights {
+    display: none;
+  }
+
+  .card {
+    min-height: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .submit,
+  .tabs button,
+  .google {
+    transition: none;
+  }
+
+  .submit:hover:not(:disabled) {
+    transform: none;
+  }
+}

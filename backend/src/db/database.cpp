@@ -1,0 +1,164 @@
+#include "anteiku/db/database.hpp"
+
+#include <libpq-fe.h>
+
+#include <memory>
+#include <utility>
+
+/**
+ * Usings
+ */
+using Database = anteiku::db::Database;
+using DatabaseError = anteiku::db::DatabaseError;
+using Rows = anteiku::db::Rows;
+using Value = anteiku::db::Value;
+
+/**
+ * Constants
+ */
+constexpr const char *kUniqueViolation = "23505";
+
+namespace
+{
+    std::string g_url;
+    thread_local std::unique_ptr<Database> t_connection;
+    thread_local PGconn *t_raw_connection = nullptr;
+
+    // Frees a result at the end of a scope
+    struct ResultOwner
+    {
+        PGresult *result;
+
+        ~ResultOwner()
+        {
+            PQclear(result);
+        }
+    };
+
+    void check(PGresult *result, PGconn *connection)
+    {
+        ExecStatusType status = PQresultStatus(result);
+
+        if (status == PGRES_TUPLES_OK || status == PGRES_COMMAND_OK)
+        {
+            return;
+        }
+
+        const char *state = PQresultErrorField(result, PG_DIAG_SQLSTATE);
+
+        throw DatabaseError(PQerrorMessage(connection), state != nullptr ? state : "");
+    }
+} // namespace
+
+DatabaseError::DatabaseError(const std::string &message, std::string state)
+    : std::runtime_error(message), state_(std::move(state))
+{
+}
+
+const std::string &DatabaseError::state() const
+{
+    return state_;
+}
+
+bool DatabaseError::unique_violation() const
+{
+    return state_ == kUniqueViolation;
+}
+
+Database::Database(const std::string &url) : connection_(PQconnectdb(url.c_str()))
+{
+    if (PQstatus(connection_) != CONNECTION_OK)
+    {
+        std::string message = PQerrorMessage(connection_);
+        PQfinish(connection_);
+
+        throw DatabaseError(message, "");
+    }
+
+    t_raw_connection = connection_;
+}
+
+Database::~Database()
+{
+    PQfinish(connection_);
+}
+
+/**
+ * Run a statement
+ */
+Rows Database::query(std::string_view sql, const std::vector<Value> &values)
+{
+    std::vector<const char *> parameters;
+
+    for (const Value &value : values)
+    {
+        parameters.push_back(value ? value->c_str() : nullptr);
+    }
+
+    std::string text(sql);
+
+    ResultOwner owner{PQexecParams(connection_, text.c_str(), static_cast<int>(parameters.size()), nullptr,
+                                   parameters.data(), nullptr, nullptr, 0)};
+
+    check(owner.result, connection_);
+
+    Rows rows;
+    int columns = PQnfields(owner.result);
+
+    for (int row = 0; row < PQntuples(owner.result); row++)
+    {
+        auto &output = rows.emplace_back();
+
+        for (int column = 0; column < columns; column++)
+        {
+            if (PQgetisnull(owner.result, row, column))
+            {
+                output.emplace_back(std::nullopt);
+            }
+            else
+            {
+                output.emplace_back(PQgetvalue(owner.result, row, column));
+            }
+        }
+    }
+
+    return rows;
+}
+
+/**
+ * Run many statements without values
+ */
+void Database::execute(std::string_view sql)
+{
+    std::string text(sql);
+    ResultOwner owner{PQexec(connection_, text.c_str())};
+
+    check(owner.result, connection_);
+}
+
+/**
+ * Set the address of the thread connections
+ */
+void anteiku::db::configure(std::string url)
+{
+    g_url = std::move(url);
+}
+
+/**
+ * Get the connection of this thread
+ */
+Database &anteiku::db::thread_connection()
+{
+    // PostgreSQL can restart while the server runs
+    if (t_connection && PQstatus(t_raw_connection) != CONNECTION_OK)
+    {
+        t_connection.reset();
+    }
+
+    if (!t_connection)
+    {
+        t_connection = std::make_unique<Database>(g_url);
+    }
+
+    return *t_connection;
+}

@@ -1,0 +1,248 @@
+#include "anteiku/auth/routes.hpp"
+
+#include "anteiku/auth/accounts.hpp"
+#include "anteiku/auth/crypto.hpp"
+#include "anteiku/auth/google.hpp"
+#include "anteiku/db/database.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <format>
+#include <string>
+
+/**
+ * Usings
+ */
+using anteiku::auth::User;
+using anteiku::core::Config;
+using anteiku::http::error_response;
+using anteiku::http::redirect_response;
+using anteiku::http::Request;
+using anteiku::http::Response;
+using anteiku::http::RouteMode;
+using anteiku::http::Router;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr const char *kSessionCookie = "anteiku_session";
+constexpr const char *kStateCookie = "anteiku_oauth_state";
+constexpr int kSessionSeconds = 30 * 24 * 60 * 60;
+constexpr int kStateSeconds = 10 * 60;
+constexpr std::size_t kMinPasswordSize = 8;
+constexpr std::size_t kMaxPasswordSize = 128;
+constexpr std::size_t kMaxNameSize = 80;
+constexpr std::size_t kStateSize = 32;
+
+namespace
+{
+    std::string cookie_header(const Config &config, const char *name, const std::string &value, int max_age)
+    {
+        return std::format("{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}", name, value, max_age,
+                           config.secure_cookies ? "; Secure" : "");
+    }
+
+    json user_json(const User &user)
+    {
+        return {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}};
+    }
+
+    // Answer with the user and start a session in the cookie
+    Response signed_in(const Config &config, const User &user, int status)
+    {
+        std::string token = anteiku::auth::create_session(anteiku::db::thread_connection(), user.id);
+
+        return {.status = status,
+                .body = json{{"user", user_json(user)}}.dump(),
+                .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds)}}};
+    }
+
+    // A form of another site can't send this type without asking the browser first
+    bool is_json(const Request &request)
+    {
+        return request.header("Content-Type").starts_with("application/json");
+    }
+
+    // Read a text field, a missing or wrong one gives empty text
+    std::string text_field(const json &body, const char *name)
+    {
+        auto field = body.find(name);
+
+        return field != body.end() && field->is_string() ? field->get<std::string>() : "";
+    }
+
+    Response register_user(const Config &config, const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
+        std::string password = text_field(body, "password");
+        std::string name = text_field(body, "displayName");
+
+        if (email.empty())
+        {
+            return error_response(400, "invalid_email");
+        }
+
+        if (password.size() < kMinPasswordSize || password.size() > kMaxPasswordSize)
+        {
+            return error_response(400, "invalid_password");
+        }
+
+        if (name.size() > kMaxNameSize)
+        {
+            return error_response(400, "invalid_name");
+        }
+
+        if (name.empty())
+        {
+            name = email.substr(0, email.find('@'));
+        }
+
+        auto user = anteiku::auth::create_user(anteiku::db::thread_connection(), email, name, password);
+
+        if (!user)
+        {
+            return error_response(409, "email_taken");
+        }
+
+        return signed_in(config, *user, 201);
+    }
+
+    Response login(const Config &config, const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
+        std::string password = text_field(body, "password");
+
+        // A long password would only make the hash slower
+        if (password.size() > kMaxPasswordSize)
+        {
+            return error_response(401, "invalid_credentials");
+        }
+
+        auto user = anteiku::auth::verify_login(anteiku::db::thread_connection(), email, password);
+
+        if (!user)
+        {
+            return error_response(401, "invalid_credentials");
+        }
+
+        return signed_in(config, *user, 200);
+    }
+
+    Response logout(const Config &config, const Request &request)
+    {
+        if (!is_json(request))
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string_view token = request.cookie(kSessionCookie);
+
+        if (!token.empty())
+        {
+            anteiku::auth::delete_session(anteiku::db::thread_connection(), token);
+        }
+
+        return {.body = "{}", .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, "", 0)}}};
+    }
+
+    Response me(const Request &request)
+    {
+        std::string_view token = request.cookie(kSessionCookie);
+        auto user = token.empty() ? std::nullopt : anteiku::auth::session_user(anteiku::db::thread_connection(), token);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        return {.body = json{{"user", user_json(*user)}}.dump()};
+    }
+
+    Response google_start(const Config &config)
+    {
+        if (config.google_client_id.empty())
+        {
+            return redirect_response(config.public_url + "/login?error=google_not_configured");
+        }
+
+        std::string state = anteiku::auth::random_token(kStateSize);
+
+        Response response = redirect_response(anteiku::auth::google_login_url(config, state));
+        response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, state, kStateSeconds));
+
+        return response;
+    }
+
+    Response google_callback(const Config &config, const Request &request)
+    {
+        auto failed = [&](const char *code)
+        {
+            Response response = redirect_response(std::format("{}/login?error={}", config.public_url, code));
+            response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, "", 0));
+
+            return response;
+        };
+
+        std::string state = request.query_value("state");
+
+        // Only the browser that started the login has this cookie
+        if (state.empty() || state != request.cookie(kStateCookie))
+        {
+            return failed("google_failed");
+        }
+
+        auto profile = anteiku::auth::google_profile(config, request.query_value("code"));
+
+        if (!profile)
+        {
+            return failed("google_failed");
+        }
+
+        std::string email = anteiku::auth::normalize_email(profile->email);
+        std::string name = profile->name.empty() ? email.substr(0, email.find('@')) : profile->name;
+
+        auto &database = anteiku::db::thread_connection();
+        User user;
+
+        if (anteiku::auth::google_user(database, profile->id, email, name, user) == anteiku::auth::GoogleLogin::EmailTaken)
+        {
+            return failed("email_taken");
+        }
+
+        std::string token = anteiku::auth::create_session(database, user.id);
+
+        Response response = redirect_response(config.public_url + "/");
+        response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, "", 0));
+        response.headers.emplace_back("Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds));
+
+        return response;
+    }
+} // namespace
+
+/**
+ * Add the routes of /api/auth
+ */
+void anteiku::auth::add_routes(Router &router, const Config &config)
+{
+    router.add("POST", "/api/auth/register", [&config](const Request &request) { return register_user(config, request); }, RouteMode::Blocking);
+    router.add("POST", "/api/auth/login", [&config](const Request &request) { return login(config, request); }, RouteMode::Blocking);
+    router.add("POST", "/api/auth/logout", [&config](const Request &request) { return logout(config, request); }, RouteMode::Blocking);
+    router.add("GET", "/api/auth/me", [](const Request &request) { return me(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/auth/google", [&config](const Request &) { return google_start(config); });
+    router.add("GET", "/api/auth/google/callback", [&config](const Request &request) { return google_callback(config, request); }, RouteMode::Blocking);
+}

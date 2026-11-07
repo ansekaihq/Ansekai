@@ -1,31 +1,44 @@
-"use client";
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
 
-import { useEffect, useState } from "react";
+import { Backdrop } from "@/components/backdrop";
+import { Logo } from "@/components/logo";
+import { getCurrentUser } from "@/lib/auth";
 
-type Hello = {
-  message: string;
-};
+import styles from "./home.module.css";
+import { SignOutButton } from "./sign-out-button";
 
-export default function Home() {
-  const [message, setMessage] = useState("Connecting to the backend...");
+async function Welcome() {
+  const user = await getCurrentUser();
 
-  useEffect(() => {
-    fetch("/api/hello")
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`status ${response.status}`);
-        }
-
-        return response.json() as Promise<Hello>;
-      })
-      .then((hello) => setMessage(hello.message))
-      .catch((error: Error) => setMessage(`Backend is not reachable: ${error.message}`));
-  }, []);
+  if (!user) {
+    redirect("/login");
+  }
 
   return (
-    <main>
-      <h1>Anteiku</h1>
-      <p>{message}</p>
-    </main>
+    <section className={`${styles.card} glass`}>
+      <h1 className={styles.title}>Welcome</h1>
+      <p className={styles.name}>{user.displayName}</p>
+      <p className={styles.email}>{user.email}</p>
+    </section>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <div className={styles.page}>
+      <Backdrop />
+
+      <header className={`${styles.header} glass`}>
+        <Logo />
+        <SignOutButton />
+      </header>
+
+      <main className={styles.main}>
+        <Suspense fallback={<section className={`${styles.card} glass`} />}>
+          <Welcome />
+        </Suspense>
+      </main>
+    </div>
   );
 }

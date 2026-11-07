@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <memory>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -17,9 +18,11 @@
 using Server = anteiku::http::Server;
 using ServerOptions = anteiku::http::ServerOptions;
 using Router = anteiku::http::Router;
+using RouteMode = anteiku::http::RouteMode;
 using Request = anteiku::http::Request;
 using Response = anteiku::http::Response;
 using ParseStatus = anteiku::http::ParseStatus;
+using ThreadPool = anteiku::core::ThreadPool;
 
 using kagune::net::tcp::AcceptResult;
 using kagune::net::tcp::Listener;
@@ -32,6 +35,7 @@ using kagune::net::tcp::WriteResult;
  */
 constexpr unsigned kEntries = 256;
 constexpr unsigned kMaxWorkers = 16;
+constexpr std::size_t kMaxPending = 2 * anteiku::http::kMaxRequestSize; // Bytes that wait while a request runs
 
 namespace
 {
@@ -39,24 +43,35 @@ namespace
     struct Connection
     {
         Stream stream;
-        std::string pending;
+        std::string pending = {};
         bool closing = false; // The last response is going out, more bytes mean nothing
+        bool busy = false;    // A blocking request runs, responses must keep the order of requests
     };
 
-    using Connections = std::unordered_map<int, Connection>;
+    // Everything of a network thread, ids are never reused so a late answer can't reach a new connection
+    struct Worker
+    {
+        kagune::Loop &loop;
+        const Router &router;
+        ThreadPool &blocking;
+        std::unordered_map<uint64_t, Connection> connections;
+        uint64_t next_id = 0;
+    };
+
+    void serve(Worker &worker, uint64_t id);
 
     // Send the response and close the connection if it is the last one
-    void respond(kagune::Loop &loop, Connections &connections, int fd, const Response &response, bool keep_alive)
+    void respond(Worker &worker, uint64_t id, const Response &response, bool keep_alive)
     {
-        Connection &connection = connections.at(fd);
+        Connection &connection = worker.connections.at(id);
         std::string head = anteiku::http::response_head(response, keep_alive);
 
-        auto buffer = loop.allocate(head.size() + response.body.size());
+        auto buffer = worker.loop.allocate(head.size() + response.body.size());
 
         // Peers are too slow and the memory is full, this one has to go
         if (!buffer)
         {
-            connections.erase(fd);
+            worker.connections.erase(id);
             return;
         }
 
@@ -71,27 +86,68 @@ namespace
         }
 
         connection.closing = true;
-        connection.stream.shutdown([&connections, fd](WriteResult result)
+        connection.stream.shutdown([&worker, id](WriteResult)
         {
-            // A cancelled write can arrive after the FD is reused
-            if (result)
-            {
-                connections.erase(fd);
-            }
+            worker.connections.erase(id);
         });
     }
 
-    // Answer every whole request in the pending bytes
-    void serve(kagune::Loop &loop, const Router &router, Connections &connections, int fd)
+    // Run a request on the thread pool, the answer comes back to the thread of the loop
+    void run_blocking(Worker &worker, uint64_t id, std::string_view bytes)
     {
-        Connection &connection = connections.at(fd);
-        std::string_view data = connection.pending;
-        std::size_t done = 0;
+        Connection &connection = worker.connections.at(id);
 
-        while (done < data.size())
+        // Pending bytes change while the job runs, so it has its own copy
+        auto copy = std::make_shared<std::string>(bytes);
+
+        connection.busy = true;
+
+        bool accepted = worker.blocking.submit([&worker, id, copy]
         {
             Request request;
-            auto result = anteiku::http::parse_request(data.substr(done), request);
+            anteiku::http::parse_request(*copy, request);
+
+            auto response = std::make_shared<Response>(worker.router.handle(request));
+            bool keep_alive = request.keep_alive();
+
+            worker.loop.post([&worker, id, response, keep_alive]
+            {
+                // The client left while the job ran
+                auto connection = worker.connections.find(id);
+                if (connection == worker.connections.end())
+                {
+                    return;
+                }
+
+                connection->second.busy = false;
+                respond(worker, id, *response, keep_alive);
+
+                if (keep_alive && worker.connections.contains(id))
+                {
+                    serve(worker, id);
+                }
+            });
+        });
+
+        if (!accepted)
+        {
+            connection.busy = false;
+            respond(worker, id, anteiku::http::error_response(503, "busy"), false);
+        }
+    }
+
+    // Answer the whole requests in the pending bytes, a blocking one stops the line until it is done
+    void serve(Worker &worker, uint64_t id)
+    {
+        Connection &connection = worker.connections.at(id);
+        std::size_t done = 0;
+
+        while (done < connection.pending.size() && !connection.busy)
+        {
+            std::string_view data = std::string_view(connection.pending).substr(done);
+
+            Request request;
+            auto result = anteiku::http::parse_request(data, request);
 
             if (result.status == ParseStatus::Incomplete)
             {
@@ -103,21 +159,31 @@ namespace
                 int status = result.status == ParseStatus::TooLarge ? 431 : result.status == ParseStatus::Unsupported ? 501 : 400;
 
                 // The rest of the bytes can't be trusted after this
-                respond(loop, connections, fd, {.status = status, .body = R"({"error":"bad request"})"}, false);
+                respond(worker, id, anteiku::http::error_response(status, "bad_request"), false);
                 return;
+            }
+
+            const auto *route = worker.router.find(request);
+
+            if (route != nullptr && route->mode == RouteMode::Blocking)
+            {
+                run_blocking(worker, id, data.substr(0, result.consumed));
+
+                if (!worker.connections.contains(id) || connection.closing)
+                {
+                    return;
+                }
+
+                done += result.consumed;
+                break;
             }
 
             bool keep_alive = request.keep_alive();
 
-            respond(loop, connections, fd, router.handle(request), keep_alive);
-
-            if (!keep_alive)
-            {
-                return;
-            }
+            respond(worker, id, worker.router.handle(request), keep_alive);
 
             // Slow peers can cost the connection in respond()
-            if (!connections.contains(fd))
+            if (!keep_alive || !worker.connections.contains(id))
             {
                 return;
             }
@@ -129,7 +195,8 @@ namespace
     }
 } // namespace
 
-Server::Server(ServerOptions options) : options_(std::move(options))
+Server::Server(ServerOptions options)
+    : options_(std::move(options)), blocking_(options_.blocking_threads, options_.blocking_queue)
 {
 }
 
@@ -180,7 +247,7 @@ void Server::work()
 
     auto listener = Listener::listen(loop, options_.address, options_.port, {.port_mode = kagune::PortMode::Shared});
 
-    Connections connections;
+    Worker worker{loop, router_, blocking_, {}};
 
     listener.on_accept([&](AcceptResult accepted)
     {
@@ -190,19 +257,19 @@ void Server::work()
             return;
         }
 
-        int fd = accepted->fd();
-        auto &connection = connections.emplace(fd, Connection{std::move(*accepted), {}, false}).first->second;
+        uint64_t id = worker.next_id++;
+        auto &connection = worker.connections.emplace(id, Connection{std::move(*accepted)}).first->second;
 
-        connection.stream.on_recv([&, fd](RecvResult data)
+        connection.stream.on_recv([&worker, id](RecvResult data)
         {
             // Connection is closed or failed
             if (!data || data->empty())
             {
-                connections.erase(fd);
+                worker.connections.erase(id);
                 return;
             }
 
-            auto &connection = connections.at(fd);
+            auto &connection = worker.connections.at(id);
 
             if (connection.closing)
             {
@@ -211,7 +278,16 @@ void Server::work()
 
             connection.pending += data->data();
 
-            serve(loop, router_, connections, fd);
+            if (connection.pending.size() > kMaxPending)
+            {
+                worker.connections.erase(id);
+                return;
+            }
+
+            if (!connection.busy)
+            {
+                serve(worker, id);
+            }
         });
     });
 

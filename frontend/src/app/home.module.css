@@ -1,0 +1,62 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  min-height: 100dvh;
+  padding: clamp(1rem, 2.5vw, 2rem);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.65rem 0.75rem 0.65rem 1rem;
+  border-radius: 1.5rem;
+}
+
+.signOut {
+  padding: 0.55rem 1.05rem;
+  border-radius: 999px;
+  border: 1px solid var(--glass-line);
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.9rem;
+  transition: background 160ms ease;
+}
+
+.signOut:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.main {
+  display: grid;
+  flex: 1;
+  place-items: center;
+}
+
+.card {
+  width: min(100%, 34rem);
+  min-height: 15rem;
+  padding: clamp(2rem, 6vw, 3.5rem);
+  border-radius: 2.25rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font-size: clamp(3rem, 9vw, 5rem);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.name {
+  margin-top: 1.1rem;
+  font-size: 1.2rem;
+  font-weight: 500;
+}
+
+.email {
+  margin-top: 0.2rem;
+  color: var(--ink-soft);
+}

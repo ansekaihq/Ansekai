@@ -1,12 +1,15 @@
 #include "anteiku/http/router.hpp"
 
 #include <exception>
+#include <iostream>
 #include <utility>
 
 /**
  * Usings
  */
 using Router = anteiku::http::Router;
+using Route = anteiku::http::Route;
+using RouteMode = anteiku::http::RouteMode;
 using Handler = anteiku::http::Handler;
 using Request = anteiku::http::Request;
 using Response = anteiku::http::Response;
@@ -14,9 +17,25 @@ using Response = anteiku::http::Response;
 /**
  * Add a route
  */
-void Router::add(std::string_view method, std::string_view path, Handler handler)
+void Router::add(std::string_view method, std::string_view path, Handler handler, RouteMode mode)
 {
-    routes_.push_back({std::string(method), std::string(path), std::move(handler)});
+    routes_.push_back({std::string(method), std::string(path), std::move(handler), mode});
+}
+
+/**
+ * Get the route of a request
+ */
+const Route *Router::find(const Request &request) const
+{
+    for (const Route &route : routes_)
+    {
+        if (route.path == request.path && route.method == request.method)
+        {
+            return &route;
+        }
+    }
+
+    return nullptr;
 }
 
 /**
@@ -24,37 +43,27 @@ void Router::add(std::string_view method, std::string_view path, Handler handler
  */
 Response Router::handle(const Request &request) const
 {
-    bool path_found = false;
-
-    for (const Route &route : routes_)
+    if (const Route *route = find(request))
     {
-        if (route.path != request.path)
-        {
-            continue;
-        }
-
-        path_found = true;
-
-        if (route.method != request.method)
-        {
-            continue;
-        }
-
         // A bad handler must not take the worker down with it
         try
         {
-            return route.handler(request);
+            return route->handler(request);
         }
-        catch (const std::exception &)
+        catch (const std::exception &error)
         {
-            return {.status = 500, .body = R"({"error":"internal server error"})"};
+            std::cerr << request.method << " " << request.path << " failed: " << error.what() << std::endl;
+            return error_response(500, "internal_error");
         }
     }
 
-    if (path_found)
+    for (const Route &route : routes_)
     {
-        return {.status = 405, .body = R"({"error":"method not allowed"})"};
+        if (route.path == request.path)
+        {
+            return error_response(405, "method_not_allowed");
+        }
     }
 
-    return {.status = 404, .body = R"({"error":"not found"})"};
+    return error_response(404, "not_found");
 }

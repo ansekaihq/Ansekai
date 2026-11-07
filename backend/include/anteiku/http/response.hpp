@@ -2,6 +2,8 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace anteiku::http
 {
@@ -9,8 +11,15 @@ namespace anteiku::http
     {
         int status = 200;
         std::string_view content_type = "application/json";
-        std::string body;
+        std::string body = {};
+        std::vector<std::pair<std::string, std::string>> headers = {};
     };
+
+    // Make a response with a JSON error, code is for programs and it has no spaces
+    Response error_response(int status, std::string_view code);
+
+    // Make a redirect
+    Response redirect_response(std::string location);
 
     // Get the reason text of a status
     std::string_view status_text(int status);

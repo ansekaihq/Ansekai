@@ -42,6 +42,42 @@ namespace
         return text;
     }
 
+    int hex_value(char digit)
+    {
+        if (digit >= '0' && digit <= '9')
+        {
+            return digit - '0';
+        }
+
+        int lower = std::tolower(static_cast<unsigned char>(digit));
+
+        return lower >= 'a' && lower <= 'f' ? lower - 'a' + 10 : -1;
+    }
+
+    // Bad escapes stay as they are
+    std::string percent_decode(std::string_view text)
+    {
+        std::string decoded;
+
+        for (std::size_t index = 0; index < text.size(); index++)
+        {
+            int high = text[index] == '%' && index + 2 < text.size() ? hex_value(text[index + 1]) : -1;
+            int low = high >= 0 ? hex_value(text[index + 2]) : -1;
+
+            if (low >= 0)
+            {
+                decoded.push_back(static_cast<char>(high * 16 + low));
+                index += 2;
+            }
+            else
+            {
+                decoded.push_back(text[index] == '+' ? ' ' : text[index]);
+            }
+        }
+
+        return decoded;
+    }
+
     // Read "GET /path?query HTTP/1.1"
     bool parse_request_line(std::string_view line, Request &request)
     {
@@ -119,6 +155,64 @@ std::string_view Request::header(std::string_view name) const
 bool Request::keep_alive() const
 {
     return !equals_ignore_case(header("Connection"), "close");
+}
+
+/**
+ * Get a value of the Cookie header
+ */
+std::string_view Request::cookie(std::string_view name) const
+{
+    std::string_view rest = header("Cookie");
+
+    while (!rest.empty())
+    {
+        std::size_t end = rest.find(';');
+        std::string_view pair = trim(rest.substr(0, end));
+        std::size_t equals = pair.find('=');
+
+        if (equals != std::string_view::npos && pair.substr(0, equals) == name)
+        {
+            return pair.substr(equals + 1);
+        }
+
+        if (end == std::string_view::npos)
+        {
+            break;
+        }
+
+        rest.remove_prefix(end + 1);
+    }
+
+    return {};
+}
+
+/**
+ * Get a value of the query
+ */
+std::string Request::query_value(std::string_view name) const
+{
+    std::string_view rest = query;
+
+    while (!rest.empty())
+    {
+        std::size_t end = rest.find('&');
+        std::string_view pair = rest.substr(0, end);
+        std::size_t equals = pair.find('=');
+
+        if (equals != std::string_view::npos && pair.substr(0, equals) == name)
+        {
+            return percent_decode(pair.substr(equals + 1));
+        }
+
+        if (end == std::string_view::npos)
+        {
+            break;
+        }
+
+        rest.remove_prefix(end + 1);
+    }
+
+    return {};
 }
 
 /**

@@ -7,6 +7,19 @@ Game backend with a web panel.
 
 Kagune must be next to this repository, or `KAGUNE_DIR` must point to it.
 
+## Setup
+
+PostgreSQL must be running. The backend applies `backend/migrations` when it starts.
+
+```bash
+createdb -h localhost -U postgres anteiku
+cp backend/.env.example backend/.env
+```
+
+### Google login
+
+Google login stays off while `GOOGLE_CLIENT_ID` is empty. Create an OAuth client of type "Web application" in the Google Cloud console, add `http://localhost:3000/api/auth/google/callback` as an authorized redirect URI, then fill `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `backend/.env`.
+
 ## Run
 
 ```bash
@@ -28,3 +41,5 @@ The browser only talks to Next.js, `/api/*` is forwarded to the backend. `ANTEIK
 ```bash
 ctest --test-dir backend/build --output-on-failure
 ```
+
+The `e2e` test creates and drops the `anteiku_test` database, it needs a local PostgreSQL that trusts the `postgres` user.

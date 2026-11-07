@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Anteiku",
-  description: "Game backend panel",
+  description: "One panel for all your games",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

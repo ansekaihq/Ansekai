@@ -1,0 +1,87 @@
+#include "anteiku/core/config.hpp"
+
+#include <cstdlib>
+#include <fstream>
+#include <stdexcept>
+#include <string_view>
+
+/**
+ * Constants
+ */
+constexpr const char *kGoogleTokenUrl = "https://oauth2.googleapis.com/token";
+
+namespace
+{
+    std::string_view trim(std::string_view text)
+    {
+        std::size_t start = text.find_first_not_of(" \t\r");
+
+        if (start == std::string_view::npos)
+        {
+            return {};
+        }
+
+        return text.substr(start, text.find_last_not_of(" \t\r") - start + 1);
+    }
+
+    std::string env_or(const char *name, const char *fallback)
+    {
+        const char *value = std::getenv(name);
+
+        return value != nullptr && *value != '\0' ? value : fallback;
+    }
+} // namespace
+
+/**
+ * Read KEY=VALUE lines to the environment
+ */
+void anteiku::core::load_env_file(const std::string &path)
+{
+    std::ifstream file(path);
+    std::string line;
+
+    while (std::getline(file, line))
+    {
+        std::string_view text = trim(line);
+        std::size_t equals = text.find('=');
+
+        if (text.empty() || text.front() == '#' || equals == std::string_view::npos)
+        {
+            continue;
+        }
+
+        std::string name(trim(text.substr(0, equals)));
+        std::string_view value = trim(text.substr(equals + 1));
+
+        if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front())
+        {
+            value = value.substr(1, value.size() - 2);
+        }
+
+        ::setenv(name.c_str(), std::string(value).c_str(), 0);
+    }
+}
+
+/**
+ * Read the config from the environment
+ */
+anteiku::core::Config anteiku::core::load_config()
+{
+    Config config;
+
+    config.database_url = env_or("DATABASE_URL", "");
+    config.address = env_or("ANTEIKU_ADDRESS", "127.0.0.1");
+    config.port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_PORT", "4000")));
+    config.public_url = env_or("ANTEIKU_PUBLIC_URL", "http://localhost:3000");
+    config.secure_cookies = env_or("ANTEIKU_SECURE_COOKIES", "false") == "true";
+    config.google_client_id = env_or("GOOGLE_CLIENT_ID", "");
+    config.google_client_secret = env_or("GOOGLE_CLIENT_SECRET", "");
+    config.google_token_url = env_or("GOOGLE_TOKEN_URL", kGoogleTokenUrl);
+
+    if (config.database_url.empty())
+    {
+        throw std::runtime_error("DATABASE_URL is not set");
+    }
+
+    return config;
+}

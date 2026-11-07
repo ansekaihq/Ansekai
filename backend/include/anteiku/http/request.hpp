@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -33,6 +34,12 @@ namespace anteiku::http
 
         // Does the client want to use this connection again
         bool keep_alive() const;
+
+        // Get a value of the Cookie header
+        std::string_view cookie(std::string_view name) const;
+
+        // Get a value of the query, percent escapes are decoded
+        std::string query_value(std::string_view name) const;
     };
 
     struct ParseResult

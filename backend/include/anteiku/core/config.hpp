@@ -1,0 +1,25 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace anteiku::core
+{
+    struct Config
+    {
+        std::string database_url;
+        std::string address;
+        uint16_t port;
+        std::string public_url;
+        bool secure_cookies;
+        std::string google_client_id;
+        std::string google_client_secret;
+        std::string google_token_url;
+    };
+
+    // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine
+    void load_env_file(const std::string &path);
+
+    // Read the config from the environment, throws std::runtime_error if something required is missing
+    Config load_config();
+} // namespace anteiku::core

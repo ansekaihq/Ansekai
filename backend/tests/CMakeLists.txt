@@ -1,6 +1,15 @@
-add_executable(http_test http_test.cpp)
+function(anteiku_add_test name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE anteiku_core)
+    target_compile_options(${name} PRIVATE -Wall -Wextra)
 
-target_link_libraries(http_test PRIVATE anteiku_core)
-target_compile_options(http_test PRIVATE -Wall -Wextra)
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
 
-add_test(NAME http_test COMMAND http_test)
+anteiku_add_test(http_test http_test.cpp)
+anteiku_add_test(auth_test auth_test.cpp)
+
+# Needs a local PostgreSQL that trusts the postgres user
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME e2e COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/e2e.py $<TARGET_FILE:anteiku>)
+set_tests_properties(e2e PROPERTIES TIMEOUT 60)

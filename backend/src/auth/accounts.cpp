@@ -1,0 +1,188 @@
+#include "anteiku/auth/accounts.hpp"
+
+#include "anteiku/auth/crypto.hpp"
+
+#include <algorithm>
+#include <cctype>
+
+/**
+ * Usings
+ */
+using Database = anteiku::db::Database;
+using DatabaseError = anteiku::db::DatabaseError;
+using User = anteiku::auth::User;
+
+/**
+ * Constants
+ */
+constexpr std::size_t kMaxEmailSize = 254;
+constexpr std::size_t kTokenSize = 32;
+constexpr const char *kSessionLifetime = "30 days";
+
+namespace
+{
+    User user_from(const anteiku::db::Row &row)
+    {
+        return {*row[0], *row[1], *row[2]};
+    }
+
+    // Costs as much as a real check, so the time of a login doesn't tell if an email has an account
+    void waste_password_check(const std::string &password)
+    {
+        static const std::string hash = anteiku::auth::hash_password("placeholder");
+
+        anteiku::auth::verify_password(password, hash);
+    }
+} // namespace
+
+/**
+ * Make the text lower case and check that it looks like an email
+ */
+std::string anteiku::auth::normalize_email(std::string_view email)
+{
+    std::size_t at = email.find('@');
+
+    if (email.empty() || email.size() > kMaxEmailSize || at == 0 || at == std::string_view::npos ||
+        email.find('.', at) == std::string_view::npos || email.back() == '.' ||
+        std::ranges::any_of(email, [](unsigned char letter) { return std::isspace(letter) || std::iscntrl(letter); }))
+    {
+        return {};
+    }
+
+    std::string lower(email);
+    std::ranges::transform(lower, lower.begin(), [](unsigned char letter) { return std::tolower(letter); });
+
+    return lower;
+}
+
+/**
+ * Create an account
+ */
+std::optional<User> anteiku::auth::create_user(Database &database, const std::string &email,
+                                               const std::string &display_name, const std::string &password)
+{
+    try
+    {
+        auto rows = database.query("INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) "
+                                   "RETURNING id, email, display_name",
+                                   {email, display_name, hash_password(password)});
+
+        return user_from(rows.front());
+    }
+    catch (const DatabaseError &error)
+    {
+        if (error.unique_violation())
+        {
+            return std::nullopt;
+        }
+
+        throw;
+    }
+}
+
+/**
+ * Check a password
+ */
+std::optional<User> anteiku::auth::verify_login(Database &database, const std::string &email, const std::string &password)
+{
+    auto rows = database.query("SELECT id, email, display_name, password_hash FROM users WHERE email = $1", {email});
+
+    if (rows.empty() || !rows.front()[3])
+    {
+        waste_password_check(password);
+        return std::nullopt;
+    }
+
+    if (!verify_password(password, *rows.front()[3]))
+    {
+        return std::nullopt;
+    }
+
+    return user_from(rows.front());
+}
+
+/**
+ * Find or create the account of a Google user
+ */
+anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const std::string &google_id,
+                                                      const std::string &email, const std::string &display_name, User &user)
+{
+    auto rows = database.query("SELECT u.id, u.email, u.display_name FROM identities i "
+                               "JOIN users u ON u.id = i.user_id "
+                               "WHERE i.provider = 'google' AND i.provider_user_id = $1",
+                               {google_id});
+
+    if (!rows.empty())
+    {
+        user = user_from(rows.front());
+        return GoogleLogin::Done;
+    }
+
+    database.execute("BEGIN");
+
+    try
+    {
+        rows = database.query("INSERT INTO users (email, display_name) VALUES ($1, $2) "
+                              "RETURNING id, email, display_name",
+                              {email, display_name});
+
+        user = user_from(rows.front());
+
+        database.query("INSERT INTO identities (provider, provider_user_id, user_id) VALUES ('google', $1, $2)",
+                       {google_id, user.id});
+        database.execute("COMMIT");
+    }
+    catch (const DatabaseError &error)
+    {
+        database.execute("ROLLBACK");
+
+        if (error.unique_violation())
+        {
+            return GoogleLogin::EmailTaken;
+        }
+
+        throw;
+    }
+
+    return GoogleLogin::Done;
+}
+
+/**
+ * Open a session
+ */
+std::string anteiku::auth::create_session(Database &database, const std::string &user_id)
+{
+    std::string token = random_token(kTokenSize);
+
+    database.query("INSERT INTO sessions (token_hash, user_id, expires_at) "
+                   "VALUES ($1, $2, now() + $3::interval)",
+                   {sha256_hex(token), user_id, kSessionLifetime});
+
+    return token;
+}
+
+/**
+ * Get the user of a token
+ */
+std::optional<User> anteiku::auth::session_user(Database &database, std::string_view token)
+{
+    auto rows = database.query("SELECT u.id, u.email, u.display_name FROM sessions s "
+                               "JOIN users u ON u.id = s.user_id "
+                               "WHERE s.token_hash = $1 AND s.expires_at > now()",
+                               {sha256_hex(token)});
+
+    if (rows.empty())
+    {
+        return std::nullopt;
+    }
+
+    return user_from(rows.front());
+}
+
+/**
+ * Close the session of a token
+ */
+void anteiku::auth::delete_session(Database &database, std::string_view token)
+{
+    database.query("DELETE FROM sessions WHERE token_hash = $1", {sha256_hex(token)});
+}
