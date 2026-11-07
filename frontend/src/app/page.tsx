@@ -10,7 +10,6 @@ import { GameMarquee } from "@/components/site/game-marquee";
 import { Gauge } from "@/components/site/gauge";
 import { GenreGrid } from "@/components/site/genre-grid";
 import { LaunchChart } from "@/components/site/launch-chart";
-import { LiveBoard } from "@/components/site/live-board";
 import { NetworkStatus } from "@/components/site/network-status";
 import { StartLink } from "@/components/site/start-link";
 import { StatStrip } from "@/components/site/stat-strip";
@@ -163,17 +162,6 @@ export default function LandingPage() {
               </TiltCard>
             </Reveal>
           </div>
-        </section>
-
-        <section id="live" className={styles.section}>
-          <Reveal className={styles.lead}>
-            <h2 className={styles.title}>Something is always happening</h2>
-            <p>Every win, record and wipe across your games lands in one feed, next to a ladder that spans all of them.</p>
-          </Reveal>
-
-          <Reveal delay={100}>
-            <LiveBoard />
-          </Reveal>
         </section>
 
         <section id="panel" className={styles.section}>

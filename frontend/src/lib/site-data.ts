@@ -63,28 +63,6 @@ export const genres = [
   { name: "Co-op horror", players: "4", tick: "30 Hz", tone: "#e3e3ee" },
 ];
 
-export const liveEvents = [
-  { game: "Ashen Pact", text: "Season 4 went live in all regions" },
-  { game: "Dropzone Sigma", text: "Squad NIGHTSHIFT won lobby 8841" },
-  { game: "Neon Drift 9", text: "New lap record on Kyoto Loop, 1:12.408" },
-  { game: "Hollow Keep", text: "Wipe scheduled for Friday 18:00" },
-  { game: "Duel Atelier", text: "Weekend cup filled all 2,048 seats" },
-  { game: "Mossfall", text: "Guild Lanternfish reached level 40" },
-  { game: "Tiny Harbor", text: "1,000,000th island saved" },
-  { game: "Orbit Tactics", text: "Ranked season ended, rewards sent" },
-  { game: "Iron Pigeons", text: "Rollback patch shipped without downtime" },
-  { game: "Last Lantern", text: "Double XP weekend started" },
-];
-
-export const leaderboard = [
-  { name: "MOONWORM", game: "Ashen Pact", score: "48,920" },
-  { name: "KAYRA", game: "Neon Drift 9", score: "47,315" },
-  { name: "pixel_nun", game: "Dropzone Sigma", score: "46,002" },
-  { name: "Tofu Bandit", game: "Duel Atelier", score: "44,871" },
-  { name: "grimlock99", game: "Iron Pigeons", score: "43,560" },
-  { name: "SEREN", game: "Orbit Tactics", score: "42,118" },
-];
-
 // Thousands of players, one reading every half hour from 18:00
 export const launchNight = [3, 4, 6, 9, 14, 62, 148, 236, 301, 352, 389, 412, 404, 391, 366, 331, 289, 244, 203, 171, 146, 128, 117, 109, 104];
 
