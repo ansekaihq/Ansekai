@@ -35,7 +35,7 @@ export function ScrollWorld() {
       const passed = clamp(-box.top / room);
 
       // The page itself turns dark on the way in and back on the way out, so nothing has an edge
-      const arriving = 1 - clamp((box.top / window.innerHeight - 0.05) / 0.7);
+      const arriving = 1 - clamp((box.top / window.innerHeight - 0.02) / 0.53);
       const leaving = 1 - clamp((box.bottom / window.innerHeight - 0.3) / 0.7);
 
       node.style.setProperty("--dark", String(arriving * (1 - leaving)));

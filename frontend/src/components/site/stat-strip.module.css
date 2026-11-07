@@ -1,0 +1,33 @@
+.strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.strip div {
+  display: flex;
+  flex-direction: column;
+  padding: 1.5rem;
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.strip dd {
+  font-family: var(--display);
+  font-size: clamp(2.2rem, 4vw, 3.25rem);
+  font-weight: 700;
+  line-height: 1.05;
+}
+
+.strip dt {
+  margin-top: 0.3rem;
+  color: var(--ink-soft);
+  font-size: 0.97rem;
+}
+
+@media (max-width: 860px) {
+  .strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

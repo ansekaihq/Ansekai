@@ -75,6 +75,23 @@
   font-size: clamp(2.4rem, 5.2vw, 4.25rem);
 }
 
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 2rem 3rem;
+  align-items: start;
+}
+
+.splitSide {
+  min-width: 0;
+}
+
+.splitText {
+  margin-top: 1rem;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+}
+
 .lead {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -741,6 +758,7 @@
   }
 
   .hero,
+  .split,
   .lead {
     grid-template-columns: minmax(0, 1fr);
   }

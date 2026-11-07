@@ -1,0 +1,63 @@
+.window {
+  min-width: 0;
+  padding: 0.75rem;
+  border-radius: 2rem;
+  background: var(--ink);
+  color: #fff;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  overflow-x: auto;
+}
+
+.tabs button {
+  padding: 0.45rem 1rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 200ms ease,
+    color 200ms ease;
+}
+
+.tabs button:hover {
+  color: #fff;
+}
+
+.tabs button[aria-pressed="true"] {
+  background: var(--brand);
+  color: #fff;
+}
+
+.code {
+  min-height: 15rem;
+  padding: 1.1rem 1rem 1.25rem;
+  overflow-x: auto;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.93rem;
+  line-height: 1.65;
+  animation: appear 350ms ease;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs button {
+    transition: none;
+  }
+
+  .code {
+    animation: none;
+  }
+}

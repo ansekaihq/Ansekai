@@ -4,8 +4,18 @@ import Link from "next/link";
 import { Logo } from "@/components/logo";
 import { Reveal } from "@/components/motion/reveal";
 import { TiltCard } from "@/components/motion/tilt-card";
+import { CodeTabs } from "@/components/site/code-tabs";
+import { Faq } from "@/components/site/faq";
+import { GameMarquee } from "@/components/site/game-marquee";
 import { Gauge } from "@/components/site/gauge";
+import { GenreGrid } from "@/components/site/genre-grid";
+import { LaunchChart } from "@/components/site/launch-chart";
+import { LiveBoard } from "@/components/site/live-board";
+import { NetworkStatus } from "@/components/site/network-status";
+import { PlanCompare } from "@/components/site/plan-compare";
 import { StartLink } from "@/components/site/start-link";
+import { StatStrip } from "@/components/site/stat-strip";
+import { Stories } from "@/components/site/stories";
 import { ModelStage } from "@/components/world/model-stage";
 import { ScrollWorld } from "@/components/world/scroll-world";
 import { crew, panelChart, panelGames, plans, regions, seasonTiers } from "@/lib/site-data";
@@ -22,7 +32,9 @@ export default function LandingPage() {
           <a href="#features">Features</a>
           <a href="#panel">Panel</a>
           <a href="#engine">Engine</a>
+          <a href="#developers">Developers</a>
           <a href="#pricing">Pricing</a>
+          <a href="#faq">FAQ</a>
         </nav>
         <StartLink label="Get started" />
       </header>
@@ -42,6 +54,9 @@ export default function LandingPage() {
             <ModelStage model="world" />
           </Reveal>
         </section>
+
+        <StatStrip />
+        <GameMarquee />
 
         <ScrollWorld />
 
@@ -65,6 +80,10 @@ export default function LandingPage() {
               </li>
             ))}
           </ul>
+
+          <Reveal>
+            <GenreGrid />
+          </Reveal>
         </section>
 
         <section id="features" className={styles.section}>
@@ -147,6 +166,17 @@ export default function LandingPage() {
           </div>
         </section>
 
+        <section id="live" className={styles.section}>
+          <Reveal className={styles.lead}>
+            <h2 className={styles.title}>Something is always happening</h2>
+            <p>Every win, record and wipe across your games lands in one feed, next to a ladder that spans all of them.</p>
+          </Reveal>
+
+          <Reveal delay={100}>
+            <LiveBoard />
+          </Reveal>
+        </section>
+
         <section id="panel" className={styles.section}>
           <Reveal className={styles.lead}>
             <h2 className={styles.title}>All your games, on one screen</h2>
@@ -190,6 +220,21 @@ export default function LandingPage() {
           </Reveal>
         </section>
 
+        <section id="network" className={styles.section}>
+          <Reveal className={styles.lead}>
+            <h2 className={styles.title}>Launch night is the easy part</h2>
+            <p>Rooms open as players arrive and close when they leave, so a quiet Tuesday costs less than a launch.</p>
+          </Reveal>
+
+          <Reveal delay={100}>
+            <LaunchChart />
+          </Reveal>
+
+          <Reveal delay={100}>
+            <NetworkStatus />
+          </Reveal>
+        </section>
+
         <section id="engine" className={styles.engine}>
           <Reveal className={styles.engineText}>
             <h2 className={styles.title}>Under the hood, an engine we wrote ourselves</h2>
@@ -203,6 +248,27 @@ export default function LandingPage() {
           </div>
 
           <p className={styles.footnote}>Measured on one 16 core machine over loopback. Real networks add their own latency.</p>
+        </section>
+
+        <section id="developers" className={`${styles.section} ${styles.split}`}>
+          <Reveal>
+            <h2 className={styles.title}>A few lines from queue to match</h2>
+            <p className={styles.splitText}>Join a queue, wait for a room and connect. Everything between those steps runs on our side.</p>
+          </Reveal>
+
+          <Reveal delay={100} className={styles.splitSide}>
+            <CodeTabs />
+          </Reveal>
+        </section>
+
+        <section id="stories" className={styles.section}>
+          <Reveal>
+            <h2 className={styles.title}>Studios that stopped babysitting servers</h2>
+          </Reveal>
+
+          <Reveal delay={100}>
+            <Stories />
+          </Reveal>
         </section>
 
         <section id="pricing" className={styles.section}>
@@ -235,6 +301,20 @@ export default function LandingPage() {
               </li>
             ))}
           </ul>
+
+          <Reveal>
+            <PlanCompare />
+          </Reveal>
+        </section>
+
+        <section id="faq" className={`${styles.section} ${styles.split}`}>
+          <Reveal>
+            <h2 className={styles.title}>Questions before you start</h2>
+          </Reveal>
+
+          <Reveal delay={100} className={styles.splitSide}>
+            <Faq />
+          </Reveal>
         </section>
 
         <section className={styles.closing}>
@@ -245,7 +325,7 @@ export default function LandingPage() {
 
       <footer className={styles.footer}>
         <span>Anteiku</span>
-        <span>Games, studios and figures here are samples, except the engine numbers.</span>
+        <span>Games, studios, people, code and figures here are samples, except the engine numbers.</span>
         <span>
           Art: Medieval Hexagon and Adventurers packs by Kay Lousberg (CC0), RobotExpressive by Tomás Laulhé (CC0).
         </span>
