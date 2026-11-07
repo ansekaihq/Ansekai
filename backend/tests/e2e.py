@@ -171,7 +171,7 @@ def test_google():
     google_claims.update(iss="https://accounts.google.com", aud=CLIENT_ID, exp=now + 600, sub="g-1", email="G@Example.com", email_verified=True, name="Google User")
 
     status, headers, _ = google_callback(state)
-    check(status == 302 and headers["Location"] == PUBLIC + "/", "google login")
+    check(status == 302 and headers["Location"] == PUBLIC + "/dashboard", "google login")
     cookie = session_cookie(headers)
     status, _, text = call("GET", "/api/auth/me", cookie=cookie)
     check(status == 200 and json.loads(text)["user"]["displayName"] == "Google User", "google session")

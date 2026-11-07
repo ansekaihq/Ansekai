@@ -54,7 +54,7 @@ export function AuthForm() {
       });
 
       if (response.ok) {
-        router.replace("/");
+        router.replace("/dashboard");
         router.refresh();
         return;
       }
@@ -75,7 +75,7 @@ export function AuthForm() {
         {signingUp ? "Start managing your games." : "Sign in to your panel."}
       </p>
 
-      <div className={styles.tabs} role="group" aria-label="Sign in or create an account">
+      <div className={styles.tabs} data-mode={mode} role="group" aria-label="Sign in or create an account">
         <button type="button" aria-pressed={!signingUp} onClick={() => changeMode("signin")}>
           Sign in
         </button>
@@ -99,7 +99,7 @@ export function AuthForm() {
       </p>
 
       <form className={styles.form} onSubmit={submit}>
-        {signingUp && (
+        <div className={styles.collapse} data-open={signingUp}>
           <label className={styles.field}>
             <span>Name</span>
             <input
@@ -107,12 +107,13 @@ export function AuthForm() {
               name="name"
               autoComplete="name"
               maxLength={80}
+              tabIndex={signingUp ? 0 : -1}
               placeholder="How should we call you?"
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
             />
           </label>
-        )}
+        </div>
 
         <label className={styles.field}>
           <span>Email</span>
@@ -151,7 +152,7 @@ export function AuthForm() {
           </span>
         </label>
 
-        <p className={styles.error} role="alert">
+        <p key={error} className={styles.error} role="alert">
           {error}
         </p>
 

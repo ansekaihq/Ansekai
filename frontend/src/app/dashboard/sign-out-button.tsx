@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import styles from "./home.module.css";
+import styles from "./dashboard.module.css";
 
 export function SignOutButton() {
   const router = useRouter();
@@ -18,7 +18,7 @@ export function SignOutButton() {
         headers: { "Content-Type": "application/json" },
       });
     } finally {
-      router.replace("/login");
+      router.replace("/");
       router.refresh();
     }
   }

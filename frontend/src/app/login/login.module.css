@@ -33,6 +33,7 @@
 
 .highlight {
   display: flex;
+  height: 100%;
   flex-direction: column;
   gap: 0.3rem;
   padding: 1rem 1.1rem;
@@ -52,8 +53,12 @@
   justify-content: center;
 }
 
-.card {
+.formReveal {
   width: min(100%, 27rem);
+}
+
+.card {
+  width: 100%;
   min-height: 34rem;
   padding: clamp(1.5rem, 3vw, 2.25rem);
   border-radius: 2rem;
@@ -71,29 +76,47 @@
 }
 
 .tabs {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.25rem;
   margin-top: 1.5rem;
   padding: 0.25rem;
   border-radius: 999px;
-  background: rgba(10, 4, 30, 0.28);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--line);
+}
+
+/* The light pill slides between the two options */
+.tabs::before {
+  content: "";
+  position: absolute;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  left: 0.25rem;
+  width: calc(50% - 0.25rem);
+  border-radius: 999px;
+  background: #f3eff1;
+  transition: transform 600ms var(--ease-out);
+  will-change: transform;
+}
+
+.tabs[data-mode="signup"]::before {
+  transform: translate3d(100%, 0, 0);
 }
 
 .tabs button {
+  position: relative;
   padding: 0.55rem 0.75rem;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--ink-soft);
   font-size: 0.9rem;
-  transition: background 160ms ease, color 160ms ease;
+  transition: color 350ms ease;
 }
 
 .tabs button[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.92);
-  color: #1b1030;
+  color: #141116;
   font-weight: 550;
 }
 
@@ -105,15 +128,20 @@
   margin-top: 1.1rem;
   padding: 0.8rem 1rem;
   border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid var(--glass-line);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line-strong);
   font-weight: 500;
   text-decoration: none;
-  transition: background 160ms ease;
+  transition: background 400ms ease, transform 500ms var(--ease-out);
 }
 
 .google:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.google:active {
+  transform: scale(0.985);
+  transition-duration: 120ms;
 }
 
 .divider {
@@ -130,7 +158,7 @@
   content: "";
   flex: 1;
   height: 1px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--line);
 }
 
 .form {
@@ -151,11 +179,11 @@
   width: 100%;
   padding: 0.75rem 0.95rem;
   border-radius: 0.9rem;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(10, 4, 30, 0.3);
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.28);
   color: var(--ink);
   font-size: 1rem;
-  transition: border-color 160ms ease, background 160ms ease;
+  transition: border-color 350ms ease, background 350ms ease, box-shadow 350ms ease;
 }
 
 .field input::placeholder {
@@ -164,14 +192,15 @@
 
 .field input:focus {
   outline: none;
-  border-color: var(--accent-bright);
-  background: rgba(10, 4, 30, 0.42);
+  border-color: rgba(243, 239, 241, 0.42);
+  background: rgba(0, 0, 0, 0.38);
+  box-shadow: 0 0 0 4px var(--plum-soft);
 }
 
 /* Autofill paints its own background over the glass */
 .field input:-webkit-autofill {
   -webkit-text-fill-color: var(--ink);
-  -webkit-box-shadow: 0 0 0 40px #2a1b4d inset;
+  -webkit-box-shadow: 0 0 0 40px #1c171d inset;
 }
 
 .password {
@@ -201,26 +230,60 @@
   font-size: 0.85rem;
   line-height: 1.25;
   color: var(--danger);
+  animation: error-in 500ms var(--ease-out);
+}
+
+@keyframes error-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+/* The name field opens and closes instead of jumping */
+.collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-bottom: -0.85rem;
+  transition: grid-template-rows 600ms var(--ease-out), opacity 350ms ease, margin-bottom 600ms var(--ease-out);
+}
+
+.collapse > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-bottom: 0;
 }
 
 .submit {
   padding: 0.85rem 1rem;
   border: 0;
   border-radius: 1rem;
-  background: linear-gradient(135deg, #8b5cf6, #6d3df0);
-  color: #fff;
+  background: #f3eff1;
+  color: #141116;
   font-weight: 600;
-  box-shadow: 0 12px 28px rgba(109, 61, 240, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
-  transition: filter 160ms ease, transform 160ms ease;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  transition: background 300ms ease, transform 500ms var(--ease-out), box-shadow 500ms var(--ease-out), opacity 300ms ease;
 }
 
 .submit:hover:not(:disabled) {
-  filter: brightness(1.1);
-  transform: translateY(-1px);
+  background: #fff;
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+}
+
+.submit:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 120ms;
 }
 
 .submit:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: default;
 }
 
@@ -252,12 +315,20 @@
 
 @media (prefers-reduced-motion: reduce) {
   .submit,
+  .tabs::before,
   .tabs button,
-  .google {
+  .google,
+  .collapse {
     transition: none;
   }
 
-  .submit:hover:not(:disabled) {
+  .error {
+    animation: none;
+  }
+
+  .submit:hover:not(:disabled),
+  .submit:active:not(:disabled),
+  .google:active {
     transform: none;
   }
 }

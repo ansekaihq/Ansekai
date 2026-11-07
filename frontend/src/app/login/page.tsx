@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { Backdrop } from "@/components/backdrop";
 import { Logo } from "@/components/logo";
+import { Reveal } from "@/components/motion/reveal";
 import { getCurrentUser } from "@/lib/auth";
 
 import { AuthForm } from "./auth-form";
@@ -22,7 +22,7 @@ const highlights = [
 // Someone with a valid session has nothing to do here
 async function LeaveIfSignedIn() {
   if (await getCurrentUser()) {
-    redirect("/");
+    redirect("/dashboard");
   }
 
   return null;
@@ -31,35 +31,39 @@ async function LeaveIfSignedIn() {
 export default function LoginPage() {
   return (
     <div className={styles.page}>
-      <Backdrop />
-
       <Suspense fallback={null}>
         <LeaveIfSignedIn />
       </Suspense>
 
       <section className={styles.intro}>
-        <Logo />
+        <Logo href="/" />
 
-        <h1 className={styles.headline}>
-          Run every game
-          <br />
-          from one place.
-        </h1>
+        <Reveal>
+          <h1 className={styles.headline}>
+            Run every game
+            <br />
+            from one place.
+          </h1>
+        </Reveal>
 
         <ul className={styles.highlights}>
-          {highlights.map((highlight) => (
-            <li key={highlight.title} className={`${styles.highlight} glass`}>
-              <strong>{highlight.title}</strong>
-              <span>{highlight.text}</span>
+          {highlights.map((highlight, index) => (
+            <li key={highlight.title}>
+              <Reveal delay={120 + index * 100} className={`${styles.highlight} glass-still`}>
+                <strong>{highlight.title}</strong>
+                <span>{highlight.text}</span>
+              </Reveal>
             </li>
           ))}
         </ul>
       </section>
 
       <main className={styles.panel}>
-        <Suspense fallback={<div className={`${styles.card} glass`} />}>
-          <AuthForm />
-        </Suspense>
+        <Reveal delay={100} className={styles.formReveal}>
+          <Suspense fallback={<div className={`${styles.card} glass`} />}>
+            <AuthForm />
+          </Suspense>
+        </Reveal>
       </main>
     </div>
   );

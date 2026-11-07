@@ -7,6 +7,7 @@
 }
 
 .header {
+  background: rgba(14, 12, 16, 0.9);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -18,14 +19,14 @@
 .signOut {
   padding: 0.55rem 1.05rem;
   border-radius: 999px;
-  border: 1px solid var(--glass-line);
-  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.05);
   font-size: 0.9rem;
-  transition: background 160ms ease;
+  transition: background 400ms ease;
 }
 
 .signOut:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .main {
@@ -34,8 +35,12 @@
   place-items: center;
 }
 
-.card {
+.reveal {
   width: min(100%, 34rem);
+}
+
+.card {
+  width: 100%;
   min-height: 15rem;
   padding: clamp(2rem, 6vw, 3.5rem);
   border-radius: 2.25rem;

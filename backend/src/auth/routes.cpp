@@ -226,7 +226,7 @@ namespace
 
         std::string token = anteiku::auth::create_session(database, user.id);
 
-        Response response = redirect_response(config.public_url + "/");
+        Response response = redirect_response(config.public_url + "/dashboard");
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, "", 0));
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds));
 
