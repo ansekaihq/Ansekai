@@ -12,7 +12,6 @@ import { GenreGrid } from "@/components/site/genre-grid";
 import { LaunchChart } from "@/components/site/launch-chart";
 import { LiveBoard } from "@/components/site/live-board";
 import { NetworkStatus } from "@/components/site/network-status";
-import { PlanCompare } from "@/components/site/plan-compare";
 import { StartLink } from "@/components/site/start-link";
 import { StatStrip } from "@/components/site/stat-strip";
 import { Stories } from "@/components/site/stories";
@@ -301,10 +300,6 @@ export default function LandingPage() {
               </li>
             ))}
           </ul>
-
-          <Reveal>
-            <PlanCompare />
-          </Reveal>
         </section>
 
         <section id="faq" className={`${styles.section} ${styles.split}`}>

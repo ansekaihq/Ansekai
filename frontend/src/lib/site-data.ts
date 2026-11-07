@@ -27,9 +27,9 @@ export const regions = [
 export const seasonTiers = ["Daily quests", "Limited skins", "Double XP weekend", "Guild war", "Season finale"];
 
 export const plans = [
-  { name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1,000 monthly players", "Community support"] },
-  { name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50,000 monthly players", "Team roles"] },
-  { name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500,000 monthly players", "Priority support"] },
+  { name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1,000 monthly players", "1 region", "Matchmaking", "100 MB cloud saves", "Community support"] },
+  { name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50,000 monthly players", "3 regions", "Matchmaking", "1 GB cloud saves", "Live ops calendar", "Team roles", "Email support"] },
+  { name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500,000 monthly players", "All regions", "Matchmaking", "10 GB cloud saves", "Live ops calendar", "Team roles", "Audit log", "Priority support"] },
 ];
 
 export const headlineStats = [
@@ -136,18 +136,6 @@ export const stories = [
   { quote: "We moved three games over in a month and shut down the servers nobody wanted to touch.", name: "Mira Sol", role: "Technical director", studio: "Blackwell Forge" },
   { quote: "Launch night went to six times the forecast. We spent it reading reviews instead of restarting boxes.", name: "Jonas Eide", role: "Lead engineer", studio: "Paper Comet" },
   { quote: "Our designers run events from the panel now, so a season no longer waits for a patch.", name: "Aylin Demir", role: "Live ops lead", studio: "Tiny Harbor Co" },
-];
-
-export const planFeatures = [
-  { name: "Games", values: ["1", "5", "Unlimited"] },
-  { name: "Monthly players", values: ["1,000", "50,000", "500,000"] },
-  { name: "Regions", values: ["1", "3", "All"] },
-  { name: "Matchmaking", values: [true, true, true] },
-  { name: "Cloud saves", values: ["100 MB", "1 GB", "10 GB"] },
-  { name: "Live ops calendar", values: [false, true, true] },
-  { name: "Team roles", values: [false, true, true] },
-  { name: "Audit log", values: [false, false, true] },
-  { name: "Support", values: ["Community", "Email", "Priority"] },
 ];
 
 export const questions = [

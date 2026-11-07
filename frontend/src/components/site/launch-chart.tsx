@@ -79,17 +79,19 @@ export function LaunchChart() {
         ))}
       </div>
 
-      <table className={styles.hidden}>
-        <caption>Players online in thousands, every half hour</caption>
-        <tbody>
-          {launchNight.map((value, index) => (
-            <tr key={index}>
-              <th scope="row">{hour(index)}</th>
-              <td>{value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className={styles.hidden}>
+        <table>
+          <caption>Players online in thousands, every half hour</caption>
+          <tbody>
+            {launchNight.map((value, index) => (
+              <tr key={index}>
+                <th scope="row">{hour(index)}</th>
+                <td>{value}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }
