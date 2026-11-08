@@ -9,6 +9,8 @@
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/storage/routes.hpp"
+#include "anteiku/storage/storage.hpp"
 #include "anteiku/http/server.hpp"
 #include "anteiku/usage/usage.hpp"
 
@@ -42,6 +44,8 @@ int main()
         anteiku::db::configure(config.database_url);
         anteiku::db::run_migrations(anteiku::db::thread_connection(), ANTEIKU_SOURCE_DIR "/migrations");
 
+        anteiku::storage::open(config.storage_path.empty() ? ANTEIKU_SOURCE_DIR "/storage" : config.storage_path);
+
         anteiku::link::SessionTable sessions;
 
         anteiku::http::Server server({.address = config.address,
@@ -61,6 +65,7 @@ int main()
         anteiku::players::add_routes(server.router(), config, sessions);
         anteiku::data::add_routes(server.router());
         anteiku::realtime::add_routes(server.router());
+        anteiku::storage::add_routes(server.router());
 
         anteiku::usage::add_routes(server.router());
         anteiku::plugins::add_routes(server.router());
@@ -100,6 +105,7 @@ int main()
                     anteiku::loops::flush_logs(anteiku::db::thread_connection());
                     anteiku::loops::meter_memory();
                     anteiku::usage::meter().flush(anteiku::db::thread_connection());
+                    anteiku::storage::sweep(anteiku::db::thread_connection());
                 }
                 catch (const std::exception &error)
                 {

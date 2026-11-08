@@ -127,7 +127,10 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
     }
 
     // The row of the account is locked, no write can slip in here
-    if (std::stoll(*database.query("SELECT storage_bytes FROM users WHERE id = $1", {owner_id}).front()[0]) > anteiku::auth::find_plan(plan_id)->storage_bytes)
+    const auto used = database.query("SELECT storage_bytes, file_bytes FROM users WHERE id = $1", {owner_id}).front();
+    const auto plan = *anteiku::auth::find_plan(plan_id);
+
+    if (std::stoll(*used[0]) > plan.storage_bytes || std::stoll(*used[1]) > plan.file_bytes)
     {
         return ChangePlan::TooMuchData;
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,4 +58,8 @@ namespace anteiku::http
 
     // Read the first request of the bytes
     ParseResult parse_request(std::string_view data, Request &request);
+
+    // Read only the line and the headers, a streaming route takes its body in pieces so it has no size limit
+    // Consumed counts the head, body_size is what Content-Length says
+    ParseResult parse_head(std::string_view data, Request &request, uint64_t &body_size);
 } // namespace anteiku::http

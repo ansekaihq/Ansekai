@@ -19,6 +19,12 @@ namespace anteiku::players
     // Add a route for game clients, browser games on other addresses can reach it
     void add_client_route(http::Router &router, const char *method, const char *path, http::Handler handler);
 
+    // Add the headers that let browser games on other addresses read a response
+    http::Response client_cors(http::Response response);
+
+    // Answer the preflight of a route for game clients, a streaming route adds its own answer this way
+    void add_client_preflight(http::Router &router, const char *path);
+
     // Get what the key of a request says about a module of its game
     std::optional<GameAccess> request_access(const http::Request &request, const std::string &module);
 

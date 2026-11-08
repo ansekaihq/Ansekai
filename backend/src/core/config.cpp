@@ -84,6 +84,7 @@ anteiku::core::Config anteiku::core::load_config()
     config.tcp_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_TCP_PORT", "4001")));
     config.udp_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_UDP_PORT", "4002")));
     config.insecure_link = env_or("ANTEIKU_INSECURE_LINK", "false") == "true";
+    config.storage_path = env_or("ANTEIKU_STORAGE_PATH", "");
 
     if (config.database_url.empty())
     {

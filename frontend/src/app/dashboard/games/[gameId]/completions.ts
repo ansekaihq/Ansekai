@@ -22,6 +22,15 @@ const realtimeMembers: Completion[] = [
   call("delete", "delete(${path})", "(path)", "Deletes a value, the result says if it was there."),
 ];
 
+const storageMembers: Completion[] = [
+  call("info", "info(${id})", "(id)", "Reads the name, size, type, access and owner of a file, nil if there is none."),
+  call("list", "list(${player})", "(player?, after?)", "Reads a page of files from the newest, of one player or of the whole game. next gives the following page."),
+  call("read", "read(${id})", "(id)", "Reads the bytes of a file of 1 MB at most as a string, nil if there is none."),
+  call("url", "url(${id})", "(id, seconds?)", "A link that reads the file without a key, for an hour or the given seconds, a week at most."),
+  call("setAccess", 'setAccess(${id}, "${public}")', "(id, access)", "Makes a file private, players or public."),
+  call("delete", "delete(${id})", "(id)", "Deletes a file, the result says if it was there."),
+];
+
 const pluginMembers: Completion[] = [
   call("rpc", 'rpc("${name}", function(ctx, params)\n\t${}\nend)', "(name, function, options?)", "A function that game clients call. Add { public = true } to allow calls without a player."),
   call("on", 'on("${player.registered}", function(ctx, event)\n\t${}\nend)', "(hook, function)", "Runs by itself when something happens."),
@@ -33,6 +42,7 @@ const sharedMembers: Completion[] = [
   call("log", "log(${})", "(...)", "Writes a line to the logs in the panel."),
   { label: "data", detail: "Player Data", info: "What each player keeps.", type: "namespace" },
   { label: "realtime", detail: "Realtime Database", info: "What the whole game shares.", type: "namespace" },
+  { label: "storage", detail: "Storage", info: "Files of the game, found by their ids.", type: "namespace" },
 ];
 
 const loopMembers: Completion[] = [
@@ -107,6 +117,7 @@ function topLevel(blocks: Completion[]): Completion[] {
 const shared: Record<string, Completion[]> = {
   "anteiku.data": dataMembers,
   "anteiku.realtime": realtimeMembers,
+  "anteiku.storage": storageMembers,
   ...Object.fromEntries(Object.entries(libraries).map(([library, names]) => [library, names.map((label) => ({ label, type: "function" }))])),
 };
 

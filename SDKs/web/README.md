@@ -59,6 +59,34 @@ A browser can't open TCP or UDP sockets, so it stays on HTTP or moves to WebSock
 | `realtime.delete(path)` | Deletes a value on a `shared` path |
 | `plugins.call(name, params)` | Runs a function of a plugin on the server, `anteiku.fail("code")` arrives as an error with that code |
 
+## Storage
+
+Every file gets an id when it is uploaded, and every other call reaches it by that id. The id never changes, `replace` puts new bytes under it. Keep it in Player Data or the Realtime Database to find the file again.
+
+```ts
+const file = await anteiku.storage.upload(blob, { name: "avatar.png", access: "public" });
+
+await anteiku.data.set("avatar", file.id);
+
+const bytes = await anteiku.storage.download(file.id);
+image.src = anteiku.storage.publicUrl(file.id);
+```
+
+| Call | Does |
+| --- | --- |
+| `storage.upload(body, { name, access, contentType })` | Saves a `Blob`, `ArrayBuffer`, typed array or string as a new file of the player and gives it with its `id` |
+| `storage.replace(id, body)` | Puts new bytes under the same id, `{ name }` renames it too |
+| `storage.download(id)` | Reads the bytes as a `Uint8Array`, `{ range: { offset, length } }` reads a part |
+| `storage.text(id)` | Reads a file as text |
+| `storage.info(id)` | Reads the name, size, type and access of a file, `null` if it isn't there |
+| `storage.list()` | The files of the player from the newest, `{ playerId }` shows what another player shares, `{ after, limit }` gives the next page |
+| `storage.update(id, { name, access })` | Renames a file or changes who reads it |
+| `storage.delete(id)` | Deletes a file |
+| `storage.url(id, { expiresIn })` | A link that works without a key for `expiresIn` seconds, one hour by default and a week at most |
+| `storage.publicUrl(id)` | The link of a `public` file, it never expires |
+
+Access is `private` for only its player, `players` for every signed in player and `public` for anyone with the game key. The bytes always move over HTTP, the other calls follow the connection of the module. Uploads and downloads have no timeout, pass `{ signal }` to stop one.
+
 ## Errors
 
 Everything throws `AnteikuError` with `code`, `status`, `retryAfter` in seconds and a `message` for people.

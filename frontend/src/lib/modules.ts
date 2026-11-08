@@ -1,4 +1,4 @@
-import type { DataAccess, ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken, RealtimeAccess } from "@/lib/auth";
+import type { DataAccess, ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken, RealtimeAccess, StorageAccess } from "@/lib/auth";
 
 // The menu of a game, every new module adds a line here
 export const gameModules: { id: string; label: string; path: string; deliveries: ModuleDelivery[] }[] = [
@@ -6,6 +6,7 @@ export const gameModules: { id: string; label: string; path: string; deliveries:
   { id: "data", label: "Player Data", path: "/data", deliveries: ["reliable", "reliable_unordered"] },
   { id: "realtime", label: "Realtime Database", path: "/realtime", deliveries: ["reliable", "reliable_unordered"] },
   { id: "plugins", label: "Plugins", path: "/plugins", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "storage", label: "Storage", path: "/storage", deliveries: ["reliable", "reliable_unordered"] },
   { id: "loops", label: "Loops", path: "/loops", deliveries: [] },
 ];
 
@@ -57,6 +58,12 @@ export const realtimeAccess: { id: RealtimeAccess; label: string; text: string }
   { id: "players", label: "Players", text: "Signed in players read it." },
   { id: "shared", label: "Shared", text: "Signed in players read and write it." },
   { id: "server", label: "Server", text: "Clients can't see it." },
+];
+
+export const storageAccess: { id: StorageAccess; label: string; text: string }[] = [
+  { id: "private", label: "Private", text: "Only the player who uploaded it." },
+  { id: "players", label: "Players", text: "Every signed in player of the game." },
+  { id: "public", label: "Public", text: "Anyone with the game key, it can sit in an img tag." },
 ];
 
 // Methods that are not ready show up in the list but can not be added

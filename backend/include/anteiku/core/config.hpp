@@ -22,6 +22,7 @@ namespace anteiku::core
         uint16_t tcp_port;
         uint16_t udp_port;
         bool insecure_link; // Hands out keys without TLS, only for a machine of a developer
+        std::string storage_path; // Folder of the files of the Storage module, empty means the storage folder of the backend
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine

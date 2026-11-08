@@ -15,6 +15,8 @@ namespace anteiku::auth
         int max_tick_rate;             // Ticks in a second
         int loop_budget_ms;            // Code time of all loops of a game in one second
         int64_t included_runs;         // Plugin runs in a month that cost nothing, going over never stops a game
+        int64_t file_bytes;            // Files of the Storage module in all games of the account
+        int64_t max_file_size;         // One file, a game can ask for less
     };
 
     // Get a plan by its id, empty means that there is no such plan

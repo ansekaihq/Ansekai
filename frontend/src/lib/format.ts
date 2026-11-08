@@ -41,3 +41,21 @@ export function typeOf(value: unknown) {
 
   return value === null ? "null" : typeof value === "object" ? "object" : typeof value === "string" ? "text" : typeof value;
 }
+
+const byteUnits: [string, number][] = [
+  ["GB", 1e9],
+  ["MB", 1e6],
+  ["KB", 1e3],
+];
+
+// Plans are sold in thousands, so a megabyte here is the same megabyte as on the plan page
+export function bytes(value: number) {
+  for (const [unit, size] of byteUnits) {
+    // Right below a unit reads better as that unit, 999.8 MB would round to 1000 MB
+    if (value >= size * 0.9995) {
+      return `${(value / size).toFixed(value >= 100 * size ? 0 : 1).replace(/\.0$/, "")} ${unit}`;
+    }
+  }
+
+  return `${value} B`;
+}

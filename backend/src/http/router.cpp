@@ -23,6 +23,14 @@ void Router::add(std::string_view method, std::string_view path, Handler handler
 }
 
 /**
+ * Add a route that streams its body or its answer
+ */
+void Router::add_stream(std::string_view method, std::string_view path, anteiku::http::StreamOpen open)
+{
+    routes_.push_back({std::string(method), std::string(path), {}, RouteMode::Stream, std::move(open)});
+}
+
+/**
  * Get the route of a request
  */
 const Route *Router::find(const Request &request) const

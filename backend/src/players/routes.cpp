@@ -6,6 +6,7 @@
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
 #include "anteiku/plugins/routes.hpp"
+#include "anteiku/storage/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
 #include "anteiku/limits/limits.hpp"
 #include "anteiku/link/cipher.hpp"
@@ -213,7 +214,7 @@ namespace
     Response with_cors(Response response)
     {
         response.headers.emplace_back("Access-Control-Allow-Origin", "*");
-        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Anteiku-Protocol");
+        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Anteiku-Protocol, ETag, Content-Range, Content-Disposition, Accept-Ranges");
 
         return response;
     }
@@ -222,7 +223,7 @@ namespace
     {
         return with_cors({.status = 204,
                           .headers = {{"Access-Control-Allow-Methods", "GET, POST, OPTIONS"},
-                                      {"Access-Control-Allow-Headers", "Content-Type, Authorization, X-Anteiku-Key"},
+                                      {"Access-Control-Allow-Headers", "Content-Type, Authorization, X-Anteiku-Key, Range, If-None-Match"},
                                       {"Access-Control-Max-Age", "86400"}}});
     }
 
@@ -407,6 +408,22 @@ void anteiku::players::add_client_route(Router &router, const char *method, cons
 }
 
 /**
+ * Add the headers that let browser games on other addresses read a response
+ */
+Response anteiku::players::client_cors(Response response)
+{
+    return with_cors(std::move(response));
+}
+
+/**
+ * Answer the preflight of a route for game clients
+ */
+void anteiku::players::add_client_preflight(Router &router, const char *path)
+{
+    router.add("OPTIONS", path, preflight);
+}
+
+/**
  * Get what the key of a request says about a module of its game
  */
 std::optional<GameAccess> anteiku::players::request_access(const Request &request, const std::string &module)
@@ -490,7 +507,8 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         bool data_call = module == "data";
         bool realtime_call = module == "realtime";
         bool plugin_call = module == "plugins";
-        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call || realtime_call || plugin_call ? module : "auth");
+        bool storage_call = module == "storage";
+        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call || realtime_call || plugin_call || storage_call ? module : "auth");
 
         if (!access)
         {
@@ -530,6 +548,11 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (plugin_call)
         {
             return reply(anteiku::plugins::client_call(*access, method, values, token));
+        }
+
+        if (storage_call)
+        {
+            return reply(anteiku::storage::client_call(*access, method, values, token));
         }
 
         if (method == "auth.register")

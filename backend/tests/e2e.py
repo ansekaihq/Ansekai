@@ -7,6 +7,7 @@ import base64
 from datetime import datetime, timezone
 import ctypes
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -2692,6 +2693,194 @@ def test_order():
     check(b"user" in bodies[0] and b"Hello" in bodies[1] and b"user" in bodies[2] and b"Hello" in bodies[3], "responses keep the order")
 
 
+def test_storage():
+    owner = new_account("storage.owner@example.com")
+    stranger = new_account("storage.stranger@example.com")
+    game_id = json.loads(create_game(owner, "Storage Game")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    key = {"X-Anteiku-Key": game_key}
+    check(game_detail(owner, game_id)["modules"]["storage"]["settings"] == {}, "storage starts with the defaults")
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for storage tests")
+
+    def sql(text):
+        return subprocess.run(["psql", *ADMIN, DATABASE, "-Atc", text], check=True, capture_output=True, text=True).stdout.strip()
+
+    def player(email):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=key)[2])
+        return {**key, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+
+    alice, alice_id = player("files.alice@example.com")
+    bob, bob_id = player("files.bob@example.com")
+
+    def raw(method, path, body=b"", headers=None, connection=None):
+        own = connection is None
+        connection = connection or http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+        connection.request(method, path, body=body, headers=headers or {})
+        response = connection.getresponse()
+        data = response.read()
+
+        if own:
+            connection.close()
+
+        return response.status, response.headers, data
+
+    def upload(data, name="file.bin", who=alice, access=None, file_id=None, content_type="application/octet-stream", extra=""):
+        query = {"name": name, **({"access": access} if access else {}), **({"id": file_id} if file_id else {})}
+        status, _, text = raw("POST", "/api/storage/upload?" + urllib.parse.urlencode(query) + extra, data, {**who, "Content-Type": content_type})
+        return status, json.loads(text) if text else {}
+
+    def files(path, body, who=alice):
+        status, _, text = call("POST", f"/api/storage/{path}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    def download(file_id, who=alice, headers=None, query=""):
+        return raw("GET", f"/api/storage/file?id={file_id}{query}", headers={**who, **(headers or {})})
+
+    # Uploads and downloads stream, this one is far bigger than any other request can be
+    big = os.urandom(5 * 1000 * 1000 + 17)
+    status, body = upload(big, "level.pak")
+    check(status == 201, f"upload a big file, got {status} {body}")
+    file = body["file"]
+    check(file["size"] == len(big) and file["etag"] == hashlib.sha256(big).hexdigest() and file["access"] == "private" and file["ownerId"] == alice_id, "the file as it was sent")
+    status, headers, data = download(file["id"])
+    check(status == 200 and data == big and headers["Content-Length"] == str(len(big)) and headers["ETag"] == f"\"{file['etag']}\"", "download it back")
+    check(headers["Content-Disposition"].startswith('inline; filename="level.pak"'), "the name goes along")
+
+    status, headers, data = download(file["id"], headers={"Range": "bytes=100-199"})
+    check(status == 206 and data == big[100:200] and headers["Content-Range"] == f"bytes 100-199/{len(big)}", "a range")
+    check(download(file["id"], headers={"Range": "bytes=-10"})[2] == big[-10:], "the last bytes")
+    check(download(file["id"], headers={"Range": f"bytes={len(big)}-"})[0] == 416, "a range after the end")
+    check(download(file["id"], headers={"If-None-Match": f"\"{file['etag']}\""})[0] == 304, "an unchanged file")
+
+    # One connection carries an upload, a download and a call after each other
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    first = raw("POST", "/api/storage/upload?name=a.txt", b"hello", {**alice, "Content-Type": "text/plain"}, connection)
+    second = raw("GET", f"/api/storage/file?id={json.loads(first[2])['file']['id']}", b"", alice, connection)
+    third = raw("POST", "/api/storage/info", json.dumps({"id": file["id"]}).encode(), {**alice, "Content-Type": "application/json"}, connection)
+    connection.close()
+    check(first[0] == 201 and second[2] == b"hello" and second[1]["Content-Type"] == "text/plain" and third[0] == 200, "keep alive after streams")
+    small = json.loads(first[2])["file"]
+
+    check(upload(b"", "empty.bin")[1]["file"]["size"] == 0, "an empty file")
+    check(upload(b"x", content_type="text plain")[0] == 400, "a broken content type")
+    check(upload(b"x", "")[0] == 400, "a file needs a name")
+    check(upload(b"x", "a\nb")[0] == 400, "no control characters in names")
+    check(upload(b"x", access="everyone")[0] == 400, "unknown access")
+    check(upload(b"x", who=key)[0] == 401, "an upload needs a player")
+    check(upload(b"x", who={"X-Anteiku-Key": "wrong"})[0] == 401, "a wrong key")
+
+    # Bigger than the plan without sending the bytes, the server refuses at the head
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    connection.putrequest("POST", "/api/storage/upload?name=huge.bin")
+    for name, value in {**alice, "Content-Type": "application/octet-stream", "Content-Length": str(60 * 1000 * 1000)}.items():
+        connection.putheader(name, value)
+    connection.endheaders()
+    response = connection.getresponse()
+    check(response.status == 413 and json.loads(response.read())["error"] == "file_too_large", "bigger than the plan allows")
+    connection.close()
+
+    # Who reads what
+    check(download(file["id"], who=bob)[0] == 404, "a private file of someone else")
+    check(download(file["id"], who=key)[0] == 404, "a private file without a player")
+    check(files("info", {"id": file["id"]}, bob)[0] == 404, "its info is hidden too")
+    check(files("update", {"id": file["id"], "access": "players"}, bob)[0] == 404, "nobody else changes it")
+    check(files("update", {"id": file["id"], "access": "players"})[1]["file"]["access"] == "players", "the owner shares it")
+    check(download(small["id"], who=bob)[0] == 404, "other files stay private")
+    check(download(file["id"], who=bob)[2] == big, "players read a shared file")
+    check(download(file["id"], who=key)[0] == 404, "but not without signing in")
+    check(files("delete", {"id": file["id"]}, bob)[0] == 403, "only the owner deletes")
+    check(files("update", {"id": file["id"], "access": "public", "name": "public.pak"})[0] == 200, "make it public")
+    status, headers, data = download(file["id"], who={}, query=f"&key={game_key}")
+    check(status == 200 and data == big and headers["Cache-Control"].startswith("public"), "a public file with the key in the address")
+    check(download(file["id"], who={})[0] == 401, "but some key is needed")
+
+    status, body = files("url", {"id": small["id"], "expiresIn": 60})
+    check(status == 200 and body["url"].startswith("/api/storage/file?id="), "a signed link")
+    check(raw("GET", body["url"])[2] == b"hello", "a signed link works without a key")
+    check(raw("GET", body["url"][:-4] + "0000")[0] == 403, "a changed signature")
+    check(raw("GET", re.sub(r"expires=\d+", "expires=1", body["url"]))[0] == 403, "an old link")
+    check(files("url", {"id": small["id"]}, bob)[0] == 404, "no links to files that can't be read")
+    check(files("url", {"id": small["id"], "expiresIn": 999999999})[0] == 400, "a link lives a week at most")
+
+    # The id stays when the bytes change, the old bytes go to the trash
+    old_object = sql(f"SELECT object FROM storage_files WHERE id = '{small['id']}'")
+    status, body = upload(b"hello again", file_id=small["id"], name="")
+    check(status == 200 and body["file"]["id"] == small["id"] and body["file"]["size"] == 11 and body["file"]["name"] == "a.txt", "replace keeps the id and the name")
+    check(download(small["id"])[2] == b"hello again", "the new bytes")
+    check(sql(f"SELECT count(*) FROM storage_trash WHERE object = '{old_object}'") == "1", "the old bytes wait for the sweep")
+    check(upload(b"x", file_id=small["id"], who=bob)[0] == 404, "nobody else replaces it")
+
+    listing = files("list", {})[1]
+    check([entry["name"] for entry in listing["files"]] == ["empty.bin", "a.txt", "public.pak"] and listing["next"] is None, "the files of a player from the newest")
+    check([entry["name"] for entry in files("list", {"playerId": alice_id}, bob)[1]["files"]] == ["public.pak"], "others see what is shared")
+    check(files("list", {"limit": 1})[1]["next"] is not None, "pages")
+    check(files("list", {}, key)[0] == 401, "a list needs a player")
+
+    # Settings of the module
+    def settings(cookie=owner, **values):
+        body = {"gameId": game_id, "playerUploads": True, "maxFileSize": 10000000, "defaultAccess": "private", "maxFilesPerPlayer": 100, **values}
+        return call("POST", "/api/game/storage/settings", body, cookie=cookie)[0]
+
+    check(settings(stranger) == 404, "settings of someone else")
+    check(settings(defaultAccess="nobody") == 400, "a bad setting")
+    check(settings(maxFilesPerPlayer=4, maxFileSize=1000, defaultAccess="players") == 200, "change the settings")
+    status, body = upload(b"y" * 10, "fourth.txt")
+    check(status == 201 and body["file"]["access"] == "players", "the default access")
+    check(upload(b"y", "fifth.txt")[1].get("error") == "too_many_files", "files of a player have a limit")
+    check(upload(b"y" * 2000, "big.txt", who=bob)[1].get("error") == "file_too_large", "the setting of the size")
+    check(settings(playerUploads=False) == 200 and upload(b"z", "no.txt", who=bob)[1].get("error") == "uploads_disabled", "uploads can be closed")
+    check(settings() == 200, "settings back")
+
+    # The panel
+    panel_list = json.loads(call("GET", f"/api/game/storage?id={game_id}", cookie=owner)[2])
+    check(panel_list["count"] == 4 and panel_list["bytes"] == len(big) + 11 + 10, "the panel sees every file")
+    check(call("GET", f"/api/game/storage?id={game_id}", cookie=stranger)[0] == 404, "the files of someone else")
+    status, _, data = raw("GET", f"/api/storage/file?id={small['id']}", headers={"Cookie": owner})
+    check(status == 200 and data == b"hello again", "the panel downloads a private file")
+    check(raw("GET", f"/api/storage/file?id={small['id']}", headers={"Cookie": stranger})[0] == 404, "but not someone else")
+    status, _, text = raw("POST", f"/api/storage/upload?gameId={game_id}&name=banner.png&access=public", b"\x89PNG", {"Cookie": owner, "Content-Type": "image/png"})
+    banner = json.loads(text)["file"]
+    check(status == 201 and banner["ownerId"] is None, "the panel uploads a file of the game")
+    check(call("POST", "/api/game/storage/update", {"gameId": game_id, "fileId": banner["id"], "name": "logo.png"}, cookie=owner)[0] == 200, "the panel renames")
+    check(json.loads(call("POST", "/api/game/storage/url", {"gameId": game_id, "fileId": small["id"]}, cookie=owner)[2])["url"].startswith("/api/storage/file"), "the panel signs links")
+
+    # Plugins reach the files of their game
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "files", "source": f"""
+anteiku.rpc("look", function(ctx, params)
+    local file = anteiku.storage.info(params.id)
+    local text = anteiku.storage.read(params.id)
+    local missing = anteiku.storage.info("00000000-0000-0000-0000-000000000000")
+    anteiku.storage.setAccess(params.id, "public")
+    return {{ name = file.name, text = text, missing = missing == nil, count = #anteiku.storage.list(ctx.player).files }}
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the file plugin")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "look", "params": {"id": small["id"]}}, extra=alice)
+    check(status == 200 and json.loads(text)["result"] == {"name": "a.txt", "text": "hello again", "missing": True, "count": 4}, f"a plugin reads files, got {status} {text}")
+    check(files("info", {"id": small["id"]})[1]["file"]["access"] == "public", "a plugin changes the access")
+
+    # Deleting, the bytes leave with the sweep
+    check(files("delete", {"id": small["id"]})[0] == 200, "delete a file")
+    check(files("info", {"id": small["id"]})[0] == 404 and download(small["id"])[0] == 404, "it is gone")
+    check(call("POST", "/api/game/storage/delete", {"gameId": game_id, "fileId": banner["id"]}, cookie=owner)[0] == 200, "the panel deletes")
+
+    for _ in range(100):
+        if sql("SELECT count(*) FROM storage_trash WHERE due_at <= now()") == "0":
+            break
+        time.sleep(0.1)
+
+    check(sql("SELECT count(*) FROM storage_trash WHERE due_at <= now()") == "0", "the sweep empties the trash")
+
+    # Room and money
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["files"]
+    check(usage["gameBytes"] == len(big) + 10 + 0 and usage["accountLimit"] == 1000000000 and usage["downloadBytes"] >= 3 * len(big), f"the usage of files, got {usage}")
+    check(usage["dollars"] > 0 and usage["dollarsPerGb"] == 0.08, "downloads cost money")
+
+    # Deleting a player takes the files along
+    check(call("POST", "/api/game/player/delete", {"gameId": game_id, "playerId": alice_id}, cookie=owner)[0] == 200, "delete the player")
+    check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == "0", "the files and their room go with the player")
+
+
 def main():
     subprocess.run(["dropdb", *ADMIN, "--if-exists", DATABASE], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["createdb", *ADMIN, DATABASE], check=True)
@@ -2722,10 +2911,19 @@ def main():
         "ANTEIKU_UDP_PORT": str(UDP_PORT),
     })
 
+    files = tempfile.TemporaryDirectory()
+    environment["ANTEIKU_STORAGE_PATH"] = files.name
+
     server = subprocess.Popen([sys.argv[1]], env=environment)
 
     try:
         wait_for_server()
+
+        if os.environ.get("E2E_ONLY"):
+            globals()[os.environ["E2E_ONLY"]]()
+            print("ok")
+            return
+
         test_accounts()
         test_sql_injection()
         test_google()
@@ -2747,6 +2945,7 @@ def main():
         test_plugins()
         test_loops()
         test_exclusive_connections()
+        test_storage()
         print("ok")
     finally:
         server.terminate()

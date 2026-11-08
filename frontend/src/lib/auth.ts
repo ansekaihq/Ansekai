@@ -68,9 +68,18 @@ export type RealtimeSettings = {
   paths?: Record<string, RealtimeAccess>;
 };
 
+export type StorageAccess = "private" | "players" | "public";
+
+export type StorageSettings = {
+  playerUploads?: boolean;
+  maxFileSize?: number;
+  defaultAccess?: StorageAccess;
+  maxFilesPerPlayer?: number;
+};
+
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig };
+  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig; storage: ModuleConfig & { settings: StorageSettings } };
   authMethods: { emailPassword: boolean };
   sdks: string[];
 };

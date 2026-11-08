@@ -18,6 +18,11 @@ endif()
 
 add_subdirectory(${KAGUNE_DIR} kagune)
 
+# Files of the Storage module live in Kakuhou, it sits next to Kagune and uses the same loops
+# The sanitizer options above reach it too
+set(KAKUHOU_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Kakuhou" CACHE PATH "Path of the Kakuhou source")
+add_subdirectory(${KAKUHOU_DIR} kakuhou)
+
 file(GLOB_RECURSE ANTEIKU_SOURCES CONFIGURE_DEPENDS src/*.cpp) # Find the all sources
 list(REMOVE_ITEM ANTEIKU_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 
@@ -51,7 +56,7 @@ FetchContent_MakeAvailable(luau)
 add_library(anteiku_core STATIC ${ANTEIKU_SOURCES})
 
 target_include_directories(anteiku_core PUBLIC include)
-target_link_libraries(anteiku_core PUBLIC kagune Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL nlohmann_json::nlohmann_json Luau.VM Luau.Compiler)
+target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL nlohmann_json::nlohmann_json Luau.VM Luau.Compiler)
 target_compile_options(anteiku_core PRIVATE -Wall -Wextra)
 target_compile_definitions(anteiku_core PRIVATE ANTEIKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 

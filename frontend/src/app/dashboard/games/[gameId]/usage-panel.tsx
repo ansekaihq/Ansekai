@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { bytes } from "@/lib/format";
+
 import styles from "./game.module.css";
 
 type Usage = {
@@ -18,27 +20,11 @@ type Usage = {
   };
   plugins: { runs: number; errors: number; micros: number; includedRuns: number; paidRuns: number; dollars: number; dollarsPerMillion: number };
   loops: { ticks: number; errors: number; micros: number; megabyteMinutes: number; dollars: number; dollarsPerMegabyteMinute: number };
+  files: { gameBytes: number; accountBytes: number; accountLimit: number; maxFileSize: number; downloadBytes: number; uploadBytes: number; dollars: number; dollarsPerGb: number };
 };
 
 const refreshMs = 15000;
 const warnAt = 80;
-const byteUnits: [string, number][] = [
-  ["GB", 1e9],
-  ["MB", 1e6],
-  ["KB", 1e3],
-];
-
-// Plans are sold in thousands, so a megabyte here is the same megabyte as on the plan page
-function bytes(value: number) {
-  for (const [unit, size] of byteUnits) {
-    // Right below a unit reads better as that unit, 999.8 MB would round to 1000 MB
-    if (value >= size * 0.9995) {
-      return `${(value / size).toFixed(value >= 100 * size ? 0 : 1).replace(/\.0$/, "")} ${unit}`;
-    }
-  }
-
-  return `${value} B`;
-}
 
 function dollars(value: number) {
   if (value === 0) {
@@ -99,7 +85,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
     return failed ? <p className={styles.error}>Couldn&apos;t load the usage. Try again.</p> : null;
   }
 
-  const { storage, realtime, plugins, loops } = usage;
+  const { storage, realtime, plugins, loops, files } = usage;
   const averageTick = loops.ticks > 0 ? loops.micros / loops.ticks / 1000 : 0;
   const average = plugins.runs > 0 ? plugins.micros / plugins.runs / 1000 : 0;
   const game = storage.playerData + storage.realtime;
@@ -162,6 +148,37 @@ export function UsagePanel({ gameId }: { gameId: string }) {
         </ul>
 
         <p className={styles.hint}>All games of your account share what the {plan} plan gives, this game takes {bytes(game)} of it.</p>
+      </section>
+
+      <section className={styles.card} aria-label="Files">
+        <div className={styles.cardHead}>
+          <h2>Files</h2>
+          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
+        </div>
+
+        <dl className={styles.traffic}>
+          <div>
+            <dt>Kept</dt>
+            <dd>{bytes(files.gameBytes)}</dd>
+            <small>
+              {bytes(files.accountBytes)} of {bytes(files.accountLimit)} in your account
+            </small>
+          </div>
+          <div>
+            <dt>Downloaded</dt>
+            <dd>{bytes(files.downloadBytes)}</dd>
+            <small>{dollars(files.dollars)}</small>
+          </div>
+          <div>
+            <dt>Uploaded</dt>
+            <dd>{bytes(files.uploadBytes)}</dd>
+            <small>Free</small>
+          </div>
+        </dl>
+
+        <p className={styles.hint}>
+          Keeping files is inside the plan, a file can be {bytes(files.maxFileSize)} at most. ${files.dollarsPerGb.toFixed(2)} for each GB that game clients download, uploads and the panel are free. Billing isn&apos;t connected yet, so nothing is charged.
+        </p>
       </section>
 
       <section className={styles.card} aria-label="Realtime traffic">

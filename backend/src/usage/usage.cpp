@@ -76,12 +76,14 @@ namespace
         const auto row = database.query("SELECT COALESCE(s.data_bytes, 0), COALESCE(s.realtime_bytes, 0), u.storage_bytes, u.plan, "
                                         "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), "
                                         "COALESCE(p.runs, 0), COALESCE(p.errors, 0), COALESCE(p.micros, 0), "
-                                        "COALESCE(l.ticks, 0), COALESCE(l.errors, 0), COALESCE(l.micros, 0), COALESCE(l.byte_seconds, 0) "
+                                        "COALESCE(l.ticks, 0), COALESCE(l.errors, 0), COALESCE(l.micros, 0), COALESCE(l.byte_seconds, 0), "
+                                        "COALESCE(s.file_bytes, 0), u.file_bytes, COALESCE(f.download_bytes, 0), COALESCE(f.upload_bytes, 0) "
                                         "FROM games g JOIN users u ON u.id = g.owner_id "
                                         "LEFT JOIN game_storage s ON s.game_id = g.id "
                                         "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
                                         "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
                                         "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                        "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
                                         "WHERE g.id = $1",
                                         {id})
                              .front();
@@ -94,6 +96,9 @@ namespace
         int64_t runs = std::stoll(*row[7]) + pending.runs;
         int64_t included_runs = anteiku::auth::find_plan(*row[3])->included_runs;
         int64_t paid_runs = std::max<int64_t>(runs - included_runs, 0);
+
+        int64_t downloads = std::stoll(*row[16]) + pending.file_downloads;
+        double download_cost = static_cast<double>(downloads) / kGigabyte * anteiku::usage::kFileDownloadDollarsPerGb;
 
         double megabyte_minutes = static_cast<double>(std::stoll(*row[13]) + pending.loop_byte_seconds) / kBytesInMegabyte / kSecondsInMinute;
 
@@ -126,7 +131,16 @@ namespace
                        {"micros", std::stoll(*row[12]) + pending.tick_micros},
                        {"megabyteMinutes", megabyte_minutes},
                        {"dollars", megabyte_minutes * anteiku::usage::kDollarsPerMegabyteMinute},
-                       {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}}};
+                       {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}},
+                     {"files",
+                      {{"gameBytes", std::stoll(*row[14])},
+                       {"accountBytes", std::stoll(*row[15])},
+                       {"accountLimit", anteiku::auth::find_plan(*row[3])->file_bytes},
+                       {"maxFileSize", anteiku::auth::find_plan(*row[3])->max_file_size},
+                       {"downloadBytes", downloads},
+                       {"uploadBytes", std::stoll(*row[17]) + pending.file_uploads},
+                       {"dollars", download_cost},
+                       {"dollarsPerGb", anteiku::usage::kFileDownloadDollarsPerGb}}}};
 
         return {.body = body.dump()};
     }
@@ -176,6 +190,18 @@ void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros)
     game.ticks++;
     game.tick_errors += failed ? 1 : 0;
     game.tick_micros += micros;
+}
+
+/**
+ * Count bytes of files that game clients moved
+ */
+void Meter::add_files(const std::string &game_id, int64_t downloaded, int64_t uploaded)
+{
+    std::scoped_lock lock(mutex_);
+    Traffic &game = games_[game_id];
+
+    game.file_downloads += downloaded;
+    game.file_uploads += uploaded;
 }
 
 /**
@@ -237,6 +263,12 @@ void Meter::flush(Database &database)
                            "errors = loop_usage.errors + EXCLUDED.errors, micros = loop_usage.micros + EXCLUDED.micros, "
                            "byte_seconds = loop_usage.byte_seconds + EXCLUDED.byte_seconds",
                            {game->first, std::to_string(game->second.ticks), std::to_string(game->second.tick_errors), std::to_string(game->second.tick_micros), std::to_string(game->second.loop_byte_seconds)});
+
+            database.query("INSERT INTO storage_usage (game_id, month, download_bytes, upload_bytes) "
+                           "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint FROM games WHERE id = $1 "
+                           "ON CONFLICT (game_id, month) DO UPDATE SET download_bytes = storage_usage.download_bytes + EXCLUDED.download_bytes, "
+                           "upload_bytes = storage_usage.upload_bytes + EXCLUDED.upload_bytes",
+                           {game->first, std::to_string(game->second.file_downloads), std::to_string(game->second.file_uploads)});
         }
         catch (...)
         {
@@ -254,6 +286,8 @@ void Meter::flush(Database &database)
                 games_[game->first].tick_errors += game->second.tick_errors;
                 games_[game->first].tick_micros += game->second.tick_micros;
                 games_[game->first].loop_byte_seconds += game->second.loop_byte_seconds;
+                games_[game->first].file_downloads += game->second.file_downloads;
+                games_[game->first].file_uploads += game->second.file_uploads;
             }
 
             throw;

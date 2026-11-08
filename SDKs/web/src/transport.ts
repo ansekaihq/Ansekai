@@ -64,6 +64,11 @@ const routes: Record<string, Route> = {
   "realtime.delete": { path: "/api/realtime/delete", verb: "POST" },
   "realtime.sync": { path: "/api/realtime/sync", verb: "POST" },
   "plugins.call": { path: "/api/plugins/call", verb: "POST" },
+  "storage.info": { path: "/api/storage/info", verb: "POST" },
+  "storage.list": { path: "/api/storage/list", verb: "POST" },
+  "storage.url": { path: "/api/storage/url", verb: "POST" },
+  "storage.update": { path: "/api/storage/update", verb: "POST" },
+  "storage.delete": { path: "/api/storage/delete", verb: "POST" },
 };
 
 export function httpTransport(options: HttpOptions): Transport {

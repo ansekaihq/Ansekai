@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 
 #include <algorithm>
+#include <expected>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -28,6 +29,7 @@ using Request = anteiku::http::Request;
 using Response = anteiku::http::Response;
 using ParseStatus = anteiku::http::ParseStatus;
 using Sockets = anteiku::http::Sockets;
+using Exchange = anteiku::http::Exchange;
 using Frame = anteiku::http::Frame;
 using FrameStatus = anteiku::http::FrameStatus;
 using Opcode = anteiku::http::Opcode;
@@ -45,6 +47,11 @@ using kagune::net::tcp::WriteResult;
 constexpr unsigned kEntries = 256;
 constexpr unsigned kMaxWorkers = 16;
 constexpr std::size_t kMaxPending = 2 * anteiku::http::kMaxLargeRequestSize; // Bytes that wait while a request runs
+constexpr std::size_t kMaxStreamPending = 16 * 1024 * 1024; // Body bytes that wait for the disk, a faster client loses the connection
+constexpr std::size_t kStreamPiece = 1024 * 1024;            // Most bytes that go to an exchange at once
+constexpr std::size_t kStreamHighWater = 1024 * 1024;        // An answer waits for the peer above this
+constexpr std::size_t kStreamLowWater = 256 * 1024;
+constexpr uint64_t kMaxDiscard = 256 * 1024 * 1024; // A refused body is read to the end up to this, proxies break on a connection that closes under them
 constexpr std::string_view kSocketPath = "/api/socket";
 constexpr std::string_view kSocketVersion = "13";
 
@@ -62,6 +69,13 @@ namespace
         std::string game_id = {}; // Filled in when this became a WebSocket
         std::string message = {}; // Frames of a message that isn't whole yet
         std::shared_ptr<anteiku::realtime::Channel> channel = nullptr; // Only a WebSocket has one
+        std::shared_ptr<Exchange> exchange = nullptr; // A streaming request runs
+        uint64_t body_left = 0;    // Bytes of its body that didn't go to it yet
+        uint64_t answer_left = 0;  // Bytes of its answer that didn't go out yet
+        bool feeding = false;      // A call of the exchange didn't answer yet
+        bool answering = false;    // The head of its answer went out
+        bool stream_keep_alive = false;
+        bool draining = false;     // A refused body is thrown away, the connection closes after it
     };
 
     // Everything of a network thread, ids are never reused so a late answer can't reach a new connection
@@ -214,6 +228,297 @@ namespace
         if (!accepted)
         {
             connection.busy = false;
+            respond(worker, id, anteiku::http::error_response(503, "busy"), false);
+        }
+    }
+
+    // Close after the last bytes, or go on with the next request
+    void end_stream(Worker &worker, uint64_t id, bool keep_alive)
+    {
+        Connection &connection = worker.connections.at(id);
+
+        connection.exchange.reset();
+        connection.busy = false;
+        connection.feeding = false;
+        connection.answering = false;
+
+        if (!keep_alive)
+        {
+            if (connection.tls)
+            {
+                connection.tls->close();
+
+                if (!send_raw(worker, id, connection.tls->output()))
+                {
+                    return;
+                }
+            }
+
+            connection.closing = true;
+            connection.stream.shutdown([&worker, id](WriteResult)
+            {
+                worker.connections.erase(id);
+            });
+
+            return;
+        }
+
+        serve(worker, id);
+    }
+
+    // Throw away the bytes of a refused body, then close
+    void drain_body(Worker &worker, uint64_t id)
+    {
+        Connection &connection = worker.connections.at(id);
+        std::size_t take = static_cast<std::size_t>(std::min<uint64_t>(connection.pending.size(), connection.body_left));
+
+        connection.pending.erase(0, take);
+        connection.body_left -= take;
+
+        if (connection.body_left == 0)
+        {
+            connection.draining = false;
+            end_stream(worker, id, false);
+        }
+    }
+
+    // Send the answer of an exchange in pieces, it waits whenever the peer reads slower
+    void pull_answer(Worker &worker, uint64_t id)
+    {
+        auto found = worker.connections.find(id);
+
+        if (found == worker.connections.end() || !found->second.answering || found->second.feeding)
+        {
+            return;
+        }
+
+        Connection &connection = found->second;
+
+        if (connection.answer_left == 0)
+        {
+            end_stream(worker, id, connection.stream_keep_alive);
+            return;
+        }
+
+        if (!connection.stream.writable())
+        {
+            return;
+        }
+
+        connection.feeding = true;
+        connection.exchange->read([&worker, id](std::string_view piece)
+        {
+            auto found = worker.connections.find(id);
+
+            if (found == worker.connections.end())
+            {
+                return;
+            }
+
+            Connection &connection = found->second;
+
+            // The length went out in the head, a shorter answer can only end with the connection
+            if (piece.empty() || piece.size() > connection.answer_left)
+            {
+                worker.connections.erase(id);
+                return;
+            }
+
+            connection.feeding = false;
+            connection.answer_left -= piece.size();
+
+            if (!send_bytes(worker, id, piece))
+            {
+                return;
+            }
+
+            // A piece from memory can answer at once, the next one waits for the loop so the stack doesn't grow
+            worker.loop.next_tick([&worker, id] { pull_answer(worker, id); });
+        });
+    }
+
+    void send_answer(Worker &worker, uint64_t id, Response response)
+    {
+        Connection &connection = worker.connections.at(id);
+        bool keep_alive = connection.stream_keep_alive && connection.body_left == 0;
+
+        if (!response.length)
+        {
+            connection.exchange.reset();
+            connection.busy = false;
+            connection.feeding = false;
+            respond(worker, id, response, keep_alive);
+
+            if (keep_alive && worker.connections.contains(id))
+            {
+                serve(worker, id);
+            }
+
+            return;
+        }
+
+        connection.stream_keep_alive = keep_alive;
+        connection.answer_left = *response.length;
+        connection.answering = true;
+
+        if (!send_bytes(worker, id, anteiku::http::response_head(response, keep_alive)))
+        {
+            return;
+        }
+
+        pull_answer(worker, id);
+    }
+
+    // Give the waiting body bytes to the exchange, then ask for its answer
+    void pump_stream(Worker &worker, uint64_t id)
+    {
+        Connection &connection = worker.connections.at(id);
+
+        if (!connection.exchange || connection.feeding || connection.answering)
+        {
+            return;
+        }
+
+        if (connection.body_left > 0)
+        {
+            if (connection.pending.empty())
+            {
+                return;
+            }
+
+            std::size_t take = static_cast<std::size_t>(std::min<uint64_t>({connection.pending.size(), connection.body_left, kStreamPiece}));
+            std::string piece = connection.pending.substr(0, take);
+
+            connection.pending.erase(0, take);
+            connection.body_left -= take;
+            connection.feeding = true;
+
+            connection.exchange->write(std::move(piece), [&worker, id](bool more)
+            {
+                auto found = worker.connections.find(id);
+
+                if (found == worker.connections.end())
+                {
+                    return;
+                }
+
+                found->second.feeding = false;
+
+                // The rest of the body can't be read, the answer closes the connection
+                if (!more)
+                {
+                    found->second.stream_keep_alive = false;
+                    found->second.body_left = 0;
+                    found->second.pending.clear();
+                }
+
+                pump_stream(worker, id);
+            });
+
+            return;
+        }
+
+        connection.feeding = true;
+        connection.exchange->finish([&worker, id](Response response)
+        {
+            auto found = worker.connections.find(id);
+
+            if (found == worker.connections.end())
+            {
+                return;
+            }
+
+            found->second.feeding = false;
+            send_answer(worker, id, std::move(response));
+        });
+    }
+
+    // Ask the route on the thread pool, the body waits in the pending bytes meanwhile
+    void open_stream(Worker &worker, uint64_t id, const anteiku::http::Route &route, std::string_view head, uint64_t body_size)
+    {
+        Connection &connection = worker.connections.at(id);
+        auto copy = std::make_shared<std::string>(head);
+
+        connection.busy = true;
+        connection.body_left = body_size;
+
+        bool accepted = worker.blocking.submit([&worker, &route, id, copy, body_size, secure = connection.tls != nullptr, peer = connection.peer]
+        {
+            Request request;
+            uint64_t size = 0;
+            anteiku::http::parse_head(*copy, request, size);
+            request.secure = secure;
+            request.peer = peer;
+
+            bool keep_alive = request.keep_alive();
+            std::expected<std::shared_ptr<Exchange>, Response> opened = std::unexpected(anteiku::http::error_response(500, "internal_error"));
+
+            try
+            {
+                opened = route.open(request, body_size, {worker.loop, worker.blocking});
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << request.method << " " << request.path << " failed: " << error.what() << std::endl;
+            }
+
+            auto result = std::make_shared<decltype(opened)>(std::move(opened));
+
+            worker.loop.post([&worker, id, result, keep_alive]
+            {
+                auto found = worker.connections.find(id);
+
+                if (found == worker.connections.end())
+                {
+                    return;
+                }
+
+                Connection &connection = found->second;
+
+                // A proxy that is still sending fails on a connection that closes under it, so the answer goes now and the body is read to the bin
+                if (!*result && connection.body_left > 0 && connection.body_left <= kMaxDiscard)
+                {
+                    const Response &refusal = result->error();
+
+                    connection.draining = true;
+
+                    if (send_bytes(worker, id, anteiku::http::response_head(refusal, false)) && send_bytes(worker, id, refusal.body))
+                    {
+                        drain_body(worker, id);
+                    }
+
+                    return;
+                }
+
+                // The body was never read, the bytes after it can't be trusted
+                if (!*result)
+                {
+                    bool clean = keep_alive && connection.body_left == 0;
+
+                    connection.busy = false;
+                    connection.body_left = 0;
+                    respond(worker, id, result->error(), clean);
+
+                    if (clean && worker.connections.contains(id))
+                    {
+                        serve(worker, id);
+                    }
+
+                    return;
+                }
+
+                connection.exchange = std::move(**result);
+                connection.stream_keep_alive = keep_alive;
+                connection.stream.set_write_limits(kStreamHighWater, kStreamLowWater);
+                connection.stream.on_drain([&worker, id] { pull_answer(worker, id); });
+                pump_stream(worker, id);
+            });
+        });
+
+        if (!accepted)
+        {
+            connection.busy = false;
+            connection.body_left = 0;
             respond(worker, id, anteiku::http::error_response(503, "busy"), false);
         }
     }
@@ -442,6 +747,28 @@ namespace
             std::string_view data = std::string_view(connection.pending).substr(done);
 
             Request request;
+            uint64_t body_size = 0;
+            auto head = anteiku::http::parse_head(data, request, body_size);
+
+            // A streaming route takes its body in pieces, so the size limit of the others doesn't stop it
+            if (head.status == ParseStatus::Done)
+            {
+                const auto *route = worker.router.find(request);
+
+                if (route != nullptr && route->mode == RouteMode::Stream)
+                {
+                    open_stream(worker, id, *route, data.substr(0, head.consumed), body_size);
+
+                    if (!worker.connections.contains(id) || connection.closing)
+                    {
+                        return;
+                    }
+
+                    done += head.consumed;
+                    break;
+                }
+            }
+
             auto result = anteiku::http::parse_request(data, request);
 
             if (result.status == ParseStatus::Incomplete)
@@ -640,13 +967,21 @@ void Server::work()
                 connection.pending += data->data();
             }
 
-            if (connection.pending.size() > kMaxPending)
+            if (connection.pending.size() > (connection.body_left > 0 ? kMaxStreamPending : kMaxPending))
             {
                 worker.connections.erase(id);
                 return;
             }
 
-            if (!connection.busy)
+            if (connection.exchange)
+            {
+                pump_stream(worker, id);
+            }
+            else if (connection.draining)
+            {
+                drain_body(worker, id);
+            }
+            else if (!connection.busy)
             {
                 serve(worker, id);
             }

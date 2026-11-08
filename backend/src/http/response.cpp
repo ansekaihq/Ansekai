@@ -65,7 +65,7 @@ std::string anteiku::http::response_head(const Response &response, bool keep_ali
                                    "Content-Length: {}\r\n"
                                    "Connection: {}\r\n",
                                    response.status, status_text(response.status), response.content_type,
-                                   response.body.size(), keep_alive ? "keep-alive" : "close");
+                                   response.length.value_or(response.body.size()), keep_alive ? "keep-alive" : "close");
 
     for (const auto &[name, value] : response.headers)
     {

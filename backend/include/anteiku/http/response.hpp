@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,9 +12,10 @@ namespace anteiku::http
     struct Response
     {
         int status = 200;
-        std::string_view content_type = "application/json";
+        std::string content_type = "application/json";
         std::string body = {};
         std::vector<std::pair<std::string, std::string>> headers = {};
+        std::optional<uint64_t> length = std::nullopt; // Only a streaming route sets it, its body comes in pieces after the head
     };
 
     // Make a response with a JSON error, code is for programs and it has no spaces

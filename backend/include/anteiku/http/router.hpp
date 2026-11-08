@@ -2,6 +2,7 @@
 
 #include "anteiku/http/request.hpp"
 #include "anteiku/http/response.hpp"
+#include "anteiku/http/stream.hpp"
 
 #include <functional>
 #include <string>
@@ -15,7 +16,8 @@ namespace anteiku::http
     enum class RouteMode
     {
         Inline,  // Runs on the network thread, it must never wait for anything
-        Blocking // Runs on the thread pool, it can use the database or hash a password
+        Blocking, // Runs on the thread pool, it can use the database or hash a password
+        Stream    // Opens on the thread pool, then its body and answer move in pieces on the network thread
     };
 
     struct Route
@@ -24,6 +26,7 @@ namespace anteiku::http
         std::string path;
         Handler handler;
         RouteMode mode;
+        StreamOpen open = {}; // Only a streaming route has it
     };
 
     // Finds the handler of a request, routes are added before the server starts and only read after it
@@ -32,6 +35,9 @@ namespace anteiku::http
     public:
         // Add a route
         void add(std::string_view method, std::string_view path, Handler handler, RouteMode mode = RouteMode::Inline);
+
+        // Add a route that streams its body or its answer
+        void add_stream(std::string_view method, std::string_view path, StreamOpen open);
 
         // Get the route of a request
         const Route *find(const Request &request) const;

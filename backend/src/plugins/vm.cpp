@@ -3,6 +3,8 @@
 #include "anteiku/data/data.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/storage/routes.hpp"
+#include "anteiku/storage/storage.hpp"
 
 #include "Luau/Compiler.h"
 #include "lua.h"
@@ -80,6 +82,7 @@ namespace
         std::vector<Handler> handlers;
         std::map<std::string, int> references; // Functions of the handlers
         std::optional<anteiku::players::GameAccess> realtime; // Its rules, read once when a run needs them
+        std::optional<anteiku::players::GameAccess> storage;
         std::vector<std::string> logs;
     };
 
@@ -518,6 +521,113 @@ namespace
         return 1;
     }
 
+    json storage_call(Context &context, std::string_view method, const json &params, bool missing_is_nil)
+    {
+        if (!context.storage)
+        {
+            context.storage = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), context.access->game_id, "storage");
+        }
+
+        auto answer = anteiku::storage::server_call(*context.storage, method, params);
+        json body = json::parse(answer.body);
+
+        if (answer.status >= 400 && !(missing_is_nil && body.value("error", "") == "file_not_found"))
+        {
+            throw ApiError(body.value("error", "server_error"));
+        }
+
+        return body;
+    }
+
+    int storage_info(lua_State *state, Context &context)
+    {
+        json body = storage_call(context, "storage.info", {{"id", text_argument(state, 1)}}, true);
+
+        if (body.contains("file"))
+        {
+            push_json(state, body["file"]);
+        }
+        else
+        {
+            lua_pushnil(state);
+        }
+
+        return 1;
+    }
+
+    int storage_list(lua_State *state, Context &context)
+    {
+        json params = json::object();
+
+        if (lua_isstring(state, 1))
+        {
+            params["playerId"] = text_argument(state, 1);
+        }
+
+        if (lua_isstring(state, 2))
+        {
+            params["after"] = text_argument(state, 2);
+        }
+
+        push_json(state, storage_call(context, "storage.list", params, false));
+
+        return 1;
+    }
+
+    // Bytes come back as a Luau string, a string holds any bytes
+    int storage_read(lua_State *state, Context &context)
+    {
+        json body = storage_call(context, "storage.info", {{"id", text_argument(state, 1)}}, true);
+
+        if (!body.contains("file"))
+        {
+            lua_pushnil(state);
+            return 1;
+        }
+
+        if (body["file"]["size"].get<int64_t>() > static_cast<int64_t>(anteiku::storage::kMaxReadSize))
+        {
+            throw ApiError("file_too_large");
+        }
+
+        auto file = anteiku::storage::find_file(anteiku::db::thread_connection(), body["file"]["id"].get<std::string>());
+        auto bytes = file ? anteiku::storage::read_bytes(*file) : std::nullopt;
+
+        if (!bytes)
+        {
+            throw ApiError("storage_failed");
+        }
+
+        lua_pushlstring(state, bytes->data(), bytes->size());
+
+        return 1;
+    }
+
+    int storage_url(lua_State *state, Context &context)
+    {
+        json body = storage_call(context, "storage.url", {{"id", text_argument(state, 1)}, {"expiresIn", static_cast<int64_t>(luaL_optnumber(state, 2, anteiku::storage::kDefaultUrlSeconds))}}, false);
+
+        lua_pushstring(state, body["url"].get<std::string>().c_str());
+
+        return 1;
+    }
+
+    int storage_set_access(lua_State *state, Context &context)
+    {
+        storage_call(context, "storage.update", {{"id", text_argument(state, 1)}, {"access", text_argument(state, 2)}}, false);
+
+        return 0;
+    }
+
+    int storage_delete(lua_State *state, Context &context)
+    {
+        json body = storage_call(context, "storage.delete", {{"id", text_argument(state, 1)}}, true);
+
+        lua_pushboolean(state, body.contains("error") ? 0 : 1);
+
+        return 1;
+    }
+
     // Every call into the server passes here, the time spent waiting for the database isn't the code's fault
     template <int (*Function)(lua_State *, Context &)>
     int api_call(lua_State *state)
@@ -762,7 +872,7 @@ namespace
         lua_pushcfunction(state, write_log, "print");
         lua_setglobal(state, "print");
 
-        lua_createtable(state, 0, 11);
+        lua_createtable(state, 0, 12);
         add_function(state, "rpc", add_rpc);
         add_function(state, "on", add_hook);
         add_function(state, "every", add_job);
@@ -788,6 +898,16 @@ namespace
         add_function(state, "delete", api_call<realtime_delete>);
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "realtime");
+
+        lua_createtable(state, 0, 6);
+        add_function(state, "info", api_call<storage_info>);
+        add_function(state, "list", api_call<storage_list>);
+        add_function(state, "read", api_call<storage_read>);
+        add_function(state, "url", api_call<storage_url>);
+        add_function(state, "setAccess", api_call<storage_set_access>);
+        add_function(state, "delete", api_call<storage_delete>);
+        lua_setreadonly(state, -1, 1);
+        lua_setfield(state, -2, "storage");
 
         lua_setglobal(state, "anteiku");
 

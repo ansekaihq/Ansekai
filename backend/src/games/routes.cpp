@@ -195,7 +195,7 @@ namespace
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", auth}, {"data", module_json(game->data)}, {"realtime", module_json(game->realtime)}, {"plugins", module_json(game->plugins)}}},
+                     {"modules", {{"auth", auth}, {"data", module_json(game->data)}, {"realtime", module_json(game->realtime)}, {"plugins", module_json(game->plugins)}, {"storage", module_json(game->storage)}}},
                      {"authMethods", {{"emailPassword", game->email_password}}},
                      {"sdks", game->sdks}};
 

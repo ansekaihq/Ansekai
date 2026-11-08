@@ -227,11 +227,13 @@ namespace
 } // namespace
 
 /**
- * Read the first request of the bytes
+ * Read only the line and the headers
  */
-ParseResult anteiku::http::parse_request(std::string_view data, Request &request)
+ParseResult anteiku::http::parse_head(std::string_view data, Request &request, uint64_t &body_size)
 {
     std::size_t header_end = data.find(kHeaderEnd);
+
+    body_size = 0;
 
     if (header_end == std::string_view::npos)
     {
@@ -259,7 +261,6 @@ ParseResult anteiku::http::parse_request(std::string_view data, Request &request
         return {ParseStatus::Unsupported, 0};
     }
 
-    std::size_t body_size = 0;
     std::string_view length = request.header("Content-Length");
 
     if (!length.empty())
@@ -272,8 +273,23 @@ ParseResult anteiku::http::parse_request(std::string_view data, Request &request
         }
     }
 
-    std::size_t body_start = header_end + kHeaderEnd.size();
+    return {ParseStatus::Done, header_end + kHeaderEnd.size()};
+}
 
+/**
+ * Read the first request of the bytes
+ */
+ParseResult anteiku::http::parse_request(std::string_view data, Request &request)
+{
+    uint64_t body_size = 0;
+    ParseResult head = parse_head(data, request, body_size);
+
+    if (head.status != ParseStatus::Done)
+    {
+        return head;
+    }
+
+    std::size_t body_start = head.consumed;
     std::size_t limit = size_limit(data);
 
     if (body_size > limit - std::min(body_start, limit))
