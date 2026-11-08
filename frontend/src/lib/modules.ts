@@ -1,13 +1,20 @@
 import type { DataAccess, ModuleDelivery, ModuleEncryption, ModuleKeyExchange, ModuleMode, ModuleToken, RealtimeAccess, StorageAccess } from "@/lib/auth";
 
+// Parts of the menu, a module names the one it sits in
+export const moduleGroups = [
+  { id: "auth", label: "Auth" },
+  { id: "storage", label: "Storage" },
+  { id: "server", label: "Server" },
+] as const;
+
 // The menu of a game, every new module adds a line here
-export const gameModules: { id: string; label: string; path: string; deliveries: ModuleDelivery[] }[] = [
-  { id: "auth", label: "Auth", path: "/auth", deliveries: ["reliable", "reliable_unordered"] },
-  { id: "data", label: "Player Data", path: "/data", deliveries: ["reliable", "reliable_unordered"] },
-  { id: "realtime", label: "Realtime Database", path: "/realtime", deliveries: ["reliable", "reliable_unordered"] },
-  { id: "plugins", label: "Plugins", path: "/plugins", deliveries: ["reliable", "reliable_unordered"] },
-  { id: "storage", label: "Storage", path: "/storage", deliveries: ["reliable", "reliable_unordered"] },
-  { id: "loops", label: "Loops", path: "/loops", deliveries: [] },
+export const gameModules: { id: string; label: string; path: string; group: (typeof moduleGroups)[number]["id"]; deliveries: ModuleDelivery[] }[] = [
+  { id: "auth", label: "Authentication", path: "/auth", group: "auth", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "data", label: "Player Data", path: "/data", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "realtime", label: "Realtime Database", path: "/realtime", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "storage", label: "Files", path: "/storage", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "plugins", label: "Plugins", path: "/plugins", group: "server", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "loops", label: "Loops", path: "/loops", group: "server", deliveries: [] },
 ];
 
 export const modes: { id: ModuleMode; label: string; text: string }[] = [
