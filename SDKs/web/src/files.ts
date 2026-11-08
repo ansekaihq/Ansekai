@@ -11,19 +11,28 @@ export type StoredFile = {
   size: number;
   etag: string; // SHA-256 of the bytes
   access: FileAccess;
+  folder: string; // Like avatars/2026, empty is the root
   ownerId: string | null; // Null for a file of the panel or of a plugin
   createdAt: string;
   updatedAt: string;
 };
 
+export type StoredFolder = {
+  name: string;
+  path: string;
+  files: number; // At any depth inside it
+  bytes: number;
+};
+
 export type FilePage = {
   files: StoredFile[];
+  folders: StoredFolder[]; // Right under the folder of the list, only on the first page
   next: string | null; // Pass as after for the next page
 };
 
 export type FileBody = Blob | ArrayBuffer | ArrayBufferView | string;
 
-type UploadOptions = { name: string; contentType?: string; access?: FileAccess };
+type UploadOptions = { name: string; contentType?: string; access?: FileAccess; folder?: string };
 type ReplaceOptions = { name?: string; contentType?: string };
 type Transfer = { signal?: AbortSignal }; // Bytes take as long as they take, only a signal stops them
 
@@ -43,6 +52,10 @@ export class Storage {
 
     if (options.access) {
       query.set("access", options.access);
+    }
+
+    if (options.folder) {
+      query.set("folder", options.folder);
     }
 
     return this.send(query, body, options.contentType, options.signal);
@@ -86,14 +99,19 @@ export class Storage {
     }
   }
 
-  // Read the files of the signed in player from the newest, playerId shows what another player shares
-  list(options: { playerId?: string; after?: string; limit?: number } = {}): Promise<FilePage> {
+  // Read the files of the signed in player from the newest, folder opens one folder ("" is the root) and without it every folder counts
+  list(options: { folder?: string; playerId?: string; after?: string; limit?: number } = {}): Promise<FilePage> {
     return this.auth.call("storage.list", options) as Promise<FilePage>;
   }
 
-  // Rename a file or change who reads it
-  async update(id: string, changes: { name?: string; access?: FileAccess }): Promise<StoredFile> {
+  // Rename a file, change who reads it or move it to another folder
+  async update(id: string, changes: { name?: string; access?: FileAccess; folder?: string }): Promise<StoredFile> {
     return ((await this.auth.call("storage.update", { id, ...changes })) as { file: StoredFile }).file;
+  }
+
+  // Move a file to another folder, its id stays
+  move(id: string, folder: string): Promise<StoredFile> {
+    return this.update(id, { folder });
   }
 
   // Delete a file, its id never comes back

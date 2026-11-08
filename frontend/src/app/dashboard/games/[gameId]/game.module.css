@@ -2936,3 +2936,116 @@ a.pluginCard:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Folders of Storage */
+.fileModalHead {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin: -0.35rem -0.35rem 0.9rem 0;
+}
+
+.fileModalHead h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 1.15rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileCrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+  font-size: 0.92rem;
+}
+
+.fileCrumbs span {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.fileCrumbs i {
+  color: var(--ink-soft);
+  font-style: normal;
+}
+
+.fileCrumbs button {
+  max-width: 14rem;
+  overflow: hidden;
+  padding: 0.3rem 0.65rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fileCrumbs button:hover {
+  background: var(--page);
+  color: var(--ink);
+}
+
+.fileCrumbs button[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.fileTable .fileTarget,
+.fileCrumbs .fileTarget {
+  background: #efeaf8;
+  box-shadow: 0 0 0 2px var(--brand) inset;
+}
+
+.folderKind {
+  background: #efeaf8;
+  color: #5b4a94;
+  font-size: 1.1rem;
+}
+
+.folderItem {
+  position: relative;
+}
+
+.folderEdit {
+  position: absolute;
+  top: 50%;
+  right: 0.6rem;
+  width: 2.2rem;
+  height: 2.2rem;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 160ms ease, background 160ms ease;
+}
+
+.folderItem:hover .folderEdit,
+.folderEdit:focus-visible {
+  opacity: 1;
+}
+
+.folderEdit:hover {
+  background: var(--card);
+  color: var(--ink);
+}
+
+@media (hover: none) {
+  .folderEdit {
+    opacity: 1;
+  }
+}

@@ -2876,9 +2876,45 @@ end)
     check(usage["gameBytes"] == len(big) + 10 + 0 and usage["accountLimit"] == 1000000000 and usage["downloadBytes"] >= 3 * len(big), f"the usage of files, got {usage}")
     check(usage["dollars"] > 0 and usage["dollarsPerGb"] == 0.08, "downloads cost money")
 
+    # Folders, a file keeps its id when it moves
+    check(upload(b"x", "bad.txt", extra="&folder=a/../b")[0] == 400, "no steps up in folders")
+    check(upload(b"x", "bad.txt", extra="&folder=" + "/".join(["f"] * 17))[0] == 400, "folders have a depth")
+    status, body = upload(b"lvl", "one.dat", who=bob, extra="&folder=/levels/forest/")
+    check(status == 201 and body["file"]["folder"] == "levels/forest", "an upload into a folder, slashes at the ends go away")
+    forest = body["file"]
+    upload(b"lvl2", "two.dat", who=bob, extra="&folder=levels")
+    upload(b"root", "three.dat", who=bob)
+    listing = files("list", {"folder": ""}, bob)[1]
+    check([entry["name"] for entry in listing["files"]] == ["three.dat"] and listing["folders"] == [{"name": "levels", "path": "levels", "files": 2, "bytes": 7}], "the root shows its files and folders")
+    listing = files("list", {"folder": "levels"}, bob)[1]
+    check([entry["name"] for entry in listing["files"]] == ["two.dat"] and [folder["path"] for folder in listing["folders"]] == ["levels/forest"], "one folder down")
+    check(len(files("list", {}, bob)[1]["files"]) == 3, "without a folder every folder counts")
+    check(files("list", {"folder": "a/../b"}, bob)[0] == 400, "a bad folder in a list")
+    moved = files("update", {"id": forest["id"], "folder": "maps"}, bob)[1]["file"]
+    check(moved["id"] == forest["id"] and moved["folder"] == "maps" and download(forest["id"], who=bob)[2] == b"lvl", "a moved file keeps its id and bytes")
+
+    def folder(path, body):
+        status, _, text = call("POST", f"/api/game/storage/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    check(folder("folder", {"path": "art/empty"})[0] == 201, "the panel makes an empty folder")
+    check(folder("folder", {"path": "../x"})[0] == 400, "not a bad one")
+    check(call("POST", "/api/game/storage/folder", {"gameId": game_id, "path": "x"}, cookie=stranger)[0] == 404, "not in a game of someone else")
+    root = json.loads(call("GET", f"/api/game/storage?id={game_id}&folder=", cookie=owner)[2])
+    check([entry["path"] for entry in root["folders"]] == ["art", "levels", "maps"], f"the panel sees every folder, got {root['folders']}")
+    check(files("list", {"folder": ""}, bob)[1]["folders"][0]["path"] == "levels" and len(files("list", {"folder": ""}, bob)[1]["folders"]) == 2, "a player doesn't see empty folders of the panel")
+    check(folder("folder/move", {"from": "levels", "to": "levels/inner"})[0] == 400, "a folder can't move into itself")
+    check(folder("folder/move", {"from": "levels", "to": "worlds"})[0] == 200, "move a folder")
+    check(json.loads(call("GET", f"/api/game/storage?id={game_id}&folder=worlds", cookie=owner)[2])["files"][0]["name"] == "two.dat", "its files went along")
+    check(folder("folder/move", {"from": "art", "to": "pictures"})[0] == 200, "an empty folder moves too")
+    status, body = folder("folder/delete", {"path": "worlds"})
+    check(status == 200 and body["files"] == 1, "delete a folder with its files")
+    root = json.loads(call("GET", f"/api/game/storage?id={game_id}&folder=", cookie=owner)[2])
+    check([entry["path"] for entry in root["folders"]] == ["maps", "pictures"], "what is left")
+
     # Deleting a player takes the files along
     check(call("POST", "/api/game/player/delete", {"gameId": game_id, "playerId": alice_id}, cookie=owner)[0] == 200, "delete the player")
-    check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == "0", "the files and their room go with the player")
+    check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == sql(f"SELECT COALESCE(sum(size), 0) FROM storage_files WHERE game_id = '{game_id}'"), "the files and their room go with the player")
 
 
 def main():

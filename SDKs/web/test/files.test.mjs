@@ -78,7 +78,7 @@ test("links carry the address of the server", async () => {
 });
 
 test("changes need a player", async () => {
-  const { anteiku, calls } = client({ "/api/storage/update": { body: { file } }, "/api/storage/list": { body: { files: [file], next: null } } });
+  const { anteiku, calls } = client({ "/api/storage/update": { body: { file } }, "/api/storage/list": { body: { files: [file], next: null } }, "/api/storage/upload": { status: 201, body: { file } } });
 
   await assert.rejects(anteiku.storage.delete(file.id), { code: "not_signed_in" });
   await anteiku.auth.login("hero@example.com", "a good password");
@@ -86,4 +86,10 @@ test("changes need a player", async () => {
   assert.deepEqual(await anteiku.storage.update(file.id, { access: "players" }), file);
   assert.deepEqual(JSON.parse(calls.at(-1).body), { id: file.id, access: "players" });
   assert.deepEqual(await anteiku.storage.list({ limit: 10 }), { files: [file], next: null });
+
+  await anteiku.storage.move(file.id, "levels/forest");
+  assert.deepEqual(JSON.parse(calls.at(-1).body), { id: file.id, folder: "levels/forest" });
+
+  await anteiku.storage.upload("x", { name: "a.txt", folder: "levels" });
+  assert.equal(calls.at(-1).query.folder, "levels");
 });

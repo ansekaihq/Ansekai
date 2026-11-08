@@ -569,6 +569,11 @@ namespace
             params["after"] = text_argument(state, 2);
         }
 
+        if (lua_isstring(state, 3))
+        {
+            params["folder"] = text_argument(state, 3);
+        }
+
         push_json(state, storage_call(context, "storage.list", params, false));
 
         return 1;

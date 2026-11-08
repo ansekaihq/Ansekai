@@ -37,6 +37,7 @@ using anteiku::players::Player;
 using anteiku::players::SessionState;
 using anteiku::storage::Commit;
 using anteiku::storage::File;
+using anteiku::storage::Folder;
 using anteiku::storage::NewFile;
 using anteiku::storage::Settings;
 using json = nlohmann::json;
@@ -129,9 +130,10 @@ namespace
         return std::nullopt;
     }
 
-    Response page_json(const anteiku::storage::FilePage &page, const std::function<bool(const File &)> &shown)
+    Response page_json(const anteiku::storage::FilePage &page, const std::function<bool(const File &)> &shown, const std::vector<anteiku::storage::Folder> &folders)
     {
         json files = json::array();
+        json children = json::array();
 
         for (const File &file : page.files)
         {
@@ -141,7 +143,27 @@ namespace
             }
         }
 
-        return {.body = json{{"files", files}, {"next", page.next.empty() ? json(nullptr) : json(page.next)}}.dump()};
+        for (const auto &folder : folders)
+        {
+            children.push_back(anteiku::storage::folder_json(folder));
+        }
+
+        return {.body = json{{"files", files}, {"folders", children}, {"next", page.next.empty() ? json(nullptr) : json(page.next)}}.dump()};
+    }
+
+    // No folder in a list means every folder, an empty one means the root
+    bool folder_param(const json &params, std::optional<std::string> &folder)
+    {
+        auto field = params.find("folder");
+
+        if (field == params.end() || field->is_null())
+        {
+            return true;
+        }
+
+        folder = field->is_string() ? anteiku::storage::clean_folder(field->get<std::string>()) : std::nullopt;
+
+        return folder.has_value();
     }
 
     Response url_json(const File &file, const json &params)
@@ -161,6 +183,12 @@ namespace
     {
         auto name = optional_text(params, "name");
         auto access = optional_text(params, "access");
+        std::optional<std::string> folder;
+
+        if (!folder_param(params, folder))
+        {
+            return error_response(400, "invalid_folder");
+        }
 
         if (name && !anteiku::storage::valid_name(*name))
         {
@@ -174,7 +202,7 @@ namespace
 
         File changed;
 
-        if (!anteiku::storage::update_file(anteiku::db::thread_connection(), game_id, file.id, name, access, changed))
+        if (!anteiku::storage::update_file(anteiku::db::thread_connection(), game_id, file.id, name, access, folder, changed))
         {
             return error_response(404, "file_not_found");
         }
@@ -587,6 +615,15 @@ namespace
         file.game_id = caller->game_id;
         file.name = request.query_value("name");
         file.access = request.query_value("access");
+
+        auto folder = anteiku::storage::clean_folder(request.query_value("folder"));
+
+        if (!folder)
+        {
+            return refuse(error_response(400, "invalid_folder"));
+        }
+
+        file.folder = *folder;
         std::string replace = request.query_value("id");
 
         file.content_type = std::string(request.header("Content-Type"));
@@ -758,24 +795,38 @@ namespace
 
         std::string player = request.query_value("playerId");
         std::string after = request.query_value("after");
+        auto folder = anteiku::storage::clean_folder(request.query_value("folder"));
 
-        if ((!player.empty() && !is_uuid(player)) || (!after.empty() && !is_uuid(after)))
+        if ((!player.empty() && !is_uuid(player)) || (!after.empty() && !is_uuid(after)) || !folder)
         {
             return error_response(400, "invalid_request");
         }
 
         auto &database = anteiku::db::thread_connection();
-        auto page = anteiku::storage::list_files(database, game->id, player.empty() ? std::nullopt : std::optional(player), after, kDefaultPageSize);
+        auto owner = player.empty() ? std::nullopt : std::optional(player);
+        auto page = anteiku::storage::list_files(database, game->id, owner, folder, after, kDefaultPageSize);
         json files = json::array();
+        json folders = json::array();
 
         for (const File &file : page.files)
         {
             files.push_back(anteiku::storage::file_json(file));
         }
 
+        // The next pages only bring more files, the folders came with the first one
+        if (after.empty())
+        {
+            for (const auto &child : anteiku::storage::list_folders(database, game->id, owner, *folder))
+            {
+                folders.push_back(anteiku::storage::folder_json(child));
+            }
+        }
+
         const auto totals = database.query("SELECT count(*), COALESCE(sum(size), 0) FROM storage_files WHERE game_id = $1", {game->id}).front();
 
         return {.body = json{{"files", files},
+                             {"folders", folders},
+                             {"folder", *folder},
                              {"next", page.next.empty() ? json(nullptr) : json(page.next)},
                              {"count", std::stoll(*totals[0])},
                              {"bytes", std::stoll(*totals[1])}}
@@ -806,6 +857,26 @@ namespace
         }
 
         return run(*game, *file, body);
+    }
+
+    // Folders of the panel, a path with everything inside it
+    Response folder_call(const Request &request, const std::function<Response(const std::string &, const json &)> &run)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto game = panel_game(request, text_field(body, "gameId"));
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        return run(game->id, body);
     }
 
     Response change_settings(const Request &request)
@@ -877,10 +948,18 @@ Response anteiku::storage::client_call(const GameAccess &access, std::string_vie
             return error_response(400, "invalid_request");
         }
 
-        std::string owner = other.empty() ? player->id : other;
-        auto page = list_files(database, access.game_id, owner, after, page_size(params));
+        std::optional<std::string> folder;
 
-        return page_json(page, [&player](const File &file) { return readable(file, player); });
+        if (!folder_param(params, folder))
+        {
+            return error_response(400, "invalid_folder");
+        }
+
+        std::string owner = other.empty() ? player->id : other;
+        auto page = list_files(database, access.game_id, owner, folder, after, page_size(params));
+        auto folders = folder && after.empty() ? list_folders(database, access.game_id, owner, *folder) : std::vector<Folder>();
+
+        return page_json(page, [&player](const File &file) { return readable(file, player); }, folders);
     }
 
     if (method != "storage.info" && method != "storage.url" && method != "storage.update" && method != "storage.delete")
@@ -942,9 +1021,18 @@ Response anteiku::storage::server_call(const GameAccess &access, std::string_vie
             return error_response(400, "invalid_request");
         }
 
-        auto page = list_files(database, access.game_id, owner.empty() ? std::nullopt : std::optional(owner), after, page_size(params));
+        std::optional<std::string> folder;
 
-        return page_json(page, [](const File &) { return true; });
+        if (!folder_param(params, folder))
+        {
+            return error_response(400, "invalid_folder");
+        }
+
+        auto owner_id = owner.empty() ? std::nullopt : std::optional(owner);
+        auto page = list_files(database, access.game_id, owner_id, folder, after, page_size(params));
+        auto folders = folder && after.empty() ? list_folders(database, access.game_id, owner_id, *folder) : std::vector<Folder>();
+
+        return page_json(page, [](const File &) { return true; }, folders);
     }
 
     auto file = file_of(access.game_id, params);
@@ -1017,6 +1105,54 @@ void anteiku::storage::add_routes(Router &router)
             delete_file(anteiku::db::thread_connection(), game.id, file.id);
 
             return Response{.body = "{}"};
+        });
+    }, RouteMode::Blocking);
+
+    router.add("POST", "/api/game/storage/folder", [](const Request &request)
+    {
+        return folder_call(request, [](const std::string &game, const json &body)
+        {
+            auto path = clean_folder(text_field(body, "path"));
+
+            if (!path || path->empty())
+            {
+                return error_response(400, "invalid_folder");
+            }
+
+            make_folder(anteiku::db::thread_connection(), game, *path);
+
+            return Response{.status = 201, .body = json{{"path", *path}}.dump()};
+        });
+    }, RouteMode::Blocking);
+
+    router.add("POST", "/api/game/storage/folder/move", [](const Request &request)
+    {
+        return folder_call(request, [](const std::string &game, const json &body)
+        {
+            auto from = clean_folder(text_field(body, "from"));
+            auto to = clean_folder(text_field(body, "to"));
+
+            if (!from || !to || !move_folder(anteiku::db::thread_connection(), game, *from, *to))
+            {
+                return error_response(400, "invalid_folder");
+            }
+
+            return Response{.body = json{{"path", *to}}.dump()};
+        });
+    }, RouteMode::Blocking);
+
+    router.add("POST", "/api/game/storage/folder/delete", [](const Request &request)
+    {
+        return folder_call(request, [](const std::string &game, const json &body)
+        {
+            auto path = clean_folder(text_field(body, "path"));
+
+            if (!path || path->empty())
+            {
+                return error_response(400, "invalid_folder");
+            }
+
+            return Response{.body = json{{"files", delete_folder(anteiku::db::thread_connection(), game, *path)}}.dump()};
         });
     }, RouteMode::Blocking);
 

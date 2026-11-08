@@ -40,6 +40,7 @@ const messages: Record<string, string> = {
   invalid_file_name: "Use 1 to 255 characters in a file name, without control characters, quotes or backslashes.",
   invalid_content_type: "The content type is not valid.",
   invalid_access: "Access is private, players or public.",
+  invalid_folder: "Use up to 16 folders of 1 to 100 characters between slashes, without . or .. as a name.",
   invalid_expiry: "A link lives from 1 second to 7 days.",
   file_too_large: "This file is bigger than the game allows.",
   too_many_files: "This player has as many files as the game allows.",

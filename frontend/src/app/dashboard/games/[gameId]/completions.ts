@@ -24,7 +24,7 @@ const realtimeMembers: Completion[] = [
 
 const storageMembers: Completion[] = [
   call("info", "info(${id})", "(id)", "Reads the name, size, type, access and owner of a file, nil if there is none."),
-  call("list", "list(${player})", "(player?, after?)", "Reads a page of files from the newest, of one player or of the whole game. next gives the following page."),
+  call("list", "list(${player})", "(player?, after?, folder?)", "Reads a page of files from the newest, of one player or of the whole game. A folder (\"\" is the root) also gives the folders under it. next gives the following page."),
   call("read", "read(${id})", "(id)", "Reads the bytes of a file of 1 MB at most as a string, nil if there is none."),
   call("url", "url(${id})", "(id, seconds?)", "A link that reads the file without a key, for an hour or the given seconds, a week at most."),
   call("setAccess", 'setAccess(${id}, "${public}")', "(id, access)", "Makes a file private, players or public."),

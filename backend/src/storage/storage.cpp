@@ -45,7 +45,7 @@ constexpr int kCompactEvery = 120; // Sweeps, a sweep runs every few seconds
 constexpr double kCompactBelow = 0.5; // A segment with less live bytes than this is rewritten
 constexpr std::size_t kMaxContentTypeSize = 127;
 
-#define ANTEIKU_FILE_COLUMNS "id, game_id, COALESCE(owner_id::text, ''), name, content_type, size, etag, access, object, " \
+#define ANTEIKU_FILE_COLUMNS "id, game_id, COALESCE(owner_id::text, ''), name, content_type, size, etag, access, folder, object, " \
                              "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), " \
                              "to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
@@ -55,7 +55,7 @@ namespace
 
     File file_from(const Row &row)
     {
-        return {*row[0], *row[1], *row[2], *row[3], *row[4], std::stoll(*row[5]), *row[6], *row[7], *row[8], *row[9], *row[10]};
+        return {*row[0], *row[1], *row[2], *row[3], *row[4], std::stoll(*row[5]), *row[6], *row[7], *row[8], *row[9], *row[10], *row[11]};
     }
 
     // Threads of the pool and the ticker have no loop of their own, Kakuhou needs one to reach the disk
@@ -173,6 +173,51 @@ bool anteiku::storage::valid_name(std::string_view name)
 }
 
 /**
+ * Clean a folder path
+ */
+std::optional<std::string> anteiku::storage::clean_folder(std::string_view folder)
+{
+    while (folder.starts_with('/'))
+    {
+        folder.remove_prefix(1);
+    }
+
+    while (folder.ends_with('/'))
+    {
+        folder.remove_suffix(1);
+    }
+
+    if (folder.size() > kMaxFolderSize)
+    {
+        return std::nullopt;
+    }
+
+    int depth = 0;
+    std::string_view rest = folder;
+
+    while (!rest.empty())
+    {
+        std::size_t slash = rest.find('/');
+        std::string_view part = rest.substr(0, slash);
+
+        // A part can't be empty or a step up, a name like that would point somewhere else
+        if (part.empty() || part.size() > kMaxFolderPart || part == "." || part == ".." || part.front() == ' ' || part.back() == ' ' || ++depth > kMaxFolderDepth)
+        {
+            return std::nullopt;
+        }
+
+        if (std::ranges::any_of(part, [](char letter) { return static_cast<unsigned char>(letter) < 0x20 || letter == 0x7f || letter == '\\'; }))
+        {
+            return std::nullopt;
+        }
+
+        rest = slash == std::string_view::npos ? std::string_view() : rest.substr(slash + 1);
+    }
+
+    return std::string(folder);
+}
+
+/**
  * Is the text a good content type
  */
 bool anteiku::storage::valid_content_type(std::string_view type)
@@ -257,13 +302,16 @@ std::optional<File> anteiku::storage::find_file(Database &database, const std::s
 /**
  * Get the files of a game from the newest
  */
-FilePage anteiku::storage::list_files(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::string &after, int limit)
+FilePage anteiku::storage::list_files(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::optional<std::string> &folder,
+                                      const std::string &after, int limit)
 {
     // One more row tells if there is a next page
     auto rows = database.query("SELECT " ANTEIKU_FILE_COLUMNS " FROM storage_files f WHERE game_id = $1 AND ($2::uuid IS NULL OR owner_id = $2::uuid) "
                                "AND ($3::uuid IS NULL OR (created_at, id) < (SELECT created_at, id FROM storage_files WHERE id = $3::uuid)) "
+                               "AND ($5::text IS NULL OR folder = $5) "
                                "ORDER BY created_at DESC, id DESC LIMIT $4",
-                               {game_id, owner_id ? Value(*owner_id) : std::nullopt, after.empty() ? std::nullopt : Value(after), std::to_string(limit + 1)});
+                               {game_id, owner_id ? Value(*owner_id) : std::nullopt, after.empty() ? std::nullopt : Value(after), std::to_string(limit + 1),
+                                folder ? Value(*folder) : std::nullopt});
 
     FilePage page;
 
@@ -279,6 +327,87 @@ FilePage anteiku::storage::list_files(Database &database, const std::string &gam
     }
 
     return page;
+}
+
+/**
+ * Get the folders right under a folder
+ */
+std::vector<anteiku::storage::Folder> anteiku::storage::list_folders(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id,
+                                                                     const std::string &folder)
+{
+    std::string prefix = folder.empty() ? "" : folder + "/";
+
+    // Empty folders of the panel belong to nobody, a player only sees where its own files are
+    auto rows = database.query("WITH paths AS ("
+                               "SELECT folder AS path, size FROM storage_files WHERE game_id = $1 AND ($2::uuid IS NULL OR owner_id = $2::uuid) "
+                               "UNION ALL SELECT path, NULL FROM storage_folders WHERE game_id = $1 AND $2::uuid IS NULL) "
+                               "SELECT split_part(substr(path, length($3) + 1), '/', 1) AS name, count(size), COALESCE(sum(size), 0) FROM paths "
+                               "WHERE length(path) > length($3) AND left(path, length($3)) = $3 "
+                               "GROUP BY 1 ORDER BY lower(split_part(substr(path, length($3) + 1), '/', 1)), 1",
+                               {game_id, owner_id ? Value(*owner_id) : std::nullopt, prefix});
+
+    std::vector<Folder> folders;
+
+    for (const Row &row : rows)
+    {
+        folders.push_back({*row[0], prefix + *row[0], std::stoll(*row[1]), std::stoll(*row[2])});
+    }
+
+    return folders;
+}
+
+/**
+ * Make an empty folder
+ */
+void anteiku::storage::make_folder(Database &database, const std::string &game_id, const std::string &path)
+{
+    database.query("INSERT INTO storage_folders (game_id, path) VALUES ($1, $2) ON CONFLICT DO NOTHING", {game_id, path});
+}
+
+/**
+ * Move a folder and everything inside it
+ */
+bool anteiku::storage::move_folder(Database &database, const std::string &game_id, const std::string &from, const std::string &to)
+{
+    if (from.empty() || to.empty() || to == from || to.starts_with(from + "/"))
+    {
+        return false;
+    }
+
+    Transaction transaction(database);
+
+    database.query("UPDATE storage_files SET folder = $3 || substr(folder, length($2) + 1), updated_at = now() "
+                   "WHERE game_id = $1 AND (folder = $2 OR left(folder, length($2) + 1) = $2 || '/')",
+                   {game_id, from, to});
+    database.query("INSERT INTO storage_folders (game_id, path) SELECT game_id, $3 || substr(path, length($2) + 1) FROM storage_folders "
+                   "WHERE game_id = $1 AND (path = $2 OR left(path, length($2) + 1) = $2 || '/') ON CONFLICT DO NOTHING",
+                   {game_id, from, to});
+    database.query("DELETE FROM storage_folders WHERE game_id = $1 AND (path = $2 OR left(path, length($2) + 1) = $2 || '/')", {game_id, from});
+    transaction.commit();
+
+    return true;
+}
+
+/**
+ * Delete a folder with every file inside it
+ */
+int64_t anteiku::storage::delete_folder(Database &database, const std::string &game_id, const std::string &path)
+{
+    if (path.empty())
+    {
+        return 0;
+    }
+
+    Transaction transaction(database);
+
+    auto rows = database.query("WITH gone AS (DELETE FROM storage_files WHERE game_id = $1 AND (folder = $2 OR left(folder, length($2) + 1) = $2 || '/') RETURNING 1) "
+                               "SELECT count(*) FROM gone",
+                               {game_id, path});
+
+    database.query("DELETE FROM storage_folders WHERE game_id = $1 AND (path = $2 OR left(path, length($2) + 1) = $2 || '/')", {game_id, path});
+    transaction.commit();
+
+    return std::stoll(*rows.front()[0]);
 }
 
 /**
@@ -330,9 +459,9 @@ Commit anteiku::storage::commit_file(Database &database, const NewFile &file, in
     }
     else
     {
-        rows = database.query("INSERT INTO storage_files (id, game_id, owner_id, name, content_type, size, etag, access, object) "
-                              "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING " ANTEIKU_FILE_COLUMNS,
-                              {file.id, file.game_id, owner, file.name, file.content_type, std::to_string(size), etag, file.access, file.object});
+        rows = database.query("INSERT INTO storage_files (id, game_id, owner_id, name, content_type, size, etag, access, object, folder) "
+                              "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING " ANTEIKU_FILE_COLUMNS,
+                              {file.id, file.game_id, owner, file.name, file.content_type, std::to_string(size), etag, file.access, file.object, file.folder});
     }
 
     if (rows.empty())
@@ -360,11 +489,11 @@ Commit anteiku::storage::commit_file(Database &database, const NewFile &file, in
  * Change the name or the access of a file
  */
 bool anteiku::storage::update_file(Database &database, const std::string &game_id, const std::string &id, const std::optional<std::string> &name,
-                                   const std::optional<std::string> &access, File &result)
+                                   const std::optional<std::string> &access, const std::optional<std::string> &folder, File &result)
 {
-    auto rows = database.query("UPDATE storage_files SET name = COALESCE($3, name), access = COALESCE($4, access), updated_at = now() "
+    auto rows = database.query("UPDATE storage_files SET name = COALESCE($3, name), access = COALESCE($4, access), folder = COALESCE($5, folder), updated_at = now() "
                                "WHERE id = $1 AND game_id = $2 RETURNING " ANTEIKU_FILE_COLUMNS,
-                               {id, game_id, name ? Value(*name) : std::nullopt, access ? Value(*access) : std::nullopt});
+                               {id, game_id, name ? Value(*name) : std::nullopt, access ? Value(*access) : std::nullopt, folder ? Value(*folder) : std::nullopt});
 
     if (rows.empty())
     {
@@ -504,7 +633,16 @@ json anteiku::storage::file_json(const File &file)
             {"size", file.size},
             {"etag", file.etag},
             {"access", file.access},
+            {"folder", file.folder},
             {"ownerId", file.owner_id.empty() ? json(nullptr) : json(file.owner_id)},
             {"createdAt", file.created_at},
             {"updatedAt", file.updated_at}};
+}
+
+/**
+ * Get a folder as the SDK sees it
+ */
+json anteiku::storage::folder_json(const Folder &folder)
+{
+    return {{"name", folder.name}, {"path", folder.path}, {"files", folder.files}, {"bytes", folder.bytes}};
 }

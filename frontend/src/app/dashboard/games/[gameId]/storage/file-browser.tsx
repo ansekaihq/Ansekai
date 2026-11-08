@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 
 import type { StorageAccess } from "@/lib/auth";
 import { bytes, timeAgo, toneOf } from "@/lib/format";
@@ -15,12 +15,15 @@ export type StoredFile = {
   size: number;
   etag: string;
   access: StorageAccess;
+  folder: string;
   ownerId: string | null;
   createdAt: string;
   updatedAt: string;
 };
 
-type Page = { files: StoredFile[]; next: string | null; count: number; bytes: number };
+type StoredFolder = { name: string; path: string; files: number; bytes: number };
+
+type Page = { folder: string; files: StoredFile[]; folders: StoredFolder[]; next: string | null; count: number; bytes: number };
 
 type Upload = { key: number; name: string; loaded: number; total: number; problem: string | null };
 
@@ -35,10 +38,12 @@ const problems: Record<string, string> = {
   storage_full: "The plan has no room left.",
   invalid_file_name: "This name can't be used.",
   invalid_content_type: "The type of this file can't be used.",
+  invalid_folder: "Use up to 16 folders of 1 to 100 characters, without . or .. as a name.",
   network: "The upload was cut off.",
 };
 
 const linkSeconds = 24 * 60 * 60;
+const fileDrag = "application/x-anteiku-file"; // A file row that moves to a folder, files from the computer carry Files instead
 const doneShownMs = 2500;
 
 // A short label from the name, or from the type when the name has no extension
@@ -46,6 +51,27 @@ function kindOf(file: { name: string; contentType: string }) {
   const extension = file.name.includes(".") ? file.name.split(".").pop() : file.contentType.split("/").pop();
 
   return (extension ?? "file").slice(0, 4).toUpperCase();
+}
+
+function parentOf(path: string) {
+  return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+}
+
+function cleanFolder(path: string) {
+  return path
+    .split("/")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("/");
+}
+
+// The dialog element covers the whole screen behind its box, a click outside the box is a click on the backdrop
+function closeOnBackdrop(event: MouseEvent<HTMLDialogElement>) {
+  const box = event.currentTarget.getBoundingClientRect();
+
+  if (event.target === event.currentTarget && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)) {
+    event.currentTarget.close();
+  }
 }
 
 // Fetch can't tell how far an upload is, a request can
@@ -86,6 +112,7 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
   const modal = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(file.name);
+  const [folder, setFolder] = useState(file.folder);
   const [pending, setPending] = useState(false);
   const [sure, setSure] = useState(false); // A deleted id never comes back, so it takes two clicks
   const [note, setNote] = useState<string | null>(null);
@@ -113,7 +140,7 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
       setPending(false);
 
       if (!response.ok) {
-        setProblem(answer.error === "invalid_file_name" ? problems.invalid_file_name : "Couldn't do that. Try again.");
+        setProblem(problems[answer.error ?? ""] ?? "Couldn't do that. Try again.");
         return null;
       }
 
@@ -134,7 +161,7 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
     }
   }
 
-  async function change(changes: { name?: string; access?: StorageAccess }) {
+  async function change(changes: { name?: string; access?: StorageAccess; folder?: string }) {
     const answer = await post("update", changes);
 
     if (answer?.file) {
@@ -175,7 +202,14 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
   }
 
   return (
-    <dialog ref={modal} className={`${styles.smallModal} ${styles.fileModal}`} aria-label={file.name} onClose={onClose}>
+    <dialog ref={modal} className={`${styles.smallModal} ${styles.fileModal}`} aria-label={file.name} onClose={onClose} onClick={closeOnBackdrop}>
+      <div className={styles.fileModalHead}>
+        <h3>{file.name}</h3>
+        <button className={styles.close} type="button" aria-label="Close" onClick={() => modal.current?.close()}>
+          ×
+        </button>
+      </div>
+
       <div className={styles.filePreview}>
         {/* The optimizer of Next fetches without the cookie of the panel, a private file only answers this way */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -193,6 +227,13 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
         <input aria-label="Name" maxLength={255} spellCheck={false} value={name} onChange={(event) => setName(event.target.value)} />
         <button className={styles.quietButton} type="button" disabled={pending || name.trim() === file.name || name.trim() === ""} onClick={() => void change({ name: name.trim() })}>
           Rename
+        </button>
+      </div>
+
+      <div className={styles.fileRename}>
+        <input aria-label="Folder" placeholder="The root" maxLength={512} spellCheck={false} value={folder} onChange={(event) => setFolder(event.target.value)} />
+        <button className={styles.quietButton} type="button" disabled={pending || cleanFolder(folder) === file.folder} onClick={() => void change({ folder: cleanFolder(folder) })}>
+          Move
         </button>
       </div>
 
@@ -278,25 +319,125 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
   );
 }
 
+function FolderDialog({ gameId, folder, parent, onClose, onDone }: { gameId: string; folder: StoredFolder | null; parent: string; onClose: () => void; onDone: () => void }) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState(folder?.name ?? "");
+  const [pending, setPending] = useState(false);
+  const [sure, setSure] = useState(false); // Every file inside goes too, so it takes two clicks
+  const [problem, setProblem] = useState<string | null>(null);
+  const target = cleanFolder(parent ? `${parent}/${name}` : name);
+
+  useEffect(() => {
+    modal.current?.showModal();
+  }, []);
+
+  async function post(path: string, body: object) {
+    setPending(true);
+    setProblem(null);
+
+    try {
+      const response = await fetch(`/api/game/storage/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gameId, ...body }),
+      });
+
+      setPending(false);
+
+      if (response.ok) {
+        onDone();
+        modal.current?.close();
+      } else {
+        setProblem(response.status === 400 ? problems.invalid_folder : "Couldn't do that. Try again.");
+      }
+    } catch {
+      setPending(false);
+      setProblem("Couldn't do that. Try again.");
+    }
+  }
+
+  function save() {
+    if (!folder) {
+      void post("folder", { path: target });
+    } else if (target !== folder.path) {
+      void post("folder/move", { from: folder.path, to: target });
+    } else {
+      modal.current?.close();
+    }
+  }
+
+  return (
+    <dialog ref={modal} className={styles.smallModal} aria-label={folder ? folder.name : "New folder"} onClose={onClose} onClick={closeOnBackdrop}>
+      <h3>{folder ? "Folder" : "New folder"}</h3>
+
+      <p className={styles.hint}>
+        {folder
+          ? `${folder.files.toLocaleString("en-US")} ${folder.files === 1 ? "file" : "files"} inside, ${bytes(folder.bytes)}. A new name with slashes moves it deeper, the files keep their ids.`
+          : `Inside ${parent ? `/${parent}` : "the root"}. Slashes make folders inside folders.`}
+      </p>
+
+      <input
+        aria-label="Name"
+        placeholder="levels"
+        maxLength={512}
+        spellCheck={false}
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            save();
+          }
+        }}
+      />
+
+      {problem && <p className={styles.error}>{problem}</p>}
+
+      <div className={styles.modalActions}>
+        {folder && (
+          <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => (sure ? void post("folder/delete", { path: folder.path }) : setSure(true))}>
+            {sure ? `Delete ${folder.files} ${folder.files === 1 ? "file" : "files"} too` : "Delete"}
+          </button>
+        )}
+
+        <button className={styles.quietButton} type="button" disabled={pending} onClick={() => modal.current?.close()}>
+          Cancel
+        </button>
+
+        <button className="button" type="button" disabled={pending || target === ""} onClick={save}>
+          {folder ? "Save" : "Make"}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 export function FileBrowser({ gameId, defaultAccess }: { gameId: string; defaultAccess: StorageAccess }) {
+  const [folder, setFolder] = useState("");
   const [page, setPage] = useState<Page | null>(null);
+  const [version, setVersion] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState("");
   const [access, setAccess] = useState<StorageAccess>(defaultAccess);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [target, setTarget] = useState<string | null>(null); // The folder a dragged file row is over
   const [chosen, setChosen] = useState<StoredFile | null>(null);
+  const [editing, setEditing] = useState<StoredFolder | "new" | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
 
+  // A page of another folder that is still loading must not show under the new one
+  const current = page && page.folder === folder ? page : null;
   const wanted = filter.trim().toLowerCase();
-  const shown = page?.files.filter((file) => file.name.toLowerCase().includes(wanted) || file.id.startsWith(wanted)) ?? [];
+  const shownFolders = current?.folders.filter((item) => item.name.toLowerCase().includes(wanted)) ?? [];
+  const shown = current?.files.filter((file) => file.name.toLowerCase().includes(wanted) || file.id.startsWith(wanted)) ?? [];
+  const crumbs = folder ? folder.split("/").map((name, index, parts) => ({ name, path: parts.slice(0, index + 1).join("/") })) : [];
 
   useEffect(() => {
     const controller = new AbortController();
 
-    fetch(`/api/game/storage?${new URLSearchParams({ id: gameId })}`, { signal: controller.signal })
+    fetch(`/api/game/storage?${new URLSearchParams({ id: gameId, folder })}`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`Loading failed with ${response.status}`);
@@ -312,17 +453,22 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
       });
 
     return () => controller.abort();
-  }, [gameId]);
+  }, [gameId, folder, version]);
+
+  function open(path: string) {
+    setFolder(path);
+    setFilter("");
+  }
 
   async function loadMore() {
-    if (!page?.next) {
+    if (!current?.next) {
       return;
     }
 
     setLoadingMore(true);
 
     try {
-      const response = await fetch(`/api/game/storage?${new URLSearchParams({ id: gameId, after: page.next })}`);
+      const response = await fetch(`/api/game/storage?${new URLSearchParams({ id: gameId, folder, after: current.next })}`);
 
       if (!response.ok) {
         throw new Error(`Loading failed with ${response.status}`);
@@ -330,7 +476,7 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
 
       const more = (await response.json()) as Page;
 
-      setPage({ ...more, files: [...page.files, ...more.files.filter((file) => !page.files.some((known) => known.id === file.id))] });
+      setPage({ ...more, folders: current.folders, files: [...current.files, ...more.files.filter((file) => !current.files.some((known) => known.id === file.id))] });
     } catch {
       setFailed(true);
     }
@@ -339,30 +485,48 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
   }
 
   function changeUpload(key: number, change: Partial<Upload>) {
-    setUploads((current) => current.map((upload) => (upload.key === key ? { ...upload, ...change } : upload)));
+    setUploads((list) => list.map((upload) => (upload.key === key ? { ...upload, ...change } : upload)));
   }
 
   // One after another, a game developer drops a folder of assets and the server gets them in a line
   async function upload(files: File[]) {
+    const into = folder;
     const started = files.map((file) => ({ key: nextKey.current++, name: file.name, loaded: 0, total: file.size, problem: null }));
 
-    setUploads((current) => [...current, ...started]);
+    setUploads((list) => [...list, ...started]);
 
     for (const [index, file] of files.entries()) {
       const key = started[index].key;
-      const result = await send(`/api/storage/upload?${new URLSearchParams({ gameId, name: file.name, access })}`, file, (loaded) => changeUpload(key, { loaded }));
+      const result = await send(`/api/storage/upload?${new URLSearchParams({ gameId, name: file.name, access, folder: into })}`, file, (loaded) => changeUpload(key, { loaded }));
       const added = result.body.file;
 
       if (result.status === 201 && added) {
-        setPage((current) => (current ? { ...current, files: [added, ...current.files], count: current.count + 1, bytes: current.bytes + added.size } : current));
+        setPage((known) => (known ? { ...known, files: known.folder === added.folder ? [added, ...known.files] : known.files, count: known.count + 1, bytes: known.bytes + added.size } : known));
         changeUpload(key, { loaded: file.size });
-        window.setTimeout(() => setUploads((current) => current.filter((item) => item.key !== key)), doneShownMs);
+        window.setTimeout(() => setUploads((list) => list.filter((item) => item.key !== key)), doneShownMs);
       } else {
         changeUpload(key, { problem: problems[result.body.error ?? ""] ?? "Couldn't upload this. Try again." });
       }
     }
   }
 
+  async function moveFile(id: string, to: string) {
+    setTarget(null);
+
+    const response = await fetch("/api/game/storage/update", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gameId, fileId: id, folder: to }),
+    }).catch(() => null);
+
+    if (response?.ok) {
+      setVersion((count) => count + 1);
+    } else {
+      setFailed(true);
+    }
+  }
+
+  // Files from the computer upload here, a file row only moves when it lands on a folder
   function dropped(event: DragEvent) {
     event.preventDefault();
     setDragging(false);
@@ -374,30 +538,60 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
     }
   }
 
+  function folderDrop(path: string) {
+    return {
+      onDragOver: (event: DragEvent) => {
+        if (event.dataTransfer.types.includes(fileDrag)) {
+          event.preventDefault();
+          setTarget(path);
+        }
+      },
+      onDragLeave: () => setTarget((known) => (known === path ? null : known)),
+      onDrop: (event: DragEvent) => {
+        const id = event.dataTransfer.getData(fileDrag);
+
+        if (id) {
+          event.preventDefault();
+          event.stopPropagation();
+          void moveFile(id, path);
+        }
+      },
+    };
+  }
+
   function replaced(file: StoredFile) {
-    setPage((current) => {
-      if (!current) {
-        return current;
+    setPage((known) => {
+      if (!known) {
+        return known;
       }
 
-      const old = current.files.find((item) => item.id === file.id);
+      const old = known.files.find((item) => item.id === file.id);
+      const files = file.folder === known.folder ? known.files.map((item) => (item.id === file.id ? file : item)) : known.files.filter((item) => item.id !== file.id);
 
-      return { ...current, files: current.files.map((item) => (item.id === file.id ? file : item)), bytes: current.bytes - (old?.size ?? 0) + file.size };
+      return { ...known, files, bytes: known.bytes - (old?.size ?? 0) + file.size };
     });
     setChosen(file);
+
+    if (chosen && file.folder !== chosen.folder) {
+      setVersion((count) => count + 1);
+    }
   }
 
   function deleted(file: StoredFile) {
-    setPage((current) => (current ? { ...current, files: current.files.filter((item) => item.id !== file.id), count: current.count - 1, bytes: current.bytes - file.size } : current));
+    setPage((known) => (known ? { ...known, files: known.files.filter((item) => item.id !== file.id), count: known.count - 1, bytes: known.bytes - file.size } : known));
   }
+
+  const empty = current && current.files.length === 0 && current.folders.length === 0;
 
   return (
     <section
       className={`${styles.fileShell} ${dragging ? styles.fileDragging : ""}`}
       aria-label="Files"
       onDragOver={(event) => {
-        event.preventDefault();
-        setDragging(true);
+        if (event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          setDragging(true);
+        }
       }}
       onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -423,6 +617,10 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
           </select>
         </label>
 
+        <button className={styles.quietButton} type="button" onClick={() => setEditing("new")}>
+          New folder
+        </button>
+
         <button className="button" type="button" onClick={() => picker.current?.click()}>
           Upload
         </button>
@@ -444,6 +642,21 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
         />
       </div>
 
+      <nav className={styles.fileCrumbs} aria-label="Folders">
+        <button type="button" aria-current={folder === "" ? "page" : undefined} className={target === "" ? styles.fileTarget : undefined} onClick={() => open("")} {...folderDrop("")}>
+          All files
+        </button>
+
+        {crumbs.map((crumb) => (
+          <span key={crumb.path}>
+            <i aria-hidden="true">/</i>
+            <button type="button" aria-current={crumb.path === folder ? "page" : undefined} className={target === crumb.path ? styles.fileTarget : undefined} onClick={() => open(crumb.path)} {...folderDrop(crumb.path)}>
+              {crumb.name}
+            </button>
+          </span>
+        ))}
+      </nav>
+
       {uploads.length > 0 && (
         <ul className={styles.uploadList} aria-label="Uploads">
           {uploads.map((item) => (
@@ -454,7 +667,7 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
               </span>
 
               {item.problem ? (
-                <button className={styles.ruleRemove} type="button" aria-label="Dismiss" onClick={() => setUploads((current) => current.filter((upload) => upload.key !== item.key))}>
+                <button className={styles.ruleRemove} type="button" aria-label="Dismiss" onClick={() => setUploads((list) => list.filter((upload) => upload.key !== item.key))}>
                   ×
                 </button>
               ) : (
@@ -467,18 +680,18 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
         </ul>
       )}
 
-      {page && page.files.length > 0 && <Search value={filter} onChange={setFilter} />}
+      {current && !empty && <Search value={filter} onChange={setFilter} />}
 
-      {page?.files.length === 0 && (
+      {empty && (
         <button className={styles.fileEmpty} type="button" onClick={() => picker.current?.click()}>
-          <b>Drop files here</b>
-          <small>Or choose them. Players add their own files through the SDK, each one gets an id for life.</small>
+          <b>{folder ? "This folder is empty" : "Drop files here"}</b>
+          <small>{folder ? "Drop files here or choose them, they land in this folder." : "Or choose them. Players add their own files through the SDK, each one gets an id for life."}</small>
         </button>
       )}
 
-      {page && page.files.length > 0 && shown.length === 0 && <p className={styles.none}>No file matches this filter.</p>}
+      {current && !empty && shown.length === 0 && shownFolders.length === 0 && <p className={styles.none}>Nothing matches this filter.</p>}
 
-      {shown.length > 0 && (
+      {(shown.length > 0 || shownFolders.length > 0) && (
         <>
           <div className={`${styles.fileRow} ${styles.fileRowHead}`} aria-hidden="true">
             <span />
@@ -490,9 +703,56 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
           </div>
 
           <ul className={styles.fileTable} aria-label="Files">
+            {folder !== "" && wanted === "" && (
+              <li>
+                <button className={`${styles.fileRow} ${target === parentOf(folder) ? styles.fileTarget : ""}`} type="button" onClick={() => open(parentOf(folder))} {...folderDrop(parentOf(folder))}>
+                  <span className={`${styles.fileKind} ${styles.folderKind}`} aria-hidden="true">
+                    ↑
+                  </span>
+                  <span className={styles.fileName}>
+                    <b>Up</b>
+                    <code>/{parentOf(folder)}</code>
+                  </span>
+                </button>
+              </li>
+            )}
+
+            {shownFolders.map((item) => (
+              <li key={item.path} className={styles.folderItem}>
+                <button className={`${styles.fileRow} ${target === item.path ? styles.fileTarget : ""}`} type="button" onClick={() => open(item.path)} {...folderDrop(item.path)}>
+                  <span className={`${styles.fileKind} ${styles.folderKind}`} aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                    </svg>
+                  </span>
+                  <span className={styles.fileName}>
+                    <b>{item.name}</b>
+                    <code>
+                      {item.files.toLocaleString("en-US")} {item.files === 1 ? "file" : "files"}
+                    </code>
+                  </span>
+                  <small>{bytes(item.bytes)}</small>
+                </button>
+
+                <button className={styles.folderEdit} type="button" aria-label={`Change ${item.name}`} title="Rename, move or delete" onClick={() => setEditing(item)}>
+                  ···
+                </button>
+              </li>
+            ))}
+
             {shown.map((file) => (
               <li key={file.id}>
-                <button className={styles.fileRow} type="button" onClick={() => setChosen(file)}>
+                <button
+                  className={styles.fileRow}
+                  type="button"
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(fileDrag, file.id);
+                    event.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragEnd={() => setTarget(null)}
+                  onClick={() => setChosen(file)}
+                >
                   <span className={styles.fileKind} style={{ background: toneOf(file.contentType) }} aria-hidden="true">
                     {kindOf(file)}
                   </span>
@@ -511,7 +771,7 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
         </>
       )}
 
-      {page?.next && (
+      {current?.next && (
         <button className={styles.fileMore} type="button" disabled={loadingMore} onClick={() => void loadMore()}>
           {loadingMore ? "Loading..." : "Show more"}
         </button>
@@ -522,7 +782,9 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
       {dragging && (
         <div className={styles.fileDrop} aria-hidden="true">
           <b>Drop to upload</b>
-          <small>{storageAccess.find((item) => item.id === access)?.label} files</small>
+          <small>
+            {storageAccess.find((item) => item.id === access)?.label} files into {folder ? `/${folder}` : "the root"}
+          </small>
         </div>
       )}
 
@@ -534,6 +796,16 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
           onClose={() => setChosen(null)}
           onChanged={replaced}
           onDeleted={() => deleted(chosen)}
+        />
+      )}
+
+      {editing && (
+        <FolderDialog
+          gameId={gameId}
+          folder={editing === "new" ? null : editing}
+          parent={editing === "new" ? folder : parentOf(editing.path)}
+          onClose={() => setEditing(null)}
+          onDone={() => setVersion((count) => count + 1)}
         />
       )}
     </section>
