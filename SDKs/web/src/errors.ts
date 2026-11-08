@@ -60,6 +60,7 @@ export class AnteikuError extends Error {
   readonly status: number;
   readonly retryAfter: number; // Seconds, zero if the server didn't say
   protocol?: Protocol; // The connection that the module wants, a refused call can say this too
+  lane?: string; // The call has a road of its own, a refused call can say this too
 
   constructor(code: string, status = 0, retryAfter = 0) {
     super(messages[code] ?? `The server said ${code}.`);

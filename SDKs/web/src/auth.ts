@@ -1,6 +1,6 @@
 import { AnteikuError } from "./errors.js";
 import type { SessionStorage } from "./storage.js";
-import type { Connection } from "./transport.js";
+import type { Call, Connection } from "./transport.js";
 
 export type Player = {
   id: string;
@@ -97,7 +97,7 @@ export class Auth {
   }
 
   // Other modules call through here, a session that the server ended is gone everywhere
-  async call(method: string, params: Record<string, unknown>, needsPlayer = true): Promise<unknown> {
+  async call(method: string, params: Record<string, unknown>, needsPlayer = true, road: Pick<Call, "lane" | "onLane"> = {}): Promise<unknown> {
     const token = await this.token();
 
     if (!token && needsPlayer) {
@@ -105,7 +105,7 @@ export class Auth {
     }
 
     try {
-      return await this.connection.send({ method, params, token: token ?? undefined });
+      return await this.connection.send({ method, params, token: token ?? undefined, ...road });
     } catch (error) {
       if (error instanceof AnteikuError && (error.code === "not_signed_in" || error.code === "token_expired")) {
         await this.finish();

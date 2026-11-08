@@ -46,6 +46,15 @@ namespace anteiku::games
     // Check a module against the list of modules
     bool known_module(std::string_view module);
 
+    // Is this the key of the own settings of a plugin, like plugin:<id>
+    bool plugin_key(std::string_view module);
+
+    // Does the game have this module, a plugin key only counts while that plugin keeps its own settings
+    bool module_in_game(db::Database &database, const std::string &game_id, const std::string &module);
+
+    // Get the settings of a module, a module that was never touched gets the defaults
+    ModuleConfig find_module(db::Database &database, const std::string &game_id, const std::string &module);
+
     // Check a connection mode
     bool known_mode(std::string_view mode);
 

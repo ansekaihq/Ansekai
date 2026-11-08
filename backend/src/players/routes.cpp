@@ -111,6 +111,17 @@ namespace
         return key.empty() ? std::nullopt : anteiku::players::find_access(anteiku::db::thread_connection(), key, module);
     }
 
+    // A connection for one plugin only opens while that plugin keeps its own settings, otherwise the module decides
+    std::optional<GameAccess> own_road(std::optional<GameAccess> access, const std::string &module)
+    {
+        if (access && anteiku::games::plugin_key(module) && !anteiku::games::module_in_game(anteiku::db::thread_connection(), access->game_id, module))
+        {
+            return anteiku::players::find_access_by_id(anteiku::db::thread_connection(), access->game_id, "plugins");
+        }
+
+        return access;
+    }
+
     // Get the token after Bearer, it is empty if the header has another form
     std::string_view bearer_token(const Request &request)
     {
@@ -214,7 +225,7 @@ namespace
     Response with_cors(Response response)
     {
         response.headers.emplace_back("Access-Control-Allow-Origin", "*");
-        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Anteiku-Protocol, ETag, Content-Range, Content-Disposition, Accept-Ranges");
+        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Anteiku-Protocol, X-Anteiku-Lane, ETag, Content-Range, Content-Disposition, Accept-Ranges");
 
         return response;
     }
@@ -336,12 +347,12 @@ namespace
         json wanted = json::parse(request.body, nullptr, false);
         std::string module = wanted.is_object() ? wanted.value("module", "auth") : "auth";
 
-        if (!anteiku::games::known_module(module))
+        if (!anteiku::games::known_module(module) && !anteiku::games::plugin_key(module))
         {
             return error_response(400, "invalid_module");
         }
 
-        auto access = access_of(request, module);
+        auto access = own_road(access_of(request, module), module);
 
         if (!access)
         {
@@ -479,8 +490,9 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
                                         const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
 {
     std::string protocol;
+    std::string lane;
 
-    auto reply = [&protocol](const Response &response)
+    auto reply = [&protocol, &lane](const Response &response)
     {
         json answer = {{"status", response.status}, {"body", json::parse(response.body)}};
 
@@ -488,6 +500,11 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (!protocol.empty())
         {
             answer["protocol"] = protocol;
+        }
+
+        if (!lane.empty())
+        {
+            answer["lane"] = lane;
         }
 
         return answer.dump();
@@ -513,6 +530,15 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (!access)
         {
             return reply(error_response(401, "invalid_key"));
+        }
+
+        // A plugin with its own settings is let in by them, and its client keeps it on its own road
+        if (plugin_call)
+        {
+            auto params = body.find("params");
+
+            access = anteiku::plugins::call_access(*access, params != body.end() && params->is_object() ? *params : json::object());
+            lane = anteiku::plugins::lane_of(*access);
         }
 
         if (access->mode != transport)
@@ -599,12 +625,12 @@ Response anteiku::players::socket_accept(const Request &request, std::string &ga
         module = "realtime";
     }
 
-    if (!anteiku::games::known_module(module))
+    if (!anteiku::games::known_module(module) && !anteiku::games::plugin_key(module))
     {
         return error_response(400, "invalid_module");
     }
 
-    auto access = anteiku::players::find_access(anteiku::db::thread_connection(), key, module);
+    auto access = own_road(anteiku::players::find_access(anteiku::db::thread_connection(), key, module), module);
 
     if (!access)
     {

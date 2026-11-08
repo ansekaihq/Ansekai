@@ -3,6 +3,7 @@
 #include "anteiku/players/players.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <ranges>
 #include <format>
@@ -111,7 +112,55 @@ bool anteiku::games::known_key_exchange(std::string_view key_exchange)
  */
 bool anteiku::games::allowed_delivery(std::string_view module, std::string_view delivery)
 {
-    return known_module(module) && std::ranges::contains(kSafeDeliveries, delivery);
+    return (known_module(module) || plugin_key(module)) && std::ranges::contains(kSafeDeliveries, delivery);
+}
+
+/**
+ * Is this the key of the own settings of a plugin
+ */
+bool anteiku::games::plugin_key(std::string_view module)
+{
+    constexpr std::string_view prefix = "plugin:";
+
+    if (!module.starts_with(prefix) || module.size() != prefix.size() + 36)
+    {
+        return false;
+    }
+
+    std::string_view id = module.substr(prefix.size());
+
+    for (std::size_t index = 0; index < id.size(); index++)
+    {
+        bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+
+        if (dash ? id[index] != '-' : !std::isxdigit(static_cast<unsigned char>(id[index])))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Does the game have this module
+ */
+bool anteiku::games::module_in_game(Database &database, const std::string &game_id, const std::string &module)
+{
+    if (known_module(module))
+    {
+        return true;
+    }
+
+    return plugin_key(module) && !database.query("SELECT 1 FROM plugins WHERE id = $1::uuid AND game_id = $2 AND own_settings", {module.substr(7), game_id}).empty();
+}
+
+/**
+ * Get the settings of a module
+ */
+ModuleConfig anteiku::games::find_module(Database &database, const std::string &game_id, const std::string &module)
+{
+    return module_config(database, game_id, module);
 }
 
 /**

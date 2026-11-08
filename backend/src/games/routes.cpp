@@ -156,18 +156,6 @@ namespace
         return {.status = 201, .body = json{{"game", game_json(game)}}.dump()};
     }
 
-    json module_json(const anteiku::games::ModuleConfig &config)
-    {
-        return {{"mode", config.mode},
-                {"delivery", config.delivery},
-                {"encryption", config.encryption},
-                {"keyExchange", config.key_exchange},
-                {"sdkAccess", config.sdk_access},
-                {"exclusive", config.exclusive},
-                {"exclusiveFrom", config.exclusive_from.empty() ? json(nullptr) : json(config.exclusive_from)},
-                {"limits", json::parse(config.limits)},
-                {"settings", json::parse(config.settings)}};
-    }
 
     Response detail(const Request &request)
     {
@@ -186,7 +174,7 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        json auth = module_json(game->auth);
+        json auth = anteiku::games::module_json(game->auth);
 
         auth["token"] = {{"type", game->token_type}, {"days", game->token_days}, {"publicKey", game->token_public_key}};
 
@@ -195,7 +183,7 @@ namespace
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", auth}, {"data", module_json(game->data)}, {"realtime", module_json(game->realtime)}, {"plugins", module_json(game->plugins)}, {"storage", module_json(game->storage)}}},
+                     {"modules", {{"auth", auth}, {"data", anteiku::games::module_json(game->data)}, {"realtime", anteiku::games::module_json(game->realtime)}, {"plugins", anteiku::games::module_json(game->plugins)}, {"storage", anteiku::games::module_json(game->storage)}}},
                      {"authMethods", {{"emailPassword", game->email_password}}},
                      {"sdks", game->sdks}};
 
@@ -228,7 +216,7 @@ namespace
         auto exclusive = body.find("exclusive");
         auto exclusive_in = body.find("exclusiveIn");
 
-        if (!anteiku::games::known_module(module))
+        if (!anteiku::games::known_module(module) && !(is_uuid(id) && anteiku::games::module_in_game(anteiku::db::thread_connection(), id, module)))
         {
             return error_response(400, "invalid_module");
         }
@@ -305,7 +293,7 @@ namespace
         std::string module = text_field(body, "module");
         auto limits = body.find("limits");
 
-        if (!anteiku::games::known_module(module))
+        if (!anteiku::games::known_module(module) && !(is_uuid(id) && anteiku::games::module_in_game(anteiku::db::thread_connection(), id, module)))
         {
             return error_response(400, "invalid_module");
         }
@@ -569,6 +557,22 @@ namespace
         return {.body = json{{"plan", plan}}.dump()};
     }
 } // namespace
+
+/**
+ * Get the settings of a module as the panel sees them
+ */
+json anteiku::games::module_json(const anteiku::games::ModuleConfig &config)
+{
+    return {{"mode", config.mode},
+            {"delivery", config.delivery},
+            {"encryption", config.encryption},
+            {"keyExchange", config.key_exchange},
+            {"sdkAccess", config.sdk_access},
+            {"exclusive", config.exclusive},
+            {"exclusiveFrom", config.exclusive_from.empty() ? json(nullptr) : json(config.exclusive_from)},
+            {"limits", json::parse(config.limits)},
+            {"settings", json::parse(config.settings)}};
+}
 
 /**
  * Add the routes of /api/games, /api/game and /api/plan

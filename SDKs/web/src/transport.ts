@@ -9,11 +9,14 @@ export type Call = {
   method: string; // Like auth.login
   params?: Record<string, unknown>;
   token?: string | undefined;
+  lane?: string | undefined; // A road of its own, like the one of a plugin with its own settings
+  onLane?: (lane: string | null) => void; // Hears which road the server named for this call
 };
 
 export type Answer = {
   body: unknown;
   protocol?: Protocol; // The connection that the module wants, set when this one is the wrong one
+  lane?: string; // The call has a road of its own, set by the server
 };
 
 // What a connection that stays open tells its owner
@@ -31,7 +34,7 @@ export type Transport = {
 
 // What the server answers on a connection that stays open
 export function toAnswer(text: string): Answer {
-  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Protocol };
+  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Protocol; lane?: string };
 
   if (answer.status >= 400) {
     const error = new AnteikuError(answer.body.error ?? "server_error", answer.status, answer.body.retryAfter ?? 0);
@@ -40,10 +43,14 @@ export function toAnswer(text: string): Answer {
       error.protocol = answer.protocol;
     }
 
+    if (answer.lane) {
+      error.lane = answer.lane;
+    }
+
     throw error;
   }
 
-  return answer.protocol ? { body: answer.body, protocol: answer.protocol } : { body: answer.body };
+  return { body: answer.body, ...(answer.protocol ? { protocol: answer.protocol } : {}), ...(answer.lane ? { lane: answer.lane } : {}) };
 }
 
 type Route = { path: string; verb: "GET" | "POST" };
@@ -83,6 +90,7 @@ export function httpTransport(options: HttpOptions): Transport {
       }
 
       let protocol: Protocol | undefined;
+      let lane: string | undefined;
 
       try {
         const body = await request<unknown>(
@@ -92,12 +100,19 @@ export function httpTransport(options: HttpOptions): Transport {
           (value) => {
             protocol = value;
           },
+          (value) => {
+            lane = value;
+          },
         );
 
-        return protocol ? { body, protocol } : { body };
+        return { body, ...(protocol ? { protocol } : {}), ...(lane ? { lane } : {}) };
       } catch (error) {
         if (error instanceof AnteikuError && protocol) {
           error.protocol = protocol;
+        }
+
+        if (error instanceof AnteikuError && lane) {
+          error.lane = lane;
         }
 
         throw error;
@@ -148,29 +163,37 @@ export class Connection {
 
   async send(call: Call, again = false): Promise<unknown> {
     const module = call.method.split(".")[0] ?? "";
-    const lane = this.lane(module);
+    const key = call.lane ?? module;
+    const lane = this.lane(key);
 
     await lane.moving;
+
+    const used = lane.active.protocol;
 
     try {
       const answer = await lane.active.send(call);
 
-      this.follow(lane, module, answer.protocol ?? lane.active.protocol);
+      // The road that the server named is the one whose wish this answer carries
+      call.onLane?.(answer.lane ?? null);
+      this.follow(this.lane(answer.lane ?? module), answer.lane ?? module, answer.protocol ?? used);
 
       return answer.body;
     } catch (error) {
       // A wrong password or a missing path still comes from a server that knows the road
       if (error instanceof AnteikuError && error.status !== 0) {
-        const wanted = error.protocol ?? lane.active.protocol;
+        const target = error.lane ?? module;
+        const wanted = error.protocol ?? used;
+        const road = this.lane(target);
 
-        this.follow(lane, module, wanted);
+        call.onLane?.(error.lane ?? null);
+        this.follow(road, target, wanted);
 
         // A module that only takes its own connection refused this one, the same call goes once more on the right one
         if (error.code === "wrong_connection" && !again) {
-          await lane.moving;
+          await road.moving;
 
-          if (lane.active.protocol === wanted) {
-            return this.send(call, true);
+          if (road.active.protocol === wanted) {
+            return this.send({ ...call, lane: error.lane }, true);
           }
         }
       }

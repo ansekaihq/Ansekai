@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { ModuleConfig } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
 
 import { CodeArea } from "../../code-area";
 import styles from "../../game.module.css";
+import { OwnSettings } from "./own-settings";
 
 type Handler = { kind: string; name: string; public: boolean; everySeconds: number };
 
@@ -18,6 +20,9 @@ type Plugin = {
   source: string;
   handlers: Handler[];
   versions: { version: number; createdAt: string }[];
+  ownSettings: boolean;
+  settings: ModuleConfig; // Its own, or the ones of the module it follows
+  webSdk: boolean;
 };
 
 type Player = { id: string; email: string };
@@ -339,6 +344,8 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
             </ul>
           )}
         </section>
+
+        <OwnSettings gameId={gameId} pluginId={pluginId} own={plugin.ownSettings} settings={plugin.settings} webSdk={plugin.webSdk} />
 
         <section className={styles.sideCard}>
           <h2>Versions</h2>

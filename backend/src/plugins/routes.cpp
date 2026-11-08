@@ -5,6 +5,7 @@
 #include "anteiku/data/data.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
+#include "anteiku/games/routes.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -240,12 +241,26 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = anteiku::players::check_gate(*access, request.peer); stop.status != 0)
+        GameAccess effective = anteiku::plugins::call_access(*access, params);
+        std::string lane = anteiku::plugins::lane_of(effective);
+
+        // The client keeps the calls of a plugin with its own settings on their own road
+        auto answer = [&effective, &lane](Response response)
         {
-            return anteiku::players::name_protocol(std::move(stop), *access);
+            if (!lane.empty())
+            {
+                response.headers.emplace_back("X-Anteiku-Lane", lane);
+            }
+
+            return anteiku::players::name_protocol(std::move(response), effective);
+        };
+
+        if (Response stop = anteiku::players::check_gate(effective, request.peer); stop.status != 0)
+        {
+            return answer(std::move(stop));
         }
 
-        return anteiku::players::name_protocol(anteiku::plugins::client_call(*access, "plugins.call", params, anteiku::players::request_token(request)), *access);
+        return answer(anteiku::plugins::client_call(effective, "plugins.call", params, anteiku::players::request_token(request)));
     }
 
     anteiku::core::ThreadPool &background()
@@ -310,14 +325,14 @@ namespace
 
     json plugin_json(Database &database, const Row &row)
     {
-        json plugin = {{"id", *row[0]}, {"name", *row[1]}, {"enabled", *row[2] == "t"}, {"updatedAt", *row[4]}, {"handlers", handlers_json(database, *row[0])}};
+        json plugin = {{"id", *row[0]}, {"name", *row[1]}, {"enabled", *row[2] == "t"}, {"updatedAt", *row[4]}, {"ownSettings", *row[5] == "t"}, {"handlers", handlers_json(database, *row[0])}};
 
         plugin["liveVersion"] = row[3] ? json(std::stoi(*row[3])) : json(nullptr);
 
         return plugin;
     }
 
-#define ANTEIKU_PLUGIN_COLUMNS "id, name, enabled, live_version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+#define ANTEIKU_PLUGIN_COLUMNS "id, name, enabled, live_version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), own_settings"
 
     Response panel_list(const Request &request)
     {
@@ -369,7 +384,11 @@ namespace
         json plugin = plugin_json(database, rows.front());
         json versions = json::array();
 
-        plugin["source"] = *rows.front()[5];
+        plugin["source"] = *rows.front()[6];
+
+        // A plugin that follows the module shows the settings of the module, so turning its own on starts from what is there
+        plugin["webSdk"] = *database.query("SELECT 'web' = ANY(sdks) FROM games WHERE id = $1", {*game}).front()[0] == "t";
+        plugin["settings"] = anteiku::games::module_json(anteiku::games::find_module(database, *game, plugin["ownSettings"].get<bool>() ? "plugin:" + plugin_id : "plugins"));
 
         for (const Row &row : database.query("SELECT version, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM plugin_versions WHERE plugin_id = $1 ORDER BY version DESC", {plugin_id}))
         {
@@ -627,6 +646,43 @@ namespace
         return {.body = "{}"};
     }
 
+    // Own settings start as a copy of the module, turning them off throws them away
+    Response panel_settings(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_panel_call(request, call))
+        {
+            return *stop;
+        }
+
+        auto own = call.body.find("own");
+
+        if (own == call.body.end() || !own->is_boolean())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        std::string key = "plugin:" + call.plugin;
+        anteiku::db::Transaction transaction(database);
+
+        database.query("DELETE FROM game_modules WHERE game_id = $1 AND module = $2", {call.game, key});
+
+        if (own->get<bool>())
+        {
+            database.query("INSERT INTO game_modules (game_id, module, mode, delivery, encryption, key_exchange, limits, settings, sdk_access, exclusive_from) "
+                           "SELECT game_id, $2, mode, delivery, encryption, key_exchange, limits, settings, sdk_access, exclusive_from FROM game_modules "
+                           "WHERE game_id = $1 AND module = 'plugins'",
+                           {call.game, key});
+        }
+
+        database.query("UPDATE plugins SET own_settings = $1 WHERE id = $2", {own->get<bool>() ? "true" : "false", call.plugin});
+        transaction.commit();
+
+        return {.body = json{{"settings", anteiku::games::module_json(anteiku::games::find_module(database, call.game, own->get<bool>() ? key : "plugins"))}}.dump()};
+    }
+
     Response panel_delete(const Request &request)
     {
         PanelCall call;
@@ -690,6 +746,32 @@ namespace
         return {.body = json{{"outcome", outcome}, {"value", result.value}, {"code", result.code}, {"error", result.error}, {"logs", result.logs}, {"micros", result.micros}}.dump()};
     }
 } // namespace
+
+/**
+ * Get the settings that a call of an rpc follows
+ */
+GameAccess anteiku::plugins::call_access(const GameAccess &general, const json &params)
+{
+    auto &database = anteiku::db::thread_connection();
+    auto rows = database.query("SELECT p.id FROM plugin_handlers h JOIN plugins p ON p.id = h.plugin_id "
+                               "WHERE h.game_id = $1 AND h.kind = 'rpc' AND h.name = $2 AND p.enabled AND p.own_settings",
+                               {general.game_id, text_field(params, "name")});
+
+    if (rows.empty())
+    {
+        return general;
+    }
+
+    return anteiku::players::find_access_by_id(database, general.game_id, "plugin:" + *rows.front()[0]).value_or(general);
+}
+
+/**
+ * Tell a client that this call has its own road
+ */
+std::string anteiku::plugins::lane_of(const GameAccess &access)
+{
+    return anteiku::games::plugin_key(access.module) ? access.module : "";
+}
 
 /**
  * Run a call of a game client
@@ -795,5 +877,6 @@ void anteiku::plugins::add_routes(Router &router)
     add("/api/game/plugins/rollback", panel_rollback);
     add("/api/game/plugins/enable", panel_enable);
     add("/api/game/plugins/delete", panel_delete);
+    add("/api/game/plugins/settings", panel_settings);
     add("/api/game/plugins/test", panel_test);
 }

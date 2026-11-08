@@ -15,6 +15,7 @@ type Plugin = {
   enabled: boolean;
   liveVersion: number | null;
   updatedAt: string;
+  ownSettings: boolean;
   handlers: { kind: string; name: string }[];
 };
 
@@ -169,6 +170,7 @@ export function PluginList({ gameId }: { gameId: string }) {
                       {plugin.name[0]?.toUpperCase()}
                     </span>
                     <b>{plugin.name}</b>
+                    {plugin.ownSettings && <span className={`${styles.accessTag} ${styles.accessPlayers}`}>Own settings</span>}
                     <span className={state.tone}>{state.label}</span>
                   </span>
 

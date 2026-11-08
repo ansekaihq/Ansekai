@@ -2917,6 +2917,85 @@ end)
     check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == sql(f"SELECT COALESCE(sum(size), 0) FROM storage_files WHERE game_id = '{game_id}'"), "the files and their room go with the player")
 
 
+def test_plugin_settings():
+    owner = new_account("plugin.settings@example.com")
+    stranger = new_account("plugin.settings.stranger@example.com")
+    game_id = json.loads(create_game(owner, "Plugin Settings")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    key = {"X-Anteiku-Key": game_key}
+
+    def install(name, rpc):
+        plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": name, "source": f'anteiku.rpc("{rpc}", function() return "{rpc}" end, {{ public = true }})'}, cookie=owner)[2])["id"]
+        check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, f"publish {name}")
+        return plugin
+
+    first = install("first", "a")
+    second = install("second", "b")
+
+    def rpc(name):
+        status, headers, text = call("POST", "/api/plugins/call", {"name": name}, extra=key)
+        return status, headers, json.loads(text) if text else {}
+
+    def module(name, cookie=owner, **settings):
+        body = {"gameId": game_id, "module": name, "mode": "http", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls", "sdkAccess": True, **settings}
+        return call("POST", "/api/game/module", body, cookie=cookie)[0]
+
+    def own(plugin, value, cookie=owner):
+        status, _, text = call("POST", "/api/game/plugins/settings", {"gameId": game_id, "pluginId": plugin, "own": value}, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def detail(plugin):
+        return json.loads(call("GET", f"/api/game/plugin?id={game_id}&pluginId={plugin}", cookie=owner)[2])["plugin"]
+
+    check(rpc("a")[0] == 200 and rpc("a")[1]["X-Anteiku-Lane"] is None, "a plugin follows the module at first")
+    check(detail(first)["ownSettings"] is False, "no own settings yet")
+    check(module(f"plugin:{first}") == 400, "no settings for a plugin that follows the module")
+    check(module("plugins", sdkAccess=False) == 200 and rpc("a")[2]["error"] == "sdk_disabled", "the module closes every plugin")
+
+    status, body = own(first, True)
+    check(status == 200 and body["settings"]["sdkAccess"] is False, "own settings start as a copy of the module")
+    check(own(first, True, stranger)[0] == 404, "not for someone else")
+    check(detail(first)["ownSettings"] is True, "the plugin has its own settings")
+    check(module(f"plugin:{first}") == 200, "open only this plugin")
+    status, headers, body = rpc("a")
+    check(status == 200 and body["result"] == "a" and headers["X-Anteiku-Lane"] == f"plugin:{first}", "its calls pass and name their road")
+    check(rpc("b")[2]["error"] == "sdk_disabled", "the other plugin still follows the module")
+    check(module(f"plugin:{first}", cookie=stranger) == 404, "not for someone else either")
+    check(module(f"plugin:{second}") == 400, "the other plugin has no own settings")
+    check(module("plugin:nothing") == 400, "a bad plugin key")
+
+    # Its own rate limit and connection
+    limits = {"gameId": game_id, "module": f"plugin:{first}", "limits": {"rules": [rule("ip", 60, 1, 0)], "allow": [], "block": []}}
+    check(call("POST", "/api/game/limits", limits, cookie=owner)[0] == 200, "a limit of one plugin")
+    check(rpc("a")[0] == 200 and rpc("a")[0] == 429, "the limit of the plugin counts")
+    check(module("plugins") == 200 and rpc("b")[0] == 200, "the module has its own count")
+    check(module(f"plugin:{first}", mode="websocket") == 200, "this plugin wants a WebSocket")
+    check(rpc("b")[1]["X-Anteiku-Protocol"] is None, "the others stay on HTTP")
+
+    limits["limits"]["rules"] = []
+    check(call("POST", "/api/game/limits", limits, cookie=owner)[0] == 200, "no limit again")
+
+    socket = Socket(game_key, module=f"plugin:{first}")
+    check(socket.status == 101, "a WebSocket for one plugin")
+    reply = socket.call("plugins.call", {"name": "b"})
+    check(reply["status"] == 200 and "lane" not in reply, "a plugin of the module on that socket")
+    reply = socket.call("plugins.call", {"name": "a"})
+    check(reply["status"] == 200 and reply["lane"] == f"plugin:{first}", "and the plugin itself, with its road")
+    socket.socket.close()
+
+    # Back to the module
+    check(own(first, False)[0] == 200 and detail(first)["ownSettings"] is False, "own settings off")
+    status, headers, body = rpc("a")
+    check(status == 200 and headers["X-Anteiku-Lane"] is None, "it follows the module again")
+    check(sql_count(f"SELECT count(*) FROM game_modules WHERE module = 'plugin:{first}'") == "0", "its settings are gone")
+    check(own(first, True)[0] == 200 and call("POST", "/api/game/plugins/delete", {"gameId": game_id, "pluginId": first}, cookie=owner)[0] == 200, "delete a plugin with own settings")
+    check(sql_count(f"SELECT count(*) FROM game_modules WHERE module = 'plugin:{first}'") == "0", "its settings go with it")
+
+
+def sql_count(text):
+    return subprocess.run(["psql", *ADMIN, DATABASE, "-Atc", text], check=True, capture_output=True, text=True).stdout.strip()
+
+
 def main():
     subprocess.run(["dropdb", *ADMIN, "--if-exists", DATABASE], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["createdb", *ADMIN, DATABASE], check=True)
@@ -2982,6 +3061,7 @@ def main():
         test_loops()
         test_exclusive_connections()
         test_storage()
+        test_plugin_settings()
         print("ok")
     finally:
         server.terminate()

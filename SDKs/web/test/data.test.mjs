@@ -106,3 +106,27 @@ test("a public plugin works without a player", async () => {
   assert.equal(await anteiku.plugins.call("open"), 1);
   assert.equal(calls.at(-1).headers.Authorization, undefined);
 });
+
+test("a plugin with its own settings gets its own road", async () => {
+  const lanes = [];
+  const fetch = async (url, init) => {
+    const path = new URL(url).pathname;
+    const name = init.body ? JSON.parse(init.body).name : "";
+
+    lanes.push(name);
+
+    const headers = name === "own" ? { "X-Anteiku-Lane": "plugin:1", "X-Anteiku-Protocol": "websocket" } : {};
+
+    return new Response(JSON.stringify(path === "/api/plugins/call" ? { result: name } : {}), { headers });
+  };
+
+  const anteiku = createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch });
+
+  assert.equal(await anteiku.plugins.call("own"), "own");
+  assert.equal(await anteiku.plugins.call("shared"), "shared");
+
+  // The wish of the plugin moves only its own road, the module stays where it was
+  assert.equal(anteiku.preferredProtocolOf("plugins"), "http");
+  assert.equal(anteiku.preferredProtocolOf("plugin:1"), "websocket");
+  anteiku.close();
+});

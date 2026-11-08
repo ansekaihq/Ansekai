@@ -20,6 +20,7 @@ export async function request<Result>(
   path: string,
   call: RequestOptions,
   onProtocol?: (protocol: Protocol) => void,
+  onLane?: (lane: string) => void,
 ): Promise<Result> {
   const headers: Record<string, string> = { "X-Anteiku-Key": options.gameKey };
 
@@ -48,6 +49,12 @@ export async function request<Result>(
 
   if (protocol === "websocket" || protocol === "tcp" || protocol === "udp") {
     onProtocol?.(protocol);
+  }
+
+  const lane = response.headers.get("X-Anteiku-Lane");
+
+  if (lane) {
+    onLane?.(lane);
   }
 
   const body = (await response.json().catch(() => null)) as { error?: string; retryAfter?: number } | null;
