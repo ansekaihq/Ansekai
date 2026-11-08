@@ -34,6 +34,7 @@ const messages: Record<string, string> = {
   plugin_error: "The plugin failed, the logs in the panel say why.",
   plugin_timeout: "The plugin ran out of time.",
   plugin_out_of_memory: "The plugin ran out of memory.",
+  wrong_connection: "This module only takes another connection, and this client can't reach it.",
   network_error: "Can't reach the server.",
   timeout: "The server took too long to answer.",
 };

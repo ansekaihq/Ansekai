@@ -2523,6 +2523,92 @@ end)
     check(abs(later - after) < 1e-9, f"a stopped loop pays nothing and nothing is counted twice, got {after} and {later}")
 
 
+def test_exclusive_connections():
+    owner = new_account("only.owner@example.com")
+    stranger = new_account("only.stranger@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for connection tests")
+    game_id = json.loads(create_game(owner, "Only Game")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    key = {"X-Anteiku-Key": game_key}
+    check(game_detail(owner, game_id)["sdks"] == ["web"] and game_detail(owner, game_id)["modules"]["data"]["exclusive"] is False, "a game starts with the Web SDK and open connections")
+
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for connection tests")
+    session = json.loads(call("POST", "/api/players/register", {"email": "only@example.com", "password": "a good password"}, extra=key)[2])
+    token = session["token"]
+    player = {**key, "Authorization": f"Bearer {token}"}
+
+    def module(name, mode, exclusive, delivery="reliable"):
+        body = {"gameId": game_id, "module": name, "mode": mode, "delivery": delivery, "encryption": "chacha20_poly1305", "keyExchange": "tls", "exclusive": exclusive}
+        return call("POST", "/api/game/module", body, cookie=owner)[0]
+
+    def sdks(chosen, cookie=owner):
+        return call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": chosen}, cookie=cookie)[0]
+
+    check(sdks(["unity"]) == 400 and sdks(["web", 3]) == 400 and sdks("web") == 400, "only known SDKs")
+    check(sdks([], stranger) == 404, "the SDKs of someone else")
+    check(call("POST", "/api/game/module", {"gameId": game_id, "module": "data", "mode": "udp", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305", "keyExchange": "tls", "exclusive": "yes"}, cookie=owner)[0] == 400, "exclusive is a switch")
+
+    # Without the switch every connection answers
+    check(module("data", "udp", False, "reliable_unordered") == 200, "data wants udp")
+    check(call("POST", "/api/data/get", {"key": "x"}, extra=player)[0] == 404, "http still answers")
+    tcp = TcpLink(open_link(key, {"module": "data"}))
+    check(tcp.call("data.get", {"key": "x"}, token)["status"] == 404, "tcp still answers")
+
+    # With the Web SDK, HTTP stays open next to the chosen one
+    check(module("data", "udp", True, "reliable_unordered") == 200, "only udp")
+    check(game_detail(owner, game_id)["modules"]["data"]["exclusive"] is True, "the switch is saved")
+    check(call("POST", "/api/data/get", {"key": "x"}, extra=player)[0] == 404, "the Web SDK keeps http open")
+    answer = tcp.call("data.get", {"key": "x"}, token)
+    check(answer["status"] == 403 and answer["body"] == {"error": "wrong_connection", "protocol": "udp"} and answer["protocol"] == "udp", "tcp is refused and told where to go")
+    socket_client = Socket(game_key, module="data")
+    check(socket_client.status == 101, "a socket opens, every message is checked on its own")
+    check(socket_client.call("data.get", {"key": "x"}, token)["body"]["error"] == "wrong_connection", "a socket is refused")
+    check(socket_client.call("auth.me", {}, token)["status"] == 200, "other modules keep their own rules")
+    udp = UdpLink(open_link(key, {"module": "data"}))
+    check(udp.call("data.get", {"key": "x"}, token)["status"] == 404, "udp answers")
+
+    # Without the Web SDK nothing else is left
+    check(sdks([]) == 200 and game_detail(owner, game_id)["sdks"] == [], "turn the Web SDK off")
+    status, headers, text = call("POST", "/api/data/get", {"key": "x"}, extra=player)
+    check(status == 403 and json.loads(text)["error"] == "wrong_connection" and headers["X-Anteiku-Protocol"] == "udp", "http is refused too")
+    check(call("GET", "/api/players/me", extra=player)[0] == 200, "a module without the switch keeps http")
+    check(UdpLink(open_link(key, {"module": "data"})).call("data.get", {"key": "x"}, token)["status"] == 404, "keys still come over https and udp answers")
+    check(call("POST", "/api/game/data/set", {"gameId": game_id, "playerId": session["player"]["id"], "key": "x", "value": 1}, cookie=owner)[0] == 200, "the panel isn't a client")
+
+    check(module("auth", "tcp", True) == 200, "only tcp for auth")
+    check(call("POST", "/api/players/login", {"email": "only@example.com", "password": "a good password"}, extra=key)[0] == 403, "even a sign in is refused on http")
+    login = TcpLink(open_link(key, {"module": "auth"})).call("auth.login", {"email": "only@example.com", "password": "a good password"})
+    check(login["status"] == 200, "a sign in works on tcp")
+    check(module("auth", "http", False) == 200, "auth back to normal")
+
+    # Later instead of now, the clients that are online have time to move
+    check(module("auth", "tcp", True) == 200 and sdks(["web"]) == 200, "set up for a delay")
+    body = {"gameId": game_id, "module": "data", "mode": "udp", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+    check(call("POST", "/api/game/module", {**body, "exclusive": True, "exclusiveIn": 30 * 24 * 3600 + 1}, cookie=owner)[0] == 400, "a delay has a limit")
+    check(call("POST", "/api/game/module", {**body, "exclusive": True, "exclusiveIn": -5}, cookie=owner)[0] == 400, "a delay isn't negative")
+    check(call("POST", "/api/game/module", {**body, "exclusive": True, "exclusiveIn": 2}, cookie=owner)[0] == 200, "only udp in two seconds")
+    settings = game_detail(owner, game_id)["modules"]["data"]
+    check(settings["exclusive"] is False and settings["exclusiveFrom"] is not None, "it waits and says when")
+    check(call("POST", "/api/game/module", body, cookie=owner)[0] == 200, "another change keeps the wait")
+    check(game_detail(owner, game_id)["modules"]["data"]["exclusiveFrom"] == settings["exclusiveFrom"], "the time stays")
+    late = TcpLink(open_link(key, {"module": "data"}))
+    answer = late.call("data.get", {"key": "x"}, token)
+    check(answer["status"] == 200 and answer["protocol"] == "udp", "before the time tcp answers and is told where to go")
+    time.sleep(2.2)
+    check(game_detail(owner, game_id)["modules"]["data"]["exclusive"] is True, "after the time it is on")
+    check(late.call("data.get", {"key": "x"}, token)["body"]["error"] == "wrong_connection", "and tcp is refused")
+    check(call("POST", "/api/game/module", {**body, "exclusive": False}, cookie=owner)[0] == 200, "turn it off")
+    check(game_detail(owner, game_id)["modules"]["data"]["exclusiveFrom"] is None, "off forgets the time")
+    check(module("auth", "http", False) == 200, "auth back to normal")
+
+    # The switch on http itself shuts the others
+    check(module("data", "http", True) == 200, "only http")
+    check(call("POST", "/api/data/get", {"key": "x"}, extra=player)[0] == 200, "http answers")
+    check(TcpLink(open_link(key, {"module": "data"})).call("data.get", {"key": "x"}, token)["body"]["error"] == "wrong_connection", "tcp is refused")
+
+    check(sdks(["web"]) == 200 and module("data", "http", False) == 200, "back to normal")
+
+
 def test_sql_injection():
     text = "' OR 1=1; DROP TABLE users; --"
 
@@ -2660,6 +2746,7 @@ def main():
         test_usage()
         test_plugins()
         test_loops()
+        test_exclusive_connections()
         print("ok")
     finally:
         server.terminate()

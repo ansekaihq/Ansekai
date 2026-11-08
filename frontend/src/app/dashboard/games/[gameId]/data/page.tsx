@@ -24,7 +24,7 @@ async function Data({ params }: { params: Promise<{ gameId: string }> }) {
     <>
       <div className={styles.titleRow}>
         <h1 className={styles.title}>Player Data</h1>
-        <DataSettings gameId={game.id} config={game.modules.data} />
+        <DataSettings gameId={game.id} config={game.modules.data} webSdk={game.sdks.includes("web")} />
       </div>
 
       <p className={styles.subtitle}>What {game.name} saves for each player.</p>

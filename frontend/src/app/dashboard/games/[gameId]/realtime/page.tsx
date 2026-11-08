@@ -24,7 +24,7 @@ async function Realtime({ params }: { params: Promise<{ gameId: string }> }) {
     <>
       <div className={styles.titleRow}>
         <h1 className={styles.title}>Realtime Database</h1>
-        <RealtimeSettings gameId={game.id} config={game.modules.realtime} />
+        <RealtimeSettings gameId={game.id} config={game.modules.realtime} webSdk={game.sdks.includes("web")} />
       </div>
 
       <p className={styles.subtitle}>Values that everyone in {game.name} shares, a change reaches listening clients at once.</p>

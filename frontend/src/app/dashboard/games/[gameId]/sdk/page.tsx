@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { getGame } from "@/lib/auth";
 
 import styles from "../game.module.css";
+import { SdkPicker } from "./sdk-picker";
 
 export const metadata: Metadata = {
   title: "SDK · Anteiku",
@@ -60,6 +61,8 @@ const answer = await anteiku.plugins.call("buySword");`;
         <p className={styles.hint}>Your game client sends this key to say which game it belongs to.</p>
         <code className={styles.key}>{game.apiKey}</code>
       </section>
+
+      <SdkPicker gameId={game.id} sdks={game.sdks} />
 
       <section className={styles.card}>
         <h2>Web SDK</h2>

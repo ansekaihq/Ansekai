@@ -26,7 +26,8 @@ namespace anteiku::players
     std::string_view request_token(const http::Request &request);
 
     // Ask if a client can reach a module, status zero means yes, this comes before anything costly
-    http::Response check_gate(const GameAccess &access, std::string_view ip);
+    // An empty transport skips the check of the connection, a key for TCP or UDP is always asked for over HTTPS
+    http::Response check_gate(const GameAccess &access, std::string_view ip, std::string_view transport = "http");
 
     // Tell a client on another connection where the module wants it
     http::Response name_protocol(http::Response response, const GameAccess &access);

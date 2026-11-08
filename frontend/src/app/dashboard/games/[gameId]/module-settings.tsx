@@ -7,12 +7,14 @@ import type { ModuleConfig } from "@/lib/auth";
 import { deliveries, encryptions, gameModules, keyExchanges, modes } from "@/lib/modules";
 
 import styles from "./game.module.css";
+import { ExclusiveSwitch } from "./exclusive-switch";
 import { ModuleLimitsEditor } from "./module-limits";
 
 type ModuleSettingsProps = {
   gameId: string;
   module: string;
   config: ModuleConfig;
+  webSdk: boolean; // The Web SDK keeps HTTP open next to an only connection
   extra?: { label: string; panel: (onSaved: () => void) => ReactNode }; // A tab that only this module has
 };
 
@@ -26,7 +28,7 @@ const tabs = [
 type Tab = (typeof tabs)[number]["id"] | "extra";
 
 // The gear next to the name of a module opens its settings
-export function ModuleSettings({ gameId, module, config, extra }: ModuleSettingsProps) {
+export function ModuleSettings({ gameId, module, config, webSdk, extra }: ModuleSettingsProps) {
   const router = useRouter();
   const [selected, setSelected] = useState(config);
   const [error, setError] = useState(false);
@@ -127,7 +129,7 @@ export function ModuleSettings({ gameId, module, config, extra }: ModuleSettings
             </div>
 
             <h3 className={styles.group}>Connection</h3>
-            <p className={styles.hint}>Where this module wants its clients. A client that arrives another way still gets an answer and is told to move here.</p>
+            <p className={styles.hint}>Where this module wants its clients.</p>
 
             <div className={`${styles.choices} ${styles.fourChoices}`} role="radiogroup" aria-label="Connection">
               {modes.map((item) => (
@@ -137,6 +139,12 @@ export function ModuleSettings({ gameId, module, config, extra }: ModuleSettings
                 </button>
               ))}
           </div>
+
+          <ExclusiveSwitch gameId={gameId} module={module} config={selected} webSdk={webSdk} onSaved={(change) => {
+            setSelected((current) => ({ ...current, ...change }));
+            saved.current = { ...saved.current, ...change };
+            setChanged(true);
+          }} />
 
           <div className={`${styles.reveal} ${selected.mode === "udp" ? styles.revealOpen : ""}`}>
             <div>

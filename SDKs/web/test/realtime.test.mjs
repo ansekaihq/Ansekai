@@ -239,3 +239,36 @@ test("a server that wants http doesn't end a live connection", async () => {
   assert.equal(FakeSocket.all[0].readyState, 1);
   anteiku.close();
 });
+
+test("a module that refuses http moves the call to its connection and sends it again", async () => {
+  FakeSocket.answers["realtime.get"] = () => ({ status: 200, body: { node: node("a", 1, 2) } });
+
+  const calls = [];
+  const anteiku = client(async (url) => {
+    calls.push(new URL(url).pathname);
+
+    return new Response(JSON.stringify({ error: "wrong_connection", protocol: "websocket" }), { status: 403, headers: { "X-Anteiku-Protocol": "websocket" } });
+  });
+
+  assert.equal((await anteiku.realtime.get("a")).value, 1);
+  assert.deepEqual(calls, ["/api/realtime/get"]);
+  assert.equal(anteiku.protocolOf("realtime"), "websocket");
+  anteiku.close();
+});
+
+test("a connection that can't be reached gives the error once", async () => {
+  const calls = [];
+  const anteiku = client(async (url) => {
+    calls.push(new URL(url).pathname);
+
+    return new Response(JSON.stringify({ error: "wrong_connection", protocol: "udp" }), { status: 403, headers: { "X-Anteiku-Protocol": "udp" } });
+  });
+
+  globalThis.WebSocket = FakeSocket;
+
+  await assert.rejects(anteiku.realtime.get("a"), { code: "wrong_connection" });
+
+  // Node tries to open the udp session, the call itself never goes twice
+  assert.equal(calls.filter((path) => path === "/api/realtime/get").length, 1);
+  anteiku.close();
+});

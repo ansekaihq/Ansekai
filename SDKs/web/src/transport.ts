@@ -141,7 +141,7 @@ export class Connection {
     return this.lane(module).wanted;
   }
 
-  async send(call: Call): Promise<unknown> {
+  async send(call: Call, again = false): Promise<unknown> {
     const module = call.method.split(".")[0] ?? "";
     const lane = this.lane(module);
 
@@ -156,7 +156,18 @@ export class Connection {
     } catch (error) {
       // A wrong password or a missing path still comes from a server that knows the road
       if (error instanceof AnteikuError && error.status !== 0) {
-        this.follow(lane, module, error.protocol ?? lane.active.protocol);
+        const wanted = error.protocol ?? lane.active.protocol;
+
+        this.follow(lane, module, wanted);
+
+        // A module that only takes its own connection refused this one, the same call goes once more on the right one
+        if (error.code === "wrong_connection" && !again) {
+          await lane.moving;
+
+          if (lane.active.protocol === wanted) {
+            return this.send(call, true);
+          }
+        }
       }
 
       throw error;

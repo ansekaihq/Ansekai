@@ -19,7 +19,7 @@ async function Header({ params }: { params: Promise<{ gameId: string }> }) {
     <>
       <div className={styles.titleRow}>
         <h1 className={styles.title}>Auth</h1>
-        <AuthSettings gameId={game.id} config={game.modules.auth} />
+        <AuthSettings gameId={game.id} config={game.modules.auth} webSdk={game.sdks.includes("web")} />
       </div>
 
       <p className={styles.subtitle}>How players sign in to {game.name}.</p>

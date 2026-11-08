@@ -30,6 +30,8 @@ namespace anteiku::players
         bool sdk_access = true;
         std::string module;
         std::string settings; // JSON, what only this module has
+        bool exclusive = false; // Other connections are refused
+        bool web_sdk = true;    // The game ships the Web SDK, which needs HTTP
     };
 
     // How a game makes its tokens

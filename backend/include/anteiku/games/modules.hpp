@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 #include <string_view>
 
 namespace anteiku::games
@@ -18,6 +19,8 @@ namespace anteiku::games
         std::string limits;   // JSON
         std::string settings; // JSON, what only this module has
         bool sdk_access = true;
+        bool exclusive = false;      // Only this connection answers now
+        std::string exclusive_from;  // When that starts, empty if it is off
     };
 
     // Everything that the panel shows about a game
@@ -36,6 +39,7 @@ namespace anteiku::games
         int token_days = 0;
         std::string token_public_key; // Hex
         bool email_password = false;
+        std::vector<std::string> sdks;
     };
 
     // Check a module against the list of modules
@@ -59,9 +63,10 @@ namespace anteiku::games
     // Get a game of an account, empty means that it has no such game
     std::optional<GameDetail> find_game(db::Database &database, const std::string &owner_id, const std::string &game_id);
 
-    // Set the settings of a module, false means that the account has no such game
+    // Set the settings of a module, exclusive_in turns Only this connection on after that many seconds, a negative one turns it off, empty keeps it, false means that the account has no such game
     bool set_module(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
-                    const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange, bool sdk_access);
+                    const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange, bool sdk_access,
+                    std::optional<int> exclusive_in);
 
     // Set the rate limit rules and IP lists of a module, false means that the account has no such game
     bool set_module_limits(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
@@ -69,6 +74,12 @@ namespace anteiku::games
 
     // Set how the tokens of a game work, false means that the account has no such game
     bool set_token_settings(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &type, int days);
+
+    // Is this an SDK that a game can turn on
+    bool known_sdk(std::string_view sdk);
+
+    // Set the SDKs of a game, false means that the account has no such game
+    bool set_sdks(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::vector<std::string> &sdks);
 
     // Set what only this module has, false means that the account has no such game
     bool set_module_settings(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,

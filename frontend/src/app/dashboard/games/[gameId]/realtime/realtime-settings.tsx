@@ -8,14 +8,16 @@ import { ModuleSettings } from "../module-settings";
 
 type RealtimeSettingsProps = {
   gameId: string;
+  webSdk: boolean;
   config: ModuleConfig & { settings: Settings };
 };
 
 // The settings of every module, and the tab that only the Realtime Database has
-export function RealtimeSettings({ gameId, config }: RealtimeSettingsProps) {
+export function RealtimeSettings({ gameId, config, webSdk }: RealtimeSettingsProps) {
   return (
     <ModuleSettings
       gameId={gameId}
+      webSdk={webSdk}
       module="realtime"
       config={config}
       extra={{

@@ -49,6 +49,8 @@ export type ModuleConfig = {
   encryption: ModuleEncryption;
   keyExchange: ModuleKeyExchange;
   sdkAccess: boolean;
+  exclusive: boolean; // Only this connection answers now
+  exclusiveFrom: string | null; // When that starts, it can be later than now
   limits: ModuleLimits;
 };
 
@@ -70,6 +72,7 @@ export type GameDetail = Game & {
   apiKey: string;
   modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig };
   authMethods: { emailPassword: boolean };
+  sdks: string[];
 };
 
 const backendUrl = process.env.ANTEIKU_BACKEND_URL ?? "http://127.0.0.1:4000";

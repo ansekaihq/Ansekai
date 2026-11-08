@@ -238,13 +238,29 @@ namespace
     }
 
     // Asked before anything costly, a flood must not reach the password hash
-    Response refused(const GameAccess &access, std::string_view ip)
+    // The Web SDK starts every client on HTTP, so a game that ships it can't close HTTP
+    bool wrong_connection(const GameAccess &access, std::string_view transport)
+    {
+        return access.exclusive && !transport.empty() && transport != access.mode && !(transport == "http" && access.web_sdk);
+    }
+
+    Response refused(const GameAccess &access, std::string_view ip, std::string_view transport)
     {
         static anteiku::limits::Limiter limiter;
 
         if (!access.sdk_access)
         {
             return error_response(403, "sdk_disabled");
+        }
+
+        // Says where the module is, so a client can move there instead of giving up
+        if (wrong_connection(access, transport))
+        {
+            Response response = error_response(403, "wrong_connection");
+
+            response.body = json{{"error", "wrong_connection"}, {"protocol", access.mode}}.dump();
+
+            return response;
         }
 
         auto policy = anteiku::limits::parse_policy(json::parse(access.limits));
@@ -283,7 +299,7 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = refused(*access, request.peer); stop.status != 0)
+        if (Response stop = refused(*access, request.peer, "http"); stop.status != 0)
         {
             return with_protocol(std::move(stop), *access);
         }
@@ -300,7 +316,7 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = refused(*access, request.peer); stop.status != 0)
+        if (Response stop = refused(*access, request.peer, "http"); stop.status != 0)
         {
             return with_protocol(std::move(stop), *access);
         }
@@ -331,7 +347,7 @@ namespace
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = refused(*access, request.peer); stop.status != 0)
+        if (Response stop = refused(*access, request.peer, ""); stop.status != 0)
         {
             return stop;
         }
@@ -409,9 +425,9 @@ std::string_view anteiku::players::request_token(const Request &request)
 /**
  * Ask if a client can reach a module
  */
-Response anteiku::players::check_gate(const GameAccess &access, std::string_view ip)
+Response anteiku::players::check_gate(const GameAccess &access, std::string_view ip, std::string_view transport)
 {
-    return refused(access, ip);
+    return refused(access, ip, transport);
 }
 
 /**
@@ -486,7 +502,7 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
             protocol = access->mode;
         }
 
-        if (Response stop = refused(*access, ip); stop.status != 0)
+        if (Response stop = refused(*access, ip, transport); stop.status != 0)
         {
             // A client that lost its access must not keep hearing, the ping brings it here
             if (realtime_call && stop.status == 403 && channel)
@@ -572,7 +588,7 @@ Response anteiku::players::socket_accept(const Request &request, std::string &ga
         return error_response(401, "invalid_key");
     }
 
-    if (Response stop = refused(*access, request.peer); stop.status != 0)
+    if (Response stop = refused(*access, request.peer, ""); stop.status != 0)
     {
         return stop;
     }

@@ -24,7 +24,7 @@ async function Plugins({ params }: { params: Promise<{ gameId: string }> }) {
     <>
       <div className={styles.titleRow}>
         <h1 className={styles.title}>Plugins</h1>
-        <PluginSettings gameId={game.id} config={game.modules.plugins} />
+        <PluginSettings gameId={game.id} config={game.modules.plugins} webSdk={game.sdks.includes("web")} />
       </div>
 
       <p className={styles.subtitle}>Luau code that runs on your server, players can&apos;t change it or cheat around it.</p>

@@ -43,6 +43,8 @@ constexpr std::size_t kMaxPlayerPassword = 128;
 constexpr int kMaxPlayerPage = 1000000;
 constexpr std::size_t kMaxSearchSize = 254;
 
+constexpr int64_t kMaxExclusiveDelay = 30 * 24 * 60 * 60;
+
 namespace
 {
     json game_json(const Game &game)
@@ -161,6 +163,8 @@ namespace
                 {"encryption", config.encryption},
                 {"keyExchange", config.key_exchange},
                 {"sdkAccess", config.sdk_access},
+                {"exclusive", config.exclusive},
+                {"exclusiveFrom", config.exclusive_from.empty() ? json(nullptr) : json(config.exclusive_from)},
                 {"limits", json::parse(config.limits)},
                 {"settings", json::parse(config.settings)}};
     }
@@ -192,7 +196,8 @@ namespace
                      {"createdAt", game->created_at},
                      {"apiKey", game->api_key},
                      {"modules", {{"auth", auth}, {"data", module_json(game->data)}, {"realtime", module_json(game->realtime)}, {"plugins", module_json(game->plugins)}}},
-                     {"authMethods", {{"emailPassword", game->email_password}}}};
+                     {"authMethods", {{"emailPassword", game->email_password}}},
+                     {"sdks", game->sdks}};
 
         return {.body = json{{"game", body}}.dump()};
     }
@@ -220,6 +225,8 @@ namespace
         std::string encryption = text_field(body, "encryption");
         std::string key_exchange = text_field(body, "keyExchange");
         auto sdk_access = body.find("sdkAccess");
+        auto exclusive = body.find("exclusive");
+        auto exclusive_in = body.find("exclusiveIn");
 
         if (!anteiku::games::known_module(module))
         {
@@ -251,7 +258,26 @@ namespace
             return error_response(400, "invalid_sdk_access");
         }
 
-        if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange, sdk_access == body.end() || sdk_access->get<bool>()))
+        if (exclusive != body.end() && !exclusive->is_boolean())
+        {
+            return error_response(400, "invalid_exclusive");
+        }
+
+        // Up to 30 days, so the clients that are online have time to learn the new connection
+        if (exclusive_in != body.end() && (!exclusive_in->is_number_integer() || exclusive_in->get<int64_t>() < 0 || exclusive_in->get<int64_t>() > kMaxExclusiveDelay))
+        {
+            return error_response(400, "invalid_exclusive_in");
+        }
+
+        std::optional<int> exclusive_change;
+
+        if (exclusive != body.end())
+        {
+            exclusive_change = !exclusive->get<bool>() ? -1 : exclusive_in == body.end() ? 0 : static_cast<int>(exclusive_in->get<int64_t>());
+        }
+
+        if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange, sdk_access == body.end() || sdk_access->get<bool>(),
+                                                                    exclusive_change))
         {
             return error_response(404, "game_not_found");
         }
@@ -461,6 +487,53 @@ namespace
         return {.body = "{}"};
     }
 
+    Response change_sdks(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        auto sdks = body.find("sdks");
+        std::vector<std::string> chosen;
+
+        if (sdks == body.end() || !sdks->is_array())
+        {
+            return error_response(400, "invalid_sdks");
+        }
+
+        for (const json &sdk : *sdks)
+        {
+            if (!sdk.is_string() || !anteiku::games::known_sdk(sdk.get<std::string>()))
+            {
+                return error_response(400, "invalid_sdks");
+            }
+
+            if (!std::ranges::contains(chosen, sdk.get<std::string>()))
+            {
+                chosen.push_back(sdk.get<std::string>());
+            }
+        }
+
+        std::string id = text_field(body, "gameId");
+
+        if (!is_uuid(id) || !anteiku::games::set_sdks(anteiku::db::thread_connection(), user->id, id, chosen))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        return {.body = json{{"sdks", chosen}}.dump()};
+    }
+
     Response set_plan(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -507,6 +580,7 @@ void anteiku::games::add_routes(Router &router)
     router.add("GET", "/api/game", [](const Request &request) { return detail(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/players", [](const Request &request) { return player_list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/module", [](const Request &request) { return change_module(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/sdks", [](const Request &request) { return change_sdks(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/limits", [](const Request &request) { return change_limits(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/player/delete", [](const Request &request)
     {

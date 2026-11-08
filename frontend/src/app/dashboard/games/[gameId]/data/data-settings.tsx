@@ -8,14 +8,16 @@ import { ModuleSettings } from "../module-settings";
 
 type DataSettingsProps = {
   gameId: string;
+  webSdk: boolean;
   config: ModuleConfig & { settings: Settings };
 };
 
 // The settings of every module, and the tab that only Player Data has
-export function DataSettings({ gameId, config }: DataSettingsProps) {
+export function DataSettings({ gameId, config, webSdk }: DataSettingsProps) {
   return (
     <ModuleSettings
       gameId={gameId}
+      webSdk={webSdk}
       module="data"
       config={config}
       extra={{

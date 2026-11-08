@@ -649,6 +649,84 @@
   margin-right: auto;
 }
 
+.rowAfter {
+  margin-top: 0.75rem;
+}
+
+.exclusive {
+  flex-wrap: wrap;
+}
+
+/* The switch stays next to the text however long it gets, only the parts below take a line of their own */
+.exclusive > span:first-child {
+  flex: 1 1 0;
+}
+
+.exclusiveWhen .quietButton {
+  background: var(--card);
+}
+
+.exclusiveMore,
+.exclusiveNote {
+  flex-basis: 100%;
+}
+
+.exclusiveWhen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  padding-top: 0.25rem;
+}
+
+.exclusiveWhen span {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.exclusiveWhen input,
+.exclusiveWhen select {
+  height: 2.4rem;
+  padding: 0 0.6rem;
+  border: 2px solid transparent;
+  border-radius: 0.8rem;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+}
+
+.exclusiveWhen input {
+  width: 4.5rem;
+}
+
+.exclusiveWhen input:focus,
+.exclusiveWhen select:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.exclusiveNote {
+  padding-top: 0.6rem;
+  border-top: 1px solid rgba(23, 21, 31, 0.08);
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.sdkList {
+  display: grid;
+  gap: 0.5rem;
+  list-style: none;
+}
+
+.sdkList .row {
+  margin: 0;
+}
+
+.sdkSoon {
+  opacity: 0.55;
+}
+
 .statsFour {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
