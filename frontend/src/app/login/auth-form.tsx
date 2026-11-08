@@ -19,6 +19,7 @@ const errorMessages: Record<string, string> = {
   email_taken: "This email already has an account. Sign in with your password.",
   google_failed: "Google sign in didn't finish. Try again.",
   google_not_configured: "Google sign in isn't set up on this server yet.",
+  login_disabled: "Signing in is closed on this server right now.",
   busy: "The server is busy. Try again in a moment.",
 };
 

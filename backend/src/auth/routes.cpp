@@ -72,6 +72,11 @@ namespace
 
     Response register_user(const Config &config, const Request &request)
     {
+        if (!config.login_enabled)
+        {
+            return error_response(403, "login_disabled");
+        }
+
         json body = json::parse(request.body, nullptr, false);
 
         if (!anteiku::auth::is_json(request) || !body.is_object())
@@ -115,6 +120,11 @@ namespace
 
     Response login(const Config &config, const Request &request)
     {
+        if (!config.login_enabled)
+        {
+            return error_response(403, "login_disabled");
+        }
+
         json body = json::parse(request.body, nullptr, false);
 
         if (!anteiku::auth::is_json(request) || !body.is_object())
@@ -172,6 +182,11 @@ namespace
 
     Response google_start(const Config &config)
     {
+        if (!config.login_enabled)
+        {
+            return redirect_response(config.public_url + "/login?error=login_disabled");
+        }
+
         if (config.google_client_id.empty())
         {
             return redirect_response(config.public_url + "/login?error=google_not_configured");
@@ -194,6 +209,12 @@ namespace
 
             return response;
         };
+
+        // A login that started before the switch must not finish after it
+        if (!config.login_enabled)
+        {
+            return failed("login_disabled");
+        }
 
         std::string state = request.query_value("state");
 

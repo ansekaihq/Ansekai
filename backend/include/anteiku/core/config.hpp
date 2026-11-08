@@ -22,6 +22,7 @@ namespace anteiku::core
         uint16_t tcp_port;
         uint16_t udp_port;
         bool insecure_link; // Hands out keys without TLS, only for a machine of a developer
+        bool login_enabled; // False closes signing in and signing up to the panel, sessions that are open keep working
         std::string storage_path; // Folder of the files of the Storage module, empty means the storage folder of the backend
     };
 
