@@ -52,66 +52,6 @@
 .menuGroup {
   display: grid;
   gap: 0.2rem;
-  margin-top: 0.6rem;
-}
-
-.menuGroupHead {
-  display: flex;
-  gap: 0.55rem;
-  align-items: center;
-  width: 100%;
-  padding: 0.35rem 0.8rem;
-  border: 0;
-  border-radius: 1rem;
-  background: none;
-  color: var(--ink-soft);
-  font: inherit;
-  font-size: 0.82rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-align: left;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition: color 180ms ease;
-}
-
-.menuGroupHead:hover:not(:disabled) {
-  color: var(--ink);
-}
-
-.menuGroupHead:disabled {
-  cursor: default;
-}
-
-/* A chevron that turns, only a group that can fold shows it */
-.menuGroupHead i {
-  width: 0.45rem;
-  height: 0.45rem;
-  margin-left: auto;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(45deg) translate(-2px, -2px);
-  transition: transform 200ms var(--ease-out);
-}
-
-.menuGroupHead[aria-expanded="false"] i {
-  transform: rotate(-45deg);
-}
-
-.menuGroupHead:disabled i {
-  visibility: hidden;
-}
-
-.menuGroupItems {
-  display: grid;
-  gap: 0.2rem;
-  margin-left: 1.3rem;
-  padding-left: 0.5rem;
-  border-left: 2px solid var(--line);
-}
-
-.menuGroupItems[hidden] {
-  display: none;
 }
 
 .menu small {
@@ -2473,14 +2413,8 @@ a.pluginCard:hover {
   }
 
   /* A narrow screen shows every page in one row, the groups only take room */
-  .menuGroup,
-  .menuGroupItems,
-  .menuGroupItems[hidden] {
+  .menuGroup {
     display: contents;
-  }
-
-  .menuGroupHead {
-    display: none;
   }
 
   .row {
@@ -2531,7 +2465,6 @@ a.pluginCard:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .menuGroupHead i,
   .menu nav a,
   .gear,
   .close,
