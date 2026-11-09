@@ -39,39 +39,6 @@
   padding: 0.6rem;
   border-radius: 1.4rem;
   background: var(--card);
-  box-shadow: inset 0 0 0 2px transparent;
-  opacity: 0.62;
-  transition:
-    opacity 260ms ease,
-    box-shadow 260ms ease,
-    transform 360ms var(--ease-out);
-}
-
-/* The menu cursor sits on this one */
-.active {
-  opacity: 1;
-  box-shadow:
-    inset 0 0 0 2px var(--brand),
-    0 14px 30px rgba(91, 75, 255, 0.16);
-  transform: translate3d(0.4rem, 0, 0);
-}
-
-.active::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: -1.25rem;
-  border-top: 0.45rem solid transparent;
-  border-bottom: 0.45rem solid transparent;
-  border-left: 0.6rem solid var(--brand);
-  transform: translateY(-50%);
-  animation: nudge 900ms ease-in-out infinite alternate;
-}
-
-@keyframes nudge {
-  to {
-    transform: translate3d(0.25rem, -50%, 0);
-  }
 }
 
 .scene {
@@ -118,30 +85,6 @@
   font-weight: 600;
 }
 
-/* The save crystal of a game, it spins while the bytes go to the disk */
-.crystal {
-  width: 0.8rem;
-  height: 0.8rem;
-  border-radius: 0.15rem;
-  background: linear-gradient(135deg, #b9b0ff, var(--brand));
-  box-shadow: 0 0 12px rgba(91, 75, 255, 0.55);
-  animation: spin 900ms linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(45deg) scale(1);
-  }
-
-  50% {
-    transform: rotate(225deg) scale(0.8);
-  }
-
-  to {
-    transform: rotate(405deg) scale(1);
-  }
-}
-
 .done {
   position: relative;
   width: 1rem;
@@ -173,14 +116,6 @@
     gap: 0.6rem;
   }
 
-  .active {
-    transform: none;
-  }
-
-  .active::before {
-    display: none;
-  }
-
   .scene {
     aspect-ratio: 16 / 6;
   }
@@ -197,14 +132,5 @@
     padding: 0.25rem 0.6rem;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.9);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .slot,
-  .active::before,
-  .crystal {
-    animation: none;
-    transition: none;
   }
 }

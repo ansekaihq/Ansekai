@@ -1,13 +1,8 @@
-"use client";
-
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import styles from "./save-slots.module.css";
 
 type Slot = { name: string; value: string; label: string; scene: "meadow" | "peaks" | "lake" };
-
-const stepMs = 2800; // The cursor moves on like a menu that plays itself
-const saveMs = 1100; // Saving, then saved
 
 const scenes: Record<Slot["scene"], ReactNode> = {
   meadow: (
@@ -44,98 +39,32 @@ const scenes: Record<Slot["scene"], ReactNode> = {
 
 // A load screen of a game, the files of the store sit in its slots
 export function SaveSlots({ slots }: { slots: Slot[] }) {
-  const element = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [running, setRunning] = useState(false);
-  const held = useRef(false); // The pointer chose a slot, the menu waits for it to leave
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => setRunning(entry.isIntersecting));
-
-    if (element.current) {
-      observer.observe(element.current);
-    }
-
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!running || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      return;
-    }
-
-    const timers: number[] = [];
-
-    const save = () => {
-      setSaving(true);
-      timers.push(window.setTimeout(() => setSaving(false), saveMs));
-    };
-
-    timers.push(window.setTimeout(save, 300));
-    timers.push(
-      window.setInterval(() => {
-        if (held.current) {
-          return;
-        }
-
-        setActive((current) => (current + 1) % slots.length);
-        save();
-      }, stepMs),
-    );
-
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [running, slots.length]);
-
   return (
-    <div ref={element} className={styles.screen}>
+    <div className={styles.screen}>
       <p className={styles.heading}>
         Load game
         <span>{slots.length} files</span>
       </p>
 
       <ol className={styles.list}>
-        {slots.map((slot, index) => {
-          const here = index === active;
+        {slots.map((slot) => (
+          <li key={slot.name} className={styles.slot}>
+            <svg className={styles.scene} viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              {scenes[slot.scene]}
+            </svg>
 
-          return (
-            <li
-              key={slot.name}
-              className={`${styles.slot} ${here ? styles.active : ""}`}
-              onPointerEnter={() => {
-                held.current = true;
-                setActive(index);
-              }}
-              onPointerLeave={() => {
-                held.current = false;
-              }}
-            >
-              <svg className={styles.scene} viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-                {scenes[slot.scene]}
-              </svg>
+            <div className={styles.text}>
+              <small>{slot.name}</small>
+              <b>{slot.value}</b>
+              <span>{slot.label}</span>
+            </div>
 
-              <div className={styles.text}>
-                <small>{slot.name}</small>
-                <b>{slot.value}</b>
-                <span>{slot.label}</span>
-              </div>
-
-              <span className={styles.state} aria-hidden="true">
-                {here && saving ? (
-                  <>
-                    <i className={styles.crystal} />
-                    Saving
-                  </>
-                ) : (
-                  <>
-                    <i className={styles.done} />
-                    Saved
-                  </>
-                )}
-              </span>
-            </li>
-          );
-        })}
+            <span className={styles.state} aria-hidden="true">
+              <i className={styles.done} />
+              Saved
+            </span>
+          </li>
+        ))}
       </ol>
     </div>
   );
