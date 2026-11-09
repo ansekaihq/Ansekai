@@ -239,7 +239,7 @@ export default function LandingPage() {
             />
           </Reveal>
 
-          <p className={styles.storeNote}>Measured on one consumer NVMe drive that writes about 400 MB/s on its own, from 8 loops. The last slot is 20 power cuts on a test file system that throws away whatever wasn't synced, with 18,524 answered writes.</p>
+          <p className={styles.storeNote}>Measured on one consumer NVMe drive that writes about 400 MB/s on its own, from 8 loops. The last slot is 20 power cuts on a test file system that throws away whatever wasn&apos;t synced, with 18,524 answered writes.</p>
         </section>
 
         <section id="developers" className={`${styles.section} ${styles.split}`}>
