@@ -31,10 +31,31 @@ export function LostPage({ code, title, text, character, children }: LostPagePro
 
         <div className={styles.stage} aria-hidden="true">
           <div className={styles.map}>
-            <svg className={styles.route} viewBox="0 0 400 300" fill="none">
-              <path d="M40 250 C 110 250, 120 170, 190 170 S 290 70, 352 34" />
+            {/* A small map of a world, the route keeps to the edges so the character never hides it */}
+            <svg className={styles.terrain} viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <pattern id="lost-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                  <path className={styles.gridLine} d="M40 0H0V40" />
+                </pattern>
+              </defs>
+
+              <rect width="400" height="400" fill="url(#lost-grid)" />
+              <path className={styles.lake} d="M-20 40 C 30 10, 90 20, 110 60 S 90 140, 40 150 S -30 120, -20 40 Z" />
+              <path className={styles.shore} d="M-20 40 C 30 10, 90 20, 110 60 S 90 140, 40 150 S -30 120, -20 40 Z" />
+              <path className={styles.field} d="M-10 300 C 40 270, 110 280, 130 330 S 90 420, 20 410 S -40 330, -10 300 Z" />
+
+              <g className={styles.trees}>
+                <circle cx="30" cy="250" r="11" />
+                <circle cx="52" cy="232" r="8" />
+                <circle cx="22" cy="222" r="7" />
+                <circle cx="372" cy="196" r="9" />
+                <circle cx="352" cy="214" r="7" />
+              </g>
+
+              <path className={styles.route} d="M330 372 C 380 340, 392 300, 368 262 S 330 190, 360 150 S 372 92, 352 70" />
+              <circle className={styles.start} cx="330" cy="372" r="8" />
             </svg>
-            <span className={styles.start} />
+
             <span className={styles.pin}>
               <i>?</i>
             </span>
