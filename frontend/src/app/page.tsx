@@ -8,6 +8,7 @@ import { CodeTabs } from "@/components/site/code-tabs";
 import { Faq } from "@/components/site/faq";
 import { GameMarquee } from "@/components/site/game-marquee";
 import { Gauge } from "@/components/site/gauge";
+import { SaveSlots } from "@/components/site/save-slots";
 import { LaunchChart } from "@/components/site/launch-chart";
 import { NetworkStatus } from "@/components/site/network-status";
 import { ServerBrowser } from "@/components/site/server-browser";
@@ -222,19 +223,23 @@ export default function LandingPage() {
           <p className={styles.footnote}>Measured on one 16 core machine over loopback. Real networks add their own latency.</p>
         </section>
 
-        <section id="files" className={`${styles.engine} ${styles.store}`}>
-          <Reveal className={styles.engineText}>
-            <h2 className={styles.title}>And a store for your files</h2>
-            <p className={styles.engineLead}>Kakuhou keeps the files of your games on Kagune, every write is on the disk before your game hears yes.</p>
+        <section id="files" className={styles.store}>
+          <Reveal className={styles.storeText}>
+            <h2 className={styles.title}>Every save lands before the game moves on</h2>
+            <p className={styles.storeLead}>Kakuhou is the file store we built on Kagune. A write is on the disk before your game hears yes, so a crash never eats a save.</p>
           </Reveal>
 
-          <div className={styles.gauges}>
-            <Gauge value="23K" label="Small file writes a second, each one synced" fill={0.7} />
-            <Gauge value="390 MB/s" label="Large file writes, synced" fill={0.95} />
-            <Gauge value="100%" label="Acknowledged writes back after kill -9" fill={1} />
-          </div>
+          <Reveal delay={120} className={styles.storeSide}>
+            <SaveSlots
+              slots={[
+                { name: "Slot 1 · small files", value: "23K a second", label: "4 KB writes, each one synced", scene: "meadow" },
+                { name: "Slot 2 · large files", value: "390 MB/s", label: "8 MB writes, as fast as the drive goes", scene: "peaks" },
+                { name: "Slot 3 · after a crash", value: "100% back", label: "Every answered write, after kill -9", scene: "lake" },
+              ]}
+            />
+          </Reveal>
 
-          <p className={styles.footnote}>Measured on one consumer NVMe drive that writes about 400 MB/s on its own, 4 KB and 8 MB files from 8 loops. The crash figure is 25 hard kills of the process with 14,595 answered writes, not a power cut.</p>
+          <p className={styles.storeNote}>Measured on one consumer NVMe drive that writes about 400 MB/s on its own, from 8 loops. The crash figure is 25 hard kills of the process with 14,595 answered writes, not a power cut.</p>
         </section>
 
         <section id="developers" className={`${styles.section} ${styles.split}`}>

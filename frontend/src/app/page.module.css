@@ -477,10 +477,50 @@
   scroll-margin-top: 5rem;
 }
 
-/* The second engine follows the first one closely, they read as one story */
+/* The store sits on the light page next to the dark engine, its game is an inventory instead of a dial */
 .store {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: clamp(2rem, 5vw, 4rem);
+  align-items: center;
   margin-top: 1rem;
-  background: #0b0a1c;
+  padding: clamp(2rem, 6vw, 4.5rem);
+  border-radius: 2.5rem;
+  background:
+    radial-gradient(circle at 85% 15%, rgba(255, 224, 210, 0.9), transparent 45%),
+    radial-gradient(circle at 10% 90%, rgba(213, 233, 246, 0.9), transparent 50%),
+    #efeaf8;
+  scroll-margin-top: 5rem;
+}
+
+.storeText,
+.storeSide {
+  min-width: 0;
+}
+
+.storeLead {
+  margin-top: 0.75rem;
+  color: var(--ink-soft);
+}
+
+.storeNote {
+  grid-column: 1 / -1;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  text-align: center;
+}
+
+@media (max-width: 860px) {
+  .store {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .store {
+    padding: 1.6rem 1rem;
+    border-radius: 2rem;
+  }
 }
 
 .engineText,
