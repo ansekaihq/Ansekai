@@ -21,7 +21,7 @@ async function Admin({ params }: { params: Promise<{ admin: string }> }) {
     notFound();
   }
 
-  return <AdminPanel state={state} />;
+  return <AdminPanel state={state} tab="site" />;
 }
 
 export default function AdminPage({ params }: PageProps<"/[admin]">) {

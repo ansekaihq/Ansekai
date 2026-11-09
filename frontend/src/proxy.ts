@@ -37,7 +37,8 @@ export async function proxy(request: NextRequest) {
   // Only the signed in admin with the right path gets past this, a guess sees the same 404 as a typo
   const parts = path.split("/").filter(Boolean);
 
-  if (parts.length === 1 && !pages.has(parts[0])) {
+  // The admin side has its home and a page for the landing words, both behind the same check
+  if (parts.length >= 1 && !pages.has(parts[0]) && (parts.length === 1 || (parts.length === 2 && parts[1] === "landing"))) {
     const state = await adminState(parts[0], request.headers.get("cookie") ?? "", request.headers.get("x-anteiku-client"));
 
     if (!state) {

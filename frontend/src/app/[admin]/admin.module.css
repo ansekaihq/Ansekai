@@ -13,107 +13,34 @@
 .tabs {
   display: flex;
   flex: 1;
+  gap: 0.25rem;
 }
 
-/* The dark pill slides to the chosen tab instead of jumping */
-.tabRail {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.tabThumb {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 50%;
-  border-radius: 999px;
-  background: var(--ink);
-  transform: translateX(calc(100% * var(--index)));
-  transition: transform 360ms var(--ease-out);
-}
-
-.tabs button,
+/* The same pills as the menu of the panel */
+.tabs a,
 .back {
-  padding: 0.5rem 1rem;
-  border: 0;
+  padding: 0.45rem 1rem;
   border-radius: 999px;
-  background: none;
   color: var(--ink-soft);
-  font: inherit;
   font-weight: 600;
   text-decoration: none;
-  cursor: pointer;
+  transition: background 200ms ease, color 200ms ease;
 }
 
-.tabs button {
-  position: relative;
-  transition: color 240ms ease;
-}
-
-.tabs button[aria-pressed="true"] {
-  color: #fff;
-}
-
-.back:hover,
-.tabs button:hover:not([aria-pressed="true"]) {
+.tabs a:hover,
+.back:hover {
   color: var(--ink);
 }
 
-.back:hover {
+.tabs a[aria-current="page"] {
   background: var(--card);
+  color: var(--ink);
 }
 
 .main {
   width: min(100% - 2rem, 54rem);
   margin: 0 auto;
   padding: 1rem 0 4rem;
-  animation: rise 520ms var(--ease-out) both;
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 1rem, 0);
-  }
-}
-
-/* A tab comes in from its own side, the site is on the left and the landing page on the right */
-.pane {
-  animation: 380ms var(--ease-out) both;
-}
-
-.fromLeft {
-  animation-name: from-left;
-}
-
-.fromRight {
-  animation-name: from-right;
-}
-
-@keyframes from-left {
-  from {
-    opacity: 0;
-    transform: translate3d(-2rem, 0, 0);
-  }
-}
-
-@keyframes from-right {
-  from {
-    opacity: 0;
-    transform: translate3d(2rem, 0, 0);
-  }
-}
-
-.status:not(:empty) {
-  display: inline-block;
-  animation: pop 360ms var(--ease-out) both;
-}
-
-@keyframes pop {
-  from {
-    opacity: 0;
-    transform: scale(0.85);
-  }
 }
 
 .title {
@@ -223,91 +150,79 @@
   text-align: center;
 }
 
+/* One card, a row for every section, the open one grows below its row */
 .sections {
-  display: grid;
-  gap: 0.5rem;
+  overflow: hidden;
+  border-radius: 1.75rem;
+  background: var(--card);
   list-style: none;
 }
 
-.section {
-  border-radius: 1.4rem;
-  background: var(--card);
-  transition: opacity 240ms ease;
+.section + .section {
+  border-top: 1px solid var(--line);
 }
 
-.off {
-  opacity: 0.7;
-}
-
-/* The height slides between nothing and the whole body */
-.reveal {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 360ms var(--ease-out);
-}
-
-.revealOpen {
-  grid-template-rows: 1fr;
-}
-
-.reveal > * {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.off .expand {
-  color: var(--ink-soft);
+.opened {
+  background: #fcfbf9;
 }
 
 .sectionHead {
   display: flex;
-  gap: 0.8rem;
+  gap: 1rem;
   align-items: center;
-  padding: 0.6rem 1rem 0.6rem 0.6rem;
+  padding: 0.35rem 1.2rem 0.35rem 0.35rem;
 }
 
 .expand {
-  display: flex;
+  display: grid;
   flex: 1;
-  gap: 0.6rem;
-  align-items: center;
-  padding: 0.5rem;
+  gap: 0.1rem;
+  min-width: 0;
+  padding: 0.75rem 0.9rem;
   border: 0;
+  border-radius: 1.2rem;
   background: none;
   color: var(--ink);
   font: inherit;
-  font-weight: 600;
   text-align: left;
   cursor: pointer;
+  transition: background 160ms ease;
 }
 
-.expand i {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform 200ms var(--ease-out);
+.expand:hover {
+  background: var(--page);
 }
 
-.expand[aria-expanded="true"] i {
-  transform: rotate(45deg);
+.expand b {
+  font-size: 1rem;
 }
 
-.visibility {
+.expand small {
+  overflow: hidden;
   color: var(--ink-soft);
   font-size: 0.85rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sectionBody {
   display: grid;
-  gap: 0.8rem;
-  padding: 0 1.2rem 1.2rem;
+  gap: 0.9rem;
+  padding: 0.4rem 1.6rem 1.6rem;
 }
 
+/* Short words sit two in a row, long ones and lists take the whole width */
 .group {
   display: grid;
-  gap: 0.7rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.wide,
+.list,
+.group .group,
+.group > b {
+  grid-column: 1 / -1;
 }
 
 .group > b {
@@ -351,10 +266,11 @@
 .list {
   display: grid;
   gap: 0.5rem;
-  padding: 0.8rem;
-  border: 0;
-  border-radius: 1.1rem;
-  background: #fbf9f6;
+  margin: 0;
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 1.2rem;
+  background: var(--card);
 }
 
 .list legend {
@@ -369,14 +285,13 @@
   display: flex;
   gap: 0.5rem;
   align-items: flex-end;
-  animation: rise 300ms var(--ease-out) both;
 }
 
 .item {
   align-items: flex-start;
-  padding: 0.8rem;
+  padding: 0.9rem;
   border-radius: 1rem;
-  background: var(--card);
+  background: var(--page);
 }
 
 .item > :first-child {
@@ -418,21 +333,18 @@
     flex-wrap: wrap;
   }
 
+  .group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .main,
-  .pane,
-  .status,
-  .row,
-  .item {
-    animation: none;
-  }
-
-  .tabThumb,
-  .reveal,
-  .section,
-  .tabs button {
+  .tabs a,
+  .back,
+  .expand,
+  .toggle,
+  .toggle i {
     transition: none;
   }
 }

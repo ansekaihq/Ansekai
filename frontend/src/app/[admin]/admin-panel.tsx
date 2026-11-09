@@ -14,6 +14,29 @@ import styles from "./admin.module.css";
 
 type Tab = "site" | "landing";
 
+// The first words of a section, so a closed row still tells what it holds
+function previewOf(value: Json): string {
+  if (typeof value === "string") {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value.length > 0 ? previewOf(value[0]) : "";
+  }
+
+  if (typeof value === "object") {
+    for (const inner of Object.values(value)) {
+      const text = previewOf(inner);
+
+      if (text) {
+        return text;
+      }
+    }
+  }
+
+  return "";
+}
+
 type Words = Dictionary["admin"];
 
 type Json = string | boolean | Json[] | { [key: string]: Json };
@@ -49,7 +72,7 @@ function Field({ name, value, words, onChange }: { name: string; value: Json; wo
     const long = value.length > 70 || value.includes("\n");
 
     return (
-      <label className={styles.field}>
+      <label className={`${styles.field} ${long ? styles.wide : ""}`}>
         <span>{labelOf(words, name)}</span>
         {long ? <textarea rows={3} value={value} onChange={(event) => onChange(event.target.value)} /> : <input value={value} onChange={(event) => onChange(event.target.value)} />}
       </label>
@@ -89,13 +112,12 @@ function Field({ name, value, words, onChange }: { name: string; value: Json; wo
   );
 }
 
-export function AdminPanel({ state }: { state: AdminState }) {
-  const [tab, setTab] = useState<Tab>("site");
+export function AdminPanel({ state, tab }: { state: AdminState; tab: Tab }) {
   const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
   const [editing, setEditing] = useState<Language>(state.language);
   const [content, setContent] = useState<LandingContent>(() => landingContent(state.language, state.content));
-  const [open, setOpen] = useState<SectionId | null>("hero");
+  const [open, setOpen] = useState<SectionId | null>(null);
   const [status, setStatus] = useState<"saving" | "saved" | "failed" | null>(null);
   const words = dictionaries[settings.language].admin;
 
@@ -141,15 +163,14 @@ export function AdminPanel({ state }: { state: AdminState }) {
     <div className={styles.page}>
       <header className={styles.header}>
         <Logo href="/dashboard" />
+        {/* Two pages, so moving between them gets the same transition as the rest of the site */}
         <nav className={styles.tabs} aria-label={words.title}>
-          <div className={styles.tabRail} style={{ "--index": tab === "site" ? 0 : 1 } as React.CSSProperties}>
-            <i className={styles.tabThumb} aria-hidden="true" />
-            {(["site", "landing"] as const).map((item) => (
-              <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>
-                {item === "site" ? words.site : words.landing}
-              </button>
-            ))}
-          </div>
+          <Link href={`/${state.adminPath}`} aria-current={tab === "site" ? "page" : undefined}>
+            {words.site}
+          </Link>
+          <Link href={`/${state.adminPath}/landing`} aria-current={tab === "landing" ? "page" : undefined}>
+            {words.landing}
+          </Link>
         </nav>
         <Link className={styles.back} href="/dashboard">
           {dictionaries[settings.language].dashboard.games}
@@ -160,8 +181,6 @@ export function AdminPanel({ state }: { state: AdminState }) {
         <h1 className={styles.title}>{words.title}</h1>
         <p className={styles.lead}>{words.text}</p>
 
-        {/* A new key starts the pane again, it slides in from the side of its tab */}
-        <div key={tab} className={`${styles.pane} ${tab === "site" ? styles.fromLeft : styles.fromRight}`}>
         {tab === "site" && (
           <section className={styles.card}>
             <h2>{words.access}</h2>
@@ -199,7 +218,7 @@ export function AdminPanel({ state }: { state: AdminState }) {
               <button className="button" type="button" disabled={status === "saving"} onClick={() => void post("settings", settings)}>
                 {status === "saving" ? words.saving : words.save}
               </button>
-              <span key={status} className={styles.status} role="status">
+              <span role="status">
                 {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
               </span>
             </div>
@@ -216,7 +235,7 @@ export function AdminPanel({ state }: { state: AdminState }) {
                 <Segmented label={words.editing} value={editing} options={languages} onChange={switchLanguage} />
               </div>
 
-              <span key={status} className={styles.status} role="status">
+              <span role="status">
                 {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
               </span>
 
@@ -229,45 +248,43 @@ export function AdminPanel({ state }: { state: AdminState }) {
               {sectionOrder.map((id) => {
                 const section = content[id];
                 const expanded = open === id;
+                const name = words.sections[id] ?? id;
 
                 return (
-                  <li key={id} className={`${styles.section} ${section.visible ? "" : styles.off}`}>
+                  <li key={id} className={`${styles.section} ${expanded ? styles.opened : ""}`}>
                     <div className={styles.sectionHead}>
                       <button className={styles.expand} type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : id)}>
-                        <i aria-hidden="true" />
-                        {words.sections[id] ?? id}
+                        <b>{name}</b>
+                        <small>{section.visible ? previewOf(section as unknown as Json) : words.hidden}</small>
                       </button>
-
-                      <span className={styles.visibility}>{section.visible ? words.visible : words.hidden}</span>
 
                       <button
                         className={styles.toggle}
                         type="button"
                         role="switch"
                         aria-checked={section.visible}
-                        aria-label={`${words.sections[id] ?? id}: ${words.visible}`}
+                        aria-label={`${name}: ${words.visible}`}
+                        title={section.visible ? words.visible : words.hidden}
                         onClick={() => changeSection(id, { ...section, visible: !section.visible } as Json)}
                       >
                         <i />
                       </button>
                     </div>
 
-                    {/* The body stays in the page so its height can slide closed, a closed one can't be reached */}
-                    <div className={`${styles.reveal} ${expanded ? styles.revealOpen : ""}`} inert={!expanded}>
+                    {expanded && (
                       <div className={styles.sectionBody}>
                         <Field name="" value={section as unknown as Json} words={words} onChange={(value) => changeSection(id, value)} />
                         <button className={styles.reset} type="button" onClick={() => changeSection(id, { ...defaultContent[editing][id], visible: section.visible } as unknown as Json)}>
                           {words.reset}
                         </button>
                       </div>
-                    </div>
+                    )}
                   </li>
                 );
               })}
             </ol>
           </>
         )}
-        </div>
       </main>
     </div>
   );
