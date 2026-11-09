@@ -120,6 +120,30 @@
               </section>
 
               <section>
+                <h2>Portrait</h2>
+                <p class="hint">A public file, its id is kept in Player Data and stays the same when you change the picture.</p>
+                <div class="portrait">
+                  <img id="portrait" alt="Your portrait" hidden />
+                  <span id="portrait-empty">No portrait yet</span>
+                </div>
+                <input id="portrait-input" type="file" accept="image/*" hidden />
+                <button id="portrait-button" type="button">Choose a picture</button>
+              </section>
+
+              <section>
+                <h2>Your files <small id="folder" class="soft">/</small></h2>
+                <p class="hint">Files of the Storage module in folders, every one has an id for life.</p>
+                <ul id="files" class="keys files"></ul>
+
+                <form id="file-form">
+                  <label>Name <input name="name" maxlength="80" placeholder="notes" spellcheck="false" required /></label>
+                  <label>Text <input name="text" placeholder="The lava room is past the second bridge" required /></label>
+                  <label class="inline"><input name="shared" type="checkbox" /> Every player can read it</label>
+                  <button id="file-save" type="submit">Save as a file</button>
+                </form>
+              </section>
+
+              <section>
                 <h2>Visit a player</h2>
                 <p class="hint">Only their public keys show up.</p>
 
@@ -186,6 +210,10 @@
                 <div>
                   <dt>Realtime Database</dt>
                   <dd id="road-realtime">http</dd>
+                </div>
+                <div>
+                  <dt>Storage</dt>
+                  <dd id="road-storage">http</dd>
                 </div>
               </dl>
             </section>

@@ -9,14 +9,14 @@ function strength(ping: number) {
 }
 
 // The server list from a multiplayer menu, the closest region is already picked
-export function ServerBrowser() {
+export function ServerBrowser({ closest, online }: { closest: string; online: string }) {
   return (
     <ul className={styles.list}>
       {networkRegions.map((region, index) => (
         <li key={region.name} className={index === 0 ? styles.closest : ""}>
           <span className={styles.place}>
             <b>{region.name}</b>
-            <small>{index === 0 ? "Closest to you" : `${region.players} online`}</small>
+            <small>{index === 0 ? closest : `${region.players} ${online}`}</small>
           </span>
 
           <span className={styles.ping}>

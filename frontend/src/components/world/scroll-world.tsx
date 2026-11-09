@@ -6,18 +6,13 @@ import { ParticleStage } from "./particle-stage";
 
 import styles from "./scroll-world.module.css";
 
-const stops = [
-  { title: "Players arrive", text: "Logins, invites and reconnects from every game land in one queue." },
-  { title: "The match gets made", text: "Skill, region and party size sort them into fair rooms." },
-  { title: "Your world goes live", text: "Every room starts on a nearby server and stays there until the round ends." },
-];
 
 const cuts = [0.2, 0.6]; // Where the shapes turn into the next one
 
 const clamp = (value: number) => Math.min(Math.max(value, 0), 1);
 
 // The field stays pinned while the page scrolls past it
-export function ScrollWorld() {
+export function ScrollWorld({ stops }: { stops: { title: string; text: string }[] }) {
   const track = useRef<HTMLElement>(null);
   const progress = useRef(0);
   const [stop, setStop] = useState(0);

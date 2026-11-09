@@ -455,7 +455,14 @@ namespace
 
             try
             {
-                opened = route.open(request, body_size, {worker.loop, worker.blocking});
+                if (auto stop = worker.router.gate(request))
+                {
+                    opened = std::unexpected(*stop);
+                }
+                else
+                {
+                    opened = route.open(request, body_size, {worker.loop, worker.blocking});
+                }
             }
             catch (const std::exception &error)
             {

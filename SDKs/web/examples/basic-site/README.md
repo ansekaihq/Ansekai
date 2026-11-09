@@ -10,6 +10,7 @@ A small game that uses every module of the web SDK. It needs no build tool.
 | `lobby.js` | A shared path that players write to themselves, `set`, `delete` and live messages |
 | `mine.luau` | The Plugins module: rules that run on the server, a hook, a job and two writes in one transaction |
 | `runner.js` | Runs any function of a live plugin as the signed in player, the changes stay |
+| `storage.js` | Storage: a public portrait whose id lives in Player Data and stays on `replace`, files in folders, signed links and `delete` |
 | `ui.js` | Errors of the SDK and the activity list |
 
 ## Run it
@@ -28,15 +29,16 @@ A small game that uses every module of the web SDK. It needs no build tool.
 
 5. In **Plugins**, create a plugin called `mine`, paste `mine.luau` into it and press Publish.
 6. In **Player Data**, add `gold` as a **Server** rule on the Keys tab, so only the plugin can change it.
-7. Copy the game key from the SDK page.
-8. Run this in `SDKs/web`:
+7. In **Storage**, nothing has to change, players can upload by default.
+8. Copy the game key from the SDK page.
+9. Run this in `SDKs/web`:
 
 ```sh
 npm install
 npm run example
 ```
 
-9. Open the address it prints and paste the game key.
+10. Open the address it prints and paste the game key.
 
 The port is 5173, `PORT=8080 npm run example` changes it.
 
@@ -52,4 +54,7 @@ The port is 5173, `PORT=8080 npm run example` changes it.
 - Make the plugin crash on purpose, the error shows up in the logs of the panel and the player's gold stays right.
 - Add a rule on the Keys tab that makes `hero` **Public**, then visit that player with the other one.
 - Move a module to **WebSocket** in the panel and watch the Connections card.
+- Choose a portrait, then choose another one: the id in Player Data stays the same and the picture changes everywhere.
+- Save a note as a file, open it with its signed link, then find it in **Storage** in the panel and move it to a folder.
+- Turn player uploads off in the Storage settings and try again, the upload is refused with `uploads_disabled`.
 - Look at the Home page of the game in the panel, your traffic and saved bytes are counted there.

@@ -27,7 +27,7 @@ function hour(index: number) {
 }
 
 // Players online across one launch night, the pointer reads any half hour
-export function LaunchChart() {
+export function LaunchChart({ peakText, caption, online }: { peakText: string; caption: string; online: string }) {
   const [hovered, setHovered] = useState<number | null>(null);
 
   function move(event: PointerEvent<HTMLDivElement>) {
@@ -43,7 +43,7 @@ export function LaunchChart() {
     <figure className={styles.figure}>
       <figcaption>
         <b>{peak}K</b>
-        <span>players at the peak, six times the forecast, and no restarts</span>
+        <span>{peakText}</span>
       </figcaption>
 
       <div className={styles.plot} onPointerMove={move} onPointerLeave={() => setHovered(null)}>
@@ -68,7 +68,9 @@ export function LaunchChart() {
         <i className={styles.dot} style={{ left: `${x(point)}%`, top: `${y(launchNight[point])}%` }} />
 
         <div className={`${styles.tip} ${x(point) > 72 ? styles.tipLeft : ""}`} style={{ left: `${x(point)}%`, top: `${y(launchNight[point])}%` }}>
-          <b>{launchNight[point]}K online</b>
+          <b>
+            {launchNight[point]}K {online}
+          </b>
           <small>{hour(point)}</small>
         </div>
       </div>
@@ -81,7 +83,7 @@ export function LaunchChart() {
 
       <div className={styles.hidden}>
         <table>
-          <caption>Players online in thousands, every half hour</caption>
+          <caption>{caption}</caption>
           <tbody>
             {launchNight.map((value, index) => (
               <tr key={index}>

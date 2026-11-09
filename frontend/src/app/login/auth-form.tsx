@@ -6,26 +6,13 @@ import { useState, type FormEvent } from "react";
 
 
 import { irisNavigate } from "@/components/motion/iris-navigate";
+import type { Dictionary } from "@/lib/i18n";
 
 import styles from "./login.module.css";
 
 type Mode = "signin" | "signup";
 
-const errorMessages: Record<string, string> = {
-  invalid_credentials: "Wrong email or password.",
-  invalid_email: "Enter a valid email address.",
-  invalid_password: "Use a password of 8 to 128 characters.",
-  invalid_name: "That name is too long.",
-  email_taken: "This email already has an account. Sign in with your password.",
-  google_failed: "Google sign in didn't finish. Try again.",
-  google_not_configured: "Google sign in isn't set up on this server yet.",
-  login_disabled: "Signing in is closed on this server right now.",
-  busy: "The server is busy. Try again in a moment.",
-};
-
-const defaultError = "Something went wrong. Try again.";
-
-export function AuthForm() {
+export function AuthForm({ words, signUpOpen }: { words: Dictionary["login"]; signUpOpen: boolean }) {
   const redirectError = useSearchParams().get("error");
 
   const [mode, setMode] = useState<Mode>("signin");
@@ -36,7 +23,7 @@ export function AuthForm() {
   const [pending, setPending] = useState(false);
   const [typingPassword, setTypingPassword] = useState(false);
   const [error, setError] = useState<string | null>(
-    redirectError ? (errorMessages[redirectError] ?? defaultError) : null,
+    redirectError ? (words.errors[redirectError] ?? words.fallback) : null,
   );
 
   const signingUp = mode === "signup";
@@ -64,9 +51,9 @@ export function AuthForm() {
       }
 
       const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      setError((body?.error && errorMessages[body.error]) || defaultError);
+      setError((body?.error && words.errors[body.error]) || words.fallback);
     } catch {
-      setError("Can't reach the server. Check your connection.");
+      setError(words.offline);
     }
 
     setPending(false);
@@ -85,17 +72,19 @@ export function AuthForm() {
       />
 
       <div className={styles.card}>
-      <h1 className={styles.title}>{signingUp ? "Join Anteiku" : "Welcome back"}</h1>
+      <h1 className={styles.title}>{signingUp ? words.joinTitle : words.backTitle}</h1>
 
-      <div className={styles.tabs} data-mode={mode} role="group" aria-label="Sign in or create an account">
+      <div className={styles.tabs} data-mode={mode} role="group" aria-label={words.tabs}>
         <button type="button" aria-pressed={!signingUp} onClick={() => changeMode("signin")}>
-          Sign in
+          {words.signIn}
         </button>
-        <button type="button" aria-pressed={signingUp} onClick={() => changeMode("signup")}>
-          Create account
+        <button type="button" aria-pressed={signingUp} disabled={!signUpOpen} title={signUpOpen ? undefined : words.closedSignUp} onClick={() => changeMode("signup")}>
+          {words.create}
         </button>
       </div>
 
+      {/* The backend answers with a redirect to Google, so the browser has to leave this page */}
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
       <a className={styles.google} href="/api/auth/google">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1Z" />
@@ -103,24 +92,24 @@ export function AuthForm() {
           <path fill="#FBBC05" d="M5.85 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.18a11 11 0 0 0 0 9.9l3.67-2.84Z" />
           <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.97 10.97 0 0 0 12 1 11 11 0 0 0 2.18 7.05l3.67 2.84C6.72 7.31 9.14 5.38 12 5.38Z" />
         </svg>
-        Continue with Google
+        {words.google}
       </a>
 
       <p className={styles.divider}>
-        <span>or with email</span>
+        <span>{words.or}</span>
       </p>
 
       <form className={styles.form} onSubmit={submit}>
         <div className={styles.collapse} data-open={signingUp}>
           <label className={styles.field}>
-            <span>Name</span>
+            <span>{words.name}</span>
             <input
               type="text"
               name="name"
               autoComplete="name"
               maxLength={80}
               tabIndex={signingUp ? 0 : -1}
-              placeholder="What should we call you?"
+              placeholder={words.namePlaceholder}
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
             />
@@ -128,11 +117,11 @@ export function AuthForm() {
         </div>
 
         <label className={styles.field}>
-          <span>Email</span>
+          <span>{signingUp ? words.email : words.emailOrName}</span>
           <input
-            type="email"
+            type={signingUp ? "email" : "text"}
             name="email"
-            autoComplete="email"
+            autoComplete={signingUp ? "email" : "username"}
             required
             placeholder="you@studio.com"
             value={email}
@@ -141,7 +130,7 @@ export function AuthForm() {
         </label>
 
         <label className={styles.field}>
-          <span>Password</span>
+          <span>{words.password}</span>
           <span className={styles.password}>
             <input
               type={showPassword ? "text" : "password"}
@@ -150,7 +139,7 @@ export function AuthForm() {
               required
               minLength={signingUp ? 8 : undefined}
               maxLength={128}
-              placeholder={signingUp ? "At least 8 characters" : "Your password"}
+              placeholder={signingUp ? words.newPassword : words.yourPassword}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               onFocus={() => setTypingPassword(true)}
@@ -161,7 +150,7 @@ export function AuthForm() {
               aria-pressed={showPassword}
               onClick={() => setShowPassword((shown) => !shown)}
             >
-              {showPassword ? "Hide" : "Show"}
+              {showPassword ? words.hide : words.show}
             </button>
           </span>
         </label>
@@ -171,7 +160,7 @@ export function AuthForm() {
         </p>
 
         <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
-          {pending ? "One moment..." : signingUp ? "Create account" : "Sign in"}
+          {pending ? words.wait : signingUp ? words.create : words.signIn}
         </button>
       </form>
       </div>

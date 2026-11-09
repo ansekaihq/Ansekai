@@ -1,0 +1,48 @@
+// Starts the panel and tells every request which address it really came from
+// The header is always overwritten here, so a visitor can't claim to be this machine by sending it
+
+import { createServer } from "node:http";
+
+import next from "next";
+
+const dev = process.argv.includes("--dev");
+const port = Number.parseInt(process.env.PORT ?? "3000", 10);
+const hostname = process.env.HOSTNAME ?? "0.0.0.0";
+
+// Behind nginx or another proxy on this machine every visitor looks local, so its address comes from the header it adds
+const trustProxy = process.env.ANTEIKU_TRUST_PROXY === "true";
+
+function loopback(address) {
+  return address.startsWith("127.") || address === "::1" || address.startsWith("::ffff:127.");
+}
+
+function clientOf(request) {
+  const socket = request.socket.remoteAddress ?? "";
+  const forwarded = request.headers["x-forwarded-for"];
+
+  if (trustProxy && loopback(socket) && typeof forwarded === "string" && forwarded.length > 0) {
+    // The proxy appends the address it saw, anything before it came from the visitor
+    return forwarded.split(",").at(-1).trim();
+  }
+
+  return socket;
+}
+
+const app = next({ dev, hostname, port });
+const handle = app.getRequestHandler();
+
+await app.prepare();
+
+const server = createServer((request, response) => {
+  request.headers["x-anteiku-client"] = clientOf(request);
+  handle(request, response);
+});
+
+// Hot reload of the development server talks over WebSocket
+if (dev) {
+  server.on("upgrade", app.getUpgradeHandler());
+}
+
+server.listen(port, hostname, () => {
+  console.log(`> Ready on http://${hostname === "0.0.0.0" ? "localhost" : hostname}:${port}`);
+});

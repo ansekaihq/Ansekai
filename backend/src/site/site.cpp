@@ -1,0 +1,348 @@
+#include "anteiku/site/site.hpp"
+
+#include "anteiku/auth/accounts.hpp"
+#include "anteiku/auth/crypto.hpp"
+#include "anteiku/auth/routes.hpp"
+
+#include <nlohmann/json.hpp>
+#include <openssl/crypto.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <mutex>
+#include <string_view>
+
+/**
+ * Usings
+ */
+using anteiku::core::Config;
+using anteiku::db::Transaction;
+using anteiku::http::error_response;
+using anteiku::http::Request;
+using anteiku::http::Response;
+using anteiku::http::RouteMode;
+using anteiku::http::Router;
+using anteiku::site::Settings;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr std::string_view kClientHeader = "X-Anteiku-Client"; // The frontend puts the address of its own client here
+constexpr std::string_view kAdminHeader = "X-Anteiku-Admin";   // The admin side sends its path, a guess of the routes alone gets nowhere
+constexpr std::size_t kMinUsername = 3;
+constexpr std::size_t kMaxUsername = 32;
+constexpr std::size_t kMinPassword = 8;
+constexpr std::size_t kMaxPassword = 128;
+constexpr std::size_t kMaxContent = 120 * 1024;
+constexpr std::size_t kAdminPathBytes = 8; // 16 letters of hex
+
+// A private site still serves the games that run on it, their clients come from everywhere
+constexpr std::array<std::string_view, 7> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket"};
+
+namespace
+{
+    std::mutex mutex;
+    std::shared_ptr<const Settings> current = std::make_shared<Settings>();
+
+    bool loopback(std::string_view address)
+    {
+        return address.starts_with("127.") || address == "::1" || address.starts_with("::ffff:127.");
+    }
+
+    std::string text_field(const json &body, const char *name)
+    {
+        auto field = body.find(name);
+
+        return field != body.end() && field->is_string() ? field->get<std::string>() : "";
+    }
+
+    bool valid_username(std::string_view name)
+    {
+        return name.size() >= kMinUsername && name.size() <= kMaxUsername &&
+               std::ranges::all_of(name, [](char letter) { return std::isalnum(static_cast<unsigned char>(letter)) || letter == '_' || letter == '-' || letter == '.'; });
+    }
+
+    bool known_language(std::string_view language)
+    {
+        return language == "en" || language == "tr";
+    }
+
+    json settings_json(const Settings &settings, bool local)
+    {
+        return {{"setup", settings.setup_done},
+                {"local", local},
+                {"language", settings.language},
+                {"public", settings.is_public},
+                {"landing", settings.landing},
+                {"signIn", settings.sign_in},
+                {"signUp", settings.sign_up},
+                {"content", json::parse(settings.content, nullptr, false)}};
+    }
+
+    // The frontend asks this for every visitor, one it must turn away only learns that much
+    Response site_info(const Request &request)
+    {
+        auto settings = anteiku::site::settings();
+        bool local = anteiku::site::is_local(request);
+
+        if (!local && (!settings->setup_done || !settings->is_public))
+        {
+            return {.body = json{{"setup", settings->setup_done}, {"local", false}, {"public", false}}.dump()};
+        }
+
+        return {.body = settings_json(*settings, local).dump()};
+    }
+
+    Response setup(const Config &config, const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        // The gate already sent everyone else away, this only stands in case it ever doesn't
+        if (anteiku::site::settings()->setup_done || !anteiku::site::is_local(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        std::string username = text_field(body, "username");
+        std::string password = text_field(body, "password");
+        std::string language = text_field(body, "language");
+        auto is_public = body.find("public");
+        auto landing = body.find("landing");
+
+        if (!valid_username(username))
+        {
+            return error_response(400, "invalid_username");
+        }
+
+        if (password.size() < kMinPassword || password.size() > kMaxPassword)
+        {
+            return error_response(400, "invalid_password");
+        }
+
+        if (!known_language(language) || is_public == body.end() || !is_public->is_boolean() || landing == body.end() || !landing->is_boolean())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        Transaction transaction(database);
+
+        // Two windows of the setup can't both win
+        auto rows = database.query("UPDATE site_settings SET setup_done = true, language = $1, public = $2, landing = $3, admin_path = $4 "
+                                   "WHERE setup_done = false RETURNING id",
+                                   {language, is_public->get<bool>() ? "true" : "false", landing->get<bool>() ? "true" : "false",
+                                    anteiku::auth::random_token(kAdminPathBytes)});
+
+        if (rows.empty())
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto admin = anteiku::auth::create_admin(database, username, password);
+
+        if (!admin)
+        {
+            return error_response(409, "username_taken");
+        }
+
+        transaction.commit();
+        anteiku::site::load(database);
+
+        return anteiku::auth::signed_in(config, *admin, 201);
+    }
+
+    // The admin side answers only the admin that knows its path, everyone else sees a missing page
+    std::optional<anteiku::auth::User> admin_of(const Request &request)
+    {
+        auto settings = anteiku::site::settings();
+        std::string_view path = request.header(kAdminHeader);
+
+        if (!settings->setup_done || settings->admin_path.empty() || path.size() != settings->admin_path.size() ||
+            CRYPTO_memcmp(path.data(), settings->admin_path.data(), path.size()) != 0)
+        {
+            return std::nullopt;
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        return user && user->is_admin ? user : std::nullopt;
+    }
+
+    Response admin_state(const Request &request)
+    {
+        if (!admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto settings = anteiku::site::settings();
+        json body = settings_json(*settings, anteiku::site::is_local(request));
+
+        body["adminPath"] = settings->admin_path;
+
+        return {.body = body.dump()};
+    }
+
+    Response admin_settings(const Request &request)
+    {
+        if (!admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string language = text_field(body, "language");
+        std::array<const char *, 4> switches = {"public", "landing", "signIn", "signUp"};
+
+        for (const char *name : switches)
+        {
+            if (!body.contains(name) || !body[name].is_boolean())
+            {
+                return error_response(400, "invalid_request");
+            }
+        }
+
+        if (!known_language(language))
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto flag = [&body](const char *name) { return std::string(body[name].get<bool>() ? "true" : "false"); };
+        auto &database = anteiku::db::thread_connection();
+
+        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5",
+                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp")});
+        anteiku::site::load(database);
+
+        return {.body = "{}"};
+    }
+
+    Response admin_content(const Request &request)
+    {
+        if (!admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("content") || !body["content"].is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string content = body["content"].dump();
+
+        if (content.size() > kMaxContent)
+        {
+            return error_response(413, "content_too_large");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+
+        database.query("UPDATE site_settings SET content = $1::jsonb", {content});
+        anteiku::site::load(database);
+
+        return {.body = "{}"};
+    }
+} // namespace
+
+/**
+ * Read the settings from the database
+ */
+void anteiku::site::load(db::Database &database)
+{
+    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text FROM site_settings");
+
+    if (rows.empty())
+    {
+        return;
+    }
+
+    const auto &row = rows.front();
+    auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7]});
+
+    std::scoped_lock lock(mutex);
+
+    current = std::move(loaded);
+}
+
+/**
+ * Get the settings that are in memory
+ */
+std::shared_ptr<const Settings> anteiku::site::settings()
+{
+    std::scoped_lock lock(mutex);
+
+    return current;
+}
+
+/**
+ * Did the request come from this machine
+ */
+bool anteiku::site::is_local(const Request &request)
+{
+    // The header only counts when the frontend on this machine sent it, the frontend always overwrites it
+    if (!loopback(request.peer))
+    {
+        return false;
+    }
+
+    std::string_view client = request.header(kClientHeader);
+
+    return client.empty() || loopback(client);
+}
+
+/**
+ * Answer a request that this server doesn't show to its sender
+ */
+std::optional<Response> anteiku::site::gate(const Request &request)
+{
+    auto current = settings();
+
+    if (current->setup_done && current->is_public)
+    {
+        return std::nullopt;
+    }
+
+    // The frontend asks about every visitor here, the answer itself tells a stranger nothing
+    if (is_local(request) || request.path == "/api/site")
+    {
+        return std::nullopt;
+    }
+
+    bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
+
+    // The same answer as a route that doesn't exist, nothing tells that there is a server behind it
+    if (!current->setup_done || !game)
+    {
+        return error_response(404, "not_found");
+    }
+
+    return std::nullopt;
+}
+
+/**
+ * Add the routes of /api/site, /api/setup and /api/admin
+ */
+void anteiku::site::add_routes(Router &router, const Config &config)
+{
+    router.add("GET", "/api/site", [](const Request &request) { return site_info(request); });
+    router.add("POST", "/api/setup", [&config](const Request &request) { return setup(config, request); }, RouteMode::Blocking);
+    router.add("GET", "/api/admin/state", [](const Request &request) { return admin_state(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/settings", [](const Request &request) { return admin_settings(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/content", [](const Request &request) { return admin_content(request); }, RouteMode::Blocking);
+}

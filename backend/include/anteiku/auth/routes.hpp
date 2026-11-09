@@ -14,6 +14,9 @@ namespace anteiku::auth
     // Get the user of the session cookie, it runs a query so it needs a blocking route
     std::optional<User> request_user(const http::Request &request);
 
+    // Answer with the user and start a session in the cookie
+    http::Response signed_in(const core::Config &config, const User &user, int status);
+
     // Add the routes of /api/auth, the config must live as long as the router
     void add_routes(http::Router &router, const core::Config &config);
 } // namespace anteiku::auth

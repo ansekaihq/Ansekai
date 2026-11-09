@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import type { Dictionary } from "@/lib/i18n";
+
 import styles from "./dashboard.module.css";
 
-const links = [
-  { href: "/dashboard", label: "Games" },
-  { href: "/dashboard/plans", label: "Plan" },
-];
-
-export function DashboardNav() {
+export function DashboardNav({ words, adminPath }: { words: Dictionary["dashboard"]; adminPath?: string }) {
   const pathname = usePathname();
+  const links = [
+    { href: "/dashboard", label: words.games },
+    { href: "/dashboard/plans", label: words.plan },
+    ...(adminPath ? [{ href: `/${adminPath}`, label: words.admin }] : []),
+  ];
 
   return (
     <nav className={styles.nav} aria-label="Panel">

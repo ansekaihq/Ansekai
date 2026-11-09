@@ -1,0 +1,56 @@
+import { isLanguage, type Language } from "@/lib/i18n";
+
+// Kept apart from the helpers of pages, the proxy runs it before any page and can't read their headers
+
+export type Site = {
+  setup: boolean;
+  local: boolean; // The request came from the machine the server runs on
+  language: Language;
+  public: boolean;
+  landing: boolean;
+  signIn: boolean;
+  signUp: boolean;
+  content: unknown;
+};
+
+export const backendUrl = process.env.ANTEIKU_BACKEND_URL ?? "http://127.0.0.1:4000";
+
+// A backend that can't be reached keeps the site closed, a private site must never open because its server is down
+export const fallbackSite: Site = { setup: true, local: false, language: "en", public: false, landing: false, signIn: false, signUp: false, content: {} };
+
+// Ask the backend, the address of the visitor goes along so it can tell this machine from the internet
+export async function fetchSite(client: string | null): Promise<Site> {
+  try {
+    const response = await fetch(`${backendUrl}/api/site`, {
+      headers: client ? { "x-anteiku-client": client } : {},
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      return fallbackSite;
+    }
+
+    // A closed site only tells a stranger that it is closed, the rest stays at the closed defaults
+    const site = { ...fallbackSite, ...((await response.json()) as Partial<Site>) };
+
+    return { ...site, language: isLanguage(site.language) ? site.language : "en" };
+  } catch {
+    return fallbackSite;
+  }
+}
+
+// The admin side answers only the admin that knows its path, anything else is a missing page
+export async function adminState(path: string, cookie: string, client: string | null): Promise<AdminState | null> {
+  try {
+    const response = await fetch(`${backendUrl}/api/admin/state`, {
+      headers: { cookie, "x-anteiku-admin": path, ...(client ? { "x-anteiku-client": client } : {}) },
+      cache: "no-store",
+    });
+
+    return response.ok ? ((await response.json()) as AdminState) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type AdminState = Site & { adminPath: string };

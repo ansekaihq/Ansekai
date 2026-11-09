@@ -5,11 +5,13 @@ import styles from "./network-status.module.css";
 const days = 90;
 const slowest = Math.max(...networkRegions.map((region) => region.ping));
 
-export function NetworkStatus() {
+type Labels = { pingTitle: string; online: string; daysTitle: string; operational: string; uptime: string; incidents: string; longest: string; daysAgo: string; today: string };
+
+export function NetworkStatus({ labels }: { labels: Labels }) {
   return (
     <div className={styles.grid}>
       <div className={styles.card}>
-        <h3>Median ping by region</h3>
+        <h3>{labels.pingTitle}</h3>
 
         <ul className={styles.regions}>
           {networkRegions.map((region) => (
@@ -19,18 +21,20 @@ export function NetworkStatus() {
                 <i style={{ width: `${(region.ping / slowest) * 100}%` }} />
               </div>
               <b>{region.ping} ms</b>
-              <small>{region.players} online</small>
+              <small>
+                {region.players} {labels.online}
+              </small>
             </li>
           ))}
         </ul>
       </div>
 
       <div className={styles.card}>
-        <h3>Last 90 days</h3>
+        <h3>{labels.daysTitle}</h3>
 
         <p className={styles.state}>
           <i aria-hidden="true">✓</i>
-          All systems operational
+          {labels.operational}
         </p>
 
         <div className={styles.days} role="img" aria-label={`Operational for 89 of the last ${days} days, one day degraded`}>
@@ -42,21 +46,21 @@ export function NetworkStatus() {
         </div>
 
         <div className={styles.scale}>
-          <span>90 days ago</span>
-          <span>Today</span>
+          <span>{labels.daysAgo}</span>
+          <span>{labels.today}</span>
         </div>
 
         <dl className={styles.facts}>
           <div>
-            <dt>Uptime</dt>
+            <dt>{labels.uptime}</dt>
             <dd>99.98%</dd>
           </div>
           <div>
-            <dt>Incidents</dt>
+            <dt>{labels.incidents}</dt>
             <dd>1</dd>
           </div>
           <div>
-            <dt>Longest</dt>
+            <dt>{labels.longest}</dt>
             <dd>12 min</dd>
           </div>
         </dl>

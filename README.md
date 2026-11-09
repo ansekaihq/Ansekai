@@ -36,6 +36,12 @@ npm run dev
 
 The browser only talks to Next.js, `/api/*` is forwarded to the backend. `ANTEIKU_BACKEND_URL` changes the address of the backend.
 
+## First start
+
+Until the setup is done the site and the API only answer this machine, everyone else gets a 404. Open `http://localhost:3000` on the server itself and the setup asks for the language, the admin account and who may open the site. At the end it shows the address of the admin side, keep it: anyone who isn't the signed in admin gets a 404 there too.
+
+The frontend starts through `server.mjs` (`npm run dev` and `npm start` already do), it tells the backend the real address of every visitor. Running `next dev` or `next start` directly skips it and every visitor looks local. Behind nginx or another proxy on the same machine set `ANTEIKU_TRUST_PROXY=true`, then the address that the proxy appends to `X-Forwarded-For` counts.
+
 ## Test
 
 ```bash

@@ -16,6 +16,7 @@ namespace anteiku::http
     inline constexpr std::size_t kMaxLargeRequestSize = 128 * 1024;
     inline constexpr std::string_view kLargeRequestPath = "/api/game/plugins";
     inline constexpr std::string_view kLargeLoopRequestPath = "/api/game/loops";
+    inline constexpr std::string_view kLargeAdminRequestPath = "/api/admin/content"; // The whole landing page in two languages
 
     enum class ParseStatus
     {

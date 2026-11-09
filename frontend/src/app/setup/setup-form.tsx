@@ -1,0 +1,266 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useState, type FormEvent } from "react";
+
+import { SwitchRow } from "@/components/ui/switch";
+import { dictionaries, languages, type Language } from "@/lib/i18n";
+
+import login from "../login/login.module.css";
+import styles from "./setup.module.css";
+
+type Access = "local" | "public";
+
+// Welcome, then one question at a time, the answers only reach the server at the end
+const steps = ["welcome", "language", "admin", "access", "done"] as const;
+
+type Step = (typeof steps)[number];
+
+const welcome = "Welcome";
+
+export function SetupForm() {
+  const [step, setStep] = useState<Step>("welcome");
+  const [language, setLanguage] = useState<Language>("en");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [access, setAccess] = useState<Access>("local");
+  const [landing, setLanding] = useState(false);
+  const [landingTouched, setLandingTouched] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [adminPath, setAdminPath] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const words = dictionaries[language].setup;
+  const position = steps.indexOf(step);
+
+  function go(next: Step) {
+    setError(null);
+    setStep(next);
+  }
+
+  // The landing page follows the access until someone sets it by hand
+  function chooseAccess(next: Access) {
+    setAccess(next);
+
+    if (!landingTouched) {
+      setLanding(next === "public");
+    }
+  }
+
+  function checkAdmin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (password !== again) {
+      setError(words.mismatch);
+      return;
+    }
+
+    go("access");
+  }
+
+  async function finish(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending(true);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password, language, public: access === "public", landing }),
+      });
+      const body = (await response.json().catch(() => null)) as { user?: { adminPath?: string }; error?: string } | null;
+
+      if (response.ok && body?.user?.adminPath) {
+        setAdminPath(body.user.adminPath);
+        go("done");
+      } else {
+        // A name or password the server refused sends the admin back to that step
+        if (body?.error === "invalid_username" || body?.error === "username_taken" || body?.error === "invalid_password") {
+          setStep("admin");
+        }
+
+        setError((body?.error && words.errors[body.error]) || words.failed);
+      }
+    } catch {
+      setError(words.failed);
+    }
+
+    setPending(false);
+  }
+
+  const address = adminPath ? `${typeof window === "undefined" ? "" : window.location.origin}/${adminPath}` : "";
+
+  return (
+    <div className={`${login.wrap} ${styles.wrap}`}>
+      <Image className={login.guide} src="/characters/login.webp" width={745} height={900} alt="" priority />
+
+      <div className={`${login.card} ${styles.card}`}>
+        {step !== "welcome" && step !== "done" && (
+          <ol className={styles.progress} aria-label={`${position} / 3`}>
+            {[1, 2, 3].map((index) => (
+              <li key={index} className={index <= position ? styles.reached : ""} />
+            ))}
+          </ol>
+        )}
+
+        <div key={step} className={styles.step}>
+          {step === "welcome" && (
+            <div className={styles.welcome}>
+              <h1 className={styles.hello} aria-label={welcome}>
+                {[...welcome].map((letter, index) => (
+                  <span key={index} style={{ animationDelay: `${index * 70}ms` }} aria-hidden="true">
+                    {letter}
+                  </span>
+                ))}
+              </h1>
+              <p className={styles.later}>Anteiku · Hoş geldin</p>
+              <button className={`button ${styles.later} ${styles.start}`} type="button" onClick={() => go("language")}>
+                →
+              </button>
+            </div>
+          )}
+
+          {step === "language" && (
+            <>
+              <h1 className={login.title}>{words.language}</h1>
+
+              <div className={styles.choices} role="radiogroup" aria-label={words.language}>
+                {languages.map((item) => (
+                  <button key={item.id} type="button" role="radio" aria-checked={language === item.id} onClick={() => setLanguage(item.id)}>
+                    <span className={styles.flag}>{item.id.toUpperCase()}</span>
+                    <b>{item.label}</b>
+                  </button>
+                ))}
+              </div>
+
+              <div className={styles.nav}>
+                <button className={styles.quiet} type="button" onClick={() => go("welcome")}>
+                  ←
+                </button>
+                <button className="button" type="button" onClick={() => go("admin")}>
+                  {words.next}
+                </button>
+              </div>
+            </>
+          )}
+
+          {step === "admin" && (
+            <form className={styles.form} onSubmit={checkAdmin}>
+              <h1 className={login.title}>{words.admin}</h1>
+              <p className={styles.text}>{words.adminText}</p>
+
+              <label className={login.field}>
+                <span>{words.username}</span>
+                <input
+                  type="text"
+                  name="username"
+                  autoComplete="username"
+                  autoFocus
+                  required
+                  minLength={3}
+                  maxLength={32}
+                  pattern="[A-Za-z0-9_.\-]+"
+                  title={words.usernameHint}
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                />
+              </label>
+
+              <label className={login.field}>
+                <span>{words.password}</span>
+                <input type="password" name="password" autoComplete="new-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
+              </label>
+
+              <label className={login.field}>
+                <span>{words.passwordAgain}</span>
+                <input type="password" name="again" autoComplete="new-password" required minLength={8} maxLength={128} value={again} onChange={(event) => setAgain(event.target.value)} />
+              </label>
+
+              <p key={error} className={login.error} role="alert">
+                {error}
+              </p>
+
+              <div className={styles.nav}>
+                <button className={styles.quiet} type="button" onClick={() => go("language")}>
+                  ←
+                </button>
+                <button className="button" type="submit">
+                  {words.next}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === "access" && (
+            <form className={styles.form} onSubmit={finish}>
+              <h1 className={login.title}>{words.access}</h1>
+
+              <div className={styles.choices} role="radiogroup" aria-label={words.access}>
+                {(["local", "public"] as const).map((item) => (
+                  <button key={item} type="button" role="radio" aria-checked={access === item} onClick={() => chooseAccess(item)}>
+                    <b>{item === "local" ? words.local : words.public}</b>
+                    <small>{item === "local" ? words.localText : words.publicText}</small>
+                  </button>
+                ))}
+              </div>
+
+              <SwitchRow
+                label={words.landing}
+                text={words.landingText}
+                checked={landing}
+                onChange={(checked) => {
+                  setLanding(checked);
+                  setLandingTouched(true);
+                }}
+              />
+
+              <p key={error} className={login.error} role="alert">
+                {error}
+              </p>
+
+              <div className={styles.nav}>
+                <button className={styles.quiet} type="button" disabled={pending} onClick={() => go("admin")}>
+                  ←
+                </button>
+                <button className="button" type="submit" disabled={pending}>
+                  {pending ? words.wait : words.finish}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === "done" && (
+            <>
+              <h1 className={login.title}>{words.doneTitle}</h1>
+              <p className={styles.text}>{words.doneText}</p>
+
+              <div className={styles.address}>
+                <code>{address}</code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(address).then(() => setCopied(true));
+                  }}
+                >
+                  {copied ? words.copied : words.copy}
+                </button>
+              </div>
+
+              <div className={styles.nav}>
+                <Link className={styles.quiet} href="/dashboard">
+                  {words.openPanel}
+                </Link>
+                <Link className="button" href={`/${adminPath}`}>
+                  {words.openAdmin}
+                </Link>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

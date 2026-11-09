@@ -5,6 +5,7 @@
 #include "anteiku/auth/google.hpp"
 #include "anteiku/auth/plans.hpp"
 #include "anteiku/db/database.hpp"
+#include "anteiku/site/site.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -48,19 +49,18 @@ namespace
     {
         auto limit = anteiku::auth::find_plan(user.plan)->game_limit;
 
-        return {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", user.plan},
-                {"gameLimit", limit ? json(*limit) : json(nullptr)}};
+        json body = {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", user.plan},
+                     {"gameLimit", limit ? json(*limit) : json(nullptr)}, {"isAdmin", user.is_admin}};
+
+        // Only the admin learns where its side is
+        if (user.is_admin)
+        {
+            body["adminPath"] = anteiku::site::settings()->admin_path;
+        }
+
+        return body;
     }
 
-    // Answer with the user and start a session in the cookie
-    Response signed_in(const Config &config, const User &user, int status)
-    {
-        std::string token = anteiku::auth::create_session(anteiku::db::thread_connection(), user.id);
-
-        return {.status = status,
-                .body = json{{"user", user_json(user)}}.dump(),
-                .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds)}}};
-    }
 
     // Read a text field, a missing or wrong one gives empty text
     std::string text_field(const json &body, const char *name)
@@ -75,6 +75,11 @@ namespace
         if (!config.login_enabled)
         {
             return error_response(403, "login_disabled");
+        }
+
+        if (!anteiku::site::settings()->sign_up)
+        {
+            return error_response(403, "signup_disabled");
         }
 
         json body = json::parse(request.body, nullptr, false);
@@ -115,16 +120,11 @@ namespace
             return error_response(409, "email_taken");
         }
 
-        return signed_in(config, *user, 201);
+        return anteiku::auth::signed_in(config, *user, 201);
     }
 
     Response login(const Config &config, const Request &request)
     {
-        if (!config.login_enabled)
-        {
-            return error_response(403, "login_disabled");
-        }
-
         json body = json::parse(request.body, nullptr, false);
 
         if (!anteiku::auth::is_json(request) || !body.is_object())
@@ -132,7 +132,9 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
+        // The admin signs in with its name, everyone else with an email
+        std::string typed = text_field(body, "email");
+        std::string email = typed.find('@') == std::string::npos ? typed : anteiku::auth::normalize_email(typed);
         std::string password = text_field(body, "password");
 
         // A long password would only make the hash slower
@@ -148,7 +150,13 @@ namespace
             return error_response(401, "invalid_credentials");
         }
 
-        return signed_in(config, *user, 200);
+        // Closed sign in never locks the admin out, it is the one who opens it again
+        if (!user->is_admin && (!config.login_enabled || !anteiku::site::settings()->sign_in))
+        {
+            return error_response(403, "login_disabled");
+        }
+
+        return anteiku::auth::signed_in(config, *user, 200);
     }
 
     Response logout(const Config &config, const Request &request)
@@ -182,7 +190,7 @@ namespace
 
     Response google_start(const Config &config)
     {
-        if (!config.login_enabled)
+        if (!config.login_enabled || !anteiku::site::settings()->sign_in)
         {
             return redirect_response(config.public_url + "/login?error=login_disabled");
         }
@@ -211,7 +219,7 @@ namespace
         };
 
         // A login that started before the switch must not finish after it
-        if (!config.login_enabled)
+        if (!config.login_enabled || !anteiku::site::settings()->sign_in)
         {
             return failed("login_disabled");
         }
@@ -237,6 +245,12 @@ namespace
         auto &database = anteiku::db::thread_connection();
         User user;
 
+        // A new Google account is a sign up
+        if (!anteiku::site::settings()->sign_up && database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty())
+        {
+            return failed("signup_disabled");
+        }
+
         if (anteiku::auth::google_user(database, profile->id, email, name, user) == anteiku::auth::GoogleLogin::EmailTaken)
         {
             return failed("email_taken");
@@ -251,6 +265,18 @@ namespace
         return response;
     }
 } // namespace
+
+/**
+ * Answer with the user and start a session in the cookie
+ */
+Response anteiku::auth::signed_in(const Config &config, const User &user, int status)
+{
+    std::string token = anteiku::auth::create_session(anteiku::db::thread_connection(), user.id);
+
+    return {.status = status,
+            .body = json{{"user", user_json(user)}}.dump(),
+            .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds)}}};
+}
 
 /**
  * Does the request say that its body is JSON

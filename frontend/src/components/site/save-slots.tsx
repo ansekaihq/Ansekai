@@ -38,17 +38,19 @@ const scenes: Record<Slot["scene"], ReactNode> = {
 };
 
 // A load screen of a game, the files of the store sit in its slots
-export function SaveSlots({ slots }: { slots: Slot[] }) {
+export function SaveSlots({ heading, files, saved, slots }: { heading: string; files: string; saved: string; slots: Slot[] }) {
   return (
     <div className={styles.screen}>
       <p className={styles.heading}>
-        Load game
-        <span>{slots.length} files</span>
+        {heading}
+        <span>
+          {slots.length} {files}
+        </span>
       </p>
 
       <ol className={styles.list}>
-        {slots.map((slot) => (
-          <li key={slot.name} className={styles.slot}>
+        {slots.map((slot, index) => (
+          <li key={index} className={styles.slot}>
             <svg className={styles.scene} viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
               {scenes[slot.scene]}
             </svg>
@@ -61,7 +63,7 @@ export function SaveSlots({ slots }: { slots: Slot[] }) {
 
             <span className={styles.state} aria-hidden="true">
               <i className={styles.done} />
-              Saved
+              {saved}
             </span>
           </li>
         ))}

@@ -2,21 +2,19 @@
 
 import { useState } from "react";
 
-import { questions } from "@/lib/site-data";
-
 import styles from "./faq.module.css";
 
 // One answer stays open at a time, the row height slides between closed and open
-export function Faq() {
+export function Faq({ items }: { items: { question: string; answer: string }[] }) {
   const [open, setOpen] = useState<number | null>(null);
 
   return (
     <div className={styles.faq}>
-      {questions.map((item, index) => {
+      {items.map((item, index) => {
         const opened = index === open;
 
         return (
-          <div key={item.question} className={`${styles.item} ${opened ? styles.opened : ""}`}>
+          <div key={index} className={`${styles.item} ${opened ? styles.opened : ""}`}>
             <h3>
               <button type="button" aria-expanded={opened} aria-controls={`faq-${index}`} onClick={() => setOpen(opened ? null : index)}>
                 {item.question}

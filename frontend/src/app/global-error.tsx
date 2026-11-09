@@ -3,12 +3,15 @@
 import Link from "next/link";
 
 import { LostPage } from "@/components/site/lost-page";
+import { useWords } from "@/components/site/use-language";
 import styles from "@/components/site/lost-page.module.css";
 
 import "./globals.css";
 
 // The root layout itself failed, so this page brings its own document
 export default function GlobalError({ retry }: { error: unknown; retry: () => void }) {
+  const words = useWords().lost;
+
   return (
     <html lang="en">
       <body>
@@ -16,15 +19,15 @@ export default function GlobalError({ retry }: { error: unknown; retry: () => vo
 
         <LostPage
           code="Oops"
-          title="Something broke on our side"
-          text="The page couldn't load this time. Trying again usually works, your games and data are safe."
+          title={words.errorTitle}
+          text={words.errorText}
           character={{ src: "/characters/empty.webp", width: 709, height: 900 }}
         >
           <button className="button" type="button" onClick={() => retry()}>
-            Try again
+            {words.retry}
           </button>
           <Link className={styles.quiet} href="/">
-            Back to home
+            {words.home}
           </Link>
         </LostPage>
       </body>

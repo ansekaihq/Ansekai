@@ -4,6 +4,8 @@ import { Suspense } from "react";
 
 import { Logo } from "@/components/logo";
 import { getCurrentUser } from "@/lib/auth";
+import { dictionaries } from "@/lib/i18n";
+import { getSite } from "@/lib/site";
 
 import { AuthForm } from "./auth-form";
 import styles from "./login.module.css";
@@ -21,6 +23,13 @@ async function LeaveIfSignedIn() {
   return null;
 }
 
+// The words and the open doors come from the settings of this server
+async function Form() {
+  const site = await getSite();
+
+  return <AuthForm words={dictionaries[site.language].login} signUpOpen={site.signUp} />;
+}
+
 export default function LoginPage() {
   return (
     <div className={styles.page}>
@@ -34,7 +43,7 @@ export default function LoginPage() {
 
       <main className={styles.main}>
         <Suspense fallback={<div className={styles.card} />}>
-          <AuthForm />
+          <Form />
         </Suspense>
       </main>
     </div>

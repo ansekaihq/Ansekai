@@ -14,6 +14,8 @@ namespace anteiku::auth
         std::string email;
         std::string display_name;
         std::string plan;
+        std::string username; // Only the admin has one
+        bool is_admin = false;
     };
 
     // Result of a Google login
@@ -30,8 +32,11 @@ namespace anteiku::auth
     std::optional<User> create_user(db::Database &database, const std::string &email, const std::string &display_name,
                                     const std::string &password);
 
-    // Check a password, empty means that the email or the password is wrong
-    std::optional<User> verify_login(db::Database &database, const std::string &email, const std::string &password);
+    // Check a password, the name is an email or the username of the admin, empty means that it or the password is wrong
+    std::optional<User> verify_login(db::Database &database, const std::string &name, const std::string &password);
+
+    // Create the admin, empty means that the name is taken
+    std::optional<User> create_admin(db::Database &database, const std::string &username, const std::string &password);
 
     // Find or create the account of a Google user
     GoogleLogin google_user(db::Database &database, const std::string &google_id, const std::string &email,

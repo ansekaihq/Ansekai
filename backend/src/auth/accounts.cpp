@@ -23,7 +23,7 @@ namespace
 {
     User user_from(const anteiku::db::Row &row)
     {
-        return {*row[0], *row[1], *row[2], *row[3]};
+        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5] == "t"};
     }
 } // namespace
 
@@ -56,7 +56,7 @@ std::optional<User> anteiku::auth::create_user(Database &database, const std::st
     try
     {
         auto rows = database.query("INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) "
-                                   "RETURNING id, email, display_name, plan",
+                                   "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin",
                                    {email, display_name, hash_password(password)});
 
         return user_from(rows.front());
@@ -75,17 +75,19 @@ std::optional<User> anteiku::auth::create_user(Database &database, const std::st
 /**
  * Check a password
  */
-std::optional<User> anteiku::auth::verify_login(Database &database, const std::string &email, const std::string &password)
+std::optional<User> anteiku::auth::verify_login(Database &database, const std::string &name, const std::string &password)
 {
-    auto rows = database.query("SELECT id, email, display_name, plan, password_hash FROM users WHERE email = $1", {email});
+    auto rows = database.query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, password_hash FROM users "
+                               "WHERE email = $1 OR username = $1",
+                               {name});
 
-    if (rows.empty() || !rows.front()[4])
+    if (rows.empty() || !rows.front()[6])
     {
         waste_password_check(password);
         return std::nullopt;
     }
 
-    if (!verify_password(password, *rows.front()[4]))
+    if (!verify_password(password, *rows.front()[6]))
     {
         return std::nullopt;
     }
@@ -94,12 +96,36 @@ std::optional<User> anteiku::auth::verify_login(Database &database, const std::s
 }
 
 /**
+ * Create the admin
+ */
+std::optional<User> anteiku::auth::create_admin(Database &database, const std::string &username, const std::string &password)
+{
+    try
+    {
+        auto rows = database.query("INSERT INTO users (username, display_name, password_hash, is_admin, plan) VALUES ($1, $1, $2, true, 'live') "
+                                   "RETURNING id, '', display_name, plan, username, is_admin",
+                                   {username, hash_password(password)});
+
+        return user_from(rows.front());
+    }
+    catch (const DatabaseError &error)
+    {
+        if (error.unique_violation())
+        {
+            return std::nullopt;
+        }
+
+        throw;
+    }
+}
+
+/**
  * Find or create the account of a Google user
  */
 anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const std::string &google_id,
                                                       const std::string &email, const std::string &display_name, User &user)
 {
-    auto rows = database.query("SELECT u.id, u.email, u.display_name, u.plan FROM identities i "
+    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin FROM identities i "
                                "JOIN users u ON u.id = i.user_id "
                                "WHERE i.provider = 'google' AND i.provider_user_id = $1",
                                {google_id});
@@ -115,7 +141,7 @@ anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const 
     try
     {
         rows = database.query("INSERT INTO users (email, display_name) VALUES ($1, $2) "
-                              "RETURNING id, email, display_name, plan",
+                              "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin",
                               {email, display_name});
 
         user = user_from(rows.front());
@@ -158,7 +184,7 @@ std::string anteiku::auth::create_session(Database &database, const std::string 
  */
 std::optional<User> anteiku::auth::session_user(Database &database, std::string_view token)
 {
-    auto rows = database.query("SELECT u.id, u.email, u.display_name, u.plan FROM sessions s "
+    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin FROM sessions s "
                                "JOIN users u ON u.id = s.user_id "
                                "WHERE s.token_hash = $1 AND s.expires_at > now()",
                                {sha256_hex(token)});

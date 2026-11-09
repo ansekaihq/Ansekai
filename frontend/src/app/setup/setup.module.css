@@ -1,0 +1,218 @@
+/* One question at a time fits a calm, medium card */
+.wrap {
+  width: min(100%, 34rem);
+}
+
+.card {
+  min-height: 24rem;
+  padding: clamp(1.6rem, 5vw, 2.6rem);
+  overflow: hidden;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  animation: enter 420ms var(--ease-out) both;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translate3d(1.5rem, 0, 0);
+  }
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.progress {
+  display: flex;
+  gap: 0.4rem;
+  margin-bottom: 1.4rem;
+  list-style: none;
+}
+
+.progress li {
+  flex: 1;
+  height: 0.35rem;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background 300ms ease;
+}
+
+.progress .reached {
+  background: var(--brand);
+}
+
+/* The welcome writes itself, letter after letter */
+.welcome {
+  display: grid;
+  min-height: 19rem;
+  place-content: center;
+  justify-items: center;
+  gap: 1rem;
+  text-align: center;
+}
+
+.hello {
+  display: flex;
+  font-family: var(--display);
+  font-size: clamp(3.2rem, 11vw, 5rem);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.hello span {
+  display: inline-block;
+  animation: letter 700ms var(--ease-out) both;
+}
+
+@keyframes letter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0.6em, 0) rotate(8deg);
+    filter: blur(6px);
+  }
+}
+
+.later {
+  color: var(--ink-soft);
+  animation: fade 600ms ease 700ms both;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0.5rem, 0);
+  }
+}
+
+.start {
+  min-width: 7rem;
+  margin-top: 0.6rem;
+  color: #fff;
+  font-size: 1.4rem;
+  animation-delay: 950ms;
+}
+
+.text {
+  margin-top: -0.4rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.choices button {
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+  padding: 1rem;
+  border: 0;
+  border-radius: 1.2rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 2px transparent;
+  transition:
+    box-shadow 180ms ease,
+    background 180ms ease,
+    transform 300ms var(--ease-out);
+}
+
+.choices button:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+.choices button[aria-checked="true"] {
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--brand);
+}
+
+.choices b {
+  font-size: 1rem;
+}
+
+.choices small {
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
+.flag {
+  display: grid;
+  width: 2.4rem;
+  height: 2.4rem;
+  place-items: center;
+  border-radius: 0.8rem;
+  background: #efeaf8;
+  color: var(--brand);
+  font-family: var(--display);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.nav {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: space-between;
+  margin-top: 0.6rem;
+}
+
+.address {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-radius: 1rem;
+  background: var(--page);
+}
+
+.address code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+
+.address button,
+.quiet {
+  padding: 0.7rem 1.2rem;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--line);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.address button {
+  padding: 0.5rem 1rem;
+}
+
+@media (max-width: 520px) {
+  .choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step,
+  .hello span,
+  .later {
+    animation: none;
+  }
+}

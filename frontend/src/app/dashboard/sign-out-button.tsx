@@ -6,7 +6,7 @@ import { irisNavigate } from "@/components/motion/iris-navigate";
 
 import styles from "./dashboard.module.css";
 
-export function SignOutButton() {
+export function SignOutButton({ label }: { label: string }) {
   const [pending, setPending] = useState(false);
 
   async function signOut() {
@@ -24,7 +24,7 @@ export function SignOutButton() {
 
   return (
     <button className={styles.signOut} type="button" disabled={pending} onClick={signOut}>
-      Sign out
+      {label}
     </button>
   );
 }

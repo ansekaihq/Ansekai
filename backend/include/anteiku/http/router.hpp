@@ -5,6 +5,7 @@
 #include "anteiku/http/stream.hpp"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,7 +46,14 @@ namespace anteiku::http
         // Run the handler of the request, or make the error response
         Response handle(const Request &request) const;
 
+        // Set what decides first whether a request is answered at all, it must not block
+        void set_gate(std::function<std::optional<Response>(const Request &)> gate);
+
+        // Ask the gate, empty means that the request can go on
+        std::optional<Response> gate(const Request &request) const;
+
     private:
         std::vector<Route> routes_;
+        std::function<std::optional<Response>(const Request &)> gate_ = nullptr;
     };
 } // namespace anteiku::http

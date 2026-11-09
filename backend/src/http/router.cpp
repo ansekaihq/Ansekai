@@ -51,6 +51,11 @@ const Route *Router::find(const Request &request) const
  */
 Response Router::handle(const Request &request) const
 {
+    if (auto stop = gate(request))
+    {
+        return *stop;
+    }
+
     if (const Route *route = find(request))
     {
         // A bad handler must not take the worker down with it
@@ -74,4 +79,20 @@ Response Router::handle(const Request &request) const
     }
 
     return error_response(404, "not_found");
+}
+
+/**
+ * Set what decides first whether a request is answered at all
+ */
+void Router::set_gate(std::function<std::optional<Response>(const Request &)> gate)
+{
+    gate_ = std::move(gate);
+}
+
+/**
+ * Ask the gate
+ */
+std::optional<Response> Router::gate(const Request &request) const
+{
+    return gate_ ? gate_(request) : std::nullopt;
 }

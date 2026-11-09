@@ -2996,6 +2996,77 @@ def sql_count(text):
     return subprocess.run(["psql", *ADMIN, DATABASE, "-Atc", text], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def test_site():
+    remote = {"X-Anteiku-Client": "203.0.113.7"}  # What the frontend says when a visitor came from the internet
+
+    def site(extra=None):
+        status, _, text = call("GET", "/api/site", extra=extra)
+        return status, json.loads(text) if text else {}
+
+    status, body = site()
+    check(status == 200 and body["setup"] is False and body["local"] is True, "a new server waits for its setup")
+    check(site(remote)[1] == {"setup": False, "local": False, "public": False}, "the internet only learns that the site is closed")
+    check(call("POST", "/api/players/register", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Anteiku-Key": "x"})[0] == 404, "not even the API of games")
+    check(site({"X-Anteiku-Client": "127.0.0.1"})[1]["local"] is True, "this machine through the frontend")
+
+    def setup(body, extra=None):
+        status, headers, text = call("POST", "/api/setup", body, extra=extra)
+        return status, headers, json.loads(text) if text else {}
+
+    good = {"username": "root", "password": "a good password", "language": "tr", "public": False, "landing": False}
+    check(setup(good, remote)[0] == 404, "the setup only works from this machine")
+    check(setup({**good, "username": "a b"})[2].get("error") == "invalid_username", "a bad username")
+    check(setup({**good, "password": "short"})[2].get("error") == "invalid_password", "a short password")
+    check(setup({**good, "language": "de"})[0] == 400, "an unknown language")
+
+    status, headers, body = setup(good)
+    admin = session_cookie(headers)
+    path = body["user"]["adminPath"]
+    check(status == 201 and body["user"]["isAdmin"] is True and re.fullmatch(r"[0-9a-f]{16}", path) and admin, "the setup makes the admin and signs it in")
+    check(setup({**good, "username": "again"})[0] == 404, "the setup happens once")
+
+    status, body = site()
+    check(body["setup"] is True and body["language"] == "tr" and body["public"] is False and body["landing"] is False, "the choices of the setup")
+
+    # A private site keeps its panel on this machine and its games open
+    check(call("GET", "/api/games", extra=remote)[0] == 404, "the panel is hidden from the internet")
+    check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"}, extra=remote)[0] == 404, "so is its sign in")
+    check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Anteiku-Key": "nothing"})[0] == 401, "games still reach their API")
+    check(site(remote)[1] == {"setup": True, "local": False, "public": False}, "a private site tells a stranger nothing more")
+
+    # The admin side is a missing page unless everything is right
+    def state(cookie=admin, header=path, extra=None):
+        return call("GET", "/api/admin/state", cookie=cookie, extra={**({"X-Anteiku-Admin": header} if header else {}), **(extra or {})})[0]
+
+    user = new_account("site.user@example.com")
+    check(state() == 200, "the admin opens its side")
+    check(state(header=None) == 404, "without the path it is missing")
+    check(state(header="0" * 16) == 404, "a wrong path is missing")
+    check(state(cookie=None) == 404, "without a session it is missing")
+    check(state(cookie=user) == 404, "another account sees it missing")
+    check(state(extra=remote) == 404, "and the internet can't reach a private panel")
+
+    def settings(**values):
+        body = {"public": False, "landing": False, "signIn": True, "signUp": True, "language": "tr", **values}
+        return call("POST", "/api/admin/settings", body, cookie=admin, extra={"X-Anteiku-Admin": path})[0]
+
+    check(call("POST", "/api/admin/settings", {"public": True}, cookie=user, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin changes settings")
+    check(settings(language="xx") == 400, "a bad setting")
+    check(settings(signIn=False, signUp=False) == 200, "close signing in and new accounts")
+    status, _, text = call("POST", "/api/auth/login", {"email": "site.user@example.com", "password": "a good password"})
+    check(status == 403 and json.loads(text)["error"] == "login_disabled", "nobody else signs in")
+    check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"})[0] == 200, "the admin always can, with its name")
+    check(json.loads(call("POST", "/api/auth/register", {"email": "new@example.com", "password": "a good password"})[2])["error"] == "signup_disabled", "no new accounts")
+    check(settings(public=True, landing=True) == 200, "open the site")
+    check(call("GET", "/api/games", extra=remote)[0] == 401, "the internet reaches the panel now")
+
+    content = {"tr": {"hero": {"visible": True, "title": "Merhaba"}, "faq": {"visible": False}}}
+    check(call("POST", "/api/admin/content", {"content": content}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] == 200, "save the landing page")
+    check(site()[1]["content"] == content, "the site hands out the content")
+    check(call("POST", "/api/admin/content", {"content": {"x": "y" * 130000}}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] in (413, 431), "content has a size")
+    check(json.loads(call("GET", "/api/auth/me", cookie=user)[2])["user"].get("adminPath") is None, "only the admin learns the path")
+
+
 def main():
     subprocess.run(["dropdb", *ADMIN, "--if-exists", DATABASE], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["createdb", *ADMIN, DATABASE], check=True)
@@ -3063,6 +3134,7 @@ def main():
         test_exclusive_connections()
         test_storage()
         test_plugin_settings()
+        test_site()  # Last, the setup changes what every request sees
         print("ok")
     finally:
         server.terminate()

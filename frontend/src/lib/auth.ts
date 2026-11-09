@@ -10,6 +10,8 @@ export type User = {
   displayName: string;
   plan: PlanId;
   gameLimit: number | null; // Null means no limit
+  isAdmin: boolean;
+  adminPath?: string; // Only the admin gets it
 };
 
 export type Game = {

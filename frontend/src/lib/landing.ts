@@ -1,0 +1,352 @@
+import type { Language } from "@/lib/i18n";
+
+// Everything the landing page says, the admin can change any of it and hide any section
+// Pictures, chart data and the fill of the dials stay in the code, only words and lists live here
+
+type Item<Fields extends string> = Record<Fields, string>;
+
+export type LandingContent = {
+  nav: { visible: boolean; games: string; features: string; panel: string; engine: string; developers: string; pricing: string; faq: string; start: string; open: string };
+  hero: { visible: boolean; title: string };
+  stats: { visible: boolean; items: Item<"value" | "label">[] };
+  marquee: { visible: boolean; label: string; games: Item<"name" | "genre">[] };
+  world: { visible: boolean; steps: Item<"title" | "text">[] };
+  games: { visible: boolean; title: string; cards: Item<"title" | "text">[] };
+  features: {
+    visible: boolean;
+    title: string;
+    matchmaking: Item<"title" | "text">;
+    regions: Item<"title" | "text" | "closest" | "online">;
+    saves: Item<"title" | "text">;
+    liveOps: Item<"title" | "text"> & { tiers: string[] };
+    economy: Item<"title" | "text">;
+  };
+  panel: { visible: boolean; title: string; text: string; online: string; matches: string; ping: string };
+  network: {
+    visible: boolean;
+    title: string;
+    text: string;
+    peak: string;
+    caption: string;
+    pingTitle: string;
+    online: string;
+    daysTitle: string;
+    operational: string;
+    uptime: string;
+    incidents: string;
+    longest: string;
+    daysAgo: string;
+    today: string;
+  };
+  engine: { visible: boolean; title: string; text: string; gauges: Item<"value" | "label">[]; footnote: string };
+  files: { visible: boolean; title: string; text: string; heading: string; files: string; saved: string; slots: Item<"name" | "value" | "label">[]; footnote: string };
+  developers: { visible: boolean; title: string; text: string };
+  stories: { visible: boolean; title: string; items: Item<"quote" | "name" | "role" | "studio">[] };
+  pricing: { visible: boolean; title: string; popular: string; plans: (Item<"name" | "price" | "note" | "action"> & { perks: string[] })[] };
+  faq: { visible: boolean; title: string; items: Item<"question" | "answer">[] };
+  closing: { visible: boolean; title: string; button: string };
+  footer: { visible: boolean; note: string; credit: string };
+};
+
+export type SectionId = keyof LandingContent;
+
+// What the admin keeps, one changed copy for each language
+export type StoredContent = Partial<Record<Language, Partial<LandingContent>>>;
+
+const english: LandingContent = {
+  nav: { visible: true, games: "Games", features: "Features", panel: "Panel", engine: "Engine", developers: "Developers", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
+  hero: { visible: true, title: "One backend for every kind of world" },
+  stats: {
+    visible: true,
+    items: [
+      { value: "2.4M", label: "Players online right now" },
+      { value: "38M", label: "Matches played today" },
+      { value: "412", label: "Games live on Anteiku" },
+      { value: "99.98%", label: "Uptime over 90 days" },
+    ],
+  },
+  marquee: {
+    visible: true,
+    label: "Games running on Anteiku",
+    games: [
+      { name: "Ashen Pact", genre: "Action RPG" },
+      { name: "Neon Drift 9", genre: "Racing" },
+      { name: "Hollow Keep", genre: "Survival" },
+      { name: "Orbit Tactics", genre: "Strategy" },
+      { name: "Tiny Harbor", genre: "Sandbox" },
+      { name: "Last Lantern", genre: "Co-op horror" },
+      { name: "Duel Atelier", genre: "Card game" },
+      { name: "Iron Pigeons", genre: "Fighting" },
+      { name: "Mossfall", genre: "Adventure" },
+      { name: "Dropzone Sigma", genre: "Battle royale" },
+    ],
+  },
+  world: {
+    visible: true,
+    steps: [
+      { title: "Players arrive", text: "Logins, invites and reconnects from every game land in one queue." },
+      { title: "The match gets made", text: "Skill, region and party size sort them into fair rooms." },
+      { title: "Your world goes live", text: "Every room starts on a nearby server and stays there until the round ends." },
+    ],
+  },
+  games: {
+    visible: true,
+    title: "Built for the game you're making",
+    cards: [
+      { title: "Action", text: "Lobbies, invites and quick rounds with friends." },
+      { title: "Adventure", text: "Saves and worlds that are still there tomorrow." },
+      { title: "RPG", text: "Guilds, inventories and progress on every account." },
+      { title: "Survival", text: "Shared bases, loot and wipes on your schedule." },
+    ],
+  },
+  features: {
+    visible: true,
+    title: "Everything players expect, ready on day one",
+    matchmaking: { title: "Matchmaking", text: "Fair fights by skill, ping and party size." },
+    regions: { title: "Global regions", text: "Players land on the closest server.", closest: "Closest to you", online: "online" },
+    saves: { title: "Cloud saves", text: "Progress follows players across devices." },
+    liveOps: { title: "Live ops", text: "Run a season from the browser, without shipping a patch.", tiers: ["Daily quests", "Limited skins", "Double XP weekend", "Guild war", "Season finale"] },
+    economy: { title: "Economy", text: "Stores, currencies and a ledger for every item." },
+  },
+  panel: { visible: true, title: "All your games, on one screen", text: "One account for the whole studio. See who is online and step in when something breaks.", online: "Players online", matches: "Matches running", ping: "Median ping" },
+  network: {
+    visible: true,
+    title: "Launch night is the easy part",
+    text: "Rooms open as players arrive and close when they leave, so a quiet Tuesday costs less than a launch.",
+    peak: "players at the peak, six times the forecast, and no restarts",
+    caption: "Players online in thousands, every half hour",
+    pingTitle: "Median ping by region",
+    online: "online",
+    daysTitle: "Last 90 days",
+    operational: "All systems operational",
+    uptime: "Uptime",
+    incidents: "Incidents",
+    longest: "Longest",
+    daysAgo: "90 days ago",
+    today: "Today",
+  },
+  engine: {
+    visible: true,
+    title: "Under the hood, an engine we wrote ourselves",
+    text: "Kagune is our C++ network engine on Linux io_uring.",
+    gauges: [
+      { value: "1.84M", label: "HTTP requests a second" },
+      { value: "4M", label: "UDP packets received a second" },
+      { value: "4.6 µs", label: "Average UDP latency" },
+    ],
+    footnote: "Measured on one 16 core machine over loopback. Real networks add their own latency.",
+  },
+  files: {
+    visible: true,
+    title: "Every save lands before the game moves on",
+    text: "Kakuhou is the file store we built on Kagune. A write is on the disk before your game hears yes, so a crash never eats a save.",
+    heading: "Load game",
+    files: "files",
+    saved: "Saved",
+    slots: [
+      { name: "Slot 1 · small files", value: "23K a second", label: "4 KB writes, each one synced" },
+      { name: "Slot 2 · large files", value: "390 MB/s", label: "8 MB writes, as fast as the drive goes" },
+      { name: "Slot 3 · after a power cut", value: "100% back", label: "Every answered write, nothing lost" },
+    ],
+    footnote: "Measured on one consumer NVMe drive that writes about 400 MB/s on its own, from 8 loops. The last slot is 20 power cuts on a test file system that throws away whatever wasn't synced, with 18,524 answered writes.",
+  },
+  developers: { visible: true, title: "A few lines from queue to match", text: "Join a queue, wait for a room and connect. Everything between those steps runs on our side." },
+  stories: {
+    visible: true,
+    title: "Studios that stopped babysitting servers",
+    items: [
+      { quote: "We moved three games over in a month and shut down the servers nobody wanted to touch.", name: "Mira Sol", role: "Technical director", studio: "Blackwell Forge" },
+      { quote: "Launch night went to six times the forecast. We spent it reading reviews instead of restarting boxes.", name: "Jonas Eide", role: "Lead engineer", studio: "Paper Comet" },
+      { quote: "Our designers run events from the panel now, so a season no longer waits for a patch.", name: "Aylin Demir", role: "Live ops lead", studio: "Tiny Harbor Co" },
+    ],
+  },
+  pricing: {
+    visible: true,
+    title: "Start small, level up with your players",
+    popular: "Most popular",
+    plans: [
+      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1,000 monthly players", "1 region", "Matchmaking", "100 MB cloud saves", "Community support"] },
+      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50,000 monthly players", "3 regions", "Matchmaking", "1 GB cloud saves", "Live ops calendar", "Team roles", "Email support"] },
+      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500,000 monthly players", "All regions", "Matchmaking", "10 GB cloud saves", "Live ops calendar", "Team roles", "Audit log", "Priority support"] },
+    ],
+  },
+  faq: {
+    visible: true,
+    title: "Questions before you start",
+    items: [
+      { question: "Which engines can I use?", answer: "Anything that can open a socket. Unity, Unreal, Godot and custom engines all talk to the same API." },
+      { question: "Can I run my own game server code?", answer: "Yes. Upload a Linux build and Anteiku starts it when a match is ready, then shuts it down when the round ends." },
+      { question: "Do I need one account per game?", answer: "No. One studio account holds every game, and each person gets a role for each game." },
+      { question: "What happens when I pass my player limit?", answer: "Players keep getting in. You get an email and can move to a bigger plan before the next billing date." },
+      { question: "Can I export my data?", answer: "Accounts, saves and economy history can be exported as JSON at any time." },
+      { question: "How do regions work?", answer: "Pick the regions for each game. Players land on the closest one that has room." },
+    ],
+  },
+  closing: { visible: true, title: "Your players will never see any of this", button: "Start building" },
+  footer: { visible: true, note: "Games, studios, people, code and figures here are samples, except the Kagune and Kakuhou numbers.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0)." },
+};
+
+const turkish: LandingContent = {
+  nav: { visible: true, games: "Oyunlar", features: "Özellikler", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
+  hero: { visible: true, title: "Her türden dünya için tek bir backend" },
+  stats: {
+    visible: true,
+    items: [
+      { value: "2,4M", label: "Şu an çevrim içi oyuncu" },
+      { value: "38M", label: "Bugün oynanan maç" },
+      { value: "412", label: "Anteiku'da yayında oyun" },
+      { value: "%99,98", label: "Son 90 günde çalışma süresi" },
+    ],
+  },
+  marquee: {
+    visible: true,
+    label: "Anteiku üzerinde çalışan oyunlar",
+    games: [
+      { name: "Ashen Pact", genre: "Aksiyon RPG" },
+      { name: "Neon Drift 9", genre: "Yarış" },
+      { name: "Hollow Keep", genre: "Hayatta kalma" },
+      { name: "Orbit Tactics", genre: "Strateji" },
+      { name: "Tiny Harbor", genre: "Sandbox" },
+      { name: "Last Lantern", genre: "Co-op korku" },
+      { name: "Duel Atelier", genre: "Kart oyunu" },
+      { name: "Iron Pigeons", genre: "Dövüş" },
+      { name: "Mossfall", genre: "Macera" },
+      { name: "Dropzone Sigma", genre: "Battle royale" },
+    ],
+  },
+  world: {
+    visible: true,
+    steps: [
+      { title: "Oyuncular gelir", text: "Her oyundan girişler, davetler ve yeniden bağlanmalar tek bir kuyrukta toplanır." },
+      { title: "Maç kurulur", text: "Beceri, bölge ve parti büyüklüğü onları adil odalara ayırır." },
+      { title: "Dünyan yayına girer", text: "Her oda yakındaki bir sunucuda başlar ve tur bitene kadar orada kalır." },
+    ],
+  },
+  games: {
+    visible: true,
+    title: "Yaptığın oyun için kuruldu",
+    cards: [
+      { title: "Aksiyon", text: "Lobiler, davetler ve arkadaşlarla hızlı turlar." },
+      { title: "Macera", text: "Yarın da yerinde duran kayıtlar ve dünyalar." },
+      { title: "RPG", text: "Loncalar, envanterler ve her hesapta ilerleme." },
+      { title: "Hayatta kalma", text: "Ortak üsler, ganimetler ve senin takvimine göre sıfırlamalar." },
+    ],
+  },
+  features: {
+    visible: true,
+    title: "Oyuncuların beklediği her şey, ilk günden hazır",
+    matchmaking: { title: "Eşleştirme", text: "Beceri, ping ve parti büyüklüğüne göre adil maçlar." },
+    regions: { title: "Dünya çapında bölgeler", text: "Oyuncular en yakın sunucuya düşer.", closest: "Sana en yakın", online: "çevrim içi" },
+    saves: { title: "Bulut kayıtları", text: "İlerleme oyuncuyu her cihazda takip eder." },
+    liveOps: { title: "Canlı etkinlikler", text: "Bir sezonu yama çıkarmadan tarayıcıdan yönet.", tiers: ["Günlük görevler", "Sınırlı kostümler", "Çift XP haftası", "Lonca savaşı", "Sezon finali"] },
+    economy: { title: "Ekonomi", text: "Mağazalar, para birimleri ve her eşya için bir kayıt defteri." },
+  },
+  panel: { visible: true, title: "Bütün oyunların tek ekranda", text: "Tüm stüdyo için tek hesap. Kimin çevrim içi olduğunu gör, bir şey bozulunca hemen müdahale et.", online: "Çevrim içi oyuncu", matches: "Süren maç", ping: "Ortanca ping" },
+  network: {
+    visible: true,
+    title: "Çıkış gecesi işin kolay kısmı",
+    text: "Odalar oyuncular geldikçe açılır, gidince kapanır. Sakin bir salı, bir çıkış gecesinden daha ucuza gelir.",
+    peak: "oyuncu zirvede, tahminin altı katı ve hiç yeniden başlatma yok",
+    caption: "Bin kişi olarak çevrim içi oyuncular, yarım saatte bir",
+    pingTitle: "Bölgelere göre ortanca ping",
+    online: "çevrim içi",
+    daysTitle: "Son 90 gün",
+    operational: "Tüm sistemler çalışıyor",
+    uptime: "Çalışma",
+    incidents: "Olay",
+    longest: "En uzun",
+    daysAgo: "90 gün önce",
+    today: "Bugün",
+  },
+  engine: {
+    visible: true,
+    title: "Kaputun altında kendi yazdığımız bir motor",
+    text: "Kagune, Linux io_uring üzerinde çalışan C++ ağ motorumuz.",
+    gauges: [
+      { value: "1,84M", label: "Saniyede HTTP isteği" },
+      { value: "4M", label: "Saniyede alınan UDP paketi" },
+      { value: "4,6 µs", label: "Ortalama UDP gecikmesi" },
+    ],
+    footnote: "16 çekirdekli tek bir makinede loopback üzerinden ölçüldü. Gerçek ağlar kendi gecikmesini ekler.",
+  },
+  files: {
+    visible: true,
+    title: "Oyun devam etmeden her kayıt yerine iner",
+    text: "Kakuhou, Kagune üzerine kurduğumuz dosya deposu. Oyunun onay almadan önce yazma diske ulaşır, bir çökme hiçbir kaydı yutmaz.",
+    heading: "Oyun yükle",
+    files: "dosya",
+    saved: "Kaydedildi",
+    slots: [
+      { name: "Yuva 1 · küçük dosyalar", value: "Saniyede 23K", label: "4 KB yazma, her biri diske senkron" },
+      { name: "Yuva 2 · büyük dosyalar", value: "390 MB/s", label: "8 MB yazma, diskin gidebildiği kadar hızlı" },
+      { name: "Yuva 3 · elektrik kesintisinden sonra", value: "%100 geri", label: "Onaylanan her yazma, hiçbir kayıp yok" },
+    ],
+    footnote: "Kendi başına yaklaşık 400 MB/s yazan tüketici sınıfı tek bir NVMe diskte, 8 döngüyle ölçüldü. Son yuva, senkronlanmayan her şeyi atan bir test dosya sisteminde 20 elektrik kesintisi ve onaylanan 18.524 yazmadır.",
+  },
+  developers: { visible: true, title: "Kuyruktan maça birkaç satır", text: "Kuyruğa gir, odayı bekle ve bağlan. Bu adımların arasındaki her şey bizim tarafımızda çalışır." },
+  stories: {
+    visible: true,
+    title: "Sunucu bekçiliğini bırakan stüdyolar",
+    items: [
+      { quote: "Üç oyunu bir ayda taşıdık ve kimsenin dokunmak istemediği sunucuları kapattık.", name: "Mira Sol", role: "Teknik direktör", studio: "Blackwell Forge" },
+      { quote: "Çıkış gecesi tahminin altı katına çıktı. Geceyi makine yeniden başlatarak değil yorum okuyarak geçirdik.", name: "Jonas Eide", role: "Baş mühendis", studio: "Paper Comet" },
+      { quote: "Tasarımcılarımız etkinlikleri artık panelden yönetiyor, bir sezon yama beklemiyor.", name: "Aylin Demir", role: "Canlı operasyon lideri", studio: "Tiny Harbor Co" },
+    ],
+  },
+  pricing: {
+    visible: true,
+    title: "Küçük başla, oyuncularınla seviye atla",
+    popular: "En popüler",
+    plans: [
+      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "Ayda 1.000 oyuncu", "1 bölge", "Eşleştirme", "100 MB bulut kaydı", "Topluluk desteği"] },
+      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "Ayda 50.000 oyuncu", "3 bölge", "Eşleştirme", "1 GB bulut kaydı", "Canlı etkinlik takvimi", "Ekip rolleri", "E-posta desteği"] },
+      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "Ayda 500.000 oyuncu", "Tüm bölgeler", "Eşleştirme", "10 GB bulut kaydı", "Canlı etkinlik takvimi", "Ekip rolleri", "Denetim kaydı", "Öncelikli destek"] },
+    ],
+  },
+  faq: {
+    visible: true,
+    title: "Başlamadan önce sorular",
+    items: [
+      { question: "Hangi oyun motorlarını kullanabilirim?", answer: "Soket açabilen her şeyi. Unity, Unreal, Godot ve kendi motorların aynı API ile konuşur." },
+      { question: "Kendi oyun sunucusu kodumu çalıştırabilir miyim?", answer: "Evet. Bir Linux derlemesi yükle, Anteiku maç hazır olunca başlatır ve tur bitince kapatır." },
+      { question: "Her oyun için ayrı hesap gerekir mi?", answer: "Hayır. Tek bir stüdyo hesabı tüm oyunları tutar, her kişi her oyunda bir rol alır." },
+      { question: "Oyuncu sınırımı geçince ne olur?", answer: "Oyuncular girmeye devam eder. Sana e-posta gelir, bir sonraki faturadan önce daha büyük bir plana geçebilirsin." },
+      { question: "Verilerimi dışa aktarabilir miyim?", answer: "Hesaplar, kayıtlar ve ekonomi geçmişi her an JSON olarak dışa aktarılabilir." },
+      { question: "Bölgeler nasıl çalışır?", answer: "Her oyun için bölgeleri seç. Oyuncular yeri olan en yakın bölgeye düşer." },
+    ],
+  },
+  closing: { visible: true, title: "Oyuncuların bunların hiçbirini görmeyecek", button: "Yapmaya başla" },
+  footer: { visible: true, note: "Buradaki oyunlar, stüdyolar, kişiler, kodlar ve rakamlar örnektir; Kagune ve Kakuhou rakamları hariç.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0)." },
+};
+
+export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
+
+// The order of the sections on the page, the admin edits them in this order too
+export const sectionOrder: SectionId[] = ["nav", "hero", "stats", "marquee", "world", "games", "features", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// The stored copy wins where it has a value of the same shape, so a field added later still shows its default
+function merge<Value>(base: Value, stored: unknown): Value {
+  if (isObject(base) && isObject(stored)) {
+    const result: Record<string, unknown> = { ...base };
+
+    for (const key of Object.keys(base)) {
+      result[key] = merge((base as Record<string, unknown>)[key], stored[key]);
+    }
+
+    return result as Value;
+  }
+
+  if (Array.isArray(base)) {
+    return (Array.isArray(stored) ? stored : base) as Value;
+  }
+
+  return (typeof stored === typeof base ? stored : base) as Value;
+}
+
+export function landingContent(language: Language, stored: unknown): LandingContent {
+  return merge(defaultContent[language], isObject(stored) ? stored[language] : undefined);
+}

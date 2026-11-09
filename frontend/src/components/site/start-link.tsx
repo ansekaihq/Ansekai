@@ -3,18 +3,18 @@ import { Suspense } from "react";
 
 import { getCurrentUser } from "@/lib/auth";
 
-async function Resolved({ label }: { label: string }) {
+async function Resolved({ label, open }: { label: string; open: string }) {
   const user = await getCurrentUser();
 
   return (
     <Link className="button" href={user ? "/dashboard" : "/login"}>
-      {user ? "Open panel" : label}
+      {user ? open : label}
     </Link>
   );
 }
 
 // The session is only known at request time, so the link streams into the static page
-export function StartLink({ label }: { label: string }) {
+export function StartLink({ label, open }: { label: string; open: string }) {
   return (
     <Suspense
       fallback={
@@ -23,7 +23,7 @@ export function StartLink({ label }: { label: string }) {
         </Link>
       }
     >
-      <Resolved label={label} />
+      <Resolved label={label} open={open} />
     </Suspense>
   );
 }

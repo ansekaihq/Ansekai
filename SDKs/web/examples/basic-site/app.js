@@ -3,12 +3,13 @@ import { createClient } from "/dist/index.js";
 import { setLobbyPlayer, startLobby } from "./lobby.js";
 import { startRunner } from "./runner.js";
 import { loadSave, startSave } from "./save.js";
+import { loadStorage, startStorage } from "./storage.js";
 import { busy, log, say, sayError } from "./ui.js";
 import { startWorld } from "./world.js";
 
 // Auth and the connection, the other modules live in their own files
 const settingsKey = "anteiku.example";
-const modules = ["auth", "data", "realtime"];
+const modules = ["auth", "data", "realtime", "storage"];
 const statusMs = 1000;
 
 const page = {
@@ -66,6 +67,7 @@ function showPlayer(player) {
   page.expires.textContent = anteiku.auth.expiresAt?.toLocaleString() ?? "Never";
 
   loadSave().catch(sayError);
+  loadStorage().catch(sayError);
 }
 
 // Every module has its own road, this shows what the SDK did by itself
@@ -92,6 +94,7 @@ function connect(settings) {
 
   startSave(anteiku);
   startRunner(anteiku);
+  startStorage(anteiku);
 
   const timer = setInterval(showRoads, statusMs);
 

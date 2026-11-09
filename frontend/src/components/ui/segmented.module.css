@@ -1,0 +1,45 @@
+.segmented {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--page);
+}
+
+.thumb {
+  position: absolute;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  left: 0.25rem;
+  width: calc((100% - 0.5rem) / var(--count));
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: 0 4px 12px rgba(23, 21, 31, 0.1);
+  transform: translateX(calc(100% * var(--index)));
+  transition: transform 280ms var(--ease-out);
+}
+
+.segmented button {
+  position: relative;
+  padding: 0.45rem 1rem;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 200ms ease;
+}
+
+.segmented button[aria-checked="true"] {
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thumb {
+    transition: none;
+  }
+}
