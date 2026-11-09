@@ -3011,6 +3011,7 @@ def main():
         "GOOGLE_CLIENT_ID": CLIENT_ID,
         "GOOGLE_CLIENT_SECRET": "test-secret",
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
+        "ANTEIKU_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
     }
 
     certificate = tempfile.TemporaryDirectory()

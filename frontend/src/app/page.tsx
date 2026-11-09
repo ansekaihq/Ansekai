@@ -222,6 +222,21 @@ export default function LandingPage() {
           <p className={styles.footnote}>Measured on one 16 core machine over loopback. Real networks add their own latency.</p>
         </section>
 
+        <section id="files" className={`${styles.engine} ${styles.store}`}>
+          <Reveal className={styles.engineText}>
+            <h2 className={styles.title}>And a store for your files</h2>
+            <p className={styles.engineLead}>Kakuhou keeps the files of your games on Kagune, every write is on the disk before your game hears yes.</p>
+          </Reveal>
+
+          <div className={styles.gauges}>
+            <Gauge value="16K" label="Small file writes a second, each one synced" fill={0.64} />
+            <Gauge value="340 MB/s" label="Large file writes, synced" fill={0.5} />
+            <Gauge value="100%" label="Acknowledged writes back after kill -9" fill={1} />
+          </div>
+
+          <p className={styles.footnote}>Measured on one consumer NVMe drive, 4 KB and 8 MB files from 8 loops. The crash figure is 25 hard kills of the process with 14,595 answered writes, not a power cut.</p>
+        </section>
+
         <section id="developers" className={`${styles.section} ${styles.split}`}>
           <Reveal>
             <h2 className={styles.title}>A few lines from queue to match</h2>
@@ -293,7 +308,7 @@ export default function LandingPage() {
 
       <footer className={styles.footer}>
         <span>Anteiku</span>
-        <span>Games, studios, people, code and figures here are samples, except the engine numbers.</span>
+        <span>Games, studios, people, code and figures here are samples, except the Kagune and Kakuhou numbers.</span>
         <span>
           Art: Medieval Hexagon pack by Kay Lousberg (CC0).
         </span>

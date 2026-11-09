@@ -1,4 +1,4 @@
-// Sample figures for the landing page, only the Kagune numbers are measured
+// Sample figures for the landing page, only the Kagune and Kakuhou numbers are measured
 
 export const crew = [
   { image: "/characters/action.webp", width: 703, height: 900, title: "Action", text: "Lobbies, invites and quick rounds with friends.", tone: "#ffe0d2" },

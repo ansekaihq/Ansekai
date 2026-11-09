@@ -477,6 +477,12 @@
   scroll-margin-top: 5rem;
 }
 
+/* The second engine follows the first one closely, they read as one story */
+.store {
+  margin-top: 1rem;
+  background: #0b0a1c;
+}
+
 .engineText,
 .gauges,
 .footnote {
