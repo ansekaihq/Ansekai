@@ -142,11 +142,14 @@ export function AdminPanel({ state }: { state: AdminState }) {
       <header className={styles.header}>
         <Logo href="/dashboard" />
         <nav className={styles.tabs} aria-label={words.title}>
-          {(["site", "landing"] as const).map((item) => (
-            <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>
-              {item === "site" ? words.site : words.landing}
-            </button>
-          ))}
+          <div className={styles.tabRail} style={{ "--index": tab === "site" ? 0 : 1 } as React.CSSProperties}>
+            <i className={styles.tabThumb} aria-hidden="true" />
+            {(["site", "landing"] as const).map((item) => (
+              <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>
+                {item === "site" ? words.site : words.landing}
+              </button>
+            ))}
+          </div>
         </nav>
         <Link className={styles.back} href="/dashboard">
           {dictionaries[settings.language].dashboard.games}
@@ -157,6 +160,8 @@ export function AdminPanel({ state }: { state: AdminState }) {
         <h1 className={styles.title}>{words.title}</h1>
         <p className={styles.lead}>{words.text}</p>
 
+        {/* A new key starts the pane again, it slides in from the side of its tab */}
+        <div key={tab} className={`${styles.pane} ${tab === "site" ? styles.fromLeft : styles.fromRight}`}>
         {tab === "site" && (
           <section className={styles.card}>
             <h2>{words.access}</h2>
@@ -194,7 +199,9 @@ export function AdminPanel({ state }: { state: AdminState }) {
               <button className="button" type="button" disabled={status === "saving"} onClick={() => void post("settings", settings)}>
                 {status === "saving" ? words.saving : words.save}
               </button>
-              <span role="status">{status === "saved" ? words.saved : status === "failed" ? words.failed : ""}</span>
+              <span key={status} className={styles.status} role="status">
+                {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
+              </span>
             </div>
           </section>
         )}
@@ -209,7 +216,9 @@ export function AdminPanel({ state }: { state: AdminState }) {
                 <Segmented label={words.editing} value={editing} options={languages} onChange={switchLanguage} />
               </div>
 
-              <span role="status">{status === "saved" ? words.saved : status === "failed" ? words.failed : ""}</span>
+              <span key={status} className={styles.status} role="status">
+                {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
+              </span>
 
               <button className="button" type="button" disabled={status === "saving"} onClick={() => void saveContent()}>
                 {status === "saving" ? words.saving : words.save}
@@ -243,20 +252,22 @@ export function AdminPanel({ state }: { state: AdminState }) {
                       </button>
                     </div>
 
-                    {expanded && (
+                    {/* The body stays in the page so its height can slide closed, a closed one can't be reached */}
+                    <div className={`${styles.reveal} ${expanded ? styles.revealOpen : ""}`} inert={!expanded}>
                       <div className={styles.sectionBody}>
                         <Field name="" value={section as unknown as Json} words={words} onChange={(value) => changeSection(id, value)} />
                         <button className={styles.reset} type="button" onClick={() => changeSection(id, { ...defaultContent[editing][id], visible: section.visible } as unknown as Json)}>
                           {words.reset}
                         </button>
                       </div>
-                    )}
+                    </div>
                   </li>
                 );
               })}
             </ol>
           </>
         )}
+        </div>
       </main>
     </div>
   );
