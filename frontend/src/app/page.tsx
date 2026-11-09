@@ -229,12 +229,12 @@ export default function LandingPage() {
           </Reveal>
 
           <div className={styles.gauges}>
-            <Gauge value="16K" label="Small file writes a second, each one synced" fill={0.64} />
-            <Gauge value="340 MB/s" label="Large file writes, synced" fill={0.5} />
+            <Gauge value="23K" label="Small file writes a second, each one synced" fill={0.7} />
+            <Gauge value="390 MB/s" label="Large file writes, synced" fill={0.95} />
             <Gauge value="100%" label="Acknowledged writes back after kill -9" fill={1} />
           </div>
 
-          <p className={styles.footnote}>Measured on one consumer NVMe drive, 4 KB and 8 MB files from 8 loops. The crash figure is 25 hard kills of the process with 14,595 answered writes, not a power cut.</p>
+          <p className={styles.footnote}>Measured on one consumer NVMe drive that writes about 400 MB/s on its own, 4 KB and 8 MB files from 8 loops. The crash figure is 25 hard kills of the process with 14,595 answered writes, not a power cut.</p>
         </section>
 
         <section id="developers" className={`${styles.section} ${styles.split}`}>
