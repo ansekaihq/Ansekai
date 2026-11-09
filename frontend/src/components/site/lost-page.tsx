@@ -31,7 +31,7 @@ export function LostPage({ code, title, text, character, children }: LostPagePro
 
         <div className={styles.stage} aria-hidden="true">
           <div className={styles.map}>
-            {/* A small map of a world, the route keeps to the edges so the character never hides it */}
+            {/* A small map of a world, it stays at the edges so the character never hides it */}
             <svg className={styles.terrain} viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
               <defs>
                 <pattern id="lost-grid" width="40" height="40" patternUnits="userSpaceOnUse">
@@ -48,17 +48,10 @@ export function LostPage({ code, title, text, character, children }: LostPagePro
                 <circle cx="30" cy="250" r="11" />
                 <circle cx="52" cy="232" r="8" />
                 <circle cx="22" cy="222" r="7" />
-                <circle cx="372" cy="196" r="9" />
-                <circle cx="352" cy="214" r="7" />
               </g>
 
-              <path className={styles.route} d="M330 372 C 380 340, 392 300, 368 262 S 330 190, 360 150 S 372 92, 352 70" />
-              <circle className={styles.start} cx="330" cy="372" r="8" />
             </svg>
 
-            <span className={styles.pin}>
-              <i>?</i>
-            </span>
           </div>
 
           <Image className={styles.character} src={character.src} width={character.width} height={character.height} alt="" priority />

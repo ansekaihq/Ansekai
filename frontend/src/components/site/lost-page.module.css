@@ -126,50 +126,6 @@
   stroke-width: 2;
 }
 
-.route {
-  fill: none;
-  stroke: var(--brand);
-  stroke-width: 5;
-  stroke-linecap: round;
-  stroke-dasharray: 0.1 14;
-  animation: walk 2.4s linear infinite;
-}
-
-@keyframes walk {
-  to {
-    stroke-dashoffset: -28.2;
-  }
-}
-
-.start {
-  fill: var(--card);
-  stroke: var(--brand);
-  stroke-width: 4;
-}
-
-.pin {
-  position: absolute;
-  top: 4%;
-  right: 5%;
-  display: grid;
-  width: 2.6rem;
-  height: 2.6rem;
-  place-items: center;
-  border-radius: 50% 50% 50% 0;
-  background: var(--brand);
-  color: #fff;
-  font-family: var(--display);
-  font-weight: 700;
-  transform: rotate(-45deg);
-  box-shadow: 0 8px 18px rgba(91, 75, 255, 0.35);
-}
-
-/* The mark inside stays upright */
-.pin i {
-  font-style: normal;
-  transform: rotate(45deg);
-}
-
 .character {
   position: relative;
   display: block;
@@ -201,7 +157,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .route,
   .character {
     animation: none;
   }
