@@ -234,12 +234,12 @@ export default function LandingPage() {
               slots={[
                 { name: "Slot 1 · small files", value: "23K a second", label: "4 KB writes, each one synced", scene: "meadow" },
                 { name: "Slot 2 · large files", value: "390 MB/s", label: "8 MB writes, as fast as the drive goes", scene: "peaks" },
-                { name: "Slot 3 · after a crash", value: "100% back", label: "Every answered write, after kill -9", scene: "lake" },
+                { name: "Slot 3 · after a power cut", value: "100% back", label: "Every answered write, nothing lost", scene: "lake" },
               ]}
             />
           </Reveal>
 
-          <p className={styles.storeNote}>Measured on one consumer NVMe drive that writes about 400 MB/s on its own, from 8 loops. The crash figure is 25 hard kills of the process with 14,595 answered writes, not a power cut.</p>
+          <p className={styles.storeNote}>Measured on one consumer NVMe drive that writes about 400 MB/s on its own, from 8 loops. The last slot is 20 power cuts on a test file system that throws away whatever wasn't synced, with 18,524 answered writes.</p>
         </section>
 
         <section id="developers" className={`${styles.section} ${styles.split}`}>
