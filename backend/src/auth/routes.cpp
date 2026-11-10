@@ -5,6 +5,7 @@
 #include "anteiku/auth/google.hpp"
 #include "anteiku/auth/plans.hpp"
 #include "anteiku/db/database.hpp"
+#include "anteiku/network/homes.hpp"
 #include "anteiku/site/site.hpp"
 
 #include <nlohmann/json.hpp>
@@ -291,6 +292,23 @@ bool anteiku::auth::is_json(const Request &request)
  */
 std::optional<User> anteiku::auth::request_user(const Request &request)
 {
+    // A node has no sessions, the main signs who the user is
+    if (anteiku::site::settings()->role == "node")
+    {
+        auto id = anteiku::network::homes::ticket_user(request);
+        auto rows = id ? anteiku::db::thread_connection().query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), false FROM users WHERE id = $1", {*id})
+                       : anteiku::db::Rows{};
+
+        if (rows.empty())
+        {
+            return std::nullopt;
+        }
+
+        const auto &row = rows.front();
+
+        return User{*row[0], *row[1], *row[2], *row[3], *row[4], false};
+    }
+
     std::string_view token = request.cookie(kSessionCookie);
 
     if (token.empty())

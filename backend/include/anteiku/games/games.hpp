@@ -14,6 +14,8 @@ namespace anteiku::games
         std::string name;
         std::string genre;
         std::string created_at; // ISO 8601 in UTC
+        std::string home;       // The member that holds it, for life
+        std::string region;
     };
 
     // Result of creating a game

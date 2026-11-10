@@ -7,6 +7,8 @@
 #include "anteiku/games/games.hpp"
 #include "anteiku/games/modules.hpp"
 #include "anteiku/limits/limits.hpp"
+#include "anteiku/network/homes.hpp"
+#include "anteiku/site/site.hpp"
 #include "anteiku/players/players.hpp"
 #include "anteiku/players/tokens.hpp"
 
@@ -47,9 +49,13 @@ constexpr int64_t kMaxExclusiveDelay = 30 * 24 * 60 * 60;
 
 namespace
 {
+    // Down means that gossip lost the home of the game, its pages wait until it comes back
     json game_json(const Game &game)
     {
-        return {{"id", game.id}, {"name", game.name}, {"genre", game.genre}, {"createdAt", game.created_at}};
+        bool remote = !game.home.empty() && game.home != anteiku::site::settings()->node_name;
+
+        return {{"id", game.id}, {"name", game.name}, {"genre", game.genre}, {"createdAt", game.created_at}, {"region", game.region},
+                {"down", remote && anteiku::network::homes::down(game.home)}};
     }
 
     // A bad id can't reach the database, it would fail as a wrong type there
@@ -141,9 +147,19 @@ namespace
             return error_response(400, "invalid_genre");
         }
 
-        Game game;
+        // The region is picked once, the game stays on a server of it for life
+        auto &database = anteiku::db::thread_connection();
+        auto home = anteiku::network::homes::place(database, text_field(body, "region"));
 
-        switch (anteiku::games::create_game(anteiku::db::thread_connection(), user->id, name, genre, game))
+        if (!home)
+        {
+            return home.error();
+        }
+
+        Game game;
+        anteiku::db::Transaction transaction(database);
+
+        switch (anteiku::games::create_game(database, user->id, name, genre, game))
         {
         case CreateGame::NameTaken:
             return error_response(409, "name_taken");
@@ -152,6 +168,21 @@ namespace
         case CreateGame::Done:
             break;
         }
+
+        database.query("UPDATE games SET home = $1, region = $2 WHERE id = $3", {home->name, home->region, game.id});
+        game.home = home->name;
+        game.region = home->region;
+
+        // The home writes it too, a home that can't takes the whole game back
+        if (home->name != anteiku::site::settings()->node_name)
+        {
+            if (auto failed = anteiku::network::homes::create_remote(database, home->name, game.id))
+            {
+                return *failed;
+            }
+        }
+
+        transaction.commit();
 
         return {.status = 201, .body = json{{"game", game_json(game)}}.dump()};
     }
@@ -182,6 +213,7 @@ namespace
                      {"name", game->name},
                      {"genre", game->genre},
                      {"createdAt", game->created_at},
+                     {"region", *anteiku::db::thread_connection().query("SELECT region FROM games WHERE id = $1", {game->id}).front()[0]},
                      {"apiKey", game->api_key},
                      {"modules", {{"auth", auth}, {"data", anteiku::games::module_json(game->data)}, {"realtime", anteiku::games::module_json(game->realtime)}, {"plugins", anteiku::games::module_json(game->plugins)}, {"storage", anteiku::games::module_json(game->storage)}}},
                      {"authMethods", {{"emailPassword", game->email_password}}},
@@ -553,6 +585,7 @@ namespace
         }
 
         anteiku::loops::apply_plan(user->id);
+        anteiku::network::homes::push_user(anteiku::db::thread_connection(), user->id);
 
         return {.body = json{{"plan", plan}}.dump()};
     }

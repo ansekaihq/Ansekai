@@ -61,6 +61,14 @@ Response Router::handle(const Request &request) const
         // A bad handler must not take the worker down with it
         try
         {
+            if (forward_ && route->mode == RouteMode::Blocking)
+            {
+                if (auto forwarded = forward_(request))
+                {
+                    return *forwarded;
+                }
+            }
+
             return route->handler(request);
         }
         catch (const std::exception &error)
@@ -87,6 +95,14 @@ Response Router::handle(const Request &request) const
 void Router::set_gate(std::function<std::optional<Response>(const Request &)> gate)
 {
     gate_ = std::move(gate);
+}
+
+/**
+ * Set what may answer a blocking route in place of its handler
+ */
+void Router::set_forward(std::function<std::optional<Response>(const Request &)> forward)
+{
+    forward_ = std::move(forward);
 }
 
 /**

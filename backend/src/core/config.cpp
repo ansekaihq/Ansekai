@@ -91,6 +91,7 @@ anteiku::core::Config anteiku::core::load_config()
     config.node_name = env_or("ANTEIKU_NODE_NAME", "");
     config.gossip_address = env_or("ANTEIKU_GOSSIP_ADDRESS", config.link_address.c_str());
     config.gossip_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_GOSSIP_PORT", "4004")));
+    config.region = env_or("ANTEIKU_REGION", "");
 
     if (config.database_url.empty())
     {

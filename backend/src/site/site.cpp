@@ -3,6 +3,7 @@
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
 
 #include <nlohmann/json.hpp>
@@ -125,9 +126,9 @@ namespace
             return known_language(text_field(body, "language")) ? anteiku::network::setup_node(body, config) : error_response(400, "invalid_request");
         }
 
-        if (role != "main")
+        if (role != "main" || (body.contains("region") && anteiku::network::clean_region(text_field(body, "region")).empty()))
         {
-            return error_response(400, "invalid_request");
+            return error_response(400, body.contains("region") ? "invalid_region" : "invalid_request");
         }
 
         std::string username = text_field(body, "username");
@@ -172,7 +173,7 @@ namespace
             return error_response(409, "username_taken");
         }
 
-        anteiku::network::create(database, config);
+        anteiku::network::create(database, config, text_field(body, "region"));
         transaction.commit();
         anteiku::site::load(database);
 
@@ -269,7 +270,7 @@ namespace
  */
 void anteiku::site::load(db::Database &database)
 {
-    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key "
+    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region "
                                "FROM site_settings");
 
     if (rows.empty())
@@ -279,7 +280,7 @@ void anteiku::site::load(db::Database &database)
 
     const auto &row = rows.front();
     auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7],
-                                                           *row[8], *row[9], *row[10], *row[11], *row[12]});
+                                                           *row[8], *row[9], *row[10], *row[11], *row[12], *row[13]});
 
     std::scoped_lock lock(mutex);
 
@@ -341,9 +342,21 @@ std::optional<Response> anteiku::site::gate(const Request &request)
     bool network = request.path.starts_with("/api/network/");
 
     // A node runs games and talks to its network, there is no panel on it even for this machine
+    // Only the panel of the main reaches the routes of games here, with a ticket it signed
     if (current->setup_done && current->role == "node")
     {
-        return game || network || request.path == "/api/site" ? std::nullopt : std::optional(error_response(404, "not_found"));
+        bool panel = (request.path == "/api/game" || request.path.starts_with("/api/game/")) && anteiku::network::homes::ticket_user(request);
+
+        return game || network || panel || request.path == "/api/site" ? std::nullopt : std::optional(error_response(404, "not_found"));
+    }
+
+    // A game client that came to the main for a game on another server learns where to go
+    if (game)
+    {
+        if (auto misdirected = anteiku::network::homes::misdirected(request))
+        {
+            return misdirected;
+        }
     }
 
     if (current->setup_done && current->is_public)

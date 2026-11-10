@@ -39,6 +39,8 @@ constexpr std::string_view kKeyPrefix = "anteiku-net:"; // anteiku-net:<id>:<sec
 constexpr std::size_t kIdBytes = 6;                      // 12 letters of hex
 constexpr std::size_t kSecretBytes = 24;                 // 48 letters of hex
 constexpr std::size_t kGossipKeyBytes = 32;
+constexpr std::size_t kMaxRegion = 40;
+constexpr const char *kDefaultRegion = "Default";
 constexpr std::size_t kMaxName = 253;                    // The longest domain
 constexpr long kTimeoutSeconds = 10;
 
@@ -110,11 +112,6 @@ namespace
         return start == std::string::npos ? "" : name.substr(start);
     }
 
-    // A bare name is a domain behind TLS, a test or a machine without a domain writes the whole address
-    std::string url_of(const std::string &name)
-    {
-        return name.contains("://") ? name : "https://" + name;
-    }
 
     std::string own_name(const Config &config)
     {
@@ -144,10 +141,10 @@ namespace
     {
         json members = json::array();
 
-        for (const auto &row : database.query("SELECT name, role, to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), gossip_port "
+        for (const auto &row : database.query("SELECT name, role, to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), gossip_port, region "
                                               "FROM network_members ORDER BY role, joined_at, name"))
         {
-            members.push_back({{"name", *row[0]}, {"role", *row[1]}, {"joinedAt", *row[2]}, {"gossipPort", std::stoi(*row[3])}});
+            members.push_back({{"name", *row[0]}, {"role", *row[1]}, {"joinedAt", *row[2]}, {"gossipPort", std::stoi(*row[3])}, {"region", *row[4]}});
         }
 
         return members;
@@ -195,13 +192,14 @@ namespace
     }
 
     // Ask the seeds in order until one admits this server, an answer that refuses stops the search because every member would say the same
-    std::expected<json, Response> join_through(const std::vector<std::string> &seeds, const Key &key, const std::string &name, uint16_t gossip_port)
+    std::expected<json, Response> join_through(const std::vector<std::string> &seeds, const Key &key, const std::string &name, const std::string &region,
+                                               uint16_t gossip_port)
     {
-        std::string request = json{{"key", key_text(key.id, key.secret)}, {"name", name}, {"gossipPort", gossip_port}}.dump();
+        std::string request = json{{"key", key_text(key.id, key.secret)}, {"name", name}, {"region", region}, {"gossipPort", gossip_port}}.dump();
 
         for (const auto &seed : seeds)
         {
-            auto [status, text] = post_json(url_of(seed) + "/api/network/join", request);
+            auto [status, text] = post_json(anteiku::network::url_of(seed) + "/api/network/join", request);
             json answer = json::parse(text, nullptr, false);
 
             if (status == 200 && answer.is_object() && answer.value("network", "") == key.id && answer.contains("members") && answer["members"].is_array() &&
@@ -220,6 +218,11 @@ namespace
                 return std::unexpected(error_response(409, "name_taken"));
             }
 
+            if (status == 400)
+            {
+                return std::unexpected(error_response(400, answer.is_object() ? answer.value("error", "invalid_request") : "invalid_request"));
+            }
+
             std::cerr << "network seed " << seed << " didn't admit this server, status " << status << std::endl;
         }
 
@@ -227,13 +230,13 @@ namespace
     }
 
     // Keep the network and its members, the setup is done after this
-    bool store_join(Database &database, const Key &key, const std::string &name, const std::string &language, const json &answer)
+    bool store_join(Database &database, const Key &key, const std::string &name, const std::string &region, const std::string &language, const json &answer)
     {
         Transaction transaction(database);
 
         auto rows = database.query("UPDATE site_settings SET setup_done = true, role = 'node', language = $1, network_id = $2, network_secret = $3, node_name = $4, "
-                                   "gossip_key = $5 WHERE setup_done = false RETURNING id",
-                                   {language, key.id, key.secret, name, answer["gossipKey"].get<std::string>()});
+                                   "gossip_key = $5, region = $6 WHERE setup_done = false RETURNING id",
+                                   {language, key.id, key.secret, name, answer["gossipKey"].get<std::string>(), region});
 
         if (rows.empty())
         {
@@ -247,8 +250,9 @@ namespace
 
             if (valid_name(member_name) && (role == "main" || role == "node"))
             {
-                database.query("INSERT INTO network_members (name, role, gossip_port) VALUES ($1, $2, $3::int) ON CONFLICT (name) DO UPDATE SET role = $2, gossip_port = $3::int",
-                               {member_name, role, std::to_string(port_field(member, "gossipPort"))});
+                database.query("INSERT INTO network_members (name, role, gossip_port, region) VALUES ($1, $2, $3::int, $4) "
+                               "ON CONFLICT (name) DO UPDATE SET role = $2, gossip_port = $3::int, region = $4",
+                               {member_name, role, std::to_string(port_field(member, "gossipPort")), text_field(member, "region")});
             }
         }
 
@@ -288,23 +292,30 @@ namespace
             return error_response(400, "invalid_name");
         }
 
+        std::string region = text_field(body, "region").empty() ? kDefaultRegion : anteiku::network::clean_region(text_field(body, "region"));
+
+        if (region.empty())
+        {
+            return error_response(400, "invalid_region");
+        }
+
         auto &database = anteiku::db::thread_connection();
 
         // A node that comes back under its old name is the same node, a main can't be taken over by name
         uint16_t gossip_port = port_field(body, "gossipPort");
         auto rows = name == settings->node_name ? anteiku::db::Rows{}
-                                                : database.query("INSERT INTO network_members (name, role, gossip_port) VALUES ($1, 'node', $2::int) "
-                                                                 "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', "
+                                                : database.query("INSERT INTO network_members (name, role, gossip_port, region) VALUES ($1, 'node', $2::int, $3) "
+                                                                 "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', region = $3, "
                                                                  "gossip_port = CASE WHEN $2::int = 0 THEN network_members.gossip_port ELSE $2::int END "
                                                                  "WHERE network_members.role = 'node' RETURNING name",
-                                                                 {name, std::to_string(gossip_port)});
+                                                                 {name, std::to_string(gossip_port), region});
 
         if (rows.empty())
         {
             return error_response(409, "name_taken");
         }
 
-        anteiku::network::gossip::admit(name, "node", gossip_port);
+        anteiku::network::gossip::admit(name, "node", region, gossip_port);
 
         // The answer goes only to a server that showed the key, the key of gossip lets it talk to the others
         return {.body = json{{"network", settings->network_id}, {"gossipKey", settings->gossip_key}, {"members", members_json(database)}}.dump()};
@@ -336,6 +347,7 @@ namespace
         return {.body = json{{"network", settings->network_id},
                              {"key", key_text(settings->network_id, settings->network_secret)},
                              {"name", settings->node_name},
+                             {"region", settings->region},
                              {"members", members}}
                             .dump()};
     }
@@ -359,6 +371,33 @@ namespace
 } // namespace
 
 /**
+ * The address of a member
+ */
+std::string anteiku::network::url_of(const std::string &name)
+{
+    // A bare name is a domain behind TLS, a test or a machine without a domain writes the whole address
+    return name.contains("://") ? name : "https://" + name;
+}
+
+/**
+ * A region as people write it, empty means that it can't be one
+ */
+std::string anteiku::network::clean_region(const std::string &text)
+{
+    std::string region = trim_name(text);
+    bool valid = !region.empty() && region.size() <= kMaxRegion &&
+                 std::ranges::all_of(region, [](char letter)
+                 {
+                     auto byte = static_cast<unsigned char>(letter);
+
+                     // Bytes above 127 are letters of UTF-8 like ü or ş
+                     return byte >= 128 || std::isalnum(byte) || std::string_view(" -_.()").contains(letter);
+                 });
+
+    return valid ? region : "";
+}
+
+/**
  * Give a main from before networks its network, join one from .env
  */
 void anteiku::network::start(Database &database, const Config &config)
@@ -369,17 +408,24 @@ void anteiku::network::start(Database &database, const Config &config)
     {
         Transaction transaction(database);
 
-        create(database, config);
+        create(database, config, "");
         transaction.commit();
         anteiku::site::load(database);
-        return;
+        settings = anteiku::site::settings();
     }
 
-    // A network from before gossip gets its key, the port of gossip may change between starts
+    // A network from before gossip gets its key and one from before regions its region, the port of gossip may change between starts
     if (settings->setup_done && !settings->network_id.empty())
     {
+        std::string region = anteiku::network::clean_region(config.region);
+
         database.query("UPDATE site_settings SET gossip_key = $1 WHERE gossip_key = ''", {anteiku::auth::random_token(kGossipKeyBytes)});
-        database.query("UPDATE network_members SET gossip_port = $2::int, status = 'alive' WHERE name = $1", {settings->node_name, std::to_string(config.gossip_port)});
+        database.query("UPDATE site_settings SET region = $1 WHERE region = ''", {region.empty() ? kDefaultRegion : region});
+        database.query("UPDATE network_members SET gossip_port = $2::int, status = 'alive', region = (SELECT region FROM site_settings) WHERE name = $1",
+                       {settings->node_name, std::to_string(config.gossip_port)});
+
+        // Games from before regions were always here
+        database.query("UPDATE games SET home = $1, region = (SELECT region FROM site_settings) WHERE home = ''", {settings->node_name});
         anteiku::site::load(database);
         return;
     }
@@ -399,7 +445,8 @@ void anteiku::network::start(Database &database, const Config &config)
         return;
     }
 
-    auto answer = join_through(split_seeds(config.network_seeds), *key, name, config.gossip_port);
+    std::string region = anteiku::network::clean_region(config.region.empty() ? kDefaultRegion : config.region);
+    auto answer = join_through(split_seeds(config.network_seeds), *key, name, region, config.gossip_port);
 
     if (!answer)
     {
@@ -407,21 +454,31 @@ void anteiku::network::start(Database &database, const Config &config)
         return;
     }
 
-    store_join(database, *key, name, settings->language, *answer);
+    store_join(database, *key, name, region, settings->language, *answer);
     std::cout << "joined network " << key->id << " as " << name << std::endl;
 }
 
 /**
  * Make the network of a main
  */
-void anteiku::network::create(Database &database, const Config &config)
+void anteiku::network::create(Database &database, const Config &config, const std::string &region)
 {
     std::string name = own_name(config);
+    std::string chosen = clean_region(region.empty() ? config.region : region);
 
-    database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4 WHERE network_id = ''",
-                   {anteiku::auth::random_token(kIdBytes), anteiku::auth::random_token(kSecretBytes), name, anteiku::auth::random_token(kGossipKeyBytes)});
-    database.query("INSERT INTO network_members (name, role, gossip_port) VALUES ($1, 'main', $2::int) ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int",
-                   {name, std::to_string(config.gossip_port)});
+    if (chosen.empty())
+    {
+        chosen = kDefaultRegion;
+    }
+
+    database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4, region = $5 WHERE network_id = ''",
+                   {anteiku::auth::random_token(kIdBytes), anteiku::auth::random_token(kSecretBytes), name, anteiku::auth::random_token(kGossipKeyBytes), chosen});
+    database.query("INSERT INTO network_members (name, role, gossip_port, region) VALUES ($1, 'main', $2::int, $3) "
+                   "ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int, region = $3",
+                   {name, std::to_string(config.gossip_port), chosen});
+
+    // Games made before the setup were always here
+    database.query("UPDATE games SET home = $1, region = $2 WHERE home = ''", {name, chosen});
 }
 
 /**
@@ -448,14 +505,21 @@ Response anteiku::network::setup_node(const json &body, const Config &config)
         return error_response(400, "invalid_seed");
     }
 
-    auto answer = join_through(seeds, *key, name, config.gossip_port);
+    std::string region = clean_region(text_field(body, "region"));
+
+    if (region.empty())
+    {
+        return error_response(400, "invalid_region");
+    }
+
+    auto answer = join_through(seeds, *key, name, region, config.gossip_port);
 
     if (!answer)
     {
         return answer.error();
     }
 
-    if (!store_join(anteiku::db::thread_connection(), *key, name, text_field(body, "language"), *answer))
+    if (!store_join(anteiku::db::thread_connection(), *key, name, region, text_field(body, "language"), *answer))
     {
         return error_response(404, "not_found");
     }

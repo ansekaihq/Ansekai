@@ -27,6 +27,7 @@ namespace anteiku::site
         std::string network_secret;
         std::string node_name;
         std::string gossip_key;
+        std::string region;
     };
 
     // Read the settings from the database, it runs at start and after every change

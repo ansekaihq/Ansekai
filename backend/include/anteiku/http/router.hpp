@@ -52,8 +52,12 @@ namespace anteiku::http
         // Ask the gate, empty means that the request can go on
         std::optional<Response> gate(const Request &request) const;
 
+        // Set what may answer a blocking route in place of its handler, the main sends requests of games on other servers there
+        void set_forward(std::function<std::optional<Response>(const Request &)> forward);
+
     private:
         std::vector<Route> routes_;
         std::function<std::optional<Response>(const Request &)> gate_ = nullptr;
+        std::function<std::optional<Response>(const Request &)> forward_ = nullptr;
     };
 } // namespace anteiku::http

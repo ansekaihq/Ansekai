@@ -6,6 +6,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <string>
+
 namespace anteiku::network
 {
     // Run at start, after the settings are loaded
@@ -13,7 +15,14 @@ namespace anteiku::network
     void start(db::Database &database, const core::Config &config);
 
     // Make the network of a main that was just set up, inside the transaction of the setup
-    void create(db::Database &database, const core::Config &config);
+    // The region comes from the setup, empty takes the one of .env
+    void create(db::Database &database, const core::Config &config, const std::string &region);
+
+    // The address of a member, a bare name is a domain behind TLS
+    std::string url_of(const std::string &name);
+
+    // A region as people write it, like Europe or Türkiye (İstanbul), empty means that it can't be one
+    std::string clean_region(const std::string &text);
 
     // The setup of a node: join through a seed and keep what it tells, the body is the one of the setup page
     http::Response setup_node(const nlohmann::json &body, const core::Config &config);

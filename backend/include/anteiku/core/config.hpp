@@ -29,6 +29,7 @@ namespace anteiku::core
         std::string node_name;     // How the others reach this server, empty means the host of the public URL
         std::string gossip_address; // Members watch each other over UDP here, empty means the link address
         uint16_t gossip_port;
+        std::string region; // Where this server is, a new game picks a region and stays on a server of it
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine

@@ -64,6 +64,7 @@ namespace
     struct Member
     {
         std::string role;
+        std::string region;
         uint16_t port = 0;
         Status status = Status::Alive;
         uint64_t incarnation = 0; // Only the member raises it, a higher one is newer news about it
@@ -78,6 +79,7 @@ namespace
     {
         std::string name;
         std::string role;
+        std::string region;
         uint16_t port;
         Status status;
         uint64_t incarnation;
@@ -163,6 +165,7 @@ namespace
         std::string role = {};
         std::string network = {};
         std::string key = {};
+        std::string region = {};
         uint64_t incarnation = 0;
         std::map<std::string, Member> members = {}; // Every member but this one
         std::vector<Broadcast> broadcasts = {};
@@ -213,7 +216,7 @@ namespace
 
     json update_json(const Update &update)
     {
-        return {{"n", update.name}, {"r", update.role}, {"p", update.port}, {"s", status_text(update.status)}, {"i", update.incarnation}};
+        return {{"n", update.name}, {"r", update.role}, {"g", update.region}, {"p", update.port}, {"s", status_text(update.status)}, {"i", update.incarnation}};
     }
 
     std::optional<Update> parse_update(const json &value)
@@ -226,6 +229,7 @@ namespace
         }
 
         auto status = parse_status(value["s"].get<std::string>());
+        std::string region = value.contains("g") && value["g"].is_string() ? value["g"].get<std::string>() : "";
         std::string role = value["r"].get<std::string>();
         uint64_t port = value["p"].get<uint64_t>();
 
@@ -234,12 +238,12 @@ namespace
             return std::nullopt;
         }
 
-        return Update{value["n"].get<std::string>(), role, static_cast<uint16_t>(port), *status, value["i"].get<uint64_t>()};
+        return Update{value["n"].get<std::string>(), role, region, static_cast<uint16_t>(port), *status, value["i"].get<uint64_t>()};
     }
 
     Update self_update(const State &state, uint16_t port)
     {
-        return {state.name, state.role, port, Status::Alive, state.incarnation};
+        return {state.name, state.role, state.region, port, Status::Alive, state.incarnation};
     }
 
     // The host part of a name like n1.example.com, http://10.0.0.5:4000 or https://[::1]:4000
@@ -298,7 +302,7 @@ namespace
         // A member we think is down hears it, so it can say it isn't
         if (auto member = state.members.find(target); member != state.members.end() && member->second.status != Status::Alive)
         {
-            updates.push_back(update_json({target, member->second.role, member->second.port, member->second.status, member->second.incarnation}));
+            updates.push_back(update_json({target, member->second.role, member->second.region, member->second.port, member->second.status, member->second.incarnation}));
         }
 
         message["f"] = state.name;
@@ -351,7 +355,7 @@ namespace
 
         for (const auto &[name, member] : state.members)
         {
-            updates.push_back(update_json({name, member.role, member.port, member.status, member.incarnation}));
+            updates.push_back(update_json({name, member.role, member.region, member.port, member.status, member.incarnation}));
         }
 
         std::size_t index = 0;
@@ -393,10 +397,11 @@ namespace
     {
         state.worker.push([update]
         {
-            anteiku::db::thread_connection().query("INSERT INTO network_members (name, role, gossip_port, status) VALUES ($1, $2, $3::int, $4) "
+            anteiku::db::thread_connection().query("INSERT INTO network_members (name, role, gossip_port, status, region) VALUES ($1, $2, $3::int, $4, $5) "
                                                    "ON CONFLICT (name) DO UPDATE SET role = $2, status = $4, last_seen = now(), "
+                                                   "region = CASE WHEN $5 = '' THEN network_members.region ELSE $5 END, "
                                                    "gossip_port = CASE WHEN $3::int = 0 THEN network_members.gossip_port ELSE $3::int END",
-                                                   {update.name, update.role, std::to_string(update.port), status_text(update.status)});
+                                                   {update.name, update.role, std::to_string(update.port), status_text(update.status), update.region});
         });
     }
 
@@ -447,7 +452,7 @@ namespace
             if (update.status != Status::Alive && update.incarnation >= state.incarnation)
             {
                 state.incarnation = update.incarnation + 1;
-                tell(state, {state.name, state.role, 0, Status::Alive, state.incarnation});
+                tell(state, {state.name, state.role, state.region, 0, Status::Alive, state.incarnation});
             }
 
             return;
@@ -484,13 +489,19 @@ namespace
 
         member.role = update.role;
         member.status = update.status;
+
+        if (!update.region.empty())
+        {
+            changed = changed || member.region != update.region;
+            member.region = update.region;
+        }
         member.incarnation = update.incarnation;
 
-        tell(state, {update.name, update.role, member.port, update.status, update.incarnation});
+        tell(state, {update.name, update.role, member.region, member.port, update.status, update.incarnation});
 
         if (changed)
         {
-            persist(state, {update.name, update.role, member.port, update.status, update.incarnation});
+            persist(state, {update.name, update.role, member.region, member.port, update.status, update.incarnation});
         }
 
         learn_address(state, update.name);
@@ -502,7 +513,7 @@ namespace
 
         if (member != state.members.end() && member->second.status == Status::Alive)
         {
-            apply(state, {name, member->second.role, member->second.port, Status::Suspect, member->second.incarnation});
+            apply(state, {name, member->second.role, member->second.region, member->second.port, Status::Suspect, member->second.incarnation});
         }
     }
 
@@ -521,18 +532,19 @@ namespace
         state.role = settings->role;
         state.network = settings->network_id;
         state.key = settings->gossip_key;
+        state.region = settings->region;
         state.incarnation = static_cast<uint64_t>(now_ms()); // Higher after every restart, news from before it is older
 
         state.worker.push([&state, port, name = state.name, v6 = state.v6]
         {
-            auto rows = anteiku::db::thread_connection().query("SELECT name, role, gossip_port, status FROM network_members WHERE name <> $1", {name});
+            auto rows = anteiku::db::thread_connection().query("SELECT name, role, gossip_port, status, region FROM network_members WHERE name <> $1", {name});
             std::vector<std::pair<Update, std::optional<Address>>> remembered;
 
             for (const auto &row : rows)
             {
                 auto member_port = static_cast<uint16_t>(std::stoi(*row[2]));
 
-                remembered.push_back({{*row[0], *row[1], member_port, parse_status(*row[3]).value_or(Status::Alive), 0},
+                remembered.push_back({{*row[0], *row[1], *row[4], member_port, parse_status(*row[3]).value_or(Status::Alive), 0},
                                       member_port == 0 ? std::nullopt : resolve(*row[0], member_port, v6)});
             }
 
@@ -545,6 +557,7 @@ namespace
                     if (added)
                     {
                         found->second.role = update.role;
+                        found->second.region = update.region;
                         found->second.port = update.port;
                         found->second.status = update.status;
                         found->second.address = address;
@@ -639,7 +652,7 @@ namespace
         {
             if (member.status == Status::Suspect && now - member.suspect_since >= kSuspectTimeout)
             {
-                deaths.push_back({name, member.role, member.port, Status::Dead, member.incarnation});
+                deaths.push_back({name, member.role, member.region, member.port, Status::Dead, member.incarnation});
             }
         }
 
@@ -834,7 +847,7 @@ void anteiku::network::gossip::run(const Config &config)
 /**
  * A member admitted over HTTP
  */
-void anteiku::network::gossip::admit(const std::string &name, const std::string &role, uint16_t port)
+void anteiku::network::gossip::admit(const std::string &name, const std::string &role, const std::string &region, uint16_t port)
 {
     std::scoped_lock lock(shared_mutex);
 
@@ -843,12 +856,12 @@ void anteiku::network::gossip::admit(const std::string &name, const std::string 
         return;
     }
 
-    active_loop->post([name, role, port]
+    active_loop->post([name, role, region, port]
     {
         // Runs on the loop, the state lives as long as it does
         if (active_state != nullptr && active_state->ready)
         {
-            apply(*active_state, {name, role, port, Status::Alive, 0});
+            apply(*active_state, {name, role, region, port, Status::Alive, 0});
             publish(*active_state);
         }
     });

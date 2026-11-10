@@ -7,6 +7,7 @@
 #include "anteiku/link/server.hpp"
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/gossip.hpp"
+#include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/routes.hpp"
@@ -48,6 +49,7 @@ int main()
         anteiku::db::run_migrations(anteiku::db::thread_connection(), ANTEIKU_SOURCE_DIR "/migrations");
         anteiku::site::load(anteiku::db::thread_connection());
         anteiku::network::start(anteiku::db::thread_connection(), config);
+        anteiku::network::homes::load(anteiku::db::thread_connection());
 
         anteiku::storage::open(config.storage_path.empty() ? ANTEIKU_SOURCE_DIR "/storage" : config.storage_path);
 
@@ -70,6 +72,10 @@ int main()
 
         anteiku::site::add_routes(server.router(), config);
         anteiku::network::add_routes(server.router());
+        anteiku::network::homes::add_routes(server.router());
+
+        // The panel of the main reaches games on other servers through their homes
+        server.router().set_forward(anteiku::network::homes::forward);
         anteiku::auth::add_routes(server.router(), config);
         anteiku::games::add_routes(server.router());
         anteiku::players::add_routes(server.router(), config, sessions);

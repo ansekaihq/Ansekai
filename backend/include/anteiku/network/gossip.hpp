@@ -20,7 +20,7 @@ namespace anteiku::network::gossip
     void run(const core::Config &config);
 
     // A member that was admitted over HTTP, gossip tells the others
-    void admit(const std::string &name, const std::string &role, uint16_t port);
+    void admit(const std::string &name, const std::string &role, const std::string &region, uint16_t port);
 
     // The health of every member by name, this server included
     std::map<std::string, Health> health();

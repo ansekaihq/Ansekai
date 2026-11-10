@@ -3144,10 +3144,11 @@ def test_network(admin, path):
             status, _, text = call("POST", "/api/setup", body, extra=extra, base=node_url)
             return status, json.loads(text) if text else {}
 
-        good = {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en"}
+        good = {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}
         check(setup(good, {"X-Anteiku-Client": "203.0.113.7"})[0] == 404, "a node is set up from its own machine too")
         check(setup({**good, "key": "anteiku-net:x:y"})[1].get("error") == "invalid_key", "a key that can't be one")
         check(setup({**good, "seed": "http://127.0.0.1:1"})[1].get("error") == "seed_unreachable", "a seed that doesn't answer")
+        check(setup({**good, "region": "<b>"})[1].get("error") == "invalid_region", "a region is a plain name")
         check(setup({**good, "key": key.replace(key[-6:], "000000")})[1].get("error") == "wrong_key", "the seed refuses a wrong key")
 
         status, body = setup(good)
@@ -3163,6 +3164,8 @@ def test_network(admin, path):
 
         check([member["name"] for member in network()[1]["members"]] == [PUBLIC, node_url], "the main knows the node")
 
+        homes = test_homes(admin, node_url)
+
         # The node remembers what it is after a restart
         stop_node(node)
         node, _ = start_node_again(node, 0)
@@ -3170,7 +3173,7 @@ def test_network(admin, path):
         check(json.loads(text)["role"] == "node", "a node stays a node")
 
         # A second node joins from .env through the first one, any member can admit
-        second, second_url = start_node(1, ANTEIKU_NETWORK_KEY=key, ANTEIKU_NETWORK_SEEDS=f"http://127.0.0.1:1, {node_url}", ANTEIKU_NODE_NAME="http://127.0.0.1:4120")
+        second, second_url = start_node(1, ANTEIKU_NETWORK_KEY=key, ANTEIKU_NETWORK_SEEDS=f"http://127.0.0.1:1, {node_url}", ANTEIKU_NODE_NAME="http://127.0.0.1:4120", ANTEIKU_REGION="Europe")
 
         try:
             _, _, text = call("GET", "/api/site", base=second_url)
@@ -3217,11 +3220,85 @@ def test_network(admin, path):
         check(join({"key": key, "name": "n9.example.com"})[0] == 403, "the old key is refused")
         check(join({"key": new_key, "name": "n9.example.com"})[0] == 200, "the new key admits")
         check(join({"key": new_key, "name": "n9.example.com"})[0] == 200, "a node that comes back under its name is the same node")
+
+        # The home of a game goes down, its pages wait and nothing moves
+        stop_node(node)
+        game_id = homes["remote"]
+
+        def remote_down():
+            listed = json.loads(call("GET", "/api/games", cookie=admin)[2])["games"]
+            return next(game for game in listed if game["id"] == game_id)["down"]
+
+        deadline = time.time() + 25
+
+        while time.time() < deadline and not remote_down():
+            time.sleep(0.25)
+
+        check(remote_down(), "the panel sees that the home of the game is down")
+        status, _, text = call("GET", f"/api/game?id={game_id}", cookie=admin)
+        check(status == 503 and json.loads(text)["error"] == "node_down", "its pages say so")
+        check(call("GET", f"/api/game?id={homes['local']}", cookie=admin)[0] == 200, "games of other servers go on")
     finally:
         stop_node(node)
 
         for database in NODE_DATABASES:
             subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", database], stdout=subprocess.DEVNULL)
+
+
+def test_homes(admin, node_url):
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=admin)[0] == 200, "room for games")
+
+    status, _, text = call("GET", "/api/regions", cookie=admin)
+    body = json.loads(text)
+    check(status == 200 and body["default"] == "Default" and {region["name"]: region["servers"] for region in body["regions"]} == {"Default": 1, "Europe": 1},
+          "every region of the network")
+    check(call("GET", "/api/regions")[0] == 401, "regions are for the panel")
+
+    def create(name, region=None):
+        status, _, text = call("POST", "/api/games", {"name": name, "genre": "RPG", **({"region": region} if region else {})}, cookie=admin)
+        return status, json.loads(text)
+
+    check(create("Far", "Mars")[1].get("error") == "unknown_region", "a region that has no server")
+    status, body = create("Home Game")
+    local = body["game"]["id"]
+    check(status == 201 and body["game"]["region"] == "Default", "a game without a region stays in the region of the main")
+
+    status, body = create("Euro Game", "Europe")
+    remote = body["game"]["id"]
+    check(status == 201 and body["game"]["region"] == "Europe" and body["game"]["down"] is False, "a game opens in the region it picked")
+
+    # The panel stays on the main, the main carries it to the home
+    status, _, text = call("GET", f"/api/game?id={remote}", cookie=admin)
+    detail = json.loads(text)["game"]
+    check(status == 200 and detail["region"] == "Europe" and detail["name"] == "Euro Game", "the main forwards the page of the game")
+    check(call("POST", "/api/game/auth-method", {"gameId": remote, "method": "email_password", "enabled": True}, cookie=admin)[0] == 200, "and its changes")
+    check(json.loads(call("GET", f"/api/game?id={remote}", cookie=admin)[2])["game"]["authMethods"]["emailPassword"] is True, "the home keeps them")
+    check(call("GET", f"/api/game?id={remote}", cookie=new_account("other.owner@example.com"))[0] == 404, "another account can't reach it")
+
+    # Players go to the home, the main tells a client that comes to it where that is
+    key = {"X-Anteiku-Key": detail["apiKey"]}
+    account = {"email": "far@example.com", "password": "a good password"}
+    status, _, text = call("POST", "/api/players/register", account, extra=key)
+    check(status == 421 and json.loads(text) == {"error": "wrong_home", "home": node_url}, "the main sends a player to the home")
+    check(call("POST", "/api/players/register", account, extra=key, base=node_url)[0] == 201, "the home takes the player")
+    check(json.loads(call("GET", "/api/network/home", extra=key)[2]) == {"home": node_url, "region": "Europe"}, "the main tells the SDK the home")
+    check(json.loads(call("GET", "/api/network/home", extra=key, base=node_url)[2])["home"] == node_url, "so does the home")
+    local_key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={local}", cookie=admin)[2])["game"]["apiKey"]}
+    check(json.loads(call("GET", "/api/network/home", extra=local_key)[2])["home"] == "", "a game of the main stays where the SDK asked")
+    check(call("GET", "/api/network/home", extra={"X-Anteiku-Key": "nothing"})[0] == 404, "an unknown key")
+
+    # The file browser talks to the home itself with a short ticket
+    status, _, text = call("POST", "/api/game/ticket", {"gameId": remote}, cookie=admin)
+    ticket = json.loads(text)
+    check(status == 200 and ticket["url"] == node_url and ticket["ticket"].startswith("t1."), "a ticket for the home")
+    check(json.loads(call("POST", "/api/game/ticket", {"gameId": local}, cookie=admin)[2]) == {"url": "", "ticket": ""}, "no ticket for a game of the main")
+    query = urllib.parse.urlencode({"id": remote, "ticket": ticket["ticket"]})
+    check(call("GET", f"/api/game/storage?{query}", base=node_url)[0] == 200, "the home takes the ticket")
+    check(call("GET", f"/api/game/storage?id={remote}", base=node_url)[0] == 404, "and nothing without one")
+    forged = ticket["ticket"][:-1] + ("0" if ticket["ticket"][-1] != "0" else "1")
+    check(call("GET", f"/api/game/storage?{urllib.parse.urlencode({'id': remote, 'ticket': forged})}", base=node_url)[0] == 404, "nor with a forged one")
+
+    return {"local": local, "remote": remote}
 
 
 def start_node_again(process, index):
