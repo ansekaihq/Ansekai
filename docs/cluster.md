@@ -1,0 +1,114 @@
+# Running Anteiku on many servers
+
+One Anteiku server can run everything. When one machine is not enough, servers join into a **network**. This page is the plan for that network and the reasons behind each choice.
+
+## The rules in one place
+
+- **Every game lives on exactly one server.** Its players, saves, realtime values, files, plugins and loops are on that server only. Copying a live game to many servers would be slow, expensive and never quite in sync.
+- **Nobody votes.** Every fact has one owner and only the owner announces it. A server says "I hold games X and Y", nobody else speaks for it, so there is nothing to agree on.
+- **There is no center for players.** A client never has to ask one special server where its game is. Every server knows the whole map.
+- **The website has a home, the network does not.** The site and the panel run on the main server, but the network keeps going when the main server is gone.
+
+## Roles
+
+| Role | Address | Runs | How many |
+| --- | --- | --- | --- |
+| Main | `example.com` | Site, landing page, panel, admin, developer accounts, the list of games. It also holds games like any node. | 1 active |
+| Standby main | none until it takes over | Follows the main, takes over its address when the main is gone | 0 or 1 |
+| Node | `n1.example.com`, `n2.example.com`, ... | Games only. Every page answers 404, only the API of games and of the network is open. | Any |
+
+A single server is simply a main with no other members, which is how every install starts.
+
+## Joining
+
+1. The first server is set up as a **main**. The setup creates the network: an id and a secret **network key**.
+2. The admin side shows the key. It can be rotated, servers that already joined keep working.
+3. A new server is set up as a **node**: in the setup page, or with `.env` for automation:
+
+```
+ANTEIKU_NETWORK_KEY=anteiku-net:<id>:<secret>
+ANTEIKU_NETWORK_SEEDS=example.com,n1.example.com
+ANTEIKU_NODE_NAME=n3.example.com
+```
+
+4. The node calls one of the seeds, shows the key and gets the list of members back. It writes the list to its own database.
+
+A node joins **once in its life**. After a restart it tries the members it remembers, one that answers is enough, and it learns everything that changed while it was down. Seeds are only the first door, they don't have to stay alive. A node that was off for so long that every address it knows is gone falls back to the seeds of `.env`.
+
+Servers should announce stable names (`n3.example.com`) instead of addresses, so a new IP doesn't break the lists. One `*.example.com` certificate covers every node.
+
+## Knowing each other: gossip
+
+Every second each server pings one random member over UDP and gets an answer. When there is no answer it asks a few others to try, so one bad link doesn't mark a server dead. News rides on these small packets:
+
+- `n4 joined`, `n2 is suspect`, `n2 is gone`
+- `n1 holds games X, Y, Z, version 7`
+
+Each announcement carries a version from its owner, a newer one replaces an older one. The traffic per server stays the same whatever the size of the network, and news reaches everyone in a few seconds. This is the SWIM design that Consul and Cassandra use, built on the UDP of Kagune.
+
+## Finding the home of a game
+
+The client of a player looks in three places, none of them central:
+
+1. **The game key** carries a hint: the name of the node that holds the game.
+2. **The device** remembers the home it found and a few other members.
+3. **Any member** knows the map from gossip. When the home doesn't answer, the client asks another member where the game is now.
+
+## When a node goes down
+
+Nothing moves on its own. The panel shows *"This node has a problem, we are working on it"* for the games of that node, the main knows from gossip that the node is gone and doesn't try to reach it. The games come back when the node does.
+
+A standby for game nodes can come later without changing this design.
+
+## When the main goes down
+
+The standby main watches the main. Two servers alone can't tell a dead server from a broken link between them, so the other members act as **witnesses**: they only say what they see, the standby decides.
+
+1. The standby stops hearing the main and asks the members. When more than half of them can't reach it for 30 seconds, the main is gone.
+2. A main that can't see more than half of the members stops writing and keeps the panel read only. It knows it may be on the wrong side of a broken link.
+3. The standby promotes its database, announces *"active main, epoch 5"* and points the DNS record of the domain to itself through the API of the DNS provider (Cloudflare first). The record has a short TTL.
+4. The old main comes back, hears the newer epoch and becomes the standby.
+
+Games don't notice any of this, they never depended on the main.
+
+## Where data lives
+
+| Main database | Node database |
+| --- | --- |
+| Developer accounts, sessions, Google identities | Players, player sessions, token keys |
+| Plans and billing | Player Data, Realtime Database |
+| Games: id, name, owner, key, home node | Files of Storage (Kakuhou), plugins, loops |
+| Site settings, landing page, network members | Module settings, usage counters |
+
+The main database is copied to the standby by **PostgreSQL streaming replication**, synchronous with a fallback to asynchronous when the standby is down. Panel data changes rarely, so a synchronous copy costs little and a takeover loses nothing. Developers stay signed in after a takeover because sessions are copied too.
+
+## The panel and games on other nodes
+
+The panel always opens on the main. When it needs data of a game, the main checks that the developer owns the game, finds its home and forwards the request with a short **service ticket**: *user U may act on game G*, signed with the network key. The node checks the signature and never looks for developers itself.
+
+## Usage, limits and money
+
+Every node keeps the counters of its own games, a lost main loses no money. The main asks the nodes for totals every few seconds and adds up each account. When an account is full it tells the nodes, which remember it and refuse new writes. With the main gone the nodes keep the last answer, so a limit can be passed by a little for a short time. Bills are made from what the nodes report at the end of the month, a node that was down is asked when it comes back.
+
+## Rooms (later)
+
+Match rooms will run close to the players in any region and keep nothing:
+
+- **Signed tickets.** The home node signs who the player is and what they bring into the match, the room checks the signature without a database.
+- **One write at the end.** The room sends the result of the match back to the home node.
+- **Relays.** A relay subscribes to the Realtime Database of the home node like a client and spreads changes in its region. It is a cache, the home stays the owner.
+
+## Security
+
+- Members talk over TLS, the network key admits new members.
+- Any member can admit a new one. If a member is taken over, the key is too, so the key can be rotated from the admin side.
+- A stricter version where a new member needs the signature of several others can come later.
+
+## Order of work
+
+1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(started)*
+2. Gossip over UDP, health of members, the network page of the admin side.
+3. Games placed on nodes, the main forwards the panel to them, the SDK finds homes.
+4. Usage and limits gathered from nodes.
+5. Standby main with witnesses, epochs and DNS takeover.
+6. Rooms and relays.
