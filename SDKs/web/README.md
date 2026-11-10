@@ -25,6 +25,8 @@ try {
 
 The Auth module of the game must have the email and password method on.
 
+`url` is the address of your site. When the game lives on another server of the network, the client asks once where, remembers it on the device and talks to that server from then on.
+
 ## Connections
 
 Every module answers on every connection. A client starts on HTTP, and when the server says that a module wants WebSocket, TCP or UDP the next calls move there by themselves. `anteiku.protocol` is the connection in use, `anteiku.preferredProtocol` is the one the module asked for.

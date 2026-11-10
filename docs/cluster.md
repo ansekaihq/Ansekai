@@ -56,13 +56,22 @@ How it runs now:
 - The address of a member comes from its packets, DNS is only asked for a member nobody heard from yet.
 - The UDP port of gossip (`ANTEIKU_GOSSIP_PORT`, 4004) must be open between members.
 
+## Regions
+
+Every server has a **region**, a name like `Europe` or `Türkiye`. The setup asks for it, a node that joins from `.env` takes `ANTEIKU_REGION`. A region can have many servers.
+
+A new game picks a region in the panel. The main gives it to the healthy server of that region with the fewest games and writes that server as its **home**. The game never moves: its region and its home stay for life, there is no route that changes them. A game made without a region opens in the region of the main.
+
 ## Finding the home of a game
 
-The client of a player looks in three places, none of them central:
+The client of a player looks in two places, none of them central:
 
-1. **The game key** carries a hint: the name of the node that holds the game.
-2. **The device** remembers the home it found and a few other members.
-3. **Any member** knows the map from gossip. When the home doesn't answer, the client asks another member where the game is now.
+1. **The device** remembers the home it found.
+2. **The address it was given**, usually the main, answers `GET /api/network/home` with the address of the home. Every member answers it for its own games.
+
+A game client that reaches the main for a game of another server gets `421` with the address of the home and goes there, a link to a file is redirected. A remembered home that stops answering is forgotten and asked about again.
+
+The first plan had a hint of the home inside the game key and a map of every game on every member. Both can come later, the main is enough while games don't move.
 
 ## When a node goes down
 
@@ -94,7 +103,11 @@ The main database is copied to the standby by **PostgreSQL streaming replication
 
 ## The panel and games on other nodes
 
-The panel always opens on the main. When it needs data of a game, the main checks that the developer owns the game, finds its home and forwards the request with a short **service ticket**: *user U may act on game G*, signed with the network key. The node checks the signature and never looks for developers itself.
+The panel always opens on the main. When it needs data of a game, the main checks that the developer owns the game, finds its home and forwards the request with a short **service ticket**: *user U, until time T*, signed with the gossip key of the network. The node checks the signature and never looks for developers itself, it keeps a copy of the account without its password so the checks of every module work as they do on the main. A new plan is sent to the nodes that hold games of the account.
+
+Files are the one thing the main can't carry, an upload or a download is a stream. The file browser of the panel asks the main for a ticket that lives 15 minutes and talks to the home itself with it.
+
+When the home is down the panel shows *"This node has a problem, we are working on it"* in the list of games and on the pages of the game.
 
 ## Usage, limits and money
 
@@ -118,7 +131,7 @@ Match rooms will run close to the players in any region and keep nothing:
 
 1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(done)*
 2. **Gossip over UDP, health of members, the network page of the admin side.** *(done)*
-3. Games placed on nodes, the main forwards the panel to them, the SDK finds homes.
+3. **Games placed on nodes by region, the main forwards the panel to them, the SDK finds homes.** *(done)*
 4. Usage and limits gathered from nodes.
 5. Standby main with witnesses, epochs and DNS takeover.
 6. Rooms and relays.

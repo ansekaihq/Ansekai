@@ -43,6 +43,8 @@ Until the setup is done the site and the API only answer this machine, everyone 
 - **Main** starts a new network. The setup asks for the admin account and who may open the site, at the end it shows the address of the admin side. Keep it: anyone who isn't the signed in admin gets a 404 there too. The key of the network is on its Network page.
 - **Game node** joins a network with that key, the address of any member and a name of its own (`n1.example.com`). A node runs games only, every page of it answers 404.
 
+Both ask for the **region** of the server. Creating a game in the panel offers every region, the game opens on a server of that region and stays there for good. The panel stays on the main and reaches the game through its server, the SDK finds that server by itself.
+
 Members ping each other over UDP (`ANTEIKU_GOSSIP_PORT`, 4004 by default, open it between the machines) and the Network page shows which ones are healthy. A node can also join at start without the setup page, see `ANTEIKU_NETWORK_KEY` in `backend/.env.example`. [docs/cluster.md](docs/cluster.md) is the plan of the whole network.
 
 The frontend starts through `server.mjs` (`npm run dev` and `npm start` already do), it tells the backend the real address of every visitor. Running `next dev` or `next start` directly skips it and every visitor looks local. Behind nginx or another proxy on the same machine set `ANTEIKU_TRUST_PROXY=true`, then the address that the proxy appends to `X-Forwarded-For` counts.
