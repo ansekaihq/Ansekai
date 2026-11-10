@@ -33,7 +33,6 @@ ANTEIKU_NODE_NAME=n3.example.com
 
 4. The node calls one of the seeds, shows the key and gets the list of members back. It writes the list to its own database.
 
-Until gossip comes, a member only knows who joined through it and who was on the list it got. The main doesn't hear of a node that joined through another node yet.
 
 A node joins **once in its life**. After a restart it tries the members it remembers, one that answers is enough, and it learns everything that changed while it was down. Seeds are only the first door, they don't have to stay alive. A node that was off for so long that every address it knows is gone falls back to the seeds of `.env`.
 
@@ -47,6 +46,15 @@ Every second each server pings one random member over UDP and gets an answer. Wh
 - `n1 holds games X, Y, Z, version 7`
 
 Each announcement carries a version from its owner, a newer one replaces an older one. The traffic per server stays the same whatever the size of the network, and news reaches everyone in a few seconds. This is the SWIM design that Consul and Cassandra use, built on the UDP of Kagune.
+
+How it runs now:
+
+- A member that misses its ping and the pings of the helpers is **suspect**. After 5 seconds without an answer it is **dead**. A member that hears it is suspect or dead answers with a higher version, a restart always starts with a higher one.
+- Members are pinged in a shuffled round, so each one is checked within one round of the list. Every fifth ping goes to a dead member, a member that comes back is noticed.
+- Every 30 seconds a member trades the whole list with another one, news that a lost packet dropped comes back this way. A restarted member trades it with every member it remembers.
+- Every packet is signed with the **gossip key** of the network and carries its time, a packet from outside or an old copy is dropped. The gossip key comes with the join, rotating the key that admits members doesn't touch it.
+- The address of a member comes from its packets, DNS is only asked for a member nobody heard from yet.
+- The UDP port of gossip (`ANTEIKU_GOSSIP_PORT`, 4004) must be open between members.
 
 ## Finding the home of a game
 
@@ -109,7 +117,7 @@ Match rooms will run close to the players in any region and keep nothing:
 ## Order of work
 
 1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(done)*
-2. Gossip over UDP, health of members, the network page of the admin side.
+2. **Gossip over UDP, health of members, the network page of the admin side.** *(done)*
 3. Games placed on nodes, the main forwards the panel to them, the SDK finds homes.
 4. Usage and limits gathered from nodes.
 5. Standby main with witnesses, epochs and DNS takeover.
