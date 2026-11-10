@@ -3286,6 +3286,8 @@ def test_homes(admin, node_url):
     local_key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={local}", cookie=admin)[2])["game"]["apiKey"]}
     check(json.loads(call("GET", "/api/network/home", extra=local_key)[2])["home"] == "", "a game of the main stays where the SDK asked")
     check(call("GET", "/api/network/home", extra={"X-Anteiku-Key": "nothing"})[0] == 404, "an unknown key")
+    status, headers, _ = call("GET", f"/api/storage/file?id=x&key={detail['apiKey']}")
+    check(status in (302, 303, 307) and headers["Location"] == f"{node_url}/api/storage/file?id=x&key={detail['apiKey']}", "a link to a file goes to the home")
 
     # The file browser talks to the home itself with a short ticket
     status, _, text = call("POST", "/api/game/ticket", {"gameId": remote}, cookie=admin)

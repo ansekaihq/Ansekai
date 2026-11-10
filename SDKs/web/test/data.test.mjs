@@ -3,6 +3,9 @@ import { test } from "node:test";
 
 import { AnteikuError, createClient, memoryStorage } from "../dist/index.js";
 
+// A server from before networks has no home to tell, the client stays where it was pointed
+const alone = (fetch) => (url, init) => (String(url).endsWith("/api/network/home") ? Promise.resolve(new Response("{}", { status: 404 })) : fetch(url, init));
+
 const session = { token: "abc", player: { id: "1", email: "hero@example.com" }, expiresAt: null };
 const entry = { key: "gold", value: 5, version: 2, updatedAt: "2026-03-21T10:00:00Z", access: "private" };
 
@@ -19,7 +22,7 @@ function client(answers) {
     return new Response(JSON.stringify(answer?.body ?? {}), { status: answer?.status ?? 200, headers: answer?.headers ?? {} });
   };
 
-  return { anteiku: createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch }), calls };
+  return { anteiku: createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch: alone(fetch) }), calls };
 }
 
 test("data needs a player", async () => {
@@ -120,7 +123,7 @@ test("a plugin with its own settings gets its own road", async () => {
     return new Response(JSON.stringify(path === "/api/plugins/call" ? { result: name } : {}), { headers });
   };
 
-  const anteiku = createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch });
+  const anteiku = createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch: alone(fetch) });
 
   assert.equal(await anteiku.plugins.call("own"), "own");
   assert.equal(await anteiku.plugins.call("shared"), "shared");

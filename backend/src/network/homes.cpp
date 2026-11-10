@@ -471,6 +471,12 @@ std::optional<Response> anteiku::network::homes::misdirected(const Request &requ
         return std::nullopt;
     }
 
+    // A link to a file can be made before the SDK knows the home, an image tag follows a redirect
+    if (request.method == "GET" && request.path == "/api/storage/file")
+    {
+        return anteiku::http::redirect_response(anteiku::network::url_of(found->second) + std::string(request.path) + "?" + std::string(request.query));
+    }
+
     // 421 is the code of a request that reached a server that doesn't serve it
     return anteiku::players::client_cors({.status = 421, .body = json{{"error", "wrong_home"}, {"home", anteiku::network::url_of(found->second)}}.dump()});
 }

@@ -1,12 +1,66 @@
 import { AnteikuError } from "./errors.js";
+import type { SessionStorage } from "./storage.js";
 import type { Protocol } from "./transport.js";
 
 export type HttpOptions = {
-  url: string;
+  url: string; // The server of the game, the home that holds it once it is known
+  origin: string; // The address the game was given, any server of the network answers where the home is
   gameKey: string;
   timeoutMs: number;
   fetch: typeof globalThis.fetch;
+  storage?: SessionStorage | undefined;
+  located?: Promise<void> | undefined;
 };
+
+const homeKey = (options: HttpOptions) => `anteiku.home.${options.gameKey}`;
+
+// Every game lives on one server for life, the SDK asks once where and remembers it on the device
+export function locate(options: HttpOptions): Promise<void> {
+  options.located ??= (async () => {
+    const remembered = await options.storage?.get(homeKey(options));
+
+    if (remembered) {
+      options.url = remembered;
+      return;
+    }
+
+    try {
+      const response = await options.fetch(`${options.origin}/api/network/home`, {
+        headers: { "X-Anteiku-Key": options.gameKey },
+        signal: AbortSignal.timeout(options.timeoutMs),
+      });
+      const body = response.ok ? ((await response.json()) as { home?: string }) : null;
+
+      if (body?.home) {
+        await moveHome(options, body.home);
+      }
+    } catch {
+      // A server from before networks or one that is down, the calls stay on the address the game was given
+    }
+  })();
+
+  return options.located;
+}
+
+// A server said that the game lives elsewhere
+export async function moveHome(options: HttpOptions, home: string): Promise<void> {
+  options.url = home.replace(/\/+$/, "");
+  await options.storage?.set(homeKey(options), options.url);
+}
+
+// A remembered home that doesn't answer may be a stale note, the next call asks again
+async function forgetHome(options: HttpOptions): Promise<boolean> {
+  if (options.url === options.origin) {
+    return false;
+  }
+
+  await options.storage?.remove(homeKey(options));
+  options.url = options.origin;
+  options.located = undefined;
+  await locate(options);
+
+  return true;
+}
 
 type RequestOptions = {
   method: "GET" | "POST";
@@ -21,7 +75,10 @@ export async function request<Result>(
   call: RequestOptions,
   onProtocol?: (protocol: Protocol) => void,
   onLane?: (lane: string) => void,
+  retried = false,
 ): Promise<Result> {
+  await locate(options);
+
   const headers: Record<string, string> = { "X-Anteiku-Key": options.gameKey };
 
   if (call.body !== undefined) {
@@ -42,6 +99,10 @@ export async function request<Result>(
       signal: AbortSignal.timeout(options.timeoutMs),
     });
   } catch (error) {
+    if (!retried && (await forgetHome(options))) {
+      return request(options, path, call, onProtocol, onLane, true);
+    }
+
     throw new AnteikuError(error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network_error");
   }
 
@@ -57,7 +118,14 @@ export async function request<Result>(
     onLane?.(lane);
   }
 
-  const body = (await response.json().catch(() => null)) as { error?: string; retryAfter?: number } | null;
+  const body = (await response.json().catch(() => null)) as { error?: string; retryAfter?: number; home?: string } | null;
+
+  // The game lives on another server, the call goes there once
+  if (response.status === 421 && body?.home && !retried) {
+    await moveHome(options, body.home);
+
+    return request(options, path, call, onProtocol, onLane, true);
+  }
 
   if (!response.ok) {
     throw new AnteikuError(body?.error ?? "server_error", response.status, body?.retryAfter ?? 0);

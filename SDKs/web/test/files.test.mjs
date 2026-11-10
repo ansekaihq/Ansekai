@@ -3,6 +3,9 @@ import { test } from "node:test";
 
 import { createClient, memoryStorage } from "../dist/index.js";
 
+// A server from before networks has no home to tell, the client stays where it was pointed
+const alone = (fetch) => (url, init) => (String(url).endsWith("/api/network/home") ? Promise.resolve(new Response("{}", { status: 404 })) : fetch(url, init));
+
 const session = { token: "abc", player: { id: "1", email: "hero@example.com" }, expiresAt: null };
 const file = { id: "6f1c2a40-0000-4000-8000-000000000001", name: "save.bin", contentType: "application/octet-stream", size: 3, etag: "e", access: "private", ownerId: "1", createdAt: "", updatedAt: "" };
 
@@ -24,7 +27,7 @@ function client(answers) {
     return new Response(answer.raw ?? JSON.stringify(answer.body ?? {}), { status: answer.status ?? 200 });
   };
 
-  return { anteiku: createClient({ url: "http://game.test/", gameKey: "key", storage: memoryStorage(), fetch }), calls };
+  return { anteiku: createClient({ url: "http://game.test/", gameKey: "key", storage: memoryStorage(), fetch: alone(fetch) }), calls };
 }
 
 test("an upload needs a player and sends the bytes as they are", async () => {

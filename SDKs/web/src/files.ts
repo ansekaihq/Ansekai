@@ -1,6 +1,6 @@
 import type { Auth } from "./auth.js";
 import { AnteikuError } from "./errors.js";
-import type { HttpOptions } from "./http.js";
+import { locate, moveHome, type HttpOptions } from "./http.js";
 
 export type FileAccess = "private" | "players" | "public";
 
@@ -156,13 +156,26 @@ export class Storage {
     return headers;
   }
 
-  private async fetch(path: string, init: RequestInit): Promise<Response> {
+  private async fetch(path: string, init: RequestInit, retried = false): Promise<Response> {
+    await locate(this.http);
+
     let response: Response;
 
     try {
       response = await this.http.fetch(`${this.http.url}${path}`, init);
     } catch (error) {
       throw new AnteikuError(error instanceof DOMException && error.name === "AbortError" ? "aborted" : "network_error");
+    }
+
+    // The game lives on another server, a body that is a stream can't be sent twice so only a download follows it
+    if (response.status === 421 && !retried && !(init.body instanceof ReadableStream)) {
+      const body = (await response.json().catch(() => null)) as { home?: string } | null;
+
+      if (body?.home) {
+        await moveHome(this.http, body.home);
+
+        return this.fetch(path, init, true);
+      }
     }
 
     if (!response.ok) {

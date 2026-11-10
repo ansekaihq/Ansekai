@@ -3,6 +3,9 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { createClient, memoryStorage } from "../dist/index.js";
 
+// A server from before networks has no home to tell, the client stays where it was pointed
+const alone = (fetch) => (url, init) => (String(url).endsWith("/api/network/home") ? Promise.resolve(new Response("{}", { status: 404 })) : fetch(url, init));
+
 const node = (path, value, version) => ({ path, value, version, updatedAt: "2026-03-21T10:00:00Z", access: "public" });
 
 // Stands for the server end of a socket, every test says what the calls answer
@@ -46,7 +49,7 @@ const realSocket = globalThis.WebSocket;
 const wait = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function client(fetch = async () => new Response("{}")) {
-  return createClient({ url: "http://game.test", gameKey: "the key", storage: memoryStorage(), fetch });
+  return createClient({ url: "http://game.test", gameKey: "the key", storage: memoryStorage(), fetch: alone(fetch) });
 }
 
 beforeEach(() => {

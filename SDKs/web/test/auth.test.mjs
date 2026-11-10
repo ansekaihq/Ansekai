@@ -3,6 +3,9 @@ import { test } from "node:test";
 
 import { AnteikuError, createClient, memoryStorage } from "../dist/index.js";
 
+// A server from before networks has no home to tell, the client stays where it was pointed
+const alone = (fetch) => (url, init) => (String(url).endsWith("/api/network/home") ? Promise.resolve(new Response("{}", { status: 404 })) : fetch(url, init));
+
 const player = { id: "1", email: "hero@example.com" };
 
 // A server in memory, every test says what it answers
@@ -27,7 +30,7 @@ function fakeServer(answers, headers = {}) {
 function client(answers, storage = memoryStorage()) {
   const server = fakeServer(answers);
 
-  return { anteiku: createClient({ url: "http://game.test/", gameKey: "key", storage, fetch: server.fetch }), server, storage };
+  return { anteiku: createClient({ url: "http://game.test/", gameKey: "key", storage, fetch: alone(server.fetch) }), server, storage };
 }
 
 test("login keeps the session and sends the key", async () => {
@@ -153,14 +156,14 @@ test("errors carry the code and the wait", async () => {
 
 test("a body that isn't JSON is still an error", async () => {
   const fetch = async () => new Response("<html>", { status: 502 });
-  const anteiku = createClient({ url: "http://game.test", gameKey: "key", fetch });
+  const anteiku = createClient({ url: "http://game.test", gameKey: "key", fetch: alone(fetch) });
 
   await assert.rejects(anteiku.auth.login("a@b.co", "x"), { code: "server_error", status: 502 });
 });
 
 test("a slow server times out", async () => {
   const fetch = (_, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
-  const anteiku = createClient({ url: "http://game.test", gameKey: "key", fetch, timeoutMs: 20 });
+  const anteiku = createClient({ url: "http://game.test", gameKey: "key", fetch: alone(fetch), timeoutMs: 20 });
 
   // No socket is open here, without this Node would leave before the timeout fires
   const alive = setInterval(() => {}, 1000);
@@ -200,7 +203,7 @@ test("a client needs a url and a key", () => {
 
 test("a client that can't move stays on http and remembers the wish", async () => {
   const server = fakeServer({ "/api/players/login": { body: { player, token: "t" } } }, { "X-Anteiku-Protocol": "udp" });
-  const anteiku = createClient({ url: "http://game.test", gameKey: "key", fetch: server.fetch });
+  const anteiku = createClient({ url: "http://game.test", gameKey: "key", fetch: alone(server.fetch) });
 
   await anteiku.auth.login("a@b.co", "x");
 
@@ -224,7 +227,7 @@ test("no header means http is the right road", async () => {
 
 test("a refused call still says where the module wants the client", async () => {
   const server = fakeServer({ "/api/players/login": { status: 401, body: { error: "invalid_credentials" } } }, { "X-Anteiku-Protocol": "udp" });
-  const anteiku = createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch: server.fetch });
+  const anteiku = createClient({ url: "http://game.test", gameKey: "key", storage: memoryStorage(), fetch: alone(server.fetch) });
 
   await assert.rejects(anteiku.auth.login("hero@example.com", "wrong"), { code: "invalid_credentials" });
 

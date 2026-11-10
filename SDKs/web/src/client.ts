@@ -6,6 +6,7 @@ import { Plugins } from "./plugins.js";
 import { Realtime } from "./realtime.js";
 import { browserStorage, memoryStorage, type SessionStorage } from "./storage.js";
 import { Connection, httpTransport, type LiveProtocol, type Protocol } from "./transport.js";
+import { locate, type HttpOptions } from "./http.js";
 import { openSocket } from "./websocket.js";
 
 export type ClientOptions = {
@@ -31,17 +32,23 @@ export class Anteiku {
       throw new AnteikuError("invalid_key");
     }
 
-    const http = {
-      url: options.url.replace(/\/+$/, ""),
+    const inBrowser = "localStorage" in globalThis;
+    const storage = options.storage ?? (inBrowser ? browserStorage() : memoryStorage());
+    const url = options.url.replace(/\/+$/, "");
+    const http: HttpOptions = {
+      url,
+      origin: url,
       gameKey: options.gameKey,
       timeoutMs: options.timeoutMs ?? defaultTimeoutMs,
       fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
+      storage,
     };
 
-    const inBrowser = "localStorage" in globalThis;
     const inNode = typeof process !== "undefined" && process.versions?.node !== undefined;
 
     const open = async (protocol: LiveProtocol, module: string) => {
+      await locate(http);
+
       if (protocol === "websocket") {
         return openSocket(http, module);
       }
@@ -59,7 +66,7 @@ export class Anteiku {
     }
 
     this.connection = new Connection(httpTransport(http), open, reachable);
-    this.auth = new Auth(this.connection, options.gameKey, options.storage ?? (inBrowser ? browserStorage() : memoryStorage()));
+    this.auth = new Auth(this.connection, options.gameKey, storage);
     this.data = new Data(this.auth);
     this.realtime = new Realtime(this.connection, this.auth);
     this.plugins = new Plugins(this.auth);
