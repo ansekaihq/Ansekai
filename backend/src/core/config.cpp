@@ -86,6 +86,9 @@ anteiku::core::Config anteiku::core::load_config()
     config.insecure_link = env_or("ANTEIKU_INSECURE_LINK", "false") == "true";
     config.storage_path = env_or("ANTEIKU_STORAGE_PATH", "");
     config.login_enabled = env_or("ANTEIKU_LOGIN", "true") != "false";
+    config.network_key = env_or("ANTEIKU_NETWORK_KEY", "");
+    config.network_seeds = env_or("ANTEIKU_NETWORK_SEEDS", "");
+    config.node_name = env_or("ANTEIKU_NODE_NAME", "");
 
     if (config.database_url.empty())
     {

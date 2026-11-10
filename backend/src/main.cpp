@@ -6,6 +6,7 @@
 #include "anteiku/games/routes.hpp"
 #include "anteiku/link/server.hpp"
 #include "anteiku/loops/loops.hpp"
+#include "anteiku/network/network.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -45,6 +46,7 @@ int main()
         anteiku::db::configure(config.database_url);
         anteiku::db::run_migrations(anteiku::db::thread_connection(), ANTEIKU_SOURCE_DIR "/migrations");
         anteiku::site::load(anteiku::db::thread_connection());
+        anteiku::network::start(anteiku::db::thread_connection(), config);
 
         anteiku::storage::open(config.storage_path.empty() ? ANTEIKU_SOURCE_DIR "/storage" : config.storage_path);
 
@@ -66,6 +68,7 @@ int main()
         server.router().set_gate(anteiku::site::gate);
 
         anteiku::site::add_routes(server.router(), config);
+        anteiku::network::add_routes(server.router());
         anteiku::auth::add_routes(server.router(), config);
         anteiku::games::add_routes(server.router());
         anteiku::players::add_routes(server.router(), config, sessions);

@@ -119,10 +119,10 @@ def check(condition, name):
         sys.exit(1)
 
 
-def wait_for_server():
+def wait_for_server(port=PORT):
     for _ in range(100):
         try:
-            socket.create_connection(("127.0.0.1", PORT), timeout=0.2).close()
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
             return
         except OSError:
             time.sleep(0.05)
@@ -3066,6 +3066,144 @@ def test_site():
     check(call("POST", "/api/admin/content", {"content": {"x": "y" * 130000}}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] in (413, 431), "content has a size")
     check(json.loads(call("GET", "/api/auth/me", cookie=user)[2])["user"].get("adminPath") is None, "only the admin learns the path")
 
+    return admin, path
+
+
+NODE_DATABASES = ["anteiku_test_node1", "anteiku_test_node2"]
+server_environment = {}
+
+
+def start_node(index, **values):
+    # Another server on its own ports and database, the main of the tests is the seed
+    port = PORT + 10 * (index + 1)
+    files = tempfile.TemporaryDirectory()
+    subprocess.run(["dropdb", *ADMIN, "--if-exists", NODE_DATABASES[index]], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["createdb", *ADMIN, NODE_DATABASES[index]], check=True)
+
+    environment = {**server_environment,
+                   "DATABASE_URL": f"postgresql://postgres@localhost:5432/{NODE_DATABASES[index]}",
+                   "ANTEIKU_PORT": str(port),
+                   "ANTEIKU_TLS_CERT": "",
+                   "ANTEIKU_TCP_PORT": str(port + 3),
+                   "ANTEIKU_UDP_PORT": str(port + 4),
+                   "ANTEIKU_STORAGE_PATH": files.name,
+                   **values}
+    process = subprocess.Popen([sys.argv[1]], env=environment)
+    process.files = files
+    process.environment = environment
+    wait_for_node(port)
+
+    return process, f"http://127.0.0.1:{port}"
+
+
+def wait_for_node(port):
+    # A port that takes connections isn't enough, the server must answer
+    for _ in range(100):
+        try:
+            if call("GET", "/api/site", base=f"http://127.0.0.1:{port}")[0] == 200:
+                return
+        except OSError:
+            pass
+
+        time.sleep(0.05)
+
+    check(False, "the node starts")
+
+
+def stop_node(process):
+    process.terminate()
+    process.wait()
+
+
+def test_network(admin, path):
+    def network(extra=None):
+        status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Anteiku-Admin": path, **(extra or {})})
+        return status, json.loads(text) if status == 200 else {}
+
+    status, body = network()
+    key = body["key"]
+    check(status == 200 and re.fullmatch(r"anteiku-net:[0-9a-f]{12}:[0-9a-f]{48}", key), "the setup made a network")
+    check(body["members"] == [{"name": PUBLIC, "role": "main", "joinedAt": body["members"][0]["joinedAt"]}], "the main is its first member")
+    check(network({"X-Anteiku-Admin": "0" * 16})[0] == 404, "the network page is part of the admin side")
+
+    def join(body, base=BASE):
+        status, _, text = call("POST", "/api/network/join", body, extra={"X-Anteiku-Client": "203.0.113.7"}, base=base)
+        return status, json.loads(text) if text else {}
+
+    check(join({"key": key[:-1] + ("0" if key[-1] != "0" else "1"), "name": "n9.example.com"})[0] == 403, "a wrong key is refused")
+    check(join({"key": "nothing", "name": "n9.example.com"})[0] == 403, "so is something that isn't a key")
+    check(join({"key": key, "name": "bad name"})[0] == 400, "a name is a domain or an address")
+    check(join({"key": key, "name": PUBLIC})[0] == 409, "nobody joins under the name of the main")
+
+    node, node_url = start_node(0)
+
+    try:
+        def setup(body, extra=None):
+            status, _, text = call("POST", "/api/setup", body, extra=extra, base=node_url)
+            return status, json.loads(text) if text else {}
+
+        good = {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en"}
+        check(setup(good, {"X-Anteiku-Client": "203.0.113.7"})[0] == 404, "a node is set up from its own machine too")
+        check(setup({**good, "key": "anteiku-net:x:y"})[1].get("error") == "invalid_key", "a key that can't be one")
+        check(setup({**good, "seed": "http://127.0.0.1:1"})[1].get("error") == "seed_unreachable", "a seed that doesn't answer")
+        check(setup({**good, "key": key.replace(key[-6:], "000000")})[1].get("error") == "wrong_key", "the seed refuses a wrong key")
+
+        status, body = setup(good)
+        check(status == 201 and [member["name"] for member in body["members"]] == [PUBLIC, node_url], "the node joins and learns the members")
+        check(setup(good)[0] == 404, "a node joins once")
+
+        # A node only runs games and the network, even this machine finds no panel or site on it
+        _, _, text = call("GET", "/api/site", base=node_url)
+        check(json.loads(text) == {"setup": True, "local": True, "public": False, "role": "node"}, "the node tells the frontend that it has no site")
+        check(call("GET", "/api/games", base=node_url)[0] == 404, "no panel on a node")
+        check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"}, base=node_url)[0] == 404, "no signing in on a node")
+        check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={"X-Anteiku-Key": "nothing"}, base=node_url)[0] == 401, "games reach a node")
+
+        check([member["name"] for member in network()[1]["members"]] == [PUBLIC, node_url], "the main knows the node")
+
+        # The node remembers what it is after a restart
+        stop_node(node)
+        node, _ = start_node_again(node, 0)
+        _, _, text = call("GET", "/api/site", base=node_url)
+        check(json.loads(text)["role"] == "node", "a node stays a node")
+
+        # A second node joins from .env through the first one, any member can admit
+        second, second_url = start_node(1, ANTEIKU_NETWORK_KEY=key, ANTEIKU_NETWORK_SEEDS=f"http://127.0.0.1:1, {node_url}", ANTEIKU_NODE_NAME="http://127.0.0.1:4120")
+
+        try:
+            _, _, text = call("GET", "/api/site", base=second_url)
+            check(json.loads(text).get("role") == "node", "a node joins from .env")
+
+            # The main hears of it only with gossip, which comes in the next step
+            status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url}, base=node_url)
+            check(status == 200 and sorted(member["name"] for member in json.loads(text)["members"]) == sorted([PUBLIC, node_url, second_url]), "the first node keeps it")
+        finally:
+            stop_node(second)
+
+        # A new key keeps the members but an old key admits nobody
+        status, _, text = call("POST", "/api/admin/network/rotate", cookie=admin, extra={"X-Anteiku-Admin": path})
+        new_key = json.loads(text)["key"]
+        check(status == 200 and new_key != key and new_key.split(":")[1] == key.split(":")[1], "the key rotates and the network stays")
+        check(join({"key": key, "name": "n9.example.com"})[0] == 403, "the old key is refused")
+        check(join({"key": new_key, "name": "n9.example.com"})[0] == 200, "the new key admits")
+        check(join({"key": new_key, "name": "n9.example.com"})[0] == 200, "a node that comes back under its name is the same node")
+    finally:
+        stop_node(node)
+
+        for database in NODE_DATABASES:
+            subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", database], stdout=subprocess.DEVNULL)
+
+
+def start_node_again(process, index):
+    # The same database and folder, only the process is new
+    port = PORT + 10 * (index + 1)
+    restarted = subprocess.Popen(process.args, env=process.environment)
+    restarted.files = process.files
+    restarted.environment = process.environment
+    wait_for_node(port)
+
+    return restarted, f"http://127.0.0.1:{port}"
+
 
 def main():
     subprocess.run(["dropdb", *ADMIN, "--if-exists", DATABASE], check=True, stdout=subprocess.DEVNULL)
@@ -3101,13 +3239,17 @@ def main():
     files = tempfile.TemporaryDirectory()
     environment["ANTEIKU_STORAGE_PATH"] = files.name
 
+    server_environment.update(environment)
     server = subprocess.Popen([sys.argv[1]], env=environment)
 
     try:
         wait_for_server()
 
         if os.environ.get("E2E_ONLY"):
-            globals()[os.environ["E2E_ONLY"]]()
+            if os.environ["E2E_ONLY"] == "test_network":
+                test_network(*test_site())  # The network needs the setup of the main first
+            else:
+                globals()[os.environ["E2E_ONLY"]]()
             print("ok")
             return
 
@@ -3134,7 +3276,7 @@ def main():
         test_exclusive_connections()
         test_storage()
         test_plugin_settings()
-        test_site()  # Last, the setup changes what every request sees
+        test_network(*test_site())  # Last, the setup changes what every request sees
         print("ok")
     finally:
         server.terminate()

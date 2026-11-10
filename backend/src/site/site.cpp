@@ -3,6 +3,7 @@
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/network/network.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
@@ -78,6 +79,7 @@ namespace
                 {"landing", settings.landing},
                 {"signIn", settings.sign_in},
                 {"signUp", settings.sign_up},
+                {"role", settings.role},
                 {"content", json::parse(settings.content, nullptr, false)}};
     }
 
@@ -86,6 +88,12 @@ namespace
     {
         auto settings = anteiku::site::settings();
         bool local = anteiku::site::is_local(request);
+
+        // A node has no site at all, the frontend on it only needs to know that much
+        if (settings->setup_done && settings->role == "node")
+        {
+            return {.body = json{{"setup", true}, {"local", local}, {"public", false}, {"role", "node"}}.dump()};
+        }
 
         if (!local && (!settings->setup_done || !settings->is_public))
         {
@@ -108,6 +116,18 @@ namespace
         if (anteiku::site::settings()->setup_done || !anteiku::site::is_local(request))
         {
             return error_response(404, "not_found");
+        }
+
+        std::string role = body.contains("role") ? text_field(body, "role") : "main";
+
+        if (role == "node")
+        {
+            return known_language(text_field(body, "language")) ? anteiku::network::setup_node(body) : error_response(400, "invalid_request");
+        }
+
+        if (role != "main")
+        {
+            return error_response(400, "invalid_request");
         }
 
         std::string username = text_field(body, "username");
@@ -152,32 +172,16 @@ namespace
             return error_response(409, "username_taken");
         }
 
+        anteiku::network::create(database, config);
         transaction.commit();
         anteiku::site::load(database);
 
         return anteiku::auth::signed_in(config, *admin, 201);
     }
 
-    // The admin side answers only the admin that knows its path, everyone else sees a missing page
-    std::optional<anteiku::auth::User> admin_of(const Request &request)
-    {
-        auto settings = anteiku::site::settings();
-        std::string_view path = request.header(kAdminHeader);
-
-        if (!settings->setup_done || settings->admin_path.empty() || path.size() != settings->admin_path.size() ||
-            CRYPTO_memcmp(path.data(), settings->admin_path.data(), path.size()) != 0)
-        {
-            return std::nullopt;
-        }
-
-        auto user = anteiku::auth::request_user(request);
-
-        return user && user->is_admin ? user : std::nullopt;
-    }
-
     Response admin_state(const Request &request)
     {
-        if (!admin_of(request))
+        if (!anteiku::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
@@ -192,7 +196,7 @@ namespace
 
     Response admin_settings(const Request &request)
     {
-        if (!admin_of(request))
+        if (!anteiku::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
@@ -232,7 +236,7 @@ namespace
 
     Response admin_content(const Request &request)
     {
-        if (!admin_of(request))
+        if (!anteiku::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
@@ -265,7 +269,8 @@ namespace
  */
 void anteiku::site::load(db::Database &database)
 {
-    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text FROM site_settings");
+    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name "
+                               "FROM site_settings");
 
     if (rows.empty())
     {
@@ -273,11 +278,31 @@ void anteiku::site::load(db::Database &database)
     }
 
     const auto &row = rows.front();
-    auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7]});
+    auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7],
+                                                           *row[8], *row[9], *row[10], *row[11]});
 
     std::scoped_lock lock(mutex);
 
     current = std::move(loaded);
+}
+
+/**
+ * The admin that knows the path of the admin side, everyone else sees a missing page
+ */
+std::optional<anteiku::auth::User> anteiku::site::admin_of(const Request &request)
+{
+    auto settings = anteiku::site::settings();
+    std::string_view path = request.header(kAdminHeader);
+
+    if (!settings->setup_done || settings->admin_path.empty() || path.size() != settings->admin_path.size() ||
+        CRYPTO_memcmp(path.data(), settings->admin_path.data(), path.size()) != 0)
+    {
+        return std::nullopt;
+    }
+
+    auto user = anteiku::auth::request_user(request);
+
+    return user && user->is_admin ? user : std::nullopt;
 }
 
 /**
@@ -312,6 +337,14 @@ bool anteiku::site::is_local(const Request &request)
 std::optional<Response> anteiku::site::gate(const Request &request)
 {
     auto current = settings();
+    bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
+    bool network = request.path.starts_with("/api/network/");
+
+    // A node runs games and talks to its network, there is no panel on it even for this machine
+    if (current->setup_done && current->role == "node")
+    {
+        return game || network || request.path == "/api/site" ? std::nullopt : std::optional(error_response(404, "not_found"));
+    }
 
     if (current->setup_done && current->is_public)
     {
@@ -324,10 +357,8 @@ std::optional<Response> anteiku::site::gate(const Request &request)
         return std::nullopt;
     }
 
-    bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
-
     // The same answer as a route that doesn't exist, nothing tells that there is a server behind it
-    if (!current->setup_done || !game)
+    if (!current->setup_done || !(game || network))
     {
         return error_response(404, "not_found");
     }

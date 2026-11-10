@@ -1,0 +1,432 @@
+#include "anteiku/network/network.hpp"
+
+#include "anteiku/auth/crypto.hpp"
+#include "anteiku/auth/routes.hpp"
+#include "anteiku/site/site.hpp"
+
+#include <curl/curl.h>
+#include <openssl/crypto.h>
+
+#include <algorithm>
+#include <cctype>
+#include <expected>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <string_view>
+#include <vector>
+
+/**
+ * Usings
+ */
+using anteiku::core::Config;
+using anteiku::db::Database;
+using anteiku::db::Transaction;
+using anteiku::http::error_response;
+using anteiku::http::Request;
+using anteiku::http::Response;
+using anteiku::http::RouteMode;
+using anteiku::http::Router;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr std::string_view kKeyPrefix = "anteiku-net:"; // anteiku-net:<id>:<secret>
+constexpr std::size_t kIdBytes = 6;                      // 12 letters of hex
+constexpr std::size_t kSecretBytes = 24;                 // 48 letters of hex
+constexpr std::size_t kMaxName = 253;                    // The longest domain
+constexpr long kTimeoutSeconds = 10;
+
+namespace
+{
+    struct Key
+    {
+        std::string id;
+        std::string secret;
+    };
+
+    bool hex(std::string_view text, std::size_t size)
+    {
+        return text.size() == size && std::ranges::all_of(text, [](char letter) { return std::isdigit(static_cast<unsigned char>(letter)) || (letter >= 'a' && letter <= 'f'); });
+    }
+
+    std::optional<Key> parse_key(std::string_view text)
+    {
+        if (!text.starts_with(kKeyPrefix))
+        {
+            return std::nullopt;
+        }
+
+        text.remove_prefix(kKeyPrefix.size());
+
+        std::size_t colon = text.find(':');
+
+        if (colon == std::string_view::npos || !hex(text.substr(0, colon), kIdBytes * 2) || !hex(text.substr(colon + 1), kSecretBytes * 2))
+        {
+            return std::nullopt;
+        }
+
+        return Key{std::string(text.substr(0, colon)), std::string(text.substr(colon + 1))};
+    }
+
+    std::string key_text(const std::string &id, const std::string &secret)
+    {
+        return std::string(kKeyPrefix) + id + ":" + secret;
+    }
+
+    bool same(std::string_view left, std::string_view right)
+    {
+        return left.size() == right.size() && CRYPTO_memcmp(left.data(), right.data(), left.size()) == 0;
+    }
+
+    std::string text_field(const json &body, const char *name)
+    {
+        auto field = body.find(name);
+
+        return field != body.end() && field->is_string() ? field->get<std::string>() : "";
+    }
+
+    // A domain, or an address with its scheme and port when there is no domain yet
+    bool valid_name(std::string_view name)
+    {
+        return !name.empty() && name.size() <= kMaxName &&
+               std::ranges::all_of(name, [](char letter) { return std::isalnum(static_cast<unsigned char>(letter)) || std::string_view(".-:/_[]").contains(letter); });
+    }
+
+    std::string trim_name(std::string name)
+    {
+        while (!name.empty() && (name.back() == '/' || std::isspace(static_cast<unsigned char>(name.back()))))
+        {
+            name.pop_back();
+        }
+
+        std::size_t start = name.find_first_not_of(" \t");
+
+        return start == std::string::npos ? "" : name.substr(start);
+    }
+
+    // A bare name is a domain behind TLS, a test or a machine without a domain writes the whole address
+    std::string url_of(const std::string &name)
+    {
+        return name.contains("://") ? name : "https://" + name;
+    }
+
+    std::string own_name(const Config &config)
+    {
+        std::string name = trim_name(config.node_name.empty() ? config.public_url : config.node_name);
+
+        return name.starts_with("https://") ? name.substr(8) : name;
+    }
+
+    std::vector<std::string> split_seeds(std::string_view text)
+    {
+        std::vector<std::string> seeds;
+
+        for (auto part : text | std::views::split(','))
+        {
+            std::string seed = trim_name(std::string(part.begin(), part.end()));
+
+            if (!seed.empty())
+            {
+                seeds.push_back(std::move(seed));
+            }
+        }
+
+        return seeds;
+    }
+
+    json members_json(Database &database)
+    {
+        json members = json::array();
+
+        for (const auto &row : database.query("SELECT name, role, to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
+                                              "FROM network_members ORDER BY role, joined_at, name"))
+        {
+            members.push_back({{"name", *row[0]}, {"role", *row[1]}, {"joinedAt", *row[2]}});
+        }
+
+        return members;
+    }
+
+    std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
+    {
+        static_cast<std::string *>(output)->append(data, size * count);
+
+        return size * count;
+    }
+
+    // Post JSON and get the status with the body, a status of 0 means that nothing answered
+    std::pair<long, std::string> post_json(const std::string &url, const std::string &body)
+    {
+        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(nullptr, "Content-Type: application/json"), curl_slist_free_all);
+        std::string answer;
+
+        curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
+        curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
+        curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, body.c_str());
+        curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, kTimeoutSeconds);
+        curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, collect);
+        curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &answer);
+
+        long status = 0;
+
+        if (curl_easy_perform(curl.get()) != CURLE_OK)
+        {
+            return {0, ""};
+        }
+
+        curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
+
+        return {status, std::move(answer)};
+    }
+
+    // Ask the seeds in order until one admits this server, an answer that refuses stops the search because every member would say the same
+    std::expected<json, Response> join_through(const std::vector<std::string> &seeds, const Key &key, const std::string &name)
+    {
+        std::string request = json{{"key", key_text(key.id, key.secret)}, {"name", name}}.dump();
+
+        for (const auto &seed : seeds)
+        {
+            auto [status, text] = post_json(url_of(seed) + "/api/network/join", request);
+            json answer = json::parse(text, nullptr, false);
+
+            if (status == 200 && answer.is_object() && answer.value("network", "") == key.id && answer.contains("members") && answer["members"].is_array())
+            {
+                return answer;
+            }
+
+            if (status == 403)
+            {
+                return std::unexpected(error_response(403, "wrong_key"));
+            }
+
+            if (status == 409)
+            {
+                return std::unexpected(error_response(409, "name_taken"));
+            }
+
+            std::cerr << "network seed " << seed << " didn't admit this server, status " << status << std::endl;
+        }
+
+        return std::unexpected(error_response(502, "seed_unreachable"));
+    }
+
+    // Keep the network and its members, the setup is done after this
+    bool store_join(Database &database, const Key &key, const std::string &name, const std::string &language, const json &answer)
+    {
+        Transaction transaction(database);
+
+        auto rows = database.query("UPDATE site_settings SET setup_done = true, role = 'node', language = $1, network_id = $2, network_secret = $3, node_name = $4 "
+                                   "WHERE setup_done = false RETURNING id",
+                                   {language, key.id, key.secret, name});
+
+        if (rows.empty())
+        {
+            return false;
+        }
+
+        for (const auto &member : answer["members"])
+        {
+            std::string member_name = member.is_object() ? text_field(member, "name") : "";
+            std::string role = member.is_object() ? text_field(member, "role") : "";
+
+            if (valid_name(member_name) && (role == "main" || role == "node"))
+            {
+                database.query("INSERT INTO network_members (name, role) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET role = $2", {member_name, role});
+            }
+        }
+
+        transaction.commit();
+        anteiku::site::load(database);
+
+        return true;
+    }
+
+    // A member admits a new one that shows the key, any member can do it so a seed doesn't have to be the main
+    Response join(const Request &request)
+    {
+        auto settings = anteiku::site::settings();
+
+        if (!settings->setup_done || settings->network_id.empty())
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto key = parse_key(text_field(body, "key"));
+        std::string name = trim_name(text_field(body, "name"));
+
+        if (!key || !same(key->id, settings->network_id) || !same(key->secret, settings->network_secret))
+        {
+            return error_response(403, "wrong_key");
+        }
+
+        if (!valid_name(name))
+        {
+            return error_response(400, "invalid_name");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+
+        // A node that comes back under its old name is the same node, a main can't be taken over by name
+        auto rows = name == settings->node_name ? anteiku::db::Rows{}
+                                                : database.query("INSERT INTO network_members (name, role) VALUES ($1, 'node') "
+                                                                 "ON CONFLICT (name) DO UPDATE SET last_seen = now() WHERE network_members.role = 'node' RETURNING name",
+                                                                 {name});
+
+        if (rows.empty())
+        {
+            return error_response(409, "name_taken");
+        }
+
+        return {.body = json{{"network", settings->network_id}, {"members", members_json(database)}}.dump()};
+    }
+
+    Response admin_network(const Request &request)
+    {
+        if (!anteiku::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto settings = anteiku::site::settings();
+
+        return {.body = json{{"network", settings->network_id},
+                             {"key", key_text(settings->network_id, settings->network_secret)},
+                             {"name", settings->node_name},
+                             {"members", members_json(anteiku::db::thread_connection())}}
+                            .dump()};
+    }
+
+    // Members that joined stay, only a new member needs the new key
+    Response admin_rotate(const Request &request)
+    {
+        if (!anteiku::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        std::string secret = anteiku::auth::random_token(kSecretBytes);
+
+        database.query("UPDATE site_settings SET network_secret = $1", {secret});
+        anteiku::site::load(database);
+
+        return {.body = json{{"key", key_text(anteiku::site::settings()->network_id, secret)}}.dump()};
+    }
+} // namespace
+
+/**
+ * Give a main from before networks its network, join one from .env
+ */
+void anteiku::network::start(Database &database, const Config &config)
+{
+    auto settings = anteiku::site::settings();
+
+    if (settings->setup_done && settings->role == "main" && settings->network_id.empty())
+    {
+        Transaction transaction(database);
+
+        create(database, config);
+        transaction.commit();
+        anteiku::site::load(database);
+        return;
+    }
+
+    if (settings->setup_done || config.network_key.empty())
+    {
+        return;
+    }
+
+    // A server that can't join still starts, the setup page of this machine can try again
+    auto key = parse_key(config.network_key);
+    std::string name = trim_name(config.node_name);
+
+    if (!key || !valid_name(name))
+    {
+        std::cerr << "ANTEIKU_NETWORK_KEY needs a valid key and ANTEIKU_NODE_NAME, this server waits for its setup" << std::endl;
+        return;
+    }
+
+    auto answer = join_through(split_seeds(config.network_seeds), *key, name);
+
+    if (!answer)
+    {
+        std::cerr << "joining the network failed: " << answer.error().body << std::endl;
+        return;
+    }
+
+    store_join(database, *key, name, settings->language, *answer);
+    std::cout << "joined network " << key->id << " as " << name << std::endl;
+}
+
+/**
+ * Make the network of a main
+ */
+void anteiku::network::create(Database &database, const Config &config)
+{
+    std::string name = own_name(config);
+
+    database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3 WHERE network_id = ''",
+                   {anteiku::auth::random_token(kIdBytes), anteiku::auth::random_token(kSecretBytes), name});
+    database.query("INSERT INTO network_members (name, role) VALUES ($1, 'main') ON CONFLICT (name) DO UPDATE SET role = 'main'", {name});
+}
+
+/**
+ * The setup of a node
+ */
+Response anteiku::network::setup_node(const json &body)
+{
+    auto key = parse_key(text_field(body, "key"));
+    std::string name = trim_name(text_field(body, "name"));
+    std::vector<std::string> seeds = split_seeds(text_field(body, "seed"));
+
+    if (!key)
+    {
+        return error_response(400, "invalid_key");
+    }
+
+    if (!valid_name(name))
+    {
+        return error_response(400, "invalid_name");
+    }
+
+    if (seeds.empty() || !std::ranges::all_of(seeds, valid_name))
+    {
+        return error_response(400, "invalid_seed");
+    }
+
+    auto answer = join_through(seeds, *key, name);
+
+    if (!answer)
+    {
+        return answer.error();
+    }
+
+    if (!store_join(anteiku::db::thread_connection(), *key, name, text_field(body, "language"), *answer))
+    {
+        return error_response(404, "not_found");
+    }
+
+    return {.status = 201, .body = json{{"network", key->id}, {"name", name}, {"members", (*answer)["members"]}}.dump()};
+}
+
+/**
+ * Add the routes of /api/network
+ */
+void anteiku::network::add_routes(Router &router)
+{
+    router.add("POST", "/api/network/join", [](const Request &request) { return join(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/admin/network", [](const Request &request) { return admin_network(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/rotate", [](const Request &request) { return admin_rotate(request); }, RouteMode::Blocking);
+}

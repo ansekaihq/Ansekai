@@ -1,5 +1,6 @@
 #pragma once
 
+#include "anteiku/auth/accounts.hpp"
 #include "anteiku/core/config.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/http/router.hpp"
@@ -21,6 +22,10 @@ namespace anteiku::site
         bool sign_up = true;
         std::string admin_path;
         std::string content = "{}"; // JSON
+        std::string role = "main";  // A node has no site, only games and the network
+        std::string network_id;
+        std::string network_secret;
+        std::string node_name;
     };
 
     // Read the settings from the database, it runs at start and after every change
@@ -31,6 +36,9 @@ namespace anteiku::site
 
     // Did the request come from this machine, the frontend tells the address of its own client in a header only it can set
     bool is_local(const http::Request &request);
+
+    // The admin that knows the path of the admin side, the same check guards every route of it
+    std::optional<auth::User> admin_of(const http::Request &request);
 
     // Answer a request that this server doesn't show to its sender, empty means that it can go on
     // Before setup only this machine is answered, after it a private site still lets games reach their API

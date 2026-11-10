@@ -24,6 +24,9 @@ namespace anteiku::core
         bool insecure_link; // Hands out keys without TLS, only for a machine of a developer
         bool login_enabled; // False closes signing in and signing up to the panel, sessions that are open keep working
         std::string storage_path; // Folder of the files of the Storage module, empty means the storage folder of the backend
+        std::string network_key;   // A new server joins this network at start instead of waiting for the setup page
+        std::string network_seeds; // Members to ask for the join, split by commas
+        std::string node_name;     // How the others reach this server, empty means the host of the public URL
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine
