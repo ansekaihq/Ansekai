@@ -16,7 +16,7 @@ namespace anteiku::network
     void create(db::Database &database, const core::Config &config);
 
     // The setup of a node: join through a seed and keep what it tells, the body is the one of the setup page
-    http::Response setup_node(const nlohmann::json &body);
+    http::Response setup_node(const nlohmann::json &body, const core::Config &config);
 
     // Add the routes of /api/network and of the network page of the admin side
     void add_routes(http::Router &router);

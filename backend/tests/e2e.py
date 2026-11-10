@@ -35,6 +35,7 @@ GOOGLE_PORT = 4101
 TLS_PORT = 4102
 TCP_PORT = 4103
 UDP_PORT = 4104
+GOSSIP_PORT = 4105
 BASE = f"http://127.0.0.1:{PORT}"
 SECURE_BASE = f"https://127.0.0.1:{TLS_PORT}"
 PUBLIC = "http://public.test"
@@ -3086,6 +3087,7 @@ def start_node(index, **values):
                    "ANTEIKU_TLS_CERT": "",
                    "ANTEIKU_TCP_PORT": str(port + 3),
                    "ANTEIKU_UDP_PORT": str(port + 4),
+                   "ANTEIKU_GOSSIP_PORT": str(port + 5),
                    "ANTEIKU_STORAGE_PATH": files.name,
                    **values}
     process = subprocess.Popen([sys.argv[1]], env=environment)
@@ -3123,7 +3125,7 @@ def test_network(admin, path):
     status, body = network()
     key = body["key"]
     check(status == 200 and re.fullmatch(r"anteiku-net:[0-9a-f]{12}:[0-9a-f]{48}", key), "the setup made a network")
-    check(body["members"] == [{"name": PUBLIC, "role": "main", "joinedAt": body["members"][0]["joinedAt"]}], "the main is its first member")
+    check([(member["name"], member["role"], member["status"]) for member in body["members"]] == [(PUBLIC, "main", "alive")], "the main is its first member")
     check(network({"X-Anteiku-Admin": "0" * 16})[0] == 404, "the network page is part of the admin side")
 
     def join(body, base=BASE):
@@ -3177,6 +3179,34 @@ def test_network(admin, path):
             # The main hears of it only with gossip, which comes in the next step
             status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url}, base=node_url)
             check(status == 200 and sorted(member["name"] for member in json.loads(text)["members"]) == sorted([PUBLIC, node_url, second_url]), "the first node keeps it")
+
+            # Gossip carries it to the main, which never saw it join
+            def statuses():
+                return {member["name"]: member["status"] for member in network()[1]["members"]}
+
+            def wait_until(condition, seconds, name):
+                deadline = time.time() + seconds
+
+                while time.time() < deadline:
+                    if condition():
+                        return
+
+                    time.sleep(0.25)
+
+                check(False, name)
+
+            wait_until(lambda: statuses().get(second_url) == "alive", 10, "the main hears of a node that joined through another one")
+            check(statuses() == {PUBLIC: "alive", node_url: "alive", second_url: "alive"}, "every member is healthy")
+            wait_until(lambda: next(member for member in network()[1]["members"] if member["name"] == second_url)["lastSeen"] > 0, 10, "then pings it itself")
+
+            # A node that stops answering is suspect, then dead, the others don't vote, they only stop hearing it
+            stop_node(second)
+            wait_until(lambda: statuses()[second_url] == "dead", 25, "a node that stopped is dead")
+            check(statuses()[node_url] == "alive", "the others stay healthy")
+
+            # It comes back with a higher incarnation and everyone takes it
+            second, _ = start_node_again(second, 1)
+            wait_until(lambda: statuses()[second_url] == "alive", 15, "a node that came back is alive")
         finally:
             stop_node(second)
 
@@ -3234,6 +3264,7 @@ def main():
         "ANTEIKU_TLS_PORT": str(TLS_PORT),
         "ANTEIKU_TCP_PORT": str(TCP_PORT),
         "ANTEIKU_UDP_PORT": str(UDP_PORT),
+        "ANTEIKU_GOSSIP_PORT": str(GOSSIP_PORT),
     })
 
     files = tempfile.TemporaryDirectory()

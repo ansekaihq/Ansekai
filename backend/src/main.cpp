@@ -6,6 +6,7 @@
 #include "anteiku/games/routes.hpp"
 #include "anteiku/link/server.hpp"
 #include "anteiku/loops/loops.hpp"
+#include "anteiku/network/gossip.hpp"
 #include "anteiku/network/network.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/routes.hpp"
@@ -94,6 +95,19 @@ int main()
             catch (const std::exception &error)
             {
                 std::cerr << "link server failed: " << error.what() << std::endl;
+            }
+        });
+
+        // Members of the network watch each other, a server that isn't in one yet waits inside
+        std::jthread gossip_thread([&config]
+        {
+            try
+            {
+                anteiku::network::gossip::run(config);
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "gossip failed: " << error.what() << std::endl;
             }
         });
 

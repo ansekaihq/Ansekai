@@ -122,7 +122,7 @@ namespace
 
         if (role == "node")
         {
-            return known_language(text_field(body, "language")) ? anteiku::network::setup_node(body) : error_response(400, "invalid_request");
+            return known_language(text_field(body, "language")) ? anteiku::network::setup_node(body, config) : error_response(400, "invalid_request");
         }
 
         if (role != "main")
@@ -269,7 +269,7 @@ namespace
  */
 void anteiku::site::load(db::Database &database)
 {
-    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name "
+    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key "
                                "FROM site_settings");
 
     if (rows.empty())
@@ -279,7 +279,7 @@ void anteiku::site::load(db::Database &database)
 
     const auto &row = rows.front();
     auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7],
-                                                           *row[8], *row[9], *row[10], *row[11]});
+                                                           *row[8], *row[9], *row[10], *row[11], *row[12]});
 
     std::scoped_lock lock(mutex);
 

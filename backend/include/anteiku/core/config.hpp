@@ -27,6 +27,8 @@ namespace anteiku::core
         std::string network_key;   // A new server joins this network at start instead of waiting for the setup page
         std::string network_seeds; // Members to ask for the join, split by commas
         std::string node_name;     // How the others reach this server, empty means the host of the public URL
+        std::string gossip_address; // Members watch each other over UDP here, empty means the link address
+        uint16_t gossip_port;
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine

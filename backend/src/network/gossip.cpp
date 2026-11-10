@@ -1,0 +1,865 @@
+#include "anteiku/network/gossip.hpp"
+
+#include "anteiku/db/database.hpp"
+#include "anteiku/site/site.hpp"
+
+#include "kagune/kagune.hpp"
+
+#include <netdb.h>
+#include <nlohmann/json.hpp>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <stop_token>
+#include <thread>
+#include <vector>
+
+/**
+ * Usings
+ */
+using anteiku::core::Config;
+using anteiku::network::gossip::Health;
+using kagune::net::Address;
+using kagune::net::udp::UdpSocket;
+using json = nlohmann::json;
+using Clock = std::chrono::steady_clock;
+
+/**
+ * Constants
+ */
+constexpr std::chrono::seconds kProbePeriod(1);               // One member gets a ping every period
+constexpr std::chrono::milliseconds kAckTimeout(400);         // Then others are asked to try, one bad link doesn't make a member suspect
+constexpr std::chrono::seconds kSuspectTimeout(5);            // A suspect that doesn't answer for this long is dead
+constexpr std::chrono::seconds kSyncPeriod(30);               // Every member trades the whole list with one other, news that got lost comes back
+constexpr std::size_t kIndirectProbes = 3;
+constexpr uint64_t kDeadProbeEvery = 5;                       // Every fifth round pings a dead member, it may be back
+constexpr std::size_t kMaxPacket = 1400;                      // Fits in one frame of most links
+constexpr std::size_t kMacSize = 16;
+constexpr int64_t kMaxSkew = 60'000;                          // An older packet is a replay or a clock that is too far off
+constexpr unsigned kEntries = 256;
+constexpr unsigned kBufferCount = 64;
+constexpr unsigned kBufferSize = 2048;
+
+namespace
+{
+    enum class Status
+    {
+        Alive,
+        Suspect,
+        Dead
+    };
+
+    struct Member
+    {
+        std::string role;
+        uint16_t port = 0;
+        Status status = Status::Alive;
+        uint64_t incarnation = 0; // Only the member raises it, a higher one is newer news about it
+        std::optional<Address> address;
+        Clock::time_point suspect_since;
+        int64_t last_seen = 0;
+        bool resolving = false;
+    };
+
+    // One fact about a member, the newest one wins
+    struct Update
+    {
+        std::string name;
+        std::string role;
+        uint16_t port;
+        Status status;
+        uint64_t incarnation;
+    };
+
+    struct Broadcast
+    {
+        Update update;
+        std::size_t sent = 0;
+    };
+
+    // A ping sent for another member, its answer goes back to that member
+    struct Relay
+    {
+        Address requester;
+        uint64_t seq;
+        Clock::time_point started;
+    };
+
+    // Blocking work, the database and DNS, kept away from the loop
+    class Worker
+    {
+    public:
+        Worker() : thread_([this](std::stop_token stop) { work(stop); })
+        {
+        }
+
+        void push(std::function<void()> task)
+        {
+            {
+                std::scoped_lock lock(mutex_);
+                tasks_.push_back(std::move(task));
+            }
+
+            ready_.notify_one();
+        }
+
+    private:
+        void work(std::stop_token stop)
+        {
+            while (true)
+            {
+                std::function<void()> task;
+
+                {
+                    std::unique_lock lock(mutex_);
+
+                    if (!ready_.wait(lock, stop, [this] { return !tasks_.empty(); }))
+                    {
+                        return;
+                    }
+
+                    task = std::move(tasks_.front());
+                    tasks_.pop_front();
+                }
+
+                try
+                {
+                    task();
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "gossip work failed: " << error.what() << std::endl;
+                }
+            }
+        }
+
+        std::mutex mutex_;
+        std::condition_variable_any ready_;
+        std::deque<std::function<void()>> tasks_;
+        std::jthread thread_; // Last, it stops before the queue goes away
+    };
+
+    struct State
+    {
+        kagune::Loop &loop;
+        UdpSocket &socket;
+        kagune::Timer &indirect;
+        Worker &worker;
+        bool v6;
+        bool ready = false;
+        std::string name = {};
+        std::string role = {};
+        std::string network = {};
+        std::string key = {};
+        uint64_t incarnation = 0;
+        std::map<std::string, Member> members = {}; // Every member but this one
+        std::vector<Broadcast> broadcasts = {};
+        std::vector<std::string> order = {}; // Members are pinged in a shuffled order, each one within a round of the list
+        std::size_t next = 0;
+        uint64_t rounds = 0;
+        uint64_t seq = 0;
+        std::optional<std::pair<std::string, uint64_t>> probe = {};
+        bool acked = false;
+        std::map<uint64_t, Relay> relays = {};
+        std::mt19937_64 random{std::random_device{}()};
+    };
+
+    std::mutex shared_mutex;
+    kagune::Loop *active_loop = nullptr;
+    State *active_state = nullptr;
+    std::map<std::string, Health> published;
+
+    int64_t now_ms()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+
+    const char *status_text(Status status)
+    {
+        return status == Status::Alive ? "alive" : status == Status::Suspect ? "suspect" : "dead";
+    }
+
+    std::optional<Status> parse_status(std::string_view text)
+    {
+        if (text == "alive")
+        {
+            return Status::Alive;
+        }
+
+        if (text == "suspect")
+        {
+            return Status::Suspect;
+        }
+
+        if (text == "dead")
+        {
+            return Status::Dead;
+        }
+
+        return std::nullopt;
+    }
+
+    json update_json(const Update &update)
+    {
+        return {{"n", update.name}, {"r", update.role}, {"p", update.port}, {"s", status_text(update.status)}, {"i", update.incarnation}};
+    }
+
+    std::optional<Update> parse_update(const json &value)
+    {
+        if (!value.is_object() || !value.contains("n") || !value["n"].is_string() || !value.contains("r") || !value["r"].is_string() ||
+            !value.contains("p") || !value["p"].is_number_unsigned() || !value.contains("s") || !value["s"].is_string() ||
+            !value.contains("i") || !value["i"].is_number_unsigned())
+        {
+            return std::nullopt;
+        }
+
+        auto status = parse_status(value["s"].get<std::string>());
+        std::string role = value["r"].get<std::string>();
+        uint64_t port = value["p"].get<uint64_t>();
+
+        if (!status || (role != "main" && role != "node") || port > 65535 || value["n"].get<std::string>().empty())
+        {
+            return std::nullopt;
+        }
+
+        return Update{value["n"].get<std::string>(), role, static_cast<uint16_t>(port), *status, value["i"].get<uint64_t>()};
+    }
+
+    Update self_update(const State &state, uint16_t port)
+    {
+        return {state.name, state.role, port, Status::Alive, state.incarnation};
+    }
+
+    // The host part of a name like n1.example.com, http://10.0.0.5:4000 or https://[::1]:4000
+    std::string host_of(std::string_view name)
+    {
+        if (std::size_t scheme = name.find("://"); scheme != std::string_view::npos)
+        {
+            name.remove_prefix(scheme + 3);
+        }
+
+        name = name.substr(0, name.find('/'));
+
+        if (name.starts_with('['))
+        {
+            return std::string(name.substr(1, name.find(']') - 1));
+        }
+
+        return std::string(name.substr(0, name.find(':')));
+    }
+
+    std::optional<Address> resolve(const std::string &name, uint16_t port, bool v6)
+    {
+        addrinfo hints{};
+        addrinfo *found = nullptr;
+
+        hints.ai_family = v6 ? AF_INET6 : AF_INET;
+        hints.ai_socktype = SOCK_DGRAM;
+
+        if (getaddrinfo(host_of(name).c_str(), nullptr, &hints, &found) != 0 || found == nullptr)
+        {
+            return std::nullopt;
+        }
+
+        std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> guard(found, freeaddrinfo);
+
+        return Address(Address(found->ai_addr, found->ai_addrlen).ip(), port);
+    }
+
+    std::string mac(const State &state, std::string_view body)
+    {
+        std::string signed_part = state.network + std::string(body);
+        unsigned char out[EVP_MAX_MD_SIZE];
+        unsigned int size = 0;
+
+        HMAC(EVP_sha256(), state.key.data(), static_cast<int>(state.key.size()), reinterpret_cast<const unsigned char *>(signed_part.data()),
+             signed_part.size(), out, &size);
+
+        return std::string(reinterpret_cast<char *>(out), kMacSize);
+    }
+
+    // Every packet tells who sent it and its own state first, news fills the rest of the room
+    void send(State &state, uint16_t port, const Address &to, json message, const std::string &target, bool news)
+    {
+        json updates = json::array({update_json(self_update(state, port))});
+
+        // A member we think is down hears it, so it can say it isn't
+        if (auto member = state.members.find(target); member != state.members.end() && member->second.status != Status::Alive)
+        {
+            updates.push_back(update_json({target, member->second.role, member->second.port, member->second.status, member->second.incarnation}));
+        }
+
+        message["f"] = state.name;
+        message["ts"] = now_ms();
+
+        std::size_t size = message.dump().size() + updates.dump().size() + kMacSize + 8;
+
+        if (news)
+        {
+            std::ranges::sort(state.broadcasts, {}, &Broadcast::sent);
+
+            for (auto &broadcast : state.broadcasts)
+            {
+                json value = update_json(broadcast.update);
+                std::size_t extra = value.dump().size() + 1;
+
+                if (size + extra > kMaxPacket)
+                {
+                    break;
+                }
+
+                size += extra;
+                updates.push_back(std::move(value));
+                broadcast.sent++;
+            }
+
+            // A fact is told a few times more than the log of the size, by then nearly everyone heard it
+            std::size_t limit = 3;
+
+            for (std::size_t count = state.members.size() + 1; count > 1; count /= 2)
+            {
+                limit += 2;
+            }
+
+            std::erase_if(state.broadcasts, [limit](const Broadcast &broadcast) { return broadcast.sent >= limit; });
+        }
+
+        message["u"] = std::move(updates);
+
+        std::string body = message.dump();
+        auto packet = std::make_shared<std::string>(mac(state, body) + body);
+
+        state.socket.send_to(*packet, to, [packet](kagune::net::udp::SendResult) {});
+    }
+
+    // The whole list, split into packets that fit
+    void send_all(State &state, uint16_t port, const Address &to, const char *type)
+    {
+        std::vector<json> updates;
+
+        for (const auto &[name, member] : state.members)
+        {
+            updates.push_back(update_json({name, member.role, member.port, member.status, member.incarnation}));
+        }
+
+        std::size_t index = 0;
+
+        do
+        {
+            json part = json::array();
+            std::size_t size = 300;
+
+            for (; index < updates.size() && size + updates[index].dump().size() < kMaxPacket; index++)
+            {
+                size += updates[index].dump().size() + 1;
+                part.push_back(updates[index]);
+            }
+
+            json message = {{"t", type}, {"x", part}};
+
+            send(state, port, to, std::move(message), "", false);
+        } while (index < updates.size());
+    }
+
+    void publish(const State &state)
+    {
+        std::map<std::string, Health> health;
+
+        for (const auto &[name, member] : state.members)
+        {
+            health[name] = {status_text(member.status), member.last_seen};
+        }
+
+        health[state.name] = {"alive", now_ms()};
+
+        std::scoped_lock lock(shared_mutex);
+
+        published = std::move(health);
+    }
+
+    void persist(State &state, const Update &update)
+    {
+        state.worker.push([update]
+        {
+            anteiku::db::thread_connection().query("INSERT INTO network_members (name, role, gossip_port, status) VALUES ($1, $2, $3::int, $4) "
+                                                   "ON CONFLICT (name) DO UPDATE SET role = $2, status = $4, last_seen = now(), "
+                                                   "gossip_port = CASE WHEN $3::int = 0 THEN network_members.gossip_port ELSE $3::int END",
+                                                   {update.name, update.role, std::to_string(update.port), status_text(update.status)});
+        });
+    }
+
+    // A member we only know by name gets its address from DNS, off the loop
+    void learn_address(State &state, const std::string &name)
+    {
+        auto &member = state.members.at(name);
+
+        if (member.address || member.resolving || member.port == 0)
+        {
+            return;
+        }
+
+        member.resolving = true;
+        state.worker.push([&state, name, port = member.port, v6 = state.v6]
+        {
+            auto address = resolve(name, port, v6);
+
+            state.loop.post([&state, name, address]
+            {
+                auto member = state.members.find(name);
+
+                if (member != state.members.end())
+                {
+                    member->second.resolving = false;
+
+                    if (!member->second.address && address)
+                    {
+                        member->second.address = address;
+                    }
+                }
+            });
+        });
+    }
+
+    void tell(State &state, const Update &update)
+    {
+        std::erase_if(state.broadcasts, [&update](const Broadcast &broadcast) { return broadcast.update.name == update.name; });
+        state.broadcasts.push_back({update});
+    }
+
+    // Take a fact if it is newer than what we know, then pass it on
+    void apply(State &state, const Update &update)
+    {
+        if (update.name == state.name)
+        {
+            // Someone thinks this server is down, a higher incarnation says it isn't
+            if (update.status != Status::Alive && update.incarnation >= state.incarnation)
+            {
+                state.incarnation = update.incarnation + 1;
+                tell(state, {state.name, state.role, 0, Status::Alive, state.incarnation});
+            }
+
+            return;
+        }
+
+        auto [found, added] = state.members.try_emplace(update.name);
+        Member &member = found->second;
+
+        if (!added)
+        {
+            bool newer = update.status == Status::Alive     ? update.incarnation > member.incarnation
+                         : update.status == Status::Suspect ? (member.status == Status::Alive && update.incarnation >= member.incarnation) ||
+                                                                  (member.status == Status::Suspect && update.incarnation > member.incarnation)
+                                                            : member.status != Status::Dead && update.incarnation >= member.incarnation;
+
+            if (!newer)
+            {
+                return;
+            }
+        }
+
+        bool changed = added || member.status != update.status;
+
+        if (update.status == Status::Suspect && member.status != Status::Suspect)
+        {
+            member.suspect_since = Clock::now();
+        }
+
+        if (update.port != 0 && update.port != member.port)
+        {
+            member.port = update.port;
+            member.address.reset();
+        }
+
+        member.role = update.role;
+        member.status = update.status;
+        member.incarnation = update.incarnation;
+
+        tell(state, {update.name, update.role, member.port, update.status, update.incarnation});
+
+        if (changed)
+        {
+            persist(state, {update.name, update.role, member.port, update.status, update.incarnation});
+        }
+
+        learn_address(state, update.name);
+    }
+
+    void suspect(State &state, const std::string &name)
+    {
+        auto member = state.members.find(name);
+
+        if (member != state.members.end() && member->second.status == Status::Alive)
+        {
+            apply(state, {name, member->second.role, member->second.port, Status::Suspect, member->second.incarnation});
+        }
+    }
+
+    // The members this server remembers, then the whole list traded with each of them
+    void start(State &state, uint16_t port)
+    {
+        auto settings = anteiku::site::settings();
+
+        if (!settings->setup_done || settings->network_id.empty() || settings->gossip_key.empty() || settings->node_name.empty())
+        {
+            return;
+        }
+
+        state.ready = true;
+        state.name = settings->node_name;
+        state.role = settings->role;
+        state.network = settings->network_id;
+        state.key = settings->gossip_key;
+        state.incarnation = static_cast<uint64_t>(now_ms()); // Higher after every restart, news from before it is older
+
+        state.worker.push([&state, port, name = state.name, v6 = state.v6]
+        {
+            auto rows = anteiku::db::thread_connection().query("SELECT name, role, gossip_port, status FROM network_members WHERE name <> $1", {name});
+            std::vector<std::pair<Update, std::optional<Address>>> remembered;
+
+            for (const auto &row : rows)
+            {
+                auto member_port = static_cast<uint16_t>(std::stoi(*row[2]));
+
+                remembered.push_back({{*row[0], *row[1], member_port, parse_status(*row[3]).value_or(Status::Alive), 0},
+                                      member_port == 0 ? std::nullopt : resolve(*row[0], member_port, v6)});
+            }
+
+            state.loop.post([&state, port, remembered = std::move(remembered)]
+            {
+                for (const auto &[update, address] : remembered)
+                {
+                    auto [found, added] = state.members.try_emplace(update.name);
+
+                    if (added)
+                    {
+                        found->second.role = update.role;
+                        found->second.port = update.port;
+                        found->second.status = update.status;
+                        found->second.address = address;
+                    }
+
+                    if (address)
+                    {
+                        send_all(state, port, *address, "sync");
+                    }
+                }
+
+                publish(state);
+            });
+        });
+    }
+
+    std::optional<std::string> pick(State &state)
+    {
+        auto reachable = [](const Member &member) { return member.address.has_value(); };
+
+        if (++state.rounds % kDeadProbeEvery == 0)
+        {
+            std::vector<std::string> dead;
+
+            for (const auto &[name, member] : state.members)
+            {
+                if (member.status == Status::Dead && reachable(member))
+                {
+                    dead.push_back(name);
+                }
+            }
+
+            if (!dead.empty())
+            {
+                return dead[std::uniform_int_distribution<std::size_t>(0, dead.size() - 1)(state.random)];
+            }
+        }
+
+        for (std::size_t tries = 0; tries < 2; tries++)
+        {
+            while (state.next < state.order.size())
+            {
+                const std::string &name = state.order[state.next++];
+                auto member = state.members.find(name);
+
+                if (member != state.members.end() && member->second.status != Status::Dead && reachable(member->second))
+                {
+                    return name;
+                }
+            }
+
+            state.order.clear();
+            state.next = 0;
+
+            for (auto &[name, member] : state.members)
+            {
+                if (!reachable(member))
+                {
+                    learn_address(state, name);
+                }
+
+                state.order.push_back(name);
+            }
+
+            std::ranges::shuffle(state.order, state.random);
+        }
+
+        return std::nullopt;
+    }
+
+    void round(State &state, uint16_t port)
+    {
+        if (!state.ready)
+        {
+            start(state, port);
+            return;
+        }
+
+        auto now = Clock::now();
+
+        // Nobody reached the last one, not even through others
+        if (state.probe && !state.acked)
+        {
+            suspect(state, state.probe->first);
+        }
+
+        state.probe.reset();
+
+        std::vector<Update> deaths;
+
+        for (const auto &[name, member] : state.members)
+        {
+            if (member.status == Status::Suspect && now - member.suspect_since >= kSuspectTimeout)
+            {
+                deaths.push_back({name, member.role, member.port, Status::Dead, member.incarnation});
+            }
+        }
+
+        for (const auto &update : deaths)
+        {
+            apply(state, update);
+        }
+
+        std::erase_if(state.relays, [now](const auto &relay) { return now - relay.second.started > kProbePeriod; });
+
+        if (auto target = pick(state))
+        {
+            uint64_t seq = ++state.seq;
+
+            state.probe = {*target, seq};
+            state.acked = false;
+            send(state, port, *state.members.at(*target).address, {{"t", "ping"}, {"q", seq}}, *target, true);
+
+            // No answer soon, a few others try, the target may only be cut off from this server
+            state.indirect.after(kAckTimeout, [&state, port, target = *target, seq]
+            {
+                if (!state.probe || state.probe->second != seq || state.acked)
+                {
+                    return;
+                }
+
+                std::vector<std::string> helpers;
+
+                for (const auto &[name, member] : state.members)
+                {
+                    if (name != target && member.status == Status::Alive && member.address)
+                    {
+                        helpers.push_back(name);
+                    }
+                }
+
+                std::ranges::shuffle(helpers, state.random);
+                helpers.resize(std::min(helpers.size(), kIndirectProbes));
+
+                for (const auto &helper : helpers)
+                {
+                    send(state, port, *state.members.at(helper).address, {{"t", "req"}, {"q", seq}, {"x", target}}, helper, true);
+                }
+            });
+        }
+
+        publish(state);
+    }
+
+    void receive(State &state, uint16_t port, const kagune::net::udp::Datagram &packet)
+    {
+        std::string_view data = packet.data.data();
+
+        if (!state.ready || packet.truncated || data.size() <= kMacSize)
+        {
+            return;
+        }
+
+        std::string_view body = data.substr(kMacSize);
+        std::string expected = mac(state, body);
+
+        if (CRYPTO_memcmp(expected.data(), data.data(), kMacSize) != 0)
+        {
+            return;
+        }
+
+        json message = json::parse(body, nullptr, false);
+
+        if (!message.is_object() || !message.contains("t") || !message["t"].is_string() || !message.contains("f") || !message["f"].is_string() ||
+            !message.contains("ts") || !message["ts"].is_number_integer() || std::abs(message["ts"].get<int64_t>() - now_ms()) > kMaxSkew)
+        {
+            return;
+        }
+
+        std::string type = message["t"].get<std::string>();
+        std::string from = message["f"].get<std::string>();
+        uint64_t seq = message.contains("q") && message["q"].is_number_unsigned() ? message["q"].get<uint64_t>() : 0;
+
+        for (const char *field : {"u", "x"})
+        {
+            if (message.contains(field) && message[field].is_array())
+            {
+                for (const auto &value : message[field])
+                {
+                    if (auto update = parse_update(value))
+                    {
+                        apply(state, *update);
+                    }
+                }
+            }
+        }
+
+        // The sender is reachable where its packet came from, that beats any DNS
+        if (auto sender = state.members.find(from); sender != state.members.end())
+        {
+            sender->second.address = packet.from;
+            sender->second.last_seen = now_ms();
+        }
+
+        if (type == "ping")
+        {
+            send(state, port, packet.from, {{"t", "ack"}, {"q", seq}}, from, true);
+        }
+        else if (type == "ack")
+        {
+            if (state.probe && state.probe->second == seq)
+            {
+                state.acked = true;
+            }
+            else if (auto relay = state.relays.find(seq); relay != state.relays.end())
+            {
+                send(state, port, relay->second.requester, {{"t", "ack"}, {"q", relay->second.seq}}, "", true);
+                state.relays.erase(relay);
+            }
+        }
+        else if (type == "req" && message.contains("x") && message["x"].is_string())
+        {
+            auto target = state.members.find(message["x"].get<std::string>());
+
+            if (target != state.members.end() && target->second.address)
+            {
+                uint64_t own = ++state.seq;
+
+                state.relays[own] = {packet.from, seq, Clock::now()};
+                send(state, port, *target->second.address, {{"t", "ping"}, {"q", own}}, target->first, true);
+            }
+        }
+        else if (type == "sync")
+        {
+            send_all(state, port, packet.from, "synced");
+        }
+    }
+} // namespace
+
+/**
+ * Watch the members on the current thread
+ */
+void anteiku::network::gossip::run(const Config &config)
+{
+    kagune::Loop loop({.entries = kEntries, .buffer_count = kBufferCount, .buffer_size = kBufferSize});
+    auto socket = UdpSocket::bind(loop, config.gossip_address, config.gossip_port);
+    kagune::Timer indirect(loop);
+    kagune::Timer probes(loop);
+    kagune::Timer syncs(loop);
+    Worker worker;
+    State state{.loop = loop, .socket = socket, .indirect = indirect, .worker = worker, .v6 = config.gossip_address.contains(':')};
+    uint16_t port = config.gossip_port;
+
+    socket.on_recv([&state, port](kagune::net::udp::RecvResult packet)
+    {
+        if (packet)
+        {
+            receive(state, port, *packet);
+        }
+    });
+
+    probes.every(kProbePeriod, [&state, port] { round(state, port); });
+
+    // Trading the whole list now and then heals what a lost packet or a long split left behind
+    syncs.every(kSyncPeriod, [&state, port]
+    {
+        std::vector<Address> alive;
+
+        for (const auto &[name, member] : state.members)
+        {
+            if (member.status == Status::Alive && member.address)
+            {
+                alive.push_back(*member.address);
+            }
+        }
+
+        if (state.ready && !alive.empty())
+        {
+            send_all(state, port, alive[std::uniform_int_distribution<std::size_t>(0, alive.size() - 1)(state.random)], "sync");
+        }
+    });
+
+    {
+        std::scoped_lock lock(shared_mutex);
+        active_loop = &loop;
+        active_state = &state;
+    }
+
+    std::cout << "gossip on udp " << config.gossip_address << ":" << port << std::endl;
+    loop.run();
+
+    std::scoped_lock lock(shared_mutex);
+    active_loop = nullptr;
+    active_state = nullptr;
+}
+
+/**
+ * A member admitted over HTTP
+ */
+void anteiku::network::gossip::admit(const std::string &name, const std::string &role, uint16_t port)
+{
+    std::scoped_lock lock(shared_mutex);
+
+    if (active_loop == nullptr)
+    {
+        return;
+    }
+
+    active_loop->post([name, role, port]
+    {
+        // Runs on the loop, the state lives as long as it does
+        if (active_state != nullptr && active_state->ready)
+        {
+            apply(*active_state, {name, role, port, Status::Alive, 0});
+            publish(*active_state);
+        }
+    });
+}
+
+/**
+ * The health of every member
+ */
+std::map<std::string, Health> anteiku::network::gossip::health()
+{
+    std::scoped_lock lock(shared_mutex);
+
+    return published;
+}
