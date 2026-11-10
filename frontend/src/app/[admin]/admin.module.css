@@ -197,6 +197,48 @@
   font-size: 0.85rem;
 }
 
+.badges {
+  display: flex;
+  flex: none;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+/* A dot and a word, the color is never the only sign */
+.health {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.health::before {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #b9b3aa;
+  content: "";
+}
+
+.health[data-status="alive"]::before {
+  background: #2f9e64;
+}
+
+.health[data-status="suspect"]::before {
+  background: #e0a020;
+}
+
+.health[data-status="dead"]::before {
+  background: #d64545;
+}
+
+.member .problem {
+  color: #b83a3a;
+  font-weight: 600;
+}
+
 .roleMain,
 .roleNode {
   flex: none;

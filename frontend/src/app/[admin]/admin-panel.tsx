@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Logo } from "@/components/logo";
 import { Segmented } from "@/components/ui/segmented";
@@ -113,8 +113,35 @@ function Field({ name, value, words, onChange }: { name: string; value: Json; wo
 }
 
 // The key, which a new node shows once, and every member this server heard of
-function Network({ network, adminPath, words }: { network: NetworkState; adminPath: string; words: Words }) {
-  const [key, setKey] = useState(network.key);
+function Network({ network: first, adminPath, words, language }: { network: NetworkState; adminPath: string; words: Words; language: Language }) {
+  const [network, setNetwork] = useState(first);
+  const [key, setKey] = useState(first.key);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Gossip changes every second, the page asks again every few
+  useEffect(() => {
+    const timer = window.setInterval(async () => {
+      try {
+        const response = await fetch("/api/admin/network", { headers: { "X-Anteiku-Admin": adminPath }, cache: "no-store" });
+
+        if (response.ok) {
+          setNetwork((await response.json()) as NetworkState);
+          setNow(Date.now());
+        }
+      } catch {
+        // The last answer stays until the next one
+      }
+    }, 3000);
+
+    return () => window.clearInterval(timer);
+  }, [adminPath]);
+
+  function ago(time: number) {
+    const seconds = Math.max(0, Math.round((now - time) / 1000));
+    const format = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+
+    return seconds < 60 ? format.format(-seconds, "second") : seconds < 3600 ? format.format(-Math.round(seconds / 60), "minute") : format.format(-Math.round(seconds / 3600), "hour");
+  }
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState<"saving" | "failed" | null>(null);
 
@@ -170,10 +197,17 @@ function Network({ network, adminPath, words }: { network: NetworkState; adminPa
               <b>{member.name}</b>
               <small>
                 {member.name === network.name ? `${words.thisServer} · ` : ""}
-                {words.joined} {new Date(member.joinedAt).toLocaleDateString()}
+                {words.joined} {new Date(member.joinedAt).toLocaleDateString(language)}
+                {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
               </small>
+              {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
             </div>
-            <span className={member.role === "main" ? styles.roleMain : styles.roleNode}>{words.roles[member.role] ?? member.role}</span>
+            <span className={styles.badges}>
+              <span className={styles.health} data-status={member.status}>
+                {words.statuses[member.status] ?? member.status}
+              </span>
+              <span className={member.role === "main" ? styles.roleMain : styles.roleNode}>{words.roles[member.role] ?? member.role}</span>
+            </span>
           </li>
         ))}
       </ul>
@@ -253,7 +287,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
         <h1 className={styles.title}>{tab === "network" ? words.network : words.title}</h1>
         <p className={styles.lead}>{tab === "network" ? words.networkText : words.text}</p>
 
-        {tab === "network" && network && <Network network={network} adminPath={state.adminPath} words={words} />}
+        {tab === "network" && network && <Network network={network} adminPath={state.adminPath} words={words} language={settings.language} />}
 
         {tab === "site" && (
           <section className={styles.card}>
