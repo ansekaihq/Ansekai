@@ -33,6 +33,8 @@ ANTEIKU_NODE_NAME=n3.example.com
 
 4. The node calls one of the seeds, shows the key and gets the list of members back. It writes the list to its own database.
 
+Until gossip comes, a member only knows who joined through it and who was on the list it got. The main doesn't hear of a node that joined through another node yet.
+
 A node joins **once in its life**. After a restart it tries the members it remembers, one that answers is enough, and it learns everything that changed while it was down. Seeds are only the first door, they don't have to stay alive. A node that was off for so long that every address it knows is gone falls back to the seeds of `.env`.
 
 Servers should announce stable names (`n3.example.com`) instead of addresses, so a new IP doesn't break the lists. One `*.example.com` certificate covers every node.
@@ -106,7 +108,7 @@ Match rooms will run close to the players in any region and keep nothing:
 
 ## Order of work
 
-1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(started)*
+1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(done)*
 2. Gossip over UDP, health of members, the network page of the admin side.
 3. Games placed on nodes, the main forwards the panel to them, the SDK finds homes.
 4. Usage and limits gathered from nodes.
