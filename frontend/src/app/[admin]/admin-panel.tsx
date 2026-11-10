@@ -8,11 +8,11 @@ import { Segmented } from "@/components/ui/segmented";
 import { SwitchRow } from "@/components/ui/switch";
 import { dictionaries, languages, type Dictionary, type Language } from "@/lib/i18n";
 import { defaultContent, landingContent, sectionOrder, type LandingContent, type SectionId, type StoredContent } from "@/lib/landing";
-import type { AdminState } from "@/lib/site-fetch";
+import type { AdminState, NetworkState } from "@/lib/site-fetch";
 
 import styles from "./admin.module.css";
 
-type Tab = "site" | "landing";
+type Tab = "site" | "landing" | "network";
 
 // The first words of a section, so a closed row still tells what it holds
 function previewOf(value: Json): string {
@@ -112,7 +112,76 @@ function Field({ name, value, words, onChange }: { name: string; value: Json; wo
   );
 }
 
-export function AdminPanel({ state, tab }: { state: AdminState; tab: Tab }) {
+// The key, which a new node shows once, and every member this server heard of
+function Network({ network, adminPath, words }: { network: NetworkState; adminPath: string; words: Words }) {
+  const [key, setKey] = useState(network.key);
+  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<"saving" | "failed" | null>(null);
+
+  async function rotate() {
+    if (!window.confirm(words.rotateConfirm)) {
+      return;
+    }
+
+    setStatus("saving");
+
+    try {
+      const response = await fetch("/api/admin/network/rotate", { method: "POST", headers: { "X-Anteiku-Admin": adminPath } });
+      const body = (await response.json().catch(() => null)) as { key?: string } | null;
+
+      if (response.ok && body?.key) {
+        setKey(body.key);
+        setCopied(false);
+        setStatus(null);
+      } else {
+        setStatus("failed");
+      }
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  return (
+    <>
+      <section className={styles.card}>
+        <h2>{words.key}</h2>
+        <p className={styles.hint}>{words.keyText}</p>
+
+        <div className={styles.key}>
+          <code>{key}</code>
+          <button className={styles.add} type="button" onClick={() => void navigator.clipboard.writeText(key).then(() => setCopied(true))}>
+            {copied ? words.copied : words.copy}
+          </button>
+        </div>
+
+        <div className={styles.saveRow}>
+          <button className={styles.reset} type="button" disabled={status === "saving"} onClick={() => void rotate()}>
+            {status === "saving" ? words.saving : words.rotate}
+          </button>
+          <span role="status">{status === "failed" ? words.failed : ""}</span>
+        </div>
+      </section>
+
+      <h2 className={styles.subtitle}>{words.members}</h2>
+      <ul className={styles.sections}>
+        {network.members.map((member) => (
+          <li key={member.name} className={`${styles.section} ${styles.member}`}>
+            <div>
+              <b>{member.name}</b>
+              <small>
+                {member.name === network.name ? `${words.thisServer} · ` : ""}
+                {words.joined} {new Date(member.joinedAt).toLocaleDateString()}
+              </small>
+            </div>
+            <span className={member.role === "main" ? styles.roleMain : styles.roleNode}>{words.roles[member.role] ?? member.role}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Tab; network?: NetworkState }) {
   const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
   const [editing, setEditing] = useState<Language>(state.language);
@@ -171,6 +240,9 @@ export function AdminPanel({ state, tab }: { state: AdminState; tab: Tab }) {
           <Link href={`/${state.adminPath}/landing`} aria-current={tab === "landing" ? "page" : undefined}>
             {words.landing}
           </Link>
+          <Link href={`/${state.adminPath}/network`} aria-current={tab === "network" ? "page" : undefined}>
+            {words.network}
+          </Link>
         </nav>
         <Link className={styles.back} href="/dashboard">
           {dictionaries[settings.language].dashboard.games}
@@ -178,8 +250,10 @@ export function AdminPanel({ state, tab }: { state: AdminState; tab: Tab }) {
       </header>
 
       <main className={styles.main}>
-        <h1 className={styles.title}>{words.title}</h1>
-        <p className={styles.lead}>{words.text}</p>
+        <h1 className={styles.title}>{tab === "network" ? words.network : words.title}</h1>
+        <p className={styles.lead}>{tab === "network" ? words.networkText : words.text}</p>
+
+        {tab === "network" && network && <Network network={network} adminPath={state.adminPath} words={words} />}
 
         {tab === "site" && (
           <section className={styles.card}>

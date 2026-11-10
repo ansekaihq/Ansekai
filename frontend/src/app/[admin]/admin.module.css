@@ -142,6 +142,76 @@
   box-shadow: 0 10px 30px rgba(23, 21, 31, 0.08);
 }
 
+.hint {
+  margin-top: -0.5rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.key {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-radius: 1rem;
+  background: var(--page);
+}
+
+.key code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.88rem;
+}
+
+.key .add {
+  flex: none;
+  background: var(--card);
+}
+
+.subtitle {
+  margin: 1.8rem 0 0.7rem 0.4rem;
+  font-size: 1.1rem;
+}
+
+.member {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.95rem 1.3rem;
+}
+
+.member div {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.member b {
+  overflow-wrap: anywhere;
+}
+
+.member small {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.roleMain,
+.roleNode {
+  flex: none;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: var(--page);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.roleMain {
+  background: var(--brand);
+  color: #fff;
+}
+
 .note {
   padding: 1.2rem;
   border-radius: 1.4rem;

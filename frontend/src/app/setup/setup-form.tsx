@@ -12,16 +12,27 @@ import styles from "./setup.module.css";
 
 type Access = "local" | "public";
 
-// Welcome, then one question at a time, the answers only reach the server at the end
-const steps = ["welcome", "language", "admin", "access", "done"] as const;
+type Role = "main" | "node";
 
-type Step = (typeof steps)[number];
+// Welcome, then one question at a time, the answers only reach the server at the end
+// A main asks for its admin and its site, a node only for the network it joins
+const flows = {
+  main: ["welcome", "language", "role", "admin", "access", "done"],
+  node: ["welcome", "language", "role", "node", "done"],
+} as const;
+
+type Step = (typeof flows)[Role][number];
 
 const welcome = "Welcome";
 
 export function SetupForm() {
   const [step, setStep] = useState<Step>("welcome");
   const [language, setLanguage] = useState<Language>("en");
+  const [role, setRole] = useState<Role>("main");
+  const [networkKey, setNetworkKey] = useState("");
+  const [seed, setSeed] = useState("");
+  const [name, setName] = useState("");
+  const [members, setMembers] = useState<{ name: string; role: string }[]>([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
@@ -33,7 +44,9 @@ export function SetupForm() {
   const [adminPath, setAdminPath] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const words = dictionaries[language].setup;
-  const position = steps.indexOf(step);
+  const flow: readonly Step[] = flows[role];
+  const position = flow.indexOf(step);
+  const questions = flow.length - 2;
 
   function go(next: Step) {
     setError(null);
@@ -91,6 +104,32 @@ export function SetupForm() {
     setPending(false);
   }
 
+  async function join(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending(true);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "node", key: networkKey.trim(), seed, name, language }),
+      });
+      const body = (await response.json().catch(() => null)) as { members?: { name: string; role: string }[]; error?: string } | null;
+
+      if (response.ok && body?.members) {
+        setMembers(body.members);
+        go("done");
+      } else {
+        setError((body?.error && words.errors[body.error]) || words.failed);
+      }
+    } catch {
+      setError(words.failed);
+    }
+
+    setPending(false);
+  }
+
   const address = adminPath ? `${typeof window === "undefined" ? "" : window.location.origin}/${adminPath}` : "";
 
   return (
@@ -99,8 +138,8 @@ export function SetupForm() {
 
       <div className={`${login.card} ${styles.card}`}>
         {step !== "welcome" && step !== "done" && (
-          <ol className={styles.progress} aria-label={`${position} / 3`}>
-            {[1, 2, 3].map((index) => (
+          <ol className={styles.progress} aria-label={`${position} / ${questions}`}>
+            {Array.from({ length: questions }, (_, index) => index + 1).map((index) => (
               <li key={index} className={index <= position ? styles.reached : ""} />
             ))}
           </ol>
@@ -140,11 +179,81 @@ export function SetupForm() {
                 <button className={styles.quiet} type="button" onClick={() => go("welcome")}>
                   ←
                 </button>
-                <button className="button" type="button" onClick={() => go("admin")}>
+                <button className="button" type="button" onClick={() => go("role")}>
                   {words.next}
                 </button>
               </div>
             </>
+          )}
+
+          {step === "role" && (
+            <>
+              <h1 className={login.title}>{words.role}</h1>
+
+              <div className={styles.choices} role="radiogroup" aria-label={words.role}>
+                {(["main", "node"] as const).map((item) => (
+                  <button key={item} type="button" role="radio" aria-checked={role === item} onClick={() => setRole(item)}>
+                    <b>{item === "main" ? words.main : words.node}</b>
+                    <small>{item === "main" ? words.mainText : words.nodeText}</small>
+                  </button>
+                ))}
+              </div>
+
+              <div className={styles.nav}>
+                <button className={styles.quiet} type="button" onClick={() => go("language")}>
+                  ←
+                </button>
+                <button className="button" type="button" onClick={() => go(role === "main" ? "admin" : "node")}>
+                  {words.next}
+                </button>
+              </div>
+            </>
+          )}
+
+          {step === "node" && (
+            <form className={styles.form} onSubmit={join}>
+              <h1 className={login.title}>{words.join}</h1>
+              <p className={styles.text}>{words.joinText}</p>
+
+              <label className={login.field}>
+                <span>{words.networkKey}</span>
+                <input
+                  className={styles.mono}
+                  type="text"
+                  name="key"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoFocus
+                  required
+                  placeholder="anteiku-net:…"
+                  value={networkKey}
+                  onChange={(event) => setNetworkKey(event.target.value)}
+                />
+              </label>
+
+              <label className={login.field}>
+                <span>{words.seed}</span>
+                <input type="text" name="seed" autoComplete="off" spellCheck={false} required placeholder="example.com" title={words.seedHint} value={seed} onChange={(event) => setSeed(event.target.value)} />
+              </label>
+
+              <label className={login.field}>
+                <span>{words.nodeName}</span>
+                <input type="text" name="name" autoComplete="off" spellCheck={false} required placeholder="n1.example.com" title={words.nodeNameHint} value={name} onChange={(event) => setName(event.target.value)} />
+              </label>
+
+              <p key={error} className={login.error} role="alert">
+                {error}
+              </p>
+
+              <div className={styles.nav}>
+                <button className={styles.quiet} type="button" disabled={pending} onClick={() => go("role")}>
+                  ←
+                </button>
+                <button className="button" type="submit" disabled={pending}>
+                  {pending ? words.joining : words.joinButton}
+                </button>
+              </div>
+            </form>
           )}
 
           {step === "admin" && (
@@ -184,7 +293,7 @@ export function SetupForm() {
               </p>
 
               <div className={styles.nav}>
-                <button className={styles.quiet} type="button" onClick={() => go("language")}>
+                <button className={styles.quiet} type="button" onClick={() => go("role")}>
                   ←
                 </button>
                 <button className="button" type="submit">
@@ -232,7 +341,24 @@ export function SetupForm() {
             </form>
           )}
 
-          {step === "done" && (
+          {step === "done" && role === "node" && (
+            <>
+              <h1 className={login.title}>{words.joinedTitle}</h1>
+              <p className={styles.text}>{words.joinedText}</p>
+
+              <b>{words.members}</b>
+              <ul className={styles.members}>
+                {members.map((member) => (
+                  <li key={member.name}>
+                    <code>{member.name}</code>
+                    <small>{member.role === "main" ? words.main : words.node}</small>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          {step === "done" && role === "main" && (
             <>
               <h1 className={login.title}>{words.doneTitle}</h1>
               <p className={styles.text}>{words.doneText}</p>

@@ -169,6 +169,39 @@
   margin-top: 0.6rem;
 }
 
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+
+/* Every server the join told about, the main first */
+.members {
+  display: grid;
+  gap: 0.4rem;
+  list-style: none;
+}
+
+.members li {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 1rem;
+  border-radius: 1rem;
+  background: var(--page);
+}
+
+.members code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+
+.members small {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
 .address {
   display: flex;
   gap: 0.5rem;

@@ -11,12 +11,13 @@ export type Site = {
   signIn: boolean;
   signUp: boolean;
   content: unknown;
+  role: "main" | "node"; // A node has no site, every page of it is missing
 };
 
 export const backendUrl = process.env.ANTEIKU_BACKEND_URL ?? "http://127.0.0.1:4000";
 
 // A backend that can't be reached keeps the site closed, a private site must never open because its server is down
-export const fallbackSite: Site = { setup: true, local: false, language: "en", public: false, landing: false, signIn: false, signUp: false, content: {} };
+export const fallbackSite: Site = { setup: true, local: false, language: "en", public: false, landing: false, signIn: false, signUp: false, content: {}, role: "main" };
 
 // Ask the backend, the address of the visitor goes along so it can tell this machine from the internet
 export async function fetchSite(client: string | null): Promise<Site> {
@@ -54,3 +55,21 @@ export async function adminState(path: string, cookie: string, client: string | 
 }
 
 export type AdminState = Site & { adminPath: string };
+
+export type NetworkMember = { name: string; role: string; joinedAt: string };
+
+export type NetworkState = { network: string; key: string; name: string; members: NetworkMember[] };
+
+// The network page of the admin side, behind the same check as the rest of it
+export async function adminNetwork(path: string, cookie: string, client: string | null): Promise<NetworkState | null> {
+  try {
+    const response = await fetch(`${backendUrl}/api/admin/network`, {
+      headers: { cookie, "x-anteiku-admin": path, ...(client ? { "x-anteiku-client": client } : {}) },
+      cache: "no-store",
+    });
+
+    return response.ok ? ((await response.json()) as NetworkState) : null;
+  } catch {
+    return null;
+  }
+}

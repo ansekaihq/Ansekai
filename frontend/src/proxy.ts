@@ -8,6 +8,9 @@ const missing = "/_/missing";
 // The first part of every path that has its own page, any other single part could only be the admin side
 const pages = new Set(["", "dashboard", "login", "setup"]);
 
+// The pages of the admin side below its home
+const adminPages = new Set(["landing", "network"]);
+
 // Decides before any page renders: setup first, then who may see the site at all
 export async function proxy(request: NextRequest) {
   const site = await fetchSite(request.headers.get("x-anteiku-client"));
@@ -20,6 +23,11 @@ export async function proxy(request: NextRequest) {
     }
 
     return path === "/setup" ? NextResponse.next() : NextResponse.redirect(new URL("/setup", request.url));
+  }
+
+  // A node only runs games, there is no page on it for anyone
+  if (site.role === "node") {
+    return NextResponse.rewrite(new URL(missing, request.url), { status: 404 });
   }
 
   if (path === "/setup") {
@@ -37,8 +45,8 @@ export async function proxy(request: NextRequest) {
   // Only the signed in admin with the right path gets past this, a guess sees the same 404 as a typo
   const parts = path.split("/").filter(Boolean);
 
-  // The admin side has its home and a page for the landing words, both behind the same check
-  if (parts.length >= 1 && !pages.has(parts[0]) && (parts.length === 1 || (parts.length === 2 && parts[1] === "landing"))) {
+  // The admin side has its home and a few pages below it, all behind the same check
+  if (parts.length >= 1 && !pages.has(parts[0]) && (parts.length === 1 || (parts.length === 2 && adminPages.has(parts[1])))) {
     const state = await adminState(parts[0], request.headers.get("cookie") ?? "", request.headers.get("x-anteiku-client"));
 
     if (!state) {
