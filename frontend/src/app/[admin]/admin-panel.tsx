@@ -196,6 +196,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
             <div>
               <b>{member.name}</b>
               <small>
+                {member.region ? `${member.region} · ` : ""}
                 {member.name === network.name ? `${words.thisServer} · ` : ""}
                 {words.joined} {new Date(member.joinedAt).toLocaleDateString(language)}
                 {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}

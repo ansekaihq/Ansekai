@@ -5,6 +5,7 @@
 #include "anteiku/core/thread_pool.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
+#include "anteiku/network/network.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/storage/storage.hpp"
 #include "anteiku/usage/usage.hpp"
@@ -594,6 +595,14 @@ namespace
         if (!detail)
         {
             return std::unexpected(error_response(404, "game_not_found"));
+        }
+
+        // The main only keeps the name of a game on another server, its files live there
+        auto home = database.query("SELECT home FROM games WHERE id = $1 AND home <> '' AND home <> (SELECT node_name FROM site_settings)", {detail->id});
+
+        if (!home.empty())
+        {
+            return std::unexpected(Response{.status = 421, .body = json{{"error", "wrong_home"}, {"home", anteiku::network::url_of(*home.front()[0])}}.dump()});
         }
 
         return Caller{detail->id, anteiku::storage::parse_settings(detail->storage.settings), std::nullopt, true, false};

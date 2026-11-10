@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 
 import type { StorageAccess } from "@/lib/auth";
 import { bytes, timeAgo, toneOf } from "@/lib/format";
@@ -108,6 +108,52 @@ function Search({ value, onChange }: { value: string; onChange: (value: string) 
   );
 }
 
+type Home = {
+  origin: string; // The server of the game, empty when it is the main itself
+  link: (path: string, params: Record<string, string>) => string;
+};
+
+const HomeContext = createContext<Home>({ origin: "", link: (path, params) => `${path}?${new URLSearchParams(params)}` });
+
+const ticketRefresh = 10 * 60 * 1000; // A ticket lives for 15 minutes
+
+// Files move straight between the browser and the server of the game, the main can't carry a stream on to it
+function useHome(gameId: string): Home | null {
+  const [home, setHome] = useState<{ url: string; ticket: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    const load = () =>
+      fetch("/api/game/ticket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gameId }) })
+        .then((response) => (response.ok ? (response.json() as Promise<{ url: string; ticket: string }>) : null))
+        .then((answer) => {
+          if (active && answer) {
+            setHome(answer);
+          }
+        })
+        .catch(() => {});
+
+    void load();
+
+    const timer = window.setInterval(() => void load(), ticketRefresh);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [gameId]);
+
+  if (!home) {
+    return null;
+  }
+
+  return {
+    origin: home.url,
+    link: (path, params) => `${home.url}${path}?${new URLSearchParams(home.ticket ? { ...params, ticket: home.ticket } : params)}`,
+  };
+}
+
 function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: string; file: StoredFile; onClose: () => void; onChanged: (file: StoredFile) => void; onDeleted: () => void }) {
   const modal = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -118,7 +164,8 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
   const [note, setNote] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [replacing, setReplacing] = useState<{ loaded: number; total: number } | null>(null);
-  const address = `/api/storage/file?${new URLSearchParams({ id: file.id })}`;
+  const home = useContext(HomeContext);
+  const address = home.link("/api/storage/file", { id: file.id });
   const kind = file.contentType.split("/")[0];
 
   useEffect(() => {
@@ -174,7 +221,7 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
     const answer = await post("url", { expiresIn: linkSeconds });
 
     if (answer?.url) {
-      await copy(`${window.location.origin}${answer.url}`, "A link for 24 hours is copied.");
+      await copy(`${home.origin || window.location.origin}${answer.url}`, "A link for 24 hours is copied.");
     }
   }
 
@@ -182,7 +229,7 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
     setReplacing({ loaded: 0, total: chosen.size });
     setProblem(null);
 
-    const result = await send(`/api/storage/upload?${new URLSearchParams({ gameId, id: file.id, name: "" })}`, chosen, (loaded) => setReplacing({ loaded, total: chosen.size }));
+    const result = await send(home.link("/api/storage/upload", { gameId, id: file.id, name: "" }), chosen, (loaded) => setReplacing({ loaded, total: chosen.size }));
 
     setReplacing(null);
 
@@ -412,6 +459,22 @@ function FolderDialog({ gameId, folder, parent, onClose, onDone }: { gameId: str
 }
 
 export function FileBrowser({ gameId, defaultAccess }: { gameId: string; defaultAccess: StorageAccess }) {
+  const home = useHome(gameId);
+
+  // Until the server of the game is known an upload could go to the wrong one
+  if (!home) {
+    return null;
+  }
+
+  return (
+    <HomeContext value={home}>
+      <Files gameId={gameId} defaultAccess={defaultAccess} />
+    </HomeContext>
+  );
+}
+
+function Files({ gameId, defaultAccess }: { gameId: string; defaultAccess: StorageAccess }) {
+  const home = useContext(HomeContext);
   const [folder, setFolder] = useState("");
   const [page, setPage] = useState<Page | null>(null);
   const [version, setVersion] = useState(0);
@@ -497,7 +560,7 @@ export function FileBrowser({ gameId, defaultAccess }: { gameId: string; default
 
     for (const [index, file] of files.entries()) {
       const key = started[index].key;
-      const result = await send(`/api/storage/upload?${new URLSearchParams({ gameId, name: file.name, access, folder: into })}`, file, (loaded) => changeUpload(key, { loaded }));
+      const result = await send(home.link("/api/storage/upload", { gameId, name: file.name, access, folder: into }), file, (loaded) => changeUpload(key, { loaded }));
       const added = result.body.file;
 
       if (result.status === 201 && added) {

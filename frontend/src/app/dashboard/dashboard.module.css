@@ -139,6 +139,10 @@
   padding-top: 1.25rem;
 }
 
+.formRegions {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
 .form label {
   display: grid;
   gap: 0.3rem;
@@ -247,6 +251,11 @@
 .gameName small {
   color: var(--ink-soft);
   font-size: 0.85rem;
+}
+
+.gameName .down {
+  color: #b83a3a;
+  font-weight: 600;
 }
 
 .genre {
@@ -363,7 +372,8 @@
     margin-left: auto;
   }
 
-  .form {
+  .form,
+  .formRegions {
     grid-template-columns: minmax(0, 1fr);
   }
 

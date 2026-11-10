@@ -3077,3 +3077,34 @@ a.pluginCard:hover {
 p.ownSettings {
   font-size: 0.88rem;
 }
+
+/* The page of a game whose server stopped answering */
+.downCard {
+  display: grid;
+  gap: 0.8rem;
+  justify-items: start;
+  max-width: 34rem;
+  margin-top: 1.5rem;
+  padding: 1.6rem;
+  border-radius: 1.75rem;
+  background: var(--card);
+}
+
+.downCard b {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: #b83a3a;
+}
+
+.downCard b::before {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: #d64545;
+  content: "";
+}
+
+.downCard p {
+  color: var(--ink-soft);
+}

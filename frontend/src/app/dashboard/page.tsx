@@ -4,7 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { getCurrentUser, getGames } from "@/lib/auth";
+import { getCurrentUser, getGames, getRegions } from "@/lib/auth";
 import { plans } from "@/lib/site-data";
 
 import styles from "./dashboard.module.css";
@@ -21,7 +21,7 @@ async function Overview() {
     redirect("/login");
   }
 
-  const games = await getGames();
+  const [games, regions] = await Promise.all([getGames(), getRegions()]);
   const plan = plans.find((item) => item.id === user.plan) ?? plans[0];
   const used = user.gameLimit === null ? 0 : Math.min(games.length / user.gameLimit, 1);
 
@@ -33,7 +33,7 @@ async function Overview() {
       </div>
 
       <div className={styles.overview}>
-        <GamesPanel games={games} gameLimit={user.gameLimit} />
+        <GamesPanel games={games} gameLimit={user.gameLimit} regions={regions.regions} defaultRegion={regions.default} />
 
         <aside className={styles.planCard}>
           <Image className={styles.guide} src="/characters/dashboard.webp" width={720} height={900} alt="" priority />

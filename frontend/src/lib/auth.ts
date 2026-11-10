@@ -1,6 +1,7 @@
 import "server-only";
 
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 
 import type { PlanId } from "@/lib/site-data";
 
@@ -19,7 +20,11 @@ export type Game = {
   name: string;
   genre: string;
   createdAt: string;
+  region: string; // Picked once, the game stays on a server of it
+  down: boolean; // The server that holds it stopped answering
 };
+
+export type Region = { name: string; servers: number; healthy: number };
 
 export type ModuleMode = "http" | "websocket" | "tcp" | "udp";
 export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "unreliable";
@@ -132,6 +137,18 @@ export async function getGames(): Promise<Game[]> {
   return body.games;
 }
 
+// Every region of the network, a new game opens on a server of the one it picks
+export async function getRegions(): Promise<{ regions: Region[]; default: string }> {
+  const cookie = (await cookies()).toString();
+  const response = await fetch(`${backendUrl}/api/regions`, { headers: { cookie }, cache: "no-store" });
+
+  if (!response.ok) {
+    return { regions: [], default: "" };
+  }
+
+  return (await response.json()) as { regions: Region[]; default: string };
+}
+
 // Gets one game of the account that owns the cookie, null means that it has no such game
 export async function getGame(id: string): Promise<GameDetail | null> {
   const cookie = (await cookies()).toString();
@@ -143,6 +160,11 @@ export async function getGame(id: string): Promise<GameDetail | null> {
 
   if (response.status === 404 || response.status === 401) {
     return null;
+  }
+
+  // The server of the game is down, its pages wait on one page that says so
+  if (response.status === 503) {
+    redirect(`/dashboard/games/${encodeURIComponent(id)}/down`);
   }
 
   if (!response.ok) {

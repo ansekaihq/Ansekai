@@ -74,6 +74,7 @@ const english = {
       wrong_key: "The member refused this key. It may have been rotated.",
       name_taken: "Another server of the network has this name.",
       seed_unreachable: "No member answered at that address.",
+      invalid_region: "Use up to 40 letters, digits, spaces and - _ . ( ) in the region.",
     } as Record<string, string>,
     failed: "Couldn't finish the setup. Try again.",
     doneTitle: "All set",
@@ -99,6 +100,8 @@ const english = {
     joinedTitle: "Joined",
     joinedText: "This server is a node of the network now. It has no site, its pages answer 404 from here on. Its games are managed from the main.",
     members: "Members of the network",
+    region: "Region of this server",
+    regionHint: "A new game picks a region and stays on a server of it for good, for example Europe or Türkiye.",
   },
   admin: {
     title: "Admin",
@@ -256,6 +259,7 @@ const turkish: Dictionary = {
       wrong_key: "Üye bu anahtarı reddetti. Anahtar yenilenmiş olabilir.",
       name_taken: "Ağdaki başka bir sunucu bu ismi kullanıyor.",
       seed_unreachable: "O adreste hiçbir üye cevap vermedi.",
+      invalid_region: "Bölgede en fazla 40 harf, rakam, boşluk ve - _ . ( ) kullan.",
     },
     failed: "Kurulum bitmedi. Tekrar dene.",
     doneTitle: "Hazır",
@@ -281,6 +285,8 @@ const turkish: Dictionary = {
     joinedTitle: "Katıldı",
     joinedText: "Bu sunucu artık ağın bir düğümü. Sitesi yok, bundan sonra sayfaları 404 verir. Oyunları ana sunucudan yönetilir.",
     members: "Ağın üyeleri",
+    region: "Bu sunucunun bölgesi",
+    regionHint: "Yeni bir oyun bir bölge seçer ve hep o bölgenin bir sunucusunda kalır, örneğin Avrupa ya da Türkiye.",
   },
   admin: {
     title: "Admin",

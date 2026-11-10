@@ -32,6 +32,7 @@ export function SetupForm() {
   const [networkKey, setNetworkKey] = useState("");
   const [seed, setSeed] = useState("");
   const [name, setName] = useState("");
+  const [region, setRegion] = useState("");
   const [members, setMembers] = useState<{ name: string; role: string }[]>([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -82,7 +83,7 @@ export function SetupForm() {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, language, public: access === "public", landing }),
+        body: JSON.stringify({ username, password, language, public: access === "public", landing, region }),
       });
       const body = (await response.json().catch(() => null)) as { user?: { adminPath?: string }; error?: string } | null;
 
@@ -93,6 +94,10 @@ export function SetupForm() {
         // A name or password the server refused sends the admin back to that step
         if (body?.error === "invalid_username" || body?.error === "username_taken" || body?.error === "invalid_password") {
           setStep("admin");
+        }
+
+        if (body?.error === "invalid_region") {
+          setStep("role");
         }
 
         setError((body?.error && words.errors[body.error]) || words.failed);
@@ -113,7 +118,7 @@ export function SetupForm() {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: "node", key: networkKey.trim(), seed, name, language }),
+        body: JSON.stringify({ role: "node", key: networkKey.trim(), seed, name, language, region }),
       });
       const body = (await response.json().catch(() => null)) as { members?: { name: string; role: string }[]; error?: string } | null;
 
@@ -187,7 +192,13 @@ export function SetupForm() {
           )}
 
           {step === "role" && (
-            <>
+            <form
+              className={styles.form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                go(role === "main" ? "admin" : "node");
+              }}
+            >
               <h1 className={login.title}>{words.role}</h1>
 
               <div className={styles.choices} role="radiogroup" aria-label={words.role}>
@@ -199,15 +210,25 @@ export function SetupForm() {
                 ))}
               </div>
 
+              <label className={login.field}>
+                <span>{words.region}</span>
+                <input type="text" name="region" autoComplete="off" required maxLength={40} placeholder="Europe" value={region} onChange={(event) => setRegion(event.target.value)} />
+                <small className={styles.hint}>{words.regionHint}</small>
+              </label>
+
+              <p key={error} className={login.error} role="alert">
+                {error}
+              </p>
+
               <div className={styles.nav}>
                 <button className={styles.quiet} type="button" onClick={() => go("language")}>
                   ←
                 </button>
-                <button className="button" type="button" onClick={() => go(role === "main" ? "admin" : "node")}>
+                <button className="button" type="submit">
                   {words.next}
                 </button>
               </div>
-            </>
+            </form>
           )}
 
           {step === "node" && (

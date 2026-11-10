@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
-import type { Game } from "@/lib/auth";
+import type { Game, Region } from "@/lib/auth";
 import { gameGenres } from "@/lib/site-data";
 
 import styles from "./dashboard.module.css";
@@ -13,12 +13,17 @@ import styles from "./dashboard.module.css";
 type GamesPanelProps = {
   games: Game[];
   gameLimit: number | null;
+  regions: Region[];
+  defaultRegion: string;
 };
 
 const errorMessages: Record<string, string> = {
   invalid_name: "Use a name of 1 to 60 characters.",
   name_taken: "You already have a game with this name.",
   game_limit: "Your plan has no room for another game.",
+  unknown_region: "That region has no server anymore. Pick another one.",
+  region_down: "Every server of that region is down right now. Pick another one or try again soon.",
+  node_down: "The server picked for this game didn't answer. Try again.",
 };
 
 const defaultError = "Something went wrong. Try again.";
@@ -33,11 +38,15 @@ function createdOn(date: string) {
   return new Date(date).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });
 }
 
-export function GamesPanel({ games, gameLimit }: GamesPanelProps) {
+export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPanelProps) {
   const router = useRouter();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [genre, setGenre] = useState(gameGenres[0]);
+  const [region, setRegion] = useState(defaultRegion);
+
+  // One region is no choice, the game simply opens there
+  const pickRegion = regions.length > 1;
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -52,11 +61,12 @@ export function GamesPanel({ games, gameLimit }: GamesPanelProps) {
       const response = await fetch("/api/games", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, genre }),
+        body: JSON.stringify({ name, genre, ...(pickRegion ? { region } : {}) }),
       });
 
       if (response.ok) {
         setName("");
+        setRegion(defaultRegion);
         setCreating(false);
         router.refresh();
       } else {
@@ -89,7 +99,7 @@ export function GamesPanel({ games, gameLimit }: GamesPanelProps) {
 
       <div className={`${styles.create} ${creating && !full ? styles.createOpen : ""}`}>
         <div>
-          <form className={styles.form} onSubmit={submit}>
+          <form className={`${styles.form} ${pickRegion ? styles.formRegions : ""}`} onSubmit={submit}>
             <label>
               Name
               <input value={name} maxLength={60} required placeholder="My new game" onChange={(event) => setName(event.target.value)} />
@@ -103,6 +113,19 @@ export function GamesPanel({ games, gameLimit }: GamesPanelProps) {
                 ))}
               </select>
             </label>
+
+            {pickRegion && (
+              <label title="A game stays in the region it opens in, for good">
+                Region
+                <select value={region} onChange={(event) => setRegion(event.target.value)}>
+                  {regions.map((item) => (
+                    <option key={item.name} value={item.name} disabled={item.healthy === 0}>
+                      {item.healthy === 0 ? `${item.name} (down)` : item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <button className="button" type="submit" disabled={pending}>
               {pending ? "Creating..." : "Create"}
@@ -133,7 +156,11 @@ export function GamesPanel({ games, gameLimit }: GamesPanelProps) {
                 </span>
                 <span className={styles.gameName}>
                   <b>{game.name}</b>
-                  <small>Created {createdOn(game.createdAt)}</small>
+                  <small>
+                    Created {createdOn(game.createdAt)}
+                    {game.region ? ` · ${game.region}` : ""}
+                  </small>
+                  {game.down && <small className={styles.down}>This node has a problem, we are working on it.</small>}
                 </span>
                 <span className={styles.genre}>{game.genre}</span>
               </Link>
