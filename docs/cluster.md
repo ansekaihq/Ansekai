@@ -101,6 +101,10 @@ Games don't notice any of this, they never depended on the main.
 | Games: id, name, owner, key, home node | Files of Storage (Kakuhou), plugins, loops |
 | Site settings, landing page, network members | Module settings, usage counters |
 
+| ScyllaDB, shared by every server |
+| --- |
+| Usage of every account on every server, the months of the bill, logs of plugins and loops |
+
 The main database is copied to the standby by **PostgreSQL streaming replication**, synchronous with a fallback to asynchronous when the standby is down. Panel data changes rarely, so a synchronous copy costs little and a takeover loses nothing. Developers stay signed in after a takeover because sessions are copied too.
 
 ## The panel and games on other nodes
@@ -115,13 +119,18 @@ When the home is down the panel shows *"This node has a problem, we are working 
 
 ## Usage, limits and money
 
-Every node keeps the counters of its own games, a lost main loses no money. Every 10 seconds the main asks each node what every account keeps there and what it used this month and the last one.
+Usage of the whole network lives in **ScyllaDB**, every server is a client of the same cluster and every region a datacenter of it with 3 copies.
 
-The plan of an account is shared between the servers that hold its games. What is left of the plan is split evenly: each server may keep what it keeps now and its part of the rest. A server checks writes against its own share, it never asks the main for a write. Shares are spread again every round, so a game that grows takes the room that the quiet ones don't use. The cost: until the next round a game can be full on its server while the account still has room elsewhere.
+- **One row for each server.** For an account with games on it, a server writes `account, node, storage bytes, file bytes` every 2 seconds when they changed and every minute anyway. Only that server writes the row, so rows never fight, and it writes the whole number, so a write that comes twice changes nothing. The numbers come from the counters PostgreSQL keeps next to the data.
+- **Everyone reads everything.** A server reads the rows of the accounts with games on it every 2 seconds. The total of an account is the sum of its rows. A server that goes down leaves its row, which is right: its data is still on its disk. No server is special, the main can go down and the limits stay.
+- **The limit is soft.** A write checks *what is here now + what the others had at the last read ≤ plan*. Writes on many servers at once can pass the plan by what they write before they see each other, a couple of seconds of writing. A value of Player Data is at most 12 KB and requests are rate limited, so this is small next to a plan, and the bill counts what is really kept.
+- **A server cut off from ScyllaDB** stops trusting numbers older than 15 seconds. Then it only uses an even part of what was left at its last read, as if every server of the account were still filling it, so a cut off server can't fill the plan alone.
+- **Months for the bill** are rows of `(account, month), node` in the same way, written every 30 seconds for this month and the last one, so a server that was away tells its month when it is back.
+- **Logs of plugins and loops** live in ScyllaDB too, one partition for a day of a game, and go away by themselves after 30 days.
 
-With the main gone the nodes keep their last shares, so an account can never pass its plan, not even for a moment. An account with all of its games on one server simply uses its plan.
+A server without `ANTEIKU_SCYLLA_HOSTS` keeps usage and logs for itself, which is all a single server needs.
 
-The panel shows what the account keeps everywhere, and moving to a smaller plan counts the games on other servers. Bills are made from the months the nodes reported, a node that was down reports its month when it is back.
+The first version had the main ask every node over HTTP and hand out shares of each plan. It is gone: it made the main special and needed care to never hand out too much.
 
 ## Rooms (later)
 
@@ -144,6 +153,6 @@ Match rooms will run close to the players in any region and keep nothing:
 1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(done)*
 2. **Gossip over UDP, health of members, the network page of the admin side.** *(done)*
 3. **Games placed on nodes by region, the main forwards the panel to them, the SDK finds homes.** *(done)*
-4. **Usage and limits gathered from nodes, each server gets its share of a plan.** *(done)*
+4. **Usage and logs in ScyllaDB, every server writes its own row, soft limits.** *(done)*
 5. Standby main with witnesses, epochs and DNS takeover.
 6. Rooms and relays.

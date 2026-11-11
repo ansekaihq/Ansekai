@@ -16,6 +16,14 @@ createdb -h localhost -U postgres anteiku
 cp backend/.env.example backend/.env
 ```
 
+ScyllaDB keeps usage and logs for a network of servers. One server can go without it, the tests need it. On a machine of a developer:
+
+```bash
+docker run -d --name anteiku-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+```
+
+Then set `ANTEIKU_SCYLLA_HOSTS=127.0.0.1` and `ANTEIKU_SCYLLA_PORT=9142` in `backend/.env`. The backend makes its keyspace and applies `backend/cql` when it starts. It needs the C/C++ driver of DataStax, `cassandra-cpp-driver` on Arch.
+
 ### Google login
 
 Google login stays off while `GOOGLE_CLIENT_ID` is empty. Create an OAuth client of type "Web application" in the Google Cloud console, add `http://localhost:3000/api/auth/google/callback` as an authorized redirect URI, then fill `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `backend/.env`.
