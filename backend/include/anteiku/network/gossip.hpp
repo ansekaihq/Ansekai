@@ -19,8 +19,11 @@ namespace anteiku::network::gossip
     // Every second one member gets a ping, one that doesn't answer is suspect and then dead, news rides on the pings
     void run(const core::Config &config);
 
-    // A member that was admitted over HTTP, gossip tells the others
-    void admit(const std::string &name, const std::string &role, const std::string &region, uint16_t port);
+    // A member that was admitted over HTTP with the certificate the main gave it, gossip tells the others
+    void admit(const std::string &name, const std::string &role, const std::string &region, uint16_t port, const std::string &certificate);
+
+    // Stop hearing a member the main took out, news about it is ignored from now on
+    void forget(const std::string &name);
 
     // The health of every member by name, this server included
     std::map<std::string, Health> health();

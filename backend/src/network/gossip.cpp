@@ -1,6 +1,7 @@
 #include "anteiku/network/gossip.hpp"
 
 #include "anteiku/db/database.hpp"
+#include "anteiku/network/network.hpp"
 #include "anteiku/site/site.hpp"
 
 #include "kagune/kagune.hpp"
@@ -22,6 +23,8 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
+#include <unordered_set>
 #include <stop_token>
 #include <thread>
 #include <vector>
@@ -48,6 +51,10 @@ constexpr uint64_t kDeadProbeEvery = 5;                       // Every fifth rou
 constexpr std::size_t kMaxPacket = 1400;                      // Fits in one frame of most links
 constexpr std::size_t kMacSize = 16;
 constexpr int64_t kMaxSkew = 60'000;                          // An older packet is a replay or a clock that is too far off
+constexpr std::chrono::seconds kAccusationWindow(30);  // Two members must say a member is down within this time before others take it
+constexpr std::size_t kAccusers = 2;
+constexpr std::chrono::minutes kOldKeyFor(2);            // After a new key the old one still opens packets that were on their way
+constexpr std::size_t kMaxSeen = 200'000;                // Packets remembered against replays, a minute of them
 constexpr unsigned kEntries = 256;
 constexpr unsigned kBufferCount = 64;
 constexpr unsigned kBufferSize = 2048;
@@ -72,6 +79,8 @@ namespace
         Clock::time_point suspect_since;
         int64_t last_seen = 0;
         bool resolving = false;
+        std::string certificate;                            // JSON, the main signed its name, role and region
+        std::map<std::string, Clock::time_point> accusers;  // Members that said it is down, and when
     };
 
     // One fact about a member, the newest one wins
@@ -83,6 +92,7 @@ namespace
         uint16_t port;
         Status status;
         uint64_t incarnation;
+        std::string certificate = {}; // Empty when the receiver is expected to know the member already
     };
 
     struct Broadcast
@@ -166,6 +176,13 @@ namespace
         std::string network = {};
         std::string key = {};
         std::string region = {};
+        std::string certificate = {};
+        std::string public_key = {};   // Of the main, every certificate is checked with it
+        std::string previous_key = {}; // The key of gossip before the last change
+        Clock::time_point previous_until = {};
+        std::set<std::string> removed = {}; // Names the main took out
+        std::unordered_set<std::string> seen = {};
+        std::deque<std::pair<Clock::time_point, std::string>> seen_order = {};
         uint64_t incarnation = 0;
         std::map<std::string, Member> members = {}; // Every member but this one
         std::vector<Broadcast> broadcasts = {};
@@ -216,7 +233,14 @@ namespace
 
     json update_json(const Update &update)
     {
-        return {{"n", update.name}, {"r", update.role}, {"g", update.region}, {"p", update.port}, {"s", status_text(update.status)}, {"i", update.incarnation}};
+        json value = {{"n", update.name}, {"r", update.role}, {"g", update.region}, {"p", update.port}, {"s", status_text(update.status)}, {"i", update.incarnation}};
+
+        if (!update.certificate.empty())
+        {
+            value["c"] = json::parse(update.certificate, nullptr, false);
+        }
+
+        return value;
     }
 
     std::optional<Update> parse_update(const json &value)
@@ -238,12 +262,14 @@ namespace
             return std::nullopt;
         }
 
-        return Update{value["n"].get<std::string>(), role, region, static_cast<uint16_t>(port), *status, value["i"].get<uint64_t>()};
+        std::string certificate = value.contains("c") && value["c"].is_object() ? value["c"].dump() : "";
+
+        return Update{value["n"].get<std::string>(), role, region, static_cast<uint16_t>(port), *status, value["i"].get<uint64_t>(), certificate};
     }
 
     Update self_update(const State &state, uint16_t port)
     {
-        return {state.name, state.role, state.region, port, Status::Alive, state.incarnation};
+        return {state.name, state.role, state.region, port, Status::Alive, state.incarnation, state.certificate};
     }
 
     // The host part of a name like n1.example.com, http://10.0.0.5:4000 or https://[::1]:4000
@@ -282,13 +308,13 @@ namespace
         return Address(Address(found->ai_addr, found->ai_addrlen).ip(), port);
     }
 
-    std::string mac(const State &state, std::string_view body)
+    std::string mac(const State &state, std::string_view body, const std::string &key)
     {
         std::string signed_part = state.network + std::string(body);
         unsigned char out[EVP_MAX_MD_SIZE];
         unsigned int size = 0;
 
-        HMAC(EVP_sha256(), state.key.data(), static_cast<int>(state.key.size()), reinterpret_cast<const unsigned char *>(signed_part.data()),
+        HMAC(EVP_sha256(), key.data(), static_cast<int>(key.size()), reinterpret_cast<const unsigned char *>(signed_part.data()),
              signed_part.size(), out, &size);
 
         return std::string(reinterpret_cast<char *>(out), kMacSize);
@@ -343,7 +369,7 @@ namespace
         message["u"] = std::move(updates);
 
         std::string body = message.dump();
-        auto packet = std::make_shared<std::string>(mac(state, body) + body);
+        auto packet = std::make_shared<std::string>(mac(state, body, state.key) + body);
 
         state.socket.send_to(*packet, to, [packet](kagune::net::udp::SendResult) {});
     }
@@ -397,11 +423,14 @@ namespace
     {
         state.worker.push([update]
         {
-            anteiku::db::thread_connection().query("INSERT INTO network_members (name, role, gossip_port, status, region) VALUES ($1, $2, $3::int, $4, $5) "
+            // A member taken out while this waited stays out
+            anteiku::db::thread_connection().query("INSERT INTO network_members (name, role, gossip_port, status, region, certificate) "
+                                                   "SELECT $1, $2, $3::int, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM network_removed WHERE name = $1) "
                                                    "ON CONFLICT (name) DO UPDATE SET role = $2, status = $4, last_seen = now(), "
                                                    "region = CASE WHEN $5 = '' THEN network_members.region ELSE $5 END, "
+                                                   "certificate = CASE WHEN $6 = '' THEN network_members.certificate ELSE $6 END, "
                                                    "gossip_port = CASE WHEN $3::int = 0 THEN network_members.gossip_port ELSE $3::int END",
-                                                   {update.name, update.role, std::to_string(update.port), status_text(update.status), update.region});
+                                                   {update.name, update.role, std::to_string(update.port), status_text(update.status), update.region, update.certificate});
         });
     }
 
@@ -443,9 +472,20 @@ namespace
         state.broadcasts.push_back({update});
     }
 
-    // Take a fact if it is newer than what we know, then pass it on
-    void apply(State &state, const Update &update)
+    bool certified(const State &state, const Update &update)
     {
+        return anteiku::network::certified(json::parse(update.certificate, nullptr, false), update.name, update.role, update.region, state.public_key);
+    }
+
+    // Take a fact if it is newer than what we know, then pass it on
+    // The reporter is the member that sent it, empty when this server saw it itself
+    void apply(State &state, const Update &update, const std::string &reporter = "")
+    {
+        if (state.removed.contains(update.name))
+        {
+            return;
+        }
+
         if (update.name == state.name)
         {
             // Someone thinks this server is down, a higher incarnation says it isn't
@@ -458,8 +498,38 @@ namespace
             return;
         }
 
+        auto known = state.members.find(update.name);
+
+        // A member nobody told about is only taken with a certificate of the main, a member that knows the key of gossip can't make one up
+        // Its role and region can't change without a new certificate either
+        if (known == state.members.end() ? !certified(state, update)
+                                         : (update.role != known->second.role || (!update.region.empty() && update.region != known->second.region)) && !certified(state, update))
+        {
+            return;
+        }
+
+        // One member alone can't take another down, the others need to hear it from a second one or see it themselves
+        if (known != state.members.end() && !reporter.empty() && update.status != Status::Alive)
+        {
+            auto now = Clock::now();
+            auto &accusers = known->second.accusers;
+
+            accusers[reporter] = now;
+            std::erase_if(accusers, [now](const auto &accuser) { return now - accuser.second > kAccusationWindow; });
+
+            if (accusers.size() < kAccusers)
+            {
+                return;
+            }
+        }
+
         auto [found, added] = state.members.try_emplace(update.name);
         Member &member = found->second;
+
+        if (!update.certificate.empty() && (added || certified(state, update)))
+        {
+            member.certificate = update.certificate;
+        }
 
         if (!added)
         {
@@ -497,11 +567,16 @@ namespace
         }
         member.incarnation = update.incarnation;
 
-        tell(state, {update.name, update.role, member.region, member.port, update.status, update.incarnation});
+        if (update.status == Status::Alive)
+        {
+            member.accusers.clear();
+        }
+
+        tell(state, {update.name, update.role, member.region, member.port, update.status, update.incarnation, member.certificate});
 
         if (changed)
         {
-            persist(state, {update.name, update.role, member.region, member.port, update.status, update.incarnation});
+            persist(state, {update.name, update.role, member.region, member.port, update.status, update.incarnation, member.certificate});
         }
 
         learn_address(state, update.name);
@@ -533,23 +608,34 @@ namespace
         state.network = settings->network_id;
         state.key = settings->gossip_key;
         state.region = settings->region;
+        state.certificate = settings->certificate;
+        state.public_key = settings->ticket_public;
         state.incarnation = static_cast<uint64_t>(now_ms()); // Higher after every restart, news from before it is older
 
         state.worker.push([&state, port, name = state.name, v6 = state.v6]
         {
-            auto rows = anteiku::db::thread_connection().query("SELECT name, role, gossip_port, status, region FROM network_members WHERE name <> $1", {name});
+            auto &database = anteiku::db::thread_connection();
+            auto rows = database.query("SELECT name, role, gossip_port, status, region, certificate FROM network_members WHERE name <> $1", {name});
             std::vector<std::pair<Update, std::optional<Address>>> remembered;
+            std::set<std::string> removed;
 
             for (const auto &row : rows)
             {
                 auto member_port = static_cast<uint16_t>(std::stoi(*row[2]));
 
-                remembered.push_back({{*row[0], *row[1], *row[4], member_port, parse_status(*row[3]).value_or(Status::Alive), 0},
+                remembered.push_back({{*row[0], *row[1], *row[4], member_port, parse_status(*row[3]).value_or(Status::Alive), 0, *row[5]},
                                       member_port == 0 ? std::nullopt : resolve(*row[0], member_port, v6)});
             }
 
-            state.loop.post([&state, port, remembered = std::move(remembered)]
+            for (const auto &row : database.query("SELECT name FROM network_removed"))
             {
+                removed.insert(*row[0]);
+            }
+
+            state.loop.post([&state, port, remembered = std::move(remembered), removed = std::move(removed)]
+            {
+                state.removed.insert(removed.begin(), removed.end());
+
                 for (const auto &[update, address] : remembered)
                 {
                     auto [found, added] = state.members.try_emplace(update.name);
@@ -561,6 +647,7 @@ namespace
                         found->second.port = update.port;
                         found->second.status = update.status;
                         found->second.address = address;
+                        found->second.certificate = update.certificate;
                     }
 
                     if (address)
@@ -640,13 +727,24 @@ namespace
         // A new name only happens while there is nobody to tell
         auto settings = anteiku::site::settings();
 
-        if (settings->region != state.region || settings->node_name != state.name)
+        if (settings->region != state.region || settings->node_name != state.name || settings->certificate != state.certificate)
         {
             state.region = settings->region;
             state.name = settings->node_name;
+            state.certificate = settings->certificate;
             state.incarnation++;
             tell(state, self_update(state, port));
         }
+
+        // The main took a member out and gave the rest a new key
+        if (settings->gossip_key != state.key)
+        {
+            state.previous_key = state.key;
+            state.previous_until = Clock::now() + kOldKeyFor;
+            state.key = settings->gossip_key;
+        }
+
+        state.public_key = settings->ticket_public;
 
         auto now = Clock::now();
 
@@ -724,12 +822,30 @@ namespace
         }
 
         std::string_view body = data.substr(kMacSize);
-        std::string expected = mac(state, body);
+        auto opens = [&](const std::string &key) { return !key.empty() && CRYPTO_memcmp(mac(state, body, key).data(), data.data(), kMacSize) == 0; };
+        auto now = Clock::now();
 
-        if (CRYPTO_memcmp(expected.data(), data.data(), kMacSize) != 0)
+        // Packets that were on their way when the key changed still count for a short while
+        if (!opens(state.key) && !(now < state.previous_until && opens(state.previous_key)))
         {
             return;
         }
+
+        // The same packet twice is a replay, a member never sends one packet twice
+        std::string tag(data.substr(0, kMacSize));
+
+        while (!state.seen_order.empty() && (now - state.seen_order.front().first > std::chrono::milliseconds(kMaxSkew) * 2 || state.seen_order.size() > kMaxSeen))
+        {
+            state.seen.erase(state.seen_order.front().second);
+            state.seen_order.pop_front();
+        }
+
+        if (!state.seen.insert(tag).second)
+        {
+            return;
+        }
+
+        state.seen_order.emplace_back(now, tag);
 
         json message = json::parse(body, nullptr, false);
 
@@ -751,7 +867,7 @@ namespace
                 {
                     if (auto update = parse_update(value))
                     {
-                        apply(state, *update);
+                        apply(state, *update, from);
                     }
                 }
             }
@@ -859,7 +975,7 @@ void anteiku::network::gossip::run(const Config &config)
 /**
  * A member admitted over HTTP
  */
-void anteiku::network::gossip::admit(const std::string &name, const std::string &role, const std::string &region, uint16_t port)
+void anteiku::network::gossip::admit(const std::string &name, const std::string &role, const std::string &region, uint16_t port, const std::string &certificate)
 {
     std::scoped_lock lock(shared_mutex);
 
@@ -868,12 +984,36 @@ void anteiku::network::gossip::admit(const std::string &name, const std::string 
         return;
     }
 
-    active_loop->post([name, role, region, port]
+    active_loop->post([name, role, region, port, certificate]
     {
         // Runs on the loop, the state lives as long as it does
         if (active_state != nullptr && active_state->ready)
         {
-            apply(*active_state, {name, role, region, port, Status::Alive, 0});
+            apply(*active_state, {name, role, region, port, Status::Alive, 0, certificate});
+            publish(*active_state);
+        }
+    });
+}
+
+/**
+ * Stop hearing a member the main took out
+ */
+void anteiku::network::gossip::forget(const std::string &name)
+{
+    std::scoped_lock lock(shared_mutex);
+
+    if (active_loop == nullptr)
+    {
+        return;
+    }
+
+    active_loop->post([name]
+    {
+        if (active_state != nullptr)
+        {
+            active_state->removed.insert(name);
+            active_state->members.erase(name);
+            std::erase_if(active_state->broadcasts, [&name](const Broadcast &broadcast) { return broadcast.update.name == name; });
             publish(*active_state);
         }
     });

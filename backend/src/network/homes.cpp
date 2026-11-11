@@ -51,6 +51,7 @@ constexpr int kMaxInFlight = 16;                      // Calls to one member at 
 constexpr int kFailuresToOpen = 3;                    // Calls that got no answer in a row before the main stops trying for a while
 constexpr std::chrono::seconds kOpenFor(10);
 constexpr std::chrono::seconds kJobPeriod(10);
+constexpr uint64_t kKeyRounds = 6; // A node asks the main for the key of gossip every minute
 constexpr const char *kPendingGiveUp = "2 minutes";   // A home that didn't take a new game for this long loses it
 
 namespace
@@ -748,6 +749,7 @@ void anteiku::network::homes::run(std::stop_token stop)
 {
     std::mutex mutex;
     std::condition_variable_any wake;
+    uint64_t rounds = 0;
 
     while (!stop.stop_requested())
     {
@@ -756,6 +758,12 @@ void anteiku::network::homes::run(std::stop_token stop)
             if (anteiku::site::settings()->role == "main" && !anteiku::site::settings()->network_id.empty())
             {
                 sweep_pending(anteiku::db::thread_connection());
+            }
+
+            // A node that was away when the main changed the key of gossip asks for it, once a minute
+            if (anteiku::site::settings()->role == "node" && ++rounds % kKeyRounds == 0)
+            {
+                anteiku::network::refresh_key(anteiku::db::thread_connection());
             }
         }
         catch (const std::exception &error)

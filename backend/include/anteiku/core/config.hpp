@@ -30,6 +30,7 @@ namespace anteiku::core
         std::string gossip_address; // Members watch each other over UDP here, empty means the link address
         uint16_t gossip_port;
         std::string region; // Where this server is, a new game picks a region and stays on a server of it
+        bool insecure_network; // Lets members talk over plain HTTP, only for a machine of a developer
         std::string scylla_hosts;    // ScyllaDB that keeps usage and logs for the whole network, empty keeps them on this server
         uint16_t scylla_port;
         std::string scylla_keyspace;

@@ -144,6 +144,32 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   }
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState<"saving" | "failed" | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  // A node taken out never comes back under its name, the others get a new key of gossip that it never sees
+  async function remove(name: string) {
+    if (!window.confirm(words.removeConfirm.replace("{name}", name))) {
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/admin/network/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        body: JSON.stringify({ name }),
+      });
+      const body = (await response.json().catch(() => null)) as { games?: number } | null;
+
+      if (response.ok) {
+        setNetwork({ ...network, members: network.members.filter((member) => member.name !== name) });
+        setNote(body?.games ? words.removedGames.replace("{count}", String(body.games)) : words.removed);
+      } else {
+        setNote(words.failed);
+      }
+    } catch {
+      setNote(words.failed);
+    }
+  }
 
   async function rotate() {
     if (!window.confirm(words.rotateConfirm)) {
@@ -190,6 +216,11 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
       </section>
 
       <h2 className={styles.subtitle}>{words.members}</h2>
+      {note && (
+        <p className={styles.hint} role="status">
+          {note}
+        </p>
+      )}
       <ul className={styles.sections}>
         {network.members.map((member) => (
           <li key={member.name} className={`${styles.section} ${styles.member}`}>
@@ -208,6 +239,11 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
                 {words.statuses[member.status] ?? member.status}
               </span>
               <span className={member.role === "main" ? styles.roleMain : styles.roleNode}>{words.roles[member.role] ?? member.role}</span>
+              {member.name !== network.name && (
+                <button className={styles.removeMember} type="button" onClick={() => void remove(member.name)}>
+                  {words.remove}
+                </button>
+              )}
             </span>
           </li>
         ))}

@@ -10,6 +10,7 @@ import base64
 from datetime import datetime, timezone
 import ctypes
 import hashlib
+import hmac
 import http.client
 import http.server
 import json
@@ -46,6 +47,7 @@ WITH_SCYLLA = not os.environ.get("E2E_NO_SCYLLA")  # Without it a server keeps l
 BASE = f"http://127.0.0.1:{PORT}"
 SECURE_BASE = f"https://127.0.0.1:{TLS_PORT}"
 PUBLIC = "http://public.test"
+MAIN_NAME = BASE  # The others reach the main of the tests here, a member is known by the address it is reached at
 DATABASE = "anteiku_test"
 ADMIN = ["-h", "localhost", "-U", "postgres"]
 CLIENT_ID = "test-client"
@@ -3075,7 +3077,7 @@ def test_site():
 
     # Everything the setup asked can change later, but the admin account
     def change_setup(cookie=admin, **values):
-        body = {"language": "tr", "public": True, "landing": True, "region": "Default", "name": PUBLIC, **values}
+        body = {"language": "tr", "public": True, "landing": True, "region": "Default", "name": MAIN_NAME, **values}
         status, _, text = call("POST", "/api/admin/setup", body, cookie=cookie, extra={"X-Anteiku-Admin": path})
         return status, json.loads(text) if text else {}
 
@@ -3083,20 +3085,20 @@ def test_site():
         return json.loads(call("GET", "/api/admin/state", cookie=admin, extra={"X-Anteiku-Admin": path})[2])
 
     view = admin_view()
-    check(view["region"] == "Default" and view["nodeName"] == PUBLIC and view["nameLocked"] is False, "the admin sees the region and the name of the server")
+    check(view["region"] == "Default" and view["nodeName"] == MAIN_NAME and view["nameLocked"] is False, "the admin sees the region and the name of the server")
     check(change_setup(cookie=user)[0] == 404, "only the admin changes the setup")
     check(change_setup(region="<b>")[1].get("error") == "invalid_region", "a region is a plain name")
     check(change_setup(name="bad name")[1].get("error") == "invalid_name", "so is the name")
 
-    games_here = main_sql(f"SELECT count(*) FROM games WHERE home = '{PUBLIC}'")
+    games_here = main_sql(f"SELECT count(*) FROM games WHERE home = '{MAIN_NAME}'")
     check(change_setup(region="Türkiye", language="en", public=False, landing=False)[0] == 200, "a new region and the other choices")
     check(site()[1]["language"] == "en" and site()[1]["public"] is False and site()[1]["landing"] is False, "the site follows them")
-    check(admin_view()["region"] == "Türkiye" and main_sql(f"SELECT count(*) FROM games WHERE home = '{PUBLIC}' AND region = 'Türkiye'") == games_here,
+    check(admin_view()["region"] == "Türkiye" and main_sql(f"SELECT count(*) FROM games WHERE home = '{MAIN_NAME}' AND region = 'Türkiye'") == games_here,
           "the games of the server take the new name of its region")
 
     check(change_setup(name="http://renamed.test")[0] == 200 and admin_view()["nodeName"] == "http://renamed.test", "a server alone renames itself")
     check(main_sql("SELECT count(*) FROM games WHERE home = 'http://renamed.test'") == games_here, "its games follow the name")
-    check(change_setup()[0] == 200 and admin_view()["nodeName"] == PUBLIC and admin_view()["region"] == "Default", "and everything goes back")
+    check(change_setup()[0] == 200 and admin_view()["nodeName"] == MAIN_NAME and admin_view()["region"] == "Default", "and everything goes back")
 
     return admin, path
 
@@ -3156,7 +3158,7 @@ def test_network(admin, path):
     status, body = network()
     key = body["key"]
     check(status == 200 and re.fullmatch(r"anteiku-net:[0-9a-f]{12}:[0-9a-f]{48}", key), "the setup made a network")
-    check([(member["name"], member["role"], member["status"]) for member in body["members"]] == [(PUBLIC, "main", "alive")], "the main is its first member")
+    check([(member["name"], member["role"], member["status"]) for member in body["members"]] == [(MAIN_NAME, "main", "alive")], "the main is its first member")
     check(network({"X-Anteiku-Admin": "0" * 16})[0] == 404, "the network page is part of the admin side")
 
     def join(body, base=BASE):
@@ -3166,7 +3168,16 @@ def test_network(admin, path):
     check(join({"key": key[:-1] + ("0" if key[-1] != "0" else "1"), "name": "n9.example.com"})[0] == 403, "a wrong key is refused")
     check(join({"key": "nothing", "name": "n9.example.com"})[0] == 403, "so is something that isn't a key")
     check(join({"key": key, "name": "bad name"})[0] == 400, "a name is a domain or an address")
-    check(join({"key": key, "name": PUBLIC})[0] == 409, "nobody joins under the name of the main")
+    check(join({"key": key, "name": MAIN_NAME})[0] == 409, "nobody joins under the name of the main")
+
+    # The join carries the keys of the network, a server outside a machine of a developer refuses plain HTTP
+    strict, strict_url = start_node(1, ANTEIKU_INSECURE_NETWORK="false")
+
+    try:
+        status, _, text = call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": "n1.example.com", "language": "en", "region": "Europe"}, base=strict_url)
+        check(status == 400 and json.loads(text)["error"] == "insecure_seed", "a seed over plain HTTP is refused")
+    finally:
+        stop_node(strict)
 
     node, node_url = start_node(0)
 
@@ -3183,7 +3194,7 @@ def test_network(admin, path):
         check(setup({**good, "key": key.replace(key[-6:], "000000")})[1].get("error") == "wrong_key", "the seed refuses a wrong key")
 
         status, body = setup(good)
-        check(status == 201 and [member["name"] for member in body["members"]] == [PUBLIC, node_url], "the node joins and learns the members")
+        check(status == 201 and [member["name"] for member in body["members"]] == [MAIN_NAME, node_url], "the node joins and learns the members")
         check(setup(good)[0] == 404, "a node joins once")
 
         # A node only runs games and the network, even this machine finds no panel or site on it
@@ -3193,7 +3204,7 @@ def test_network(admin, path):
         check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"}, base=node_url)[0] == 404, "no signing in on a node")
         check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={"X-Anteiku-Key": "nothing"}, base=node_url)[0] == 401, "games reach a node")
 
-        check([member["name"] for member in network()[1]["members"]] == [PUBLIC, node_url], "the main knows the node")
+        check([member["name"] for member in network()[1]["members"]] == [MAIN_NAME, node_url], "the main knows the node")
 
         status, _, text = call("POST", "/api/admin/setup", {"language": "tr", "public": True, "landing": True, "region": "Default", "name": "http://other.test"},
                                cookie=admin, extra={"X-Anteiku-Admin": path})
@@ -3234,7 +3245,7 @@ def test_network(admin, path):
 
             # The main hears of it only with gossip, which comes in the next step
             status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url}, base=node_url)
-            check(status == 200 and sorted(member["name"] for member in json.loads(text)["members"]) == sorted([PUBLIC, node_url, second_url]), "the first node keeps it")
+            check(status == 200 and sorted(member["name"] for member in json.loads(text)["members"]) == sorted([MAIN_NAME, node_url, second_url]), "the first node keeps it")
 
             # Gossip carries it to the main, which never saw it join
             def statuses():
@@ -3252,7 +3263,7 @@ def test_network(admin, path):
                 check(False, name)
 
             wait_until(lambda: statuses().get(second_url) == "alive", 10, "the main hears of a node that joined through another one")
-            check(statuses() == {PUBLIC: "alive", node_url: "alive", second_url: "alive"}, "every member is healthy")
+            check(statuses() == {MAIN_NAME: "alive", node_url: "alive", second_url: "alive"}, "every member is healthy")
             wait_until(lambda: next(member for member in network()[1]["members"] if member["name"] == second_url)["lastSeen"] > 0, 10, "then pings it itself")
 
             # A node that stops answering is suspect, then dead, the others don't vote, they only stop hearing it
@@ -3263,6 +3274,36 @@ def test_network(admin, path):
             # It comes back with a higher incarnation and everyone takes it
             second, _ = start_node_again(second, 1)
             wait_until(lambda: statuses()[second_url] == "alive", 15, "a node that came back is alive")
+
+            test_gossip_attacks(network, node_url)
+
+            # The admin takes the second node out: its name is never admitted again and the rest get a new key of gossip
+            old_key = main_sql("SELECT gossip_key FROM site_settings")
+            status, _, text = call("POST", "/api/admin/network/remove", {"name": second_url}, cookie=admin, extra={"X-Anteiku-Admin": path})
+            check(status == 200 and json.loads(text) == {"removed": second_url, "games": 0}, "the admin takes a node out")
+            new_key = main_sql("SELECT gossip_key FROM site_settings")
+            check(new_key != old_key and second_url not in statuses(), "the main has a new key and forgets the node")
+            check(node_sql("SELECT gossip_key FROM site_settings") == new_key, "the main hands the new key to the others at once")
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url}, extra={"X-Anteiku-Client": "203.0.113.7"})[2])["error"] == "name_removed",
+                  "a node that was taken out can't come back by joining")
+
+            def ask_key(name, secret):
+                now = int(time.time())
+                network_id = main_sql("SELECT network_id FROM site_settings")
+                proof = hmac.new(secret.encode(), f"{network_id}\n{name}\n{now}".encode(), hashlib.sha256).hexdigest()
+                status, _, text = call("POST", "/api/network/key", {"name": name, "time": now, "proof": proof})
+                return status, json.loads(text)
+
+            second_secret = subprocess.run(["psql", *ADMIN, "-d", NODE_DATABASES[1], "-tAc", "SELECT member_secret FROM site_settings"], check=True,
+                                           capture_output=True, text=True).stdout.strip()
+            check(ask_key(second_url, second_secret)[1].get("error") == "removed", "and it can't get the new key either")
+            status, body = ask_key(node_url, node_sql("SELECT member_secret FROM site_settings"))
+            check(status == 200 and body["gossipKey"] == new_key and second_url in body["removed"], "a node that was away asks for the key with its secret")
+            check(ask_key(node_url, "0" * 64)[1].get("error") == "wrong_proof", "a wrong secret gets nothing")
+
+            # Gossip goes on with the new key
+            seen = next(member for member in network()[1]["members"] if member["name"] == node_url)["lastSeen"]
+            wait_until(lambda: next(member for member in network()[1]["members"] if member["name"] == node_url)["lastSeen"] > seen, 10, "gossip goes on with the new key")
         finally:
             stop_node(second)
 
@@ -3425,7 +3466,7 @@ def test_quotas(admin, node_url, homes):
 
     # Every server writes the row of the account for itself, ScyllaDB gives it to everyone
     wait_until(lambda: usage_rows().get(node_url) == node_used, "the home writes its row")
-    check(usage_rows().get(PUBLIC) == main_used, "the main writes its own row")
+    check(usage_rows().get(MAIN_NAME) == main_used, "the main writes its own row")
     wait_until(lambda: account_used(local) == node_used + main_used, "a server counts what the account keeps on the others")
     check(account_used(remote) == node_used + main_used, "so does the home")
 
@@ -3463,6 +3504,57 @@ def test_quotas(admin, node_url, homes):
     check(call("GET", "/api/network/usage", base=node_url)[0] == 404, "the main doesn't collect usage over HTTP anymore")
 
 
+def gossip_packet(message):
+    # Signed as a member signs it, with the key of gossip and the time
+    network_id = main_sql("SELECT network_id FROM site_settings")
+    gossip_key = main_sql("SELECT gossip_key FROM site_settings")
+    body = json.dumps({**message, "ts": int(time.time() * 1000)}).encode()
+    return hmac.new(gossip_key.encode(), network_id.encode() + body, hashlib.sha256).digest()[:16] + body
+
+
+def test_gossip_attacks(network, node_url):
+    def members():
+        return {member["name"]: member["status"] for member in network()[1]["members"]}
+
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sender.settimeout(1)
+
+    try:
+        # Even with the key of gossip nobody can make up a member, the main has to sign it
+        fake = {"n": "http://evil.test", "r": "node", "g": "Europe", "p": 9999, "s": "alive", "i": 1}
+        forged = {**fake, "n": "http://forged.test", "c": {"name": "http://forged.test", "role": "node", "region": "Europe", "issued": 1, "signature": "00" * 64}}
+        sender.sendto(gossip_packet({"t": "sync", "f": "http://evil.test", "x": [fake, forged]}), ("127.0.0.1", GOSSIP_PORT))
+
+        # One member alone can't take another down
+        sender.sendto(gossip_packet({"t": "sync", "f": "http://evil.test", "x": [{"n": node_url, "r": "node", "g": "Europe", "p": 0, "s": "dead", "i": 2 ** 62}]}),
+                      ("127.0.0.1", GOSSIP_PORT))
+        time.sleep(3)
+        known = members()
+        check("http://evil.test" not in known and "http://forged.test" not in known, "a member without a certificate of the main is ignored")
+        check(known[node_url] == "alive", "one member can't call another dead")
+
+    finally:
+        sender.close()
+
+    # The same packet twice is a replay, the first ping gets an answer and the copy doesn't, a fresh socket hears only these
+    pinger = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    pinger.settimeout(1)
+
+    try:
+        ping = gossip_packet({"t": "ping", "q": 7, "f": "http://evil.test"})
+        pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
+        check(json.loads(pinger.recvfrom(2048)[0][16:])["t"] == "ack", "a signed ping gets an answer")
+        pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
+
+        try:
+            pinger.recvfrom(2048)
+            check(False, "a replayed packet is ignored")
+        except socket.timeout:
+            pass
+    finally:
+        pinger.close()
+
+
 def start_node_again(process, index):
     # The same database and folder, only the process is new
     port = PORT + 10 * (index + 1)
@@ -3489,6 +3581,7 @@ def main():
         "DATABASE_URL": f"postgresql://postgres@localhost:5432/{DATABASE}",
         "ANTEIKU_PORT": str(PORT),
         "ANTEIKU_PUBLIC_URL": PUBLIC,
+        "ANTEIKU_NODE_NAME": MAIN_NAME,
         "GOOGLE_CLIENT_ID": CLIENT_ID,
         "GOOGLE_CLIENT_SECRET": "test-secret",
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
@@ -3507,6 +3600,7 @@ def main():
         "ANTEIKU_TCP_PORT": str(TCP_PORT),
         "ANTEIKU_UDP_PORT": str(UDP_PORT),
         "ANTEIKU_GOSSIP_PORT": str(GOSSIP_PORT),
+        "ANTEIKU_INSECURE_NETWORK": "true",  # Every server of the tests is plain HTTP on this machine
         "ANTEIKU_SCYLLA_HOSTS": "127.0.0.1" if WITH_SCYLLA else "",
         "ANTEIKU_SCYLLA_PORT": str(SCYLLA_PORT),
         "ANTEIKU_SCYLLA_KEYSPACE": SCYLLA_KEYSPACE,

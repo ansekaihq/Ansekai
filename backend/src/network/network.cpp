@@ -3,14 +3,18 @@
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/network/gossip.hpp"
+#include "anteiku/network/homes.hpp"
 #include "anteiku/site/site.hpp"
 
 #include <curl/curl.h>
 #include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <expected>
 #include <iostream>
 #include <memory>
@@ -41,6 +45,9 @@ constexpr std::size_t kSecretBytes = 24;                 // 48 letters of hex
 constexpr std::size_t kGossipKeyBytes = 32;
 constexpr std::size_t kMaxRegion = 40;
 constexpr std::size_t kTicketKeySize = 64; // An Ed25519 public key as hex
+constexpr std::size_t kMemberSecretBytes = 32;
+constexpr std::string_view kCertificatePrefix = "anteiku-member";
+constexpr int64_t kMaxProofAge = 60; // Seconds, a proof of a member is good for this long
 constexpr const char *kDefaultRegion = "Default";
 constexpr std::size_t kMaxName = 253;                    // The longest domain
 constexpr long kTimeoutSeconds = 10;
@@ -142,10 +149,15 @@ namespace
     {
         json members = json::array();
 
-        for (const auto &row : database.query("SELECT name, role, to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), gossip_port, region "
+        for (const auto &row : database.query("SELECT name, role, to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), gossip_port, region, certificate "
                                               "FROM network_members ORDER BY role, joined_at, name"))
         {
-            members.push_back({{"name", *row[0]}, {"role", *row[1]}, {"joinedAt", *row[2]}, {"gossipPort", std::stoi(*row[3])}, {"region", *row[4]}});
+            members.push_back({{"name", *row[0]},
+                               {"role", *row[1]},
+                               {"joinedAt", *row[2]},
+                               {"gossipPort", std::stoi(*row[3])},
+                               {"region", *row[4]},
+                               {"certificate", json::parse(*row[5], nullptr, false)}});
         }
 
         return members;
@@ -204,7 +216,9 @@ namespace
             json answer = json::parse(text, nullptr, false);
 
             if (status == 200 && answer.is_object() && answer.value("network", "") == key.id && answer.contains("members") && answer["members"].is_array() &&
-                answer.value("gossipKey", "").size() == kGossipKeyBytes * 2 && answer.value("ticketKey", "").size() == kTicketKeySize)
+                answer.value("gossipKey", "").size() == kGossipKeyBytes * 2 && answer.value("ticketKey", "").size() == kTicketKeySize &&
+                answer.contains("certificate") && anteiku::network::certified(answer["certificate"], name, "node", region, answer.value("ticketKey", "")) &&
+                answer.value("memberSecret", "").size() == kMemberSecretBytes * 2)
             {
                 return answer;
             }
@@ -236,8 +250,9 @@ namespace
         Transaction transaction(database);
 
         auto rows = database.query("UPDATE site_settings SET setup_done = true, role = 'node', language = $1, network_id = $2, network_secret = $3, node_name = $4, "
-                                   "gossip_key = $5, region = $6, ticket_public = $7 WHERE setup_done = false RETURNING id",
-                                   {language, key.id, key.secret, name, answer["gossipKey"].get<std::string>(), region, answer["ticketKey"].get<std::string>()});
+                                   "gossip_key = $5, region = $6, ticket_public = $7, certificate = $8, member_secret = $9 WHERE setup_done = false RETURNING id",
+                                   {language, key.id, key.secret, name, answer["gossipKey"].get<std::string>(), region, answer["ticketKey"].get<std::string>(),
+                                    answer["certificate"].dump(), answer["memberSecret"].get<std::string>()});
 
         if (rows.empty())
         {
@@ -249,11 +264,16 @@ namespace
             std::string member_name = member.is_object() ? text_field(member, "name") : "";
             std::string role = member.is_object() ? text_field(member, "role") : "";
 
-            if (valid_name(member_name) && (role == "main" || role == "node"))
+            // Only members the main signed, a seed that lies about the list can't slip one in
+            std::string member_region = member.is_object() ? text_field(member, "region") : "";
+            const json certificate = member.is_object() && member.contains("certificate") ? member["certificate"] : json();
+
+            if (valid_name(member_name) && (role == "main" || role == "node") &&
+                anteiku::network::certified(certificate, member_name, role, member_region, answer["ticketKey"].get<std::string>()))
             {
-                database.query("INSERT INTO network_members (name, role, gossip_port, region) VALUES ($1, $2, $3::int, $4) "
-                               "ON CONFLICT (name) DO UPDATE SET role = $2, gossip_port = $3::int, region = $4",
-                               {member_name, role, std::to_string(port_field(member, "gossipPort")), text_field(member, "region")});
+                database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate) VALUES ($1, $2, $3::int, $4, $5) "
+                               "ON CONFLICT (name) DO UPDATE SET role = $2, gossip_port = $3::int, region = $4, certificate = $5",
+                               {member_name, role, std::to_string(port_field(member, "gossipPort")), member_region, certificate.dump()});
             }
         }
 
@@ -264,13 +284,28 @@ namespace
     }
 
     // A member admits a new one that shows the key, any member can do it so a seed doesn't have to be the main
-    Response join(const Request &request)
+    Response join(const Request &request, const Config &config)
     {
         auto settings = anteiku::site::settings();
 
         if (!settings->setup_done || settings->network_id.empty())
         {
             return error_response(404, "not_found");
+        }
+
+        // Only the main signs members, a node passes the join on, so any member still works as a seed
+        if (settings->role == "node")
+        {
+            auto main = anteiku::db::thread_connection().query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1");
+
+            if (main.empty())
+            {
+                return error_response(503, "main_unreachable");
+            }
+
+            auto [status, text] = post_json(anteiku::network::url_of(*main.front()[0]) + "/api/network/join", std::string(request.body));
+
+            return status == 0 ? error_response(503, "main_unreachable") : Response{.status = static_cast<int>(status), .body = text};
         }
 
         json body = json::parse(request.body, nullptr, false);
@@ -293,6 +328,11 @@ namespace
             return error_response(400, "invalid_name");
         }
 
+        if (!anteiku::network::allowed_address(name, config))
+        {
+            return error_response(400, "insecure_name");
+        }
+
         std::string region = text_field(body, "region").empty() ? kDefaultRegion : anteiku::network::clean_region(text_field(body, "region"));
 
         if (region.empty())
@@ -302,24 +342,39 @@ namespace
 
         auto &database = anteiku::db::thread_connection();
 
+        if (!database.query("SELECT 1 FROM network_removed WHERE name = $1", {name}).empty())
+        {
+            return error_response(409, "name_removed");
+        }
+
+        // The member proves who it is to the main with this secret later, like when the key of gossip changes
+        std::string certificate = anteiku::network::certify(settings->ticket_private, name, "node", region);
+        std::string secret = anteiku::auth::random_token(kMemberSecretBytes);
+
         // A node that comes back under its old name is the same node, a main can't be taken over by name
         uint16_t gossip_port = port_field(body, "gossipPort");
         auto rows = name == settings->node_name ? anteiku::db::Rows{}
-                                                : database.query("INSERT INTO network_members (name, role, gossip_port, region) VALUES ($1, 'node', $2::int, $3) "
-                                                                 "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', region = $3, "
+                                                : database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret) "
+                                                                 "VALUES ($1, 'node', $2::int, $3, $4, $5) "
+                                                                 "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', region = $3, certificate = $4, secret = $5, "
                                                                  "gossip_port = CASE WHEN $2::int = 0 THEN network_members.gossip_port ELSE $2::int END "
                                                                  "WHERE network_members.role = 'node' RETURNING name",
-                                                                 {name, std::to_string(gossip_port), region});
+                                                                 {name, std::to_string(gossip_port), region, certificate, secret});
 
         if (rows.empty())
         {
             return error_response(409, "name_taken");
         }
 
-        anteiku::network::gossip::admit(name, "node", region, gossip_port);
+        anteiku::network::gossip::admit(name, "node", region, gossip_port, certificate);
 
         // The answer goes only to a server that showed the key, the key of gossip lets it talk to the others
-        return {.body = json{{"network", settings->network_id}, {"gossipKey", settings->gossip_key}, {"ticketKey", settings->ticket_public}, {"members", members_json(database)}}
+        return {.body = json{{"network", settings->network_id},
+                             {"gossipKey", settings->gossip_key},
+                             {"ticketKey", settings->ticket_public},
+                             {"certificate", json::parse(certificate)},
+                             {"memberSecret", secret},
+                             {"members", members_json(database)}}
                             .dump()};
     }
 
@@ -344,6 +399,7 @@ namespace
             member["status"] = found != health.end() ? found->second.status : "unknown";
             member["lastSeen"] = found != health.end() ? found->second.last_seen : 0;
             member.erase("gossipPort");
+            member.erase("certificate");
         }
 
         return {.body = json{{"network", settings->network_id},
@@ -412,7 +468,178 @@ namespace
         transaction.commit();
         anteiku::site::load(database);
 
+        // A new name or region needs a new certificate, gossip carries it with the news
+        anteiku::network::certify_members(database);
+
         return {.body = "{}"};
+    }
+
+    std::string proof_of(const std::string &secret, const std::string &network, const std::string &name, int64_t time)
+    {
+        std::string text = network + "\n" + name + "\n" + std::to_string(time);
+        unsigned char out[EVP_MAX_MD_SIZE];
+        unsigned int size = 0;
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string hex;
+
+        HMAC(EVP_sha256(), secret.data(), static_cast<int>(secret.size()), reinterpret_cast<const unsigned char *>(text.data()), text.size(), out, &size);
+
+        for (unsigned int index = 0; index < size; index++)
+        {
+            hex += kHex[out[index] >> 4];
+            hex += kHex[out[index] & 15];
+        }
+
+        return hex;
+    }
+
+    int64_t now_seconds()
+    {
+        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+
+    json removed_names(Database &database)
+    {
+        json names = json::array();
+
+        for (const auto &row : database.query("SELECT name FROM network_removed ORDER BY removed_at"))
+        {
+            names.push_back(*row[0]);
+        }
+
+        return names;
+    }
+
+    // A new key of gossip and the names that are out, from the main, on a node
+    void take_key(Database &database, const std::string &gossip_key, const json &removed)
+    {
+        Transaction transaction(database);
+
+        database.query("UPDATE site_settings SET gossip_key = $1", {gossip_key});
+
+        for (const auto &name : removed)
+        {
+            if (name.is_string())
+            {
+                database.query("INSERT INTO network_removed (name) VALUES ($1) ON CONFLICT DO NOTHING", {name.get<std::string>()});
+                database.query("DELETE FROM network_members WHERE name = $1", {name.get<std::string>()});
+                anteiku::network::gossip::forget(name.get<std::string>());
+            }
+        }
+
+        transaction.commit();
+        anteiku::site::load(database);
+    }
+
+    // The main tells a node about a new key at once, a node that was away asks for it itself
+    Response node_rekey(const Request &request)
+    {
+        auto ticket = anteiku::network::homes::read_ticket(request);
+        json body = json::parse(request.body, nullptr, false);
+
+        if (anteiku::site::settings()->role != "node" || !ticket || ticket->user != "-" || ticket->game != "-")
+        {
+            return error_response(404, "not_found");
+        }
+
+        if (!body.is_object() || text_field(body, "gossipKey").size() != kGossipKeyBytes * 2 || !body.contains("removed") || !body["removed"].is_array())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        take_key(anteiku::db::thread_connection(), text_field(body, "gossipKey"), body["removed"]);
+
+        return {.body = "{}"};
+    }
+
+    // A member asks the main for the key of gossip, it proves who it is with the secret it got when it joined
+    Response member_key(const Request &request)
+    {
+        auto settings = anteiku::site::settings();
+        json body = json::parse(request.body, nullptr, false);
+
+        if (settings->role != "main" || settings->network_id.empty())
+        {
+            return error_response(404, "not_found");
+        }
+
+        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("time") || !body["time"].is_number_integer())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string name = text_field(body, "name");
+        int64_t time = body["time"].get<int64_t>();
+        auto &database = anteiku::db::thread_connection();
+
+        if (!database.query("SELECT 1 FROM network_removed WHERE name = $1", {name}).empty())
+        {
+            return error_response(403, "removed");
+        }
+
+        auto rows = database.query("SELECT secret FROM network_members WHERE name = $1 AND secret <> ''", {name});
+
+        if (rows.empty() || std::abs(time - now_seconds()) > kMaxProofAge || !same(text_field(body, "proof"), proof_of(*rows.front()[0], settings->network_id, name, time)))
+        {
+            return error_response(403, "wrong_proof");
+        }
+
+        return {.body = json{{"gossipKey", settings->gossip_key}, {"removed", removed_names(database)}}.dump()};
+    }
+
+    // The admin takes a member out: its name is never admitted again and everyone else gets a new key of gossip
+    Response admin_remove(const Request &request)
+    {
+        if (!anteiku::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+        std::string name = body.is_object() ? text_field(body, "name") : "";
+        auto settings = anteiku::site::settings();
+        auto &database = anteiku::db::thread_connection();
+
+        if (name.empty() || name == settings->node_name)
+        {
+            return error_response(400, "invalid_name");
+        }
+
+        if (database.query("SELECT 1 FROM network_members WHERE name = $1", {name}).empty())
+        {
+            return error_response(404, "member_not_found");
+        }
+
+        std::string gossip_key = anteiku::auth::random_token(kGossipKeyBytes);
+
+        {
+            Transaction transaction(database);
+
+            database.query("INSERT INTO network_removed (name) VALUES ($1) ON CONFLICT DO NOTHING", {name});
+            database.query("DELETE FROM network_members WHERE name = $1", {name});
+            database.query("UPDATE site_settings SET gossip_key = $1", {gossip_key});
+            transaction.commit();
+        }
+
+        anteiku::site::load(database);
+        anteiku::network::gossip::forget(name);
+
+        json push = {{"gossipKey", gossip_key}, {"removed", removed_names(database)}};
+
+        for (const auto &row : database.query("SELECT name FROM network_members WHERE role = 'node'"))
+        {
+            auto answer = anteiku::network::homes::call_member(*row[0], "POST", "/api/network/rekey", push.dump(), "application/json",
+                                                               anteiku::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60)));
+
+            if (!answer || answer->status != 200)
+            {
+                std::cerr << *row[0] << " didn't take the new key of gossip now, it asks for it by itself" << std::endl;
+            }
+        }
+
+        auto games = database.query("SELECT count(*) FROM games WHERE home = $1", {name});
+
+        return {.body = json{{"removed", name}, {"games", std::stoll(*games.front()[0])}}.dump()};
     }
 
     // Members that joined stay, only a new member needs the new key
@@ -461,6 +688,120 @@ std::string anteiku::network::clean_region(const std::string &text)
 }
 
 /**
+ * A certificate of the main for a member
+ */
+std::string anteiku::network::certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region)
+{
+    int64_t issued = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::string text = std::string(kCertificatePrefix) + "\n" + name + "\n" + role + "\n" + region + "\n" + std::to_string(issued);
+
+    return json{{"name", name}, {"role", role}, {"region", region}, {"issued", issued}, {"signature", anteiku::auth::sign(private_key, text)}}.dump();
+}
+
+/**
+ * Is it a certificate of the main for exactly this member
+ */
+bool anteiku::network::certified(const json &certificate, const std::string &name, const std::string &role, const std::string &region, const std::string &public_key)
+{
+    if (!certificate.is_object() || certificate.value("name", "") != name || certificate.value("role", "") != role || certificate.value("region", "") != region ||
+        !certificate.contains("issued") || !certificate["issued"].is_number_integer() || public_key.empty())
+    {
+        return false;
+    }
+
+    std::string text = std::string(kCertificatePrefix) + "\n" + name + "\n" + role + "\n" + region + "\n" + std::to_string(certificate["issued"].get<int64_t>());
+
+    return anteiku::auth::verify_signature(public_key, text, certificate.value("signature", ""));
+}
+
+/**
+ * Plain HTTP only when .env allows it
+ */
+bool anteiku::network::allowed_address(std::string_view name, const Config &config)
+{
+    return config.insecure_network || !name.starts_with("http://");
+}
+
+/**
+ * Sign the members of the main that have no certificate for their name, role and region
+ */
+void anteiku::network::certify_members(Database &database)
+{
+    auto settings = anteiku::site::settings();
+
+    for (const auto &row : database.query("SELECT name, role, region, certificate FROM network_members"))
+    {
+        if (certified(json::parse(*row[3], nullptr, false), *row[0], *row[1], *row[2], settings->ticket_public))
+        {
+            continue;
+        }
+
+        std::string certificate = certify(settings->ticket_private, *row[0], *row[1], *row[2]);
+
+        database.query("UPDATE network_members SET certificate = $1 WHERE name = $2", {certificate, *row[0]});
+
+        if (*row[0] == settings->node_name)
+        {
+            database.query("UPDATE site_settings SET certificate = $1", {certificate});
+        }
+    }
+
+    anteiku::site::load(database);
+}
+
+/**
+ * Ask the main for the key of gossip
+ */
+void anteiku::network::refresh_key(Database &database)
+{
+    auto settings = anteiku::site::settings();
+
+    if (settings->role != "node" || settings->member_secret.empty())
+    {
+        return;
+    }
+
+    auto main = database.query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1");
+
+    if (main.empty())
+    {
+        return;
+    }
+
+    int64_t time = now_seconds();
+    json body = {{"name", settings->node_name}, {"time", time}, {"proof", proof_of(settings->member_secret, settings->network_id, settings->node_name, time)}};
+    auto [status, text] = post_json(url_of(*main.front()[0]) + "/api/network/key", body.dump());
+    json answer = json::parse(text, nullptr, false);
+
+    if (status == 403 && answer.is_object() && answer.value("error", "") == "removed")
+    {
+        std::cerr << "the main took this server out of the network" << std::endl;
+        return;
+    }
+
+    if (status != 200 || !answer.is_object() || text_field(answer, "gossipKey").size() != kGossipKeyBytes * 2 || !answer.contains("removed") || !answer["removed"].is_array())
+    {
+        return;
+    }
+
+    // Only what is new here, most minutes nothing changed
+    json removed = json::array();
+
+    for (const auto &name : answer["removed"])
+    {
+        if (name.is_string() && database.query("SELECT 1 FROM network_removed WHERE name = $1", {name.get<std::string>()}).empty())
+        {
+            removed.push_back(name);
+        }
+    }
+
+    if (text_field(answer, "gossipKey") != settings->gossip_key || !removed.empty())
+    {
+        take_key(database, text_field(answer, "gossipKey"), removed);
+    }
+}
+
+/**
  * Give a main from before networks its network, join one from .env
  */
 void anteiku::network::start(Database &database, const Config &config)
@@ -499,6 +840,13 @@ void anteiku::network::start(Database &database, const Config &config)
         // Games from before regions were always here
         database.query("UPDATE games SET home = $1, region = (SELECT region FROM site_settings) WHERE home = ''", {settings->node_name});
         anteiku::site::load(database);
+
+        // The main signs every member it already trusts, a network from before certificates gets them here
+        if (settings->role == "main")
+        {
+            certify_members(database);
+        }
+
         return;
     }
 
@@ -517,8 +865,16 @@ void anteiku::network::start(Database &database, const Config &config)
         return;
     }
 
+    auto seeds = split_seeds(config.network_seeds);
+
+    if (!allowed_address(name, config) || !std::ranges::all_of(seeds, [&config](const std::string &seed) { return allowed_address(seed, config); }))
+    {
+        std::cerr << "members talk over HTTPS, ANTEIKU_INSECURE_NETWORK=true allows plain HTTP on a machine of a developer" << std::endl;
+        return;
+    }
+
     std::string region = anteiku::network::clean_region(config.region.empty() ? kDefaultRegion : config.region);
-    auto answer = join_through(split_seeds(config.network_seeds), *key, name, region, config.gossip_port);
+    auto answer = join_through(seeds, *key, name, region, config.gossip_port);
 
     if (!answer)
     {
@@ -549,9 +905,12 @@ void anteiku::network::create(Database &database, const Config &config, const st
                    "WHERE network_id = ''",
                    {anteiku::auth::random_token(kIdBytes), anteiku::auth::random_token(kSecretBytes), name, anteiku::auth::random_token(kGossipKeyBytes), chosen,
                     keys.private_key, keys.public_key});
-    database.query("INSERT INTO network_members (name, role, gossip_port, region) VALUES ($1, 'main', $2::int, $3) "
-                   "ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int, region = $3",
-                   {name, std::to_string(config.gossip_port), chosen});
+    std::string certificate = certify(keys.private_key, name, "main", chosen);
+
+    database.query("UPDATE site_settings SET certificate = $1", {certificate});
+    database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate) VALUES ($1, 'main', $2::int, $3, $4) "
+                   "ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int, region = $3, certificate = $4",
+                   {name, std::to_string(config.gossip_port), chosen, certificate});
 
     // Games made before the setup were always here
     database.query("UPDATE games SET home = $1, region = $2 WHERE home = ''", {name, chosen});
@@ -581,6 +940,17 @@ Response anteiku::network::setup_node(const json &body, const Config &config)
         return error_response(400, "invalid_seed");
     }
 
+    // The join carries the keys of the network, they never travel in plain text
+    if (!allowed_address(name, config))
+    {
+        return error_response(400, "insecure_name");
+    }
+
+    if (!std::ranges::all_of(seeds, [&config](const std::string &seed) { return allowed_address(seed, config); }))
+    {
+        return error_response(400, "insecure_seed");
+    }
+
     std::string region = clean_region(text_field(body, "region"));
 
     if (region.empty())
@@ -606,9 +976,12 @@ Response anteiku::network::setup_node(const json &body, const Config &config)
 /**
  * Add the routes of /api/network
  */
-void anteiku::network::add_routes(Router &router)
+void anteiku::network::add_routes(Router &router, const Config &config)
 {
-    router.add("POST", "/api/network/join", [](const Request &request) { return join(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/network/join", [&config](const Request &request) { return join(request, config); }, RouteMode::Blocking);
+    router.add("POST", "/api/network/key", [](const Request &request) { return member_key(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/network/rekey", [](const Request &request) { return node_rekey(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/remove", [](const Request &request) { return admin_remove(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/network", [](const Request &request) { return admin_network(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/rotate", [](const Request &request) { return admin_rotate(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/setup", [](const Request &request) { return admin_setup(request); }, RouteMode::Blocking);

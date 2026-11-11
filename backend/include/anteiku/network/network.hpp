@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <string>
+#include <string_view>
 
 namespace anteiku::network
 {
@@ -24,9 +25,24 @@ namespace anteiku::network
     // A region as people write it, like Europe or Türkiye (İstanbul), empty means that it can't be one
     std::string clean_region(const std::string &text);
 
+    // A certificate of the main for a member as JSON text: its name, role and region with the time, signed with the private key of tickets
+    std::string certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region);
+
+    // Is it a certificate of the main for exactly this member, a member nobody signed is no member
+    bool certified(const nlohmann::json &certificate, const std::string &name, const std::string &role, const std::string &region, const std::string &public_key);
+
+    // Members talk over HTTPS, plain HTTP only when .env allows it for a machine of a developer
+    bool allowed_address(std::string_view name, const core::Config &config);
+
+    // On the main: sign every member whose certificate is missing or old, like after its region got a new name
+    void certify_members(db::Database &database);
+
+    // On a node: ask the main for the key of gossip and the names it took out, the secret of this node proves who asks
+    void refresh_key(db::Database &database);
+
     // The setup of a node: join through a seed and keep what it tells, the body is the one of the setup page
     http::Response setup_node(const nlohmann::json &body, const core::Config &config);
 
-    // Add the routes of /api/network and of the network page of the admin side
-    void add_routes(http::Router &router);
+    // Add the routes of /api/network and of the network page of the admin side, the config must live as long as the router
+    void add_routes(http::Router &router, const core::Config &config);
 } // namespace anteiku::network

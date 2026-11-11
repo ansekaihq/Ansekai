@@ -31,7 +31,9 @@ ANTEIKU_NETWORK_SEEDS=example.com,n1.example.com
 ANTEIKU_NODE_NAME=n3.example.com
 ```
 
-4. The node calls one of the seeds, shows the key and gets the list of members back. It writes the list to its own database.
+4. The node calls one of the seeds and shows the key. A seed that is a node passes the join on to the main, **only the main admits**. The main signs a **certificate** for the new member (its name, role, region and the time) with the key only it has, gives it a secret to prove who it is later, and answers with the list of members. The node keeps only members whose certificate is right.
+
+Members talk over HTTPS: the join carries the keys of the network. A name or a seed with `http://` is refused unless `ANTEIKU_INSECURE_NETWORK=true`, which is only for a machine of a developer.
 
 
 A node joins **once in its life**. After a restart it tries the members it remembers, one that answers is enough, and it learns everything that changed while it was down. Seeds are only the first door, they don't have to stay alive. A node that was off for so long that every address it knows is gone falls back to the seeds of `.env`.
@@ -142,11 +144,13 @@ Match rooms will run close to the players in any region and keep nothing:
 
 ## Security
 
-- Members talk over TLS, the network key admits new members.
-- Any member can admit a new one. If a member is taken over, the key is too, so the key can be rotated from the admin side.
-- Tickets are signed with an **Ed25519 key that only the main has**, members get its public half when they join. A member that is taken over can't sign a ticket, and a ticket opens one game on one member for a short time.
-- Gossip packets are signed with the gossip key that every member has. A member that is taken over can lie about who is alive, it can't reach games of other members.
-- A stricter version where a new member needs the signature of several others can come later.
+- Members talk over HTTPS, the network key admits new members and only the main admits them. The key can be rotated from the admin side.
+- Tickets and certificates are signed with an **Ed25519 key that only the main has**, members get its public half when they join. A member that is taken over can't sign either.
+- **Gossip takes no member without a certificate of the main**, and no new role or region of a member without a new one. Knowing the key of gossip isn't enough to slip a server into the network and have games placed on it.
+- **One member can't take another down.** News that a member is suspect or dead counts only when two members said it within 30 seconds, or when this server saw it itself.
+- **Replays don't count.** Packets carry their time and are dropped after 60 seconds, a packet that comes twice is dropped at once.
+- **The admin can take a member out.** Its name is never admitted again, everyone else gets a new key of gossip at once, and a member that was away asks the main for it with the secret of its join. The member that is out never gets it. Its games stay on it and can't be reached.
+- Gossip packets are signed but not encrypted, someone on the path can see the map of the network: names, regions and ports.
 
 ## Order of work
 

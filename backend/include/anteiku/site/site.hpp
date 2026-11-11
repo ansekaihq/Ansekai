@@ -30,6 +30,8 @@ namespace anteiku::site
         std::string region;
         std::string ticket_public;
         std::string ticket_private; // Only the main has it
+        std::string certificate;    // JSON, signed by the main
+        std::string member_secret;  // Only on a node, it proves to the main who this server is
     };
 
     // Read the settings from the database, it runs at start and after every change

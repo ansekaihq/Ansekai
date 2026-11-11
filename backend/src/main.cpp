@@ -75,7 +75,7 @@ int main()
         server.router().set_gate(anteiku::site::gate);
 
         anteiku::site::add_routes(server.router(), config);
-        anteiku::network::add_routes(server.router());
+        anteiku::network::add_routes(server.router(), config);
         anteiku::network::homes::add_routes(server.router());
 
         // The panel of the main reaches games on other servers through their homes
