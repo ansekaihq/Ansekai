@@ -212,32 +212,32 @@
   gap: 0.5rem;
 }
 
-/* A region is a quiet card: its name, its ping, its health, and a check when it is picked */
+/* A region is a quiet card without a frame, the picked one takes a light tint of the brand */
 .regions button {
   position: relative;
   display: flex;
   align-items: center;
-  padding: 0.7rem 2.4rem 0.7rem 0.9rem;
-  border: 1px solid var(--line);
+  padding: 0.75rem 2.4rem 0.75rem 0.95rem;
+  border: 0;
   border-radius: 1rem;
-  background: var(--card);
+  background: var(--page);
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 160ms ease;
+  transition: background 160ms ease;
 }
 
 .regions button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--brand) 40%, var(--line));
+  background: #ede8df;
 }
 
 .regions button[aria-checked="true"] {
-  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 12%, var(--card));
 }
 
 .regions button:disabled {
-  background: var(--page);
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
@@ -336,18 +336,16 @@
   place-items: center;
   width: 1.1rem;
   height: 1.1rem;
-  border: 1px solid var(--line);
   border-radius: 50%;
+  background: #ddd6cc;
   color: transparent;
   transform: translateY(-50%);
   transition:
     background 180ms ease,
-    border-color 180ms ease,
     color 180ms ease;
 }
 
 .regions button[aria-checked="true"] .check {
-  border-color: var(--brand);
   background: var(--brand);
   color: #fff;
 }
