@@ -56,7 +56,6 @@ function healthOf(region: Region) {
   return region.healthy === 0 ? "down" : region.healthy < region.servers ? "partial" : "healthy";
 }
 
-const shownServers = 6; // A region with more servers shows this many bars and the number
 const pingRounds = 3; // The best of a few, after one that opens the connection
 const closestMargin = 10; // Milliseconds
 
@@ -88,15 +87,6 @@ async function timePing(probe: string): Promise<number | null> {
 
 function speedOf(ping: number) {
   return ping < 80 ? "fast" : ping < 180 ? "ok" : "slow";
-}
-
-function Globe() {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z" />
-    </svg>
-  );
 }
 
 // The dialog element covers the whole screen behind its box, a click outside the box is a click on the backdrop
@@ -212,9 +202,6 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
                     data-health={healthOf(item)}
                     onClick={() => setRegion(item.name)}
                   >
-                    <span className={styles.regionIcon}>
-                      <Globe />
-                    </span>
                     <span className={styles.regionText}>
                       <span className={styles.regionName}>
                         <b>{item.name}</b>
@@ -229,11 +216,6 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
                         <i className={styles.dot} aria-hidden="true" />
                         {serversOf(item)}
                       </small>
-                      <span className={styles.bars} aria-hidden="true">
-                        {Array.from({ length: Math.min(item.servers, shownServers) }, (_, index) => (
-                          <i key={index} data-up={index < item.healthy || undefined} />
-                        ))}
-                      </span>
                     </span>
                     <span className={styles.check} aria-hidden="true">
                       <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
