@@ -54,7 +54,7 @@ namespace
     {
         bool remote = !game.home.empty() && game.home != anteiku::site::settings()->node_name;
 
-        return {{"id", game.id}, {"name", game.name}, {"genre", game.genre}, {"createdAt", game.created_at}, {"region", game.region},
+        return {{"id", game.id}, {"name", game.name}, {"createdAt", game.created_at}, {"region", game.region},
                 {"pending", game.state == "pending"}, {"down", remote && anteiku::network::homes::down(game.home)}};
     }
 
@@ -135,16 +135,10 @@ namespace
         }
 
         std::string name = clean_name(text_field(body, "name"));
-        std::string genre = text_field(body, "genre");
 
         if (name.empty() || name.size() > kMaxNameSize)
         {
             return error_response(400, "invalid_name");
-        }
-
-        if (!anteiku::games::known_genre(genre))
-        {
-            return error_response(400, "invalid_genre");
         }
 
         // The region is picked once, the game stays on a server of it for life
@@ -159,7 +153,7 @@ namespace
         Game game;
         anteiku::db::Transaction transaction(database);
 
-        switch (anteiku::games::create_game(database, user->id, name, genre, game))
+        switch (anteiku::games::create_game(database, user->id, name, game))
         {
         case CreateGame::NameTaken:
             return error_response(409, "name_taken");
@@ -212,7 +206,6 @@ namespace
 
         json body = {{"id", game->id},
                      {"name", game->name},
-                     {"genre", game->genre},
                      {"createdAt", game->created_at},
                      {"region", *anteiku::db::thread_connection().query("SELECT region FROM games WHERE id = $1", {game->id}).front()[0]},
                      {"apiKey", game->api_key},

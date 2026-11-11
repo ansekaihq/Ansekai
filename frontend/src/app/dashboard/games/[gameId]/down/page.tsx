@@ -23,9 +23,7 @@ async function Down({ params }: { params: Promise<{ gameId: string }> }) {
   return (
     <>
       <h1 className={styles.title}>{game.name}</h1>
-      <p className={styles.subtitle}>
-        {game.genre} · {game.region}
-      </p>
+      <p className={styles.subtitle}>{game.region}</p>
 
       <div className={styles.downCard} role="status">
         {game.pending ? (

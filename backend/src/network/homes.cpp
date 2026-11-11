@@ -240,9 +240,9 @@ namespace
         store_user(database, body["owner"]);
 
         // A retry after a lost answer finds the game already here
-        database.query("INSERT INTO games (id, owner_id, name, genre, created_at, api_key, home, region) VALUES ($1, $2, $3, $4, $5::timestamptz, $6, $7, $8) "
+        database.query("INSERT INTO games (id, owner_id, name, created_at, api_key, home, region) VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7) "
                        "ON CONFLICT (id) DO NOTHING",
-                       {ticket->game, ticket->user, text_field(game, "name"), text_field(game, "genre"), text_field(game, "createdAt"),
+                       {ticket->game, ticket->user, text_field(game, "name"), text_field(game, "createdAt"),
                         text_field(game, "apiKey"), settings->node_name, text_field(game, "region")});
         transaction.commit();
 
@@ -672,7 +672,7 @@ std::expected<Placement, Response> anteiku::network::homes::place(Database &data
  */
 std::optional<Response> anteiku::network::homes::open_remote(Database &database, const std::string &home, const std::string &game_id)
 {
-    auto rows = database.query("SELECT id, name, genre, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), api_key, region, owner_id "
+    auto rows = database.query("SELECT id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), api_key, region, owner_id "
                                "FROM games WHERE id = $1",
                                {game_id});
 
@@ -686,12 +686,12 @@ std::optional<Response> anteiku::network::homes::open_remote(Database &database,
     // A client of the game can't reach the main for it, even while it waits
     {
         std::scoped_lock lock(keys_mutex);
-        remote_keys.emplace(*row[4], home);
+        remote_keys.emplace(*row[3], home);
     }
 
-    json body = {{"game", {{"id", *row[0]}, {"name", *row[1]}, {"genre", *row[2]}, {"createdAt", *row[3]}, {"apiKey", *row[4]}, {"region", *row[5]}}},
-                 {"owner", user_json(database, *row[6])}};
-    auto answer = call_member(home, "POST", "/api/network/games", body.dump(), "application/json", ticket(*row[6], game_id, home, kForwardTicket));
+    json body = {{"game", {{"id", *row[0]}, {"name", *row[1]}, {"createdAt", *row[2]}, {"apiKey", *row[3]}, {"region", *row[4]}}},
+                 {"owner", user_json(database, *row[5])}};
+    auto answer = call_member(home, "POST", "/api/network/games", body.dump(), "application/json", ticket(*row[5], game_id, home, kForwardTicket));
 
     if (!answer || answer->status != 201)
     {

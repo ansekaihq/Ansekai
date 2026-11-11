@@ -28,7 +28,6 @@ namespace anteiku::games
     {
         std::string id;
         std::string name;
-        std::string genre;
         std::string created_at;
         std::string api_key;
         ModuleConfig auth;

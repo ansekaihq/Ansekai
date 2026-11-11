@@ -176,7 +176,7 @@ bool anteiku::games::known_auth_method(std::string_view method)
  */
 std::optional<GameDetail> anteiku::games::find_game(Database &database, const std::string &owner_id, const std::string &game_id)
 {
-    auto rows = database.query("SELECT g.id, g.name, g.genre, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
+    auto rows = database.query("SELECT g.id, g.name, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
                                "COALESCE(a.enabled, false), array_to_string(g.sdks, ',') "
                                "FROM games g "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
@@ -198,8 +198,8 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
         public_key += std::format("{:02x}", byte);
     }
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], *row[4], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"), module_config(database, game_id, "storage"),
-                      tokens.type, tokens.days, public_key, *row[5] == "t", sdks_of(*row[6])};
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"), module_config(database, game_id, "storage"),
+                      tokens.type, tokens.days, public_key, *row[4] == "t", sdks_of(*row[5])};
 }
 
 /**

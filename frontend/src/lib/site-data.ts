@@ -70,6 +70,3 @@ const room = await ticket.ready();
 network.connect(room.address, room.token);`,
   },
 ];
-
-// The backend accepts the same list
-export const gameGenres = ["Action", "Adventure", "Battle royale", "Card game", "Fighting", "MMO", "Racing", "RPG", "Sandbox", "Strategy", "Survival", "Other"];

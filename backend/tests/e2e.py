@@ -182,15 +182,15 @@ def new_account(email):
     return session_cookie(headers)
 
 
-def create_game(cookie, name, genre="RPG"):
-    return call("POST", "/api/games", {"name": name, "genre": genre}, cookie=cookie)
+def create_game(cookie, name):
+    return call("POST", "/api/games", {"name": name}, cookie=cookie)
 
 
 def test_games():
     cookie = new_account("game.owner@example.com")
 
     check(call("GET", "/api/games")[0] == 401, "games need a session")
-    check(call("POST", "/api/games", {"name": "x", "genre": "RPG"})[0] == 401, "creating needs a session")
+    check(call("POST", "/api/games", {"name": "x"})[0] == 401, "creating needs a session")
     check(call("POST", "/api/plan", {"plan": "live"})[0] == 401, "plans need a session")
 
     me = json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
@@ -200,8 +200,7 @@ def test_games():
     check(create_game(cookie, "   ")[0] == 400, "empty name")
     check(create_game(cookie, "x" * 61)[0] == 400, "long name")
     check(create_game(cookie, "bad\nname")[0] == 400, "control characters")
-    check(create_game(cookie, "Fine", "Knitting")[0] == 400, "unknown genre")
-    check(call("POST", "/api/games", {"name": "x", "genre": "RPG"}, cookie=cookie, content_type="text/plain")[0] == 400, "forms of other sites")
+    check(call("POST", "/api/games", {"name": "x"}, cookie=cookie, content_type="text/plain")[0] == 400, "forms of other sites")
 
     status, _, text = create_game(cookie, "  Ashen Pact  ")
     check(status == 201 and json.loads(text)["game"]["name"] == "Ashen Pact", "create a game")
@@ -3207,7 +3206,7 @@ def test_network(admin, path):
         stop_node(node)
 
         # A game made while its home doesn't answer waits, and opens when the home is back
-        status, _, text = call("POST", "/api/games", {"name": "Late Game", "genre": "RPG", "region": "Europe"}, cookie=admin)
+        status, _, text = call("POST", "/api/games", {"name": "Late Game", "region": "Europe"}, cookie=admin)
         late = json.loads(text)["game"]
         check(status == 202 and late["pending"] is True, "a game whose home didn't answer is pending")
         check(json.loads(call("GET", f"/api/game?id={late['id']}", cookie=admin)[2])["error"] == "game_pending", "its pages wait")
@@ -3309,7 +3308,7 @@ def test_homes(admin, node_url):
     check(call("GET", "/api/regions")[0] == 401, "regions are for the panel")
 
     def create(name, region=None):
-        status, _, text = call("POST", "/api/games", {"name": name, "genre": "RPG", **({"region": region} if region else {})}, cookie=admin)
+        status, _, text = call("POST", "/api/games", {"name": name, **({"region": region} if region else {})}, cookie=admin)
         return status, json.loads(text)
 
     check(create("Far", "Mars")[1].get("error") == "unknown_region", "a region that has no server")

@@ -108,50 +108,68 @@
   background: color-mix(in srgb, var(--brand) 20%, transparent);
 }
 
-/* The form slides open by its row, so its height never has to be known */
-.create {
+/* Creating a game asks its name and its region in a box over the page */
+.createModal {
+  width: min(calc(100% - 2rem), 34rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 1.75rem;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 30px 80px rgba(23, 21, 31, 0.25);
+}
+
+.createModal[open] {
+  animation: rise 260ms var(--ease-out);
+}
+
+.createModal::backdrop {
+  background: rgba(23, 21, 31, 0.45);
+}
+
+.createForm {
   display: grid;
-  grid-template-rows: 0fr;
-  visibility: hidden;
-  opacity: 0;
-  transition:
-    grid-template-rows 380ms var(--ease-out),
-    opacity 260ms ease,
-    visibility 380ms;
+  gap: 1.1rem;
+  padding: 1.5rem;
 }
 
-.createOpen {
-  grid-template-rows: 1fr;
-  visibility: visible;
-  opacity: 1;
+.createHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
-.create > div {
-  min-height: 0;
-  overflow: hidden;
+.createHead h3 {
+  font-size: 1.4rem;
 }
 
-.form {
+.close {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
-  gap: 0.75rem;
-  align-items: end;
-  padding-top: 1.25rem;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--page);
+  color: var(--ink);
+  font-size: 1.3rem;
+  cursor: pointer;
 }
 
-.formRegions {
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+.close:hover {
+  background: #ede8df;
 }
 
-.form label {
+.field {
   display: grid;
   gap: 0.3rem;
   font-size: 0.92rem;
   font-weight: 600;
 }
 
-.form input,
-.form select {
+.field input {
   width: 100%;
   height: 2.9rem;
   padding: 0 0.9rem;
@@ -163,15 +181,101 @@
   font-weight: 400;
 }
 
-.form input:focus,
-.form select:focus {
+.field input:focus {
   border-color: var(--brand);
   background: var(--card);
   outline: none;
 }
 
+.regions {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.regions legend {
+  margin-bottom: 0.3rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.regions p {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.regions > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0.5rem;
+}
+
+/* A region is a card, the picked one has the color of the brand around it */
+.regions button {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.85rem 1rem;
+  border: 2px solid transparent;
+  border-radius: 1.1rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.regions button:hover:not(:disabled) {
+  background: #ede8df;
+}
+
+.regions button[aria-checked="true"] {
+  border-color: var(--brand);
+  background: var(--card);
+}
+
+.regions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.regions small {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+.regions small[data-down] {
+  color: #b83a3a;
+  font-weight: 600;
+}
+
+.createActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.cancel {
+  padding: 0.7rem 1.2rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(1rem) scale(0.98);
+  }
+}
+
 .error {
-  grid-column: 1 / -1;
   color: #c2334d;
   font-weight: 600;
 }
@@ -258,7 +362,7 @@
   font-weight: 600;
 }
 
-.genre {
+.region {
   flex: none;
   padding: 0.2rem 0.7rem;
   border-radius: 999px;
@@ -372,12 +476,7 @@
     margin-left: auto;
   }
 
-  .form,
-  .formRegions {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .genre {
+  .region {
     display: none;
   }
 }
@@ -385,12 +484,16 @@
 @media (prefers-reduced-motion: reduce) {
   .nav a,
   .list a,
-  .create,
+  .regions button,
   .meter i {
     transition: none;
   }
 
   .list a:hover {
     transform: none;
+  }
+
+  .createModal[open] {
+    animation: none;
   }
 }

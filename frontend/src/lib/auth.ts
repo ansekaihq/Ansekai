@@ -18,7 +18,6 @@ export type User = {
 export type Game = {
   id: string;
   name: string;
-  genre: string;
   createdAt: string;
   region: string; // Picked once, the game stays on a server of it
   down: boolean; // The server that holds it stopped answering

@@ -22,9 +22,7 @@ async function Home({ params }: { params: Promise<{ gameId: string }> }) {
   return (
     <>
       <h1 className={styles.title}>{game.name}</h1>
-      <p className={styles.subtitle}>
-        {game.genre} · {game.region}
-      </p>
+      <p className={styles.subtitle}>{game.region}</p>
 
       <UsagePanel gameId={game.id} />
     </>
