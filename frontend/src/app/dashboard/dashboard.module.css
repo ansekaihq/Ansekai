@@ -208,47 +208,190 @@
 
 .regions > div {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
-  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.6rem;
 }
 
-/* A region is a card, the picked one has the color of the brand around it */
+/* A region is a card: a globe, its name and health, a bar for every server, and a check when it is picked */
 .regions button {
-  display: grid;
-  gap: 0.15rem;
-  padding: 0.85rem 1rem;
-  border: 2px solid transparent;
-  border-radius: 1.1rem;
-  background: var(--page);
+  position: relative;
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  padding: 0.9rem 2.6rem 0.9rem 0.9rem;
+  border: 1.5px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--card);
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 160ms ease, background 160ms ease;
+  transition:
+    border-color 180ms ease,
+    background 180ms ease,
+    box-shadow 220ms ease,
+    transform 220ms var(--ease-out);
 }
 
 .regions button:hover:not(:disabled) {
-  background: #ede8df;
+  border-color: color-mix(in srgb, var(--brand) 45%, var(--line));
+  box-shadow: 0 10px 24px rgba(23, 21, 31, 0.08);
+  transform: translateY(-1px);
 }
 
 .regions button[aria-checked="true"] {
   border-color: var(--brand);
-  background: var(--card);
+  background: color-mix(in srgb, var(--brand) 6%, var(--card));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
 }
 
 .regions button:disabled {
-  opacity: 0.55;
+  background: var(--page);
   cursor: not-allowed;
 }
 
-.regions small {
-  color: var(--ink-soft);
-  font-size: 0.82rem;
+.regionIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 0.9rem;
+  background: color-mix(in srgb, var(--brand) 12%, var(--card));
+  color: var(--brand);
 }
 
-.regions small[data-down] {
+.regions button:disabled .regionIcon {
+  background: #ece7e0;
+  color: var(--ink-soft);
+}
+
+.regionText {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.regionText b {
+  overflow: hidden;
+  font-size: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.regionName {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  min-width: 0;
+}
+
+/* The number tells the speed, the color only helps */
+.ping {
+  flex: none;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  font-style: normal;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ping[data-speed="fast"] {
+  background: #dcf2e5;
+  color: #1f7a4a;
+}
+
+.ping[data-speed="ok"] {
+  background: #fbefd2;
+  color: #94650c;
+}
+
+.ping[data-speed="slow"] {
+  background: #f9dede;
+  color: #a83434;
+}
+
+.closest {
+  justify-self: start;
+  margin-top: 0.1rem;
+  color: var(--brand);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.regionText small {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+/* The dot and the word tell the health together, the color is never alone */
+.dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #2f9e64;
+}
+
+[data-health="partial"] .dot {
+  background: #e0a020;
+}
+
+[data-health="down"] .dot {
+  background: #d64545;
+}
+
+[data-health="down"] .regionText small {
   color: #b83a3a;
   font-weight: 600;
+}
+
+.bars {
+  display: flex;
+  gap: 0.2rem;
+  margin-top: 0.15rem;
+}
+
+.bars i {
+  width: 0.9rem;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: #ddd6cc;
+}
+
+.bars i[data-up] {
+  background: #2f9e64;
+}
+
+.check {
+  position: absolute;
+  top: 50%;
+  right: 0.9rem;
+  display: grid;
+  place-items: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  border: 1.5px solid var(--line);
+  border-radius: 50%;
+  color: transparent;
+  transform: translateY(-50%);
+  transition:
+    background 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.regions button[aria-checked="true"] .check {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
 }
 
 .createActions {
@@ -485,11 +628,13 @@
   .nav a,
   .list a,
   .regions button,
+  .check,
   .meter i {
     transition: none;
   }
 
-  .list a:hover {
+  .list a:hover,
+  .regions button:hover:not(:disabled) {
     transform: none;
   }
 

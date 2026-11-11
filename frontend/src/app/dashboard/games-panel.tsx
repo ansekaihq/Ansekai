@@ -51,6 +51,54 @@ function serversOf(region: Region) {
   return `${region.servers} ${region.servers === 1 ? "server" : "servers"}${region.healthy < region.servers ? `, ${region.healthy} healthy` : ""}`;
 }
 
+// Healthy, some servers down, or every server down
+function healthOf(region: Region) {
+  return region.healthy === 0 ? "down" : region.healthy < region.servers ? "partial" : "healthy";
+}
+
+const shownServers = 6; // A region with more servers shows this many bars and the number
+const pingRounds = 3; // The best of a few, after one that opens the connection
+const closestMargin = 10; // Milliseconds
+
+// How long a ping takes from this browser to a server of the region, the developer is often near the players
+async function timePing(probe: string): Promise<number | null> {
+  const address = `${probe}/api/network/ping`;
+
+  try {
+    await fetch(address, { cache: "no-store" });
+
+    let best = Number.POSITIVE_INFINITY;
+
+    for (let round = 0; round < pingRounds; round++) {
+      const start = performance.now();
+      const response = await fetch(address, { cache: "no-store" });
+
+      if (!response.ok) {
+        return null;
+      }
+
+      best = Math.min(best, performance.now() - start);
+    }
+
+    return Math.max(1, Math.round(best));
+  } catch {
+    return null;
+  }
+}
+
+function speedOf(ping: number) {
+  return ping < 80 ? "fast" : ping < 180 ? "ok" : "slow";
+}
+
+function Globe() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z" />
+    </svg>
+  );
+}
+
 // The dialog element covers the whole screen behind its box, a click outside the box is a click on the backdrop
 function closeOnBackdrop(event: MouseEvent<HTMLDialogElement>) {
   const box = event.currentTarget.getBoundingClientRect();
@@ -67,14 +115,28 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
   const [region, setRegion] = useState(defaultRegion);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [pings, setPings] = useState<Record<string, number | null>>({});
 
   const full = gameLimit !== null && games.length >= gameLimit;
+  // A region is the closest only when it is clearly faster, a few milliseconds are noise
+  const measured = Object.entries(pings)
+    .filter((entry): entry is [string, number] => entry[1] !== null)
+    .sort((left, right) => left[1] - right[1]);
+  const closest = measured.length > 1 && measured[1][1] - measured[0][1] >= closestMargin ? measured[0][0] : null;
 
   function open() {
     setName("");
     setRegion(regions.some((item) => item.name === defaultRegion && item.healthy > 0) ? defaultRegion : (regions.find((item) => item.healthy > 0)?.name ?? defaultRegion));
     setError(null);
+    setPings({});
     modal.current?.showModal();
+
+    // Every region at once, each card shows its number as soon as it has one
+    for (const item of regions) {
+      if (item.probe !== null) {
+        void timePing(item.probe).then((ping) => setPings((known) => ({ ...known, [item.name]: ping })));
+      }
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -147,10 +209,37 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
                     role="radio"
                     aria-checked={region === item.name}
                     disabled={item.healthy === 0}
+                    data-health={healthOf(item)}
                     onClick={() => setRegion(item.name)}
                   >
-                    <b>{item.name}</b>
-                    <small data-down={item.healthy === 0 || undefined}>{serversOf(item)}</small>
+                    <span className={styles.regionIcon}>
+                      <Globe />
+                    </span>
+                    <span className={styles.regionText}>
+                      <span className={styles.regionName}>
+                        <b>{item.name}</b>
+                        {item.probe !== null && (
+                          <em className={styles.ping} data-speed={pings[item.name] ? speedOf(pings[item.name] as number) : undefined} title="Time to a server of this region from here">
+                            {item.name in pings ? (pings[item.name] === null ? "no answer" : `${pings[item.name]} ms`) : "··· ms"}
+                          </em>
+                        )}
+                      </span>
+                      {closest === item.name && <span className={styles.closest}>Closest to you</span>}
+                      <small>
+                        <i className={styles.dot} aria-hidden="true" />
+                        {serversOf(item)}
+                      </small>
+                      <span className={styles.bars} aria-hidden="true">
+                        {Array.from({ length: Math.min(item.servers, shownServers) }, (_, index) => (
+                          <i key={index} data-up={index < item.healthy || undefined} />
+                        ))}
+                      </span>
+                    </span>
+                    <span className={styles.check} aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m5 12.5 4.5 4.5L19 7.5" />
+                      </svg>
+                    </span>
                   </button>
                 ))}
               </div>

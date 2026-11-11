@@ -24,7 +24,8 @@ export type Game = {
   pending: boolean; // Its server didn't take it yet, the main keeps trying for a while
 };
 
-export type Region = { name: string; servers: number; healthy: number };
+// Probe is a healthy server of the region to time a ping to, empty means the site itself and null that none answers
+export type Region = { name: string; servers: number; healthy: number; probe: string | null };
 
 export type ModuleMode = "http" | "websocket" | "tcp" | "udp";
 export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "unreliable";

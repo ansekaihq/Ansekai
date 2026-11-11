@@ -296,21 +296,31 @@ namespace
         auto settings = anteiku::site::settings();
         auto health = anteiku::network::gossip::health();
         std::map<std::string, std::pair<int, int>> counts; // Servers, healthy ones
+        std::map<std::string, std::string> probes;         // A healthy server of the region, the browser times a ping to it
 
-        for (const auto &row : anteiku::db::thread_connection().query("SELECT name, region FROM network_members WHERE region <> ''"))
+        for (const auto &row : anteiku::db::thread_connection().query("SELECT name, region FROM network_members WHERE region <> '' ORDER BY joined_at"))
         {
             auto found = health.find(*row[0]);
-            bool healthy = *row[0] == settings->node_name || (found != health.end() && found->second.status == "alive");
+            bool self = *row[0] == settings->node_name;
+            bool healthy = self || (found != health.end() && found->second.status == "alive");
 
             counts[*row[1]].first++;
             counts[*row[1]].second += healthy ? 1 : 0;
+
+            // This server answers under the address of the site, the others under their own
+            if (healthy && (self || !probes.contains(*row[1])))
+            {
+                probes[*row[1]] = self ? "" : anteiku::network::url_of(*row[0]);
+            }
         }
 
         json list = json::array();
 
         for (const auto &[name, count] : counts)
         {
-            list.push_back({{"name", name}, {"servers", count.first}, {"healthy", count.second}});
+            auto probe = probes.find(name);
+
+            list.push_back({{"name", name}, {"servers", count.first}, {"healthy", count.second}, {"probe", probe != probes.end() ? json(probe->second) : json(nullptr)}});
         }
 
         return {.body = json{{"regions", list}, {"default", settings->region}}.dump()};
@@ -769,4 +779,11 @@ void anteiku::network::homes::add_routes(Router &router)
     router.add("POST", "/api/network/games/drop", [](const Request &request) { return node_drop(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/users", [](const Request &request) { return node_user(request); }, RouteMode::Blocking);
     anteiku::players::add_client_route(router, "GET", "/api/network/home", [](const Request &request) { return home_of(request); });
+
+    // The smallest answer there is, a browser times it to learn how far a region is
+    router.add("GET", "/api/network/ping", [](const Request &)
+    {
+        return anteiku::players::client_cors({.body = "{}", .headers = {{"Cache-Control", "no-store"}}});
+    });
+    anteiku::players::add_client_preflight(router, "/api/network/ping");
 }

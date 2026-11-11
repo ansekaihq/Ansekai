@@ -3306,6 +3306,9 @@ def test_homes(admin, node_url):
     check(status == 200 and body["default"] == "Default" and {region["name"]: region["servers"] for region in body["regions"]} == {"Default": 1, "Europe": 1},
           "every region of the network")
     check(call("GET", "/api/regions")[0] == 401, "regions are for the panel")
+    check({region["name"]: region["probe"] for region in body["regions"]} == {"Default": "", "Europe": node_url}, "each region has a server to ping")
+    status, headers, text = call("GET", "/api/network/ping", base=node_url, extra={"Origin": "http://other.test"})
+    check(status == 200 and headers["Access-Control-Allow-Origin"] and headers["Cache-Control"] == "no-store", "a browser can time a server of another region")
 
     def create(name, region=None):
         status, _, text = call("POST", "/api/games", {"name": name, **({"region": region} if region else {})}, cookie=admin)
