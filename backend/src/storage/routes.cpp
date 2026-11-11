@@ -351,14 +351,13 @@ namespace
 
             holding_ = std::move(bytes);
             writer_->write(holding_, [self = shared_from_this(), done = std::move(done)](std::expected<void, kakuhou::Error> written)
-            {
+                           {
                 if (!written)
                 {
                     self->failure_ = error_response(written.error() == kakuhou::Error::TooLarge ? 413 : 500, written.error() == kakuhou::Error::TooLarge ? "file_too_large" : "storage_failed");
                 }
 
-                done(written.has_value());
-            });
+                done(written.has_value()); });
         }
 
         void finish(std::function<void(Response)> answer) override
@@ -370,7 +369,7 @@ namespace
             }
 
             writer_->finish([self = shared_from_this(), answer = std::move(answer)](std::expected<kakuhou::ObjectInfo, kakuhou::Error> info)
-            {
+                            {
                 if (!info)
                 {
                     answer(anteiku::players::client_cors(error_response(500, "storage_failed")));
@@ -388,8 +387,7 @@ namespace
                 if (!accepted)
                 {
                     answer(anteiku::players::client_cors(error_response(503, "busy")));
-                }
-            });
+                } });
         }
 
     private:
@@ -518,7 +516,7 @@ namespace
             buffer_.resize(kReadPiece);
 
             reader_->read(std::span<char>(buffer_.data(), buffer_.size()), [self = shared_from_this(), piece = std::move(piece)](std::expected<std::size_t, kakuhou::Error> count)
-            {
+                          {
                 if (!count || *count == 0)
                 {
                     piece({});
@@ -530,8 +528,7 @@ namespace
                     anteiku::usage::meter().add_files(self->file_.game_id, static_cast<int64_t>(*count), 0);
                 }
 
-                piece(std::string_view(self->buffer_.data(), *count));
-            });
+                piece(std::string_view(self->buffer_.data(), *count)); });
         }
 
     private:
@@ -618,7 +615,8 @@ namespace
 
     std::expected<std::shared_ptr<Exchange>, Response> open_upload(const Request &request, uint64_t body_size, StreamContext context)
     {
-        auto refuse = [](Response response) { return std::unexpected(anteiku::players::client_cors(std::move(response))); };
+        auto refuse = [](Response response)
+        { return std::unexpected(anteiku::players::client_cors(std::move(response))); };
         auto caller = caller_of(request, request.query_value("gameId"));
 
         if (!caller)
@@ -736,7 +734,8 @@ namespace
 
     std::expected<std::shared_ptr<Exchange>, Response> open_download(const Request &request, uint64_t, StreamContext context)
     {
-        auto refuse = [](Response response) { return std::unexpected(anteiku::players::client_cors(std::move(response))); };
+        auto refuse = [](Response response)
+        { return std::unexpected(anteiku::players::client_cors(std::move(response))); };
         auto &database = anteiku::db::thread_connection();
         std::string id = request.query_value("id");
         auto file = is_uuid(id) ? anteiku::storage::find_file(database, id) : std::nullopt;
@@ -976,7 +975,8 @@ Response anteiku::storage::client_call(const GameAccess &access, std::string_vie
         auto page = list_files(database, access.game_id, owner, folder, after, page_size(params));
         auto folders = folder && after.empty() ? list_folders(database, access.game_id, owner, *folder) : std::vector<Folder>();
 
-        return page_json(page, [&player](const File &file) { return readable(file, player); }, folders);
+        return page_json(page, [&player](const File &file)
+                         { return readable(file, player); }, folders);
     }
 
     if (method != "storage.info" && method != "storage.url" && method != "storage.update" && method != "storage.delete")
@@ -1049,7 +1049,8 @@ Response anteiku::storage::server_call(const GameAccess &access, std::string_vie
         auto page = list_files(database, access.game_id, owner_id, folder, after, page_size(params));
         auto folders = folder && after.empty() ? list_folders(database, access.game_id, owner_id, *folder) : std::vector<Folder>();
 
-        return page_json(page, [](const File &) { return true; }, folders);
+        return page_json(page, [](const File &)
+                         { return true; }, folders);
     }
 
     auto file = file_of(access.game_id, params);
@@ -1093,7 +1094,8 @@ void anteiku::storage::add_routes(Router &router)
     {
         std::string name = method;
 
-        anteiku::players::add_client_route(router, "POST", path, [name](const Request &request) { return http_call(request, name); });
+        anteiku::players::add_client_route(router, "POST", path, [name](const Request &request)
+                                           { return http_call(request, name); });
     };
 
     add("/api/storage/info", "storage.info");
@@ -1107,28 +1109,25 @@ void anteiku::storage::add_routes(Router &router)
     anteiku::players::add_client_preflight(router, "/api/storage/upload");
     anteiku::players::add_client_preflight(router, "/api/storage/file");
 
-    router.add("GET", "/api/game/storage", [](const Request &request) { return panel_list(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/game/storage/settings", [](const Request &request) { return change_settings(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/game/storage", [](const Request &request)
+               { return panel_list(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/storage/settings", [](const Request &request)
+               { return change_settings(request); }, RouteMode::Blocking);
 
     router.add("POST", "/api/game/storage/update", [](const Request &request)
-    {
-        return panel_change(request, [](const auto &game, const File &file, const json &body) { return update_json(game.id, file, body); });
-    }, RouteMode::Blocking);
+               { return panel_change(request, [](const auto &game, const File &file, const json &body)
+                                     { return update_json(game.id, file, body); }); }, RouteMode::Blocking);
 
     router.add("POST", "/api/game/storage/delete", [](const Request &request)
-    {
-        return panel_change(request, [](const auto &game, const File &file, const json &)
-        {
+               { return panel_change(request, [](const auto &game, const File &file, const json &)
+                                     {
             delete_file(anteiku::db::thread_connection(), game.id, file.id);
 
-            return Response{.body = "{}"};
-        });
-    }, RouteMode::Blocking);
+            return Response{.body = "{}"}; }); }, RouteMode::Blocking);
 
     router.add("POST", "/api/game/storage/folder", [](const Request &request)
-    {
-        return folder_call(request, [](const std::string &game, const json &body)
-        {
+               { return folder_call(request, [](const std::string &game, const json &body)
+                                    {
             auto path = clean_folder(text_field(body, "path"));
 
             if (!path || path->empty())
@@ -1138,14 +1137,11 @@ void anteiku::storage::add_routes(Router &router)
 
             make_folder(anteiku::db::thread_connection(), game, *path);
 
-            return Response{.status = 201, .body = json{{"path", *path}}.dump()};
-        });
-    }, RouteMode::Blocking);
+            return Response{.status = 201, .body = json{{"path", *path}}.dump()}; }); }, RouteMode::Blocking);
 
     router.add("POST", "/api/game/storage/folder/move", [](const Request &request)
-    {
-        return folder_call(request, [](const std::string &game, const json &body)
-        {
+               { return folder_call(request, [](const std::string &game, const json &body)
+                                    {
             auto from = clean_folder(text_field(body, "from"));
             auto to = clean_folder(text_field(body, "to"));
 
@@ -1154,14 +1150,11 @@ void anteiku::storage::add_routes(Router &router)
                 return error_response(400, "invalid_folder");
             }
 
-            return Response{.body = json{{"path", *to}}.dump()};
-        });
-    }, RouteMode::Blocking);
+            return Response{.body = json{{"path", *to}}.dump()}; }); }, RouteMode::Blocking);
 
     router.add("POST", "/api/game/storage/folder/delete", [](const Request &request)
-    {
-        return folder_call(request, [](const std::string &game, const json &body)
-        {
+               { return folder_call(request, [](const std::string &game, const json &body)
+                                    {
             auto path = clean_folder(text_field(body, "path"));
 
             if (!path || path->empty())
@@ -1169,12 +1162,9 @@ void anteiku::storage::add_routes(Router &router)
                 return error_response(400, "invalid_folder");
             }
 
-            return Response{.body = json{{"files", delete_folder(anteiku::db::thread_connection(), game, *path)}}.dump()};
-        });
-    }, RouteMode::Blocking);
+            return Response{.body = json{{"files", delete_folder(anteiku::db::thread_connection(), game, *path)}}.dump()}; }); }, RouteMode::Blocking);
 
     router.add("POST", "/api/game/storage/url", [](const Request &request)
-    {
-        return panel_change(request, [](const auto &, const File &file, const json &body) { return url_json(file, body); });
-    }, RouteMode::Blocking);
+               { return panel_change(request, [](const auto &, const File &file, const json &body)
+                                     { return url_json(file, body); }); }, RouteMode::Blocking);
 }

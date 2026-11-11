@@ -1,0 +1,283 @@
+#include "anteiku/usage/usage.hpp"
+
+#include "anteiku/auth/plans.hpp"
+#include "anteiku/scylla/scylla.hpp"
+#include "anteiku/site/site.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <iostream>
+#include <map>
+#include <set>
+
+/**
+ * Usings
+ */
+using anteiku::db::Database;
+using anteiku::scylla::Uuid;
+using anteiku::usage::AccountBytes;
+using Clock = std::chrono::steady_clock;
+
+/**
+ * Constants
+ */
+constexpr std::chrono::seconds kSharePeriod(2);   // How often a server tells and learns, and so how far a soft limit can be passed
+constexpr std::chrono::seconds kStaleAfter(15);   // Numbers older than this mean that ScyllaDB stopped answering
+constexpr std::chrono::seconds kRewritePeriod(60); // Every row is written again now and then, a change that got lost comes back
+constexpr std::chrono::seconds kMonthPeriod(30);
+constexpr std::size_t kAccountsPerQuery = 100;
+
+namespace
+{
+    // What an account keeps on the other servers, and what it kept here at that moment
+    struct Elsewhere
+    {
+        AccountBytes others = {0, 0};
+        AccountBytes here = {0, 0};
+        int64_t servers = 1; // Servers with a row of the account, this one included
+        Clock::time_point fetched = {};
+    };
+
+    std::mutex mutex;
+    std::map<std::string, Elsewhere> elsewhere;
+
+    AccountBytes local_bytes(Database &database, const std::string &user_id)
+    {
+        auto rows = database.query("SELECT storage_bytes, file_bytes FROM users WHERE id = $1", {user_id});
+
+        return rows.empty() ? AccountBytes{0, 0} : AccountBytes{std::stoll(*rows.front()[0]), std::stoll(*rows.front()[1])};
+    }
+
+    // Write the row of this server for every account that changed, the whole number every time
+    std::map<std::string, AccountBytes> tell(Database &database, const std::string &self, std::map<std::string, AccountBytes> &written, bool everything)
+    {
+        std::map<std::string, AccountBytes> here;
+
+        for (const auto &row : database.query("SELECT u.id, u.storage_bytes, u.file_bytes FROM users u "
+                                              "WHERE EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND (g.home = '' OR g.home = $1))",
+                                              {self}))
+        {
+            AccountBytes bytes = {std::stoll(*row[1]), std::stoll(*row[2])};
+            auto last = written.find(*row[0]);
+
+            here[*row[0]] = bytes;
+
+            if (!everything && last != written.end() && last->second.storage == bytes.storage && last->second.files == bytes.files)
+            {
+                continue;
+            }
+
+            if (anteiku::scylla::query("INSERT INTO account_usage (account, node, storage_bytes, file_bytes, updated_at) VALUES (?, ?, ?, ?, toTimestamp(now()))",
+                                       {Uuid{*row[0]}, self, bytes.storage, bytes.files}))
+            {
+                written[*row[0]] = bytes;
+            }
+        }
+
+        return here;
+    }
+
+    // Read the rows of every account with games here, on the main of every account, a hundred at a time
+    void learn(Database &database, const std::string &self, const std::map<std::string, AccountBytes> &here)
+    {
+        std::vector<std::string> accounts;
+
+        for (const auto &row : database.query("SELECT DISTINCT owner_id::text FROM games"))
+        {
+            accounts.push_back(*row[0]);
+        }
+
+        for (std::size_t start = 0; start < accounts.size(); start += kAccountsPerQuery)
+        {
+            std::size_t end = std::min(accounts.size(), start + kAccountsPerQuery);
+            std::string marks;
+            std::vector<anteiku::scylla::Value> values;
+
+            for (std::size_t index = start; index < end; index++)
+            {
+                marks += marks.empty() ? "?" : ", ?";
+                values.push_back(Uuid{accounts[index]});
+            }
+
+            auto rows = anteiku::scylla::query("SELECT account, node, storage_bytes, file_bytes FROM account_usage WHERE account IN (" + marks + ")", values);
+
+            if (!rows)
+            {
+                continue;
+            }
+
+            std::map<std::string, Elsewhere> found;
+            auto now = Clock::now();
+
+            for (std::size_t index = start; index < end; index++)
+            {
+                auto local = here.find(accounts[index]);
+
+                found[accounts[index]] = {.here = local != here.end() ? local->second : AccountBytes{0, 0}, .servers = 0, .fetched = now};
+            }
+
+            for (const auto &row : *rows)
+            {
+                Elsewhere &account = found[*row[0]];
+
+                account.servers++;
+
+                if (*row[1] != self)
+                {
+                    account.others.storage += std::stoll(row[2].value_or("0"));
+                    account.others.files += std::stoll(row[3].value_or("0"));
+                }
+            }
+
+            std::scoped_lock lock(mutex);
+
+            for (auto &[account, numbers] : found)
+            {
+                numbers.servers = std::max<int64_t>(numbers.servers, 1);
+                elsewhere[account] = numbers;
+            }
+        }
+    }
+
+    // The months of the bill, this one and the last one, so a server that was away tells its month when it is back
+    void tell_months(Database &database, const std::string &self)
+    {
+        auto rows = database.query(
+            "WITH parts AS ("
+            "SELECT game_id, month, runs, 0::bigint AS read_bytes, 0::bigint AS write_bytes, 0::bigint AS download_bytes, 0::bigint AS upload_bytes, "
+            "0::bigint AS loop_byte_seconds FROM plugin_usage "
+            "UNION ALL SELECT game_id, month, 0, read_bytes, write_bytes, 0, 0, 0 FROM realtime_usage "
+            "UNION ALL SELECT game_id, month, 0, 0, 0, download_bytes, upload_bytes, 0 FROM storage_usage "
+            "UNION ALL SELECT game_id, month, 0, 0, 0, 0, 0, byte_seconds FROM loop_usage) "
+            "SELECT g.owner_id, to_char(p.month, 'YYYY-MM'), sum(p.runs), sum(p.read_bytes), sum(p.write_bytes), sum(p.download_bytes), "
+            "sum(p.upload_bytes), sum(p.loop_byte_seconds) "
+            "FROM parts p JOIN games g ON g.id = p.game_id "
+            "WHERE p.month >= (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date "
+            "GROUP BY g.owner_id, p.month");
+
+        for (const auto &row : rows)
+        {
+            anteiku::scylla::query("INSERT INTO monthly_usage (account, month, node, runs, read_bytes, write_bytes, download_bytes, upload_bytes, loop_byte_seconds, updated_at) "
+                                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, toTimestamp(now()))",
+                                   {Uuid{*row[0]}, *row[1], self, std::stoll(*row[2]), std::stoll(*row[3]), std::stoll(*row[4]), std::stoll(*row[5]),
+                                    std::stoll(*row[6]), std::stoll(*row[7])});
+        }
+    }
+} // namespace
+
+/**
+ * What an account may keep on this server
+ */
+AccountBytes anteiku::usage::account_limits(Database &, const std::string &user_id, std::string_view plan_id)
+{
+    const auto plan = *anteiku::auth::find_plan(plan_id);
+    std::scoped_lock lock(mutex);
+    auto found = elsewhere.find(user_id);
+
+    // Nothing heard about the account yet, it is soft, the plan counts
+    if (found == elsewhere.end())
+    {
+        return {plan.storage_bytes, plan.file_bytes};
+    }
+
+    const Elsewhere &account = found->second;
+
+    if (Clock::now() - account.fetched < kStaleAfter)
+    {
+        return {std::max<int64_t>(plan.storage_bytes - account.others.storage, 0), std::max<int64_t>(plan.file_bytes - account.others.files, 0)};
+    }
+
+    // Cut off from the others: an even part of what was left, as if every server could still be filling it
+    int64_t storage_left = std::max<int64_t>(plan.storage_bytes - account.others.storage - account.here.storage, 0);
+    int64_t files_left = std::max<int64_t>(plan.file_bytes - account.others.files - account.here.files, 0);
+
+    return {account.here.storage + storage_left / account.servers, account.here.files + files_left / account.servers};
+}
+
+/**
+ * What an account keeps everywhere
+ */
+AccountBytes anteiku::usage::account_totals(Database &database, const std::string &user_id)
+{
+    AccountBytes here = local_bytes(database, user_id);
+    std::optional<AccountBytes> others;
+
+    {
+        std::scoped_lock lock(mutex);
+        auto found = elsewhere.find(user_id);
+
+        if (found != elsewhere.end())
+        {
+            others = found->second.others;
+        }
+    }
+
+    // An account this server doesn't follow, like one with no game here, is asked about now
+    if (!others && anteiku::scylla::connected())
+    {
+        std::string self = anteiku::site::settings()->node_name;
+        auto rows = anteiku::scylla::query("SELECT node, storage_bytes, file_bytes FROM account_usage WHERE account = ?", {Uuid{user_id}});
+
+        others = AccountBytes{0, 0};
+
+        for (const auto &row : rows.value_or(anteiku::scylla::Rows{}))
+        {
+            if (*row[0] != self)
+            {
+                others->storage += std::stoll(row[1].value_or("0"));
+                others->files += std::stoll(row[2].value_or("0"));
+            }
+        }
+    }
+
+    return {here.storage + others.value_or(AccountBytes{0, 0}).storage, here.files + others.value_or(AccountBytes{0, 0}).files};
+}
+
+/**
+ * Tell and learn, until the stop
+ */
+void anteiku::usage::share(std::stop_token stop)
+{
+    std::mutex wait_mutex;
+    std::condition_variable_any wake;
+    std::map<std::string, AccountBytes> written;
+    auto rewritten = Clock::now();
+    auto months = Clock::time_point{};
+
+    while (!stop.stop_requested())
+    {
+        try
+        {
+            std::string self = anteiku::site::settings()->node_name;
+
+            // A server outside a network has nobody to tell, the plan is its limit
+            if (anteiku::scylla::connected() && !self.empty())
+            {
+                auto &database = anteiku::db::thread_connection();
+                bool everything = Clock::now() - rewritten >= kRewritePeriod;
+                auto here = tell(database, self, written, everything);
+
+                learn(database, self, here);
+
+                if (everything)
+                {
+                    rewritten = Clock::now();
+                }
+
+                if (Clock::now() - months >= kMonthPeriod)
+                {
+                    tell_months(database, self);
+                    months = Clock::now();
+                }
+            }
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "sharing usage failed: " << error.what() << std::endl;
+        }
+
+        std::unique_lock lock(wait_mutex);
+        wake.wait_for(lock, stop, kSharePeriod, [] { return false; });
+    }
+}

@@ -9,10 +9,10 @@
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
-#include "anteiku/network/quotas.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/scylla/scylla.hpp"
 #include "anteiku/site/site.hpp"
 #include "anteiku/storage/routes.hpp"
 #include "anteiku/storage/storage.hpp"
@@ -52,6 +52,9 @@ int main()
         anteiku::network::start(anteiku::db::thread_connection(), config);
         anteiku::network::homes::load(anteiku::db::thread_connection());
 
+        // Usage and logs of the whole network, a server keeps starting while the cluster is away
+        anteiku::scylla::start(config, ANTEIKU_SOURCE_DIR "/cql");
+
         anteiku::storage::open(config.storage_path.empty() ? ANTEIKU_SOURCE_DIR "/storage" : config.storage_path);
 
         anteiku::link::SessionTable sessions;
@@ -74,7 +77,6 @@ int main()
         anteiku::site::add_routes(server.router(), config);
         anteiku::network::add_routes(server.router());
         anteiku::network::homes::add_routes(server.router());
-        anteiku::network::quotas::add_routes(server.router());
 
         // The panel of the main reaches games on other servers through their homes
         server.router().set_forward(anteiku::network::homes::forward);
@@ -105,6 +107,9 @@ int main()
                 std::cerr << "link server failed: " << error.what() << std::endl;
             }
         });
+
+        // Every server tells what the accounts keep on it and learns what they keep elsewhere
+        std::jthread usage_sharing([](std::stop_token stop) { anteiku::usage::share(stop); });
 
         // The main finishes games whose home didn't answer at once
         std::jthread network_jobs([](std::stop_token stop) { anteiku::network::homes::run(stop); });

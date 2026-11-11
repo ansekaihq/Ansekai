@@ -92,6 +92,11 @@ anteiku::core::Config anteiku::core::load_config()
     config.gossip_address = env_or("ANTEIKU_GOSSIP_ADDRESS", config.link_address.c_str());
     config.gossip_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_GOSSIP_PORT", "4004")));
     config.region = env_or("ANTEIKU_REGION", "");
+    config.scylla_hosts = env_or("ANTEIKU_SCYLLA_HOSTS", "");
+    config.scylla_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_SCYLLA_PORT", "9042")));
+    config.scylla_keyspace = env_or("ANTEIKU_SCYLLA_KEYSPACE", "anteiku");
+    config.scylla_replication = std::stoi(env_or("ANTEIKU_SCYLLA_REPLICATION", "1"));
+    config.scylla_datacenter = env_or("ANTEIKU_SCYLLA_DATACENTER", "");
 
     if (config.database_url.empty())
     {

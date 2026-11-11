@@ -30,6 +30,11 @@ namespace anteiku::core
         std::string gossip_address; // Members watch each other over UDP here, empty means the link address
         uint16_t gossip_port;
         std::string region; // Where this server is, a new game picks a region and stays on a server of it
+        std::string scylla_hosts;    // ScyllaDB that keeps usage and logs for the whole network, empty keeps them on this server
+        uint16_t scylla_port;
+        std::string scylla_keyspace;
+        int scylla_replication;      // Copies of every row in each datacenter, 3 for a real cluster
+        std::string scylla_datacenter; // The datacenter near this server, empty lets the driver pick
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine

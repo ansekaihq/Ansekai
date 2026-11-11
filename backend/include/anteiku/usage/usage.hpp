@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <unordered_map>
 
@@ -77,12 +78,16 @@ namespace anteiku::usage
         int64_t files;   // Files of Storage
     };
 
-    // What an account may keep on this server: the plan, or the share of it that the main gave this server
-    // when the games of the account are on many servers
+    // What an account may keep on this server: its plan less what it keeps on the other servers of the network
+    // When ScyllaDB stopped answering, only an even part of what was left when it last did, so a cut off server can't fill the plan alone
+    // The limit is soft, writes on many servers at once can pass it by what they write before they see each other
     AccountBytes account_limits(db::Database &database, const std::string &user_id, std::string_view plan);
 
-    // What an account keeps: here, and on the main also what the other members reported last
+    // What an account keeps here and on every other server of the network
     AccountBytes account_totals(db::Database &database, const std::string &user_id);
+
+    // Tell the network what the accounts keep here and learn what they keep elsewhere, on the current thread until the stop
+    void share(std::stop_token stop);
 
     // Add the route of /api/game/usage
     void add_routes(http::Router &router);

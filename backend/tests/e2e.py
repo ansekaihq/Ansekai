@@ -2,6 +2,9 @@
 """Runs the real server against a test database and a fake Google.
 
 Usage: e2e.py path/to/anteiku
+
+Usage of the network lives in ScyllaDB, the tests use the container of a developer:
+    docker run -d --name anteiku-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
 """
 import base64
 from datetime import datetime, timezone
@@ -36,6 +39,9 @@ TLS_PORT = 4102
 TCP_PORT = 4103
 UDP_PORT = 4104
 GOSSIP_PORT = 4105
+SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
+SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "anteiku-scylla-dev")  # Usage of the network lives in this ScyllaDB
+SCYLLA_KEYSPACE = "anteiku_test"
 BASE = f"http://127.0.0.1:{PORT}"
 SECURE_BASE = f"https://127.0.0.1:{TLS_PORT}"
 PUBLIC = "http://public.test"
@@ -3341,8 +3347,20 @@ def main_sql(text):
     return subprocess.run(["psql", *ADMIN, "-d", DATABASE, "-tAc", text], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def cql(statement):
+    command = ["docker", "exec", SCYLLA_CONTAINER, "cqlsh", "-e", statement]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def scylla_rows(statement):
+    # cqlsh prints a table, the rows are the lines between the dashes and the count
+    lines = cql(statement).splitlines()
+    start = next(index for index, line in enumerate(lines) if line.startswith("-"))
+    return [[part.strip() for part in line.split("|")] for line in lines[start + 1:] if line.strip() and not line.startswith("(")]
+
+
 def test_quotas(admin, node_url, homes):
-    remote = homes["remote"]
+    remote, local = homes["remote"], homes["local"]
     user = json.loads(call("GET", "/api/auth/me", cookie=admin)[2])["user"]["id"]
     limit = 10 * 1000 * 1000 * 1000  # Storage of the live plan
     key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={remote}", cookie=admin)[2])["game"]["apiKey"]}
@@ -3351,8 +3369,6 @@ def test_quotas(admin, node_url, homes):
 
     def write(value):
         return call("POST", "/api/data/set", {"key": "save", "value": value}, extra=player, base=node_url)
-
-    check(write("x" * 5000)[0] == 200, "a save on the home of the game")
 
     def wait_until(condition, name, seconds=25):
         deadline = time.time() + seconds
@@ -3365,42 +3381,54 @@ def test_quotas(admin, node_url, homes):
 
         check(False, name)
 
-    def shares():
-        node_share = node_sql(f"SELECT storage_bytes FROM account_limits WHERE user_id = '{user}'")
-        main_share = main_sql(f"SELECT storage_bytes FROM account_limits WHERE user_id = '{user}'")
-        return int(node_share or 0), int(main_share or 0)
+    def usage_rows():
+        return {row[0]: int(row[1]) for row in scylla_rows(f"SELECT node, storage_bytes FROM {SCYLLA_KEYSPACE}.account_usage WHERE account = {user}")}
 
+    def account_used(game):
+        return json.loads(call("GET", f"/api/game/usage?id={game}", cookie=admin)[2])["storage"]["accountUsed"]
+
+    check(write("x" * 5000)[0] == 200, "a save on the home of the game")
     node_used = int(node_sql(f"SELECT storage_bytes FROM users WHERE id = '{user}'"))
     main_used = int(main_sql(f"SELECT storage_bytes FROM users WHERE id = '{user}'"))
-    check(node_used >= 5000, "the home counts the save")
 
-    # The main hears what the home keeps and splits what is left of the plan between the two servers of the account
-    wait_until(lambda: int(main_sql(f"SELECT COALESCE(sum(storage_bytes), 0) FROM node_usage WHERE user_id = '{user}'")) == node_used, "the main hears the usage of the home")
-    wait_until(lambda: limit - 1 <= sum(shares()) <= limit, "the shares of the servers add up to the plan")
-    node_share, main_share = shares()
-    left = (limit - node_used - main_used) // 2
-    check(node_share == node_used + left and main_share == main_used + left, "what is left is split evenly")
+    # Every server writes the row of the account for itself, ScyllaDB gives it to everyone
+    wait_until(lambda: usage_rows().get(node_url) == node_used, "the home writes its row")
+    check(usage_rows().get(PUBLIC) == main_used, "the main writes its own row")
+    wait_until(lambda: account_used(local) == node_used + main_used, "a server counts what the account keeps on the others")
+    check(account_used(remote) == node_used + main_used, "so does the home")
 
-    status, _, text = call("GET", f"/api/game/usage?id={remote}", cookie=admin)
-    check(status == 200 and json.loads(text)["storage"]["accountUsed"] == node_used + main_used, "the panel shows what the account keeps everywhere")
-    # An upload of a player is counted on the home for the month, the main keeps it for the bill
+    # A row of another server counts against the plan, the limit is soft and seen within seconds
+    left = 4000  # A value of Player Data is at most 12 KB, the numbers stay below it
+    elsewhere = limit - node_used - main_used - left
+    cql(f"INSERT INTO {SCYLLA_KEYSPACE}.account_usage (account, node, storage_bytes, file_bytes, updated_at) VALUES ({user}, 'http://elsewhere.test', {elsewhere}, 0, toTimestamp(now()))")
+    wait_until(lambda: account_used(remote) == limit - left, "the home hears of the third server")
+    status, _, text = write("x" * (left + node_used + 1000))  # The new save takes the place of the old one
+    check(status == 403 and json.loads(text)["error"] == "storage_full", "a write over the plan of the account is refused")
+    check(write("x" * 8000)[0] == 200, "what is left of the plan can be used")
+    check(write("x" * 5000)[0] == 200, "and given back")
+
+    # Cut off from ScyllaDB a server only uses an even part of what was left, three servers have rows, so a third of it
+    cql("SELECT now() FROM system.local")
+    subprocess.run(["docker", "pause", SCYLLA_CONTAINER], check=True, capture_output=True)
+
+    try:
+        time.sleep(17)
+        status, _, text = write("x" * 8000)
+        check(status == 403 and json.loads(text)["error"] == "storage_full", "a cut off server keeps to its part")
+        check(write("x" * 6000)[0] == 200, "and writes inside it")
+    finally:
+        subprocess.run(["docker", "unpause", SCYLLA_CONTAINER], check=True, capture_output=True)
+
+    wait_until(lambda: write("x" * 8000)[0] == 200, "with ScyllaDB back the whole plan counts again", 40)
+    cql(f"DELETE FROM {SCYLLA_KEYSPACE}.account_usage WHERE account = {user} AND node = 'http://elsewhere.test'")
+
+    # The months of the bill come from every server
     status, _, text = call("POST", "/api/storage/upload?name=month.txt", "a few bytes for the bill", content_type="text/plain", extra=player, base=node_url)
     check(status == 201, "a player uploads on the home")
-    wait_until(lambda: int(main_sql(f"SELECT COALESCE(sum(upload_bytes), 0) FROM node_monthly WHERE user_id = '{user}'") or 0) > 0, "the main keeps the month of the home for the bill")
-
-    # The home refuses a write over its share by itself, it doesn't ask the main
-    node_sql(f"UPDATE account_limits SET storage_bytes = {node_used} WHERE user_id = '{user}'")
-    status, _, text = write("x" * 9000)
-    check(status == 403 and json.loads(text)["error"] == "storage_full", "a server stops at its share")
-    check(write("y" * 100)[0] == 200, "a smaller save still fits")
-
-    # The next round gives the share back
-    wait_until(lambda: shares()[0] > node_used + 1000, "the main gives the share back")
-    check(write("x" * 9000)[0] == 200, "and the save fits again")
-
-    # A share is in the table of the node, it holds while the main is away and never goes over the plan
-    check(call("GET", "/api/network/usage", base=node_url)[0] == 404, "only the main reads the usage of a node")
-    check(call("POST", "/api/network/limits", {"limits": []}, base=node_url)[0] == 404, "and gives out shares")
+    month = time.strftime("%Y-%m", time.gmtime())
+    wait_until(lambda: any(int(row[1]) > 0 for row in scylla_rows(f"SELECT node, upload_bytes FROM {SCYLLA_KEYSPACE}.monthly_usage WHERE account = {user} AND month = '{month}'")),
+               "the home writes its month for the bill", 45)
+    check(call("GET", "/api/network/usage", base=node_url)[0] == 404, "the main doesn't collect usage over HTTP anymore")
 
 
 def start_node_again(process, index):
@@ -3417,6 +3445,7 @@ def start_node_again(process, index):
 def main():
     subprocess.run(["dropdb", *ADMIN, "--if-exists", DATABASE], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["createdb", *ADMIN, DATABASE], check=True)
+    cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
 
     google = http.server.ThreadingHTTPServer(("127.0.0.1", GOOGLE_PORT), FakeGoogle)
     threading.Thread(target=google.serve_forever, daemon=True).start()
@@ -3444,6 +3473,9 @@ def main():
         "ANTEIKU_TCP_PORT": str(TCP_PORT),
         "ANTEIKU_UDP_PORT": str(UDP_PORT),
         "ANTEIKU_GOSSIP_PORT": str(GOSSIP_PORT),
+        "ANTEIKU_SCYLLA_HOSTS": "127.0.0.1",
+        "ANTEIKU_SCYLLA_PORT": str(SCYLLA_PORT),
+        "ANTEIKU_SCYLLA_KEYSPACE": SCYLLA_KEYSPACE,
     })
 
     files = tempfile.TemporaryDirectory()
@@ -3494,6 +3526,7 @@ def main():
         google.shutdown()
         time.sleep(0.2)
         subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", DATABASE], stdout=subprocess.DEVNULL)
+        cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
 
 
 if __name__ == "__main__":

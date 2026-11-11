@@ -5,7 +5,6 @@
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/network.hpp"
-#include "anteiku/network/quotas.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/site/site.hpp"
 
@@ -569,12 +568,6 @@ std::optional<Response> anteiku::network::homes::forward(const Request &request)
         return answer.error();
     }
 
-    // The home knows what the account keeps there, the main knows it everywhere
-    if (request.path == "/api/game/usage" && answer->status == 200)
-    {
-        anteiku::network::quotas::patch_usage(anteiku::db::thread_connection(), user->id, answer->body);
-    }
-
     return Response{.status = static_cast<int>(answer->status), .content_type = answer->content_type, .body = std::move(answer->body)};
 }
 
@@ -753,7 +746,6 @@ void anteiku::network::homes::run(std::stop_token stop)
             if (anteiku::site::settings()->role == "main" && !anteiku::site::settings()->network_id.empty())
             {
                 sweep_pending(anteiku::db::thread_connection());
-                anteiku::network::quotas::balance(anteiku::db::thread_connection());
             }
         }
         catch (const std::exception &error)

@@ -323,36 +323,6 @@ bool anteiku::usage::fits_plan(Database &database, const std::string &game_id, i
 }
 
 /**
- * What an account may keep on this server
- */
-anteiku::usage::AccountBytes anteiku::usage::account_limits(Database &database, const std::string &user_id, std::string_view plan_id)
-{
-    const auto plan = *anteiku::auth::find_plan(plan_id);
-    auto rows = database.query("SELECT storage_bytes, file_bytes FROM account_limits WHERE user_id = $1", {user_id});
-
-    if (rows.empty())
-    {
-        return {plan.storage_bytes, plan.file_bytes};
-    }
-
-    // A share is never more than the plan, a plan that just got smaller counts at once
-    return {std::min<int64_t>(plan.storage_bytes, std::stoll(*rows.front()[0])), std::min<int64_t>(plan.file_bytes, std::stoll(*rows.front()[1]))};
-}
-
-/**
- * What an account keeps
- */
-anteiku::usage::AccountBytes anteiku::usage::account_totals(Database &database, const std::string &user_id)
-{
-    const auto row = database.query("SELECT u.storage_bytes + COALESCE(sum(n.storage_bytes), 0), u.file_bytes + COALESCE(sum(n.file_bytes), 0) "
-                                    "FROM users u LEFT JOIN node_usage n ON n.user_id = u.id WHERE u.id = $1 GROUP BY u.id",
-                                    {user_id})
-                         .front();
-
-    return {std::stoll(*row[0]), std::stoll(*row[1])};
-}
-
-/**
  * Add the route of /api/game/usage
  */
 void anteiku::usage::add_routes(Router &router)

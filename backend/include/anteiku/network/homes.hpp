@@ -72,7 +72,7 @@ namespace anteiku::network::homes
     // Is the home of a game down as far as gossip knows
     bool down(const std::string &home);
 
-    // The jobs of the main on the current thread until the stop: games that stayed pending, usage and shares of the members
+    // The jobs of the main on the current thread until the stop: games that stayed pending
     void run(std::stop_token stop);
 
     // Add /api/regions, /api/game/ticket and the routes that members call on each other
