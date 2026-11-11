@@ -45,8 +45,8 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
   const [genre, setGenre] = useState(gameGenres[0]);
   const [region, setRegion] = useState(defaultRegion);
 
-  // One region is no choice, the game simply opens there
-  const pickRegion = regions.length > 1;
+  // Even one region is shown, a game stays where it opens so the developer sees where that is
+  const pickRegion = regions.length > 0;
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
