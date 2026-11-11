@@ -5,6 +5,7 @@
 #include "anteiku/core/thread_pool.hpp"
 #include "anteiku/data/data.hpp"
 #include "anteiku/games/modules.hpp"
+#include "anteiku/logs/logs.hpp"
 #include "anteiku/players/players.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -55,8 +56,6 @@ constexpr std::size_t kMaxSourceSize = 64 * 1024;
 constexpr std::size_t kMaxNameSize = 64;
 constexpr int kMaxLoopsInGame = 50;
 constexpr int kKeptVersions = 30;
-constexpr int kKeptLogs = 500;
-constexpr int kShownLogs = 100;
 constexpr int kMaxTickRate = 60;
 constexpr int kMaxStrikes = 5; // Failures in a row, then the loop stops, it would only fill the logs
 constexpr unsigned kThreads = 4; // Their own threads, a busy loop can't slow down the API
@@ -107,13 +106,7 @@ namespace
         int64_t micros = 0;
     };
 
-    struct LogLine
-    {
-        std::string game_id;
-        std::string name;
-        bool failed;
-        std::string message;
-    };
+    using LogLine = anteiku::logs::Line;
 
     // Keeps the time of every running loop, the real work happens on the threads of the pool
     class Host
@@ -718,11 +711,11 @@ namespace
 
         json logs = json::array();
 
-        for (const Row &row : database.query("SELECT loop_name, failed, message, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
-                                             "FROM loop_logs WHERE game_id = $1 ORDER BY id DESC LIMIT $2",
-                                             {*game, std::to_string(kShownLogs)}))
+        for (json line : anteiku::logs::recent(database, "loop", *game))
         {
-            logs.push_back({{"loop", *row[0]}, {"failed", *row[1] == "t"}, {"message", *row[2]}, {"at", *row[3]}});
+            line["loop"] = line["name"];
+            line.erase("name");
+            logs.push_back(std::move(line));
         }
 
         return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}.dump()};
@@ -1238,17 +1231,11 @@ void anteiku::loops::flush_logs(Database &database)
         return;
     }
 
-    std::map<std::string, bool> games;
+    bool kept = false;
 
     try
     {
-        // A game that was deleted since has no use for its lines
-        for (const LogLine &line : lines)
-        {
-            database.query("INSERT INTO loop_logs (game_id, loop_name, failed, message) SELECT id, $2, $3, $4 FROM games WHERE id = $1",
-                           {line.game_id, line.name, line.failed ? "true" : "false", line.message});
-            games[line.game_id] = true;
-        }
+        kept = anteiku::logs::write(database, "loop", lines);
     }
     catch (const std::exception &)
     {
@@ -1256,9 +1243,9 @@ void anteiku::loops::flush_logs(Database &database)
         throw;
     }
 
-    for (const auto &[game, _] : games)
+    // ScyllaDB is away, the lines wait for the next flush, the waiting room has a size
+    if (!kept)
     {
-        database.query("DELETE FROM loop_logs WHERE game_id = $1 AND id < (SELECT id FROM loop_logs WHERE game_id = $1 ORDER BY id DESC OFFSET $2 LIMIT 1)",
-                       {game, std::to_string(kKeptLogs)});
+        host().put_back_logs(std::move(lines));
     }
 }

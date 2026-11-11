@@ -6,6 +6,7 @@
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
 #include "anteiku/games/routes.hpp"
+#include "anteiku/logs/logs.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -49,8 +50,6 @@ constexpr std::size_t kMaxSourceSize = 64 * 1024;
 constexpr std::size_t kMaxNameSize = 64;
 constexpr int kMaxPlugins = 50;
 constexpr int kKeptVersions = 30;
-constexpr int kKeptLogs = 500;
-constexpr int kShownLogs = 100;
 constexpr std::size_t kMaxCachedCode = 4096;
 constexpr unsigned kBackgroundThreads = 4;
 constexpr std::size_t kBackgroundQueue = 1024;
@@ -148,23 +147,21 @@ namespace
     // Goes in after the transaction, the logs of a failed run are the ones that matter
     void write_logs(Database &database, const std::string &game_id, const std::string &plugin, const RunResult &result)
     {
-        bool crashed = result.outcome != Outcome::Done && result.outcome != Outcome::Failed;
+        std::vector<anteiku::logs::Line> lines;
 
         for (const std::string &line : result.logs)
         {
-            database.query("INSERT INTO plugin_logs (game_id, plugin, message) VALUES ($1, $2, $3)", {game_id, plugin, line});
+            lines.push_back({game_id, plugin, false, line});
         }
 
-        if (crashed)
+        if (result.outcome != Outcome::Done && result.outcome != Outcome::Failed)
         {
-            database.query("INSERT INTO plugin_logs (game_id, plugin, failed, message) VALUES ($1, $2, true, $3)", {game_id, plugin, result.error});
+            lines.push_back({game_id, plugin, true, result.error});
         }
 
-        if (crashed || !result.logs.empty())
+        if (!lines.empty())
         {
-            database.query("DELETE FROM plugin_logs WHERE game_id = $1 AND id < "
-                           "(SELECT id FROM plugin_logs WHERE game_id = $1 ORDER BY id DESC OFFSET $2 LIMIT 1)",
-                           {game_id, std::to_string(kKeptLogs)});
+            anteiku::logs::write(database, "plugin", lines);
         }
     }
 
@@ -353,11 +350,11 @@ namespace
 
         json logs = json::array();
 
-        for (const Row &row : database.query("SELECT plugin, failed, message, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
-                                             "FROM plugin_logs WHERE game_id = $1 ORDER BY id DESC LIMIT $2",
-                                             {*game, std::to_string(kShownLogs)}))
+        for (json line : anteiku::logs::recent(database, "plugin", *game))
         {
-            logs.push_back({{"plugin", *row[0]}, {"failed", *row[1] == "t"}, {"message", *row[2]}, {"at", *row[3]}});
+            line["plugin"] = line["name"];
+            line.erase("name");
+            logs.push_back(std::move(line));
         }
 
         return {.body = json{{"plugins", plugins}, {"logs", logs}}.dump()};

@@ -42,6 +42,7 @@ GOSSIP_PORT = 4105
 SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
 SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "anteiku-scylla-dev")  # Usage of the network lives in this ScyllaDB
 SCYLLA_KEYSPACE = "anteiku_test"
+WITH_SCYLLA = not os.environ.get("E2E_NO_SCYLLA")  # Without it a server keeps logs and usage for itself, the network tests need it
 BASE = f"http://127.0.0.1:{PORT}"
 SECURE_BASE = f"https://127.0.0.1:{TLS_PORT}"
 PUBLIC = "http://public.test"
@@ -3445,7 +3446,9 @@ def start_node_again(process, index):
 def main():
     subprocess.run(["dropdb", *ADMIN, "--if-exists", DATABASE], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["createdb", *ADMIN, DATABASE], check=True)
-    cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
+
+    if WITH_SCYLLA:
+        cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
 
     google = http.server.ThreadingHTTPServer(("127.0.0.1", GOOGLE_PORT), FakeGoogle)
     threading.Thread(target=google.serve_forever, daemon=True).start()
@@ -3473,7 +3476,7 @@ def main():
         "ANTEIKU_TCP_PORT": str(TCP_PORT),
         "ANTEIKU_UDP_PORT": str(UDP_PORT),
         "ANTEIKU_GOSSIP_PORT": str(GOSSIP_PORT),
-        "ANTEIKU_SCYLLA_HOSTS": "127.0.0.1",
+        "ANTEIKU_SCYLLA_HOSTS": "127.0.0.1" if WITH_SCYLLA else "",
         "ANTEIKU_SCYLLA_PORT": str(SCYLLA_PORT),
         "ANTEIKU_SCYLLA_KEYSPACE": SCYLLA_KEYSPACE,
     })
@@ -3526,7 +3529,9 @@ def main():
         google.shutdown()
         time.sleep(0.2)
         subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", DATABASE], stdout=subprocess.DEVNULL)
-        cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
+
+        if WITH_SCYLLA:
+            cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
 
 
 if __name__ == "__main__":

@@ -83,6 +83,12 @@ namespace
             cass_value_get_int64(value, &number);
             return std::to_string(number);
         }
+        case CASS_VALUE_TYPE_BOOLEAN:
+        {
+            cass_bool_t flag = cass_false;
+            cass_value_get_bool(value, &flag);
+            return std::string(flag == cass_true ? "true" : "false");
+        }
         case CASS_VALUE_TYPE_INT:
         {
             cass_int32_t number = 0;
@@ -260,6 +266,10 @@ std::optional<Rows> anteiku::scylla::query(std::string_view cql, const std::vect
         else if (const auto *number = std::get_if<int64_t>(&values[index]))
         {
             cass_statement_bind_int64(statement.get(), index, *number);
+        }
+        else if (const auto *flag = std::get_if<bool>(&values[index]))
+        {
+            cass_statement_bind_bool(statement.get(), index, *flag ? cass_true : cass_false);
         }
         else
         {

@@ -17,9 +17,9 @@ namespace anteiku::scylla
         std::string text;
     };
 
-    using Value = std::variant<std::string, int64_t, Uuid>;
+    using Value = std::variant<std::string, int64_t, bool, Uuid>;
 
-    // Every column comes as text: numbers in decimal, uuids in their usual form, timestamps in milliseconds
+    // Every column comes as text: numbers in decimal, uuids in their usual form, timestamps in milliseconds, booleans as true or false
     using Row = std::vector<std::optional<std::string>>;
     using Rows = std::vector<Row>;
 
