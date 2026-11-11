@@ -12,7 +12,7 @@ import type { AdminState, NetworkState } from "@/lib/site-fetch";
 
 import styles from "./admin.module.css";
 
-type Tab = "site" | "landing" | "network";
+type Tab = "setup" | "site" | "landing" | "network";
 
 // The first words of a section, so a closed row still tells what it holds
 function previewOf(value: Json): string {
@@ -222,7 +222,9 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
   const [editing, setEditing] = useState<Language>(state.language);
   const [content, setContent] = useState<LandingContent>(() => landingContent(state.language, state.content));
   const [open, setOpen] = useState<SectionId | null>(null);
+  const [server, setServer] = useState({ region: state.region, name: state.nodeName });
   const [status, setStatus] = useState<"saving" | "saved" | "failed" | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const words = dictionaries[settings.language].admin;
 
   async function post(path: string, body: object) {
@@ -255,6 +257,26 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
     setStatus(null);
   }
 
+  // What the setup asked, the admin account stays as it is
+  async function saveSetup() {
+    setStatus("saving");
+    setProblem(null);
+
+    try {
+      const response = await fetch("/api/admin/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": state.adminPath },
+        body: JSON.stringify({ language: settings.language, public: settings.public, landing: settings.landing, region: server.region, name: server.name }),
+      });
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+
+      setStatus(response.ok ? "saved" : "failed");
+      setProblem(response.ok ? null : ((body?.error && words.setupErrors[body.error]) ?? null));
+    } catch {
+      setStatus("failed");
+    }
+  }
+
   async function saveContent() {
     const next = { ...stored, [editing]: content };
 
@@ -269,6 +291,9 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
         <Logo href="/dashboard" />
         {/* Two pages, so moving between them gets the same transition as the rest of the site */}
         <nav className={styles.tabs} aria-label={words.title}>
+          <Link href={`/${state.adminPath}/setup`} aria-current={tab === "setup" ? "page" : undefined}>
+            {words.setup}
+          </Link>
           <Link href={`/${state.adminPath}`} aria-current={tab === "site" ? "page" : undefined}>
             {words.site}
           </Link>
@@ -285,13 +310,16 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
       </header>
 
       <main className={styles.main}>
-        <h1 className={styles.title}>{tab === "network" ? words.network : words.title}</h1>
-        <p className={styles.lead}>{tab === "network" ? words.networkText : words.text}</p>
+        <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : words.title}</h1>
+        <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : words.text}</p>
 
-        {tab === "network" && network && <Network network={network} adminPath={state.adminPath} words={words} language={settings.language} />}
-
-        {tab === "site" && (
+        {tab === "setup" && (
           <section className={styles.card}>
+            <div className={styles.inline}>
+              <b>{words.language}</b>
+              <Segmented label={words.language} value={settings.language} options={languages} onChange={(language) => setSettings({ ...settings, language })} />
+            </div>
+
             <h2>{words.access}</h2>
             <Segmented
               label={words.access}
@@ -302,21 +330,46 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
               ]}
               onChange={(value) => setSettings({ ...settings, public: value === "public" })}
             />
+            <SwitchRow label={words.landingSwitch} checked={settings.landing} onChange={(checked) => setSettings({ ...settings, landing: checked })} />
 
+            <label className={styles.field}>
+              <span>{words.region}</span>
+              <input value={server.region} maxLength={40} onChange={(event) => setServer({ ...server, region: event.target.value })} />
+              <small className={styles.hint}>{words.regionHint}</small>
+            </label>
+
+            <label className={styles.field}>
+              <span>{words.serverName}</span>
+              <input value={server.name} disabled={state.nameLocked} spellCheck={false} onChange={(event) => setServer({ ...server, name: event.target.value })} />
+              <small className={styles.hint}>{state.nameLocked ? words.nameLocked : words.serverNameHint}</small>
+            </label>
+
+            <div className={styles.address}>
+              <b>{words.role}</b>
+              <p className={styles.hint}>{words.roleMain}</p>
+            </div>
+
+            <div className={styles.saveRow}>
+              <button className="button" type="button" disabled={status === "saving"} onClick={() => void saveSetup()}>
+                {status === "saving" ? words.saving : words.save}
+              </button>
+              <span role="status">{status === "saved" ? words.saved : status === "failed" ? (problem ?? words.failed) : ""}</span>
+            </div>
+          </section>
+        )}
+
+        {tab === "network" && network && <Network network={network} adminPath={state.adminPath} words={words} language={settings.language} />}
+
+        {tab === "site" && (
+          <section className={styles.card}>
             {(
               [
-                ["landing", words.landingSwitch, undefined],
                 ["signIn", words.signIn, words.signInText],
                 ["signUp", words.signUp, words.signUpText],
               ] as const
             ).map(([key, label, text]) => (
               <SwitchRow key={key} label={label} text={text} checked={settings[key]} onChange={(checked) => setSettings({ ...settings, [key]: checked })} />
             ))}
-
-            <div className={styles.inline}>
-              <b>{words.language}</b>
-              <Segmented label={words.language} value={settings.language} options={languages} onChange={(language) => setSettings({ ...settings, language })} />
-            </div>
 
             <div className={styles.address}>
               <b>{words.address}</b>

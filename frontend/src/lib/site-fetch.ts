@@ -54,7 +54,7 @@ export async function adminState(path: string, cookie: string, client: string | 
   }
 }
 
-export type AdminState = Site & { adminPath: string };
+export type AdminState = Site & { adminPath: string; region: string; nodeName: string; nameLocked: boolean };
 
 // What gossip heard of a member, lastSeen is in milliseconds and 0 means never
 export type NetworkMember = { name: string; role: string; region: string; joinedAt: string; status: "alive" | "suspect" | "dead" | "unknown"; lastSeen: number };

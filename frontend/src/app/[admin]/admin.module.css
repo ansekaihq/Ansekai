@@ -368,6 +368,17 @@
   resize: vertical;
 }
 
+/* The note under an input reads as plain text, not as part of its label */
+.field .hint {
+  margin-top: 0.15rem;
+  font-weight: 400;
+}
+
+.field input:disabled {
+  color: var(--ink-soft);
+  cursor: not-allowed;
+}
+
 .field input:focus,
 .field textarea:focus {
   outline: none;

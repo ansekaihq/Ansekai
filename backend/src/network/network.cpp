@@ -354,6 +354,67 @@ namespace
                             .dump()};
     }
 
+    // What the setup asked, but the admin account: the language, who opens the site, the landing page, the region and the name
+    // A new region only renames the region of this server and of its games, nothing moves
+    Response admin_setup(const Request &request)
+    {
+        if (!anteiku::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("public") || !body["public"].is_boolean() || !body.contains("landing") ||
+            !body["landing"].is_boolean())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string language = text_field(body, "language");
+        std::string region = anteiku::network::clean_region(text_field(body, "region"));
+        std::string name = trim_name(text_field(body, "name"));
+
+        if (language != "en" && language != "tr")
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        if (region.empty())
+        {
+            return error_response(400, "invalid_region");
+        }
+
+        if (!valid_name(name))
+        {
+            return error_response(400, "invalid_name");
+        }
+
+        auto settings = anteiku::site::settings();
+        auto &database = anteiku::db::thread_connection();
+        Transaction transaction(database);
+
+        if (name != settings->node_name)
+        {
+            if (!database.query("SELECT 1 FROM network_members WHERE name <> $1 LIMIT 1", {settings->node_name}).empty())
+            {
+                return error_response(409, "name_locked");
+            }
+
+            database.query("UPDATE network_members SET name = $1 WHERE name = $2", {name, settings->node_name});
+            database.query("UPDATE games SET home = $1 WHERE home = $2 OR home = ''", {name, settings->node_name});
+        }
+
+        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, region = $4, node_name = $5",
+                       {language, body["public"].get<bool>() ? "true" : "false", body["landing"].get<bool>() ? "true" : "false", region, name});
+        database.query("UPDATE network_members SET region = $1 WHERE name = $2", {region, name});
+        database.query("UPDATE games SET region = $1 WHERE home = $2", {region, name});
+        transaction.commit();
+        anteiku::site::load(database);
+
+        return {.body = "{}"};
+    }
+
     // Members that joined stay, only a new member needs the new key
     Response admin_rotate(const Request &request)
     {
@@ -550,4 +611,5 @@ void anteiku::network::add_routes(Router &router)
     router.add("POST", "/api/network/join", [](const Request &request) { return join(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/network", [](const Request &request) { return admin_network(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/rotate", [](const Request &request) { return admin_rotate(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/setup", [](const Request &request) { return admin_setup(request); }, RouteMode::Blocking);
 }

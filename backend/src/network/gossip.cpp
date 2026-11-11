@@ -636,6 +636,18 @@ namespace
             return;
         }
 
+        // The admin renamed the region of this server, a higher incarnation makes everyone take the news
+        // A new name only happens while there is nobody to tell
+        auto settings = anteiku::site::settings();
+
+        if (settings->region != state.region || settings->node_name != state.name)
+        {
+            state.region = settings->region;
+            state.name = settings->node_name;
+            state.incarnation++;
+            tell(state, self_update(state, port));
+        }
+
         auto now = Clock::now();
 
         // Nobody reached the last one, not even through others

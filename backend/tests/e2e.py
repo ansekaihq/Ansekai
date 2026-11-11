@@ -3074,6 +3074,31 @@ def test_site():
     check(call("POST", "/api/admin/content", {"content": {"x": "y" * 130000}}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] in (413, 431), "content has a size")
     check(json.loads(call("GET", "/api/auth/me", cookie=user)[2])["user"].get("adminPath") is None, "only the admin learns the path")
 
+    # Everything the setup asked can change later, but the admin account
+    def change_setup(cookie=admin, **values):
+        body = {"language": "tr", "public": True, "landing": True, "region": "Default", "name": PUBLIC, **values}
+        status, _, text = call("POST", "/api/admin/setup", body, cookie=cookie, extra={"X-Anteiku-Admin": path})
+        return status, json.loads(text) if text else {}
+
+    def admin_view():
+        return json.loads(call("GET", "/api/admin/state", cookie=admin, extra={"X-Anteiku-Admin": path})[2])
+
+    view = admin_view()
+    check(view["region"] == "Default" and view["nodeName"] == PUBLIC and view["nameLocked"] is False, "the admin sees the region and the name of the server")
+    check(change_setup(cookie=user)[0] == 404, "only the admin changes the setup")
+    check(change_setup(region="<b>")[1].get("error") == "invalid_region", "a region is a plain name")
+    check(change_setup(name="bad name")[1].get("error") == "invalid_name", "so is the name")
+
+    games_here = main_sql(f"SELECT count(*) FROM games WHERE home = '{PUBLIC}'")
+    check(change_setup(region="Türkiye", language="en", public=False, landing=False)[0] == 200, "a new region and the other choices")
+    check(site()[1]["language"] == "en" and site()[1]["public"] is False and site()[1]["landing"] is False, "the site follows them")
+    check(admin_view()["region"] == "Türkiye" and main_sql(f"SELECT count(*) FROM games WHERE home = '{PUBLIC}' AND region = 'Türkiye'") == games_here,
+          "the games of the server take the new name of its region")
+
+    check(change_setup(name="http://renamed.test")[0] == 200 and admin_view()["nodeName"] == "http://renamed.test", "a server alone renames itself")
+    check(main_sql("SELECT count(*) FROM games WHERE home = 'http://renamed.test'") == games_here, "its games follow the name")
+    check(change_setup()[0] == 200 and admin_view()["nodeName"] == PUBLIC and admin_view()["region"] == "Default", "and everything goes back")
+
     return admin, path
 
 
@@ -3170,6 +3195,10 @@ def test_network(admin, path):
         check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={"X-Anteiku-Key": "nothing"}, base=node_url)[0] == 401, "games reach a node")
 
         check([member["name"] for member in network()[1]["members"]] == [PUBLIC, node_url], "the main knows the node")
+
+        status, _, text = call("POST", "/api/admin/setup", {"language": "tr", "public": True, "landing": True, "region": "Default", "name": "http://other.test"},
+                               cookie=admin, extra={"X-Anteiku-Admin": path})
+        check(status == 409 and json.loads(text)["error"] == "name_locked", "the name of a server stays once others know it")
 
         homes = test_homes(admin, node_url)
         test_quotas(admin, node_url, homes)

@@ -191,6 +191,11 @@ namespace
         json body = settings_json(*settings, anteiku::site::is_local(request));
 
         body["adminPath"] = settings->admin_path;
+        body["region"] = settings->region;
+        body["nodeName"] = settings->node_name;
+
+        // The others know this server by its name, so it only changes while there are no others
+        body["nameLocked"] = !anteiku::db::thread_connection().query("SELECT 1 FROM network_members WHERE name <> $1 LIMIT 1", {settings->node_name}).empty();
 
         return {.body = body.dump()};
     }
