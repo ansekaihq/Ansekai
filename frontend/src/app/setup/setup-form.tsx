@@ -259,7 +259,8 @@ export function SetupForm() {
 
               <label className={login.field}>
                 <span>{words.nodeName}</span>
-                <input type="text" name="name" autoComplete="off" spellCheck={false} required placeholder="n1.example.com" title={words.nodeNameHint} value={name} onChange={(event) => setName(event.target.value)} />
+                <input type="text" name="name" autoComplete="off" spellCheck={false} required placeholder="eu-1.example.com" value={name} onChange={(event) => setName(event.target.value)} />
+                <small className={styles.hint}>{words.nodeNameHint}</small>
               </label>
 
               <p key={error} className={login.error} role="alert">

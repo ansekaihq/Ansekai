@@ -767,7 +767,46 @@ bool anteiku::network::certified(const json &certificate, const std::string &nam
  */
 bool anteiku::network::allowed_address(std::string_view name, const Config &config)
 {
-    return config.insecure_network || !name.starts_with("http://");
+    if (config.insecure_network)
+    {
+        return true;
+    }
+
+    // A member is known by its own subdomain for good, a new IP only changes what the name points at
+    // So no scheme, no IP and at least two labels, a port after the name is fine
+    if (name.contains("://") || name.starts_with('['))
+    {
+        return false;
+    }
+
+    std::string_view host = name.substr(0, name.find(':'));
+    bool letters = false;
+    std::size_t start = 0;
+    int labels = 0;
+
+    while (start <= host.size())
+    {
+        std::size_t dot = host.find('.', start);
+        std::string_view label = host.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+
+        if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-' ||
+            !std::ranges::all_of(label, [](char letter) { return std::isalnum(static_cast<unsigned char>(letter)) || letter == '-'; }))
+        {
+            return false;
+        }
+
+        letters = letters || std::ranges::any_of(label, [](char letter) { return std::isalpha(static_cast<unsigned char>(letter)); });
+        labels++;
+
+        if (dot == std::string_view::npos)
+        {
+            break;
+        }
+
+        start = dot + 1;
+    }
+
+    return labels >= 2 && letters;
 }
 
 /**

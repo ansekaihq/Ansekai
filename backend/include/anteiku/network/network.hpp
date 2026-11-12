@@ -31,7 +31,8 @@ namespace anteiku::network
     // Is it a certificate of the main for exactly this member, a member nobody signed is no member
     bool certified(const nlohmann::json &certificate, const std::string &name, const std::string &role, const std::string &region, const std::string &public_key);
 
-    // Members talk over HTTPS, plain HTTP only when .env allows it for a machine of a developer
+    // Members talk over HTTPS and are known by their own subdomain for good, like eu-1.example.com
+    // An IP or plain HTTP only when .env allows it for a machine of a developer
     bool allowed_address(std::string_view name, const core::Config &config);
 
     // On the main: sign every member whose certificate is missing or old, like after its region got a new name

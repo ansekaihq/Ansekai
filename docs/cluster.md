@@ -38,7 +38,7 @@ Members talk over HTTPS: the join carries the keys of the network. A name or a s
 
 A node joins **once in its life**. After a restart it tries the members it remembers, one that answers is enough, and it learns everything that changed while it was down. Seeds are only the first door, they don't have to stay alive. A node that was off for so long that every address it knows is gone falls back to the seeds of `.env`.
 
-Servers should announce stable names (`n3.example.com`) instead of addresses, so a new IP doesn't break the lists. One `*.example.com` certificate covers every node.
+**A member is named by its own subdomain for good** (`eu-1.example.com`). A new IP or a new machine only changes where the name points in DNS, nothing of the network notices. An IP, plain HTTP or a name without a dot is refused unless `ANTEIKU_INSECURE_NETWORK=true`, which is only for a machine of a developer. One `*.example.com` certificate covers every node.
 
 ## Knowing each other: gossip
 
@@ -149,6 +149,8 @@ The admin can **suspend** or **ban** an account for 1, 7 or 30 days or for good,
 - Suspended: the account signs in and looks at its panel, every change is refused with `account_suspended`.
 - Banned: the account can't sign in and is signed out everywhere.
 - Both stop every game of the account, on every server: the hold travels with the copy of the account to the homes of its games, the clients of the games get `game_stopped` and the loops stop. A hold whose time passed counts as none everywhere at once. Loops don't start by themselves after a hold, the developer starts them again.
+- **Clients that are already connected are cut too**, on a hold and on a deletion: every message on their WebSocket, TCP or UDP connection is refused at once, their sessions of TCP and UDP go and their WebSockets close within two seconds. They come back and are refused like anyone else.
+- **A home that is down hears it later.** Every change of an account that its homes must know, a hold or a new plan, raises the revision of the account. The main remembers which revision every home took and gives the others the account as it is now every 10 seconds, so a home that was down stops the games of a held account as soon as it is back.
 
 The admin can't be held. The users page shows every account with its plan, games and deleted games.
 
