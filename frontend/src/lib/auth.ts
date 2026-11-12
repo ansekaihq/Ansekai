@@ -88,7 +88,7 @@ export type StorageSettings = {
 
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig; storage: ModuleConfig & { settings: StorageSettings } };
+  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig; storage: ModuleConfig & { settings: StorageSettings }; cache: ModuleConfig };
   authMethods: { emailPassword: boolean };
   sdks: string[];
 };

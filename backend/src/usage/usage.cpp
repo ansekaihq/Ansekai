@@ -2,6 +2,7 @@
 
 #include "anteiku/auth/plans.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/cache/cache.hpp"
 #include "anteiku/games/modules.hpp"
 
 #include <nlohmann/json.hpp>
@@ -106,6 +107,7 @@ namespace
         json body = {{"storage",
                       {{"playerData", std::stoll(*row[0])},
                        {"realtime", std::stoll(*row[1])},
+                       {"cache", anteiku::cache::game_usage(id).disk},
                        {"accountUsed", account.storage},
                        {"accountLimit", anteiku::auth::find_plan(*row[3])->storage_bytes},
                        {"plan", *row[3]}}},
@@ -318,8 +320,12 @@ bool anteiku::usage::fits_plan(Database &database, const std::string &game_id, i
 
     // The trigger of the write holds the row of the account, so nobody else can move this number now
     const auto row = database.query("SELECT u.storage_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
+    int64_t saves = std::stoll(*row[0]);
+    int64_t limit = account_limits(database, *row[2], *row[1]).storage;
+    int64_t over = saves + anteiku::cache::disk_bytes(*row[2]) - limit;
 
-    return std::stoll(*row[0]) <= account_limits(database, *row[2], *row[1]).storage;
+    // Saves come before the cache, its keys on disk make room for them
+    return over <= 0 || (saves <= limit && anteiku::cache::make_room(*row[2], over));
 }
 
 /**

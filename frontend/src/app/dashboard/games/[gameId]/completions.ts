@@ -31,6 +31,13 @@ const storageMembers: Completion[] = [
   call("delete", "delete(${id})", "(id)", "Deletes a file, the result says if it was there."),
 ];
 
+const cacheMembers: Completion[] = [
+  call("get", 'get("${key}")', "(key, player?)", "Reads a key of the game, or of a player. nil when it isn't there or ran out."),
+  call("set", 'set("${key}", ${value}, { ttl = ${60} })', "(key, value, options?)", "Keeps a value. Options: player, tier (\"memory\" or \"disk\"), ttl in seconds, onlyIfAbsent. false when onlyIfAbsent found the key."),
+  call("delete", 'delete("${key}")', "(key, player?)", "Deletes a key, the result says if it was there."),
+  call("increment", 'increment("${key}", ${1})', "(key, by?, options?)", "Adds to a number in one step and gives the new number."),
+];
+
 const pluginMembers: Completion[] = [
   call("rpc", 'rpc("${name}", function(ctx, params)\n\t${}\nend)', "(name, function, options?)", "A function that game clients call. Add { public = true } to allow calls without a player."),
   call("on", 'on("${player.registered}", function(ctx, event)\n\t${}\nend)', "(hook, function)", "Runs by itself when something happens."),
@@ -43,6 +50,7 @@ const sharedMembers: Completion[] = [
   { label: "data", detail: "Player Data", info: "What each player keeps.", type: "namespace" },
   { label: "realtime", detail: "Realtime Database", info: "What the whole game shares.", type: "namespace" },
   { label: "storage", detail: "Storage", info: "Files of the game, found by their ids.", type: "namespace" },
+  { label: "cache", detail: "Cache", info: "Fast values that are gone after a restart.", type: "namespace" },
 ];
 
 const loopMembers: Completion[] = [
@@ -118,6 +126,7 @@ const shared: Record<string, Completion[]> = {
   "anteiku.data": dataMembers,
   "anteiku.realtime": realtimeMembers,
   "anteiku.storage": storageMembers,
+  "anteiku.cache": cacheMembers,
   ...Object.fromEntries(Object.entries(libraries).map(([library, names]) => [library, names.map((label) => ({ label, type: "function" }))])),
 };
 

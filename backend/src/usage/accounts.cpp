@@ -1,6 +1,7 @@
 #include "anteiku/usage/usage.hpp"
 
 #include "anteiku/auth/plans.hpp"
+#include "anteiku/cache/cache.hpp"
 #include "anteiku/scylla/scylla.hpp"
 #include "anteiku/site/site.hpp"
 
@@ -48,7 +49,8 @@ namespace
     {
         auto rows = database.query("SELECT storage_bytes, file_bytes FROM users WHERE id = $1", {user_id});
 
-        return rows.empty() ? AccountBytes{0, 0} : AccountBytes{std::stoll(*rows.front()[0]), std::stoll(*rows.front()[1])};
+        // The cache on disk is part of the cloud saves
+        return rows.empty() ? AccountBytes{0, 0} : AccountBytes{std::stoll(*rows.front()[0]) + anteiku::cache::disk_bytes(user_id), std::stoll(*rows.front()[1])};
     }
 
     // Write the row of this server for every account that changed, the whole number every time
@@ -60,7 +62,7 @@ namespace
                                               "WHERE EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND (g.home = '' OR g.home = $1))",
                                               {self}))
         {
-            AccountBytes bytes = {std::stoll(*row[1]), std::stoll(*row[2])};
+            AccountBytes bytes = {std::stoll(*row[1]) + anteiku::cache::disk_bytes(*row[0]), std::stoll(*row[2])};
             auto last = written.find(*row[0]);
 
             here[*row[0]] = bytes;

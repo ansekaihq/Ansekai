@@ -99,7 +99,7 @@ Games don't notice any of this, they never depended on the main.
 | Main database | Node database |
 | --- | --- |
 | Developer accounts, sessions, Google identities, holds | Players, player sessions, token keys |
-| Plans and billing | Player Data, Realtime Database |
+| Plans and billing | Player Data, Realtime Database, Cache (memory and its own Kakuhou folder, gone after a restart) |
 | Games: id, name, owner, key, region, home node, deleted | Files of Storage (Kakuhou), plugins, loops |
 | Site settings, landing page, network members | Module settings, usage counters, a copy of the account without its password |
 
@@ -110,6 +110,15 @@ In short: the main knows **account → games** and **game → home**, the home k
 | Usage of every account on every server, the months of the bill, logs of plugins and loops |
 
 The main database is copied to the standby by **PostgreSQL streaming replication**, synchronous with a fallback to asynchronous when the standby is down. Panel data changes rarely, so a synchronous copy costs little and a takeover loses nothing. Developers stay signed in after a takeover because sessions are copied too.
+
+## Cache
+
+The cache lives on the home of the game, like everything else of it, and nothing of it survives a restart. Keep what matters in Player Data. The game picks one of two tiers for every key:
+
+- **Memory** is the fastest. Every plan keeps a part of the memory of the server for the account (Solo 1 MB, Studio 32 MB, Live 256 MB) and `ANTEIKU_CACHE_MEMORY` is what all caches of the server share, 256 MB by default. An account above its part borrows what is free; when the server needs it back, the oldest borrowed keys of any account go first. A key inside the part of its plan is never taken. When the parts of every account together are more than the server has, a write can be refused with `cache_full`.
+- **Disk** keeps more, through Kakuhou on io_uring in its own folder (`ANTEIKU_CACHE_PATH`, `backend/cache` by default), emptied at every start. It is part of the cloud saves: Solo 50 MB, Studio 500 MB, Live 5 GB at most, and never more than the saves have free. When Player Data or the Realtime Database need the room, the oldest disk keys of the account make it. Every write gets a new object, so a late delete can't hit a newer value.
+
+There is no mmap: a page that isn't in memory stops the thread until the disk answers, and the loops of the server must not wait. A key can have an end (`ttl`, 30 days at most). A key belongs to its player, or to the whole game; only server code writes keys of the whole game and players only read them. A deleted game loses its cache at once.
 
 ## The panel and games on other nodes
 

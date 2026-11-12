@@ -5,7 +5,7 @@ Game backend with a web panel.
 - `backend`: C++ server on [Kagune](https://github.com/wyrexdev/Kagune)
 - `frontend`: Next.js panel
 
-Kagune and Kakuhou must be next to this repository, or `KAGUNE_DIR` and `KAKUHOU_DIR` must point to them. Kakuhou keeps the files of the Storage module, in `backend/storage` unless `ANTEIKU_STORAGE_PATH` names another folder.
+Kagune and Kakuhou must be next to this repository, or `KAGUNE_DIR` and `KAKUHOU_DIR` must point to them. Kakuhou keeps the files of the Storage module, in `backend/storage` unless `ANTEIKU_STORAGE_PATH` names another folder, and the disk part of the Cache in `backend/cache` unless `ANTEIKU_CACHE_PATH` does.
 
 ## Setup
 

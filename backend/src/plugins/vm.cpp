@@ -1,5 +1,6 @@
 #include "anteiku/plugins/vm.hpp"
 
+#include "anteiku/cache/routes.hpp"
 #include "anteiku/data/data.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -444,6 +445,143 @@ namespace
         anteiku::data::Entry entry;
 
         check_write(anteiku::data::increment_entry(anteiku::db::thread_connection(), context.access->game_id, player, key, json(amount).dump(), entry));
+        push_json(state, json::parse(entry.value));
+
+        return 1;
+    }
+
+    // The key of the whole game, or of one player when the code names one
+    anteiku::cache::Key cache_key(lua_State *state, Context &context, int key_index, const json &player)
+    {
+        std::string name = key_argument(state, key_index);
+
+        if (player.is_null())
+        {
+            return {context.access->game_id, "", name};
+        }
+
+        if (!player.is_string())
+        {
+            throw ApiError("player must be an id");
+        }
+
+        lua_pushstring(state, player.get<std::string>().c_str());
+        std::string id = player_argument(state, context, lua_gettop(state));
+        lua_pop(state, 1);
+
+        return {context.access->game_id, id, name};
+    }
+
+    json options_argument(lua_State *state, int index)
+    {
+        json options = lua_isnoneornil(state, index) ? json::object() : read_json(state, index, 0);
+
+        if (!options.is_object())
+        {
+            throw ApiError("options must be a table");
+        }
+
+        return options;
+    }
+
+    anteiku::cache::Write cache_write(const json &options)
+    {
+        anteiku::cache::Write write;
+        std::string tier = options.value("tier", std::string("memory"));
+        auto named = anteiku::cache::tier_named(tier);
+        int64_t ttl = options.contains("ttl") && options["ttl"].is_number_integer() ? options["ttl"].get<int64_t>() : 0;
+
+        if (!named || ttl < 0 || ttl > anteiku::cache::kMaxTtlSeconds || (options.contains("ttl") && !options["ttl"].is_number_integer()))
+        {
+            throw ApiError("invalid_options");
+        }
+
+        write.tier = *named;
+        write.ttl_seconds = ttl;
+        write.only_new = options.value("onlyIfAbsent", false);
+
+        return write;
+    }
+
+    void check_cache(anteiku::cache::Result result)
+    {
+        switch (result)
+        {
+        case anteiku::cache::Result::NotANumber:
+            throw ApiError("not_a_number");
+        case anteiku::cache::Result::Full:
+            throw ApiError("cache_full");
+        case anteiku::cache::Result::Failed:
+            throw ApiError("cache_unavailable");
+        case anteiku::cache::Result::Exists:
+        case anteiku::cache::Result::Done:
+            break;
+        }
+    }
+
+    int cache_get(lua_State *state, Context &context)
+    {
+        json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2, 0);
+        auto entry = anteiku::cache::get(cache_key(state, context, 1, player));
+
+        if (!entry)
+        {
+            lua_pushnil(state);
+            return 1;
+        }
+
+        push_json(state, json::parse(entry->value));
+
+        return 1;
+    }
+
+    int cache_set(lua_State *state, Context &context)
+    {
+        json options = options_argument(state, 3);
+        anteiku::cache::Key key = cache_key(state, context, 1, options.value("player", json(nullptr)));
+        anteiku::cache::Write write = cache_write(options);
+        json value = read_json(state, 2, 0);
+
+        write.value = value.dump();
+
+        if (!anteiku::data::storable(value) || write.value.size() > anteiku::cache::kMaxValueSize)
+        {
+            throw ApiError("value_too_large");
+        }
+
+        anteiku::cache::Entry entry;
+        anteiku::cache::Result result = anteiku::cache::set(anteiku::cache::owner_of(anteiku::db::thread_connection(), context.access->game_id, write.tier), key, write, entry);
+
+        check_cache(result);
+        lua_pushboolean(state, result == anteiku::cache::Result::Done ? 1 : 0); // False when only a new key was asked for and it was there
+
+        return 1;
+    }
+
+    int cache_delete(lua_State *state, Context &context)
+    {
+        json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2, 0);
+
+        lua_pushboolean(state, anteiku::cache::remove(cache_key(state, context, 1, player)) ? 1 : 0);
+
+        return 1;
+    }
+
+    int cache_increment(lua_State *state, Context &context)
+    {
+        double amount = luaL_optnumber(state, 2, 1);
+        json options = options_argument(state, 3);
+        anteiku::cache::Key key = cache_key(state, context, 1, options.value("player", json(nullptr)));
+
+        if (!std::isfinite(amount))
+        {
+            throw ApiError("invalid_amount");
+        }
+
+        anteiku::cache::Entry entry;
+
+        check_cache(anteiku::cache::increment(anteiku::cache::owner_of(anteiku::db::thread_connection(), context.access->game_id, anteiku::cache::Tier::Disk), key, amount,
+                                              cache_write(options), entry));
         push_json(state, json::parse(entry.value));
 
         return 1;
@@ -913,6 +1051,14 @@ namespace
         add_function(state, "delete", api_call<storage_delete>);
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "storage");
+
+        lua_createtable(state, 0, 4);
+        add_function(state, "get", api_call<cache_get>);
+        add_function(state, "set", api_call<cache_set>);
+        add_function(state, "delete", api_call<cache_delete>);
+        add_function(state, "increment", api_call<cache_increment>);
+        lua_setreadonly(state, -1, 1);
+        lua_setfield(state, -2, "cache");
 
         lua_setglobal(state, "anteiku");
 

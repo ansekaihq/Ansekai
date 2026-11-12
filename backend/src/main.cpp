@@ -1,4 +1,6 @@
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/cache/cache.hpp"
+#include "anteiku/cache/routes.hpp"
 #include "anteiku/core/config.hpp"
 #include "anteiku/data/routes.hpp"
 #include "anteiku/db/database.hpp"
@@ -57,6 +59,7 @@ int main()
         anteiku::scylla::start(config, ANTEIKU_SOURCE_DIR "/cql");
 
         anteiku::storage::open(config.storage_path.empty() ? ANTEIKU_SOURCE_DIR "/storage" : config.storage_path);
+        anteiku::cache::open(config.cache_path.empty() ? ANTEIKU_SOURCE_DIR "/cache" : config.cache_path, config.cache_memory);
 
         anteiku::link::SessionTable sessions;
 
@@ -97,6 +100,7 @@ int main()
         anteiku::data::add_routes(server.router());
         anteiku::realtime::add_routes(server.router());
         anteiku::storage::add_routes(server.router());
+        anteiku::cache::add_routes(server.router());
 
         anteiku::usage::add_routes(server.router());
         anteiku::plugins::add_routes(server.router());
@@ -156,6 +160,7 @@ int main()
                     anteiku::loops::meter_memory();
                     anteiku::usage::meter().flush(anteiku::db::thread_connection());
                     anteiku::storage::sweep(anteiku::db::thread_connection());
+                    anteiku::cache::sweep();
                 }
                 catch (const std::exception &error)
                 {

@@ -7,7 +7,7 @@ import { bytes } from "@/lib/format";
 import styles from "./game.module.css";
 
 type Usage = {
-  storage: { playerData: number; realtime: number; accountUsed: number; accountLimit: number; plan: string };
+  storage: { playerData: number; realtime: number; cache: number; accountUsed: number; accountLimit: number; plan: string };
   realtime: {
     month: string;
     readBytes: number;
@@ -88,7 +88,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
   const { storage, realtime, plugins, loops, files } = usage;
   const averageTick = loops.ticks > 0 ? loops.micros / loops.ticks / 1000 : 0;
   const average = plugins.runs > 0 ? plugins.micros / plugins.runs / 1000 : 0;
-  const game = storage.playerData + storage.realtime;
+  const game = storage.playerData + storage.realtime + storage.cache;
   const others = Math.max(storage.accountUsed - game, 0);
   const full = (storage.accountUsed / storage.accountLimit) * 100;
   const left = Math.max(storage.accountLimit - storage.accountUsed, 0);
@@ -98,6 +98,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
   const parts = [
     { label: "Player Data", value: storage.playerData, mark: styles.markData },
     { label: "Realtime Database", value: storage.realtime, mark: styles.markRealtime },
+    { label: "Cache on disk", value: storage.cache, mark: styles.markCache },
     { label: "Other games", value: others, mark: styles.markOther },
   ];
 

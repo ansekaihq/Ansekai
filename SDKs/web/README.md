@@ -90,6 +90,28 @@ image.src = anteiku.storage.publicUrl(file.id);
 
 Access is `private` for only its player, `players` for every signed in player and `public` for anyone with the game key. The bytes always move over HTTP, the other calls follow the connection of the module. Uploads and downloads have no timeout, pass `{ signal }` to stop one.
 
+## Cache
+
+Fast values that don't have to last, a restart of the server empties the cache. Every key picks a tier: `memory`, the default, is the fastest and small, `disk` keeps more and counts against the cloud saves.
+
+```ts
+await anteiku.cache.set("lobby", { players: 3 }, { ttl: 60 });
+await anteiku.cache.set("level", bigLevel, { tier: "disk", ttl: 3600 });
+
+const lobby = await anteiku.cache.get("lobby");
+const leader = await anteiku.cache.get("leader", { shared: true });
+```
+
+| Call | Does |
+| --- | --- |
+| `cache.get(key)` | Reads a key of the player, `null` if it isn't there or ran out. `{ shared: true }` reads a key of the whole game, only server code writes those |
+| `cache.set(key, value, { tier, ttl })` | Keeps a value, `ttl` is in seconds, 30 days at most, without it the key stays until the cache needs the room |
+| `cache.setIfAbsent(key, value, options)` | Keeps a value only if the key isn't there, `false` when someone was first |
+| `cache.delete(key)` | Deletes a key, `false` if it wasn't there |
+| `cache.increment(key, by, options)` | Adds to a number in one step, a missing key starts from zero, the options only count for a new key |
+
+A full cache throws `cache_full`. Plugins and loops reach it as `anteiku.cache` with the same calls, `{ player = id }` in the options or a player id as the last argument of `get` and `delete` names a key of a player.
+
 ## Errors
 
 Everything throws `AnteikuError` with `code`, `status`, `retryAfter` in seconds and a `message` for people.

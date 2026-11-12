@@ -2,6 +2,7 @@
 
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/cache/cache.hpp"
 #include "anteiku/games/games.hpp"
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/gossip.hpp"
@@ -303,6 +304,7 @@ namespace
         anteiku::db::thread_connection().query("UPDATE games SET deleted_at = COALESCE(deleted_at, now()) WHERE id = $1 AND owner_id = $2", {ticket->game, ticket->user});
         anteiku::loops::stop_game(ticket->game);
         anteiku::players::stop_clients(ticket->game);
+        anteiku::cache::drop_game(ticket->game);
 
         return {.body = "{}"};
     }

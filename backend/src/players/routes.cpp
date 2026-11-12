@@ -2,6 +2,7 @@
 
 #include "anteiku/auth/accounts.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/cache/routes.hpp"
 #include "anteiku/data/routes.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
@@ -540,7 +541,8 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         bool realtime_call = module == "realtime";
         bool plugin_call = module == "plugins";
         bool storage_call = module == "storage";
-        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call || realtime_call || plugin_call || storage_call ? module : "auth");
+        bool cache_call = module == "cache";
+        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call || realtime_call || plugin_call || storage_call || cache_call ? module : "auth");
 
         if (!access)
         {
@@ -594,6 +596,11 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (storage_call)
         {
             return reply(anteiku::storage::client_call(*access, method, values, token));
+        }
+
+        if (cache_call)
+        {
+            return reply(anteiku::cache::client_call(*access, method, values, token));
         }
 
         if (method == "auth.register")

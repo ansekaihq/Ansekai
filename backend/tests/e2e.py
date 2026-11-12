@@ -1780,7 +1780,7 @@ def test_usage():
     check(call("GET", f"/api/game/usage?id={first}", cookie=stranger)[0] == 404, "usage of someone else")
     check(call("GET", f"/api/game/usage?id={first}")[0] == 401, "usage needs an account")
     start = usage()
-    check(start["storage"] == {"playerData": 0, "realtime": 0, "accountUsed": 0, "accountLimit": 1000000000, "plan": "studio"}, "a new game is empty")
+    check(start["storage"] == {"playerData": 0, "realtime": 0, "cache": 0, "accountUsed": 0, "accountLimit": 1000000000, "plan": "studio"}, "a new game is empty")
     check(start["realtime"]["readBytes"] == 0 and start["realtime"]["readDollarsPerGb"] > 0, "no traffic yet")
 
     check(call("POST", "/api/game/auth-method", {"gameId": first, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for usage tests")
@@ -2926,6 +2926,161 @@ end)
     check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == sql(f"SELECT COALESCE(sum(size), 0) FROM storage_files WHERE game_id = '{game_id}'"), "the files and their room go with the player")
 
 
+def test_cache():
+    owner = new_account("cache.owner@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for cache tests")
+    game_id = json.loads(create_game(owner, "Cache Game")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    key = {"X-Anteiku-Key": game_key}
+    check(game_detail(owner, game_id)["modules"]["cache"]["sdkAccess"] is True, "the cache is a module")
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for cache tests")
+
+    def player(email, game_key_header=key):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=game_key_header)[2])
+        return {**game_key_header, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"], session["token"]
+
+    alice, alice_id, alice_token = player("cache.alice@example.com")
+    bob, _, _ = player("cache.bob@example.com")
+
+    def cache(path, body, who=alice):
+        status, _, text = call("POST", f"/api/cache/{path}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    def usage(cookie=owner, game=game_id):
+        return json.loads(call("GET", f"/api/game/cache?id={game}", cookie=cookie)[2])
+
+    check(cache("get", {"key": "x"}, key)[0] == 401, "the cache needs a token")
+    check(cache("get", {"key": "bad key!"})[0] == 400, "bad key name")
+    check(cache("get", {"key": "nothing"})[1].get("error") == "key_not_found", "a missing key")
+
+    status, body = cache("set", {"key": "room", "value": {"players": [1, 2]}})
+    check(status == 200 and body["entry"]["tier"] == "memory" and body["entry"]["expiresAt"] is None, "memory is the default tier")
+    check(cache("get", {"key": "room"})[1]["entry"]["value"] == {"players": [1, 2]}, "read it back")
+    check(cache("get", {"key": "room"}, bob)[0] == 404, "a key of a player is only his")
+    check(cache("set", {"key": "room", "value": 1, "tier": "moon"})[0] == 400, "an unknown tier")
+    check(cache("set", {"key": "room", "value": 1, "ttl": 40 * 24 * 3600})[0] == 400, "an end too far away")
+    check(cache("set", {"key": "room", "value": 1, "ttl": "5"})[0] == 400, "an end is whole seconds")
+    check(cache("set", {"key": "big", "value": "x" * 12288})[0] == 413, "values have a size")
+    check(cache("set", {"key": "none"})[0] == 400, "a write needs a value")
+
+    status, body = cache("set", {"key": "room", "value": 2, "onlyIfAbsent": True})
+    check(status == 409 and body["error"] == "key_exists", "only a new key")
+    check(cache("get", {"key": "room"})[1]["entry"]["value"] == {"players": [1, 2]}, "the old value stays")
+    check(cache("set", {"key": "lock", "value": 1, "onlyIfAbsent": True})[0] == 200, "a new key goes in")
+
+    status, body = cache("set", {"key": "short", "value": "soon gone", "ttl": 1})
+    check(status == 200 and body["entry"]["expiresAt"].endswith("Z"), "a key with an end")
+    time.sleep(1.2)
+    check(cache("get", {"key": "short"})[0] == 404, "the key ran out")
+
+    check(cache("increment", {"key": "hits"})[1]["entry"]["value"] == 1, "increment starts from zero")
+    check(cache("increment", {"key": "hits", "by": 2.5})[1]["entry"]["value"] == 3.5, "increment adds")
+    check(cache("increment", {"key": "hits", "by": "1"})[0] == 400, "the amount is a number")
+    check(cache("increment", {"key": "room"})[1]["error"] == "not_a_number", "only numbers increment")
+
+    # The disk keeps more for longer, the game picks it for each key
+    status, body = cache("set", {"key": "level", "value": {"map": "x" * 5000}, "tier": "disk", "ttl": 3600})
+    check(status == 200 and body["entry"]["tier"] == "disk", "a key on disk")
+    check(cache("get", {"key": "level"})[1]["entry"]["value"] == {"map": "x" * 5000}, "read it from disk")
+    check(cache("increment", {"key": "level"})[1]["error"] == "not_a_number", "a disk value is checked too")
+    check(cache("increment", {"key": "visits", "tier": "disk"})[1]["entry"]["tier"] == "disk", "a counter on disk")
+    check(cache("increment", {"key": "visits"})[1]["entry"] == {"key": "visits", "value": 2, "tier": "disk", "expiresAt": None}, "it stays on disk")
+
+    numbers = usage()
+    check(numbers["disk"] > 5000 and numbers["memory"] > 0 and numbers["keys"] == 5, f"the panel sees the cache, got {numbers}")
+    storage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["storage"]
+    check(storage["cache"] == numbers["disk"] and storage["accountUsed"] >= numbers["disk"], "the disk counts against the cloud saves")
+
+    check(cache("set", {"key": "level", "value": 1})[1]["entry"]["tier"] == "memory", "a key moves to memory")
+    check(usage()["disk"] < numbers["disk"], "and leaves the disk")
+
+    for disk in (False, True):
+        results = []
+        name = "race-disk" if disk else "race"
+        body = {"key": name, **({"tier": "disk"} if disk else {})}
+        threads = [threading.Thread(target=lambda: results.append(cache("increment", body)[0])) for _ in range(20)]
+
+        for thread in threads:
+            thread.start()
+
+        for thread in threads:
+            thread.join()
+
+        check(results.count(200) == 20 and cache("get", {"key": name})[1]["entry"]["value"] == 20, f"no increment is lost, disk {disk}")
+
+    check(cache("delete", {"key": "room"})[0] == 200 and cache("get", {"key": "room"})[0] == 404, "delete a key")
+    check(cache("delete", {"key": "room"})[0] == 404, "a key goes once")
+
+    # Every connection reaches it
+    socket_client = Socket(game_key, module="cache")
+    reply = socket_client.call("cache.set", {"key": "live", "value": 5}, alice_token)
+    check(reply["status"] == 200 and cache("get", {"key": "live"})[1]["entry"]["value"] == 5, "the cache over a WebSocket")
+    socket_client.socket.close()
+
+    # Keys of the whole game belong to server code, clients only read them
+    check(cache("get", {"key": "top", "shared": True})[0] == 404, "no game key yet")
+    check(cache("set", {"key": "top", "value": 1, "shared": True})[1]["error"] == "read_only_key", "a client can't write a game key")
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "cacher", "source": """
+anteiku.rpc("cache", function(ctx, params)
+  local fresh = anteiku.cache.set("top", { leader = ctx.player }, { ttl = 60, onlyIfAbsent = true })
+  local again = anteiku.cache.set("top", { leader = "nobody" }, { onlyIfAbsent = true })
+  local count = anteiku.cache.increment("plays", 1, { player = ctx.player, tier = "disk" })
+  anteiku.cache.set("note", "from the server", { player = ctx.player })
+  return { fresh = fresh, again = again, count = count, top = anteiku.cache.get("top"), note = anteiku.cache.get("note", ctx.player),
+           gone = anteiku.cache.delete("nothing"), missing = anteiku.cache.get("nothing") }
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the cache plugin")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "cache", "params": {}}, extra=alice)
+    answer = json.loads(text)
+    check(status == 200 and answer["result"] == {"fresh": True, "again": False, "count": 1, "top": {"leader": alice_id}, "note": "from the server", "gone": False},
+          f"plugins use the cache, got {status} {answer}")
+    check(cache("get", {"key": "top", "shared": True})[1]["entry"]["value"] == {"leader": alice_id}, "a client reads a game key")
+    check(cache("get", {"key": "plays"})[1]["entry"]["tier"] == "disk", "a plugin picks the tier")
+
+    check(call("POST", "/api/game/cache/clear", {"gameId": game_id}, cookie=new_account("cache.stranger@example.com"))[0] == 404, "the cache of someone else")
+    check(call("POST", "/api/game/cache/clear", {"gameId": game_id}, cookie=owner)[0] == 200, "clear the cache")
+    check(usage() == {**usage(), "memory": 0, "disk": 0, "keys": 0} and cache("get", {"key": "live"})[0] == 404, "the cache is empty")
+
+    # The memory of the tests is 3 MB, a small plan keeps 1 MB of it and borrows the rest while it is free
+    def filler(email):
+        cookie = new_account(email)
+        game = json.loads(create_game(cookie, email.split("@")[0])[2])["game"]["id"]
+        header = {"X-Anteiku-Key": game_detail(cookie, game)["apiKey"]}
+        check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=cookie)[0] == 200, "method for the filler")
+        return cookie, game, player(f"p.{email}", header)[0]
+
+    lender, lender_game, lender_player = filler("cache.lender@example.com")
+    keeper, keeper_game, keeper_player = filler("cache.keeper@example.com")
+    value = "v" * 10000
+
+    for index in range(250):
+        check(cache("set", {"key": f"k{index}", "value": value}, lender_player)[0] == 200, f"borrowed memory {index}")
+
+    check(usage(lender, lender_game)["memory"] > 2_000_000, "a small plan borrows free memory")
+
+    for index in range(60):
+        check(cache("set", {"key": f"k{index}", "value": value}, keeper_player)[0] == 200, f"own memory {index}")
+
+    check(cache("get", {"key": "k0"}, lender_player)[0] == 404 and cache("get", {"key": "k249"}, lender_player)[0] == 200, "borrowed keys go first, the oldest of them")
+    check(all(cache("get", {"key": f"k{index}"}, keeper_player)[0] == 200 for index in range(60)), "the part of a plan stays")
+
+    for index in range(60, 400):
+        check(cache("set", {"key": f"k{index}", "value": value}, keeper_player)[0] == 200, f"borrow back {index}")
+
+    lent = usage(lender, lender_game)["memory"]
+    check(900_000 < lent <= 1_000_000, f"what a plan keeps is never taken, got {lent}")
+    check(cache("get", {"key": "k60"}, keeper_player)[0] == 404, "a borrower drops its own oldest keys at the end")
+
+    status, _, text = call("POST", "/api/game/delete", {"gameId": keeper_game, "name": "cache.keeper"}, cookie=keeper)
+    check(status == 200, f"delete the keeper, got {status} {text}")
+
+    for index in range(250, 400):
+        check(cache("set", {"key": f"k{index}", "value": value}, lender_player)[0] == 200, f"memory after the delete {index}")
+
+    check(usage(lender, lender_game)["memory"] > 2_000_000, "a deleted game gave its memory back")
+
+
 def test_plugin_settings():
     owner = new_account("plugin.settings@example.com")
     stranger = new_account("plugin.settings.stranger@example.com")
@@ -3122,6 +3277,7 @@ def start_node(index, **values):
                    "ANTEIKU_UDP_PORT": str(port + 4),
                    "ANTEIKU_GOSSIP_PORT": str(port + 5),
                    "ANTEIKU_STORAGE_PATH": files.name,
+                   "ANTEIKU_CACHE_PATH": f"{files.name}/cache",
                    **values}
     process = subprocess.Popen([sys.argv[1]], env=environment)
     process.files = files
@@ -3794,6 +3950,9 @@ def main():
 
     files = tempfile.TemporaryDirectory()
     environment["ANTEIKU_STORAGE_PATH"] = files.name
+    cache_files = tempfile.TemporaryDirectory()
+    environment["ANTEIKU_CACHE_PATH"] = cache_files.name
+    environment["ANTEIKU_CACHE_MEMORY"] = "3"  # Megabytes, small enough to fill
 
     server_environment.update(environment)
     server = subprocess.Popen([sys.argv[1]], env=environment)
@@ -3831,6 +3990,7 @@ def main():
         test_loops()
         test_exclusive_connections()
         test_storage()
+        test_cache()
         test_plugin_settings()
         test_network(*test_site())  # Last, the setup changes what every request sees
         print("ok")

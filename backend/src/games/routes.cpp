@@ -3,6 +3,7 @@
 #include "anteiku/auth/plans.hpp"
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/cache/cache.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/games.hpp"
 #include "anteiku/games/modules.hpp"
@@ -210,7 +211,7 @@ namespace
                      {"createdAt", game->created_at},
                      {"region", *anteiku::db::thread_connection().query("SELECT region FROM games WHERE id = $1", {game->id}).front()[0]},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", auth}, {"data", anteiku::games::module_json(game->data)}, {"realtime", anteiku::games::module_json(game->realtime)}, {"plugins", anteiku::games::module_json(game->plugins)}, {"storage", anteiku::games::module_json(game->storage)}}},
+                     {"modules", {{"auth", auth}, {"data", anteiku::games::module_json(game->data)}, {"realtime", anteiku::games::module_json(game->realtime)}, {"plugins", anteiku::games::module_json(game->plugins)}, {"storage", anteiku::games::module_json(game->storage)}, {"cache", anteiku::games::module_json(game->cache)}}},
                      {"authMethods", {{"emailPassword", game->email_password}}},
                      {"sdks", game->sdks}};
 
@@ -265,6 +266,7 @@ namespace
         {
             anteiku::loops::stop_game(id);
             anteiku::players::stop_clients(id);
+            anteiku::cache::drop_game(id);
         }
 
         return {.body = json{{"deletedAt", *deleted.front()[0]}, {"purgeAt", *deleted.front()[1]}}.dump()};

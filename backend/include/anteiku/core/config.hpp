@@ -24,6 +24,8 @@ namespace anteiku::core
         bool insecure_link; // Hands out keys without TLS, only for a machine of a developer
         bool login_enabled; // False closes signing in and signing up to the panel, sessions that are open keep working
         std::string storage_path; // Folder of the files of the Storage module, empty means the storage folder of the backend
+        std::string cache_path;   // Folder of the cache on disk, emptied at every start, empty means the cache folder of the backend
+        int64_t cache_memory;     // Bytes of memory that the caches of every game on this server share
         std::string network_key;   // A new server joins this network at start instead of waiting for the setup page
         std::string network_seeds; // Members to ask for the join, split by commas
         std::string node_name;     // How the others reach this server, empty means the host of the public URL

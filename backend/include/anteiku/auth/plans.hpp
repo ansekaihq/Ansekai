@@ -17,6 +17,8 @@ namespace anteiku::auth
         int64_t included_runs;         // Plugin runs in a month that cost nothing, going over never stops a game
         int64_t file_bytes;            // Files of the Storage module in all games of the account
         int64_t max_file_size;         // One file, a game can ask for less
+        int64_t cache_memory;          // Cache in memory that this server always keeps for the account, more is lent while there is room
+        int64_t cache_disk;            // Cache on disk, it counts against the cloud saves
     };
 
     // Get a plan by its id, empty means that there is no such plan

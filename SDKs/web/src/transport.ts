@@ -76,6 +76,10 @@ const routes: Record<string, Route> = {
   "storage.url": { path: "/api/storage/url", verb: "POST" },
   "storage.update": { path: "/api/storage/update", verb: "POST" },
   "storage.delete": { path: "/api/storage/delete", verb: "POST" },
+  "cache.get": { path: "/api/cache/get", verb: "POST" },
+  "cache.set": { path: "/api/cache/set", verb: "POST" },
+  "cache.delete": { path: "/api/cache/delete", verb: "POST" },
+  "cache.increment": { path: "/api/cache/increment", verb: "POST" },
 };
 
 export function httpTransport(options: HttpOptions): Transport {

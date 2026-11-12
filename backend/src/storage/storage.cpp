@@ -2,6 +2,7 @@
 
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/plans.hpp"
+#include "anteiku/core/disk.hpp"
 #include "anteiku/players/players.hpp"
 #include "anteiku/usage/usage.hpp"
 
@@ -25,6 +26,8 @@
 /**
  * Usings
  */
+using anteiku::core::thread_loop;
+using anteiku::core::wait_for;
 using anteiku::db::Database;
 using anteiku::db::Row;
 using anteiku::db::Transaction;
@@ -57,35 +60,6 @@ namespace
     File file_from(const Row &row)
     {
         return {*row[0], *row[1], *row[2], *row[3], *row[4], std::stoll(*row[5]), *row[6], *row[7], *row[8], *row[9], *row[10], *row[11]};
-    }
-
-    // Threads of the pool and the ticker have no loop of their own, Kakuhou needs one to reach the disk
-    kagune::Loop &thread_loop()
-    {
-        thread_local kagune::Loop loop({.entries = 64});
-
-        return loop;
-    }
-
-    // Run a call of Kakuhou and wait for its answer on this thread
-    template <typename Value>
-    std::expected<Value, kakuhou::Error> wait_for(kagune::Loop &loop, const std::function<void(kakuhou::Callback<Value>)> &call)
-    {
-        std::optional<std::expected<Value, kakuhou::Error>> result;
-
-        call([&result](std::expected<Value, kakuhou::Error> answer) { result.emplace(std::move(answer)); });
-
-        // A post from another loop doesn't keep a loop awake, the timer does
-        kagune::Timer keep(loop);
-
-        keep.every(std::chrono::milliseconds(1), [] {});
-
-        while (!result)
-        {
-            loop.wait();
-        }
-
-        return std::move(*result);
     }
 
     std::string signature_of(Database &database, const File &file, std::string_view expires)
