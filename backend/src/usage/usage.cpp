@@ -5,6 +5,8 @@
 #include "anteiku/cache/cache.hpp"
 #include "anteiku/games/modules.hpp"
 #include "anteiku/loops/loops.hpp"
+#include "anteiku/scylla/scylla.hpp"
+#include "anteiku/site/site.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -37,9 +39,101 @@ constexpr double kSecondsInMinute = 60.0;
 constexpr double kReadDollarsPerGb = 0.10;
 constexpr double kWriteDollarsPerGb = 0.20;
 constexpr double kDollarsPerMillionRuns = 0.20; // Only runs above what the plan includes, code time is free
+constexpr double kSecondsInDay = 24.0 * 60.0 * 60.0;
 
 namespace
 {
+    // What an account used in a month, the things that cost money
+    struct Month
+    {
+        double read = 0;
+        double write = 0;
+        double runs = 0;
+        double downloads = 0;
+        double loop_byte_seconds = 0;
+    };
+
+    struct Costs
+    {
+        double traffic = 0;
+        double runs = 0;
+        double loops = 0;
+        double downloads = 0;
+
+        double total() const
+        {
+            return traffic + runs + loops + downloads;
+        }
+    };
+
+    Costs costs_of(const Month &month, int64_t included_runs)
+    {
+        return {month.read / kGigabyte * kReadDollarsPerGb + month.write / kGigabyte * kWriteDollarsPerGb,
+                std::max(month.runs - static_cast<double>(included_runs), 0.0) / 1000000.0 * kDollarsPerMillionRuns,
+                month.loop_byte_seconds / kBytesInMegabyte / kSecondsInMinute * anteiku::usage::kDollarsPerMegabyteMinute,
+                month.downloads / kGigabyte * anteiku::usage::kFileDownloadDollarsPerGb};
+    }
+
+    // Every game of the account on this server, deleted ones too since their use stays on the bill
+    // Running loops say how much memory they hold now
+    Month local_month(Database &database, const std::string &account, int64_t &running_bytes)
+    {
+        Month month;
+
+        for (const auto &row : database.query("SELECT g.id, COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), COALESCE(p.runs, 0), "
+                                              "COALESCE(f.download_bytes, 0), COALESCE(l.byte_seconds, 0) "
+                                              "FROM games g "
+                                              "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                              "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                              "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                              "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                              "WHERE g.owner_id = $1",
+                                              {account}))
+        {
+            Traffic pending = anteiku::usage::meter().pending(*row[0]);
+
+            month.read += static_cast<double>(std::stoll(*row[1]) + pending.read);
+            month.write += static_cast<double>(std::stoll(*row[2]) + pending.write);
+            month.runs += static_cast<double>(std::stoll(*row[3]) + pending.runs);
+            month.downloads += static_cast<double>(std::stoll(*row[4]) + pending.file_downloads);
+            month.loop_byte_seconds += static_cast<double>(std::stoll(*row[5]) + pending.loop_byte_seconds);
+            running_bytes += anteiku::loops::live(*row[0]).memory;
+        }
+
+        return month;
+    }
+
+    // What the other servers of the network told ScyllaDB, a server alone has nobody to ask
+    Month remote_month(const std::string &account, const std::string &month_name)
+    {
+        Month month;
+        std::string self = anteiku::site::settings()->node_name;
+
+        if (self.empty() || !anteiku::scylla::connected())
+        {
+            return month;
+        }
+
+        auto rows = anteiku::scylla::query("SELECT node, runs, read_bytes, write_bytes, download_bytes, loop_byte_seconds FROM monthly_usage WHERE account = ? AND month = ?",
+                                           {anteiku::scylla::Uuid{account}, month_name});
+
+        for (const auto &row : rows.value_or(anteiku::scylla::Rows{}))
+        {
+            if (*row[0] == self)
+            {
+                continue;
+            }
+
+            month.runs += static_cast<double>(std::stoll(row[1].value_or("0")));
+            month.read += static_cast<double>(std::stoll(row[2].value_or("0")));
+            month.write += static_cast<double>(std::stoll(row[3].value_or("0")));
+            month.downloads += static_cast<double>(std::stoll(row[4].value_or("0")));
+            month.loop_byte_seconds += static_cast<double>(std::stoll(row[5].value_or("0")));
+        }
+
+        return month;
+    }
+
     bool is_uuid(std::string_view text)
     {
         if (text.size() != 36)
@@ -115,12 +209,29 @@ namespace
         double loop_cost = megabyte_minutes * anteiku::usage::kDollarsPerMegabyteMinute;
         double spent = read_cost + write_cost + paid_runs_cost + loop_cost + download_cost;
 
-        // The month so far says how the rest of it goes
+        // The bill is for the account: the plan and the use of every game on every server
         auto now = std::chrono::system_clock::now();
         auto today = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(now));
         auto month_start = std::chrono::sys_days(today.year() / today.month() / 1);
         auto month_end = std::chrono::sys_days((today.year() / today.month() / 1) + std::chrono::months(1));
-        double gone = std::chrono::duration<double>(now - month_start) / std::chrono::duration<double>(month_end - month_start);
+        double elapsed = std::chrono::duration<double>(now - month_start).count();
+        double remaining = std::chrono::duration<double>(month_end - now).count();
+
+        int64_t running_bytes = 0;
+        Month here = local_month(database, user->id, running_bytes);
+        Month elsewhere = remote_month(user->id, *row[6]);
+        Month used = {here.read + elsewhere.read, here.write + elsewhere.write, here.runs + elsewhere.runs, here.downloads + elsewhere.downloads,
+                      here.loop_byte_seconds + elsewhere.loop_byte_seconds};
+
+        // The rest of the month goes at the pace of the month so far, the first day counts as a whole day so a quiet start doesn't explode
+        // Loops of this server hold what they hold now until the end, the others only told how much they held so far
+        double pace = remaining / std::max(elapsed, kSecondsInDay);
+        auto ahead = [pace](double value) { return value + value * pace; };
+        Month expected = {ahead(used.read), ahead(used.write), ahead(used.runs), ahead(used.downloads),
+                          here.loop_byte_seconds + static_cast<double>(running_bytes) * remaining + ahead(elsewhere.loop_byte_seconds)};
+
+        Costs spent_account = costs_of(used, plan.included_runs);
+        Costs estimate = costs_of(expected, plan.included_runs);
 
         json body = {{"storage",
                       {{"playerData", std::stoll(*row[0])},
@@ -140,8 +251,10 @@ namespace
                        {"budgetPercent", plan.loop_budget_ms > 0 ? static_cast<double>(live.micros) / (plan.loop_budget_ms * 10.0) : 0.0}}},
                      {"bill",
                       {{"planDollars", plan.dollars},
-                       {"usageDollars", spent},
-                       {"estimatedUsageDollars", gone > 0.01 ? spent / gone : spent},
+                       {"gameDollars", spent},
+                       {"spentDollars", spent_account.total()},
+                       {"estimatedDollars", plan.dollars + estimate.total()},
+                       {"estimate", {{"traffic", estimate.traffic}, {"runs", estimate.runs}, {"loops", estimate.loops}, {"downloads", estimate.downloads}}},
                        {"monthEnd", std::format("{:%F}", month_end - std::chrono::days(1))}}},
                      {"realtime",
                       {{"month", *row[6]},

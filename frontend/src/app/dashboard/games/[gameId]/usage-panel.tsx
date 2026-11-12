@@ -9,7 +9,14 @@ import styles from "./game.module.css";
 type Usage = {
   storage: { playerData: number; realtime: number; files: number; cache: number; accountUsed: number; accountLimit: number; plan: string };
   live: { loops: number; loopMemory: number; cacheMemory: number; cacheMemoryLimit: number; ticksPerSecond: number; cpuPercent: number; budgetPercent: number };
-  bill: { planDollars: number; usageDollars: number; estimatedUsageDollars: number; monthEnd: string };
+  bill: {
+    planDollars: number;
+    gameDollars: number; // This game so far
+    spentDollars: number; // Every game of the account so far, without the plan
+    estimatedDollars: number; // The whole bill at the end of the month, the plan too
+    estimate: { traffic: number; runs: number; loops: number; downloads: number };
+    monthEnd: string;
+  };
   realtime: { month: string; readBytes: number; writeBytes: number; totalDollars: number };
   plugins: { runs: number; includedRuns: number; dollars: number };
   loops: { ticks: number; dollars: number };
@@ -104,11 +111,13 @@ export function UsagePanel({ gameId }: { gameId: string }) {
     { label: "Other games", value: others, mark: styles.markOther },
   ];
 
+  // What the end of the month is made of, the plan first
   const costs = [
-    { label: "Realtime traffic", value: realtime.totalDollars },
-    { label: "Plugin runs above the plan", value: plugins.dollars },
-    { label: "Loop memory", value: loops.dollars },
-    { label: "File downloads", value: files.dollars },
+    { label: `${plan} plan`, value: bill.planDollars },
+    { label: "Realtime traffic", value: bill.estimate.traffic },
+    { label: "Plugin runs above the plan", value: bill.estimate.runs },
+    { label: "Loop memory", value: bill.estimate.loops },
+    { label: "File downloads", value: bill.estimate.downloads },
   ];
 
   return (
@@ -152,13 +161,13 @@ export function UsagePanel({ gameId }: { gameId: string }) {
           </div>
           <div>
             <dt>Spent so far</dt>
-            <dd>{dollars(bill.usageDollars)}</dd>
-            <small className={styles.oneLine}>Use of this game</small>
+            <dd>{dollars(bill.spentDollars)}</dd>
+            <small className={styles.oneLine}>Use of every game</small>
           </div>
           <div>
-            <dt>Estimated</dt>
-            <dd>{dollars(bill.estimatedUsageDollars)}</dd>
-            <small className={styles.oneLine}>By {dayName(bill.monthEnd)}</small>
+            <dt>Estimated bill</dt>
+            <dd>{dollars(bill.estimatedDollars)}</dd>
+            <small className={styles.oneLine}>On {dayName(bill.monthEnd)}, plan included</small>
           </div>
         </dl>
 
@@ -172,7 +181,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
         </ul>
 
         <p className={styles.hint}>
-          {count(plugins.runs)} plugin runs of {count(plugins.includedRuns)} included, {bytes(realtime.readBytes + realtime.writeBytes)} realtime traffic and {bytes(files.downloadBytes)} downloaded this month. The plan is paid once for the whole account, billing isn&apos;t connected yet.
+          The estimate is for the whole account: every game on every server, as if this month goes on the same way. Loops running now count as if they run until the end. This game used {dollars(bill.gameDollars)} so far: {count(plugins.runs)} plugin runs, {bytes(realtime.readBytes + realtime.writeBytes)} realtime traffic and {bytes(files.downloadBytes)} downloaded. Billing isn&apos;t connected yet.
         </p>
       </section>
 

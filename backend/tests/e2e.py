@@ -1782,7 +1782,8 @@ def test_usage():
     start = usage()
     check(start["storage"] == {"playerData": 0, "realtime": 0, "files": 0, "cache": 0, "accountUsed": 0, "accountLimit": 50000000000, "plan": "studio"}, "a new game is empty")
     check(start["live"] == {"loops": 0, "loopMemory": 0, "cacheMemory": 0, "cacheMemoryLimit": 32000000, "ticksPerSecond": 0, "cpuPercent": 0, "budgetPercent": 0}, f"nothing runs yet, got {start['live']}")
-    check(start["bill"]["planDollars"] == 49 and start["bill"]["usageDollars"] == 0 and start["bill"]["estimatedUsageDollars"] == 0, f"a bill of the plan alone, got {start['bill']}")
+    bill = start["bill"]
+    check(bill["planDollars"] == 49 and bill["gameDollars"] == 0 and bill["spentDollars"] == 0 and bill["estimatedDollars"] == 49, f"a bill of the plan alone, got {bill}")
     check(start["realtime"]["readBytes"] == 0 and start["realtime"]["readDollarsPerGb"] > 0, "no traffic yet")
 
     check(call("POST", "/api/game/auth-method", {"gameId": first, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for usage tests")
@@ -2679,8 +2680,13 @@ end)
 
     falling = [value for value in seen if value is not None]
     check(falling and 0.46 <= falling[-1] < 0.52 and any(value > 1 for value in falling), f"the ball falls in the loop and lands, got {falling}")
-    live = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["live"]
-    check(live["loopMemory"] > 100_000, f"the world counts as memory of the loop, got {live}")
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])
+    check(usage["live"]["loopMemory"] > 100_000, f"the world counts as memory of the loop, got {usage['live']}")
+
+    # A loop that keeps running is billed until the end of the month
+    bill = usage["bill"]
+    held = usage["live"]["loopMemory"] / 1_000_000
+    check(bill["estimate"]["loops"] >= held * 60 * 0.00005 and bill["estimatedDollars"] > bill["planDollars"] + bill["estimate"]["loops"] * 0.99, f"the estimate counts the running loop, got {bill}")
     check(call("POST", "/api/game/loops/stop", {"gameId": game_id, "loopId": loop}, cookie=owner)[0] == 200, "stop the physics loop")
 
 
