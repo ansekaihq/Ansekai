@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type MouseEvent } from "react";
 
+import { Arrow } from "@/components/ui/arrow";
 import { timeAgo, toneOf } from "@/lib/format";
 
 import styles from "../../game.module.css";
@@ -166,10 +167,10 @@ export function UserList({ gameId }: { gameId: string }) {
 
               <div>
                 <button type="button" aria-label="Previous page" disabled={pageNumber === 1} onClick={() => setPageNumber(pageNumber - 1)}>
-                  ←
+                  <Arrow />
                 </button>
                 <button type="button" aria-label="Next page" disabled={pageNumber >= lastPage} onClick={() => setPageNumber(pageNumber + 1)}>
-                  →
+                  <Arrow to="right" />
                 </button>
               </div>
             </div>

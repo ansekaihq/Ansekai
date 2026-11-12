@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { Arrow } from "@/components/ui/arrow";
 import { Logo } from "@/components/logo";
 import { Reveal } from "@/components/motion/reveal";
 import { TiltCard } from "@/components/motion/tilt-card";
@@ -310,7 +311,7 @@ function Landing({ content: c }: { content: LandingContent }) {
                       </ul>
                       <Link className={styles.choose} href="/login">
                         {plan.action}
-                        <span aria-hidden="true">→</span>
+                        <Arrow to="right" />
                       </Link>
                     </div>
                   </Reveal>

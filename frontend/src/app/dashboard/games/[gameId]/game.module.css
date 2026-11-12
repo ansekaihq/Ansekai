@@ -13,7 +13,9 @@
 }
 
 .back {
-  display: block;
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
   margin-bottom: 0.75rem;
   padding: 0 0.85rem;
   color: var(--ink-soft);
@@ -1572,7 +1574,10 @@ a.pluginCard:hover {
 }
 
 .ideBack {
+  display: inline-flex;
   flex: none;
+  gap: 0.4rem;
+  align-items: center;
   padding: 0.3rem 0.7rem;
   border-radius: 999px;
   color: #a9a4b8;

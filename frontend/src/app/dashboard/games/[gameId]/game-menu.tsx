@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { Arrow } from "@/components/ui/arrow";
 import { gameModules, moduleGroups } from "@/lib/modules";
 
 import styles from "./game.module.css";
@@ -38,7 +39,8 @@ export function GameMenu({ gameId }: { gameId: string }) {
   return (
     <aside className={styles.menu}>
       <Link className={styles.back} href="/dashboard">
-        ← All games
+        <Arrow />
+        All games
       </Link>
 
       <nav aria-label="Game">

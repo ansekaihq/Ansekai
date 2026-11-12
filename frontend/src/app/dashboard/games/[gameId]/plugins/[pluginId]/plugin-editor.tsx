@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { Arrow } from "@/components/ui/arrow";
 import type { ModuleConfig } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
 
@@ -242,7 +243,8 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
       <section className={`${styles.console} ${styles.ideEditor}`} aria-label="Editor">
         <div className={styles.consoleBar}>
           <Link className={styles.ideBack} href={`/dashboard/games/${gameId}/plugins`} data-iris="off">
-            ← Plugins
+            <Arrow />
+            Plugins
           </Link>
 
           <span className={styles.ideTitle}>

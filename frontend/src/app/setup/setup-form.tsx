@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
+import { Arrow } from "@/components/ui/arrow";
 import { SwitchRow } from "@/components/ui/switch";
 import { dictionaries, languages, type Language } from "@/lib/i18n";
 
@@ -161,8 +162,8 @@ export function SetupForm() {
                 ))}
               </h1>
               <p className={styles.later}>Anteiku · Hoş geldin</p>
-              <button className={`button ${styles.later} ${styles.start}`} type="button" onClick={() => go("language")}>
-                →
+              <button className={`button ${styles.later} ${styles.start}`} type="button" aria-label={words.next} onClick={() => go("language")}>
+                <Arrow to="right" />
               </button>
             </div>
           )}
@@ -181,8 +182,8 @@ export function SetupForm() {
               </div>
 
               <div className={styles.nav}>
-                <button className={styles.quiet} type="button" onClick={() => go("welcome")}>
-                  ←
+                <button className={styles.quiet} type="button" aria-label={words.back} onClick={() => go("welcome")}>
+                  <Arrow />
                 </button>
                 <button className="button" type="button" onClick={() => go("role")}>
                   {words.next}
@@ -221,8 +222,8 @@ export function SetupForm() {
               </p>
 
               <div className={styles.nav}>
-                <button className={styles.quiet} type="button" onClick={() => go("language")}>
-                  ←
+                <button className={styles.quiet} type="button" aria-label={words.back} onClick={() => go("language")}>
+                  <Arrow />
                 </button>
                 <button className="button" type="submit">
                   {words.next}
@@ -268,8 +269,8 @@ export function SetupForm() {
               </p>
 
               <div className={styles.nav}>
-                <button className={styles.quiet} type="button" disabled={pending} onClick={() => go("role")}>
-                  ←
+                <button className={styles.quiet} type="button" aria-label={words.back} disabled={pending} onClick={() => go("role")}>
+                  <Arrow />
                 </button>
                 <button className="button" type="submit" disabled={pending}>
                   {pending ? words.joining : words.joinButton}
@@ -315,8 +316,8 @@ export function SetupForm() {
               </p>
 
               <div className={styles.nav}>
-                <button className={styles.quiet} type="button" onClick={() => go("role")}>
-                  ←
+                <button className={styles.quiet} type="button" aria-label={words.back} onClick={() => go("role")}>
+                  <Arrow />
                 </button>
                 <button className="button" type="submit">
                   {words.next}
@@ -353,8 +354,8 @@ export function SetupForm() {
               </p>
 
               <div className={styles.nav}>
-                <button className={styles.quiet} type="button" disabled={pending} onClick={() => go("admin")}>
-                  ←
+                <button className={styles.quiet} type="button" aria-label={words.back} disabled={pending} onClick={() => go("admin")}>
+                  <Arrow />
                 </button>
                 <button className="button" type="submit" disabled={pending}>
                   {pending ? words.wait : words.finish}

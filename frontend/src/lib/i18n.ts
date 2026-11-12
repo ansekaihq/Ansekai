@@ -62,6 +62,7 @@ const english = {
     landingText: "Off sends visitors of the home page to the login page.",
     finish: "Finish setup",
     next: "Next",
+    back: "Back",
     wait: "Setting up...",
     mismatch: "The passwords don't match.",
     errors: {
@@ -321,6 +322,7 @@ const turkish: Dictionary = {
     landingText: "Kapalıyken ana sayfaya gelen ziyaretçi giriş sayfasına gider.",
     finish: "Kurulumu bitir",
     next: "Devam",
+    back: "Geri",
     wait: "Kuruluyor...",
     mismatch: "Şifreler aynı değil.",
     errors: {

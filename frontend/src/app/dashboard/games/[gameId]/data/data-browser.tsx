@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { Arrow } from "@/components/ui/arrow";
 import type { DataAccess } from "@/lib/auth";
 import { timeAgo, toneOf, typeOf } from "@/lib/format";
 
@@ -153,10 +154,10 @@ export function DataBrowser({ gameId }: { gameId: string }) {
 
             <div>
               <button type="button" aria-label="Previous page" disabled={pageNumber === 1} onClick={() => setPageNumber(pageNumber - 1)}>
-                ←
+                <Arrow />
               </button>
               <button type="button" aria-label="Next page" disabled={pageNumber >= lastPage} onClick={() => setPageNumber(pageNumber + 1)}>
-                →
+                <Arrow to="right" />
               </button>
             </div>
           </div>

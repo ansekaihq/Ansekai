@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { Arrow } from "@/components/ui/arrow";
 import { timeAgo } from "@/lib/format";
 
 import { CodeArea } from "../../code-area";
@@ -204,7 +205,8 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
       <section className={`${styles.console} ${styles.ideEditor}`} aria-label="Editor">
         <div className={styles.consoleBar}>
           <Link className={styles.ideBack} href={`/dashboard/games/${gameId}/loops`} data-iris="off">
-            ← Loops
+            <Arrow />
+            Loops
           </Link>
 
           <span className={styles.ideTitle}>

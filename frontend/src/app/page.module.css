@@ -654,18 +654,10 @@
     transform 220ms var(--ease-out);
 }
 
-.choose span {
-  transition: transform 300ms var(--ease-out);
-}
-
 .choose:hover {
   background: var(--ink);
   color: #fff;
   transform: scale(1.02);
-}
-
-.choose:hover span {
-  transform: translateX(0.3rem);
 }
 
 .featured {
@@ -796,7 +788,6 @@
   .cards span,
   .character,
   .choose,
-  .choose span,
   .plan {
     transition: none;
   }
