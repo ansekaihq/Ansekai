@@ -1217,11 +1217,6 @@ button.treeName {
   color: var(--ink);
 }
 
-.treeActions .treeSure {
-  background: #c2334d;
-  color: #fff;
-}
-
 .treeProblem {
   margin: 0.15rem 0 0.25rem 2rem;
   color: #c2334d;

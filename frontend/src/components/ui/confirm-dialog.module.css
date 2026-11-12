@@ -1,0 +1,84 @@
+.modal {
+  width: min(calc(100% - 2rem), 27rem);
+  margin: auto;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: 1.75rem;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 30px 80px rgba(23, 21, 31, 0.25);
+}
+
+.modal[open] {
+  animation: rise 260ms var(--ease-out);
+}
+
+.modal::backdrop {
+  background: rgba(23, 21, 31, 0.45);
+}
+
+.modal h3 {
+  margin-bottom: 0.6rem;
+  font-size: 1.3rem;
+}
+
+.subject {
+  margin-bottom: 0.6rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 0.8rem;
+  background: var(--page);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.text {
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.2rem;
+}
+
+.cancel,
+.danger {
+  flex: none;
+  padding: 0.6rem 1.1rem;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.danger {
+  background: #c2334d;
+  color: #fff;
+}
+
+.cancel:disabled,
+.danger:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 1rem, 0) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal[open] {
+    animation: none;
+  }
+}

@@ -1,0 +1,45 @@
+"use client";
+
+import { useEffect, useId, useRef } from "react";
+
+import styles from "./confirm-dialog.module.css";
+
+type ConfirmDialogProps = {
+  title: string;
+  subject?: string; // What goes, shown on its own line
+  text: string;
+  action: string;
+  pending?: boolean;
+  cancel?: string;
+  waiting?: string;
+  onConfirm: () => void;
+  onClose: () => void;
+};
+
+// Asks before something that can't be undone, it opens when it shows up and the parent drops it when it closes
+// Cancel gets the focus, so Enter never deletes by accident
+export function ConfirmDialog({ title, subject, text, action, pending = false, cancel = "Cancel", waiting = "One moment...", onConfirm, onClose }: ConfirmDialogProps) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    modal.current?.showModal();
+  }, []);
+
+  return (
+    <dialog ref={modal} className={styles.modal} aria-labelledby={titleId} onClose={onClose}>
+      <h3 id={titleId}>{title}</h3>
+      {subject && <p className={styles.subject}>{subject}</p>}
+      <p className={styles.text}>{text}</p>
+
+      <div className={styles.actions}>
+        <button className={styles.cancel} type="button" disabled={pending} autoFocus onClick={() => modal.current?.close()}>
+          {cancel}
+        </button>
+        <button className={styles.danger} type="button" disabled={pending} onClick={onConfirm}>
+          {pending ? waiting : action}
+        </button>
+      </div>
+    </dialog>
+  );
+}

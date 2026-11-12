@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { timeAgo } from "@/lib/format";
 
 import { CodeArea } from "../../code-area";
@@ -42,7 +43,7 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [changed, setChanged] = useState(false);
-  const [sure, setSure] = useState(false);
+  const [asking, setAsking] = useState(false); // A delete asks first
   const [result, setResult] = useState<TestResult | null>(null);
   const text = useRef("");
 
@@ -184,10 +185,7 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
   }
 
   function remove() {
-    if (!sure) {
-      setSure(true);
-      return;
-    }
+    setAsking(false);
 
     void act(async () => {
       if ((await post("delete", {})).response.ok) {
@@ -349,9 +347,11 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
 
         <section className={styles.sideCard}>
           <div className={styles.sideActions}>
-            <button className={styles.dangerButton} type="button" disabled={pending} onClick={remove}>
-              {sure ? "Delete for good" : "Delete"}
+            <button className={styles.dangerButton} type="button" disabled={pending} onClick={() => setAsking(true)}>
+              Delete
             </button>
+
+            {asking && <ConfirmDialog title="Delete this loop?" subject={`${loop.name}.luau`} text="It stops at once, its code and every version are gone for good." action="Delete" onClose={() => setAsking(false)} onConfirm={remove} />}
           </div>
         </section>
       </aside>

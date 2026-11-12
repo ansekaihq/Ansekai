@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { bytes } from "@/lib/format";
 
 import styles from "../game.module.css";
@@ -13,7 +14,7 @@ const refreshMs = 5000;
 export function CachePanel({ gameId }: { gameId: string }) {
   const [usage, setUsage] = useState<CacheUsage | null>(null);
   const [failed, setFailed] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
@@ -47,11 +48,6 @@ export function CachePanel({ gameId }: { gameId: string }) {
   }, [gameId]);
 
   async function clear() {
-    if (!confirming) {
-      setConfirming(true);
-      return;
-    }
-
     setClearing(true);
 
     try {
@@ -68,7 +64,7 @@ export function CachePanel({ gameId }: { gameId: string }) {
       }
     } finally {
       setClearing(false);
-      setConfirming(false);
+      setAsking(false);
     }
   }
 
@@ -106,9 +102,21 @@ export function CachePanel({ gameId }: { gameId: string }) {
         Memory above what your plan keeps is lent while the server has room, and the oldest lent keys go first when it doesn&apos;t. The disk is part of your cloud saves, its oldest keys make room when Player Data needs it. The game picks the tier of every key.
       </p>
 
-      <button type="button" className={styles.dangerButton} onClick={clear} disabled={clearing || usage.keys === 0}>
-        {confirming ? "Click again to empty it" : "Empty the cache"}
+      <button type="button" className={styles.dangerButton} onClick={() => setAsking(true)} disabled={clearing || usage.keys === 0}>
+        Empty the cache
       </button>
+
+      {asking && (
+        <ConfirmDialog
+          title="Empty the cache?"
+          subject={`${usage.keys.toLocaleString("en-US")} ${usage.keys === 1 ? "key" : "keys"}, ${bytes(usage.memory + usage.disk)}`}
+          text="Every key of this game in memory and on disk goes now. The game fills it again as it runs."
+          action="Empty it"
+          pending={clearing}
+          onClose={() => setAsking(false)}
+          onConfirm={() => void clear()}
+        />
+      )}
     </section>
   );
 }

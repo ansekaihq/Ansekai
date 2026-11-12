@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { Logo } from "@/components/logo";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Segmented } from "@/components/ui/segmented";
 import { SwitchRow } from "@/components/ui/switch";
 import { dictionaries, languages, type Dictionary, type Language } from "@/lib/i18n";
@@ -179,12 +180,11 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState<"saving" | "failed" | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ kind: "remove"; name: string } | { kind: "rotate" } | null>(null);
 
   // A node taken out never comes back under its name, the others get a new key of gossip that it never sees
   async function remove(name: string) {
-    if (!window.confirm(words.removeConfirm.replace("{name}", name))) {
-      return;
-    }
+    setAsking(null);
 
     try {
       const response = await fetch("/api/admin/network/remove", {
@@ -206,10 +206,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   }
 
   async function rotate() {
-    if (!window.confirm(words.rotateConfirm)) {
-      return;
-    }
-
+    setAsking(null);
     setStatus("saving");
 
     try {
@@ -242,7 +239,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
         </div>
 
         <div className={styles.saveRow}>
-          <button className={styles.reset} type="button" disabled={status === "saving"} onClick={() => void rotate()}>
+          <button className={styles.reset} type="button" disabled={status === "saving"} onClick={() => setAsking({ kind: "rotate" })}>
             {status === "saving" ? words.saving : words.rotate}
           </button>
           <span role="status">{status === "failed" ? words.failed : ""}</span>
@@ -290,7 +287,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
               </span>
               <span className={member.role === "main" ? styles.roleMain : styles.roleNode}>{words.roles[member.role] ?? member.role}</span>
               {member.name !== network.name && (
-                <button className={styles.removeMember} type="button" onClick={() => void remove(member.name)}>
+                <button className={styles.removeMember} type="button" onClick={() => setAsking({ kind: "remove", name: member.name })}>
                   {words.remove}
                 </button>
               )}
@@ -298,6 +295,18 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
           </li>
         ))}
       </ul>
+
+      {asking && (
+        <ConfirmDialog
+          title={asking.kind === "remove" ? words.removeTitle : words.rotateTitle}
+          subject={asking.kind === "remove" ? asking.name : undefined}
+          text={asking.kind === "remove" ? words.removeText : words.rotateText}
+          action={asking.kind === "remove" ? words.remove : words.rotate}
+          cancel={words.cancel}
+          onClose={() => setAsking(null)}
+          onConfirm={() => void (asking.kind === "remove" ? remove(asking.name) : rotate())}
+        />
+      )}
     </>
   );
 }

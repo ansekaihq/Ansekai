@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { StorageAccess } from "@/lib/auth";
 import { bytes, timeAgo, toneOf } from "@/lib/format";
 import { storageAccess } from "@/lib/modules";
@@ -160,7 +161,7 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
   const [name, setName] = useState(file.name);
   const [folder, setFolder] = useState(file.folder);
   const [pending, setPending] = useState(false);
-  const [sure, setSure] = useState(false); // A deleted id never comes back, so it takes two clicks
+  const [asking, setAsking] = useState(false); // A deleted id never comes back, so a delete asks first
   const [note, setNote] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [replacing, setReplacing] = useState<{ loaded: number; total: number } | null>(null);
@@ -346,8 +347,8 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
       />
 
       <div className={`${styles.modalActions} ${styles.fileActions}`}>
-        <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => (sure ? void remove() : setSure(true))}>
-          {sure ? "Delete for good" : "Delete"}
+        <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => setAsking(true)}>
+          Delete
         </button>
 
         <button className={styles.quietButton} type="button" disabled={pending || replacing !== null} onClick={() => picker.current?.click()}>
@@ -362,6 +363,20 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
           Download
         </a>
       </div>
+
+      {asking && (
+        <ConfirmDialog
+          title="Delete this file?"
+          subject={file.name}
+          text="Its id stops working everywhere it is kept, a deleted file can't come back."
+          action="Delete file"
+          onClose={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            void remove();
+          }}
+        />
+      )}
     </dialog>
   );
 }
@@ -370,7 +385,7 @@ function FolderDialog({ gameId, folder, parent, onClose, onDone }: { gameId: str
   const modal = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(folder?.name ?? "");
   const [pending, setPending] = useState(false);
-  const [sure, setSure] = useState(false); // Every file inside goes too, so it takes two clicks
+  const [asking, setAsking] = useState(false); // Every file inside goes too, so a delete asks first
   const [problem, setProblem] = useState<string | null>(null);
   const target = cleanFolder(parent ? `${parent}/${name}` : name);
 
@@ -441,8 +456,8 @@ function FolderDialog({ gameId, folder, parent, onClose, onDone }: { gameId: str
 
       <div className={styles.modalActions}>
         {folder && (
-          <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => (sure ? void post("folder/delete", { path: folder.path }) : setSure(true))}>
-            {sure ? `Delete ${folder.files} ${folder.files === 1 ? "file" : "files"} too` : "Delete"}
+          <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => setAsking(true)}>
+            Delete
           </button>
         )}
 
@@ -454,6 +469,20 @@ function FolderDialog({ gameId, folder, parent, onClose, onDone }: { gameId: str
           {folder ? "Save" : "Make"}
         </button>
       </div>
+
+      {folder && asking && (
+        <ConfirmDialog
+          title="Delete this folder?"
+          subject={`/${folder.path}`}
+          text={folder.files === 0 ? "The folder is empty." : `${folder.files.toLocaleString("en-US")} ${folder.files === 1 ? "file" : "files"} inside go with it, they can't come back.`}
+          action="Delete folder"
+          onClose={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            void post("folder/delete", { path: folder.path });
+          }}
+        />
+      )}
     </dialog>
   );
 }

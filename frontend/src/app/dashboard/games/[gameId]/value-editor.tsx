@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+
 import styles from "./game.module.css";
 
 export type Editing = { name: string; value: unknown; version: number } | { start: string }; // Only a start means a new one
@@ -33,7 +35,7 @@ export function ValueEditor({ endpoint, target, field, placeholder, editing, onC
   const [text, setText] = useState(entry ? JSON.stringify(entry.value, null, 2) : "");
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem>(null);
-  const [sure, setSure] = useState(false); // Saved progress can't come back, so a delete takes two clicks
+  const [asking, setAsking] = useState(false); // Saved progress can't come back, so a delete asks first
 
   useEffect(() => {
     modal.current?.showModal();
@@ -91,8 +93,8 @@ export function ValueEditor({ endpoint, target, field, placeholder, editing, onC
 
       <div className={styles.modalActions}>
         {entry && (
-          <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => (sure ? void send("delete", { [field]: entry.name }) : setSure(true))}>
-            {sure ? "Delete for good" : "Delete"}
+          <button className={`${styles.dangerButton} ${styles.pushLeft}`} type="button" disabled={pending} onClick={() => setAsking(true)}>
+            Delete
           </button>
         )}
 
@@ -103,6 +105,20 @@ export function ValueEditor({ endpoint, target, field, placeholder, editing, onC
           {pending ? "Saving..." : "Save"}
         </button>
       </div>
+
+      {entry && asking && (
+        <ConfirmDialog
+          title="Delete this value?"
+          subject={entry.name}
+          text="The game loses it at once, a deleted value can't come back."
+          action="Delete"
+          onClose={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            void send("delete", { [field]: entry.name });
+          }}
+        />
+      )}
     </dialog>
   );
 }

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { ModuleConfig } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
 
@@ -56,7 +57,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [changed, setChanged] = useState(false);
-  const [sure, setSure] = useState(false);
+  const [asking, setAsking] = useState(false); // A delete asks first
   const [rpcName, setRpcName] = useState("");
   const [playerId, setPlayerId] = useState("");
   const [params, setParams] = useState("{}");
@@ -188,10 +189,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
   }
 
   function remove() {
-    if (!sure) {
-      setSure(true);
-      return;
-    }
+    setAsking(false);
 
     void act(async () => {
       if ((await post("delete", {})).response.ok) {
@@ -382,9 +380,11 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
               </button>
             )}
 
-            <button className={styles.dangerButton} type="button" disabled={pending} onClick={remove}>
-              {sure ? "Delete for good" : "Delete"}
+            <button className={styles.dangerButton} type="button" disabled={pending} onClick={() => setAsking(true)}>
+              Delete
             </button>
+
+            {asking && <ConfirmDialog title="Delete this plugin?" subject={`${plugin.name}.luau`} text="Its rpcs, hooks and timers stop at once, its code and every version are gone for good." action="Delete" onClose={() => setAsking(false)} onConfirm={remove} />}
           </div>
         </section>
       </aside>

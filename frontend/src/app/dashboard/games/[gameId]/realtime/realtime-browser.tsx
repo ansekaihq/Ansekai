@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { RealtimeAccess } from "@/lib/auth";
 
 import styles from "../game.module.css";
@@ -57,7 +58,7 @@ export function RealtimeBrowser({ gameId }: { gameId: string }) {
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [inline, setInline] = useState<Inline | null>(null);
-  const [sure, setSure] = useState<string | null>(null);
+  const [asking, setAsking] = useState<Child | null>(null); // A delete asks first, a branch takes everything under it
   const [problem, setProblem] = useState<{ path: string; text: string } | null>(null);
   const [goal, setGoal] = useState("");
   const [busy, setBusy] = useState(false);
@@ -211,12 +212,6 @@ export function RealtimeBrowser({ gameId }: { gameId: string }) {
   }
 
   async function remove(child: Child) {
-    if (sure !== child.path) {
-      setSure(child.path);
-      return;
-    }
-
-    setSure(null);
     setBusy(true);
 
     if (hasFolder(child)) {
@@ -273,7 +268,7 @@ export function RealtimeBrowser({ gameId }: { gameId: string }) {
 
           return (
             <li key={child.path}>
-              <div className={styles.treeRow} onMouseLeave={() => sure === child.path && setSure(null)}>
+              <div className={styles.treeRow}>
                 {folder ? (
                   <button className={styles.treeToggle} type="button" aria-expanded={expanded} aria-label={`${expanded ? "Close" : "Open"} ${child.path}`} onClick={() => void toggle(child.path)}>
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -335,8 +330,8 @@ export function RealtimeBrowser({ gameId }: { gameId: string }) {
                   <button type="button" aria-label={`Add under ${child.path}`} title="Add under this" onClick={() => setEditing({ start: `${child.path}/` })}>
                     +
                   </button>
-                  <button className={sure === child.path ? styles.treeSure : ""} type="button" aria-label={`Delete ${child.path}`} title="Delete" disabled={busy} onClick={() => void remove(child)}>
-                    {sure === child.path ? "Delete?" : "×"}
+                  <button type="button" aria-label={`Delete ${child.path}`} title="Delete" disabled={busy} onClick={() => setAsking(child)}>
+                    ×
                   </button>
                 </span>
               </div>
@@ -411,6 +406,26 @@ export function RealtimeBrowser({ gameId }: { gameId: string }) {
             }
 
             window.setTimeout(() => void refresh(), 0);
+          }}
+        />
+      )}
+
+      {asking && (
+        <ConfirmDialog
+          title={hasFolder(asking) ? "Delete this branch?" : "Delete this value?"}
+          subject={asking.path}
+          text={
+            hasFolder(asking)
+              ? `${asking.paths.toLocaleString("en-US")} ${asking.paths === 1 ? "value" : "values"} at and under it go, every listener hears it and they can't come back.`
+              : "Every listener hears it at once, a deleted value can't come back."
+          }
+          action="Delete"
+          onClose={() => setAsking(null)}
+          onConfirm={() => {
+            const child = asking;
+
+            setAsking(null);
+            void remove(child);
           }}
         />
       )}
