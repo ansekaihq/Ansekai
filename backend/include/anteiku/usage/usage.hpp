@@ -74,14 +74,24 @@ namespace anteiku::usage
     // Bytes an account keeps, or may keep
     struct AccountBytes
     {
-        int64_t storage; // Player Data and Realtime Database
+        int64_t storage; // Player Data, Realtime Database and the cache on disk
         int64_t files;   // Files of Storage
+
+        // The cloud saves hold all of it together
+        int64_t total() const
+        {
+            return storage + files;
+        }
     };
 
-    // What an account may keep on this server: its plan less what it keeps on the other servers of the network
+    // The cloud saves an account may keep on this server: its plan less what it keeps on the other servers of the network
     // When ScyllaDB stopped answering, only an even part of what was left when it last did, so a cut off server can't fill the plan alone
     // The limit is soft, writes on many servers at once can pass it by what they write before they see each other
-    AccountBytes account_limits(db::Database &database, const std::string &user_id, std::string_view plan);
+    int64_t account_limit(db::Database &database, const std::string &user_id, std::string_view plan);
+
+    // Do the saves of an account fit its cloud saves, saves are what PostgreSQL counts for it here: Player Data, Realtime Database and files
+    // Saves come before the cache, its oldest keys on disk make room for them
+    bool saves_fit(db::Database &database, const std::string &user_id, std::string_view plan, int64_t saves);
 
     // What an account keeps here and on every other server of the network
     AccountBytes account_totals(db::Database &database, const std::string &user_id);

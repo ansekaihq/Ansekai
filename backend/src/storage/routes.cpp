@@ -722,9 +722,10 @@ namespace
         }
 
         // A look before the bytes come, the commit checks again inside its transaction
-        const auto used = database.query("SELECT u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {caller->game_id}).front();
+        // The cache on disk isn't counted here, the commit makes room in it when the file needs it
+        const auto used = database.query("SELECT u.storage_bytes + u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {caller->game_id}).front();
 
-        if (std::stoll(*used[0]) - old_size + static_cast<int64_t>(body_size) > anteiku::usage::account_limits(database, *used[2], *used[1]).files)
+        if (std::stoll(*used[0]) - old_size + static_cast<int64_t>(body_size) > anteiku::usage::account_limit(database, *used[2], *used[1]))
         {
             return refuse(error_response(403, "storage_full"));
         }

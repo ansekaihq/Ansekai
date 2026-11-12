@@ -121,7 +121,7 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
     const auto used = anteiku::usage::account_totals(database, owner_id);
     const auto plan = *anteiku::auth::find_plan(plan_id);
 
-    if (used.storage > plan.storage_bytes || used.files > plan.file_bytes)
+    if (used.total() > plan.storage_bytes)
     {
         return ChangePlan::TooMuchData;
     }

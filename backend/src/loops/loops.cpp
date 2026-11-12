@@ -105,6 +105,9 @@ namespace
     {
         Clock::time_point window = Clock::now();
         int64_t micros = 0;
+        int64_t ticks = 0;
+        int64_t last_micros = 0; // Of the second before, the panel shows these
+        int64_t last_ticks = 0;
     };
 
     using LogLine = anteiku::logs::Line;
@@ -120,6 +123,7 @@ namespace
         void set_rate(const std::string &id, int rate);
         std::shared_ptr<Instance> find(const std::string &id);
         void meter_memory();
+        anteiku::loops::Live live(const std::string &game_id);
         void log(const Instance &instance, bool failed, std::string message);
         std::vector<LogLine> take_logs();
         void put_back_logs(std::vector<LogLine> lines);
@@ -129,7 +133,7 @@ namespace
         void work(const std::shared_ptr<Instance> &instance);
         void step(const std::shared_ptr<Instance> &instance, const std::string &phase, double seconds);
         bool has_budget(const Instance &instance);
-        void spend(const Instance &instance, int64_t micros);
+        void spend(const Instance &instance, int64_t micros, bool tick);
         void give_up(const std::shared_ptr<Instance> &instance, const std::string &reason);
 
         std::mutex mutex_;
@@ -334,18 +338,55 @@ namespace
 
         if (Clock::now() - budget.window >= kBudgetWindow)
         {
+            // A second without any tick in between was quiet
+            bool next = Clock::now() - budget.window < 2 * kBudgetWindow;
+
+            budget.last_micros = next ? budget.micros : 0;
+            budget.last_ticks = next ? budget.ticks : 0;
             budget.window = Clock::now();
             budget.micros = 0;
+            budget.ticks = 0;
         }
 
         return budget.micros < instance.budget_ms * 1000;
     }
 
-    void Host::spend(const Instance &instance, int64_t micros)
+    void Host::spend(const Instance &instance, int64_t micros, bool tick)
     {
         std::scoped_lock lock(budget_mutex_);
+        Budget &budget = budgets_[instance.game_id];
 
-        budgets_[instance.game_id].micros += micros;
+        budget.micros += micros;
+        budget.ticks += tick ? 1 : 0;
+    }
+
+    anteiku::loops::Live Host::live(const std::string &game_id)
+    {
+        anteiku::loops::Live result;
+
+        {
+            std::scoped_lock lock(mutex_);
+
+            for (const auto &[id, instance] : running_)
+            {
+                if (instance->game_id == game_id)
+                {
+                    result.running++;
+                    result.memory += static_cast<int64_t>(instance->memory.load());
+                }
+            }
+        }
+
+        std::scoped_lock lock(budget_mutex_);
+
+        // Loops that stopped ticking leave old numbers behind
+        if (auto found = budgets_.find(game_id); found != budgets_.end() && Clock::now() - found->second.window < 2 * kBudgetWindow && result.running > 0)
+        {
+            result.ticks = found->second.last_ticks;
+            result.micros = found->second.last_micros;
+        }
+
+        return result;
     }
 
     // The owner sees why, and a server that starts doesn't bring this one back
@@ -418,7 +459,7 @@ namespace
 
         bool crashed = result.outcome != Outcome::Done && result.outcome != Outcome::Failed;
 
-        spend(*instance, result.micros);
+        spend(*instance, result.micros, phase == "tick");
         anteiku::usage::meter().add_tick(instance->game_id, crashed, result.micros);
 
         instance->memory = instance->machine->memory();
@@ -1235,6 +1276,14 @@ void anteiku::loops::stop_games_of(const std::string &owner_id)
     {
         stop_game(*row[0]);
     }
+}
+
+/**
+ * Get what the loops of a game do now
+ */
+anteiku::loops::Live anteiku::loops::live(const std::string &game_id)
+{
+    return host().live(game_id);
 }
 
 /**

@@ -447,9 +447,10 @@ Commit anteiku::storage::commit_file(Database &database, const NewFile &file, in
     result = file_from(rows.front());
 
     // The trigger holds the row of the account now, nobody else can move this number
-    const auto used = database.query("SELECT u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {file.game_id}).front();
+    // Files share the cloud saves with everything else of the account
+    const auto used = database.query("SELECT u.storage_bytes + u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {file.game_id}).front();
 
-    if (std::stoll(*used[0]) > anteiku::usage::account_limits(database, *used[2], *used[1]).files)
+    if (!anteiku::usage::saves_fit(database, *used[2], *used[1], std::stoll(*used[0])))
     {
         return Commit::StorageFull;
     }

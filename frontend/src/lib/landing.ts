@@ -165,9 +165,9 @@ const english: LandingContent = {
     title: "Start small, level up with your players",
     popular: "Most popular",
     plans: [
-      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1,000 monthly players", "1 region", "Matchmaking", "100 MB cloud saves", "Community support"] },
-      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50,000 monthly players", "3 regions", "Matchmaking", "1 GB cloud saves", "Live ops calendar", "Team roles", "Email support"] },
-      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500,000 monthly players", "All regions", "Matchmaking", "10 GB cloud saves", "Live ops calendar", "Team roles", "Audit log", "Priority support"] },
+      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "1 million plugin runs a month", "Files up to 50 MB", "Every module, any region"] },
+      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "10 million plugin runs a month", "Files up to 1 GB", "Every module, any region"] },
+      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "100 million plugin runs a month", "Files up to 5 GB", "Every module, any region"] },
     ],
   },
   faq: {
@@ -298,9 +298,9 @@ const turkish: LandingContent = {
     title: "Küçük başla, oyuncularınla seviye atla",
     popular: "En popüler",
     plans: [
-      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "Ayda 1.000 oyuncu", "1 bölge", "Eşleştirme", "100 MB bulut kaydı", "Topluluk desteği"] },
-      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "Ayda 50.000 oyuncu", "3 bölge", "Eşleştirme", "1 GB bulut kaydı", "Canlı etkinlik takvimi", "Ekip rolleri", "E-posta desteği"] },
-      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "Ayda 500.000 oyuncu", "Tüm bölgeler", "Eşleştirme", "10 GB bulut kaydı", "Canlı etkinlik takvimi", "Ekip rolleri", "Denetim kaydı", "Öncelikli destek"] },
+      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "1 GB bulut kaydı", "Bellekte 1 MB önbellek", "Saniyede 5 tick ile 1 döngü", "Ayda 1 milyon plugin çalıştırma", "50 MB'a kadar dosya", "Tüm modüller, her bölge"] },
+      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "50 GB bulut kaydı", "Bellekte 32 MB önbellek", "Saniyede 20 tick ile 5 döngü", "Ayda 10 milyon plugin çalıştırma", "1 GB'a kadar dosya", "Tüm modüller, her bölge"] },
+      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "500 GB bulut kaydı", "Bellekte 256 MB önbellek", "Saniyede 60 tick ile 20 döngü", "Ayda 100 milyon plugin çalıştırma", "5 GB'a kadar dosya", "Tüm modüller, her bölge"] },
     ],
   },
   faq: {

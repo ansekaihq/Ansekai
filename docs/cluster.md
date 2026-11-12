@@ -134,6 +134,8 @@ When the home is down the panel shows *"This node has a problem, we are working 
 
 Usage of the whole network lives in **ScyllaDB**, every server is a client of the same cluster and every region a datacenter of it with 3 copies.
 
+- **One limit for everything kept.** The cloud saves of a plan (Solo 1 GB, Studio 50 GB, Live 500 GB) hold Player Data, the Realtime Database, files and the cache on disk together, files have no room of their own. Only the size of one file has its own limit (50 MB, 1 GB, 5 GB). Saves come before the cache: when a save or a file needs room, the oldest disk keys of the cache go.
+
 - **One row for each server.** For an account with games on it, a server writes `account, node, storage bytes, file bytes` every 2 seconds when they changed and every minute anyway. Only that server writes the row, so rows never fight, and it writes the whole number, so a write that comes twice changes nothing. The numbers come from the counters PostgreSQL keeps next to the data.
 - **Everyone reads everything.** A server reads the rows of the accounts with games on it every 2 seconds. The total of an account is the sum of its rows. A server that goes down leaves its row, which is right: its data is still on its disk. No server is special, the main can go down and the limits stay.
 - **The limit is soft.** A write checks *what is here now + what the others had at the last read ≤ plan*. Writes on many servers at once can pass the plan by what they write before they see each other, a couple of seconds of writing. A value of Player Data is at most 12 KB and requests are rate limited, so this is small next to a plan, and the bill counts what is really kept.

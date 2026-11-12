@@ -1780,7 +1780,9 @@ def test_usage():
     check(call("GET", f"/api/game/usage?id={first}", cookie=stranger)[0] == 404, "usage of someone else")
     check(call("GET", f"/api/game/usage?id={first}")[0] == 401, "usage needs an account")
     start = usage()
-    check(start["storage"] == {"playerData": 0, "realtime": 0, "cache": 0, "accountUsed": 0, "accountLimit": 1000000000, "plan": "studio"}, "a new game is empty")
+    check(start["storage"] == {"playerData": 0, "realtime": 0, "files": 0, "cache": 0, "accountUsed": 0, "accountLimit": 50000000000, "plan": "studio"}, "a new game is empty")
+    check(start["live"] == {"loops": 0, "loopMemory": 0, "cacheMemory": 0, "cacheMemoryLimit": 32000000, "ticksPerSecond": 0, "cpuPercent": 0, "budgetPercent": 0}, f"nothing runs yet, got {start['live']}")
+    check(start["bill"]["planDollars"] == 49 and start["bill"]["usageDollars"] == 0 and start["bill"]["estimatedUsageDollars"] == 0, f"a bill of the plan alone, got {start['bill']}")
     check(start["realtime"]["readBytes"] == 0 and start["realtime"]["readDollarsPerGb"] > 0, "no traffic yet")
 
     check(call("POST", "/api/game/auth-method", {"gameId": first, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for usage tests")
@@ -1817,18 +1819,18 @@ def test_usage():
     session = json.loads(call("POST", "/api/players/register", {"email": "usage2@example.com", "password": "a good password"}, extra=key)[2])
     player = {**key, "Authorization": f"Bearer {session['token']}"}
     check(data("set", {"key": "keep", "value": "abcdefghij"})[0] == 200, "a value before the wall")
-    sql("UPDATE users SET storage_bytes = 1000000000 - 5 WHERE email = 'usage.owner@example.com'")
+    sql("UPDATE users SET storage_bytes = 50000000000 - 5 WHERE email = 'usage.owner@example.com'")
 
     status, _, text = data("set", {"key": "new", "value": "abcdefghij"})
     check(status == 403 and json.loads(text)["error"] == "storage_full", "a full plan refuses a write")
     check(panel("set", {"path": "config/more", "value": "abcdefghij"})[0] == 403, "the panel hits the same wall")
     check(data("increment", {"key": "count", "by": 1000000})[0] == 403, "an increment hits it too")
-    check(usage()["storage"]["accountUsed"] == 999999995, "a refused write changes nothing")
+    check(usage()["storage"]["accountUsed"] == 49999999995, "a refused write changes nothing")
 
     fits = data("set", {"key": "ab", "value": 1})
     check(fits[0] == 200, "a write that fits goes through")
     check(data("set", {"key": "keep", "value": "ab"})[0] == 200, "making a value smaller always works")
-    sql("UPDATE users SET storage_bytes = 1000000000 + 50 WHERE email = 'usage.owner@example.com'")
+    sql("UPDATE users SET storage_bytes = 50000000000 + 50 WHERE email = 'usage.owner@example.com'")
     check(data("set", {"key": "keep", "value": "a"})[0] == 200, "over the wall a smaller value still works")
     check(data("delete", {"key": "keep"})[0] == 200, "and a delete too")
     check(data("set", {"key": "ab", "value": 2})[0] == 200, "a value of the same size too")
@@ -2185,7 +2187,7 @@ end)
     check(rpc("types")[1]["result"] == {"a": 1, "b": [1, 2], "c": "x", "d": True, "e": 1.5}, "json goes both ways")
     check(rpc("save_function")[0] == 500, "a function can't be saved")
 
-    subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE users SET storage_bytes = 10000000000 WHERE email = 'plugin.owner@example.com'"], check=True, capture_output=True)
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE users SET storage_bytes = 500000000000 WHERE email = 'plugin.owner@example.com'"], check=True, capture_output=True)
     check(rpc("give", {"gold": 123456789})[0] == 500, "a plugin hits the wall of the plan too")
     subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE users SET storage_bytes = 100 WHERE email = 'plugin.owner@example.com'"], check=True, capture_output=True)
 
@@ -2321,6 +2323,15 @@ def test_loops():
     check(panel("create", {"name": "large", "source": "x" * 70000})[0] == 413, "a big loop")
     filled = panel("create", {"name": "filled", "source": "anteiku.tick(function() end)"})[1]["id"]
     check(detail(filled)["source"] == "anteiku.tick(function() end)" and panel("publish", {"loopId": filled})[0] == 200, "a loop can start with code")
+
+    def live():
+        return json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["live"]
+
+    # The panel sees the last second of the loops
+    check(panel("rate", {"loopId": filled, "tickRate": 10})[0] == 200 and panel("start", {"loopId": filled})[0] == 200, "run a loop for the game page")
+    wait_for(lambda: live()["loops"] == 1 and 5 <= live()["ticksPerSecond"] <= 12 and live()["loopMemory"] > 0, f"the game page sees the loop, got {live()}", 4)
+    check(panel("stop", {"loopId": filled})[0] == 200, "stop it again")
+    wait_for(lambda: live() == {**live(), "loops": 0, "ticksPerSecond": 0, "loopMemory": 0}, "a stopped loop leaves nothing", 4)
     empty = panel("create", {"name": "empty"})[1]["id"]
     check(panel("create", {"name": "empty"})[0] == 409, "a name is once")
     check(panel("start", {"loopId": empty})[1]["error"] == "not_published", "a draft can't run")
@@ -2882,7 +2893,16 @@ end)
 
     # Room and money
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["files"]
-    check(usage["gameBytes"] == len(big) + 10 + 0 and usage["accountLimit"] == 1000000000 and usage["downloadBytes"] >= 3 * len(big), f"the usage of files, got {usage}")
+    check(usage["gameBytes"] == len(big) + 10 + 0 and usage["downloadBytes"] >= 3 * len(big), f"the usage of files, got {usage}")
+    saves = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["storage"]
+    check(saves["files"] == usage["gameBytes"] and saves["accountUsed"] >= usage["gameBytes"] and saves["accountLimit"] == 1000000000, f"files are part of the cloud saves, got {saves}")
+
+    # Player Data and files fill the same cloud saves
+    kept = sql("SELECT storage_bytes FROM users WHERE email = 'storage.owner@example.com'")
+    sql("UPDATE users SET storage_bytes = 1000000000 - 5 - file_bytes WHERE email = 'storage.owner@example.com'")
+    status, body = upload(b"x" * 100, "full.bin")
+    check(status == 403 and body["error"] == "storage_full", f"saves leave no room for a file, got {status} {body}")
+    sql(f"UPDATE users SET storage_bytes = {kept} WHERE email = 'storage.owner@example.com'")
     check(usage["dollars"] > 0 and usage["dollarsPerGb"] == 0.08, "downloads cost money")
 
     # Folders, a file keeps its id when it moves
@@ -3612,7 +3632,7 @@ def scylla_rows(statement):
 def test_quotas(admin, node_url, homes):
     remote, local = homes["remote"], homes["local"]
     user = json.loads(call("GET", "/api/auth/me", cookie=admin)[2])["user"]["id"]
-    limit = 10 * 1000 * 1000 * 1000  # Storage of the live plan
+    limit = 500 * 1000 * 1000 * 1000  # Cloud saves of the live plan
     key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={remote}", cookie=admin)[2])["game"]["apiKey"]}
     token = json.loads(call("POST", "/api/players/login", {"email": "far@example.com", "password": "a good password"}, extra=key, base=node_url)[2])["token"]
     player = {**key, "Authorization": f"Bearer {token}"}

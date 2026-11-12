@@ -7,23 +7,16 @@ import { bytes } from "@/lib/format";
 import styles from "./game.module.css";
 
 type Usage = {
-  storage: { playerData: number; realtime: number; cache: number; accountUsed: number; accountLimit: number; plan: string };
-  realtime: {
-    month: string;
-    readBytes: number;
-    writeBytes: number;
-    readDollars: number;
-    writeDollars: number;
-    totalDollars: number;
-    readDollarsPerGb: number;
-    writeDollarsPerGb: number;
-  };
-  plugins: { runs: number; errors: number; micros: number; includedRuns: number; paidRuns: number; dollars: number; dollarsPerMillion: number };
-  loops: { ticks: number; errors: number; micros: number; megabyteMinutes: number; dollars: number; dollarsPerMegabyteMinute: number };
-  files: { gameBytes: number; accountBytes: number; accountLimit: number; maxFileSize: number; downloadBytes: number; uploadBytes: number; dollars: number; dollarsPerGb: number };
+  storage: { playerData: number; realtime: number; files: number; cache: number; accountUsed: number; accountLimit: number; plan: string };
+  live: { loops: number; loopMemory: number; cacheMemory: number; cacheMemoryLimit: number; ticksPerSecond: number; cpuPercent: number; budgetPercent: number };
+  bill: { planDollars: number; usageDollars: number; estimatedUsageDollars: number; monthEnd: string };
+  realtime: { month: string; readBytes: number; writeBytes: number; totalDollars: number };
+  plugins: { runs: number; includedRuns: number; dollars: number };
+  loops: { ticks: number; dollars: number };
+  files: { downloadBytes: number; dollars: number };
 };
 
-const refreshMs = 15000;
+const refreshMs = 2000;
 const warnAt = 80;
 
 function dollars(value: number) {
@@ -47,6 +40,15 @@ function monthName(month: string) {
   return new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
+function dayName(day: string) {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+}
+
+function count(value: number) {
+  return value.toLocaleString("en-US");
+}
+
+// The home of a game: what runs now, what is kept and what it costs
 export function UsagePanel({ gameId }: { gameId: string }) {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [failed, setFailed] = useState(false);
@@ -85,25 +87,95 @@ export function UsagePanel({ gameId }: { gameId: string }) {
     return failed ? <p className={styles.error}>Couldn&apos;t load the usage. Try again.</p> : null;
   }
 
-  const { storage, realtime, plugins, loops, files } = usage;
-  const averageTick = loops.ticks > 0 ? loops.micros / loops.ticks / 1000 : 0;
-  const average = plugins.runs > 0 ? plugins.micros / plugins.runs / 1000 : 0;
-  const game = storage.playerData + storage.realtime + storage.cache;
+  const { storage, live, bill, realtime, plugins, loops, files } = usage;
+  const game = storage.playerData + storage.realtime + storage.files + storage.cache;
   const others = Math.max(storage.accountUsed - game, 0);
   const full = (storage.accountUsed / storage.accountLimit) * 100;
   const left = Math.max(storage.accountLimit - storage.accountUsed, 0);
-
   const plan = `${storage.plan[0]?.toUpperCase()}${storage.plan.slice(1)}`;
+  const memory = live.loopMemory + live.cacheMemory;
+  const budget = Math.min(live.budgetPercent, 100);
 
   const parts = [
     { label: "Player Data", value: storage.playerData, mark: styles.markData },
     { label: "Realtime Database", value: storage.realtime, mark: styles.markRealtime },
+    { label: "Files", value: storage.files, mark: styles.markFiles },
     { label: "Cache on disk", value: storage.cache, mark: styles.markCache },
     { label: "Other games", value: others, mark: styles.markOther },
   ];
 
+  const costs = [
+    { label: "Realtime traffic", value: realtime.totalDollars },
+    { label: "Plugin runs above the plan", value: plugins.dollars },
+    { label: "Loop memory", value: loops.dollars },
+    { label: "File downloads", value: files.dollars },
+  ];
+
   return (
     <>
+      <dl className={styles.stats} aria-label="Now">
+        <div>
+          <dd>{percent(live.cpuPercent)}</dd>
+          <dt>CPU now</dt>
+          <small className={styles.statNote}>{live.loops > 0 ? `${percent(budget)} of the loop budget` : "No loop running"}</small>
+          <span className={styles.liveBar} aria-hidden="true">
+            <i style={{ width: `${budget}%` }} />
+          </span>
+        </div>
+        <div>
+          <dd>{bytes(memory)}</dd>
+          <dt>Memory now</dt>
+          <small className={styles.statNote} title={`Loops ${bytes(live.loopMemory)}, cache ${bytes(live.cacheMemory)} of ${bytes(live.cacheMemoryLimit)}`}>
+            Loops {bytes(live.loopMemory)}, cache {bytes(live.cacheMemory)}
+          </small>
+        </div>
+        <div>
+          <dd>{count(live.ticksPerSecond)}/s</dd>
+          <dt>Tick rate now</dt>
+          <small className={styles.statNote} title={`${count(loops.ticks)} ticks this month`}>
+            {live.loops === 1 ? "1 loop" : `${count(live.loops)} loops`} running
+          </small>
+        </div>
+      </dl>
+
+      <section className={styles.card} aria-label="Bill">
+        <div className={styles.cardHead}>
+          <h2>Bill</h2>
+          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
+        </div>
+
+        <dl className={styles.traffic}>
+          <div>
+            <dt>Current plan</dt>
+            <dd>{plan}</dd>
+            <small className={styles.oneLine}>{dollars(bill.planDollars)} a month</small>
+          </div>
+          <div>
+            <dt>Spent so far</dt>
+            <dd>{dollars(bill.usageDollars)}</dd>
+            <small className={styles.oneLine}>Use of this game</small>
+          </div>
+          <div>
+            <dt>Estimated</dt>
+            <dd>{dollars(bill.estimatedUsageDollars)}</dd>
+            <small className={styles.oneLine}>By {dayName(bill.monthEnd)}</small>
+          </div>
+        </dl>
+
+        <ul className={styles.meterParts}>
+          {costs.map((cost) => (
+            <li key={cost.label}>
+              {cost.label}
+              <b>{dollars(cost.value)}</b>
+            </li>
+          ))}
+        </ul>
+
+        <p className={styles.hint}>
+          {count(plugins.runs)} plugin runs of {count(plugins.includedRuns)} included, {bytes(realtime.readBytes + realtime.writeBytes)} realtime traffic and {bytes(files.downloadBytes)} downloaded this month. The plan is paid once for the whole account, billing isn&apos;t connected yet.
+        </p>
+      </section>
+
       <section className={styles.card} aria-label="Cloud saves">
         <div className={styles.cardHead}>
           <h2>Cloud saves</h2>
@@ -148,121 +220,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
           </li>
         </ul>
 
-        <p className={styles.hint}>All games of your account share what the {plan} plan gives, this game takes {bytes(game)} of it.</p>
-      </section>
-
-      <section className={styles.card} aria-label="Files">
-        <div className={styles.cardHead}>
-          <h2>Files</h2>
-          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
-        </div>
-
-        <dl className={styles.traffic}>
-          <div>
-            <dt>Kept</dt>
-            <dd>{bytes(files.gameBytes)}</dd>
-            <small>
-              {bytes(files.accountBytes)} of {bytes(files.accountLimit)} in your account
-            </small>
-          </div>
-          <div>
-            <dt>Downloaded</dt>
-            <dd>{bytes(files.downloadBytes)}</dd>
-            <small>{dollars(files.dollars)}</small>
-          </div>
-          <div>
-            <dt>Uploaded</dt>
-            <dd>{bytes(files.uploadBytes)}</dd>
-            <small>Free</small>
-          </div>
-        </dl>
-
-        <p className={styles.hint}>
-          Keeping files is inside the plan, a file can be {bytes(files.maxFileSize)} at most. ${files.dollarsPerGb.toFixed(2)} for each GB that game clients download, uploads and the panel are free. Billing isn&apos;t connected yet, so nothing is charged.
-        </p>
-      </section>
-
-      <section className={styles.card} aria-label="Realtime traffic">
-        <div className={styles.cardHead}>
-          <h2>Realtime traffic</h2>
-          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
-        </div>
-
-        <dl className={styles.traffic}>
-          <div>
-            <dt>Read</dt>
-            <dd>{bytes(realtime.readBytes)}</dd>
-            <small>{dollars(realtime.readDollars)}</small>
-          </div>
-          <div>
-            <dt>Written</dt>
-            <dd>{bytes(realtime.writeBytes)}</dd>
-            <small>{dollars(realtime.writeDollars)}</small>
-          </div>
-          <div>
-            <dt>This month</dt>
-            <dd>{dollars(realtime.totalDollars)}</dd>
-            <small>Estimated</small>
-          </div>
-        </dl>
-
-        <p className={styles.hint}>
-          ${realtime.readDollarsPerGb.toFixed(2)} for each GB read and ${realtime.writeDollarsPerGb.toFixed(2)} for each GB written. Billing isn&apos;t connected yet, so nothing is charged.
-        </p>
-      </section>
-
-      <section className={styles.card} aria-label="Plugin runs">
-        <div className={styles.cardHead}>
-          <h2>Plugin runs</h2>
-          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
-        </div>
-
-        <dl className={styles.traffic}>
-          <div>
-            <dt>Runs</dt>
-            <dd>{plugins.runs.toLocaleString("en-US")}</dd>
-            <small>{plugins.includedRuns.toLocaleString("en-US")} included</small>
-          </div>
-          <div>
-            <dt>Above the plan</dt>
-            <dd>{plugins.paidRuns.toLocaleString("en-US")}</dd>
-            <small>{dollars(plugins.dollars)}</small>
-          </div>
-          <div>
-            <dt>Average time</dt>
-            <dd>{average.toFixed(2)} ms</dd>
-            <small>{plugins.errors.toLocaleString("en-US")} errors</small>
-          </div>
-        </dl>
-
-        <p className={styles.hint}>${plugins.dollarsPerMillion.toFixed(2)} for each million runs above the plan, code time is free. Going over never stops your game. Billing isn&apos;t connected yet, so nothing is charged.</p>
-      </section>
-
-      <section className={styles.card} aria-label="Loop memory">
-        <div className={styles.cardHead}>
-          <h2>Loop memory</h2>
-          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
-        </div>
-
-        <dl className={styles.traffic}>
-          <div>
-            <dt>Memory over time</dt>
-            <dd>{loops.megabyteMinutes.toLocaleString("en-US", { maximumFractionDigits: 2 })} MB min</dd>
-            <small>{dollars(loops.dollars)}</small>
-          </div>
-          <div>
-            <dt>Ticks</dt>
-            <dd>{loops.ticks.toLocaleString("en-US")}</dd>
-            <small>{loops.errors.toLocaleString("en-US")} errors</small>
-          </div>
-          <div>
-            <dt>Average time</dt>
-            <dd>{averageTick.toFixed(2)} ms</dd>
-            <small>Free</small>
-          </div>
-        </dl>
-
-        <p className={styles.hint}>${loops.dollarsPerMegabyteMinute} for each MB that a running loop holds in a minute, even when it does nothing. Ticks are free. Billing isn&apos;t connected yet, so nothing is charged.</p>
+        <p className={styles.hint}>Everything your games keep shares what the {plan} plan gives, the oldest cache on disk makes room when saves need it.</p>
       </section>
     </>
   );

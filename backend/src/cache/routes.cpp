@@ -312,14 +312,14 @@ namespace
  */
 Owner anteiku::cache::owner_of(db::Database &database, const std::string &game_id, Tier tier)
 {
-    const auto row = database.query("SELECT u.id, u.plan, u.storage_bytes FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
+    const auto row = database.query("SELECT u.id, u.plan, u.storage_bytes + u.file_bytes FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
     auto plan = anteiku::auth::find_plan(*row[1]);
     Owner owner = {*row[0], plan->cache_memory, plan->cache_disk, 0};
 
-    // Player Data and the Realtime Database come first, the cache on disk takes what they leave
+    // Player Data, the Realtime Database and files come first, the cache on disk takes what they leave
     if (tier == Tier::Disk)
     {
-        owner.disk_room = anteiku::usage::account_limits(database, owner.account, *row[1]).storage - std::stoll(*row[2]);
+        owner.disk_room = anteiku::usage::account_limit(database, owner.account, *row[1]) - std::stoll(*row[2]);
     }
 
     return owner;

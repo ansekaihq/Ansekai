@@ -4,10 +4,13 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/cache/cache.hpp"
 #include "anteiku/games/modules.hpp"
+#include "anteiku/loops/loops.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <format>
 #include <cctype>
 #include <string_view>
 #include <utility>
@@ -104,13 +107,42 @@ namespace
         double megabyte_minutes = static_cast<double>(std::stoll(*row[13]) + pending.loop_byte_seconds) / kBytesInMegabyte / kSecondsInMinute;
 
         anteiku::usage::AccountBytes account = anteiku::usage::account_totals(database, user->id);
+        const auto plan = *anteiku::auth::find_plan(*row[3]);
+        auto cache = anteiku::cache::game_usage(id);
+        auto live = anteiku::loops::live(id);
+
+        double paid_runs_cost = static_cast<double>(paid_runs) / 1000000.0 * kDollarsPerMillionRuns;
+        double loop_cost = megabyte_minutes * anteiku::usage::kDollarsPerMegabyteMinute;
+        double spent = read_cost + write_cost + paid_runs_cost + loop_cost + download_cost;
+
+        // The month so far says how the rest of it goes
+        auto now = std::chrono::system_clock::now();
+        auto today = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(now));
+        auto month_start = std::chrono::sys_days(today.year() / today.month() / 1);
+        auto month_end = std::chrono::sys_days((today.year() / today.month() / 1) + std::chrono::months(1));
+        double gone = std::chrono::duration<double>(now - month_start) / std::chrono::duration<double>(month_end - month_start);
+
         json body = {{"storage",
                       {{"playerData", std::stoll(*row[0])},
                        {"realtime", std::stoll(*row[1])},
-                       {"cache", anteiku::cache::game_usage(id).disk},
-                       {"accountUsed", account.storage},
-                       {"accountLimit", anteiku::auth::find_plan(*row[3])->storage_bytes},
+                       {"files", std::stoll(*row[14])},
+                       {"cache", cache.disk},
+                       {"accountUsed", account.total()},
+                       {"accountLimit", plan.storage_bytes},
                        {"plan", *row[3]}}},
+                     {"live",
+                      {{"loops", live.running},
+                       {"loopMemory", live.memory},
+                       {"cacheMemory", cache.memory},
+                       {"cacheMemoryLimit", plan.cache_memory},
+                       {"ticksPerSecond", live.ticks},
+                       {"cpuPercent", static_cast<double>(live.micros) / 10000.0},
+                       {"budgetPercent", plan.loop_budget_ms > 0 ? static_cast<double>(live.micros) / (plan.loop_budget_ms * 10.0) : 0.0}}},
+                     {"bill",
+                      {{"planDollars", plan.dollars},
+                       {"usageDollars", spent},
+                       {"estimatedUsageDollars", gone > 0.01 ? spent / gone : spent},
+                       {"monthEnd", std::format("{:%F}", month_end - std::chrono::days(1))}}},
                      {"realtime",
                       {{"month", *row[6]},
                        {"readBytes", read},
@@ -124,7 +156,7 @@ namespace
                       {{"runs", runs},
                        {"includedRuns", included_runs},
                        {"paidRuns", paid_runs},
-                       {"dollars", static_cast<double>(paid_runs) / 1000000.0 * kDollarsPerMillionRuns},
+                       {"dollars", paid_runs_cost},
                        {"dollarsPerMillion", kDollarsPerMillionRuns},
                        {"errors", std::stoll(*row[8]) + pending.errors},
                        {"micros", std::stoll(*row[9]) + pending.micros}}},
@@ -133,13 +165,11 @@ namespace
                        {"errors", std::stoll(*row[11]) + pending.tick_errors},
                        {"micros", std::stoll(*row[12]) + pending.tick_micros},
                        {"megabyteMinutes", megabyte_minutes},
-                       {"dollars", megabyte_minutes * anteiku::usage::kDollarsPerMegabyteMinute},
+                       {"dollars", loop_cost},
                        {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}},
                      {"files",
                       {{"gameBytes", std::stoll(*row[14])},
-                       {"accountBytes", account.files},
-                       {"accountLimit", anteiku::auth::find_plan(*row[3])->file_bytes},
-                       {"maxFileSize", anteiku::auth::find_plan(*row[3])->max_file_size},
+                       {"maxFileSize", plan.max_file_size},
                        {"downloadBytes", downloads},
                        {"uploadBytes", std::stoll(*row[17]) + pending.file_uploads},
                        {"dollars", download_cost},
@@ -319,13 +349,9 @@ bool anteiku::usage::fits_plan(Database &database, const std::string &game_id, i
     }
 
     // The trigger of the write holds the row of the account, so nobody else can move this number now
-    const auto row = database.query("SELECT u.storage_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
-    int64_t saves = std::stoll(*row[0]);
-    int64_t limit = account_limits(database, *row[2], *row[1]).storage;
-    int64_t over = saves + anteiku::cache::disk_bytes(*row[2]) - limit;
+    const auto row = database.query("SELECT u.storage_bytes + u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
 
-    // Saves come before the cache, its keys on disk make room for them
-    return over <= 0 || (saves <= limit && anteiku::cache::make_room(*row[2], over));
+    return saves_fit(database, *row[2], *row[1], std::stoll(*row[0]));
 }
 
 /**

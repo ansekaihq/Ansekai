@@ -22,6 +22,18 @@ namespace anteiku::loops
     // The same for every game of an account
     void stop_games_of(const std::string &owner_id);
 
+    // What the loops of a game do now, from the last whole second
+    struct Live
+    {
+        int running = 0;
+        int64_t memory = 0; // Bytes the running loops hold
+        int64_t ticks = 0;  // Ticks of every loop in the last second
+        int64_t micros = 0; // Time inside the code in the last second, a million is one core
+    };
+
+    // Get what the loops of a game do now
+    Live live(const std::string &game_id);
+
     // Count the memory that running loops held since the last time
     void meter_memory();
 

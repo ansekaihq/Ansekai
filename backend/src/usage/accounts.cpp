@@ -177,9 +177,9 @@ namespace
 } // namespace
 
 /**
- * What an account may keep on this server
+ * The cloud saves an account may keep on this server
  */
-AccountBytes anteiku::usage::account_limits(Database &, const std::string &user_id, std::string_view plan_id)
+int64_t anteiku::usage::account_limit(Database &, const std::string &user_id, std::string_view plan_id)
 {
     const auto plan = *anteiku::auth::find_plan(plan_id);
     std::scoped_lock lock(mutex);
@@ -188,21 +188,31 @@ AccountBytes anteiku::usage::account_limits(Database &, const std::string &user_
     // Nothing heard about the account yet, it is soft, the plan counts
     if (found == elsewhere.end())
     {
-        return {plan.storage_bytes, plan.file_bytes};
+        return plan.storage_bytes;
     }
 
     const Elsewhere &account = found->second;
 
     if (Clock::now() - account.fetched < kStaleAfter)
     {
-        return {std::max<int64_t>(plan.storage_bytes - account.others.storage, 0), std::max<int64_t>(plan.file_bytes - account.others.files, 0)};
+        return std::max<int64_t>(plan.storage_bytes - account.others.total(), 0);
     }
 
     // Cut off from the others: an even part of what was left, as if every server could still be filling it
-    int64_t storage_left = std::max<int64_t>(plan.storage_bytes - account.others.storage - account.here.storage, 0);
-    int64_t files_left = std::max<int64_t>(plan.file_bytes - account.others.files - account.here.files, 0);
+    int64_t left = std::max<int64_t>(plan.storage_bytes - account.others.total() - account.here.total(), 0);
 
-    return {account.here.storage + storage_left / account.servers, account.here.files + files_left / account.servers};
+    return account.here.total() + left / account.servers;
+}
+
+/**
+ * Do the saves of an account fit its cloud saves
+ */
+bool anteiku::usage::saves_fit(Database &database, const std::string &user_id, std::string_view plan, int64_t saves)
+{
+    int64_t limit = account_limit(database, user_id, plan);
+    int64_t over = saves + anteiku::cache::disk_bytes(user_id) - limit;
+
+    return over <= 0 || (saves <= limit && anteiku::cache::make_room(user_id, over));
 }
 
 /**
