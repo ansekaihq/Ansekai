@@ -65,6 +65,9 @@ namespace anteiku::link
         // Get a session
         std::shared_ptr<Session> find(std::string_view id);
 
+        // Remove every session of a game, its clients have to open a new one and are refused there
+        void remove_game(const std::string &game_id);
+
         // Remove the sessions that stayed quiet too long
         void expire();
 

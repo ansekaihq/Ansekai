@@ -126,7 +126,7 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
         return ChangePlan::TooMuchData;
     }
 
-    database.query("UPDATE users SET plan = $1 WHERE id = $2", {std::string(plan_id), owner_id});
+    database.query("UPDATE users SET plan = $1, account_revision = account_revision + 1 WHERE id = $2", {std::string(plan_id), owner_id});
     transaction.commit();
 
     return ChangePlan::Done;

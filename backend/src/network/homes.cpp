@@ -8,6 +8,7 @@
 #include "anteiku/network/network.hpp"
 #include "anteiku/network/protocol.hpp"
 #include "anteiku/players/routes.hpp"
+#include "anteiku/players/stopped.hpp"
 #include "anteiku/site/site.hpp"
 
 #include <curl/curl.h>
@@ -301,6 +302,7 @@ namespace
 
         anteiku::db::thread_connection().query("UPDATE games SET deleted_at = COALESCE(deleted_at, now()) WHERE id = $1 AND owner_id = $2", {ticket->game, ticket->user});
         anteiku::loops::stop_game(ticket->game);
+        anteiku::players::stop_clients(ticket->game);
 
         return {.body = "{}"};
     }
@@ -335,11 +337,13 @@ namespace
         store_user(database, body);
         anteiku::loops::apply_plan(ticket->user);
 
-        // A held account: its clients are refused by the access check, its loops stop here
-        if (database.query("SELECT 1 FROM users u WHERE u.id = $1 AND u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now())", {ticket->user}).empty() == false)
+        // A held account: new clients are refused by the access check, connected ones are cut and its loops stop here
+        if (!database.query("SELECT 1 FROM users u WHERE u.id = $1 AND u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now())", {ticket->user}).empty())
         {
             anteiku::loops::stop_games_of(ticket->user);
         }
+
+        anteiku::players::follow_hold(database, ticket->user);
 
         return {.body = "{}"};
     }
@@ -784,6 +788,11 @@ std::optional<Response> anteiku::network::homes::open_remote(Database &database,
 
     database.query("UPDATE games SET state = 'ready' WHERE id = $1", {game_id});
 
+    // The home took the account with the game, as it was then
+    database.query("INSERT INTO account_deliveries (user_id, home, revision) SELECT id, $2, account_revision FROM users WHERE id = $1 "
+                   "ON CONFLICT (user_id, home) DO UPDATE SET revision = GREATEST(account_deliveries.revision, EXCLUDED.revision)",
+                   {*row[5], home});
+
     return std::nullopt;
 }
 
@@ -833,15 +842,41 @@ bool anteiku::network::homes::stop_remote(Database &database, const std::string 
  */
 void anteiku::network::homes::push_user(Database &database, const std::string &user_id)
 {
-    json user = user_json(database, user_id);
-
     for (const auto &row : database.query("SELECT DISTINCT home FROM games WHERE owner_id = $1 AND home <> '' AND home <> (SELECT node_name FROM site_settings)", {user_id}))
     {
         if (!down(*row[0]))
         {
-            (void)call_member(*row[0], "POST", "/api/network/users", user.dump(), "application/json", ticket(user_id, std::string(kMainTicket), *row[0], kForwardTicket));
+            deliver_account(database, user_id, *row[0]);
         }
     }
+}
+
+/**
+ * Give one home the account as it is now
+ */
+bool anteiku::network::homes::deliver_account(Database &database, const std::string &user_id, const std::string &home)
+{
+    auto revision = database.query("SELECT account_revision FROM users WHERE id = $1", {user_id});
+
+    if (revision.empty())
+    {
+        return false;
+    }
+
+    json user = user_json(database, user_id);
+    auto answer = call_member(home, "POST", "/api/network/users", user.dump(), "application/json", ticket(user_id, std::string(kMainTicket), home, kForwardTicket));
+
+    if (!answer || answer->status != 200)
+    {
+        return false;
+    }
+
+    // The revision read before the call, a change that came meanwhile goes in the next round
+    database.query("INSERT INTO account_deliveries (user_id, home, revision) VALUES ($1, $2, $3::bigint) "
+                   "ON CONFLICT (user_id, home) DO UPDATE SET revision = GREATEST(account_deliveries.revision, $3::bigint)",
+                   {user_id, home, *revision.front()[0]});
+
+    return true;
 }
 
 /**
@@ -871,6 +906,19 @@ void anteiku::network::homes::run(std::stop_token stop)
             if (anteiku::site::settings()->role == "main" && !anteiku::site::settings()->network_id.empty())
             {
                 sweep_pending(anteiku::db::thread_connection());
+
+                // A home that was down when a plan or a hold changed gets the account as it is now
+                for (const auto &row : anteiku::db::thread_connection().query(
+                         "SELECT DISTINCT g.owner_id::text, g.home FROM games g JOIN users u ON u.id = g.owner_id "
+                         "LEFT JOIN account_deliveries d ON d.user_id = g.owner_id AND d.home = g.home "
+                         "WHERE g.home <> '' AND g.home <> (SELECT node_name FROM site_settings) AND g.state = 'ready' AND g.purged_at IS NULL "
+                         "AND (d.revision IS NULL OR d.revision < u.account_revision)"))
+                {
+                    if (!down(*row[1]))
+                    {
+                        deliver_account(anteiku::db::thread_connection(), *row[0], *row[1]);
+                    }
+                }
 
                 // A home that was down when its game was deleted hears it now
                 for (const auto &row : anteiku::db::thread_connection().query("SELECT home, id, owner_id FROM games WHERE deleted_at IS NOT NULL AND NOT home_stopped"))

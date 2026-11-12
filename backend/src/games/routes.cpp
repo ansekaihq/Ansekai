@@ -10,6 +10,7 @@
 #include "anteiku/network/homes.hpp"
 #include "anteiku/site/site.hpp"
 #include "anteiku/players/players.hpp"
+#include "anteiku/players/stopped.hpp"
 #include "anteiku/players/tokens.hpp"
 
 #include <nlohmann/json.hpp>
@@ -263,6 +264,7 @@ namespace
         else
         {
             anteiku::loops::stop_game(id);
+            anteiku::players::stop_clients(id);
         }
 
         return {.body = json{{"deletedAt", *deleted.front()[0]}, {"purgeAt", *deleted.front()[1]}}.dump()};

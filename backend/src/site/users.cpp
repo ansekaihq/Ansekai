@@ -3,6 +3,7 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/homes.hpp"
+#include "anteiku/players/stopped.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -120,8 +121,8 @@ namespace
             return error_response(400, "cannot_hold_admin");
         }
 
-        database.query("UPDATE users SET status = $2, status_until = CASE WHEN $3 = '' THEN NULL ELSE now() + ($3 || ' days')::interval END, status_reason = $4 "
-                       "WHERE id::text = $1",
+        database.query("UPDATE users SET status = $2, status_until = CASE WHEN $3 = '' THEN NULL ELSE now() + ($3 || ' days')::interval END, status_reason = $4, "
+                       "account_revision = account_revision + 1 WHERE id::text = $1",
                        {user, status, status == "active" || forever ? "" : std::to_string(days), status == "active" ? "" : reason});
 
         if (status == "banned")
@@ -134,6 +135,8 @@ namespace
         {
             anteiku::loops::stop_games_of(user);
         }
+
+        anteiku::players::follow_hold(database, user);
 
         anteiku::network::homes::push_user(database, user);
 

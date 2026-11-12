@@ -26,6 +26,7 @@
 #include <random>
 #include <set>
 #include <unordered_set>
+#include <utility>
 #include <stop_token>
 #include <thread>
 #include <vector>
@@ -190,6 +191,7 @@ namespace
         std::set<std::string> removed = {}; // Names the main took out
         std::unordered_set<std::string> seen = {};
         std::deque<std::pair<Clock::time_point, std::string>> seen_order = {};
+        std::vector<Update> admitted = {}; // Members admitted over HTTP before this server was ready, taken when it is
         uint64_t incarnation = 0;
         std::map<std::string, Member> members = {}; // Every member but this one
         std::vector<Broadcast> broadcasts = {};
@@ -686,6 +688,11 @@ namespace
             {
                 state.removed.insert(removed.begin(), removed.end());
 
+                for (const Update &update : std::exchange(state.admitted, {}))
+                {
+                    apply(state, update);
+                }
+
                 for (const auto &[update, address] : remembered)
                 {
                     auto [found, added] = state.members.try_emplace(update.name);
@@ -1046,10 +1053,15 @@ void anteiku::network::gossip::admit(const std::string &name, const std::string 
     active_loop->post([name, role, region, port, certificate]
     {
         // Runs on the loop, the state lives as long as it does
+        // A server that just started or just set up may not be ready yet, the member waits for it instead of getting lost
         if (active_state != nullptr && active_state->ready)
         {
             apply(*active_state, {name, role, region, port, Status::Alive, 0, certificate});
             publish(*active_state);
+        }
+        else if (active_state != nullptr)
+        {
+            active_state->admitted.push_back({name, role, region, port, Status::Alive, 0, certificate});
         }
     });
 }

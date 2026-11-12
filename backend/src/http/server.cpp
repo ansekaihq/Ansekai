@@ -54,6 +54,7 @@ constexpr std::size_t kStreamLowWater = 256 * 1024;
 constexpr uint64_t kMaxDiscard = 256 * 1024 * 1024; // A refused body is read to the end up to this, proxies break on a connection that closes under them
 constexpr std::string_view kSocketPath = "/api/socket";
 constexpr std::string_view kSocketVersion = "13";
+constexpr std::chrono::seconds kSocketSweep(2);
 
 namespace
 {
@@ -1005,6 +1006,33 @@ void Server::work()
     {
         secure_listener = Listener::listen(loop, options_.tls_address, options_.tls_port, {.port_mode = kagune::PortMode::Shared});
         secure_listener->on_accept([&accept, this](AcceptResult accepted) { accept(std::move(accepted), tls_.get()); });
+    }
+
+    // Every few seconds the WebSockets of games that stopped close, their clients come back and are refused
+    kagune::Timer sweep(loop);
+
+    if (worker.sockets.closed)
+    {
+        sweep.every(kSocketSweep, [&worker]
+        {
+            std::vector<uint64_t> closing;
+
+            for (const auto &[id, connection] : worker.connections)
+            {
+                if (!connection.game_id.empty() && !connection.closing && !connection.busy && worker.sockets.closed(connection.game_id))
+                {
+                    closing.push_back(id);
+                }
+            }
+
+            for (uint64_t id : closing)
+            {
+                if (worker.connections.contains(id))
+                {
+                    close_socket(worker, id);
+                }
+            }
+        });
     }
 
     loop.run();

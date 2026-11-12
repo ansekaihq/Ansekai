@@ -35,6 +35,9 @@ namespace anteiku::http
 
         // Run a message and give the text to send back
         std::function<std::string(const std::string &game_id, std::string_view ip, const std::shared_ptr<realtime::Channel> &channel, std::string_view message)> message;
+
+        // Should the WebSockets of a game close now, like when it was deleted, the workers look every few seconds
+        std::function<bool(const std::string &game_id)> closed = nullptr;
     };
 
     // Get the address of the other side of a socket, empty if the system doesn't know

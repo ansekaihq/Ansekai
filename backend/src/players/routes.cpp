@@ -12,6 +12,7 @@
 #include "anteiku/link/cipher.hpp"
 #include "anteiku/link/kem.hpp"
 #include "anteiku/players/players.hpp"
+#include "anteiku/players/stopped.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -477,6 +478,8 @@ Response anteiku::players::name_protocol(Response response, const GameAccess &ac
  */
 void anteiku::players::add_routes(Router &router, const Config &config, SessionTable &sessions)
 {
+    anteiku::players::watch_sessions(sessions);
+
     auto add = [&router](const char *method, const char *path, anteiku::http::Handler handler)
     {
         anteiku::players::add_client_route(router, method, path, std::move(handler));
@@ -515,6 +518,12 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
 
         return answer.dump();
     };
+
+    // A game that stopped while this connection was open answers nothing more
+    if (anteiku::players::clients_stopped(game_id))
+    {
+        return reply(error_response(403, "game_stopped"));
+    }
 
     try
     {

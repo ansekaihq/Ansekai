@@ -84,8 +84,12 @@ namespace anteiku::network::homes
     // Tell the home of a deleted game to stop it, false leaves it to the jobs of run() to try again
     bool stop_remote(db::Database &database, const std::string &home, const std::string &game_id, const std::string &owner_id);
 
-    // Tell the members with games of an account about its new plan, a member that is down hears it with the next change
+    // Tell the members with games of an account about its new plan or hold
+    // A member that doesn't take it now gets it from the jobs of run() when it answers again, the main remembers what every home took
     void push_user(db::Database &database, const std::string &user_id);
+
+    // Give one home the account as it is now, false when the home didn't take it
+    bool deliver_account(db::Database &database, const std::string &user_id, const std::string &home);
 
     // Is the home of a game down as far as gossip knows
     bool down(const std::string &home);

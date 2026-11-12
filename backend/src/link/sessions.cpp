@@ -100,6 +100,16 @@ std::shared_ptr<Session> SessionTable::find(std::string_view id)
 }
 
 /**
+ * Remove every session of a game
+ */
+void SessionTable::remove_game(const std::string &game_id)
+{
+    std::scoped_lock lock(mutex_);
+
+    std::erase_if(sessions_, [&game_id](const auto &session) { return session.second->game_id == game_id; });
+}
+
+/**
  * Remove the sessions that stayed quiet too long
  */
 void SessionTable::expire()

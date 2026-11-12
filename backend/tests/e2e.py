@@ -3185,6 +3185,9 @@ def test_network(admin, path):
     try:
         status, _, text = call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": "n1.example.com", "language": "en", "region": "Europe"}, base=strict_url)
         check(status == 400 and json.loads(text)["error"] == "insecure_seed", "a seed over plain HTTP is refused")
+        status, _, text = call("POST", "/api/setup", {"role": "node", "key": key, "seed": "example.com", "name": "10.0.0.5:4000", "language": "en", "region": "Europe"},
+                               base=strict_url)
+        check(status == 400 and json.loads(text)["error"] == "insecure_name", "a member is named by its subdomain, not by an IP")
     finally:
         stop_node(strict)
 
@@ -3222,7 +3225,7 @@ def test_network(admin, path):
         homes = test_homes(admin, node_url)
         test_quotas(admin, node_url, homes)
         test_delete_games(admin, node_url)
-        test_holds(admin, path, node_url)
+        node = test_holds(admin, path, node, node_url)
 
         # The node remembers what it is after a restart
         stop_node(node)
@@ -3358,6 +3361,13 @@ def test_homes(admin, node_url):
     check(status == 200 and body["default"] == "Default" and {region["name"]: region["servers"] for region in body["regions"]} == {"Default": 1, "Europe": 1},
           "every region of the network")
     check(call("GET", "/api/regions")[0] == 401, "regions are for the panel")
+    # Gossip hears a member that just joined within a second or two, the regions follow it
+    deadline = time.time() + 10
+
+    while time.time() < deadline and {region["name"]: region["probe"] for region in body["regions"]} != {"Default": "", "Europe": node_url}:
+        time.sleep(0.25)
+        body = json.loads(call("GET", "/api/regions", cookie=admin)[2])
+
     check({region["name"]: region["probe"] for region in body["regions"]} == {"Default": "", "Europe": node_url}, "each region has a server to ping")
     status, headers, text = call("GET", "/api/network/ping", base=node_url, extra={"Origin": "http://other.test"})
     check(status == 200 and headers["Access-Control-Allow-Origin"] and headers["Cache-Control"] == "no-store", "a browser can time a server of another region")
@@ -3632,7 +3642,7 @@ def test_delete_games(admin, node_url):
           "the record of the game stays")
 
 
-def test_holds(admin, path, node_url):
+def test_holds(admin, path, node, node_url):
     held = new_account("held.owner@example.com")
     check(call("POST", "/api/plan", {"plan": "live"}, cookie=held)[0] == 200, "a plan for the account that will be held")
     status, _, text = call("POST", "/api/games", {"name": "Held Game", "region": "Europe"}, cookie=held)
@@ -3659,10 +3669,28 @@ def test_holds(admin, path, node_url):
     check(call("GET", "/api/admin/users", cookie=held, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin sees the accounts")
     check(hold(admin_id, "banned")[1].get("error") == "cannot_hold_admin", "the admin can't hold itself out")
 
+    # A client that is connected when the hold comes loses its connection, not only the next one
+    connected = Socket(key["X-Anteiku-Key"], port=int(node_url.rsplit(":", 1)[1]))
+    check(connected.status == 101, "a client of the game is connected")
+
     # Suspended: the games stop everywhere, the panel looks but changes nothing
     status, body = hold(user, "suspended", 7, "unpaid bill")
     check(status == 200 and body["user"]["status"] == "suspended" and body["user"]["statusUntil"] and body["user"]["statusReason"] == "unpaid bill", "suspend for a week")
     check(player_login()[1].get("error") == "game_stopped", "the home stops the games of a suspended account")
+
+    def closed_soon(client, seconds=6):
+        client.socket.settimeout(seconds)
+
+        try:
+            while True:
+                opcode, _ = client.read_frame()
+
+                if opcode == 8:
+                    return True
+        except (ConnectionError, OSError):
+            return True
+
+    check(closed_soon(connected), "the connected client is cut within seconds")
     check(call("GET", f"/api/game?id={game}", cookie=held)[0] == 200, "a suspended account still sees its panel")
     status, _, text = call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": False}, cookie=held)
     check(status == 403 and json.loads(text)["error"] == "account_suspended", "but changes nothing")
@@ -3682,6 +3710,23 @@ def test_holds(admin, path, node_url):
         run(f"UPDATE users SET status_until = now() - interval '1 minute' WHERE id = '{user}'")
 
     check(player_login()[0] == 200, "a hold that ran out starts the games again")
+    status, headers, _ = call("POST", "/api/auth/login", {"email": "held.owner@example.com", "password": "a good password"})
+    check(status == 200, "and lets the account in")
+    held = session_cookie(headers)
+
+    # A home that is down when the plan or the hold changes gets them when it is back, the main remembers what it missed
+    stop_node(node)
+    check(call("POST", "/api/plan", {"plan": "studio"}, cookie=held)[0] == 200, "a new plan while the home is down")
+    check(hold(user, "suspended", 7)[0] == 200, "and a hold")
+    node, _ = start_node_again(node, 0)
+    deadline = time.time() + 40
+
+    while time.time() < deadline and player_login()[1].get("error") != "game_stopped":
+        time.sleep(0.5)
+
+    check(player_login()[1].get("error") == "game_stopped", "the home that was down stops the game when it is back")
+    check(node_sql(f"SELECT plan FROM users WHERE id = '{user}'") == "studio", "and knows the new plan")
+    check(hold(user, "active")[0] == 200 and player_login()[0] == 200, "lifting reaches it at once")
 
     # The observation page shows the network, the games and the accounts as the main sees them
     status, _, text = call("GET", "/api/admin/observe", cookie=admin, extra={"X-Anteiku-Admin": path})
@@ -3692,7 +3737,8 @@ def test_holds(admin, path, node_url):
     check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, "and every member with the calls of the main to it")
     check(seen["games"]["purged"] >= 1 and seen["accounts"]["total"] >= 3, "and the games and accounts")
     check(call("GET", "/api/admin/observe", cookie=held, extra={"X-Anteiku-Admin": path})[0] == 404, "only for the admin")
-    check(call("POST", "/api/auth/login", {"email": "held.owner@example.com", "password": "a good password"})[0] == 200, "and lets the account in")
+
+    return node
 
 
 def start_node_again(process, index):

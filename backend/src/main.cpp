@@ -10,6 +10,7 @@
 #include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
 #include "anteiku/players/routes.hpp"
+#include "anteiku/players/stopped.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
 #include "anteiku/scylla/scylla.hpp"
@@ -101,7 +102,7 @@ int main()
         anteiku::plugins::add_routes(server.router());
         anteiku::loops::add_routes(server.router());
 
-        server.set_sockets({anteiku::players::socket_accept, anteiku::players::socket_message});
+        server.set_sockets({anteiku::players::socket_accept, anteiku::players::socket_message, anteiku::players::clients_stopped});
 
         anteiku::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
                                    sessions, anteiku::players::link_call);
