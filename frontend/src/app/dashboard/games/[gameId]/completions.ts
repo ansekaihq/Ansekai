@@ -38,6 +38,15 @@ const cacheMembers: Completion[] = [
   call("increment", 'increment("${key}", ${1})', "(key, by?, options?)", "Adds to a number in one step and gives the new number."),
 ];
 
+const physicsMembers: Completion[] = [
+  call(
+    "world",
+    "world({ maxBodies = ${64} })",
+    "(options?)",
+    "A world of Jolt Physics. Options: gravity (vector, -9.81 down), maxBodies (1024, 4096 at most). A world has addBox, addSphere, addCapsule, step, raycast, contacts, body and bodyCount, a body has position, rotation, velocity, setPosition, setVelocity, addForce, addImpulse, moveTo and remove. Its memory counts against the loop.",
+  ),
+];
+
 const pluginMembers: Completion[] = [
   call("rpc", 'rpc("${name}", function(ctx, params)\n\t${}\nend)', "(name, function, options?)", "A function that game clients call. Add { public = true } to allow calls without a player."),
   call("on", 'on("${player.registered}", function(ctx, event)\n\t${}\nend)', "(hook, function)", "Runs by itself when something happens."),
@@ -51,6 +60,7 @@ const sharedMembers: Completion[] = [
   { label: "realtime", detail: "Realtime Database", info: "What the whole game shares.", type: "namespace" },
   { label: "storage", detail: "Storage", info: "Files of the game, found by their ids.", type: "namespace" },
   { label: "cache", detail: "Cache", info: "Fast values that are gone after a restart.", type: "namespace" },
+  { label: "physics", detail: "Jolt Physics", info: "Worlds with boxes, spheres and capsules. Keep a world at the top of a loop and step it in the tick.", type: "namespace" },
 ];
 
 const loopMembers: Completion[] = [
@@ -127,6 +137,7 @@ const shared: Record<string, Completion[]> = {
   "anteiku.realtime": realtimeMembers,
   "anteiku.storage": storageMembers,
   "anteiku.cache": cacheMembers,
+  "anteiku.physics": physicsMembers,
   ...Object.fromEntries(Object.entries(libraries).map(([library, names]) => [library, names.map((label) => ({ label, type: "function" }))])),
 };
 

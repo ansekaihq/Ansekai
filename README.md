@@ -7,6 +7,8 @@ Game backend with a web panel.
 
 Kagune and Kakuhou must be next to this repository, or `KAGUNE_DIR` and `KAKUHOU_DIR` must point to them. Kakuhou keeps the files of the Storage module, in `backend/storage` unless `ANTEIKU_STORAGE_PATH` names another folder, and the disk part of the Cache in `backend/cache` unless `ANTEIKU_CACHE_PATH` does.
 
+Loops and plugins have Jolt Physics as `anteiku.physics`, CMake fetches it with Luau. See [docs/physics.md](docs/physics.md).
+
 ## Setup
 
 PostgreSQL must be running. The backend applies `backend/migrations` when it starts.

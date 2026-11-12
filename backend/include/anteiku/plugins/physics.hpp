@@ -1,0 +1,28 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+struct lua_State;
+
+namespace anteiku::plugins::physics
+{
+    inline constexpr int kMaxWorlds = 4;          // In one machine
+    inline constexpr int kMaxBodies = 4096;       // In one world, a world asks for less with maxBodies
+    inline constexpr int kDefaultBodies = 1024;
+    inline constexpr double kMaxStepSeconds = 0.25; // A longer step is cut, so one call can't hold the thread
+    inline constexpr int kMaxCollisionSteps = 4;
+
+    // What one machine gives physics, it lives as long as the machine
+    struct Host
+    {
+        const std::size_t *lua_memory = nullptr; // What Luau holds now
+        const std::size_t *max_memory = nullptr; // For Luau and physics together
+        std::atomic<int64_t> bytes{0};           // What Jolt holds for this machine
+        int worlds = 0;
+    };
+
+    // Push the anteiku.physics table, every world it makes counts against the host
+    void open(lua_State *state, Host &host);
+} // namespace anteiku::plugins::physics

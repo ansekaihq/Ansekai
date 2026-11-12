@@ -3,6 +3,7 @@
 #include "anteiku/cache/routes.hpp"
 #include "anteiku/data/data.hpp"
 #include "anteiku/db/database.hpp"
+#include "anteiku/plugins/physics.hpp"
 #include "anteiku/realtime/routes.hpp"
 #include "anteiku/storage/routes.hpp"
 #include "anteiku/storage/storage.hpp"
@@ -11,11 +12,13 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -85,6 +88,7 @@ namespace
         std::optional<anteiku::players::GameAccess> realtime; // Its rules, read once when a run needs them
         std::optional<anteiku::players::GameAccess> storage;
         std::vector<std::string> logs;
+        std::unique_ptr<anteiku::plugins::physics::Host> physics = std::make_unique<anteiku::plugins::physics::Host>(); // Its worlds share the memory above
     };
 
     Context &context_of(lua_State *state)
@@ -105,7 +109,8 @@ namespace
             return nullptr;
         }
 
-        if (context->memory - old_size + new_size > context->max_memory)
+        // Physics holds memory of the same machine, the two together have the limit
+        if (context->memory - old_size + new_size + static_cast<std::size_t>(std::max<int64_t>(context->physics->bytes, 0)) > context->max_memory)
         {
             return nullptr;
         }
@@ -1052,6 +1057,11 @@ namespace
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "storage");
 
+        context.physics->lua_memory = &context.memory;
+        context.physics->max_memory = &context.max_memory;
+        anteiku::plugins::physics::open(state, *context.physics);
+        lua_setfield(state, -2, "physics");
+
         lua_createtable(state, 0, 4);
         add_function(state, "get", api_call<cache_get>);
         add_function(state, "set", api_call<cache_set>);
@@ -1173,7 +1183,7 @@ bool LoopMachine::has(const std::string &phase) const
  */
 std::size_t LoopMachine::memory() const
 {
-    return state_->context.memory;
+    return state_->context.memory + static_cast<std::size_t>(std::max<int64_t>(state_->context.physics->bytes, 0));
 }
 
 /**

@@ -54,10 +54,30 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(luau)
 
+# Physics for loops and plugins, single threaded inside the step of the code that asks for it
+# Only SSE4.2 so it runs on any x86-64 server of the last decade, and the same steps give the same result on every one of them
+set(USE_SSE4_1 ON CACHE BOOL "" FORCE)
+set(USE_SSE4_2 ON CACHE BOOL "" FORCE)
+foreach(option USE_AVX USE_AVX2 USE_AVX512 USE_LZCNT USE_TZCNT USE_F16C USE_FMADD GENERATE_DEBUG_SYMBOLS OVERRIDE_CXX_FLAGS ENABLE_ALL_WARNINGS
+               DEBUG_RENDERER_IN_DEBUG_AND_RELEASE PROFILER_IN_DEBUG_AND_RELEASE ENABLE_OBJECT_STREAM ENABLE_INSTALL FLOATING_POINT_EXCEPTIONS_ENABLED
+               INTERPROCEDURAL_OPTIMIZATION USE_ASSERTS)
+    set(${option} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    jolt
+    URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.3.0.tar.gz
+    URL_HASH SHA256=e7f9621e480646c434150e1fbe3a9410f4ec4b04ffe54791e0678326b741b918
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR Build
+    EXCLUDE_FROM_ALL
+)
+FetchContent_MakeAvailable(jolt)
+
 add_library(anteiku_core STATIC ${ANTEIKU_SOURCES})
 
 target_include_directories(anteiku_core PUBLIC include)
-target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler)
+target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt)
 target_compile_options(anteiku_core PRIVATE -Wall -Wextra)
 target_compile_definitions(anteiku_core PRIVATE ANTEIKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(anteiku_core PUBLIC ANTEIKU_VERSION="${PROJECT_VERSION}") # Members tell each other which build they run

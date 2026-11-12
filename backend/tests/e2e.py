@@ -2544,6 +2544,146 @@ end)
     check(abs(later - after) < 1e-9, f"a stopped loop pays nothing and nothing is counted twice, got {after} and {later}")
 
 
+def test_physics():
+    owner = new_account("physics.owner@example.com")
+    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for physics tests")
+    game_id = json.loads(create_game(owner, "Physics Game")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+
+    def install(kind, name, source, extra=None):
+        status, _, text = call("POST", f"/api/game/{kind}/create", {"gameId": game_id, "name": name, "source": source, **(extra or {})}, cookie=owner)
+        check(status == 201, f"create {name}, got {status} {text}")
+        item = json.loads(text)["id"]
+        field = "pluginId" if kind == "plugins" else "loopId"
+        status, _, text = call("POST", f"/api/game/{kind}/publish", {"gameId": game_id, field: item}, cookie=owner)
+        check(status == 200, f"publish {name}, got {status} {text}")
+        return item
+
+    def rpc(name):
+        status, _, text = call("POST", "/api/plugins/call", {"name": name, "params": {}}, extra=key)
+        return status, json.loads(text) if text else {}
+
+    # A plugin simulates a few seconds at once and answers
+    install("plugins", "drop", """
+local function round(n) return math.floor(n * 100 + 0.5) / 100 end
+
+anteiku.rpc("drop", function()
+  local world = anteiku.physics.world({ maxBodies = 16 })
+  local ground = world:addBox({ size = vector.create(20, 1, 20), position = vector.create(0, -0.5, 0), motion = "static" })
+  local ball = world:addSphere({ radius = 0.5, position = { x = 0, y = 5, z = 0 }, mass = 2 })
+  local gate = world:addBox({ size = { 4, 0.2, 4 }, position = { 0, 2, 0 }, motion = "static", sensor = true })
+  local touched = {}
+
+  for _ = 1, 120 do
+    world:step(1 / 60)
+
+    for _, pair in world:contacts() do
+      local other = if pair.a == ball then pair.b else pair.a
+      touched[if other == ground then "ground" elseif other == gate then "gate" else "other"] = true
+    end
+  end
+
+  local hit = world:raycast(vector.create(0, 10, 3), vector.create(0, -10, 3))
+  local found = world:body(ball:id())
+
+  ball:remove()
+
+  return {
+    resting = round(hit.point.y),
+    normal = round(hit.normal.y),
+    hitGround = hit.body == ground,
+    touched = touched,
+    count = world:bodyCount(),
+    removed = not ball:valid(),
+    same = found == ball,
+    name = tostring(ground):sub(1, 5),
+  }
+end, { public = true })
+
+anteiku.rpc("fall", function()
+  local world = anteiku.physics.world()
+  local ground = world:addBox({ size = vector.create(20, 1, 20), position = vector.create(0, -0.5, 0), motion = "static" })
+  local ball = world:addSphere({ radius = 0.5, position = vector.create(0, 5, 0) })
+
+  for _ = 1, 180 do
+    world:step(1 / 60)
+  end
+
+  return { y = math.floor(ball:position().y * 100 + 0.5) / 100, moving = ball:active() }
+end, { public = true })
+
+anteiku.rpc("mistakes", function()
+  local world = anteiku.physics.world({ maxBodies = 1 })
+  local results = {}
+  local function try(name, f) local ok, message = pcall(f) results[name] = if ok then "ok" else tostring(message) end
+
+  try("motion", function() world:addBox({ motion = "flying" }) end)
+  try("size", function() world:addBox({ size = vector.create(0, 1, 1) }) end)
+  try("far", function() world:addSphere({ position = vector.create(1e9, 0, 0) }) end)
+  local only = world:addSphere({ radius = 1 })
+  try("full", function() world:addSphere({ radius = 1 }) end)
+  only:remove()
+  try("removed", function() return only:position() end)
+  try("move", function() world:addSphere({ radius = 1 }):moveTo(vector.create(1, 0, 0), 0.1) end)
+  try("metatable", function() return getmetatable(world) end)
+  try("change", function() world.step = nil end)
+  try("worlds", function() for _ = 1, 4 do anteiku.physics.world() end end)
+  return results
+end, { public = true })
+""")
+
+    status, body = rpc("fall")
+    # Jolt lets bodies sink a little into each other, two centimeters at most
+    check(status == 200 and 0.46 <= body["result"]["y"] <= 0.51 and body["result"]["moving"] is False, f"a ball falls and sleeps on the ground, got {status} {body}")
+    status, body = rpc("drop")
+    result = body.get("result", {})
+    check(status == 200 and result.get("resting") == 0 and result.get("normal") == 1 and result.get("hitGround") is True, f"a ray finds the ground, got {status} {body}")
+    check(result.get("touched") == {"ground": True, "gate": True}, f"contacts say what touched, a sensor too, got {result.get('touched')}")
+    check(result.get("count") == 2 and result.get("removed") is True and result.get("same") is True and result.get("name") == "body ", f"bodies by id, equal and removed, got {result}")
+
+    status, body = rpc("mistakes")
+    mistakes = body.get("result", {})
+    check(status == 200, f"mistakes are errors the code can catch, got {status} {body}")
+    check("motion is" in mistakes.get("motion", ""), f"an unknown motion, got {mistakes}")
+    check("size must be" in mistakes.get("size", "") and "position must be" in mistakes.get("far", ""), f"sizes and places have limits, got {mistakes}")
+    check("world is full" in mistakes.get("full", "") and "was removed" in mistakes.get("removed", ""), f"a full world and a removed body, got {mistakes}")
+    check("only a kinematic" in mistakes.get("move", "") and mistakes.get("metatable") == "ok", f"moveTo needs a kinematic body, got {mistakes}")
+    check("attempt to index World" in mistakes.get("change", "") and "at most 4 worlds" in mistakes.get("worlds", ""), f"the code can't change the world or make too many, got {mistakes}")
+
+    # A loop keeps its world between ticks, and its memory counts
+    loop = install("loops", "falling", """
+local world = anteiku.physics.world()
+world:addBox({ size = vector.create(20, 1, 20), position = vector.create(0, -0.5, 0), motion = "static" })
+local ball = world:addSphere({ radius = 0.5, position = vector.create(0, 5, 0) })
+
+anteiku.tick(function(ctx, seconds)
+  world:step(seconds)
+  anteiku.realtime.set("physics/y", math.floor(ball:position().y * 100 + 0.5) / 100)
+end)
+""", {"tickRate": 30})
+    check(call("POST", "/api/game/loops/start", {"gameId": game_id, "loopId": loop}, cookie=owner)[0] == 200, "start the physics loop")
+
+    def height():
+        status, _, text = call("POST", "/api/realtime/get", {"path": "physics/y"}, extra=key)
+        return json.loads(text)["node"]["value"] if status == 200 else None
+
+    seen = []
+
+    for _ in range(80):
+        seen.append(height())
+
+        if seen[-1] is not None and seen[-1] < 0.52:
+            break
+
+        time.sleep(0.1)
+
+    falling = [value for value in seen if value is not None]
+    check(falling and 0.46 <= falling[-1] < 0.52 and any(value > 1 for value in falling), f"the ball falls in the loop and lands, got {falling}")
+    live = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["live"]
+    check(live["loopMemory"] > 100_000, f"the world counts as memory of the loop, got {live}")
+    check(call("POST", "/api/game/loops/stop", {"gameId": game_id, "loopId": loop}, cookie=owner)[0] == 200, "stop the physics loop")
+
+
 def test_exclusive_connections():
     owner = new_account("only.owner@example.com")
     stranger = new_account("only.stranger@example.com")
@@ -4008,6 +4148,7 @@ def main():
         test_usage()
         test_plugins()
         test_loops()
+        test_physics()
         test_exclusive_connections()
         test_storage()
         test_cache()
