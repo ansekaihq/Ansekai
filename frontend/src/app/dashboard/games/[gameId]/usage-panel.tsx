@@ -8,7 +8,15 @@ import styles from "./game.module.css";
 
 type Usage = {
   storage: { playerData: number; realtime: number; files: number; cache: number; accountUsed: number; accountLimit: number; plan: string };
-  live: { loops: number; loopMemory: number; cacheMemory: number; cacheMemoryLimit: number; ticksPerSecond: number; cpuPercent: number; budgetPercent: number };
+  live: {
+    loops: number;
+    loopMemory: number;
+    cacheMemory: number;
+    cacheMemoryLimit: number;
+    ticksPerSecond: number;
+    cpuPercent: number; // Everything of the game, 100 is one core
+    budgetPercent: number; // Only loops, of what the plan gives them
+  };
   bill: {
     planDollars: number;
     gameDollars: number; // This game so far
@@ -125,7 +133,9 @@ export function UsagePanel({ gameId }: { gameId: string }) {
         <div>
           <dd>{percent(live.cpuPercent)}</dd>
           <dt>CPU now</dt>
-          <small className={styles.statNote}>{live.loops > 0 ? `${percent(budget)} of the loop budget` : "No loop running"}</small>
+          <small className={styles.statNote} title="Requests, plugins, loops, physics and files of this game together, 100% is one core">
+            {live.loops > 0 ? `Loops use ${percent(budget)} of their budget` : "Every request, plugin and loop"}
+          </small>
           <span className={styles.liveBar} aria-hidden="true">
             <i style={{ width: `${budget}%` }} />
           </span>

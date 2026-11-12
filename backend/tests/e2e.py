@@ -2687,7 +2687,20 @@ end)
     bill = usage["bill"]
     held = usage["live"]["loopMemory"] / 1_000_000
     check(bill["estimate"]["loops"] >= held * 60 * 0.00005 and bill["estimatedDollars"] >= bill["estimate"]["loops"] * 0.99, f"the estimate counts the running loop, got {bill}")
+    check(usage["live"]["cpuPercent"] > 0, f"the CPU of the game counts its loop, got {usage['live']}")
     check(call("POST", "/api/game/loops/stop", {"gameId": game_id, "loopId": loop}, cookie=owner)[0] == 200, "stop the physics loop")
+
+    # Every kind of work counts for the CPU of the game, a plugin that clients call too
+    def cpu():
+        return json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["live"]["cpuPercent"]
+
+    time.sleep(2.2)
+    check(cpu() == 0, "a quiet game uses no CPU")
+
+    for _ in range(6):
+        rpc("fall")
+
+    check(cpu() > 0, "a plugin that a client calls counts for the CPU of its game")
 
 
 def test_exclusive_connections():

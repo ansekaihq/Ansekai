@@ -10,6 +10,7 @@
 #include "anteiku/players/routes.hpp"
 #include "anteiku/site/site.hpp"
 #include "anteiku/storage/storage.hpp"
+#include "anteiku/usage/cpu.hpp"
 #include "anteiku/usage/usage.hpp"
 
 #include "kagune/kagune.hpp"
@@ -343,6 +344,8 @@ namespace
 
         void write(std::string bytes, std::function<void(bool)> done) override
         {
+            anteiku::usage::cpu::Scope cpu(file_.game_id);
+
             if (failure_ || !start())
             {
                 done(false);
@@ -362,6 +365,8 @@ namespace
 
         void finish(std::function<void(Response)> answer) override
         {
+            anteiku::usage::cpu::Scope cpu(file_.game_id);
+
             if (failure_ || !start())
             {
                 answer(anteiku::players::client_cors(*failure_));
@@ -478,6 +483,7 @@ namespace
 
         void finish(std::function<void(Response)> answer) override
         {
+            anteiku::usage::cpu::Scope cpu(file_.game_id);
             std::optional<kakuhou::Range> range;
 
             if (range_)
@@ -513,6 +519,8 @@ namespace
 
         void read(std::function<void(std::string_view)> piece) override
         {
+            anteiku::usage::cpu::Scope cpu(file_.game_id);
+
             buffer_.resize(kReadPiece);
 
             reader_->read(std::span<char>(buffer_.data(), buffer_.size()), [self = shared_from_this(), piece = std::move(piece)](std::expected<std::size_t, kakuhou::Error> count)
@@ -615,6 +623,8 @@ namespace
 
     std::expected<std::shared_ptr<Exchange>, Response> open_upload(const Request &request, uint64_t body_size, StreamContext context)
     {
+        anteiku::usage::cpu::Scope cpu;
+
         auto refuse = [](Response response)
         { return std::unexpected(anteiku::players::client_cors(std::move(response))); };
         auto caller = caller_of(request, request.query_value("gameId"));
@@ -735,6 +745,8 @@ namespace
 
     std::expected<std::shared_ptr<Exchange>, Response> open_download(const Request &request, uint64_t, StreamContext context)
     {
+        anteiku::usage::cpu::Scope cpu;
+
         auto refuse = [](Response response)
         { return std::unexpected(anteiku::players::client_cors(std::move(response))); };
         auto &database = anteiku::db::thread_connection();

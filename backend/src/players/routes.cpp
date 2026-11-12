@@ -6,14 +6,15 @@
 #include "anteiku/data/routes.hpp"
 #include "anteiku/db/database.hpp"
 #include "anteiku/games/modules.hpp"
-#include "anteiku/plugins/routes.hpp"
-#include "anteiku/storage/routes.hpp"
-#include "anteiku/realtime/routes.hpp"
 #include "anteiku/limits/limits.hpp"
 #include "anteiku/link/cipher.hpp"
 #include "anteiku/link/kem.hpp"
 #include "anteiku/players/players.hpp"
 #include "anteiku/players/stopped.hpp"
+#include "anteiku/plugins/routes.hpp"
+#include "anteiku/realtime/routes.hpp"
+#include "anteiku/storage/routes.hpp"
+#include "anteiku/usage/cpu.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -422,7 +423,13 @@ namespace
  */
 void anteiku::players::add_client_route(Router &router, const char *method, const char *path, anteiku::http::Handler handler)
 {
-    router.add(method, path, [handler = std::move(handler)](const Request &request) { return with_cors(handler(request)); }, RouteMode::Blocking);
+    // The game is learned from the key of the request, the time until then counts for it too
+    router.add(method, path, [handler = std::move(handler)](const Request &request)
+    {
+        anteiku::usage::cpu::Scope cpu;
+
+        return with_cors(handler(request));
+    }, RouteMode::Blocking);
     router.add("OPTIONS", path, preflight);
 }
 
@@ -499,6 +506,7 @@ void anteiku::players::add_routes(Router &router, const Config &config, SessionT
 std::string anteiku::players::link_call(const std::string &game_id, std::string_view transport, std::string_view ip,
                                         const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
 {
+    anteiku::usage::cpu::Scope cpu(game_id);
     std::string protocol;
     std::string lane;
 
@@ -638,6 +646,8 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
  */
 Response anteiku::players::socket_accept(const Request &request, std::string &game_id)
 {
+    anteiku::usage::cpu::Scope cpu;
+
     // A browser can't add headers to a WebSocket, the key comes in the address
     std::string module = request.query_value("module");
     std::string key = request.query_value("key");

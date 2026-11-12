@@ -7,6 +7,7 @@
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/scylla/scylla.hpp"
 #include "anteiku/site/site.hpp"
+#include "anteiku/usage/cpu.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -247,7 +248,7 @@ namespace
                        {"cacheMemory", cache.memory},
                        {"cacheMemoryLimit", plan.cache_memory},
                        {"ticksPerSecond", live.ticks},
-                       {"cpuPercent", static_cast<double>(live.micros) / 10000.0},
+                       {"cpuPercent", anteiku::usage::cpu::percent(id)}, // Everything the game made the server do, loops are only a part
                        {"budgetPercent", plan.loop_budget_ms > 0 ? static_cast<double>(live.micros) / (plan.loop_budget_ms * 10.0) : 0.0}}},
                      {"bill",
                       {{"planDollars", plan.dollars},

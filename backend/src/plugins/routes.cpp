@@ -10,6 +10,7 @@
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/usage/cpu.hpp"
 #include "anteiku/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -169,6 +170,7 @@ namespace
     RunResult execute(const GameAccess &access, const std::string &plugin, const std::string &bytecode, std::string kind, std::string name, json params,
                       std::optional<std::string> player, bool dry)
     {
+        anteiku::usage::cpu::Scope cpu(access.game_id); // Jobs and hooks have no request around them
         auto &database = anteiku::db::thread_connection();
         RunResult result;
 

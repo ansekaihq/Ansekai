@@ -10,6 +10,7 @@
 #include "anteiku/players/players.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/usage/cpu.hpp"
 #include "anteiku/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -511,6 +512,8 @@ namespace
 
     void Host::work(const std::shared_ptr<Instance> &instance)
     {
+        anteiku::usage::cpu::Scope cpu(instance->game_id);
+
         try
         {
             if (!instance->started)

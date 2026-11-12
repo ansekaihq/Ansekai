@@ -2,6 +2,7 @@
 
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/games/games.hpp"
+#include "anteiku/usage/cpu.hpp"
 
 #include <chrono>
 #include <format>
@@ -85,6 +86,9 @@ namespace
         }
 
         const Row &row = rows.front();
+
+        // Work that learns its game from a key is counted for that game from now on
+        anteiku::usage::cpu::charge(*row[0]);
 
         return GameAccess{*row[0], *row[1] == "t", *row[2], *row[3], *row[4], *row[5], *row[6], *row[7] == "t", module, *row[8], *row[9] == "t", *row[10] == "t", *row[11] == "t"};
     }
