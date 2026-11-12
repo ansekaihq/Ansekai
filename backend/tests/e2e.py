@@ -1783,7 +1783,7 @@ def test_usage():
     check(start["storage"] == {"playerData": 0, "realtime": 0, "files": 0, "cache": 0, "accountUsed": 0, "accountLimit": 50000000000, "plan": "studio"}, "a new game is empty")
     check(start["live"] == {"loops": 0, "loopMemory": 0, "cacheMemory": 0, "cacheMemoryLimit": 32000000, "ticksPerSecond": 0, "cpuPercent": 0, "budgetPercent": 0}, f"nothing runs yet, got {start['live']}")
     bill = start["bill"]
-    check(bill["planDollars"] == 49 and bill["gameDollars"] == 0 and bill["spentDollars"] == 0 and bill["estimatedDollars"] == 49, f"a bill of the plan alone, got {bill}")
+    check(bill["planDollars"] == 49 and bill["gameDollars"] == 0 and bill["spentDollars"] == 0 and bill["estimatedDollars"] == 0, f"nothing used, nothing estimated, got {bill}")
     check(start["realtime"]["readBytes"] == 0 and start["realtime"]["readDollarsPerGb"] > 0, "no traffic yet")
 
     check(call("POST", "/api/game/auth-method", {"gameId": first, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for usage tests")
@@ -2686,7 +2686,7 @@ end)
     # A loop that keeps running is billed until the end of the month
     bill = usage["bill"]
     held = usage["live"]["loopMemory"] / 1_000_000
-    check(bill["estimate"]["loops"] >= held * 60 * 0.00005 and bill["estimatedDollars"] > bill["planDollars"] + bill["estimate"]["loops"] * 0.99, f"the estimate counts the running loop, got {bill}")
+    check(bill["estimate"]["loops"] >= held * 60 * 0.00005 and bill["estimatedDollars"] >= bill["estimate"]["loops"] * 0.99, f"the estimate counts the running loop, got {bill}")
     check(call("POST", "/api/game/loops/stop", {"gameId": game_id, "loopId": loop}, cookie=owner)[0] == 200, "stop the physics loop")
 
 

@@ -253,7 +253,7 @@ namespace
                       {{"planDollars", plan.dollars},
                        {"gameDollars", spent},
                        {"spentDollars", spent_account.total()},
-                       {"estimatedDollars", plan.dollars + estimate.total()},
+                       {"estimatedDollars", estimate.total()}, // Use only, the plan is shown on its own
                        {"estimate", {{"traffic", estimate.traffic}, {"runs", estimate.runs}, {"loops", estimate.loops}, {"downloads", estimate.downloads}}},
                        {"monthEnd", std::format("{:%F}", month_end - std::chrono::days(1))}}},
                      {"realtime",

@@ -13,7 +13,7 @@ type Usage = {
     planDollars: number;
     gameDollars: number; // This game so far
     spentDollars: number; // Every game of the account so far, without the plan
-    estimatedDollars: number; // The whole bill at the end of the month, the plan too
+    estimatedDollars: number; // The use of every game at the end of the month, without the plan
     estimate: { traffic: number; runs: number; loops: number; downloads: number };
     monthEnd: string;
   };
@@ -111,9 +111,8 @@ export function UsagePanel({ gameId }: { gameId: string }) {
     { label: "Other games", value: others, mark: styles.markOther },
   ];
 
-  // What the end of the month is made of, the plan first
+  // What the estimate is made of
   const costs = [
-    { label: `${plan} plan`, value: bill.planDollars },
     { label: "Realtime traffic", value: bill.estimate.traffic },
     { label: "Plugin runs above the plan", value: bill.estimate.runs },
     { label: "Loop memory", value: bill.estimate.loops },
@@ -165,9 +164,9 @@ export function UsagePanel({ gameId }: { gameId: string }) {
             <small className={styles.oneLine}>Use of every game</small>
           </div>
           <div>
-            <dt>Estimated bill</dt>
+            <dt>Estimated</dt>
             <dd>{dollars(bill.estimatedDollars)}</dd>
-            <small className={styles.oneLine}>On {dayName(bill.monthEnd)}, plan included</small>
+            <small className={styles.oneLine}>Use by {dayName(bill.monthEnd)}</small>
           </div>
         </dl>
 
@@ -181,7 +180,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
         </ul>
 
         <p className={styles.hint}>
-          The estimate is for the whole account: every game on every server, as if this month goes on the same way. Loops running now count as if they run until the end. This game used {dollars(bill.gameDollars)} so far: {count(plugins.runs)} plugin runs, {bytes(realtime.readBytes + realtime.writeBytes)} realtime traffic and {bytes(files.downloadBytes)} downloaded. Billing isn&apos;t connected yet.
+          The estimate is the use of the whole account without the plan: every game on every server, as if this month goes on the same way. Loops running now count as if they run until the end. This game used {dollars(bill.gameDollars)} so far: {count(plugins.runs)} plugin runs, {bytes(realtime.readBytes + realtime.writeBytes)} realtime traffic and {bytes(files.downloadBytes)} downloaded. Billing isn&apos;t connected yet.
         </p>
       </section>
 
