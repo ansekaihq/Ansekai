@@ -58,9 +58,35 @@ Every shape takes these options too: `position`, `rotation`, `motion` (`"dynamic
 
 Two handles of the same body are equal with `==`, even when they came from different calls.
 
+## 2D
+
+Box2D 3.1 is there as `anteiku.physics2d` for platformers, top down games and anything flat. It works like the 3D world, with these differences:
+
+```lua
+local world = anteiku.physics2d.world({ gravity = vector.create(0, -9.81, 0) })
+
+world:addBox({ size = { 40, 1 }, position = { 0, -0.5 }, motion = "static" })
+local hero = world:addCapsule({ radius = 0.4, length = 1, position = { 0, 3 }, fixedRotation = true })
+
+anteiku.tick(function(ctx, seconds)
+  world:step(seconds)
+end)
+```
+
+| 3D | 2D |
+| --- | --- |
+| `addBox({ size })` with three sides | `addBox({ size })` with a width and a height |
+| `addSphere({ radius })` | `addCircle({ radius })` |
+| `addCapsule({ radius, height })` | `addCapsule({ radius, length })`, standing up |
+| `rotation` and `body:rotation()` as three angles | `angle` and `body:angle()` as one angle in radians, `body:setAngle(angle)` |
+| `body:spin()` is a vector | `body:spin()` is a number, radians in a second |
+
+Vectors are the same vectors of Luau with z left out, or tables with `x` and `y` or two numbers. Bodies take `fixedRotation`, so a character never falls over, and `bullet` for fast things that must not pass through thin walls. Everything else is the same: `motion`, `mass`, `friction` (0.6 here), `restitution`, `sensor`, `velocity`, `step`, `raycast`, `contacts`, `body(id)`, `bodyCount`, `moveTo`, `remove`. A step runs 4 sub-steps.
+
 ## Limits
 
-- A machine has 4 worlds at most. A world has room for 4096 bodies at most.
+- A machine has 4 worlds at most, 2D and 3D together. A world has room for 4096 bodies at most.
+- Box2D keeps the 2D worlds of the whole server in one table of 1024, a server that is full says `this server has no room for another 2D world now`.
 - The memory of Jolt counts against the memory of the loop (16 MB) or the plugin (8 MB), together with the memory of Luau. A world that would pass it stops with `physics ran out of memory`. The usage page shows it as the memory of loops, it is billed like the rest of it.
 - The time of a step counts as code time, against the tick budget and the loop budget of the plan, like any other code.
 - Sizes and places are between -10000 and 10000 meters.
@@ -68,7 +94,7 @@ Two handles of the same body are equal with `==`, even when they came from diffe
 
 ## How it runs
 
-Jolt 5.3 is built into the server. Every world runs on the thread of its loop with a job system of one thread, so a step never takes cores from other games. Jolt asks the server for memory through a hook that remembers which loop asked, so the memory of a world is counted for its loop and freed with it.
+Jolt 5.3 and Box2D 3.1 are built into the server, both hand their memory to the same counter. Every world runs on the thread of its loop with a job system of one thread, so a step never takes cores from other games. Jolt asks the server for memory through a hook that remembers which loop asked, so the memory of a world is counted for its loop and freed with it.
 
 It is built with SSE4.2 and nothing newer, so the server runs on any x86-64 machine of the last decade, and in cross platform deterministic mode: the same steps give the same result on every server.
 

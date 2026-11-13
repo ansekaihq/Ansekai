@@ -1064,6 +1064,8 @@ namespace
         context.physics->max_memory = &context.max_memory;
         anteiku::plugins::physics::open(state, *context.physics);
         lua_setfield(state, -2, "physics");
+        anteiku::plugins::physics::open_2d(state, *context.physics);
+        lua_setfield(state, -2, "physics2d");
 
         lua_createtable(state, 0, 4);
         add_function(state, "get", api_call<cache_get>);

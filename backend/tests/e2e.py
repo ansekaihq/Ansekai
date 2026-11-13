@@ -2722,6 +2722,66 @@ end, { public = true })
     check("only a kinematic" in mistakes.get("move", "") and mistakes.get("metatable") == "ok", f"moveTo needs a kinematic body, got {mistakes}")
     check("attempt to index World" in mistakes.get("change", "") and "at most 4 worlds" in mistakes.get("worlds", ""), f"the code can't change the world or make too many, got {mistakes}")
 
+    # Box2D for 2D games, the same shape of API
+    install("plugins", "flat", """
+local function round(n) return math.floor(n * 100 + 0.5) / 100 end
+
+anteiku.rpc("flat", function()
+  local world = anteiku.physics2d.world({ maxBodies = 16 })
+  local ground = world:addBox({ size = vector.create(20, 1, 0), position = vector.create(0, -0.5, 0), motion = "static" })
+  local ball = world:addCircle({ radius = 0.5, position = { x = 0, y = 5 }, mass = 2 })
+  local gate = world:addBox({ size = { 4, 0.2 }, position = { 0, 2 }, motion = "static", sensor = true })
+  local touched = {}
+
+  for _ = 1, 240 do
+    world:step(1 / 60)
+
+    for _, pair in world:contacts() do
+      local other = if pair.a == ball then pair.b else pair.a
+      touched[if other == ground then "ground" elseif other == gate then "gate" else "other"] = true
+    end
+  end
+
+  local hit = world:raycast(vector.create(3, 10, 0), vector.create(3, -10, 0))
+  local found = world:body(ball:id())
+  local y = round(ball:position().y)
+  local resting = not ball:active()
+
+  ball:remove()
+
+  return { y = y, resting = resting, top = round(hit.point.y), normal = round(hit.normal.y), hitGround = hit.body == ground, touched = touched,
+           same = found == ball, removed = not ball:valid(), count = world:bodyCount(), gone = world:body(12345) == nil, name = tostring(ground):sub(1, 7) }
+end, { public = true })
+
+anteiku.rpc("flatMistakes", function()
+  local world = anteiku.physics2d.world({ maxBodies = 1 })
+  local results = {}
+  local function try(name, f) local ok, message = pcall(f) results[name] = if ok then "ok" else tostring(message) end
+
+  try("motion", function() world:addBox({ motion = "flying" }) end)
+  try("size", function() world:addBox({ size = { 0, 1 } }) end)
+  local only = world:addCircle({ radius = 1, motion = "kinematic" })
+  try("full", function() world:addCircle({ radius = 1 }) end)
+  try("move", function() only:moveTo(vector.create(1, 0, 0), 0.1) end)
+  only:remove()
+  try("removed", function() return only:position() end)
+  try("worlds", function() anteiku.physics.world() for _ = 1, 3 do anteiku.physics2d.world() end end)
+  return results
+end, { public = true })
+""")
+    status, body = rpc("flat")
+    flat = body.get("result", {})
+    check(status == 200 and 0.48 <= flat.get("y", 0) <= 0.51 and flat.get("resting") is True, f"a 2D ball falls and sleeps on the ground, got {status} {body}")
+    check(flat.get("top") == 0 and flat.get("normal") == 1 and flat.get("hitGround") is True, f"a 2D ray finds the ground, got {flat}")
+    check(flat.get("touched") == {"ground": True, "gate": True}, f"2D contacts and a 2D sensor, got {flat}")
+    check(flat.get("same") is True and flat.get("removed") is True and flat.get("count") == 2 and flat.get("gone") is True and flat.get("name") == "body2d ", f"2D bodies by id, got {flat}")
+
+    status, body = rpc("flatMistakes")
+    mistakes = body.get("result", {})
+    check(status == 200 and "motion is" in mistakes.get("motion", "") and "size must be" in mistakes.get("size", ""), f"2D mistakes are errors, got {status} {body}")
+    check("world is full" in mistakes.get("full", "") and mistakes.get("move") == "ok" and "was removed" in mistakes.get("removed", ""), f"a full 2D world, a kinematic move, a removed body, got {mistakes}")
+    check("at most 4 worlds" in mistakes.get("worlds", ""), f"2D and 3D worlds share the limit, got {mistakes}")
+
     # A loop keeps its world between ticks, and its memory counts
     loop = install("loops", "falling", """
 local world = anteiku.physics.world()

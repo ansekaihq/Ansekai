@@ -47,6 +47,15 @@ const physicsMembers: Completion[] = [
   ),
 ];
 
+const physics2dMembers: Completion[] = [
+  call(
+    "world",
+    "world({ maxBodies = ${64} })",
+    "(options?)",
+    "A world of Box2D. Options: gravity (vector, -9.81 down), maxBodies (1024, 4096 at most). A world has addBox, addCircle, addCapsule, step, raycast, contacts, body and bodyCount, a body has position, angle, velocity, setPosition, setAngle, setVelocity, addForce, addImpulse, moveTo and remove. Its memory counts against the loop.",
+  ),
+];
+
 const pluginMembers: Completion[] = [
   call("rpc", 'rpc("${name}", function(ctx, params)\n\t${}\nend)', "(name, function, options?)", "A function that game clients call. Add { public = true } to allow calls without a player."),
   call("on", 'on("${player.registered}", function(ctx, event)\n\t${}\nend)', "(hook, function)", "Runs by itself when something happens."),
@@ -61,6 +70,7 @@ const sharedMembers: Completion[] = [
   { label: "storage", detail: "Storage", info: "Files of the game, found by their ids.", type: "namespace" },
   { label: "cache", detail: "Cache", info: "Fast values that are gone after a restart.", type: "namespace" },
   { label: "physics", detail: "Jolt Physics", info: "Worlds with boxes, spheres and capsules. Keep a world at the top of a loop and step it in the tick.", type: "namespace" },
+  { label: "physics2d", detail: "Box2D", info: "Flat worlds with boxes, circles and capsules, for platformers and top down games.", type: "namespace" },
 ];
 
 const loopMembers: Completion[] = [
@@ -138,6 +148,7 @@ const shared: Record<string, Completion[]> = {
   "anteiku.storage": storageMembers,
   "anteiku.cache": cacheMembers,
   "anteiku.physics": physicsMembers,
+  "anteiku.physics2d": physics2dMembers,
   ...Object.fromEntries(Object.entries(libraries).map(([library, names]) => [library, names.map((label) => ({ label, type: "function" }))])),
 };
 

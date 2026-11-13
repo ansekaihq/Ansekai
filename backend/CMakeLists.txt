@@ -74,10 +74,25 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(jolt)
 
+# 2D physics, SSE2 only like Jolt keeps to old machines
+set(BOX2D_AVX2 OFF CACHE BOOL "" FORCE)
+set(BOX2D_SANITIZE OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    box2d
+    URL https://github.com/erincatto/box2d/archive/refs/tags/v3.1.1.tar.gz
+    URL_HASH SHA256=fb6ef914b50f4312d7d921a600eabc12318bb3c55a0b8c0b90608fa4488ef2e4
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    EXCLUDE_FROM_ALL
+)
+FetchContent_MakeAvailable(box2d)
+
+# Box2D keeps every world of the process in one array, 128 by default would be every loop of a busy server
+target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=1024)
+
 add_library(anteiku_core STATIC ${ANTEIKU_SOURCES})
 
 target_include_directories(anteiku_core PUBLIC include)
-target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt)
+target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d)
 target_compile_options(anteiku_core PRIVATE -Wall -Wextra)
 target_compile_definitions(anteiku_core PRIVATE ANTEIKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(anteiku_core PUBLIC ANTEIKU_VERSION="${PROJECT_VERSION}") # Members tell each other which build they run

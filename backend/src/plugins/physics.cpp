@@ -36,6 +36,7 @@
  * Usings
  */
 using anteiku::plugins::physics::Host;
+using anteiku::plugins::physics::Paying;
 
 /**
  * Constants
@@ -54,83 +55,9 @@ constexpr JPH::BroadPhaseLayer kMovingLayer(1);
 
 namespace
 {
-    // Every block of Jolt starts with this, so a free knows which machine paid for it
-    struct alignas(16) Header
-    {
-        void *base;
-        std::atomic<int64_t> *owner;
-        std::size_t size;
-    };
-
-    // The machine whose call runs on this thread, blocks made outside of a call belong to nobody
-    thread_local Host *current = nullptr;
-
-    // Set the machine that pays for the blocks of a call
-    struct Paying
-    {
-        Host *before;
-
-        explicit Paying(Host &host) : before(std::exchange(current, &host))
-        {
-        }
-
-        ~Paying()
-        {
-            current = before;
-        }
-
-        Paying(const Paying &) = delete;
-        Paying &operator=(const Paying &) = delete;
-    };
-
-    void *allocate_aligned(std::size_t size, std::size_t alignment)
-    {
-        alignment = std::max<std::size_t>(alignment, alignof(Header));
-
-        std::size_t total = size + alignment + sizeof(Header);
-        void *base = std::malloc(total);
-
-        if (base == nullptr)
-        {
-            return nullptr;
-        }
-
-        auto start = reinterpret_cast<std::uintptr_t>(base) + sizeof(Header);
-        auto aligned = (start + alignment - 1) & ~(alignment - 1);
-        auto *header = reinterpret_cast<Header *>(aligned) - 1;
-
-        header->base = base;
-        header->owner = current != nullptr ? &current->bytes : nullptr;
-        header->size = total;
-
-        if (header->owner != nullptr)
-        {
-            *header->owner += static_cast<int64_t>(total);
-        }
-
-        return reinterpret_cast<void *>(aligned);
-    }
-
-    void free_aligned(void *block)
-    {
-        if (block == nullptr)
-        {
-            return;
-        }
-
-        auto *header = static_cast<Header *>(block) - 1;
-
-        if (header->owner != nullptr)
-        {
-            *header->owner -= static_cast<int64_t>(header->size);
-        }
-
-        std::free(header->base);
-    }
-
     void *allocate_block(std::size_t size)
     {
-        return allocate_aligned(size, 16);
+        return anteiku::plugins::physics::allocate(size, 16);
     }
 
     void *reallocate_block(void *block, std::size_t old_size, std::size_t new_size)
@@ -142,7 +69,7 @@ namespace
             std::memcpy(moved, block, std::min(old_size, new_size));
         }
 
-        free_aligned(block);
+        anteiku::plugins::physics::release(block);
 
         return moved;
     }
@@ -249,9 +176,9 @@ namespace
         {
             JPH::Allocate = allocate_block;
             JPH::Reallocate = reallocate_block;
-            JPH::Free = free_aligned;
-            JPH::AlignedAllocate = allocate_aligned;
-            JPH::AlignedFree = free_aligned;
+            JPH::Free = anteiku::plugins::physics::release;
+            JPH::AlignedAllocate = anteiku::plugins::physics::allocate;
+            JPH::AlignedFree = anteiku::plugins::physics::release;
 
             JPH::Factory::sInstance = new JPH::Factory();
             JPH::RegisterTypes();
