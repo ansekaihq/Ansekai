@@ -3,6 +3,7 @@
 import { useEffect, useState, type MouseEvent } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
+import { MoreIcon } from "@/components/ui/more-icon";
 import { playerName, timeAgo, toneOf } from "@/lib/format";
 
 import styles from "../../game.module.css";
@@ -157,7 +158,7 @@ export function UserList({ gameId }: { gameId: string }) {
                     </span>
 
                     <button className={styles.rowMenu} type="button" aria-label={`Actions for ${player.email}`} aria-haspopup="menu" onClick={(event) => openMenu(event, player)}>
-                      ⋯
+                      <MoreIcon />
                     </button>
                   </li>
                 );

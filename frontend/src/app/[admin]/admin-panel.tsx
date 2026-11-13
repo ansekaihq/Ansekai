@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "r
 import { Logo } from "@/components/logo";
 import { Arrow } from "@/components/ui/arrow";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { MoreIcon } from "@/components/ui/more-icon";
 import { Segmented } from "@/components/ui/segmented";
 import { SideMenu } from "@/components/ui/side-menu";
 import { SwitchRow } from "@/components/ui/switch";
@@ -594,10 +595,9 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
                       )}
                     </span>
 
-                    <span className={game.userSeen}>
-                      <small>{words.gamesLabel}</small>
-                      {account.games}
-                      {account.deletedGames > 0 && <small>{words.deletedCount.replace("{count}", String(account.deletedGames))}</small>}
+                    {/* Deleted games only show on hover, the row stays one line */}
+                    <span className={styles.gameCount} title={account.deletedGames > 0 ? words.deletedCount.replace("{count}", String(account.deletedGames)) : undefined}>
+                      {account.games === 1 ? words.gameOne : words.gamesCount.replace("{count}", String(account.games))}
                     </span>
 
                     <span className={styles.planTag}>{plans.find((plan) => plan.id === account.plan)?.name ?? account.plan}</span>
@@ -608,7 +608,7 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
                     </span>
 
                     <button className={game.rowMenu} type="button" aria-label={words.actionsFor.replace("{name}", name)} aria-haspopup="menu" onClick={(event) => openMenu(event, account)}>
-                      ⋯
+                      <MoreIcon />
                     </button>
                   </li>
                 );
