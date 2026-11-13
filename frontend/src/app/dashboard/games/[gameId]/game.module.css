@@ -3077,7 +3077,7 @@ p.ownSettings {
 }
 
 /* The end of the page of a game, away from everything else */
-.danger {
+.dangerZone {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem;
@@ -3089,11 +3089,11 @@ p.ownSettings {
   background: var(--card);
 }
 
-.danger h2 {
+.dangerZone h2 {
   font-size: 1.1rem;
 }
 
-.danger p {
+.dangerZone p {
   max-width: 34rem;
   margin-top: 0.2rem;
   color: var(--ink-soft);

@@ -47,7 +47,7 @@ export function DeleteGame({ gameId, name }: { gameId: string; name: string }) {
   }
 
   return (
-    <section className={styles.danger}>
+    <section className={styles.dangerZone}>
       <div>
         <h2>Delete this game</h2>
         <p>Its players can&apos;t sign in and its loops stop at once. Its players, saves and files are deleted after 60 days, its usage stays on your bill.</p>
