@@ -1,6 +1,8 @@
 #include "anteiku/site/site.hpp"
 
+#include "anteiku/auth/plans.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/games/games.hpp"
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/homes.hpp"
 #include "anteiku/players/stopped.hpp"
@@ -142,6 +144,43 @@ namespace
 
         return {.body = json{{"user", user_row(database.query("SELECT " ANTEIKU_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
     }
+
+    // The admin gives an account a plan without paying, until payments are connected this is how a plan grows
+    Response give_plan(const Request &request)
+    {
+        if (!anteiku::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("plan") ||
+            !body["plan"].is_string() || !anteiku::auth::choosable_plan(body["plan"].get<std::string>()))
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string user = body["userId"].get<std::string>();
+        auto &database = anteiku::db::thread_connection();
+
+        if (database.query("SELECT 1 FROM users WHERE id::text = $1", {user}).empty())
+        {
+            return error_response(404, "user_not_found");
+        }
+
+        auto result = anteiku::games::change_plan(database, user, body["plan"].get<std::string>());
+
+        if (result != anteiku::games::ChangePlan::Done)
+        {
+            return error_response(409, result == anteiku::games::ChangePlan::TooManyGames ? "too_many_games" : "too_much_data");
+        }
+
+        anteiku::loops::apply_plan(user);
+        anteiku::network::homes::push_user(database, user);
+
+        return {.body = json{{"user", user_row(database.query("SELECT " ANTEIKU_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
+    }
 } // namespace
 
 /**
@@ -151,4 +190,5 @@ void anteiku::site::add_user_routes(Router &router)
 {
     router.add("GET", "/api/admin/users", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/users/hold", [](const Request &request) { return hold(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/users/plan", [](const Request &request) { return give_plan(request); }, RouteMode::Blocking);
 }

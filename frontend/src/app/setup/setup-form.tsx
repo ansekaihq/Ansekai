@@ -41,6 +41,7 @@ export function SetupForm() {
   const [access, setAccess] = useState<Access>("local");
   const [landing, setLanding] = useState(false);
   const [landingTouched, setLandingTouched] = useState(false);
+  const [unlimited, setUnlimited] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [adminPath, setAdminPath] = useState<string | null>(null);
@@ -84,7 +85,7 @@ export function SetupForm() {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, language, public: access === "public", landing, region }),
+        body: JSON.stringify({ username, password, language, public: access === "public", landing, unlimited, region }),
       });
       const body = (await response.json().catch(() => null)) as { user?: { adminPath?: string }; error?: string } | null;
 
@@ -348,6 +349,8 @@ export function SetupForm() {
                   setLandingTouched(true);
                 }}
               />
+
+              <SwitchRow label={words.unlimited} text={words.unlimitedText} checked={unlimited} onChange={setUnlimited} />
 
               <p key={error} className={login.error} role="alert">
                 {error}

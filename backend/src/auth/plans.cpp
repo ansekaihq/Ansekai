@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 
 /**
  * Usings
@@ -21,11 +22,23 @@ constexpr std::array<Plan, 3> kPlans = {{
     {"live", std::nullopt, 500 * kGigabyte, 20, 60, 1000, 100 * kMillion, 5 * kGigabyte, 256 * kMegabyte, 5 * kGigabyte, 299},
 }};
 
+// No limit that matters on a server of one owner, the numbers only keep the arithmetic away from overflows
+constexpr Plan kUnlimitedPlan = {anteiku::auth::kUnlimited, std::nullopt, 1000 * 1000 * kGigabyte, 100, 60, 1000, 1000 * 1000 * kMillion, 50 * kGigabyte, 256 * kMegabyte,
+                                 1000 * kGigabyte, 0};
+
+std::atomic<bool> unlimited_for_everyone = false;
+
 /**
  * Get a plan by its id
  */
 std::optional<Plan> anteiku::auth::find_plan(std::string_view id)
 {
+    // A node hears unlimited as the plan of the account, the main has it for everyone
+    if (unlimited_for_everyone || id == kUnlimited)
+    {
+        return kUnlimitedPlan;
+    }
+
     auto plan = std::ranges::find(kPlans, id, &Plan::id);
 
     if (plan == kPlans.end())
@@ -34,4 +47,25 @@ std::optional<Plan> anteiku::auth::find_plan(std::string_view id)
     }
 
     return *plan;
+}
+
+/**
+ * Can an account pick this plan by itself
+ */
+bool anteiku::auth::choosable_plan(std::string_view id)
+{
+    return std::ranges::contains(kPlans, id, &Plan::id);
+}
+
+/**
+ * Give everyone the unlimited plan or stop it
+ */
+void anteiku::auth::set_everyone_unlimited(bool unlimited)
+{
+    unlimited_for_everyone = unlimited;
+}
+
+bool anteiku::auth::everyone_unlimited()
+{
+    return unlimited_for_everyone;
 }

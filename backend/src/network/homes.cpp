@@ -1,6 +1,7 @@
 #include "anteiku/network/homes.hpp"
 
 #include "anteiku/auth/crypto.hpp"
+#include "anteiku/auth/plans.hpp"
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/cache/cache.hpp"
 #include "anteiku/games/games.hpp"
@@ -225,7 +226,7 @@ namespace
 
         // The hold goes along, a node stops the games of a held account by itself
         return {{"id", *row[0]},         {"email", text(row[1])},       {"displayName", *row[2]}, {"username", text(row[3])},
-                {"plan", *row[4]},       {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]}};
+                {"plan", std::string(anteiku::auth::find_plan(*row[4])->id)}, {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]}};
     }
 
     void store_user(Database &database, const json &user)

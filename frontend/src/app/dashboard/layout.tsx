@@ -16,7 +16,7 @@ async function Chrome() {
 
   return (
     <>
-      <DashboardNav words={words} adminPath={user?.adminPath} />
+      <DashboardNav words={words} adminPath={user?.adminPath} plans={user?.plan !== "unlimited"} />
       <SignOutButton label={words.signOut} />
     </>
   );

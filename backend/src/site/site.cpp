@@ -1,8 +1,10 @@
 #include "anteiku/site/site.hpp"
 
 #include "anteiku/auth/accounts.hpp"
+#include "anteiku/auth/plans.hpp"
 #include "anteiku/auth/crypto.hpp"
 #include "anteiku/auth/routes.hpp"
+#include "anteiku/loops/loops.hpp"
 #include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
 #include "anteiku/network/protocol.hpp"
@@ -82,6 +84,7 @@ namespace
                 {"signIn", settings.sign_in},
                 {"signUp", settings.sign_up},
                 {"role", settings.role},
+                {"unlimited", settings.unlimited},
                 {"content", json::parse(settings.content, nullptr, false)}};
     }
 
@@ -137,6 +140,7 @@ namespace
         std::string language = text_field(body, "language");
         auto is_public = body.find("public");
         auto landing = body.find("landing");
+        auto unlimited = body.find("unlimited"); // Can be left out, plans then work as usual
 
         if (!valid_username(username))
         {
@@ -148,7 +152,8 @@ namespace
             return error_response(400, "invalid_password");
         }
 
-        if (!known_language(language) || is_public == body.end() || !is_public->is_boolean() || landing == body.end() || !landing->is_boolean())
+        if (!known_language(language) || is_public == body.end() || !is_public->is_boolean() || landing == body.end() || !landing->is_boolean() ||
+            (unlimited != body.end() && !unlimited->is_boolean()))
         {
             return error_response(400, "invalid_request");
         }
@@ -157,10 +162,10 @@ namespace
         Transaction transaction(database);
 
         // Two windows of the setup can't both win
-        auto rows = database.query("UPDATE site_settings SET setup_done = true, language = $1, public = $2, landing = $3, admin_path = $4 "
+        auto rows = database.query("UPDATE site_settings SET setup_done = true, language = $1, public = $2, landing = $3, admin_path = $4, unlimited = $5 "
                                    "WHERE setup_done = false RETURNING id",
                                    {language, is_public->get<bool>() ? "true" : "false", landing->get<bool>() ? "true" : "false",
-                                    anteiku::auth::random_token(kAdminPathBytes)});
+                                    anteiku::auth::random_token(kAdminPathBytes), unlimited != body.end() && unlimited->get<bool>() ? "true" : "false"});
 
         if (rows.empty())
         {
@@ -226,17 +231,31 @@ namespace
             }
         }
 
-        if (!known_language(language))
+        // Left out keeps what there is
+        bool was_unlimited = anteiku::site::settings()->unlimited;
+        auto unlimited = body.find("unlimited");
+
+        if (!known_language(language) || (unlimited != body.end() && !unlimited->is_boolean()))
         {
             return error_response(400, "invalid_request");
         }
 
+        bool everyone = unlimited != body.end() ? unlimited->get<bool>() : was_unlimited;
         auto flag = [&body](const char *name) { return std::string(body[name].get<bool>() ? "true" : "false"); };
         auto &database = anteiku::db::thread_connection();
 
-        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5",
-                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp")});
+        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5, unlimited = $6",
+                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp"), everyone ? "true" : "false"});
         anteiku::site::load(database);
+
+        if (everyone != was_unlimited)
+        {
+            // Every account has another plan now: the loops here follow it, the homes hear it from the jobs that deliver accounts
+            for (const auto &row : database.query("UPDATE users SET account_revision = account_revision + 1 RETURNING id::text"))
+            {
+                anteiku::loops::apply_plan(*row[0]);
+            }
+        }
 
         return {.body = "{}"};
     }
@@ -276,7 +295,7 @@ namespace
  */
 void anteiku::site::load(db::Database &database)
 {
-    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret "
+    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited "
                                "FROM site_settings");
 
     if (rows.empty())
@@ -287,6 +306,11 @@ void anteiku::site::load(db::Database &database)
     const auto &row = rows.front();
     auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7],
                                                            *row[8], *row[9], *row[10], *row[11], *row[12], *row[13], *row[14], *row[15], *row[16], *row[17]});
+
+    loaded->unlimited = *row[18] == "t";
+
+    // Only the main decides it, a node learns the plan of every account from the main
+    anteiku::auth::set_everyone_unlimited(loaded->unlimited && loaded->role == "main");
 
     std::scoped_lock lock(mutex);
 

@@ -22,6 +22,7 @@ async function Overview() {
   }
 
   const [games, regions] = await Promise.all([getGames(), getRegions()]);
+  const unlimited = user.plan === "unlimited";
   const plan = plans.find((item) => item.id === user.plan) ?? plans[0];
   const used = user.gameLimit === null ? 0 : Math.min(games.length / user.gameLimit, 1);
 
@@ -39,9 +40,17 @@ async function Overview() {
           <Image className={styles.guide} src="/characters/dashboard.webp" width={720} height={900} alt="" priority />
 
           <small>Your plan</small>
-          <h2>{plan.name}</h2>
+          <h2>{unlimited ? "Unlimited" : plan.name}</h2>
           <p className={styles.planPrice}>
-            {plan.price} <span>{plan.note}</span>
+            {unlimited ? (
+              <>
+                Free <span>every limit of this server is lifted</span>
+              </>
+            ) : (
+              <>
+                {plan.price} <span>{plan.note}</span>
+              </>
+            )}
           </p>
 
           {user.gameLimit === null ? (
@@ -57,9 +66,11 @@ async function Overview() {
             </>
           )}
 
-          <Link className={`button ${styles.planLink}`} href="/dashboard/plans">
-            {user.plan === "live" ? "Change plan" : "Upgrade plan"}
-          </Link>
+          {!unlimited && (
+            <Link className={`button ${styles.planLink}`} href="/dashboard/plans">
+              {user.plan === "live" ? "Change plan" : "Upgrade plan"}
+            </Link>
+          )}
         </aside>
       </div>
     </>

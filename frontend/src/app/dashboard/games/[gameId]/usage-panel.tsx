@@ -108,6 +108,10 @@ export function UsagePanel({ gameId }: { gameId: string }) {
   const full = (storage.accountUsed / storage.accountLimit) * 100;
   const left = Math.max(storage.accountLimit - storage.accountUsed, 0);
   const plan = `${storage.plan[0]?.toUpperCase()}${storage.plan.slice(1)}`;
+
+  // A server that lifted every limit has no bill and no wall, the meter only shows what is kept
+  const unlimited = storage.plan === "unlimited";
+  const scale = unlimited ? Math.max(storage.accountUsed, 1) : storage.accountLimit;
   const memory = live.loopMemory + live.cacheMemory;
   const budget = Math.min(live.budgetPercent, 100);
 
@@ -156,49 +160,51 @@ export function UsagePanel({ gameId }: { gameId: string }) {
         </div>
       </dl>
 
-      <section className={styles.card} aria-label="Bill">
-        <div className={styles.cardHead}>
-          <h2>Bill</h2>
-          <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
-        </div>
-
-        <dl className={styles.traffic}>
-          <div>
-            <dt>Current plan</dt>
-            <dd>{plan}</dd>
-            <small className={styles.oneLine}>{dollars(bill.planDollars)} a month</small>
+      {!unlimited && (
+        <section className={styles.card} aria-label="Bill">
+          <div className={styles.cardHead}>
+            <h2>Bill</h2>
+            <span className={styles.meterMonth}>{monthName(realtime.month)}</span>
           </div>
-          <div>
-            <dt>Spent so far</dt>
-            <dd>{dollars(bill.spentDollars)}</dd>
-            <small className={styles.oneLine}>Use of every game</small>
-          </div>
-          <div>
-            <dt>Estimated</dt>
-            <dd>{dollars(bill.estimatedDollars)}</dd>
-            <small className={styles.oneLine}>Use by {dayName(bill.monthEnd)}</small>
-          </div>
-        </dl>
 
-        <ul className={styles.meterParts}>
-          {costs.map((cost) => (
-            <li key={cost.label}>
-              {cost.label}
-              <b>{dollars(cost.value)}</b>
-            </li>
-          ))}
-        </ul>
+          <dl className={styles.traffic}>
+            <div>
+              <dt>Current plan</dt>
+              <dd>{plan}</dd>
+              <small className={styles.oneLine}>{dollars(bill.planDollars)} a month</small>
+            </div>
+            <div>
+              <dt>Spent so far</dt>
+              <dd>{dollars(bill.spentDollars)}</dd>
+              <small className={styles.oneLine}>Use of every game</small>
+            </div>
+            <div>
+              <dt>Estimated</dt>
+              <dd>{dollars(bill.estimatedDollars)}</dd>
+              <small className={styles.oneLine}>Use by {dayName(bill.monthEnd)}</small>
+            </div>
+          </dl>
 
-        <p className={styles.hint}>
-          The estimate is the use of the whole account without the plan: every game on every server, as if this month goes on the same way. Loops running now count as if they run until the end. Loops pay for memory, CPU and ticks, plugins for memory, CPU and runs above the plan: ${prices.megabyteMinute} for a MB held a minute, ${prices.cpuSecond} for a second of CPU, ${prices.millionTicks.toFixed(2)} for a million ticks and ${prices.millionRuns.toFixed(2)} for a million runs. This game used {dollars(bill.gameDollars)} so far, its plugins {dollars(plugins.dollars)} and its loops {dollars(loops.dollars)}. Billing isn&apos;t connected yet.
-        </p>
-      </section>
+          <ul className={styles.meterParts}>
+            {costs.map((cost) => (
+              <li key={cost.label}>
+                {cost.label}
+                <b>{dollars(cost.value)}</b>
+              </li>
+            ))}
+          </ul>
+
+          <p className={styles.hint}>
+            The estimate is the use of the whole account without the plan: every game on every server, as if this month goes on the same way. Loops running now count as if they run until the end. Loops pay for memory, CPU and ticks, plugins for memory, CPU and runs above the plan: ${prices.megabyteMinute} for a MB held a minute, ${prices.cpuSecond} for a second of CPU, ${prices.millionTicks.toFixed(2)} for a million ticks and ${prices.millionRuns.toFixed(2)} for a million runs. This game used {dollars(bill.gameDollars)} so far, its plugins {dollars(plugins.dollars)} and its loops {dollars(loops.dollars)}. Billing isn&apos;t connected yet.
+          </p>
+        </section>
+      )}
 
       <section className={styles.card} aria-label="Cloud saves">
         <div className={styles.cardHead}>
           <h2>Cloud saves</h2>
 
-          {full >= warnAt && (
+          {!unlimited && full >= warnAt && (
             <span className={`${styles.meterState} ${full >= 100 ? styles.meterFull : ""}`} role="status">
               <span aria-hidden="true">!</span>
               {full >= 100 ? "Full, new saves are refused" : "Almost full"}
@@ -208,16 +214,16 @@ export function UsagePanel({ gameId }: { gameId: string }) {
 
         <p className={styles.meterTotal}>
           <span>
-            <b>{bytes(storage.accountUsed)}</b> of {bytes(storage.accountLimit)} used
+            <b>{bytes(storage.accountUsed)}</b> {unlimited ? "used" : `of ${bytes(storage.accountLimit)} used`}
           </span>
-          <b className={styles.meterPercent}>{percent(full)} full</b>
+          <b className={styles.meterPercent}>{unlimited ? "No limit" : `${percent(full)} full`}</b>
         </p>
 
         <div className={styles.meter} role="img" aria-label={`${bytes(storage.accountUsed)} of ${bytes(storage.accountLimit)} used, ${percent(full)} full`}>
           {parts.map(
             (part) =>
               part.value > 0 && (
-                <i key={part.label} className={part.mark} style={{ width: `${Math.min((part.value / storage.accountLimit) * 100, 100)}%` }} title={`${part.label}: ${bytes(part.value)}`} />
+                <i key={part.label} className={part.mark} style={{ width: `${Math.min((part.value / scale) * 100, 100)}%` }} title={`${part.label}: ${bytes(part.value)}`} />
               ),
           )}
         </div>
@@ -231,14 +237,18 @@ export function UsagePanel({ gameId }: { gameId: string }) {
             </li>
           ))}
 
-          <li>
-            <i className={styles.markLeft} aria-hidden="true" />
-            Left
-            <b>{bytes(left)}</b>
-          </li>
+          {!unlimited && (
+            <li>
+              <i className={styles.markLeft} aria-hidden="true" />
+              Left
+              <b>{bytes(left)}</b>
+            </li>
+          )}
         </ul>
 
-        <p className={styles.hint}>Everything your games keep shares what the {plan} plan gives, the oldest cache on disk makes room when saves need it.</p>
+        <p className={styles.hint}>
+          {unlimited ? "This server lifted every limit, this is everything your games keep." : `Everything your games keep shares what the ${plan} plan gives, the oldest cache on disk makes room when saves need it.`}
+        </p>
       </section>
     </>
   );

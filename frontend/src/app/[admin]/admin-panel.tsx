@@ -9,6 +9,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { SwitchRow } from "@/components/ui/switch";
 import { dictionaries, languages, type Dictionary, type Language } from "@/lib/i18n";
 import { defaultContent, landingContent, sectionOrder, type LandingContent, type SectionId, type StoredContent } from "@/lib/landing";
+import { plans } from "@/lib/site-data";
 import type { AdminState, NetworkState } from "@/lib/site-fetch";
 
 import styles from "./admin.module.css";
@@ -322,6 +323,7 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   const [days, setDays] = useState<number | null>(7);
   const [reason, setReason] = useState("");
   const [failed, setFailed] = useState(false);
+  const [planFailed, setPlanFailed] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -360,6 +362,24 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
     }
   }
 
+  // Payments aren't connected, the admin is the one who gives a bigger plan
+  async function givePlan(account: Account, plan: string) {
+    setPlanFailed(false);
+
+    try {
+      const response = await fetch("/api/admin/users/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        body: JSON.stringify({ userId: account.id, plan }),
+      });
+
+      setPlanFailed(!response.ok);
+      setVersion((known) => known + 1);
+    } catch {
+      setPlanFailed(true);
+    }
+  }
+
   function startHold(account: Account, status: "suspended" | "banned") {
     setHolding({ account, status });
     setDays(status === "suspended" ? 7 : null);
@@ -378,6 +398,11 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
       }} />
 
       {list && list.users.length === 0 && <p className={styles.note}>{words.noUsers}</p>}
+      {planFailed && (
+        <p className={styles.problem} role="alert">
+          {words.planFailed}
+        </p>
+      )}
 
       {list && list.users.length > 0 && (
         <ul className={styles.sections}>
@@ -401,6 +426,13 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
               </div>
 
               <span className={styles.badges}>
+                <select className={styles.planSelect} aria-label={words.planOf.replace("{name}", account.displayName || account.username)} value={account.plan} onChange={(event) => void givePlan(account, event.target.value)}>
+                  {plans.map((plan) => (
+                    <option key={plan.id} value={plan.id}>
+                      {plan.name}
+                    </option>
+                  ))}
+                </select>
                 <span className={styles.health} data-status={account.status === "active" ? "alive" : account.status === "suspended" ? "suspect" : "dead"}>
                   {words.userStatuses[account.status]}
                 </span>
@@ -620,7 +652,7 @@ function Observe({ adminPath, words, language }: { adminPath: string; words: Wor
 }
 
 export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Tab; network?: NetworkState }) {
-  const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, language: state.language });
+  const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, unlimited: state.unlimited ?? false, language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
   const [editing, setEditing] = useState<Language>(state.language);
   const [content, setContent] = useState<LandingContent>(() => landingContent(state.language, state.content));
@@ -778,6 +810,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
               [
                 ["signIn", words.signIn, words.signInText],
                 ["signUp", words.signUp, words.signUpText],
+                ["unlimited", words.unlimited, words.unlimitedText],
               ] as const
             ).map(([key, label, text]) => (
               <SwitchRow key={key} label={label} text={text} checked={settings[key]} onChange={(checked) => setSettings({ ...settings, [key]: checked })} />

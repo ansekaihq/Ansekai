@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { getCurrentUser, getGames } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 
 import { PlanPicker } from "./plan-picker";
 import styles from "./plans.module.css";
@@ -18,9 +18,12 @@ async function Plans() {
     redirect("/login");
   }
 
-  const games = await getGames();
+  // Nothing to buy on a server that lifted every limit
+  if (user.plan === "unlimited") {
+    redirect("/dashboard");
+  }
 
-  return <PlanPicker current={user.plan} gameCount={games.length} />;
+  return <PlanPicker current={user.plan} />;
 }
 
 export default function PlansPage() {

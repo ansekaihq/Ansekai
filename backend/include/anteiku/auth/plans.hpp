@@ -21,6 +21,18 @@ namespace anteiku::auth
         int dollars;                   // A month of the plan, usage above it comes on top
     };
 
+    // A server of its own owner can give everyone the unlimited plan, Anteiku is open source
+    inline constexpr std::string_view kUnlimited = "unlimited";
+
     // Get a plan by its id, empty means that there is no such plan
+    // While everyone is unlimited every id gives the unlimited plan
     std::optional<Plan> find_plan(std::string_view id);
+
+    // Can an account pick this plan by itself, the unlimited plan only comes from the admin of the server
+    bool choosable_plan(std::string_view id);
+
+    // Give everyone the unlimited plan on this server or stop it, the main reads it from its settings
+    void set_everyone_unlimited(bool unlimited);
+
+    bool everyone_unlimited();
 } // namespace anteiku::auth

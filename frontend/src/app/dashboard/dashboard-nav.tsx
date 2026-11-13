@@ -7,11 +7,12 @@ import type { Dictionary } from "@/lib/i18n";
 
 import styles from "./dashboard.module.css";
 
-export function DashboardNav({ words, adminPath }: { words: Dictionary["dashboard"]; adminPath?: string }) {
+// A server that lifted every limit has no plans to show
+export function DashboardNav({ words, adminPath, plans = true }: { words: Dictionary["dashboard"]; adminPath?: string; plans?: boolean }) {
   const pathname = usePathname();
   const links = [
     { href: "/dashboard", label: words.games },
-    { href: "/dashboard/plans", label: words.plan },
+    ...(plans ? [{ href: "/dashboard/plans", label: words.plan }] : []),
     ...(adminPath ? [{ href: `/${adminPath}`, label: words.admin }] : []),
   ];
 

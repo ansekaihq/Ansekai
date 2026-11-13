@@ -32,6 +32,7 @@ namespace anteiku::site
         std::string ticket_private; // Only the main has it
         std::string certificate;    // JSON, signed by the main
         std::string member_secret;  // Only on a node, it proves to the main who this server is
+        bool unlimited = false;     // Everyone has the unlimited plan, nobody pays
     };
 
     // Read the settings from the database, it runs at start and after every change

@@ -184,6 +184,14 @@ def new_account(email):
     return session_cookie(headers)
 
 
+def give_plan(cookie, plan):
+    # Payments live on a page of the frontend, a test gives the plan the way the admin of the server does
+    user = json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["id"]
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", f"UPDATE users SET plan = '{plan}', account_revision = account_revision + 1 WHERE id = '{user}'"],
+                   check=True, capture_output=True)
+    return 200
+
+
 def create_game(cookie, name):
     return call("POST", "/api/games", {"name": name}, cookie=cookie)
 
@@ -212,7 +220,10 @@ def test_games():
 
     check(call("POST", "/api/plan", {"plan": "gold"}, cookie=cookie)[0] == 400, "unknown plan")
     check(call("POST", "/api/plan", {"plan": "studio"}, cookie=cookie, content_type="text/plain")[0] == 400, "plan from other sites")
-    check(call("POST", "/api/plan", {"plan": "studio"}, cookie=cookie)[0] == 200, "upgrade")
+    status, _, text = call("POST", "/api/plan", {"plan": "studio"}, cookie=cookie)
+    check(status == 402 and json.loads(text)["error"] == "payment_required", "a plan that costs more is paid for first")
+    check(json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["plan"] == "solo", "nothing changes before the payment")
+    check(give_plan(cookie, "studio") == 200, "upgrade")
     me = json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
     check(me["plan"] == "studio" and me["gameLimit"] == 5, "plan is saved")
 
@@ -232,7 +243,7 @@ def test_games():
     check(json.loads(call("GET", "/api/games", cookie=other)[2])["games"] == [], "games are private")
     check(create_game(other, "Ashen Pact")[0] == 201, "two accounts can use one name")
 
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=cookie)[0] == 200, "live plan")
+    check(give_plan(cookie, "live") == 200, "live plan")
     me = json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
     check(me["gameLimit"] is None, "live has no limit")
 
@@ -343,7 +354,7 @@ def test_players(owner, game_id):
     check(status == 200, "player login")
     second = {**key, "Authorization": "Bearer " + json.loads(text)["token"]}
 
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "room for a second game")
+    check(give_plan(owner, "live") == 200, "room for a second game")
     other_id = json.loads(create_game(owner, "Other Game")[2])["game"]["id"]
     other_key = {"X-Anteiku-Key": game_detail(owner, other_id)["apiKey"]}
     check(call("GET", "/api/players/me", extra={**other_key, "Authorization": second["Authorization"]})[0] == 401, "token works in one game")
@@ -735,7 +746,7 @@ def test_tls():
 
 def test_links():
     owner = new_account("link.owner@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for link tests")
+    check(give_plan(owner, "live") == 200, "plan for link tests")
     game_id = json.loads(create_game(owner, "Link Game")[2])["game"]["id"]
     key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
     account = {"email": "linker@example.com", "password": "a good password"}
@@ -946,7 +957,7 @@ def udp_from(source, session):
 def test_limits():
     owner = new_account("limit.owner@example.com")
     stranger = new_account("limit.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for limit tests")
+    check(give_plan(owner, "live") == 200, "plan for limit tests")
     game_id = json.loads(create_game(owner, "Limit Game")[2])["game"]["id"]
     key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
     account = {"email": "limited@example.com", "password": "a good password"}
@@ -1062,7 +1073,7 @@ def b64url(text):
 def test_tokens():
     owner = new_account("token.owner@example.com")
     stranger = new_account("token.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for token tests")
+    check(give_plan(owner, "live") == 200, "plan for token tests")
     game_id = json.loads(create_game(owner, "Token Game")[2])["game"]["id"]
     other_id = json.loads(create_game(owner, "Other Token Game")[2])["game"]["id"]
     detail = game_detail(owner, game_id)
@@ -1328,7 +1339,7 @@ def test_player_list():
 def test_player_actions():
     owner = new_account("action.owner@example.com")
     stranger = new_account("action.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for action tests")
+    check(give_plan(owner, "live") == 200, "plan for action tests")
     game_id = json.loads(create_game(owner, "Action Game")[2])["game"]["id"]
     other_id = json.loads(create_game(owner, "Other Action")[2])["game"]["id"]
     key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
@@ -1414,7 +1425,7 @@ def test_sdk_access():
 def test_player_data():
     owner = new_account("data.owner@example.com")
     stranger = new_account("data.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for data tests")
+    check(give_plan(owner, "live") == 200, "plan for data tests")
     game_id = json.loads(create_game(owner, "Data Game")[2])["game"]["id"]
     other_game = json.loads(create_game(owner, "Other Data")[2])["game"]["id"]
     key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
@@ -1577,7 +1588,7 @@ def test_player_data():
 def test_realtime():
     owner = new_account("live.owner@example.com")
     stranger = new_account("live.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for live tests")
+    check(give_plan(owner, "live") == 200, "plan for live tests")
     game_id = json.loads(create_game(owner, "Live Game")[2])["game"]["id"]
     other_game = json.loads(create_game(owner, "Other Live")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
@@ -1830,7 +1841,7 @@ def test_realtime():
 def test_usage():
     owner = new_account("usage.owner@example.com")
     stranger = new_account("usage.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "studio"}, cookie=owner)[0] == 200, "plan for usage tests")
+    check(give_plan(owner, "studio") == 200, "plan for usage tests")
     first = json.loads(create_game(owner, "Usage One")[2])["game"]["id"]
     second = json.loads(create_game(owner, "Usage Two")[2])["game"]["id"]
     key = {"X-Anteiku-Key": game_detail(owner, first)["apiKey"]}
@@ -1946,7 +1957,7 @@ def test_usage():
 def test_plugins():
     owner = new_account("plugin.owner@example.com")
     stranger = new_account("plugin.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for plugin tests")
+    check(give_plan(owner, "live") == 200, "plan for plugin tests")
     game_id = json.loads(create_game(owner, "Plugin Game")[2])["game"]["id"]
     other_game = json.loads(create_game(owner, "Plugin Other")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
@@ -2347,7 +2358,7 @@ end)
 def test_loops():
     owner = new_account("loop.owner@example.com")
     stranger = new_account("loop.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for loop tests")
+    check(give_plan(owner, "live") == 200, "plan for loop tests")
     game_id = json.loads(create_game(owner, "Loop Game")[2])["game"]["id"]
     key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
 
@@ -2618,7 +2629,7 @@ end)
 
 def test_physics():
     owner = new_account("physics.owner@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for physics tests")
+    check(give_plan(owner, "live") == 200, "plan for physics tests")
     game_id = json.loads(create_game(owner, "Physics Game")[2])["game"]["id"]
     key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
 
@@ -2837,7 +2848,7 @@ end)
 def test_exclusive_connections():
     owner = new_account("only.owner@example.com")
     stranger = new_account("only.stranger@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for connection tests")
+    check(give_plan(owner, "live") == 200, "plan for connection tests")
     game_id = json.loads(create_game(owner, "Only Game")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
     key = {"X-Anteiku-Key": game_key}
@@ -3238,7 +3249,7 @@ end)
 
 def test_cache():
     owner = new_account("cache.owner@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=owner)[0] == 200, "plan for cache tests")
+    check(give_plan(owner, "live") == 200, "plan for cache tests")
     game_id = json.loads(create_game(owner, "Cache Game")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
     key = {"X-Anteiku-Key": game_key}
@@ -3492,6 +3503,7 @@ def test_site():
     check(setup({**good, "username": "a b"})[2].get("error") == "invalid_username", "a bad username")
     check(setup({**good, "password": "short"})[2].get("error") == "invalid_password", "a short password")
     check(setup({**good, "language": "de"})[0] == 400, "an unknown language")
+    check(setup({**good, "unlimited": "yes"})[0] == 400, "unlimited is a boolean")
 
     status, headers, body = setup(good)
     admin = session_cookie(headers)
@@ -3526,6 +3538,24 @@ def test_site():
 
     check(call("POST", "/api/admin/settings", {"public": True}, cookie=user, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin changes settings")
     check(settings(language="xx") == 400, "a bad setting")
+
+    # Open source: the owner of a server can lift every limit for everyone, plans and the bill go away
+    me = lambda: json.loads(call("GET", "/api/auth/me", cookie=user)[2])["user"]
+    check(me()["plan"] == "solo" and site()[1]["unlimited"] is False, "plans work as usual first")
+    check(settings(unlimited="yes") == 400, "unlimited is a boolean")
+    check(settings(unlimited=True) == 200, "everyone unlimited")
+    check(site()[1]["unlimited"] is True and me()["plan"] == "unlimited" and me()["gameLimit"] is None, "every account has no limit")
+    status, _, text = call("POST", "/api/plan", {"plan": "studio"}, cookie=user)
+    check(status == 403 and json.loads(text)["error"] == "plans_off", "there is no plan to change")
+    check(all(create_game(user, f"Free {index}")[0] == 201 for index in range(3)), "more games than a free plan has")
+    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "unlimited"}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] == 400,
+          "nobody gets the unlimited plan for good")
+    check(settings() == 200 and me()["plan"] == "unlimited", "a setting left out stays as it is")
+    check(settings(unlimited=False) == 200 and me()["plan"] == "solo", "plans again")
+    status, _, text = call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=admin, extra={"X-Anteiku-Admin": path})
+    check(status == 200 and json.loads(text)["user"]["plan"] == "live" and me()["plan"] == "live", "the admin gives a plan without paying")
+    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=user, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin gives plans")
+    check(call("POST", "/api/plan", {"plan": "solo"}, cookie=user)[0] == 409, "a cheaper plan changes by itself, when the games fit")
     check(settings(signIn=False, signUp=False) == 200, "close signing in and new accounts")
     status, _, text = call("POST", "/api/auth/login", {"email": "site.user@example.com", "password": "a good password"})
     check(status == 403 and json.loads(text)["error"] == "login_disabled", "nobody else signs in")
@@ -3820,7 +3850,7 @@ def test_network(admin, path):
 
 
 def test_homes(admin, node_url):
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=admin)[0] == 200, "room for games")
+    check(give_plan(admin, "live") == 200, "room for games")
 
     status, _, text = call("GET", "/api/regions", cookie=admin)
     body = json.loads(text)
@@ -4110,7 +4140,7 @@ def test_delete_games(admin, node_url):
 
 def test_holds(admin, path, node, node_url):
     held = new_account("held.owner@example.com")
-    check(call("POST", "/api/plan", {"plan": "live"}, cookie=held)[0] == 200, "a plan for the account that will be held")
+    check(give_plan(held, "live") == 200, "a plan for the account that will be held")
     status, _, text = call("POST", "/api/games", {"name": "Held Game", "region": "Europe"}, cookie=held)
     game = json.loads(text)["game"]["id"]
     key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={game}", cookie=held)[2])["game"]["apiKey"]}
@@ -4182,7 +4212,8 @@ def test_holds(admin, path, node, node_url):
 
     # A home that is down when the plan or the hold changes gets them when it is back, the main remembers what it missed
     stop_node(node)
-    check(call("POST", "/api/plan", {"plan": "studio"}, cookie=held)[0] == 200, "a new plan while the home is down")
+    status, _, _ = call("POST", "/api/admin/users/plan", {"userId": user, "plan": "studio"}, cookie=admin, extra={"X-Anteiku-Admin": path})
+    check(status == 200, "a new plan from the admin while the home is down")
     check(hold(user, "suspended", 7)[0] == 200, "and a hold")
     node, _ = start_node_again(node, 0)
     deadline = time.time() + 40
@@ -4200,7 +4231,7 @@ def test_holds(admin, path, node, node_url):
     home = next(member for member in seen["members"] if member["name"] == node_url)
     check(status == 200 and seen["server"]["software"] == "0.1.0" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
           "the observation page shows this server and ScyllaDB")
-    check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, "and every member with the calls of the main to it")
+    check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, f"and every member with the calls of the main to it, got {home}")
     check(seen["games"]["purged"] >= 1 and seen["accounts"]["total"] >= 3, "and the games and accounts")
     check(call("GET", "/api/admin/observe", cookie=held, extra={"X-Anteiku-Admin": path})[0] == 404, "only for the admin")
 

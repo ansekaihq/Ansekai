@@ -300,7 +300,7 @@ namespace
                        {"cache", cache.disk},
                        {"accountUsed", account.total()},
                        {"accountLimit", plan.storage_bytes},
-                       {"plan", *row[3]}}},
+                       {"plan", std::string(plan.id)}}},
                      {"live",
                       {{"loops", live.running},
                        {"loopMemory", live.memory},

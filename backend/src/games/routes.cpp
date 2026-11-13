@@ -623,9 +623,21 @@ namespace
 
         std::string plan = text_field(body, "plan");
 
-        if (!anteiku::auth::find_plan(plan))
+        if (!anteiku::auth::choosable_plan(plan))
         {
             return error_response(400, "invalid_plan");
+        }
+
+        // Everyone has every limit lifted, there is nothing to change
+        if (anteiku::auth::everyone_unlimited())
+        {
+            return error_response(403, "plans_off");
+        }
+
+        // A plan that costs more is bought on the payment page, only a cheaper one changes here
+        if (anteiku::auth::find_plan(plan)->dollars > anteiku::auth::find_plan(user->plan)->dollars)
+        {
+            return error_response(402, "payment_required");
         }
 
         ChangePlan result = anteiku::games::change_plan(anteiku::db::thread_connection(), user->id, plan);

@@ -9,7 +9,7 @@ export type User = {
   id: string;
   email: string;
   displayName: string;
-  plan: PlanId;
+  plan: PlanId | "unlimited"; // Unlimited when the admin lifted every limit for everyone
   gameLimit: number | null; // Null means no limit
   isAdmin: boolean;
   adminPath?: string; // Only the admin gets it

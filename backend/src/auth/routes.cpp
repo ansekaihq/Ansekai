@@ -55,7 +55,7 @@ namespace
     {
         auto limit = anteiku::auth::find_plan(user.plan)->game_limit;
 
-        json body = {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", user.plan},
+        json body = {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", std::string(anteiku::auth::find_plan(user.plan)->id)},
                      {"gameLimit", limit ? json(*limit) : json(nullptr)}, {"isAdmin", user.is_admin},
                      {"hold", user.hold.empty() ? json(nullptr) : json{{"status", user.hold}, {"until", user.hold_until.empty() ? json(nullptr) : json(user.hold_until)}}}};
 
