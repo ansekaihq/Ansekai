@@ -41,6 +41,7 @@ namespace anteiku::games
         std::string token_public_key; // Hex
         bool email_password = false;
         std::vector<std::string> sdks;
+        bool guest = false; // Players can start without an account
     };
 
     // Check a module against the list of modules

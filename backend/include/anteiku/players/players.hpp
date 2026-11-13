@@ -14,7 +14,8 @@ namespace anteiku::players
     {
         std::string id;
         std::string game_id;
-        std::string email;
+        std::string email; // Empty for a guest
+        bool guest = false;
     };
 
     // What a game key says about its game
@@ -33,6 +34,7 @@ namespace anteiku::players
         bool exclusive = false; // Other connections are refused
         bool web_sdk = true;    // The game ships the Web SDK, which needs HTTP
         bool stopped = false;   // Deleted, or its account is held, every client is refused
+        bool guest = false;     // Players can start without an account
     };
 
     // How a game makes its tokens
@@ -54,7 +56,7 @@ namespace anteiku::players
     struct PlayerRow
     {
         std::string id;
-        std::string email;
+        std::string email; // Empty for a guest
         std::string created_at;
         std::string last_sign_in_at; // Empty if the player never signed in
         int active_sessions = 0;
@@ -85,6 +87,20 @@ namespace anteiku::players
     // Create a player of a game, empty means that the email is taken in this game
     std::optional<Player> create_player(db::Database &database, const std::string &game_id, const std::string &email,
                                         const std::string &password);
+
+    // Create a guest of a game, it has no email and no password
+    Player create_guest(db::Database &database, const std::string &game_id);
+
+    enum class Upgrade
+    {
+        Done,
+        EmailTaken,
+        NotGuest // The player has an email already
+    };
+
+    // Give a guest an email and a password, its id and everything it kept stay
+    Upgrade upgrade_guest(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &email,
+                          const std::string &password, Player &player);
 
     // Check a password, empty means that the email or the password is wrong
     std::optional<Player> verify_player(db::Database &database, const std::string &game_id, const std::string &email,

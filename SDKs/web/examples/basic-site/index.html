@@ -49,6 +49,11 @@
                 <label>Password <input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
                 <button id="auth-submit" type="submit">Sign in</button>
               </form>
+
+              <div class="guest">
+                <button id="guest" class="quiet" type="button">Play as a guest</button>
+                <p class="hint">No email needed, you can keep your progress later.</p>
+              </div>
             </section>
 
             <section id="player" hidden>
@@ -70,6 +75,13 @@
                 <button id="check" type="button">Ask the server</button>
                 <button id="logout" class="quiet" type="button">Sign out</button>
               </div>
+
+              <form id="upgrade-form" hidden>
+                <p class="hint">You play as a guest. Add an email and a password to keep this player, its gold and its files on any device.</p>
+                <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+                <label>Password <input name="password" type="password" autocomplete="new-password" minlength="8" required /></label>
+                <button id="upgrade-submit" type="submit">Keep my progress</button>
+              </form>
             </section>
 
             <div id="mine" class="stack" hidden>

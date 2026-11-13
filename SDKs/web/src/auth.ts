@@ -4,7 +4,8 @@ import type { Call, Connection } from "./transport.js";
 
 export type Player = {
   id: string;
-  email: string;
+  email: string | null; // Null for a guest
+  guest: boolean;
 };
 
 type Session = {
@@ -39,6 +40,25 @@ export class Auth {
   // Sign a player in
   async login(email: string, password: string): Promise<Player> {
     return this.start((await this.connection.send({ method: "auth.login", params: { email, password } })) as SignedIn);
+  }
+
+  // Start without an account, the game must have guests on, the session stays on this device like any other
+  async guest(): Promise<Player> {
+    return this.start((await this.connection.send({ method: "auth.guest", params: {} })) as SignedIn);
+  }
+
+  // Give the guest of this device an email and a password, it keeps its id and everything it saved
+  async upgrade(email: string, password: string): Promise<Player> {
+    const answer = (await this.call("auth.upgrade", { email, password })) as { player: Player };
+
+    if (this.session) {
+      this.session = { ...this.session, player: answer.player };
+
+      await this.storage.set(this.storageKey, JSON.stringify(this.session));
+      this.announce();
+    }
+
+    return answer.player;
   }
 
   // Sign out, the player is gone from this device even if the server can't be reached

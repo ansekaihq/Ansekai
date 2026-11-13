@@ -212,7 +212,7 @@ namespace
                      {"region", *anteiku::db::thread_connection().query("SELECT region FROM games WHERE id = $1", {game->id}).front()[0]},
                      {"apiKey", game->api_key},
                      {"modules", {{"auth", auth}, {"data", anteiku::games::module_json(game->data)}, {"realtime", anteiku::games::module_json(game->realtime)}, {"plugins", anteiku::games::module_json(game->plugins)}, {"storage", anteiku::games::module_json(game->storage)}, {"cache", anteiku::games::module_json(game->cache)}}},
-                     {"authMethods", {{"emailPassword", game->email_password}}},
+                     {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}}},
                      {"sdks", game->sdks}};
 
         return {.body = json{{"game", body}}.dump()};
@@ -427,7 +427,8 @@ namespace
         for (const auto &row : page.players)
         {
             rows.push_back({{"id", row.id},
-                            {"email", row.email},
+                            {"email", row.email.empty() ? json(nullptr) : json(row.email)},
+                            {"guest", row.email.empty()},
                             {"createdAt", row.created_at},
                             {"lastSignInAt", row.last_sign_in_at.empty() ? json(nullptr) : json(row.last_sign_in_at)},
                             {"activeSessions", row.active_sessions}});

@@ -21,6 +21,9 @@ const page = {
   authSubmit: document.querySelector("#auth-submit"),
   showLogin: document.querySelector("#show-login"),
   showRegister: document.querySelector("#show-register"),
+  guest: document.querySelector("#guest"),
+  upgradeForm: document.querySelector("#upgrade-form"),
+  upgradeSubmit: document.querySelector("#upgrade-submit"),
   player: document.querySelector("#player"),
   mine: document.querySelector("#mine"),
   email: document.querySelector("#player-email"),
@@ -62,7 +65,9 @@ function showPlayer(player) {
     return;
   }
 
-  page.email.textContent = player.email;
+  // A guest has no email until it keeps its progress
+  page.email.textContent = player.guest ? "Guest" : player.email;
+  page.upgradeForm.hidden = !player.guest;
   page.id.textContent = player.id;
   page.expires.textContent = anteiku.auth.expiresAt?.toLocaleString() ?? "Never";
 
@@ -133,6 +138,34 @@ page.authForm.addEventListener("submit", (event) => {
     log(registering ? "auth.register()" : "auth.login()");
     page.authForm.reset();
     say(registering ? "Welcome!" : "Welcome back!", "good");
+  });
+});
+
+page.guest.addEventListener("click", () => {
+  busy(page.guest, async () => {
+    say("");
+
+    await anteiku.auth.guest();
+
+    log("auth.guest()");
+    say("Welcome, guest!", "good");
+  });
+});
+
+// The same player gets an email and a password, its id and everything it saved stay
+page.upgradeForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+
+  const form = new FormData(page.upgradeForm);
+
+  busy(page.upgradeSubmit, async () => {
+    say("");
+
+    await anteiku.auth.upgrade(form.get("email"), form.get("password"));
+
+    log("auth.upgrade()");
+    page.upgradeForm.reset();
+    say("Your progress is kept, sign in with this email anywhere.", "good");
   });
 });
 

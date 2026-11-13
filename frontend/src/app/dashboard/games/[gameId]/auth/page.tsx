@@ -18,7 +18,7 @@ async function Auth({ params }: { params: Promise<{ gameId: string }> }) {
     redirect("/dashboard");
   }
 
-  return <SignInMethods gameId={game.id} emailPassword={game.authMethods.emailPassword} />;
+  return <SignInMethods gameId={game.id} methods={game.authMethods} />;
 }
 
 export default function AuthPage({ params }: PageProps<"/dashboard/games/[gameId]/auth">) {

@@ -35,7 +35,8 @@ const anteiku = createClient({
   gameKey: "${game.apiKey}",
 });
 
-await anteiku.auth.login("player@example.com", "a good password");
+${game.authMethods.guest ? `// A guest plays at once, it can add an email later and keep everything
+await anteiku.auth.guest();` : `await anteiku.auth.login("player@example.com", "a good password");`}
 
 await anteiku.data.set("hero", { level: 3 });
 const hero = await anteiku.data.get("hero");

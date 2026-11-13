@@ -78,5 +78,5 @@ export const storageAccess: { id: StorageAccess; label: string; text: string }[]
 export const authMethods = [
   { id: "email_password", label: "Email and password", text: "Players sign up with an email address and a password.", ready: true },
   { id: "google", label: "Google", text: "Players sign in with their Google account.", ready: false },
-  { id: "guest", label: "Guest", text: "Players start without an account.", ready: false },
+  { id: "guest", label: "Guest", text: "Players start without an account. With email and password on, a guest can add them later and keep everything.", ready: true },
 ];

@@ -1197,6 +1197,73 @@ def test_tokens():
     check(me(alive["token"])[0] == 200, "endless session lives")
 
 
+def test_guests():
+    owner = new_account("guest.owner@example.com")
+    game_id = json.loads(create_game(owner, "Guest Game")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    key = {"X-Anteiku-Key": game_key}
+
+    def method(name, enabled):
+        check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": name, "enabled": enabled}, cookie=owner)[0] == 200, f"{name} {enabled}")
+
+    def player(path, body=None, who=key, verb="POST"):
+        status, _, text = call(verb, f"/api/players/{path}", body if verb == "POST" else None, extra=who)
+        return status, json.loads(text) if text else {}
+
+    status, body = player("guest", {})
+    check(status == 403 and body["error"] == "method_disabled", "guests are off by default")
+    check(game_detail(owner, game_id)["authMethods"] == {"emailPassword": False, "guest": False}, "the panel sees both methods")
+
+    method("guest", True)
+    check(game_detail(owner, game_id)["authMethods"]["guest"] is True, "guests on")
+    status, body = player("guest", {})
+    check(status == 201 and body["player"]["guest"] is True and body["player"]["email"] is None and body["token"], f"a guest gets a player and a token, got {status} {body}")
+    guest_id = body["player"]["id"]
+    guest = {**key, "Authorization": f"Bearer {body['token']}"}
+    check(player("me", who=guest, verb="GET")[1]["player"] == {"id": guest_id, "email": None, "guest": True}, "a guest knows who it is")
+    check(player("guest", {})[1]["player"]["id"] != guest_id, "every guest is a new player")
+
+    status, _, _ = call("POST", "/api/data/set", {"key": "level", "value": 7}, extra=guest)
+    check(status == 200, "a guest saves like any player")
+
+    # A guest becomes an account and keeps its id and its saves
+    status, body = player("upgrade", {"email": "Hero@Example.com", "password": "a good password"}, guest)
+    check(status == 403 and body["error"] == "method_disabled", "an account needs email and password on")
+    method("email_password", True)
+    check(player("upgrade", {"email": "", "password": "a good password"}, guest)[1]["error"] == "invalid_email", "an upgrade needs an email")
+    check(player("upgrade", {"email": "hero@example.com", "password": "short"}, guest)[1]["error"] == "invalid_password", "and a good password")
+    check(player("upgrade", {"email": "hero@example.com", "password": "a good password"}, key)[0] == 401, "an upgrade needs the token of the guest")
+    status, body = player("upgrade", {"email": "Hero@Example.com", "password": "a good password"}, guest)
+    check(status == 200 and body["player"] == {"id": guest_id, "email": "hero@example.com", "guest": False}, f"the guest is an account now, got {status} {body}")
+    check(player("me", who=guest, verb="GET")[1]["player"]["guest"] is False, "its session goes on")
+    check(player("upgrade", {"email": "other@example.com", "password": "a good password"}, guest)[1]["error"] == "not_a_guest", "an account upgrades once")
+    status, body = player("login", {"email": "hero@example.com", "password": "a good password"})
+    check(status == 200 and body["player"]["id"] == guest_id, "it signs in with its email")
+    signed = {**key, "Authorization": f"Bearer {body['token']}"}
+    check(json.loads(call("POST", "/api/data/get", {"key": "level"}, extra=signed)[2])["entry"]["value"] == 7, "and finds what it saved as a guest")
+
+    other = player("guest", {})[1]
+    status, body = player("upgrade", {"email": "hero@example.com", "password": "a good password"}, {**key, "Authorization": f"Bearer {other['token']}"})
+    check(status == 409 and body["error"] == "email_taken", "an email is once in a game")
+
+    # The panel lists guests without an email
+    listing = json.loads(call("GET", f"/api/game/players?id={game_id}", cookie=owner)[2])
+    guests = [row for row in listing["players"] if row["guest"]]
+    check(listing["total"] == 3 and len(guests) == 2 and all(row["email"] is None for row in guests), f"the panel shows guests, got {listing}")
+    status, _, _ = call("POST", "/api/game/player/reset-password", {"gameId": game_id, "playerId": other["player"]["id"], "password": "a new password"}, cookie=owner)
+    check(status == 404, "a guest has no password to reset")
+
+    # Every connection has it
+    socket_client = Socket(game_key, module="auth")
+    reply = socket_client.call("auth.guest", {})
+    check(reply["status"] == 201 and reply["body"]["player"]["guest"] is True, f"a guest over a WebSocket, got {reply}")
+    socket_client.socket.close()
+
+    method("guest", False)
+    check(player("guest", {})[0] == 403, "guests off again")
+    check(player("me", who=signed, verb="GET")[0] == 200, "players that came as guests stay")
+
+
 def test_player_list():
     owner = new_account("list.owner@example.com")
     stranger = new_account("list.stranger@example.com")
@@ -1235,7 +1302,7 @@ def test_player_list():
     check(listing("&page=3")["players"] == [], "past the end")
 
     row = listing("&search=ALPHA")["players"][0]
-    check(sorted(row) == ["activeSessions", "createdAt", "email", "id", "lastSignInAt"], "a row has only these fields")
+    check(sorted(row) == ["activeSessions", "createdAt", "email", "guest", "id", "lastSignInAt"], "a row has only these fields")
     check(row["activeSessions"] == 1 and row["lastSignInAt"].endswith("Z"), "register counts as a sign in")
 
     check(listing("&search=beta_")["total"] == 1, "underscore is a letter in a search")
@@ -4164,6 +4231,7 @@ def main():
         test_cors()
         test_tokens()
         test_player_list()
+        test_guests()
         test_player_actions()
         test_sdk_access()
         test_player_data()

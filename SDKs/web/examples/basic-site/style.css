@@ -403,3 +403,15 @@ h2 small {
   font-size: 0.85rem;
   font-weight: 500;
 }
+
+.guest {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line, #e4dfd6);
+}
+
+#upgrade-form {
+  margin-top: 1rem;
+}

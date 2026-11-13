@@ -97,7 +97,7 @@ namespace
 
     json player_json(const Player &player)
     {
-        return {{"id", player.id}, {"email", player.email}};
+        return {{"id", player.id}, {"email", player.guest ? json(nullptr) : json(player.email)}, {"guest", player.guest}};
     }
 
     std::string text_field(const json &body, const char *name)
@@ -198,6 +198,68 @@ namespace
         anteiku::plugins::fire(access.game_id, "player.signed_in", player->id);
 
         return signed_in(*player, 200);
+    }
+
+    // A player without an account, the client keeps the token and comes back with it
+    Response guest(const GameAccess &access, const json &)
+    {
+        if (!access.guest)
+        {
+            return error_response(403, "method_disabled");
+        }
+
+        Player player = anteiku::players::create_guest(anteiku::db::thread_connection(), access.game_id);
+
+        anteiku::plugins::fire(access.game_id, "player.registered", player.id);
+
+        return signed_in(player, 201);
+    }
+
+    // A guest adds an email and a password and keeps its id, its saves and its files
+    Response upgrade(const GameAccess &access, const json &body, std::string_view token)
+    {
+        if (!access.email_password)
+        {
+            return error_response(403, "method_disabled");
+        }
+
+        Player player;
+
+        switch (anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player))
+        {
+        case anteiku::players::SessionState::Missing:
+            return error_response(401, "not_signed_in");
+        case anteiku::players::SessionState::Expired:
+            return error_response(401, "token_expired");
+        case anteiku::players::SessionState::Active:
+            break;
+        }
+
+        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
+        std::string password = text_field(body, "password");
+
+        if (email.empty())
+        {
+            return error_response(400, "invalid_email");
+        }
+
+        if (password.size() < kMinPasswordSize || password.size() > kMaxPasswordSize)
+        {
+            return error_response(400, "invalid_password");
+        }
+
+        switch (anteiku::players::upgrade_guest(anteiku::db::thread_connection(), access.game_id, player.id, email, password, player))
+        {
+        case anteiku::players::Upgrade::EmailTaken:
+            return error_response(409, "email_taken");
+        case anteiku::players::Upgrade::NotGuest:
+            return error_response(409, "not_a_guest");
+        case anteiku::players::Upgrade::Done:
+            break;
+        }
+
+        // The session that it has goes on, nothing to sign in again
+        return {.body = json{{"player", player_json(player)}}.dump()};
     }
 
     Response me(const GameAccess &access, std::string_view token)
@@ -495,6 +557,11 @@ void anteiku::players::add_routes(Router &router, const Config &config, SessionT
 
     add("POST", "/api/players/register", [](const Request &request) { return http_call(request, register_player); });
     add("POST", "/api/players/login", [](const Request &request) { return http_call(request, login); });
+    add("POST", "/api/players/guest", [](const Request &request) { return http_call(request, guest); });
+    add("POST", "/api/players/upgrade", [](const Request &request)
+    {
+        return http_call(request, [&request](const GameAccess &access, const json &body) { return upgrade(access, body, bearer_token(request)); });
+    });
     add("POST", "/api/players/logout", [](const Request &request) { return http_token_call(request, logout); });
     add("GET", "/api/players/me", [](const Request &request) { return http_token_call(request, me); });
     add("POST", "/api/link/session", [&config, &sessions](const Request &request) { return open_link(config, sessions, request); });
@@ -619,6 +686,16 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (method == "auth.login")
         {
             return reply(login(*access, values));
+        }
+
+        if (method == "auth.guest")
+        {
+            return reply(guest(*access, values));
+        }
+
+        if (method == "auth.upgrade")
+        {
+            return reply(upgrade(*access, values, token));
         }
 
         if (method == "auth.me")

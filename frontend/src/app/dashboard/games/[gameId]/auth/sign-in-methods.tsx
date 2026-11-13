@@ -9,12 +9,12 @@ import styles from "../game.module.css";
 
 type SignInMethodsProps = {
   gameId: string;
-  emailPassword: boolean;
+  methods: { emailPassword: boolean; guest: boolean };
 };
 
-export function SignInMethods({ gameId, emailPassword }: SignInMethodsProps) {
+export function SignInMethods({ gameId, methods }: SignInMethodsProps) {
   const router = useRouter();
-  const [active, setActive] = useState(emailPassword ? ["email_password"] : []);
+  const [active, setActive] = useState([...(methods.emailPassword ? ["email_password"] : []), ...(methods.guest ? ["guest"] : [])]);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [pending, setPending] = useState(false);

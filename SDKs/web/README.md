@@ -44,6 +44,8 @@ A browser can't open TCP or UDP sockets, so it stays on HTTP or moves to WebSock
 | --- | --- |
 | `auth.register(email, password)` | Creates a player and signs them in |
 | `auth.login(email, password)` | Signs a player in |
+| `auth.guest()` | Starts a player without an account, the game must have guests on in the panel. The player has `guest: true` and no email |
+| `auth.upgrade(email, password)` | Gives the guest of this device an email and a password, it keeps its id, its saves and its session. Needs email and password on too |
 | `auth.logout()` | Signs out, the device forgets the player even if the server can't be reached |
 | `auth.me()` | Asks the server who is signed in, it throws `token_expired` when the session is over |
 | `auth.expiresAt` | When the session ends, `null` if it never ends |

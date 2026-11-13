@@ -234,3 +234,30 @@ test("a refused call still says where the module wants the client", async () => 
   assert.equal(anteiku.preferredProtocol, "udp");
   anteiku.close();
 });
+
+test("a guest becomes an account and stays signed in", async () => {
+  const guest = { id: "7", email: null, guest: true };
+  const account = { id: "7", email: "hero@example.com", guest: false };
+  const { anteiku, server } = client({ "/api/players/guest": { status: 201, body: { player: guest, token: "g" } }, "/api/players/upgrade": { body: { player: account } } });
+  const seen = [];
+
+  anteiku.auth.onChange((current) => seen.push(current));
+
+  assert.deepEqual(await anteiku.auth.guest(), guest);
+  assert.equal(await anteiku.auth.token(), "g");
+
+  assert.deepEqual(await anteiku.auth.upgrade("hero@example.com", "secret pass"), account);
+  assert.equal(server.calls.at(-1).path, "/api/players/upgrade");
+  assert.equal(server.calls.at(-1).headers.Authorization, "Bearer g");
+  assert.deepEqual(JSON.parse(server.calls.at(-1).body), { email: "hero@example.com", password: "secret pass" });
+  assert.deepEqual(anteiku.auth.currentPlayer, account);
+  assert.equal(await anteiku.auth.token(), "g");
+  assert.deepEqual(seen.at(-1), account);
+});
+
+test("an upgrade needs a player", async () => {
+  const { anteiku, server } = client({});
+
+  await assert.rejects(anteiku.auth.upgrade("hero@example.com", "secret pass"), { code: "not_signed_in" });
+  assert.equal(server.calls.length, 0);
+});

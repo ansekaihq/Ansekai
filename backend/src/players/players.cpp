@@ -41,9 +41,10 @@ constexpr const char *kExpiredLife = "30 days";
 constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, false), COALESCE(m.mode, 'http'), "
                                           "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
                                           "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{{}}'), COALESCE(m.sdk_access, true), COALESCE(m.settings::text, '{{}}'), "
-                                          "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks), " ANTEIKU_GAME_STOPPED("g", "u") " "
+                                          "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks), " ANTEIKU_GAME_STOPPED("g", "u") ", COALESCE(guest.enabled, false) "
                                           "FROM games g JOIN users u ON u.id = g.owner_id "
                                           "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
+                                          "LEFT JOIN game_auth_methods guest ON guest.game_id = g.id AND guest.method = 'guest' "
                                           "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = $2 "
                                           "WHERE {}";
 
@@ -51,7 +52,8 @@ namespace
 {
     Player player_from(const Row &row)
     {
-        return {*row[0], *row[1], *row[2]};
+        // A guest has no email
+        return {*row[0], *row[1], row[2].value_or(""), !row[2].has_value()};
     }
 
     std::string to_hex(std::string_view data)
@@ -90,7 +92,11 @@ namespace
         // Work that learns its game from a key is counted for that game from now on
         anteiku::usage::cpu::charge(*row[0]);
 
-        return GameAccess{*row[0], *row[1] == "t", *row[2], *row[3], *row[4], *row[5], *row[6], *row[7] == "t", module, *row[8], *row[9] == "t", *row[10] == "t", *row[11] == "t"};
+        GameAccess access{*row[0], *row[1] == "t", *row[2], *row[3], *row[4], *row[5], *row[6], *row[7] == "t", module, *row[8], *row[9] == "t", *row[10] == "t", *row[11] == "t"};
+
+        access.guest = *row[12] == "t";
+
+        return access;
     }
 } // namespace
 
@@ -129,6 +135,45 @@ std::optional<Player> anteiku::players::create_player(Database &database, const 
         if (error.unique_violation())
         {
             return std::nullopt;
+        }
+
+        throw;
+    }
+}
+
+/**
+ * Create a guest of a game
+ */
+Player anteiku::players::create_guest(Database &database, const std::string &game_id)
+{
+    return player_from(database.query("INSERT INTO players (game_id) VALUES ($1) RETURNING id, game_id, email", {game_id}).front());
+}
+
+/**
+ * Give a guest an email and a password
+ */
+anteiku::players::Upgrade anteiku::players::upgrade_guest(Database &database, const std::string &game_id, const std::string &player_id, const std::string &email,
+                                                          const std::string &password, Player &player)
+{
+    try
+    {
+        auto rows = database.query("UPDATE players SET email = $3, password_hash = $4 WHERE id = $1 AND game_id = $2 AND email IS NULL RETURNING id, game_id, email",
+                                   {player_id, game_id, email, hash_password(password)});
+
+        if (rows.empty())
+        {
+            return Upgrade::NotGuest;
+        }
+
+        player = player_from(rows.front());
+
+        return Upgrade::Done;
+    }
+    catch (const DatabaseError &error)
+    {
+        if (error.unique_violation())
+        {
+            return Upgrade::EmailTaken;
         }
 
         throw;
@@ -214,7 +259,8 @@ PlayerPage anteiku::players::list_players(Database &database, const std::string 
 
     PlayerPage page;
 
-    page.total = std::stoi(*database.query("SELECT count(*) FROM players WHERE game_id = $1 AND email ILIKE $2", {game_id, pattern}).front()[0]);
+    // A guest has no email, an empty search still finds it
+    page.total = std::stoi(*database.query("SELECT count(*) FROM players WHERE game_id = $1 AND COALESCE(email, '') ILIKE $2", {game_id, pattern}).front()[0]);
 
     auto stats = database.query("SELECT count(*), count(*) FILTER (WHERE p.created_at > now() - interval '7 days'), "
                                 "count(*) FILTER (WHERE EXISTS (SELECT 1 FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now()))) "
@@ -227,13 +273,13 @@ PlayerPage anteiku::players::list_players(Database &database, const std::string 
 
     auto rows = database.query("SELECT p.id, p.email, " ANTEIKU_ISO_TIME("p.created_at") ", " ANTEIKU_ISO_TIME("p.last_sign_in_at") ", "
                                "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now())) "
-                               "FROM players p WHERE p.game_id = $1 AND p.email ILIKE $2 "
+                               "FROM players p WHERE p.game_id = $1 AND COALESCE(p.email, '') ILIKE $2 "
                                "ORDER BY p.created_at DESC, p.id LIMIT $3 OFFSET $4",
                                {game_id, pattern, std::to_string(limit), std::to_string(offset)});
 
     for (const Row &row : rows)
     {
-        page.players.push_back({*row[0], *row[1], *row[2], row[3].value_or(""), std::stoi(*row[4])});
+        page.players.push_back({*row[0], row[1].value_or(""), *row[2], row[3].value_or(""), std::stoi(*row[4])});
     }
 
     return page;
@@ -271,7 +317,8 @@ bool anteiku::players::reset_password(Database &database, const std::string &gam
 
     Transaction transaction(database);
 
-    if (database.query("UPDATE players SET password_hash = $1 WHERE id = $2 AND game_id = $3 RETURNING id", {hash, player_id, game_id}).empty())
+    // A guest has no email to sign in with, a password alone would be of no use
+    if (database.query("UPDATE players SET password_hash = $1 WHERE id = $2 AND game_id = $3 AND email IS NOT NULL RETURNING id", {hash, player_id, game_id}).empty())
     {
         return false;
     }

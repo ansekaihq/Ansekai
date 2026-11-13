@@ -4,7 +4,7 @@ A small game that uses every module of the web SDK. It needs no build tool.
 
 | File | What it shows |
 | --- | --- |
-| `app.js` | Connecting, sign in, sign up, sign out, a saved session and the connection of each module |
+| `app.js` | Connecting, sign in, sign up, playing as a guest and keeping its progress with an email, sign out, a saved session and the connection of each module |
 | `save.js` | Player Data: `list`, `set` with a version, `delete`, the public keys of another player, and `plugins.call` for digging and the shop |
 | `world.js` | Realtime Database: `subscribe` before anyone signs in, `get` and `list` with pages |
 | `lobby.js` | A shared path that players write to themselves, `set`, `delete` and live messages |
@@ -16,7 +16,7 @@ A small game that uses every module of the web SDK. It needs no build tool.
 ## Run it
 
 1. Start Anteiku, then create a game in the panel.
-2. In **Auth**, add the email and password method.
+2. In **Auth**, add the email and password method, and the guest method for **Play as a guest**.
 3. In **Realtime Database**, open the settings and add the rule `lobby` as **Shared** on the Paths tab.
 4. Add these values in the same module:
 
@@ -43,6 +43,8 @@ npm run example
 The port is 5173, `PORT=8080 npm run example` changes it.
 
 ## Things to try
+
+- Play as a guest, dig some gold, then add an email under **Your account**. Sign out and sign in with that email: the player id and the gold are the same.
 
 - Open **Run a plugin** and call `buy` with `{"item": "torch"}`. Try it in the panel undoes its changes, this one keeps them, so the gold changes in **Player Data** too.
 - Change `config/version` to `"1.1.0"` in the panel, the update banner shows up at once.

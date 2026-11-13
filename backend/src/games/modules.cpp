@@ -23,7 +23,7 @@ constexpr std::array<std::string_view, 6> kModules = {"auth", "data", "realtime"
 // A lost login or save can't be fixed by the next message, so these modules only take the guarantees that always arrive
 constexpr std::array<std::string_view, 2> kSafeDeliveries = {"reliable", "reliable_unordered"};
 
-constexpr std::array<std::string_view, 1> kAuthMethods = {"email_password"};
+constexpr std::array<std::string_view, 2> kAuthMethods = {"email_password", "guest"};
 // Only the SDKs that exist can be turned on, the engine ones come later
 constexpr std::array<std::string_view, 1> kSdks = {"web"};
 constexpr std::array<std::string_view, 4> kModes = {"http", "websocket", "tcp", "udp"};
@@ -177,9 +177,10 @@ bool anteiku::games::known_auth_method(std::string_view method)
 std::optional<GameDetail> anteiku::games::find_game(Database &database, const std::string &owner_id, const std::string &game_id)
 {
     auto rows = database.query("SELECT g.id, g.name, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
-                               "COALESCE(a.enabled, false), array_to_string(g.sdks, ',') "
+                               "COALESCE(a.enabled, false), array_to_string(g.sdks, ','), COALESCE(guest.enabled, false) "
                                "FROM games g "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
+                               "LEFT JOIN game_auth_methods guest ON guest.game_id = g.id AND guest.method = 'guest' "
                                "WHERE g.id = $1 AND g.owner_id = $2 AND g.deleted_at IS NULL",
                                {game_id, owner_id});
 
@@ -199,7 +200,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
     }
 
     return GameDetail{*row[0], *row[1], *row[2], *row[3], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"), module_config(database, game_id, "storage"), module_config(database, game_id, "cache"),
-                      tokens.type, tokens.days, public_key, *row[4] == "t", sdks_of(*row[5])};
+                      tokens.type, tokens.days, public_key, *row[4] == "t", sdks_of(*row[5]), *row[6] == "t"};
 }
 
 /**

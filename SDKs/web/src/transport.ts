@@ -58,6 +58,8 @@ type Route = { path: string; verb: "GET" | "POST" };
 const routes: Record<string, Route> = {
   "auth.register": { path: "/api/players/register", verb: "POST" },
   "auth.login": { path: "/api/players/login", verb: "POST" },
+  "auth.guest": { path: "/api/players/guest", verb: "POST" },
+  "auth.upgrade": { path: "/api/players/upgrade", verb: "POST" },
   "auth.logout": { path: "/api/players/logout", verb: "POST" },
   "auth.me": { path: "/api/players/me", verb: "GET" },
   "data.get": { path: "/api/data/get", verb: "POST" },

@@ -10,7 +10,8 @@ import { UserActions, type UserMenu } from "./user-actions";
 
 export type Player = {
   id: string;
-  email: string;
+  email: string; // A guest gets a name made from its id here
+  guest: boolean;
   createdAt: string;
   lastSignInAt: string | null;
   activeSessions: number;
@@ -70,7 +71,10 @@ export function UserList({ gameId }: { gameId: string }) {
           throw new Error(`Loading failed with ${response.status}`);
         }
 
-        setPage((await response.json()) as Page);
+        const answer = (await response.json()) as Omit<Page, "players"> & { players: (Omit<Player, "email"> & { email: string | null })[] };
+
+        // A guest has no email, the list names it by the start of its id
+        setPage({ ...answer, players: answer.players.map((player) => ({ ...player, email: player.email ?? `Guest ${player.id.slice(0, 8)}` })) });
         setFailed(false);
       })
       .catch((error: Error) => {

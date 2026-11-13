@@ -182,9 +182,12 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
           <button type="button" role="menuitem" onClick={copyId}>
             Copy User ID
           </button>
-          <button type="button" role="menuitem" onClick={() => ask("password")}>
-            Reset Password
-          </button>
+          {/* A guest has no email, a password alone would be of no use */}
+          {!menu.player.guest && (
+            <button type="button" role="menuitem" onClick={() => ask("password")}>
+              Reset Password
+            </button>
+          )}
           <button type="button" role="menuitem" onClick={() => ask("sessions")}>
             Reset Sessions
           </button>
