@@ -8,6 +8,7 @@ import { useRef, useState, type CSSProperties, type FormEvent, type PointerEvent
 import { Arrow } from "@/components/ui/arrow";
 import { planStats, type plans } from "@/lib/site-data";
 
+import { CardBrand, type Brand } from "./card-brand";
 import styles from "./checkout.module.css";
 
 type Plan = (typeof plans)[number];
@@ -36,8 +37,8 @@ function expiry(text: string) {
   return digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
 }
 
-// Only the name of the network, written out, no logo of anyone
-function brandOf(number: string) {
+// The network of a card from its first digits
+function brandOf(number: string): Brand {
   const digits = number.replace(/\D/g, "");
 
   if (/^4/.test(digits)) {
@@ -89,8 +90,8 @@ function expiryInFuture(text: string) {
 }
 
 // What is typed shows on the card, the rest stays as dots
-function shownNumber(number: string) {
-  const digits = number.replace(/\D/g, "").padEnd(16, "•");
+function shownNumber(number: string, brand: Brand) {
+  const digits = number.replace(/\D/g, "").padEnd(brand === "Amex" ? 15 : 16, "•");
 
   return digits.replace(/(.{4})(?=.)/g, "$1 ");
 }
@@ -198,9 +199,11 @@ export function CheckoutForm({ plan, current, gameCount }: CheckoutFormProps) {
                   <div className={styles.front}>
                     <div className={styles.cardTop}>
                       <span className={styles.chip} />
-                      <b className={styles.brand}>{brand}</b>
+                      <span className={styles.brand}>
+                        <CardBrand brand={brand} onCard />
+                      </span>
                     </div>
-                    <p className={styles.number}>{shownNumber(number)}</p>
+                    <p className={styles.number}>{shownNumber(number, brand)}</p>
                     <div className={styles.cardBottom}>
                       <span>
                         <small>Card holder</small>
@@ -232,7 +235,11 @@ export function CheckoutForm({ plan, current, gameCount }: CheckoutFormProps) {
                   <span>Card number</span>
                   <span className={styles.withBrand}>
                     <input value={number} required inputMode="numeric" autoComplete="cc-number" placeholder="1234 1234 1234 1234" onChange={(event) => setNumber(cardNumber(event.target.value))} />
-                    {brand && <em>{brand}</em>}
+                    {brand && (
+                      <em>
+                        <CardBrand brand={brand} />
+                      </em>
+                    )}
                   </span>
                 </label>
 

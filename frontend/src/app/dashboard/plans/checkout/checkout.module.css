@@ -114,6 +114,30 @@
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  height: 2rem;
+}
+
+.brand .mark {
+  height: 2rem;
+}
+
+.brand .visa {
+  height: 1.35rem;
+}
+
+.mark {
+  display: block;
+  width: auto;
+  height: 1.4rem;
+}
+
+.visa {
+  height: 1rem;
+}
+
+.wordmark {
   font-family: var(--display);
   font-size: 1.15rem;
   letter-spacing: 0.02em;
@@ -220,14 +244,21 @@
   position: absolute;
   top: 50%;
   right: 0.75rem;
-  padding: 0.2rem 0.6rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
-  color: var(--brand);
+  display: flex;
+  align-items: center;
+  height: 1.9rem;
+  padding: 0 0.55rem;
+  border-radius: 0.6rem;
+  background: var(--card);
+  box-shadow: 0 1px 3px rgba(23, 21, 31, 0.12);
+  color: var(--ink);
   font-size: 0.8rem;
   font-style: normal;
-  font-weight: 700;
   transform: translateY(-50%);
+}
+
+.withBrand em .wordmark {
+  font-size: 0.85rem;
 }
 
 .pair {
