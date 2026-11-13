@@ -1,17 +1,23 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 
 import { Logo } from "@/components/logo";
+import { Arrow } from "@/components/ui/arrow";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Segmented } from "@/components/ui/segmented";
+import { SideMenu } from "@/components/ui/side-menu";
 import { SwitchRow } from "@/components/ui/switch";
+import { toneOf } from "@/lib/format";
 import { dictionaries, languages, type Dictionary, type Language } from "@/lib/i18n";
 import { defaultContent, landingContent, sectionOrder, type LandingContent, type SectionId, type StoredContent } from "@/lib/landing";
 import { plans } from "@/lib/site-data";
 import type { AdminState, NetworkState } from "@/lib/site-fetch";
 
+import panel from "../dashboard/dashboard.module.css";
+import game from "../dashboard/games/[gameId]/game.module.css";
+import { DashboardNav } from "../dashboard/dashboard-nav";
+import { SignOutButton } from "../dashboard/sign-out-button";
 import styles from "./admin.module.css";
 
 type Tab = "setup" | "site" | "landing" | "network" | "users" | "observe";
@@ -47,6 +53,111 @@ type Account = {
   games: number;
   deletedGames: number;
 };
+
+type AccountMenu = { account: Account; x: number; y: number };
+
+const menuEdge = 8;
+
+// The menu of a row, like the menu of a player in a game: it opens at the pointer and stays inside the window
+function AccountActions({ menu, words, onClose, onPlan, onHold, onLift }: {
+  menu: AccountMenu;
+  words: Words;
+  onClose: () => void;
+  onPlan: (account: Account, plan: string) => void;
+  onHold: (account: Account, status: "suspended" | "banned") => void;
+  onLift: (account: Account) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const { account } = menu;
+  const held = account.status !== "active";
+
+  useLayoutEffect(() => {
+    const node = box.current;
+
+    if (!node) {
+      return;
+    }
+
+    const size = node.getBoundingClientRect();
+
+    node.style.left = `${Math.max(menuEdge, Math.min(menu.x, window.innerWidth - size.width - menuEdge))}px`;
+    node.style.top = `${Math.max(menuEdge, Math.min(menu.y, window.innerHeight - size.height - menuEdge))}px`;
+    node.querySelector("button")?.focus({ preventScroll: true });
+  }, [menu]);
+
+  useEffect(() => {
+    const close = (event: Event) => {
+      if (!(event.target instanceof Node) || !box.current?.contains(event.target)) {
+        onClose();
+      }
+    };
+    const key = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", onClose);
+    window.addEventListener("keydown", key);
+
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("keydown", key);
+    };
+  }, [onClose]);
+
+  return (
+    <div ref={box} className={game.rowActions} role="menu" aria-label={words.actionsFor.replace("{name}", account.displayName || account.username)} style={{ left: menu.x, top: menu.y }}>
+      <small className={styles.menuLabel}>{words.planLabel}</small>
+      {plans.map((plan) => (
+        <button
+          key={plan.id}
+          className={styles.menuChoice}
+          type="button"
+          role="menuitemradio"
+          aria-checked={account.plan === plan.id}
+          onClick={() => {
+            onClose();
+            if (account.plan !== plan.id) {
+              onPlan(account, plan.id);
+            }
+          }}
+        >
+          {plan.name}
+          <span aria-hidden="true">{account.plan === plan.id ? "✓" : ""}</span>
+        </button>
+      ))}
+      <hr />
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onClose();
+          void navigator.clipboard.writeText(account.id).catch(() => {});
+        }}
+      >
+        {words.copyId}
+      </button>
+      {!account.isAdmin && !held && (
+        <>
+          <button type="button" role="menuitem" onClick={() => (onClose(), onHold(account, "suspended"))}>
+            {words.suspend}
+          </button>
+          <button className={game.danger} type="button" role="menuitem" onClick={() => (onClose(), onHold(account, "banned"))}>
+            {words.ban}
+          </button>
+        </>
+      )}
+      {held && (
+        <button type="button" role="menuitem" onClick={() => (onClose(), onLift(account))}>
+          {words.lift}
+        </button>
+      )}
+    </div>
+  );
+}
+
+type UserPage = { users: Account[]; total: number; perPage: number; stats?: { accounts: number; held: number; newThisWeek: number; games: number } };
 
 const holdDays = [1, 7, 30, null] as const; // Null holds for good
 
@@ -262,40 +373,42 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
         </p>
       )}
 
-      <h2 className={styles.subtitle}>{words.members}</h2>
-      {note && (
-        <p className={styles.hint} role="status">
-          {note}
-        </p>
-      )}
-      <ul className={styles.sections}>
-        {network.members.map((member) => (
-          <li key={member.name} className={`${styles.section} ${styles.member}`}>
-            <div>
-              <b>{member.name}</b>
-              <small>
-                {member.region ? `${member.region} · ` : ""}
-                {member.name === network.name ? `${words.thisServer} · ` : ""}
-                {words.joined} {new Date(member.joinedAt).toLocaleDateString(language)}
-                {member.software ? ` · v${member.software}` : ""}
-                {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
-              </small>
-              {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
-            </div>
-            <span className={styles.badges}>
-              <span className={styles.health} data-status={member.status}>
-                {words.statuses[member.status] ?? member.status}
+      <section className={styles.membersCard}>
+        <h2>{words.members}</h2>
+        {note && (
+          <p className={styles.hint} role="status">
+            {note}
+          </p>
+        )}
+        <ul className={styles.sections}>
+          {network.members.map((member) => (
+            <li key={member.name} className={`${styles.section} ${styles.member}`}>
+              <div>
+                <b>{member.name}</b>
+                <small>
+                  {member.region ? `${member.region} · ` : ""}
+                  {member.name === network.name ? `${words.thisServer} · ` : ""}
+                  {words.joined} {new Date(member.joinedAt).toLocaleDateString(language)}
+                  {member.software ? ` · v${member.software}` : ""}
+                  {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
+                </small>
+                {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
+              </div>
+              <span className={styles.badges}>
+                <span className={styles.health} data-status={member.status}>
+                  {words.statuses[member.status] ?? member.status}
+                </span>
+                <span className={member.role === "main" ? styles.roleMain : styles.roleNode}>{words.roles[member.role] ?? member.role}</span>
+                {member.name !== network.name && (
+                  <button className={styles.removeMember} type="button" onClick={() => setAsking({ kind: "remove", name: member.name })}>
+                    {words.remove}
+                  </button>
+                )}
               </span>
-              <span className={member.role === "main" ? styles.roleMain : styles.roleNode}>{words.roles[member.role] ?? member.role}</span>
-              {member.name !== network.name && (
-                <button className={styles.removeMember} type="button" onClick={() => setAsking({ kind: "remove", name: member.name })}>
-                  {words.remove}
-                </button>
-              )}
-            </span>
-          </li>
-        ))}
-      </ul>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {asking && (
         <ConfirmDialog
@@ -317,19 +430,26 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   const modal = useRef<HTMLDialogElement>(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-  const [list, setList] = useState<{ users: Account[]; total: number; perPage: number } | null>(null);
+  const [list, setList] = useState<UserPage | null>(null);
   const [version, setVersion] = useState(0);
   const [holding, setHolding] = useState<{ account: Account; status: "suspended" | "banned" } | null>(null);
   const [days, setDays] = useState<number | null>(7);
   const [reason, setReason] = useState("");
   const [failed, setFailed] = useState(false);
   const [planFailed, setPlanFailed] = useState(false);
+  const [menu, setMenu] = useState<AccountMenu | null>(null);
+
+  function openMenu(event: MouseEvent, account: Account) {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ account, x: event.clientX, y: event.clientY });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       fetch(`/api/admin/users?${new URLSearchParams({ search, page: String(page) })}`, { headers: { "X-Anteiku-Admin": adminPath }, signal: controller.signal })
-        .then((response) => (response.ok ? (response.json() as Promise<{ users: Account[]; total: number; perPage: number }>) : null))
+        .then((response) => (response.ok ? (response.json() as Promise<UserPage>) : null))
         .then((body) => body && setList(body))
         .catch(() => {});
     }, 200);
@@ -389,86 +509,137 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   }
 
   const pages = list ? Math.max(1, Math.ceil(list.total / list.perPage)) : 1;
+  const first = list && list.users.length > 0 ? page * list.perPage + 1 : 0;
+  const last = list ? first + list.users.length - 1 : 0;
+  const stats = list?.stats;
 
   return (
     <>
-      <input className={styles.search} type="search" value={search} placeholder={words.searchUsers} aria-label={words.searchUsers} onChange={(event) => {
-        setSearch(event.target.value);
-        setPage(0);
-      }} />
+      <dl className={`${game.stats} ${game.statsFour}`}>
+        {(
+          [
+            [stats?.accounts, words.statAccounts],
+            [stats?.newThisWeek, words.statNew],
+            [stats?.held, words.statHeld],
+            [stats?.games, words.statGames],
+          ] as const
+        ).map(([value, label]) => (
+          <div key={label}>
+            <dd>{value ?? "–"}</dd>
+            <dt>{label}</dt>
+          </div>
+        ))}
+      </dl>
 
-      {list && list.users.length === 0 && <p className={styles.note}>{words.noUsers}</p>}
-      {planFailed && (
-        <p className={styles.problem} role="alert">
-          {words.planFailed}
-        </p>
-      )}
-
-      {list && list.users.length > 0 && (
-        <ul className={styles.sections}>
-          {list.users.map((account) => (
-            <li key={account.id} className={`${styles.section} ${styles.member}`}>
-              <div>
-                <b>{account.displayName || account.username}</b>
-                <small>
-                  {account.email || account.username} · {account.plan} · {words.gamesCount.replace("{count}", String(account.games))}
-                  {account.deletedGames > 0 ? ` · ${words.deletedCount.replace("{count}", String(account.deletedGames))}` : ""}
-                </small>
-                {account.status !== "active" && (
-                  <small className={styles.problem}>
-                    {words.userStatuses[account.status]}{" "}
-                    {account.statusUntil
-                      ? words.holdUntil.replace("{date}", new Date(account.statusUntil).toLocaleDateString(language))
-                      : words.holdForGood}
-                    {account.statusReason ? ` · ${account.statusReason}` : ""}
-                  </small>
-                )}
-              </div>
-
-              <span className={styles.badges}>
-                <select className={styles.planSelect} aria-label={words.planOf.replace("{name}", account.displayName || account.username)} value={account.plan} onChange={(event) => void givePlan(account, event.target.value)}>
-                  {plans.map((plan) => (
-                    <option key={plan.id} value={plan.id}>
-                      {plan.name}
-                    </option>
-                  ))}
-                </select>
-                <span className={styles.health} data-status={account.status === "active" ? "alive" : account.status === "suspended" ? "suspect" : "dead"}>
-                  {words.userStatuses[account.status]}
-                </span>
-                {!account.isAdmin && account.status === "active" && (
-                  <>
-                    <button className={styles.userAction} type="button" onClick={() => startHold(account, "suspended")}>
-                      {words.suspend}
-                    </button>
-                    <button className={styles.removeMember} type="button" onClick={() => startHold(account, "banned")}>
-                      {words.ban}
-                    </button>
-                  </>
-                )}
-                {account.status !== "active" && (
-                  <button className={styles.userAction} type="button" onClick={() => void change(account, "active", null, "")}>
-                    {words.lift}
-                  </button>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {pages > 1 && (
-        <div className={styles.pager}>
-          <button className={styles.add} type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
-            {words.previous}
-          </button>
-          <span>
-            {page + 1} / {pages}
-          </span>
-          <button className={styles.add} type="button" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
-            {words.next}
-          </button>
+      <section className={game.card}>
+        <div className={game.searchBox}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            type="search"
+            value={search}
+            placeholder={words.searchUsers}
+            aria-label={words.searchUsers}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(0);
+            }}
+          />
         </div>
+
+        {planFailed && (
+          <p className={game.error} role="alert">
+            {words.planFailed}
+          </p>
+        )}
+
+        {!list && (
+          <ul className={game.userList} aria-hidden="true">
+            {Array.from({ length: 4 }, (_, index) => (
+              <li key={index} className={game.skeleton} />
+            ))}
+          </ul>
+        )}
+
+        {list && list.users.length === 0 && <p className={game.none}>{words.noUsers}</p>}
+
+        {list && list.users.length > 0 && (
+          <>
+            <ul className={game.userList} aria-label={words.users}>
+              {list.users.map((account) => {
+                const name = account.displayName || account.username;
+                const held = account.status !== "active";
+
+                return (
+                  <li key={account.id} className={`${game.userRow} ${styles.accountRow}`} onContextMenu={(event) => openMenu(event, account)}>
+                    <span className={game.avatar} style={{ background: toneOf(name) }} aria-hidden="true">
+                      {name[0]?.toUpperCase()}
+                    </span>
+
+                    <span className={game.userMain}>
+                      <b>
+                        {name}
+                        {account.isAdmin && <em className={styles.adminTag}>{words.adminTag}</em>}
+                      </b>
+                      <small>
+                        {account.email || account.username} · {words.joinedOn.replace("{date}", new Date(account.createdAt).toLocaleDateString(language, { day: "numeric", month: "short", year: "numeric" }))}
+                      </small>
+                      {held && (
+                        <small className={styles.holdNote}>
+                          {account.statusUntil ? words.holdUntil.replace("{date}", new Date(account.statusUntil).toLocaleDateString(language)) : words.holdForGood}
+                          {account.statusReason ? ` · ${account.statusReason}` : ""}
+                        </small>
+                      )}
+                    </span>
+
+                    <span className={game.userSeen}>
+                      <small>{words.gamesLabel}</small>
+                      {account.games}
+                      {account.deletedGames > 0 && <small>{words.deletedCount.replace("{count}", String(account.deletedGames))}</small>}
+                    </span>
+
+                    <span className={styles.planTag}>{plans.find((plan) => plan.id === account.plan)?.name ?? account.plan}</span>
+
+                    <span className={`${game.status} ${held ? (account.status === "banned" ? styles.statusBanned : styles.statusHeld) : game.statusOn}`}>
+                      <i aria-hidden="true" />
+                      {words.userStatuses[account.status]}
+                    </span>
+
+                    <button className={game.rowMenu} type="button" aria-label={words.actionsFor.replace("{name}", name)} aria-haspopup="menu" onClick={(event) => openMenu(event, account)}>
+                      ⋯
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className={game.pager}>
+              <span>{words.shown.replace("{first}", String(first)).replace("{last}", String(last)).replace("{total}", String(list.total))}</span>
+
+              <div>
+                <button type="button" aria-label={words.previous} disabled={page === 0} onClick={() => setPage(page - 1)}>
+                  <Arrow />
+                </button>
+                <button type="button" aria-label={words.next} disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
+                  <Arrow to="right" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+
+      {menu && (
+        <AccountActions
+          menu={menu}
+          words={words}
+          onClose={() => setMenu(null)}
+          onPlan={(account, plan) => void givePlan(account, plan)}
+          onHold={startHold}
+          onLift={(account) => void change(account, "active", null, "")}
+        />
       )}
 
       <dialog ref={modal} className={styles.holdModal} aria-labelledby="hold-title">
@@ -614,39 +785,41 @@ function Observe({ adminPath, words, language }: { adminPath: string; words: Wor
         </section>
       </div>
 
-      <h2 className={styles.subtitle}>{words.members}</h2>
-      <ul className={styles.sections}>
-        {seen.members.map((member) => (
-          <li key={member.name} className={`${styles.section} ${styles.member}`}>
-            <div>
-              <b>{member.name}</b>
-              <small>
-                {member.region} · {words.gamesOn.replace("{count}", String(member.games))}
-                {member.software ? ` · v${member.software}` : ""}
-                {member.self ? ` · ${words.thisServer}` : ""}
-              </small>
-              {!member.self && (
+      <section className={styles.membersCard}>
+        <h2>{words.members}</h2>
+        <ul className={styles.sections}>
+          {seen.members.map((member) => (
+            <li key={member.name} className={`${styles.section} ${styles.member}`}>
+              <div>
+                <b>{member.name}</b>
                 <small>
-                  {member.calls
-                    ? words.callsOf
-                        .replace("{calls}", String(member.calls.total))
-                        .replace("{failed}", String(member.calls.failed))
-                        .replace("{average}", String(member.calls.averageMs))
-                    : words.noCalls}
+                  {member.region} · {words.gamesOn.replace("{count}", String(member.games))}
+                  {member.software ? ` · v${member.software}` : ""}
+                  {member.self ? ` · ${words.thisServer}` : ""}
                 </small>
-              )}
-              {member.calls && member.calls.leftAlone > 0 && (
-                <small className={styles.problem}>{words.leftAlone.replace("{seconds}", String(member.calls.leftAlone))}</small>
-              )}
-            </div>
-            <span className={styles.badges}>
-              <span className={styles.health} data-status={member.status}>
-                {words.statuses[member.status] ?? member.status}
+                {!member.self && (
+                  <small>
+                    {member.calls
+                      ? words.callsOf
+                          .replace("{calls}", String(member.calls.total))
+                          .replace("{failed}", String(member.calls.failed))
+                          .replace("{average}", String(member.calls.averageMs))
+                      : words.noCalls}
+                  </small>
+                )}
+                {member.calls && member.calls.leftAlone > 0 && (
+                  <small className={styles.problem}>{words.leftAlone.replace("{seconds}", String(member.calls.leftAlone))}</small>
+                )}
+              </div>
+              <span className={styles.badges}>
+                <span className={styles.health} data-status={member.status}>
+                  {words.statuses[member.status] ?? member.status}
+                </span>
               </span>
-            </span>
-          </li>
-        ))}
-      </ul>
+            </li>
+          ))}
+        </ul>
+      </section>
     </>
   );
 }
@@ -721,177 +894,181 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
   }
 
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
+    <div className={panel.page}>
+      <header className={panel.header}>
         <Logo href="/dashboard" />
-        {/* Two pages, so moving between them gets the same transition as the rest of the site */}
-        <nav className={styles.tabs} aria-label={words.title}>
-          <Link href={`/${state.adminPath}/setup`} aria-current={tab === "setup" ? "page" : undefined}>
-            {words.setup}
-          </Link>
-          <Link href={`/${state.adminPath}`} aria-current={tab === "site" ? "page" : undefined}>
-            {words.site}
-          </Link>
-          <Link href={`/${state.adminPath}/landing`} aria-current={tab === "landing" ? "page" : undefined}>
-            {words.landing}
-          </Link>
-          <Link href={`/${state.adminPath}/network`} aria-current={tab === "network" ? "page" : undefined}>
-            {words.network}
-          </Link>
-          <Link href={`/${state.adminPath}/users`} aria-current={tab === "users" ? "page" : undefined}>
-            {words.users}
-          </Link>
-          <Link href={`/${state.adminPath}/observe`} aria-current={tab === "observe" ? "page" : undefined}>
-            {words.observe}
-          </Link>
-        </nav>
-        <Link className={styles.back} href="/dashboard">
-          {dictionaries[settings.language].dashboard.games}
-        </Link>
+        <DashboardNav words={dictionaries[settings.language].dashboard} adminPath={state.adminPath} plans={!settings.unlimited} />
+        <SignOutButton label={dictionaries[settings.language].dashboard.signOut} />
       </header>
 
-      <main className={styles.main}>
-        <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : words.title}</h1>
-        <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : words.text}</p>
+      <main className={panel.main}>
+        <div className={styles.shell}>
+          <SideMenu
+            label={words.title}
+            back={{ href: "/dashboard", label: dictionaries[settings.language].dashboard.games }}
+            groups={[
+              {
+                items: [
+                  { href: `/${state.adminPath}`, icon: "site", label: words.site, exact: true },
+                  { href: `/${state.adminPath}/setup`, icon: "setup", label: words.setup },
+                  { href: `/${state.adminPath}/landing`, icon: "landing", label: words.landing },
+                ],
+              },
+              {
+                label: words.serverGroup,
+                items: [
+                  { href: `/${state.adminPath}/network`, icon: "network", label: words.network },
+                  { href: `/${state.adminPath}/users`, icon: "users", label: words.users },
+                  { href: `/${state.adminPath}/observe`, icon: "observe", label: words.observe },
+                ],
+              },
+            ]}
+          />
 
-        {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
-        {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
+          <div className={styles.content}>
+            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : words.site}</h1>
+            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : words.text}</p>
 
-        {tab === "setup" && (
-          <section className={styles.card}>
-            <div className={styles.inline}>
-              <b>{words.language}</b>
-              <Segmented label={words.language} value={settings.language} options={languages} onChange={(language) => setSettings({ ...settings, language })} />
-            </div>
+            {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
+            {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
 
-            <h2>{words.access}</h2>
-            <Segmented
-              label={words.access}
-              value={settings.public ? "public" : "local"}
-              options={[
-                { id: "local", label: words.local },
-                { id: "public", label: words.public },
-              ]}
-              onChange={(value) => setSettings({ ...settings, public: value === "public" })}
-            />
-            <SwitchRow label={words.landingSwitch} checked={settings.landing} onChange={(checked) => setSettings({ ...settings, landing: checked })} />
+            {tab === "setup" && (
+              <section className={styles.card}>
+                <div className={styles.inline}>
+                  <b>{words.language}</b>
+                  <Segmented label={words.language} value={settings.language} options={languages} onChange={(language) => setSettings({ ...settings, language })} />
+                </div>
 
-            <label className={styles.field}>
-              <span>{words.region}</span>
-              <input value={server.region} maxLength={40} onChange={(event) => setServer({ ...server, region: event.target.value })} />
-              <small className={styles.hint}>{words.regionHint}</small>
-            </label>
+                <h2>{words.access}</h2>
+                <Segmented
+                  label={words.access}
+                  value={settings.public ? "public" : "local"}
+                  options={[
+                    { id: "local", label: words.local },
+                    { id: "public", label: words.public },
+                  ]}
+                  onChange={(value) => setSettings({ ...settings, public: value === "public" })}
+                />
+                <SwitchRow label={words.landingSwitch} checked={settings.landing} onChange={(checked) => setSettings({ ...settings, landing: checked })} />
 
-            <label className={styles.field}>
-              <span>{words.serverName}</span>
-              <input value={server.name} disabled={state.nameLocked} spellCheck={false} onChange={(event) => setServer({ ...server, name: event.target.value })} />
-              <small className={styles.hint}>{state.nameLocked ? words.nameLocked : words.serverNameHint}</small>
-            </label>
+                <label className={styles.field}>
+                  <span>{words.region}</span>
+                  <input value={server.region} maxLength={40} onChange={(event) => setServer({ ...server, region: event.target.value })} />
+                  <small className={styles.hint}>{words.regionHint}</small>
+                </label>
 
-            <div className={styles.address}>
-              <b>{words.role}</b>
-              <p className={styles.hint}>{words.roleMain}</p>
-            </div>
+                <label className={styles.field}>
+                  <span>{words.serverName}</span>
+                  <input value={server.name} disabled={state.nameLocked} spellCheck={false} onChange={(event) => setServer({ ...server, name: event.target.value })} />
+                  <small className={styles.hint}>{state.nameLocked ? words.nameLocked : words.serverNameHint}</small>
+                </label>
 
-            <div className={styles.saveRow}>
-              <button className="button" type="button" disabled={status === "saving"} onClick={() => void saveSetup()}>
-                {status === "saving" ? words.saving : words.save}
-              </button>
-              <span role="status">{status === "saved" ? words.saved : status === "failed" ? (problem ?? words.failed) : ""}</span>
-            </div>
-          </section>
-        )}
+                <div className={styles.address}>
+                  <b>{words.role}</b>
+                  <p className={styles.hint}>{words.roleMain}</p>
+                </div>
 
-        {tab === "network" && network && <Network network={network} adminPath={state.adminPath} words={words} language={settings.language} />}
+                <div className={styles.saveRow}>
+                  <button className="button" type="button" disabled={status === "saving"} onClick={() => void saveSetup()}>
+                    {status === "saving" ? words.saving : words.save}
+                  </button>
+                  <span role="status">{status === "saved" ? words.saved : status === "failed" ? (problem ?? words.failed) : ""}</span>
+                </div>
+              </section>
+            )}
 
-        {tab === "site" && (
-          <section className={styles.card}>
-            {(
-              [
-                ["signIn", words.signIn, words.signInText],
-                ["signUp", words.signUp, words.signUpText],
-                ["unlimited", words.unlimited, words.unlimitedText],
-              ] as const
-            ).map(([key, label, text]) => (
-              <SwitchRow key={key} label={label} text={text} checked={settings[key]} onChange={(checked) => setSettings({ ...settings, [key]: checked })} />
-            ))}
+            {tab === "network" && network && <Network network={network} adminPath={state.adminPath} words={words} language={settings.language} />}
 
-            <div className={styles.address}>
-              <b>{words.address}</b>
-              <code>/{state.adminPath}</code>
-            </div>
+            {tab === "site" && (
+              <section className={styles.card}>
+                {(
+                  [
+                    ["signIn", words.signIn, words.signInText],
+                    ["signUp", words.signUp, words.signUpText],
+                    ["unlimited", words.unlimited, words.unlimitedText],
+                  ] as const
+                ).map(([key, label, text]) => (
+                  <SwitchRow key={key} label={label} text={text} checked={settings[key]} onChange={(checked) => setSettings({ ...settings, [key]: checked })} />
+                ))}
 
-            <div className={styles.saveRow}>
-              <button className="button" type="button" disabled={status === "saving"} onClick={() => void post("settings", settings)}>
-                {status === "saving" ? words.saving : words.save}
-              </button>
-              <span role="status">
-                {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
-              </span>
-            </div>
-          </section>
-        )}
+                <div className={styles.address}>
+                  <b>{words.address}</b>
+                  <code>/{state.adminPath}</code>
+                </div>
 
-        {tab === "landing" && !settings.landing && <p className={styles.note}>{words.landingOff}</p>}
+                <div className={styles.saveRow}>
+                  <button className="button" type="button" disabled={status === "saving"} onClick={() => void post("settings", settings)}>
+                    {status === "saving" ? words.saving : words.save}
+                  </button>
+                  <span role="status">
+                    {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
+                  </span>
+                </div>
+              </section>
+            )}
 
-        {tab === "landing" && settings.landing && (
-          <>
-            <div className={styles.toolbar}>
-              <div className={styles.inline}>
-                <b>{words.editing}</b>
-                <Segmented label={words.editing} value={editing} options={languages} onChange={switchLanguage} />
-              </div>
+            {tab === "landing" && !settings.landing && <p className={styles.note}>{words.landingOff}</p>}
 
-              <span role="status">
-                {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
-              </span>
+            {tab === "landing" && settings.landing && (
+              <>
+                <div className={styles.toolbar}>
+                  <div className={styles.inline}>
+                    <b>{words.editing}</b>
+                    <Segmented label={words.editing} value={editing} options={languages} onChange={switchLanguage} />
+                  </div>
 
-              <button className="button" type="button" disabled={status === "saving"} onClick={() => void saveContent()}>
-                {status === "saving" ? words.saving : words.save}
-              </button>
-            </div>
+                  <span role="status">
+                    {status === "saved" ? words.saved : status === "failed" ? words.failed : ""}
+                  </span>
 
-            <ol className={styles.sections}>
-              {sectionOrder.map((id) => {
-                const section = content[id];
-                const expanded = open === id;
-                const name = words.sections[id] ?? id;
+                  <button className="button" type="button" disabled={status === "saving"} onClick={() => void saveContent()}>
+                    {status === "saving" ? words.saving : words.save}
+                  </button>
+                </div>
 
-                return (
-                  <li key={id} className={`${styles.section} ${expanded ? styles.opened : ""}`}>
-                    <div className={styles.sectionHead}>
-                      <button className={styles.expand} type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : id)}>
-                        <b>{name}</b>
-                        <small>{section.visible ? previewOf(section as unknown as Json) : words.hidden}</small>
-                      </button>
+                <ol className={styles.sections}>
+                  {sectionOrder.map((id) => {
+                    const section = content[id];
+                    const expanded = open === id;
+                    const name = words.sections[id] ?? id;
 
-                      <button
-                        className={styles.toggle}
-                        type="button"
-                        role="switch"
-                        aria-checked={section.visible}
-                        aria-label={`${name}: ${words.visible}`}
-                        title={section.visible ? words.visible : words.hidden}
-                        onClick={() => changeSection(id, { ...section, visible: !section.visible } as Json)}
-                      >
-                        <i />
-                      </button>
-                    </div>
+                    return (
+                      <li key={id} className={`${styles.section} ${expanded ? styles.opened : ""}`}>
+                        <div className={styles.sectionHead}>
+                          <button className={styles.expand} type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : id)}>
+                            <b>{name}</b>
+                            <small>{section.visible ? previewOf(section as unknown as Json) : words.hidden}</small>
+                          </button>
 
-                    {expanded && (
-                      <div className={styles.sectionBody}>
-                        <Field name="" value={section as unknown as Json} words={words} onChange={(value) => changeSection(id, value)} />
-                        <button className={styles.reset} type="button" onClick={() => changeSection(id, { ...defaultContent[editing][id], visible: section.visible } as unknown as Json)}>
-                          {words.reset}
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          </>
-        )}
+                          <button
+                            className={styles.toggle}
+                            type="button"
+                            role="switch"
+                            aria-checked={section.visible}
+                            aria-label={`${name}: ${words.visible}`}
+                            title={section.visible ? words.visible : words.hidden}
+                            onClick={() => changeSection(id, { ...section, visible: !section.visible } as Json)}
+                          >
+                            <i />
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <div className={styles.sectionBody}>
+                            <Field name="" value={section as unknown as Json} words={words} onChange={(value) => changeSection(id, value)} />
+                            <button className={styles.reset} type="button" onClick={() => changeSection(id, { ...defaultContent[editing][id], visible: section.visible } as unknown as Json)}>
+                              {words.reset}
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              </>
+            )}
+          </div>
+        </div>
       </main>
     </div>
   );

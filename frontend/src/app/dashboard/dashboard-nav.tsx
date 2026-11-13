@@ -19,7 +19,7 @@ export function DashboardNav({ words, adminPath, plans = true }: { words: Dictio
   return (
     <nav className={styles.nav} aria-label="Panel">
       {links.map((link) => (
-        <Link key={link.href} href={link.href} aria-current={pathname === link.href ? "page" : undefined}>
+        <Link key={link.href} href={link.href} aria-current={pathname === link.href || (link.href !== "/dashboard" && pathname.startsWith(`${link.href}/`)) ? "page" : undefined}>
           {link.label}
         </Link>
       ))}

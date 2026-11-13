@@ -1,56 +1,33 @@
-.page {
-  min-height: 100dvh;
-  background: var(--page);
+/* The same frame as the pages of a game: the menu on the left, the page on the right */
+.shell {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
 }
 
-.header {
-  display: flex;
-  gap: 1.2rem;
-  align-items: center;
-  padding: 1.1rem clamp(1.1rem, 4vw, 3rem);
-}
-
-.tabs {
-  display: flex;
-  flex: 1;
-  gap: 0.25rem;
-}
-
-/* The same pills as the menu of the panel */
-.tabs a,
-.back {
-  padding: 0.45rem 1rem;
-  border-radius: 999px;
-  color: var(--ink-soft);
-  font-weight: 600;
-  text-decoration: none;
-  transition: background 200ms ease, color 200ms ease;
-}
-
-.tabs a:hover,
-.back:hover {
-  color: var(--ink);
-}
-
-.tabs a[aria-current="page"] {
-  background: var(--card);
-  color: var(--ink);
-}
-
-.main {
-  width: min(100% - 2rem, 54rem);
-  margin: 0 auto;
-  padding: 1rem 0 4rem;
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .title {
-  font-family: var(--display);
-  font-size: clamp(2.2rem, 5vw, 3rem);
+  font-size: clamp(2.4rem, 5vw, 3.5rem);
 }
 
 .lead {
-  margin: 0.2rem 0 1.5rem;
+  margin-top: -0.75rem;
   color: var(--ink-soft);
+  font-size: 1.05rem;
+}
+
+@media (max-width: 760px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .card {
@@ -62,7 +39,7 @@
 }
 
 .card h2 {
-  font-size: 1.1rem;
+  font-size: 1.4rem;
 }
 
 /* The same switch as the settings of a module */
@@ -252,25 +229,21 @@
 
 .observeGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: 0.8rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
 }
 
 .observeCard {
   display: grid;
   align-content: start;
   gap: 0.5rem;
-  padding: 1.2rem 1.3rem;
-  border-radius: 1.5rem;
+  padding: 1.5rem;
+  border-radius: 2rem;
   background: var(--card);
 }
 
 .observeCard h2 {
-  color: var(--ink-soft);
-  font-size: 0.85rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 1.4rem;
 }
 
 .observeCard .hint {
@@ -314,18 +287,6 @@
 .search:focus {
   outline: none;
   box-shadow: 0 0 0 2px var(--brand);
-}
-
-.planSelect {
-  padding: 0.25rem 0.6rem;
-  border: 0;
-  border-radius: 999px;
-  background: var(--page);
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.82rem;
-  font-weight: 700;
-  cursor: pointer;
 }
 
 .userAction {
@@ -610,22 +571,114 @@
 }
 
 @media (max-width: 560px) {
-  .header {
-    flex-wrap: wrap;
-  }
-
   .group {
     grid-template-columns: minmax(0, 1fr);
   }
-
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tabs a,
-  .back,
   .expand,
   .toggle,
   .toggle i {
     transition: none;
   }
+}
+
+/* A row of the account list: the same row as the players of a game, with the plan, the hold and its buttons */
+.accountRow {
+  grid-template-columns: 2.75rem minmax(0, 1fr) 4.5rem 4.5rem 7.5rem 2rem;
+}
+
+.adminTag {
+  margin-left: 0.45rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--brand);
+  font-size: 0.72rem;
+  font-style: normal;
+  font-weight: 700;
+  vertical-align: 0.1em;
+}
+
+.holdNote {
+  color: #b5462f !important;
+}
+
+.statusHeld {
+  background: #fbeccb;
+  color: #7a5200;
+}
+
+.statusBanned {
+  background: #fbe1e5;
+  color: #c2334d;
+}
+
+@media (max-width: 760px) {
+  .accountRow {
+    grid-template-columns: 2.75rem minmax(0, 1fr) 2rem;
+  }
+
+  .accountRow > :nth-child(3),
+  .accountRow > :nth-child(4),
+  .accountRow > :nth-child(5) {
+    display: none;
+  }
+}
+
+/* The members of the network sit in a card like every list of the panel */
+.membersCard {
+  padding: 1.5rem;
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.membersCard h2 {
+  margin-bottom: 0.6rem;
+  font-size: 1.4rem;
+}
+
+.membersCard .sections {
+  border-radius: 1.25rem;
+  background: var(--page);
+}
+
+.membersCard .section + .section {
+  border-top-color: var(--card);
+}
+
+@media (max-width: 760px) {
+  .observeGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.planTag {
+  justify-self: start;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 10%, transparent);
+  color: var(--brand);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+/* The plan part of the menu of a row: the plan of the account has a check */
+.menuLabel {
+  padding: 0.4rem 0.8rem 0.15rem;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.menuChoice {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.menuChoice[aria-checked="true"] {
+  color: var(--brand) !important;
+  font-weight: 700;
 }

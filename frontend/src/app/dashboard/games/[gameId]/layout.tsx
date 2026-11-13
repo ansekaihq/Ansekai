@@ -6,7 +6,7 @@ import { GameMenu } from "./game-menu";
 export default function GameLayout({ children, params }: LayoutProps<"/dashboard/games/[gameId]">) {
   return (
     <div className={styles.shell}>
-      <Suspense fallback={<aside className={styles.menu} />}>
+      <Suspense fallback={<aside />}>
         <Menu params={params} />
       </Suspense>
 

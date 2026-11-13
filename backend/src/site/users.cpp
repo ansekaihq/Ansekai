@@ -78,7 +78,18 @@ namespace
 
         auto total = database.query("SELECT count(*) FROM users u " + where, {search});
 
-        return {.body = json{{"users", users}, {"total", std::stoll(*total.front()[0])}, {"perPage", kUsersPerPage}}.dump()};
+        // The numbers on top of the list, for every account whatever the search is
+        const auto counts = database.query("SELECT count(*), "
+                                           "count(*) FILTER (WHERE u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now())), "
+                                           "count(*) FILTER (WHERE u.created_at > now() - interval '7 days'), "
+                                           "(SELECT count(*) FROM games g WHERE g.deleted_at IS NULL) FROM users u")
+                                .front();
+
+        return {.body = json{{"users", users},
+                             {"total", std::stoll(*total.front()[0])},
+                             {"perPage", kUsersPerPage},
+                             {"stats", {{"accounts", std::stoll(*counts[0])}, {"held", std::stoll(*counts[1])}, {"newThisWeek", std::stoll(*counts[2])}, {"games", std::stoll(*counts[3])}}}}
+                        .dump()};
     }
 
     // Suspend or ban an account for some days or for good, or lift it, nothing of the account is deleted

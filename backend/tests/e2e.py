@@ -4150,6 +4150,9 @@ def test_holds(admin, path, node, node_url):
     user = json.loads(call("GET", "/api/auth/me", cookie=held)[2])["user"]["id"]
     admin_id = json.loads(call("GET", "/api/auth/me", cookie=admin)[2])["user"]["id"]
 
+    listing = json.loads(call("GET", "/api/admin/users", cookie=admin, extra={"X-Anteiku-Admin": path})[2])
+    check(listing["stats"]["accounts"] >= 2 and listing["stats"]["games"] >= 1 and listing["stats"]["held"] == 0, f"the admin list counts every account, got {listing['stats']}")
+
     def hold(target, status, days=None, reason=""):
         status_code, _, text = call("POST", "/api/admin/users/hold", {"userId": target, "status": status, "days": days, "reason": reason}, cookie=admin,
                                     extra={"X-Anteiku-Admin": path})

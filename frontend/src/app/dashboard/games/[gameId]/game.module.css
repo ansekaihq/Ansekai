@@ -5,101 +5,6 @@
   align-items: start;
 }
 
-.menu {
-  position: sticky;
-  top: 1rem;
-  min-height: 12rem;
-  padding: 0.5rem 0.25rem;
-}
-
-.back {
-  display: flex;
-  gap: 0.45rem;
-  align-items: center;
-  margin-bottom: 0.75rem;
-  padding: 0 0.85rem;
-  color: var(--ink-soft);
-  font-size: 0.9rem;
-  text-decoration: none;
-}
-
-.back:hover {
-  color: var(--ink);
-}
-
-.menu nav {
-  display: grid;
-  gap: 0.1rem;
-}
-
-.menu nav a {
-  position: relative;
-  display: flex;
-  gap: 0.7rem;
-  align-items: center;
-  padding: 0.5rem 0.85rem;
-  border-radius: 0.8rem;
-  color: var(--ink-soft);
-  font-weight: 600;
-  text-decoration: none;
-  transition: background 180ms ease, color 180ms ease;
-}
-
-.menu nav svg {
-  flex: none;
-  width: 1.15rem;
-  height: 1.15rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.75;
-}
-
-.menu nav a:hover {
-  background: rgba(23, 21, 31, 0.05);
-  color: var(--ink);
-}
-
-.menu nav a[aria-current="page"] {
-  background: rgba(91, 75, 255, 0.1);
-  color: var(--brand);
-}
-
-.menu nav a[aria-current="page"] svg {
-  opacity: 1;
-}
-
-/* A short bar marks the page that is open */
-.menu nav a[aria-current="page"]::before {
-  position: absolute;
-  top: 0.55rem;
-  bottom: 0.55rem;
-  left: 0;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--brand);
-  content: "";
-}
-
-.menuGroup {
-  display: grid;
-  gap: 0.1rem;
-}
-
-.menu small {
-  margin-top: 1.1rem;
-  margin-bottom: 0.2rem;
-  padding: 0 0.85rem;
-  color: var(--ink-soft);
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  opacity: 0.7;
-}
-
 .content {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2477,26 +2382,6 @@ a.pluginCard:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .menu {
-    position: static;
-    min-height: 0;
-  }
-
-  .menu nav {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-  }
-
-  .menu small {
-    display: none;
-  }
-
-  /* A narrow screen shows every page in one row, the groups only take room */
-  .menuGroup {
-    display: contents;
-  }
-
   .row {
     flex-wrap: wrap;
   }
@@ -2545,7 +2430,6 @@ a.pluginCard:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu nav a,
   .gear,
   .close,
   .toggle,
