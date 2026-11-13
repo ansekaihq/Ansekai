@@ -1,0 +1,440 @@
+.page {
+  width: min(100%, 68rem);
+  margin: 0 auto;
+}
+
+.back {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+  margin-bottom: 1.25rem;
+  color: var(--ink-soft);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.back:hover {
+  color: var(--ink);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+  isolation: isolate;
+}
+
+.main {
+  padding: clamp(1.4rem, 3vw, 2.25rem);
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.main h1 {
+  font-size: clamp(2rem, 4vw, 2.75rem);
+  line-height: 1.05;
+}
+
+.lead {
+  margin-top: 0.4rem;
+  color: var(--ink-soft);
+}
+
+/* The card is a foil trading card: a sheen that follows the pointer and a back with the code */
+.stage {
+  margin: 1.75rem 0 1.5rem;
+  perspective: 1200px;
+}
+
+.card {
+  position: relative;
+  width: min(100%, 23rem);
+  aspect-ratio: 1.586;
+  margin: 0 auto;
+  transform-style: preserve-3d;
+  transition: transform 700ms var(--ease-out);
+}
+
+.flipped {
+  transform: rotateY(180deg);
+}
+
+.front,
+.backSide {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  backface-visibility: hidden;
+  background:
+    radial-gradient(circle at var(--x) var(--y), rgba(255, 255, 255, 0.28), transparent 45%),
+    linear-gradient(140deg, #1d1838 0%, #3a2f9e 48%, #5b4bff 78%, #7d71ff 100%);
+  box-shadow: 0 24px 50px rgba(23, 21, 31, 0.28);
+  color: #fff;
+}
+
+/* The foil: thin bands that light up where the pointer is, like a rare card under a lamp */
+.front::before,
+.backSide::before {
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(115deg, transparent 0 14px, rgba(255, 255, 255, 0.07) 14px 15px),
+    linear-gradient(115deg, transparent calc(var(--x) - 25%), rgba(143, 132, 255, 0.35) var(--x), rgba(255, 214, 140, 0.18) calc(var(--x) + 8%), transparent calc(var(--x) + 30%));
+  mix-blend-mode: screen;
+  content: "";
+  transition: opacity 300ms ease;
+}
+
+/* Darker in the lower half so the name and the date stay easy to read */
+.front::after,
+.backSide::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(170deg, transparent 40%, rgba(15, 12, 32, 0.5));
+  content: "";
+}
+
+.front {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 1.25rem 1.4rem;
+}
+
+.front > * {
+  position: relative;
+  z-index: 1;
+}
+
+.cardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.chip {
+  width: 2.6rem;
+  height: 1.95rem;
+  border-radius: 0.45rem;
+  background: linear-gradient(135deg, #f7d58b, #c9963b 55%, #f2c96b);
+  box-shadow: inset 0 0 0 1px rgba(23, 21, 31, 0.25);
+}
+
+.brand {
+  font-family: var(--display);
+  font-size: 1.15rem;
+  letter-spacing: 0.02em;
+}
+
+.number {
+  font-family: var(--display);
+  font-size: clamp(1.15rem, 3.6vw, 1.55rem);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 2px rgba(23, 21, 31, 0.4);
+}
+
+.cardBottom {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.cardBottom span {
+  display: grid;
+  min-width: 0;
+}
+
+.cardBottom small {
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 0.7rem;
+}
+
+.cardBottom b {
+  overflow: hidden;
+  font-size: 0.95rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backSide {
+  transform: rotateY(180deg);
+}
+
+.stripe {
+  position: absolute;
+  top: 1.4rem;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 2.6rem;
+  background: #17151f;
+}
+
+.signature {
+  position: absolute;
+  top: 5.2rem;
+  right: 1.4rem;
+  left: 1.4rem;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  padding: 0.55rem 0.8rem;
+  border-radius: 0.5rem;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+}
+
+.form {
+  display: grid;
+  gap: 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.field > span:first-child {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.field input {
+  width: 100%;
+  height: 3.1rem;
+  padding: 0 1rem;
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.field input:focus {
+  border-color: var(--brand);
+  outline: none;
+  background: var(--card);
+}
+
+.withBrand {
+  position: relative;
+}
+
+.withBrand em {
+  position: absolute;
+  top: 50%;
+  right: 0.75rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--brand);
+  font-size: 0.8rem;
+  font-style: normal;
+  font-weight: 700;
+  transform: translateY(-50%);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.problem {
+  color: #c2334d;
+  font-weight: 600;
+}
+
+.notice {
+  padding: 0.9rem 1rem;
+  border-radius: 1rem;
+  background: #fbeccb;
+  color: #5c3d00;
+  font-size: 0.95rem;
+}
+
+.pay {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  justify-content: center;
+  height: 3.4rem;
+  margin-top: 0.25rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-family: var(--display);
+  font-size: 1.1rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 200ms var(--ease-out), box-shadow 200ms ease;
+}
+
+.pay:hover:not(:disabled) {
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--brand) 35%, transparent);
+  transform: translateY(-1px);
+}
+
+.pay:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.pay svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fine {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.plain {
+  margin-top: 1.25rem;
+  color: var(--ink-soft);
+}
+
+/* The order is a dark card with the character stepping out of its top */
+.summary {
+  position: relative;
+  margin-top: 9rem;
+  padding: 1.75rem;
+  border-radius: 2rem;
+  background: var(--ink);
+  color: #fff;
+}
+
+.hero {
+  position: absolute;
+  top: -10.5rem;
+  right: 1.25rem;
+  z-index: -1;
+  width: auto;
+  height: 15rem;
+}
+
+.summary h2 {
+  font-size: 2.2rem;
+  line-height: 1.05;
+}
+
+.price {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  margin-top: 0.3rem;
+  font-family: var(--display);
+  font-size: 2.6rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.price span {
+  color: rgba(255, 255, 255, 0.6);
+  font-family: var(--body);
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+/* What the plan gives, from the plan of now to the new one, like stats after a level up */
+.stats {
+  display: grid;
+  gap: 0.15rem;
+  margin: 1.4rem 0;
+  list-style: none;
+}
+
+.stats li {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.9rem;
+}
+
+.stats li:nth-child(odd) {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.stats li > span {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.92rem;
+}
+
+.stats b {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+  font-size: 0.95rem;
+  white-space: nowrap;
+}
+
+.stats s {
+  color: rgba(255, 255, 255, 0.45);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.stats b svg {
+  color: #8f84ff;
+}
+
+.total {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.total div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.total dt {
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.total dd {
+  font-family: var(--display);
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .summary {
+    order: -1;
+  }
+}
+
+@media (max-width: 480px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .pay,
+  .field input {
+    transition: none;
+  }
+}

@@ -5,7 +5,6 @@ import { Suspense } from "react";
 import { getCurrentUser, getGames } from "@/lib/auth";
 import { plans } from "@/lib/site-data";
 
-import styles from "../plans.module.css";
 import { CheckoutForm } from "./checkout-form";
 
 export const metadata: Metadata = {
@@ -34,10 +33,8 @@ async function Checkout({ searchParams }: { searchParams: Promise<{ plan?: strin
 
 export default function CheckoutPage({ searchParams }: PageProps<"/dashboard/plans/checkout">) {
   return (
-    <div className={styles.page}>
-      <Suspense fallback={null}>
-        <Checkout searchParams={searchParams as Promise<{ plan?: string }>} />
-      </Suspense>
-    </div>
+    <Suspense fallback={null}>
+      <Checkout searchParams={searchParams as Promise<{ plan?: string }>} />
+    </Suspense>
   );
 }

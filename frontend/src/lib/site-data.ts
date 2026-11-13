@@ -24,6 +24,31 @@ export const plans: { id: PlanId; name: string; action: string; featured?: boole
   { id: "live", name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "100 million plugin runs a month", "Files up to 5 GB", "Every module, any region"] },
 ];
 
+// What each plan gives in numbers, the payment page shows them before and after like stats after a level up
+export const planStats: Record<PlanId, { label: string; value: string }[]> = {
+  solo: [
+    { label: "Games", value: "1" },
+    { label: "Cloud saves", value: "1 GB" },
+    { label: "Cache in memory", value: "1 MB" },
+    { label: "Loops", value: "1 at 5/s" },
+    { label: "Plugin runs a month", value: "1M" },
+  ],
+  studio: [
+    { label: "Games", value: "5" },
+    { label: "Cloud saves", value: "50 GB" },
+    { label: "Cache in memory", value: "32 MB" },
+    { label: "Loops", value: "5 at 20/s" },
+    { label: "Plugin runs a month", value: "10M" },
+  ],
+  live: [
+    { label: "Games", value: "No limit" },
+    { label: "Cloud saves", value: "500 GB" },
+    { label: "Cache in memory", value: "256 MB" },
+    { label: "Loops", value: "20 at 60/s" },
+    { label: "Plugin runs a month", value: "100M" },
+  ],
+};
+
 // Thousands of players, one reading every half hour from 18:00
 export const launchNight = [3, 4, 6, 9, 14, 62, 148, 236, 301, 352, 389, 412, 404, 391, 366, 331, 289, 244, 203, 171, 146, 128, 117, 109, 104];
 
