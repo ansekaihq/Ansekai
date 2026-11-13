@@ -3329,6 +3329,25 @@ def test_cache():
 
         check(results.count(200) == 20 and cache("get", {"key": name})[1]["entry"]["value"] == 20, f"no increment is lost, disk {disk}")
 
+    # The game takes less of the disk than its plan allows, a smaller limit drops its oldest keys at once
+    def disk_limit(value):
+        status, _, text = call("POST", "/api/game/cache/settings", {"gameId": game_id, "maxDisk": value}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    check(disk_limit(-1)[1].get("error") == "invalid_limit" and disk_limit(10 ** 12)[1].get("error") == "invalid_limit", "a limit stays inside the plan")
+    check(usage()["ownDiskLimit"] is False and usage()["gameDiskLimit"] == usage()["diskLimit"], "the plan is the limit at first")
+    check(disk_limit(12000)[0] == 200 and usage()["gameDiskLimit"] == 12000, "a limit of the game")
+    check(usage()["disk"] <= 12000, f"a smaller limit drops what doesn't fit, got {usage()['disk']}")
+
+    for name in ("map1", "map2", "map3"):
+        check(cache("set", {"key": name, "value": "x" * 5000, "tier": "disk"})[0] == 200, f"a key on a small disk {name}")
+
+    check(cache("get", {"key": "map1"})[0] == 404 and cache("get", {"key": "map3"})[0] == 200 and usage()["disk"] <= 12000, "the oldest key of the game makes room")
+    check(disk_limit(0)[0] == 200 and usage()["disk"] == 0, "a limit of zero empties the disk of the game")
+    check(cache("set", {"key": "map4", "value": 1, "tier": "disk"})[1].get("error") == "cache_full", "and nothing goes there")
+    check(cache("set", {"key": "map4", "value": 1})[0] == 200, "memory still works")
+    check(disk_limit(None)[0] == 200 and usage()["ownDiskLimit"] is False, "no limit of its own gives the plan back")
+
     check(cache("delete", {"key": "room"})[0] == 200 and cache("get", {"key": "room"})[0] == 404, "delete a key")
     check(cache("delete", {"key": "room"})[0] == 404, "a key goes once")
 

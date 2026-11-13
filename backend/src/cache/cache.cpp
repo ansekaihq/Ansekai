@@ -255,6 +255,24 @@ namespace
         return true;
     }
 
+    // Free disk for a write inside the game, the oldest keys of that game first
+    bool fit_game(Account &account, const std::string &game, int64_t grow, int64_t cap, const Item *keep, std::vector<std::string> &objects)
+    {
+        while (grow > 0 && games[game].disk + grow > cap)
+        {
+            auto victim = std::find_if(account.disk_order.rbegin(), account.disk_order.rend(), [&game, keep](const Item *item) { return item != keep && item->game == game; });
+
+            if (victim == account.disk_order.rend())
+            {
+                return false;
+            }
+
+            unlink(*victim, objects);
+        }
+
+        return true;
+    }
+
     Item *make_item(const Owner &owner, const Key &key, const std::string &id, Tier tier)
     {
         auto item = std::make_unique<Item>();
@@ -389,8 +407,10 @@ namespace
 
             int64_t old = item != nullptr && item->tier == tier ? item->size : 0;
 
+            // On disk the game keeps to its own limit first, then the account to the plan and to its free cloud saves
             bool fits = tier == Tier::Memory ? fit_memory(size - old, item)
-                                             : fit_disk(account, size - old, std::min(owner.disk, std::max<int64_t>(owner.disk_room, 0)), item, objects);
+                                             : (owner.game_disk < 0 || fit_game(account, key.game, size - old, owner.game_disk, item, objects)) &&
+                                                   fit_disk(account, size - old, std::min(owner.disk, std::max<int64_t>(owner.disk_room, 0)), item, objects);
 
             if (!fits)
             {
@@ -672,6 +692,44 @@ Usage anteiku::cache::game_usage(const std::string &game)
     auto found = games.find(game);
 
     return found != games.end() ? found->second : Usage{};
+}
+
+/**
+ * Drop the oldest keys of a game on disk until it fits
+ */
+void anteiku::cache::shrink_game(const std::string &game, int64_t disk_bytes)
+{
+    std::vector<std::string> objects;
+
+    {
+        std::lock_guard lock(mutex);
+
+        while (games.contains(game) && games[game].disk > disk_bytes)
+        {
+            // The oldest of this game: every account keeps its own order, the game lives in one of them
+            Item *victim = nullptr;
+
+            for (auto &[name, account] : accounts)
+            {
+                auto found = std::find_if(account.disk_order.rbegin(), account.disk_order.rend(), [&game](const Item *item) { return item->game == game; });
+
+                if (found != account.disk_order.rend())
+                {
+                    victim = *found;
+                    break;
+                }
+            }
+
+            if (victim == nullptr)
+            {
+                break;
+            }
+
+            unlink(victim, objects);
+        }
+    }
+
+    forget(objects);
 }
 
 /**

@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <string>
 
 /**
@@ -36,6 +37,20 @@ using json = nlohmann::json;
 
 namespace
 {
+    // The limit a game set for itself on disk, empty when it takes all of its plan
+    std::optional<int64_t> game_disk_limit(anteiku::db::Database &database, const std::string &game_id)
+    {
+        json settings = json::parse(anteiku::games::find_module(database, game_id, "cache").settings, nullptr, false);
+        auto limit = settings.is_object() ? settings.find("maxDisk") : settings.end();
+
+        if (!settings.is_object() || limit == settings.end() || !limit->is_number_integer())
+        {
+            return std::nullopt;
+        }
+
+        return limit->get<int64_t>();
+    }
+
     bool is_uuid(std::string_view text)
     {
         if (text.size() != 36)
@@ -268,14 +283,70 @@ namespace
 
         auto plan = anteiku::auth::find_plan(user->plan);
         auto usage = anteiku::cache::game_usage(game);
+        auto own = game_disk_limit(anteiku::db::thread_connection(), game);
 
         return {.body = json{{"memory", usage.memory},
                              {"disk", usage.disk},
                              {"keys", usage.keys},
                              {"accountDisk", anteiku::cache::disk_bytes(user->id)},
                              {"memoryLimit", plan->cache_memory},
-                             {"diskLimit", plan->cache_disk}}
+                             {"diskLimit", plan->cache_disk},
+                             {"gameDiskLimit", own ? std::min(*own, plan->cache_disk) : plan->cache_disk},
+                             {"ownDiskLimit", own.has_value()}}
                             .dump()};
+    }
+
+    // The game takes less of the disk than its plan allows, a smaller limit drops its oldest keys there at once
+    // Null gives it all of the plan again
+    Response panel_settings(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!anteiku::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = anteiku::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string game = text_field(body, "gameId");
+        auto &database = anteiku::db::thread_connection();
+
+        if (!is_uuid(game) || !anteiku::games::find_game(database, user->id, game))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        auto plan = anteiku::auth::find_plan(user->plan);
+        auto limit = body.find("maxDisk");
+        json settings = json::object();
+
+        if (limit != body.end() && !limit->is_null())
+        {
+            if (!limit->is_number_integer() || limit->get<int64_t>() < 0 || limit->get<int64_t>() > plan->cache_disk)
+            {
+                return error_response(400, "invalid_limit");
+            }
+
+            settings["maxDisk"] = limit->get<int64_t>();
+        }
+
+        if (!anteiku::games::set_module_settings(database, user->id, game, "cache", settings.dump()))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        if (settings.contains("maxDisk"))
+        {
+            anteiku::cache::shrink_game(game, settings["maxDisk"].get<int64_t>());
+        }
+
+        return {.body = json{{"maxDisk", settings.contains("maxDisk") ? settings["maxDisk"] : json(nullptr)}}.dump()};
     }
 
     Response panel_clear(const Request &request)
@@ -320,6 +391,11 @@ Owner anteiku::cache::owner_of(db::Database &database, const std::string &game_i
     if (tier == Tier::Disk)
     {
         owner.disk_room = anteiku::usage::account_limit(database, owner.account, *row[1]) - std::stoll(*row[2]);
+
+        if (auto own = game_disk_limit(database, game_id))
+        {
+            owner.game_disk = std::min(*own, owner.disk);
+        }
     }
 
     return owner;
@@ -379,4 +455,5 @@ void anteiku::cache::add_routes(Router &router)
 
     router.add("GET", "/api/game/cache", [](const Request &request) { return panel_usage(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/cache/clear", [](const Request &request) { return panel_clear(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/cache/settings", [](const Request &request) { return panel_settings(request); }, RouteMode::Blocking);
 }

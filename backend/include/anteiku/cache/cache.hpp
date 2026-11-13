@@ -41,6 +41,7 @@ namespace anteiku::cache
         int64_t memory = 0;     // The part of memory that is always there
         int64_t disk = 0;       // The cloud saves that the cache may take
         int64_t disk_room = 0;  // What the cloud saves of the account have free now, its cache on disk not counted
+        int64_t game_disk = -1; // What the game allows itself on disk inside the plan, -1 is all of the plan
     };
 
     struct Write
@@ -93,6 +94,9 @@ namespace anteiku::cache
 
     // What a game keeps in the cache
     Usage game_usage(const std::string &game);
+
+    // Drop the oldest keys of a game on disk until it keeps at most these bytes there, for a smaller limit of its own
+    void shrink_game(const std::string &game, int64_t disk_bytes);
 
     // What an account keeps on disk here, it is part of its cloud saves
     int64_t disk_bytes(const std::string &account);
