@@ -111,7 +111,7 @@ export function CheckoutForm({ plan, current, gameCount }: CheckoutFormProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const brand = brandOf(number);
 
-  // The foil follows the pointer like a card turned under a lamp
+  // A soft light follows the pointer over the card
   function tilt(event: PointerEvent<HTMLDivElement>) {
     const box = event.currentTarget.getBoundingClientRect();
 

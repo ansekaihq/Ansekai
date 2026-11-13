@@ -41,7 +41,7 @@
   color: var(--ink-soft);
 }
 
-/* The card is a foil trading card: a sheen that follows the pointer and a back with the code */
+/* The card turns over for its code, the faces swap at the half of the turn so no browser shows a mirrored face */
 .stage {
   margin: 1.75rem 0 1.5rem;
   perspective: 1200px;
@@ -53,7 +53,7 @@
   aspect-ratio: 1.586;
   margin: 0 auto;
   transform-style: preserve-3d;
-  transition: transform 700ms var(--ease-out);
+  transition: transform 600ms ease-in-out;
 }
 
 .flipped {
@@ -68,32 +68,23 @@
   border-radius: 1.25rem;
   backface-visibility: hidden;
   background:
-    radial-gradient(circle at var(--x) var(--y), rgba(255, 255, 255, 0.28), transparent 45%),
-    linear-gradient(140deg, #1d1838 0%, #3a2f9e 48%, #5b4bff 78%, #7d71ff 100%);
+    radial-gradient(circle at var(--x) var(--y), rgba(255, 255, 255, 0.09), transparent 50%),
+    linear-gradient(135deg, #2b2560 0%, #1d1938 55%, #17151f 100%);
   box-shadow: 0 24px 50px rgba(23, 21, 31, 0.28);
   color: #fff;
+  transition: visibility 0s linear 300ms;
 }
 
-/* The foil: thin bands that light up where the pointer is, like a rare card under a lamp */
-.front::before,
-.backSide::before {
-  position: absolute;
-  inset: 0;
-  background:
-    repeating-linear-gradient(115deg, transparent 0 14px, rgba(255, 255, 255, 0.07) 14px 15px),
-    linear-gradient(115deg, transparent calc(var(--x) - 25%), rgba(143, 132, 255, 0.35) var(--x), rgba(255, 214, 140, 0.18) calc(var(--x) + 8%), transparent calc(var(--x) + 30%));
-  mix-blend-mode: screen;
-  content: "";
-  transition: opacity 300ms ease;
+.backSide {
+  visibility: hidden;
 }
 
-/* Darker in the lower half so the name and the date stay easy to read */
-.front::after,
-.backSide::after {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(170deg, transparent 40%, rgba(15, 12, 32, 0.5));
-  content: "";
+.flipped .front {
+  visibility: hidden;
+}
+
+.flipped .backSide {
+  visibility: visible;
 }
 
 .front {
@@ -433,6 +424,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .card,
+  .front,
+  .backSide,
   .pay,
   .field input {
     transition: none;
