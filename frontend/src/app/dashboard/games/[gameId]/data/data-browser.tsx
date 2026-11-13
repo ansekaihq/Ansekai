@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
 import type { DataAccess } from "@/lib/auth";
-import { timeAgo, toneOf, typeOf } from "@/lib/format";
+import { playerName, timeAgo, toneOf, typeOf } from "@/lib/format";
 
 import styles from "../game.module.css";
 import { ValueEditor, type Editing } from "../value-editor";
 
-type Player = { id: string; email: string; createdAt: string; lastSignInAt: string | null };
+type Player = { id: string; email: string; createdAt: string; lastSignInAt: string | null }; // email is named for a guest when it arrives
 
 type Page = { players: Player[]; total: number; perPage: number };
 
@@ -79,7 +79,9 @@ export function DataBrowser({ gameId }: { gameId: string }) {
           throw new Error(`Loading failed with ${response.status}`);
         }
 
-        setPage((await response.json()) as Page);
+        const answer = (await response.json()) as Page;
+
+        setPage({ ...answer, players: answer.players.map((player) => ({ ...player, email: playerName(player) })) });
         setFailed(false);
       })
       .catch((error: Error) => {

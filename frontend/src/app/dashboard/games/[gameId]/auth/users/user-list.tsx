@@ -3,7 +3,7 @@
 import { useEffect, useState, type MouseEvent } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
-import { timeAgo, toneOf } from "@/lib/format";
+import { playerName, timeAgo, toneOf } from "@/lib/format";
 
 import styles from "../../game.module.css";
 import { UserActions, type UserMenu } from "./user-actions";
@@ -74,7 +74,7 @@ export function UserList({ gameId }: { gameId: string }) {
         const answer = (await response.json()) as Omit<Page, "players"> & { players: (Omit<Player, "email"> & { email: string | null })[] };
 
         // A guest has no email, the list names it by the start of its id
-        setPage({ ...answer, players: answer.players.map((player) => ({ ...player, email: player.email ?? `Guest ${player.id.slice(0, 8)}` })) });
+        setPage({ ...answer, players: answer.players.map((player) => ({ ...player, email: playerName(player) })) });
         setFailed(false);
       })
       .catch((error: Error) => {

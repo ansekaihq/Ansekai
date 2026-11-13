@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Arrow } from "@/components/ui/arrow";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { ModuleConfig } from "@/lib/auth";
-import { timeAgo } from "@/lib/format";
+import { playerName, timeAgo } from "@/lib/format";
 
 import { CodeArea } from "../../code-area";
 import styles from "../../game.module.css";
@@ -114,7 +114,9 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
     fetch(`/api/game/players?${new URLSearchParams({ id: gameId })}`, { signal: controller.signal })
       .then(async (response) => {
         if (response.ok) {
-          setPlayers(((await response.json()) as { players: Player[] }).players);
+          const answer = (await response.json()) as { players: Player[] };
+
+          setPlayers(answer.players.map((player) => ({ ...player, email: playerName(player) })));
         }
       })
       .catch(() => {});

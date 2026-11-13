@@ -11,6 +11,11 @@ const timeSteps: [Intl.RelativeTimeFormatUnit, number][] = [
 const relativeTime = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
 // The same text always gets the same color
+// A guest has no email, it is named by the start of its id everywhere in the panel
+export function playerName(player: { id: string; email: string | null }) {
+  return player.email ?? `Guest ${player.id.slice(0, 8)}`;
+}
+
 export function toneOf(text: string) {
   const sum = [...text].reduce((total, letter) => total + letter.charCodeAt(0), 0);
 
