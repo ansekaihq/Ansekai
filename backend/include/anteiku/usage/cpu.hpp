@@ -23,6 +23,9 @@ namespace anteiku::usage::cpu
         long long start_ = 0;
     };
 
+    // Time that this thread really ran since it started, in microseconds
+    long long thread_micros();
+
     // Name the game of the scope that runs on this thread, for work that learns its game late
     void charge(const std::string &game);
 

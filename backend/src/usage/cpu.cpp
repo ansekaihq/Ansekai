@@ -38,16 +38,6 @@ namespace
     std::mutex mutex;
     std::unordered_map<std::string, Window> windows;
 
-    // Time that this thread really ran, waiting for the database or the disk isn't in it
-    long long thread_micros()
-    {
-        timespec now{};
-
-        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
-
-        return static_cast<long long>(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
-    }
-
     void roll(Window &window)
     {
         if (Clock::now() - window.start >= kWindow)
@@ -70,6 +60,19 @@ namespace
 } // namespace
 
 /**
+ * Time that this thread really ran
+ */
+long long anteiku::usage::cpu::thread_micros()
+{
+    // Waiting for the database or the disk isn't in it
+    timespec now{};
+
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+
+    return static_cast<long long>(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
+}
+
+/**
  * Start counting
  */
 Scope::Scope(const std::string &game) : outer_(!running.active)
@@ -82,7 +85,7 @@ Scope::Scope(const std::string &game) : outer_(!running.active)
 
     running.active = true;
     running.game = game;
-    start_ = thread_micros();
+    start_ = anteiku::usage::cpu::thread_micros();
 }
 
 /**
@@ -97,7 +100,7 @@ Scope::~Scope()
 
     if (!running.game.empty())
     {
-        add(running.game, thread_micros() - start_);
+        add(running.game, anteiku::usage::cpu::thread_micros() - start_);
     }
 
     running.active = false;

@@ -62,6 +62,8 @@ namespace anteiku::plugins
         std::string error; // What went wrong, only the owner of the game sees this
         std::vector<std::string> logs;
         int64_t micros = 0; // Time inside the code, the waits for the database don't count
+        int64_t cpu_micros = 0; // Time the thread really ran, this is billed
+        int64_t byte_seconds = 0; // The most memory of the run, held for as long as the run took
     };
 
     // One step of a loop
@@ -82,6 +84,7 @@ namespace anteiku::plugins
         std::string error;
         std::vector<std::string> logs;
         int64_t micros = 0;
+        int64_t cpu_micros = 0; // Time the thread really ran, this is billed
     };
 
     // A machine that stays between ticks, so the variables of the code are still there on the next one

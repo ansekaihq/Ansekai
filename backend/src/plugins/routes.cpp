@@ -198,7 +198,7 @@ namespace
         if (!dry)
         {
             write_logs(database, access.game_id, plugin, result);
-            anteiku::usage::meter().add_run(access.game_id, result.outcome != Outcome::Done && result.outcome != Outcome::Failed, result.micros);
+            anteiku::usage::meter().add_run(access.game_id, result.outcome != Outcome::Done && result.outcome != Outcome::Failed, result.micros, result.cpu_micros, result.byte_seconds);
         }
 
         return result;

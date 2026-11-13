@@ -12,7 +12,14 @@
 namespace anteiku::usage
 {
     // A loop holds memory even when it does nothing, and that adds up with the number of games, so this is priced high on purpose
+    // Plugins pay the same for the memory of a run, for as long as it runs
     inline constexpr double kDollarsPerMegabyteMinute = 0.00005;
+
+    // Loops and plugins pay for the time the CPU really ran, waiting for the database is free
+    inline constexpr double kDollarsPerCpuSecond = 0.00002;
+
+    // Every step of a loop, a faster tick rate costs more
+    inline constexpr double kDollarsPerMillionTicks = 0.05;
 
     // Files cost by what leaves the server, keeping them is inside the plan
     inline constexpr double kFileDownloadDollarsPerGb = 0.08;
@@ -24,9 +31,12 @@ namespace anteiku::usage
         int64_t runs = 0;   // Runs of plugins
         int64_t errors = 0;
         int64_t micros = 0; // Time inside the code of plugins
+        int64_t cpu_micros = 0; // Time the CPU really ran for plugins
+        int64_t run_byte_seconds = 0; // Memory that plugin runs held, over time
         int64_t ticks = 0;  // Steps of loops
         int64_t tick_errors = 0;
         int64_t tick_micros = 0;
+        int64_t tick_cpu_micros = 0;
         int64_t loop_byte_seconds = 0; // Memory that loops held, over time
         int64_t file_downloads = 0; // Bytes of files that went to game clients
         int64_t file_uploads = 0;
@@ -43,10 +53,10 @@ namespace anteiku::usage
         void add_write(const std::string &game_id, int64_t bytes);
 
         // Count a run of a plugin
-        void add_run(const std::string &game_id, bool failed, int64_t micros);
+        void add_run(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, int64_t byte_seconds);
 
         // Count a step of a loop
-        void add_tick(const std::string &game_id, bool failed, int64_t micros);
+        void add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros);
 
         // Count bytes of files that game clients moved
         void add_files(const std::string &game_id, int64_t downloaded, int64_t uploaded);

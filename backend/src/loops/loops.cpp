@@ -461,7 +461,7 @@ namespace
         bool crashed = result.outcome != Outcome::Done && result.outcome != Outcome::Failed;
 
         spend(*instance, result.micros, phase == "tick");
-        anteiku::usage::meter().add_tick(instance->game_id, crashed, result.micros);
+        anteiku::usage::meter().add_tick(instance->game_id, crashed, result.micros, result.cpu_micros);
 
         instance->memory = instance->machine->memory();
 

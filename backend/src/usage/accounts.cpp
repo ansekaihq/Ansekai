@@ -166,6 +166,21 @@ namespace
             "WHERE p.month >= (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date "
             "GROUP BY g.owner_id, p.month");
 
+        // Loops and plugins in a table of their own
+        for (const auto &row : database.query(
+                 "WITH parts AS ("
+                 "SELECT game_id, month, ticks, cpu_micros AS loop_cpu_micros, 0::bigint AS plugin_cpu_micros, 0::bigint AS plugin_byte_seconds FROM loop_usage "
+                 "UNION ALL SELECT game_id, month, 0, 0, cpu_micros, byte_seconds FROM plugin_usage) "
+                 "SELECT g.owner_id, to_char(p.month, 'YYYY-MM'), sum(p.ticks), sum(p.loop_cpu_micros), sum(p.plugin_cpu_micros), sum(p.plugin_byte_seconds) "
+                 "FROM parts p JOIN games g ON g.id = p.game_id "
+                 "WHERE p.month >= (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date "
+                 "GROUP BY g.owner_id, p.month"))
+        {
+            anteiku::scylla::query("INSERT INTO monthly_compute (account, month, node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds, updated_at) "
+                                   "VALUES (?, ?, ?, ?, ?, ?, ?, toTimestamp(now()))",
+                                   {Uuid{*row[0]}, *row[1], self, std::stoll(*row[2]), std::stoll(*row[3]), std::stoll(*row[4]), std::stoll(*row[5])});
+        }
+
         for (const auto &row : rows)
         {
             anteiku::scylla::query("INSERT INTO monthly_usage (account, month, node, runs, read_bytes, write_bytes, download_bytes, upload_bytes, loop_byte_seconds, updated_at) "

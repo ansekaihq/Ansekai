@@ -22,13 +22,13 @@ type Usage = {
     gameDollars: number; // This game so far
     spentDollars: number; // Every game of the account so far, without the plan
     estimatedDollars: number; // The use of every game at the end of the month, without the plan
-    estimate: { traffic: number; runs: number; loops: number; downloads: number };
+    estimate: { traffic: number; plugins: number; loops: number; downloads: number };
     monthEnd: string;
   };
+  prices: { cpuSecond: number; megabyteMinute: number; millionTicks: number; millionRuns: number };
   realtime: { month: string; readBytes: number; writeBytes: number; totalDollars: number };
-  plugins: { runs: number; includedRuns: number; dollars: number };
-  loops: { ticks: number; dollars: number };
-  files: { downloadBytes: number; dollars: number };
+  plugins: { runs: number; includedRuns: number; dollars: number; runDollars: number; cpuDollars: number; memoryDollars: number };
+  loops: { ticks: number; dollars: number; memoryDollars: number; cpuDollars: number; tickDollars: number };
 };
 
 const refreshMs = 2000;
@@ -102,7 +102,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
     return failed ? <p className={styles.error}>Couldn&apos;t load the usage. Try again.</p> : null;
   }
 
-  const { storage, live, bill, realtime, plugins, loops, files } = usage;
+  const { storage, live, bill, prices, realtime, plugins, loops } = usage;
   const game = storage.playerData + storage.realtime + storage.files + storage.cache;
   const others = Math.max(storage.accountUsed - game, 0);
   const full = (storage.accountUsed / storage.accountLimit) * 100;
@@ -122,8 +122,8 @@ export function UsagePanel({ gameId }: { gameId: string }) {
   // What the estimate is made of
   const costs = [
     { label: "Realtime traffic", value: bill.estimate.traffic },
-    { label: "Plugin runs above the plan", value: bill.estimate.runs },
-    { label: "Loop memory", value: bill.estimate.loops },
+    { label: "Plugins", value: bill.estimate.plugins },
+    { label: "Loops", value: bill.estimate.loops },
     { label: "File downloads", value: bill.estimate.downloads },
   ];
 
@@ -190,7 +190,7 @@ export function UsagePanel({ gameId }: { gameId: string }) {
         </ul>
 
         <p className={styles.hint}>
-          The estimate is the use of the whole account without the plan: every game on every server, as if this month goes on the same way. Loops running now count as if they run until the end. This game used {dollars(bill.gameDollars)} so far: {count(plugins.runs)} plugin runs, {bytes(realtime.readBytes + realtime.writeBytes)} realtime traffic and {bytes(files.downloadBytes)} downloaded. Billing isn&apos;t connected yet.
+          The estimate is the use of the whole account without the plan: every game on every server, as if this month goes on the same way. Loops running now count as if they run until the end. Loops pay for memory, CPU and ticks, plugins for memory, CPU and runs above the plan: ${prices.megabyteMinute} for a MB held a minute, ${prices.cpuSecond} for a second of CPU, ${prices.millionTicks.toFixed(2)} for a million ticks and ${prices.millionRuns.toFixed(2)} for a million runs. This game used {dollars(bill.gameDollars)} so far, its plugins {dollars(plugins.dollars)} and its loops {dollars(loops.dollars)}. Billing isn&apos;t connected yet.
         </p>
       </section>
 

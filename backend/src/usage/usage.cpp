@@ -14,9 +14,11 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <optional>
 #include <cctype>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 /**
  * Usings
@@ -44,61 +46,128 @@ constexpr double kSecondsInDay = 24.0 * 60.0 * 60.0;
 
 namespace
 {
-    // What an account used in a month, the things that cost money
+    // What a game or an account used in a month, the things that cost money
     struct Month
     {
         double read = 0;
         double write = 0;
-        double runs = 0;
         double downloads = 0;
+        double runs = 0;
+        double plugin_cpu_micros = 0;
+        double plugin_byte_seconds = 0;
+        double ticks = 0;
+        double loop_cpu_micros = 0;
         double loop_byte_seconds = 0;
-    };
 
-    struct Costs
-    {
-        double traffic = 0;
-        double runs = 0;
-        double loops = 0;
-        double downloads = 0;
-
-        double total() const
+        Month operator+(const Month &other) const
         {
-            return traffic + runs + loops + downloads;
+            return {read + other.read,
+                    write + other.write,
+                    downloads + other.downloads,
+                    runs + other.runs,
+                    plugin_cpu_micros + other.plugin_cpu_micros,
+                    plugin_byte_seconds + other.plugin_byte_seconds,
+                    ticks + other.ticks,
+                    loop_cpu_micros + other.loop_cpu_micros,
+                    loop_byte_seconds + other.loop_byte_seconds};
         }
     };
 
+    // Plugins pay for runs above the plan, CPU and memory, loops for memory, CPU and ticks
+    struct Costs
+    {
+        double traffic = 0;
+        double downloads = 0;
+        double runs = 0;
+        double plugin_cpu = 0;
+        double plugin_memory = 0;
+        double loop_memory = 0;
+        double loop_cpu = 0;
+        double ticks = 0;
+
+        double plugins() const
+        {
+            return runs + plugin_cpu + plugin_memory;
+        }
+
+        double loops() const
+        {
+            return loop_memory + loop_cpu + ticks;
+        }
+
+        double total() const
+        {
+            return traffic + downloads + plugins() + loops();
+        }
+    };
+
+    // What loops of this server do now, they keep doing it in an estimate
+    struct Running
+    {
+        double bytes = 0;
+        double ticks = 0;  // In a second
+        double micros = 0; // Of code in a second
+    };
+
+    double megabyte_minutes(double byte_seconds)
+    {
+        return byte_seconds / kBytesInMegabyte / kSecondsInMinute;
+    }
+
     Costs costs_of(const Month &month, int64_t included_runs)
     {
-        return {month.read / kGigabyte * kReadDollarsPerGb + month.write / kGigabyte * kWriteDollarsPerGb,
-                std::max(month.runs - static_cast<double>(included_runs), 0.0) / 1000000.0 * kDollarsPerMillionRuns,
-                month.loop_byte_seconds / kBytesInMegabyte / kSecondsInMinute * anteiku::usage::kDollarsPerMegabyteMinute,
-                month.downloads / kGigabyte * anteiku::usage::kFileDownloadDollarsPerGb};
+        Costs costs;
+
+        costs.traffic = month.read / kGigabyte * kReadDollarsPerGb + month.write / kGigabyte * kWriteDollarsPerGb;
+        costs.downloads = month.downloads / kGigabyte * anteiku::usage::kFileDownloadDollarsPerGb;
+        costs.runs = std::max(month.runs - static_cast<double>(included_runs), 0.0) / 1000000.0 * kDollarsPerMillionRuns;
+        costs.plugin_cpu = month.plugin_cpu_micros / 1000000.0 * anteiku::usage::kDollarsPerCpuSecond;
+        costs.plugin_memory = megabyte_minutes(month.plugin_byte_seconds) * anteiku::usage::kDollarsPerMegabyteMinute;
+        costs.loop_memory = megabyte_minutes(month.loop_byte_seconds) * anteiku::usage::kDollarsPerMegabyteMinute;
+        costs.loop_cpu = month.loop_cpu_micros / 1000000.0 * anteiku::usage::kDollarsPerCpuSecond;
+        costs.ticks = month.ticks / 1000000.0 * anteiku::usage::kDollarsPerMillionTicks;
+
+        return costs;
+    }
+
+    // The columns that local_month and the usage of one game read, after the id of the game
+    #define ANTEIKU_MONTH_COLUMNS "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), COALESCE(f.download_bytes, 0), COALESCE(p.runs, 0), " \
+                                  "COALESCE(p.cpu_micros, 0), COALESCE(p.byte_seconds, 0), COALESCE(l.ticks, 0), COALESCE(l.cpu_micros, 0), COALESCE(l.byte_seconds, 0)"
+
+    #define ANTEIKU_MONTH_JOINS "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
+                                "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
+                                "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
+                                "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+
+    // The month of one game from the columns above that start at first, with what is still in the meter
+    Month month_from(const anteiku::db::Row &row, std::size_t first, const Traffic &pending)
+    {
+        auto at = [&row, first](std::size_t index) { return static_cast<double>(std::stoll(*row[first + index])); };
+
+        return {at(0) + static_cast<double>(pending.read),
+                at(1) + static_cast<double>(pending.write),
+                at(2) + static_cast<double>(pending.file_downloads),
+                at(3) + static_cast<double>(pending.runs),
+                at(4) + static_cast<double>(pending.cpu_micros),
+                at(5) + static_cast<double>(pending.run_byte_seconds),
+                at(6) + static_cast<double>(pending.ticks),
+                at(7) + static_cast<double>(pending.tick_cpu_micros),
+                at(8) + static_cast<double>(pending.loop_byte_seconds)};
     }
 
     // Every game of the account on this server, deleted ones too since their use stays on the bill
-    // Running loops say how much memory they hold now
-    Month local_month(Database &database, const std::string &account, int64_t &running_bytes)
+    Month local_month(Database &database, const std::string &account, Running &running)
     {
         Month month;
 
-        for (const auto &row : database.query("SELECT g.id, COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), COALESCE(p.runs, 0), "
-                                              "COALESCE(f.download_bytes, 0), COALESCE(l.byte_seconds, 0) "
-                                              "FROM games g "
-                                              "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
-                                              "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
-                                              "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
-                                              "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
-                                              "WHERE g.owner_id = $1",
-                                              {account}))
+        for (const auto &row : database.query("SELECT g.id, " ANTEIKU_MONTH_COLUMNS " FROM games g " ANTEIKU_MONTH_JOINS "WHERE g.owner_id = $1", {account}))
         {
-            Traffic pending = anteiku::usage::meter().pending(*row[0]);
+            auto live = anteiku::loops::live(*row[0]);
 
-            month.read += static_cast<double>(std::stoll(*row[1]) + pending.read);
-            month.write += static_cast<double>(std::stoll(*row[2]) + pending.write);
-            month.runs += static_cast<double>(std::stoll(*row[3]) + pending.runs);
-            month.downloads += static_cast<double>(std::stoll(*row[4]) + pending.file_downloads);
-            month.loop_byte_seconds += static_cast<double>(std::stoll(*row[5]) + pending.loop_byte_seconds);
-            running_bytes += anteiku::loops::live(*row[0]).memory;
+            month = month + month_from(row, 1, anteiku::usage::meter().pending(*row[0]));
+            running.bytes += static_cast<double>(live.memory);
+            running.ticks += static_cast<double>(live.ticks);
+            running.micros += static_cast<double>(live.micros);
         }
 
         return month;
@@ -115,21 +184,25 @@ namespace
             return month;
         }
 
-        auto rows = anteiku::scylla::query("SELECT node, runs, read_bytes, write_bytes, download_bytes, loop_byte_seconds FROM monthly_usage WHERE account = ? AND month = ?",
-                                           {anteiku::scylla::Uuid{account}, month_name});
+        auto number = [](const std::optional<std::string> &value) { return static_cast<double>(std::stoll(value.value_or("0"))); };
+        std::vector<anteiku::scylla::Value> key = {anteiku::scylla::Uuid{account}, month_name};
 
-        for (const auto &row : rows.value_or(anteiku::scylla::Rows{}))
+        for (const auto &row : anteiku::scylla::query("SELECT node, runs, read_bytes, write_bytes, download_bytes, loop_byte_seconds FROM monthly_usage WHERE account = ? AND month = ?", key)
+                                   .value_or(anteiku::scylla::Rows{}))
         {
-            if (*row[0] == self)
+            if (*row[0] != self)
             {
-                continue;
+                month = month + Month{.read = number(row[2]), .write = number(row[3]), .downloads = number(row[4]), .runs = number(row[1]), .loop_byte_seconds = number(row[5])};
             }
+        }
 
-            month.runs += static_cast<double>(std::stoll(row[1].value_or("0")));
-            month.read += static_cast<double>(std::stoll(row[2].value_or("0")));
-            month.write += static_cast<double>(std::stoll(row[3].value_or("0")));
-            month.downloads += static_cast<double>(std::stoll(row[4].value_or("0")));
-            month.loop_byte_seconds += static_cast<double>(std::stoll(row[5].value_or("0")));
+        for (const auto &row : anteiku::scylla::query("SELECT node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds FROM monthly_compute WHERE account = ? AND month = ?", key)
+                                   .value_or(anteiku::scylla::Rows{}))
+        {
+            if (*row[0] != self)
+            {
+                month = month + Month{.plugin_cpu_micros = number(row[3]), .plugin_byte_seconds = number(row[4]), .ticks = number(row[1]), .loop_cpu_micros = number(row[2])};
+            }
         }
 
         return month;
@@ -172,43 +245,23 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        const auto row = database.query("SELECT COALESCE(s.data_bytes, 0), COALESCE(s.realtime_bytes, 0), u.storage_bytes, u.plan, "
-                                        "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), "
-                                        "COALESCE(p.runs, 0), COALESCE(p.errors, 0), COALESCE(p.micros, 0), "
-                                        "COALESCE(l.ticks, 0), COALESCE(l.errors, 0), COALESCE(l.micros, 0), COALESCE(l.byte_seconds, 0), "
-                                        "COALESCE(s.file_bytes, 0), u.file_bytes, COALESCE(f.download_bytes, 0), COALESCE(f.upload_bytes, 0) "
+        const auto row = database.query("SELECT COALESCE(s.data_bytes, 0), COALESCE(s.realtime_bytes, 0), COALESCE(s.file_bytes, 0), u.plan, "
+                                        "to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), COALESCE(p.errors, 0), COALESCE(p.micros, 0), "
+                                        "COALESCE(l.errors, 0), COALESCE(l.micros, 0), COALESCE(f.upload_bytes, 0), " ANTEIKU_MONTH_COLUMNS " "
                                         "FROM games g JOIN users u ON u.id = g.owner_id "
-                                        "LEFT JOIN game_storage s ON s.game_id = g.id "
-                                        "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
-                                        "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
-                                        "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
-                                        "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
+                                        "LEFT JOIN game_storage s ON s.game_id = g.id " ANTEIKU_MONTH_JOINS
                                         "WHERE g.id = $1",
                                         {id})
                              .front();
 
+        const auto plan = *anteiku::auth::find_plan(*row[3]);
         Traffic pending = anteiku::usage::meter().pending(id);
-        int64_t read = std::stoll(*row[4]) + pending.read;
-        int64_t write = std::stoll(*row[5]) + pending.write;
-        double read_cost = static_cast<double>(read) / kGigabyte * kReadDollarsPerGb;
-        double write_cost = static_cast<double>(write) / kGigabyte * kWriteDollarsPerGb;
-        int64_t runs = std::stoll(*row[7]) + pending.runs;
-        int64_t included_runs = anteiku::auth::find_plan(*row[3])->included_runs;
-        int64_t paid_runs = std::max<int64_t>(runs - included_runs, 0);
-
-        int64_t downloads = std::stoll(*row[16]) + pending.file_downloads;
-        double download_cost = static_cast<double>(downloads) / kGigabyte * anteiku::usage::kFileDownloadDollarsPerGb;
-
-        double megabyte_minutes = static_cast<double>(std::stoll(*row[13]) + pending.loop_byte_seconds) / kBytesInMegabyte / kSecondsInMinute;
+        Month game = month_from(row, 10, pending);
+        Costs spent = costs_of(game, plan.included_runs);
 
         anteiku::usage::AccountBytes account = anteiku::usage::account_totals(database, user->id);
-        const auto plan = *anteiku::auth::find_plan(*row[3]);
         auto cache = anteiku::cache::game_usage(id);
         auto live = anteiku::loops::live(id);
-
-        double paid_runs_cost = static_cast<double>(paid_runs) / 1000000.0 * kDollarsPerMillionRuns;
-        double loop_cost = megabyte_minutes * anteiku::usage::kDollarsPerMegabyteMinute;
-        double spent = read_cost + write_cost + paid_runs_cost + loop_cost + download_cost;
 
         // The bill is for the account: the plan and the use of every game on every server
         auto now = std::chrono::system_clock::now();
@@ -218,18 +271,24 @@ namespace
         double elapsed = std::chrono::duration<double>(now - month_start).count();
         double remaining = std::chrono::duration<double>(month_end - now).count();
 
-        int64_t running_bytes = 0;
-        Month here = local_month(database, user->id, running_bytes);
-        Month elsewhere = remote_month(user->id, *row[6]);
-        Month used = {here.read + elsewhere.read, here.write + elsewhere.write, here.runs + elsewhere.runs, here.downloads + elsewhere.downloads,
-                      here.loop_byte_seconds + elsewhere.loop_byte_seconds};
+        Running running;
+        Month here = local_month(database, user->id, running);
+        Month elsewhere = remote_month(user->id, *row[4]);
+        Month used = here + elsewhere;
 
         // The rest of the month goes at the pace of the month so far, the first day counts as a whole day so a quiet start doesn't explode
-        // Loops of this server hold what they hold now until the end, the others only told how much they held so far
+        // Loops of this server keep doing what they do now until the end, the others only told how much they did so far
         double pace = remaining / std::max(elapsed, kSecondsInDay);
         auto ahead = [pace](double value) { return value + value * pace; };
-        Month expected = {ahead(used.read), ahead(used.write), ahead(used.runs), ahead(used.downloads),
-                          here.loop_byte_seconds + static_cast<double>(running_bytes) * remaining + ahead(elsewhere.loop_byte_seconds)};
+        Month expected = {ahead(used.read),
+                          ahead(used.write),
+                          ahead(used.downloads),
+                          ahead(used.runs),
+                          ahead(used.plugin_cpu_micros),
+                          ahead(used.plugin_byte_seconds),
+                          here.ticks + running.ticks * remaining + ahead(elsewhere.ticks),
+                          here.loop_cpu_micros + running.micros * remaining + ahead(elsewhere.loop_cpu_micros),
+                          here.loop_byte_seconds + running.bytes * remaining + ahead(elsewhere.loop_byte_seconds)};
 
         Costs spent_account = costs_of(used, plan.included_runs);
         Costs estimate = costs_of(expected, plan.included_runs);
@@ -237,7 +296,7 @@ namespace
         json body = {{"storage",
                       {{"playerData", std::stoll(*row[0])},
                        {"realtime", std::stoll(*row[1])},
-                       {"files", std::stoll(*row[14])},
+                       {"files", std::stoll(*row[2])},
                        {"cache", cache.disk},
                        {"accountUsed", account.total()},
                        {"accountLimit", plan.storage_bytes},
@@ -252,41 +311,55 @@ namespace
                        {"budgetPercent", plan.loop_budget_ms > 0 ? static_cast<double>(live.micros) / (plan.loop_budget_ms * 10.0) : 0.0}}},
                      {"bill",
                       {{"planDollars", plan.dollars},
-                       {"gameDollars", spent},
+                       {"gameDollars", spent.total()},
                        {"spentDollars", spent_account.total()},
                        {"estimatedDollars", estimate.total()}, // Use only, the plan is shown on its own
-                       {"estimate", {{"traffic", estimate.traffic}, {"runs", estimate.runs}, {"loops", estimate.loops}, {"downloads", estimate.downloads}}},
+                       {"estimate", {{"traffic", estimate.traffic}, {"plugins", estimate.plugins()}, {"loops", estimate.loops()}, {"downloads", estimate.downloads}}},
                        {"monthEnd", std::format("{:%F}", month_end - std::chrono::days(1))}}},
+                     {"prices",
+                      {{"cpuSecond", anteiku::usage::kDollarsPerCpuSecond},
+                       {"megabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute},
+                       {"millionTicks", anteiku::usage::kDollarsPerMillionTicks},
+                       {"millionRuns", kDollarsPerMillionRuns}}},
                      {"realtime",
-                      {{"month", *row[6]},
-                       {"readBytes", read},
-                       {"writeBytes", write},
-                       {"readDollars", read_cost},
-                       {"writeDollars", write_cost},
-                       {"totalDollars", read_cost + write_cost},
+                      {{"month", *row[4]},
+                       {"readBytes", game.read},
+                       {"writeBytes", game.write},
+                       {"readDollars", game.read / kGigabyte * kReadDollarsPerGb},
+                       {"writeDollars", game.write / kGigabyte * kWriteDollarsPerGb},
+                       {"totalDollars", spent.traffic},
                        {"readDollarsPerGb", kReadDollarsPerGb},
                        {"writeDollarsPerGb", kWriteDollarsPerGb}}},
                      {"plugins",
-                      {{"runs", runs},
-                       {"includedRuns", included_runs},
-                       {"paidRuns", paid_runs},
-                       {"dollars", paid_runs_cost},
+                      {{"runs", game.runs},
+                       {"includedRuns", plan.included_runs},
+                       {"paidRuns", std::max(game.runs - static_cast<double>(plan.included_runs), 0.0)},
+                       {"runDollars", spent.runs},
+                       {"cpuSeconds", game.plugin_cpu_micros / 1000000.0},
+                       {"cpuDollars", spent.plugin_cpu},
+                       {"megabyteMinutes", megabyte_minutes(game.plugin_byte_seconds)},
+                       {"memoryDollars", spent.plugin_memory},
+                       {"dollars", spent.plugins()},
                        {"dollarsPerMillion", kDollarsPerMillionRuns},
-                       {"errors", std::stoll(*row[8]) + pending.errors},
-                       {"micros", std::stoll(*row[9]) + pending.micros}}},
+                       {"errors", std::stoll(*row[5]) + pending.errors},
+                       {"micros", std::stoll(*row[6]) + pending.micros}}},
                      {"loops",
-                      {{"ticks", std::stoll(*row[10]) + pending.ticks},
-                       {"errors", std::stoll(*row[11]) + pending.tick_errors},
-                       {"micros", std::stoll(*row[12]) + pending.tick_micros},
-                       {"megabyteMinutes", megabyte_minutes},
-                       {"dollars", loop_cost},
-                       {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}},
+                      {{"ticks", game.ticks},
+                       {"tickDollars", spent.ticks},
+                       {"cpuSeconds", game.loop_cpu_micros / 1000000.0},
+                       {"cpuDollars", spent.loop_cpu},
+                       {"megabyteMinutes", megabyte_minutes(game.loop_byte_seconds)},
+                       {"memoryDollars", spent.loop_memory},
+                       {"dollars", spent.loops()},
+                       {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute},
+                       {"errors", std::stoll(*row[7]) + pending.tick_errors},
+                       {"micros", std::stoll(*row[8]) + pending.tick_micros}}},
                      {"files",
-                      {{"gameBytes", std::stoll(*row[14])},
+                      {{"gameBytes", std::stoll(*row[2])},
                        {"maxFileSize", plan.max_file_size},
-                       {"downloadBytes", downloads},
-                       {"uploadBytes", std::stoll(*row[17]) + pending.file_uploads},
-                       {"dollars", download_cost},
+                       {"downloadBytes", game.downloads},
+                       {"uploadBytes", std::stoll(*row[9]) + pending.file_uploads},
+                       {"dollars", spent.downloads},
                        {"dollarsPerGb", anteiku::usage::kFileDownloadDollarsPerGb}}}};
 
         return {.body = body.dump()};
@@ -316,7 +389,7 @@ void Meter::add_write(const std::string &game_id, int64_t bytes)
 /**
  * Count a run of a plugin
  */
-void Meter::add_run(const std::string &game_id, bool failed, int64_t micros)
+void Meter::add_run(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, int64_t byte_seconds)
 {
     std::scoped_lock lock(mutex_);
     Traffic &game = games_[game_id];
@@ -324,12 +397,14 @@ void Meter::add_run(const std::string &game_id, bool failed, int64_t micros)
     game.runs++;
     game.errors += failed ? 1 : 0;
     game.micros += micros;
+    game.cpu_micros += cpu_micros;
+    game.run_byte_seconds += byte_seconds;
 }
 
 /**
  * Count a step of a loop
  */
-void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros)
+void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros)
 {
     std::scoped_lock lock(mutex_);
     Traffic &game = games_[game_id];
@@ -337,6 +412,7 @@ void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros)
     game.ticks++;
     game.tick_errors += failed ? 1 : 0;
     game.tick_micros += micros;
+    game.tick_cpu_micros += cpu_micros;
 }
 
 /**
@@ -398,18 +474,21 @@ void Meter::flush(Database &database)
                            "write_bytes = realtime_usage.write_bytes + EXCLUDED.write_bytes",
                            {game->first, std::to_string(game->second.read), std::to_string(game->second.write)});
 
-            database.query("INSERT INTO plugin_usage (game_id, month, runs, errors, micros) "
-                           "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint, $4::bigint FROM games WHERE id = $1 "
+            database.query("INSERT INTO plugin_usage (game_id, month, runs, errors, micros, cpu_micros, byte_seconds) "
+                           "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint, $4::bigint, $5::bigint, $6::bigint FROM games WHERE id = $1 "
                            "ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs, "
-                           "errors = plugin_usage.errors + EXCLUDED.errors, micros = plugin_usage.micros + EXCLUDED.micros",
-                           {game->first, std::to_string(game->second.runs), std::to_string(game->second.errors), std::to_string(game->second.micros)});
+                           "errors = plugin_usage.errors + EXCLUDED.errors, micros = plugin_usage.micros + EXCLUDED.micros, "
+                           "cpu_micros = plugin_usage.cpu_micros + EXCLUDED.cpu_micros, byte_seconds = plugin_usage.byte_seconds + EXCLUDED.byte_seconds",
+                           {game->first, std::to_string(game->second.runs), std::to_string(game->second.errors), std::to_string(game->second.micros),
+                            std::to_string(game->second.cpu_micros), std::to_string(game->second.run_byte_seconds)});
 
-            database.query("INSERT INTO loop_usage (game_id, month, ticks, errors, micros, byte_seconds) "
-                           "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint, $4::bigint, $5::bigint FROM games WHERE id = $1 "
+            database.query("INSERT INTO loop_usage (game_id, month, ticks, errors, micros, byte_seconds, cpu_micros) "
+                           "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint, $4::bigint, $5::bigint, $6::bigint FROM games WHERE id = $1 "
                            "ON CONFLICT (game_id, month) DO UPDATE SET ticks = loop_usage.ticks + EXCLUDED.ticks, "
                            "errors = loop_usage.errors + EXCLUDED.errors, micros = loop_usage.micros + EXCLUDED.micros, "
-                           "byte_seconds = loop_usage.byte_seconds + EXCLUDED.byte_seconds",
-                           {game->first, std::to_string(game->second.ticks), std::to_string(game->second.tick_errors), std::to_string(game->second.tick_micros), std::to_string(game->second.loop_byte_seconds)});
+                           "byte_seconds = loop_usage.byte_seconds + EXCLUDED.byte_seconds, cpu_micros = loop_usage.cpu_micros + EXCLUDED.cpu_micros",
+                           {game->first, std::to_string(game->second.ticks), std::to_string(game->second.tick_errors), std::to_string(game->second.tick_micros),
+                            std::to_string(game->second.loop_byte_seconds), std::to_string(game->second.tick_cpu_micros)});
 
             database.query("INSERT INTO storage_usage (game_id, month, download_bytes, upload_bytes) "
                            "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint FROM games WHERE id = $1 "

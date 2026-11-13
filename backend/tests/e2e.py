@@ -2267,11 +2267,13 @@ end)
     time.sleep(5.2)
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["plugins"]
     check(usage["runs"] > 40 and usage["errors"] > 10 and usage["micros"] > 0, f"runs are counted, got {usage}")
-    check(usage["includedRuns"] == 100000000 and usage["paidRuns"] == 0 and usage["dollars"] == 0, "runs inside the plan cost nothing")
+    check(usage["includedRuns"] == 100000000 and usage["paidRuns"] == 0 and usage["runDollars"] == 0, "runs inside the plan cost nothing")
+    check(usage["cpuSeconds"] > 0 and usage["megabyteMinutes"] > 0 and abs(usage["dollars"] - usage["runDollars"] - usage["cpuDollars"] - usage["memoryDollars"]) < 1e-12,
+          f"a plugin pays for its CPU and its memory, got {usage}")
 
     subprocess.run(["psql", *ADMIN, DATABASE, "-c", f"UPDATE plugin_usage SET runs = runs + 105000000 WHERE game_id = '{game_id}'"], check=True, capture_output=True)
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["plugins"]
-    check(usage["paidRuns"] > 5000000 and abs(usage["dollars"] - usage["paidRuns"] / 1000000 * usage["dollarsPerMillion"]) < 1e-9, f"only the runs above the plan cost, got {usage}")
+    check(usage["paidRuns"] > 5000000 and abs(usage["runDollars"] - usage["paidRuns"] / 1000000 * usage["dollarsPerMillion"]) < 1e-9, f"only the runs above the plan cost, got {usage}")
     check(rpc("open", who=key)[0] == 200, "going over never stops a game")
 
 
@@ -2529,7 +2531,9 @@ end)
 
     # Memory over time is what a loop costs
     start = usage["megabyteMinutes"]
-    check(start > 0 and abs(usage["dollars"] - start * usage["dollarsPerMegabyteMinute"]) < 1e-12, f"memory is counted, got {usage}")
+    check(start > 0 and abs(usage["memoryDollars"] - start * usage["dollarsPerMegabyteMinute"]) < 1e-12, f"memory is counted, got {usage}")
+    check(usage["ticks"] > 0 and usage["tickDollars"] > 0 and usage["cpuSeconds"] > 0 and usage["cpuDollars"] > 0, f"a loop pays for its ticks and its CPU, got {usage}")
+    check(abs(usage["dollars"] - usage["memoryDollars"] - usage["cpuDollars"] - usage["tickDollars"]) < 1e-12, "the loop costs are memory, CPU and ticks")
     idle = make("idle", "local kept = table.create(100000, 1)\nanteiku.tick(function() return #kept end)", 1)
     panel("start", {"loopId": idle})
     time.sleep(6)

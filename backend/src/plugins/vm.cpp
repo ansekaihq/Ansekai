@@ -7,6 +7,7 @@
 #include "anteiku/realtime/routes.hpp"
 #include "anteiku/storage/routes.hpp"
 #include "anteiku/storage/storage.hpp"
+#include "anteiku/usage/cpu.hpp"
 
 #include "Luau/Compiler.h"
 #include "lua.h"
@@ -76,6 +77,7 @@ namespace
         int max_api_calls = kMaxApiCalls;
         std::size_t max_memory = kMaxMemory;
         std::size_t memory = 0;
+        std::size_t peak = 0; // The most that Luau and physics held together, a run pays for it
         Clock::time_point deadline;
         Clock::time_point give_up;
         Clock::duration waited = Clock::duration::zero(); // Time in the calls to the server
@@ -120,6 +122,7 @@ namespace
         if (moved != nullptr)
         {
             context->memory += new_size - old_size;
+            context->peak = std::max(context->peak, context->memory + static_cast<std::size_t>(std::max<int64_t>(context->physics->bytes, 0)));
         }
 
         return moved;
@@ -1193,6 +1196,7 @@ TickResult LoopMachine::step(const Tick &tick)
 {
     Context &context = state_->context;
     TickResult result;
+    long long cpu_start = anteiku::usage::cpu::thread_micros();
 
     auto handler = context.references.find(tick.phase);
 
@@ -1275,6 +1279,7 @@ TickResult LoopMachine::step(const Tick &tick)
     context.before_data = nullptr;
 
     result.micros = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start - context.waited).count();
+    result.cpu_micros = anteiku::usage::cpu::thread_micros() - cpu_start;
     result.logs = std::move(context.logs);
 
     return result;
@@ -1340,6 +1345,7 @@ RunResult anteiku::plugins::run(const Run &request)
     Context context;
     RunResult result;
     Clock::time_point start = Clock::now();
+    long long cpu_start = anteiku::usage::cpu::thread_micros();
 
     try
     {
@@ -1432,6 +1438,12 @@ RunResult anteiku::plugins::run(const Run &request)
     }
 
     result.micros = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start - context.waited).count();
+    result.cpu_micros = anteiku::usage::cpu::thread_micros() - cpu_start;
+
+    // The machine is gone, but the peak it reached stays for the bill
+    auto took = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+
+    result.byte_seconds = static_cast<int64_t>(static_cast<double>(context.peak) * static_cast<double>(took) / 1000000.0);
     result.logs = std::move(context.logs);
 
     return result;
