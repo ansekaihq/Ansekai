@@ -14,6 +14,11 @@
   overflow-wrap: anywhere;
 }
 
+/* Writing docs needs the whole width of the screen */
+main.wide {
+  width: min(100%, 120rem);
+}
+
 .title {
   font-size: clamp(2.4rem, 5vw, 3.5rem);
 }

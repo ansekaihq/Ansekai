@@ -902,7 +902,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
         <SignOutButton label={dictionaries[settings.language].dashboard.signOut} />
       </header>
 
-      <main className={panel.main}>
+      <main className={`${panel.main} ${tab === "docs" ? styles.wide : ""}`}>
         <div className={styles.shell}>
           <SideMenu
             label={words.title}
