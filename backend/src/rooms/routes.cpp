@@ -8,6 +8,9 @@
 #include "anteiku/players/players.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/plugins/vm.hpp"
+#include "anteiku/rooms/matching.hpp"
+#include "anteiku/rooms/network.hpp"
+#include "anteiku/site/site.hpp"
 #include "anteiku/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -138,7 +141,7 @@ namespace
     }
 
 #define ANTEIKU_TEMPLATE_COLUMNS                                                                                                                                            \
-    "id, name, tick_rate, max_players, empty_close, lifetime, live_version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), mode, delivery, encryption, key_exchange"
+    "id, name, tick_rate, max_players, empty_close, lifetime, live_version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), mode, delivery, encryption, key_exchange, match_size, match_wait, players_open"
 #define ANTEIKU_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
     json template_json(const Row &row)
@@ -151,7 +154,10 @@ namespace
                 {"lifetime", std::stoi(*row[5])},
                 {"liveVersion", row[6] ? json(std::stoi(*row[6])) : json(nullptr)},
                 {"updatedAt", *row[7]},
-                {"connection", {{"mode", *row[8]}, {"delivery", *row[9]}, {"encryption", *row[10]}, {"keyExchange", *row[11]}}}};
+                {"connection", {{"mode", *row[8]}, {"delivery", *row[9]}, {"encryption", *row[10]}, {"keyExchange", *row[11]}}},
+                {"matchSize", std::stoi(*row[12])},
+                {"matchWait", std::stoi(*row[13])},
+                {"playersOpen", *row[14] == "t"}};
     }
 
     json room_json(const Row &row)
@@ -176,6 +182,9 @@ namespace
         std::optional<int> empty_close;
         int lifetime = static_cast<int>(anteiku::rooms::kDefaultLifetimeSeconds);
         anteiku::rooms::Connection connection;
+        int match_size = 2;
+        int match_wait = 10;
+        bool players_open = false;
     };
 
     // How players reach the rooms of a template, the same choices as the settings of a module
@@ -279,6 +288,36 @@ namespace
             settings.lifetime = static_cast<int>(*lifetime);
         }
 
+        if (auto size = number("matchSize"))
+        {
+            if (*size < 1 || *size > anteiku::rooms::kMaxPlayers)
+            {
+                return error_response(400, "invalid_match_size");
+            }
+
+            settings.match_size = static_cast<int>(*size);
+        }
+
+        if (auto wait = number("matchWait"))
+        {
+            if (*wait < 0 || *wait > 600)
+            {
+                return error_response(400, "invalid_match_wait");
+            }
+
+            settings.match_wait = static_cast<int>(*wait);
+        }
+
+        if (auto open = body.find("playersOpen"); open != body.end())
+        {
+            if (!open->is_boolean())
+            {
+                return error_response(400, "invalid_players_open");
+            }
+
+            settings.players_open = open->get<bool>();
+        }
+
         return read_connection(body, settings.connection);
     }
 
@@ -333,6 +372,7 @@ namespace
                              {"recent", recent},
                              {"logs", logs},
                              {"tickRates", anteiku::rooms::kTickRates},
+                             {"regions", anteiku::rooms::regions_of(database, *game)},
                              {"plan", plan_json(plan_of(database, *game))},
                              {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute},
                              {"dollarsPerMillionTicks", anteiku::usage::kDollarsPerMillionTicks}}
@@ -360,7 +400,7 @@ namespace
         json item = template_json(rows.front());
         json versions = json::array();
 
-        item["source"] = *rows.front()[12];
+        item["source"] = *rows.front()[15];
 
         for (const Row &row : database.query("SELECT version, " ANTEIKU_TIME("created_at") " FROM room_template_versions WHERE template_id = $1 ORDER BY version DESC", {id}))
         {
@@ -453,10 +493,11 @@ namespace
         try
         {
             const auto &connection = settings.connection;
-            auto rows = database.query("INSERT INTO room_templates (game_id, name, tick_rate, max_players, empty_close, lifetime, source, mode, delivery, encryption, key_exchange) "
-                                       "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+            auto rows = database.query("INSERT INTO room_templates (game_id, name, tick_rate, max_players, empty_close, lifetime, source, mode, delivery, encryption, key_exchange, "
+                                       "match_size, match_wait, players_open) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id",
                                        {call.game, name, std::to_string(settings.tick_rate), std::to_string(settings.max_players), optional_text(settings.empty_close),
-                                        std::to_string(settings.lifetime), source, connection.mode, connection.delivery, connection.encryption, connection.key_exchange});
+                                        std::to_string(settings.lifetime), source, connection.mode, connection.delivery, connection.encryption, connection.key_exchange,
+                                        std::to_string(settings.match_size), std::to_string(settings.match_wait), settings.players_open ? "true" : "false"});
 
             return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
         }
@@ -482,8 +523,12 @@ namespace
         }
 
         auto &database = anteiku::db::thread_connection();
-        const auto row = database.query("SELECT tick_rate, max_players, empty_close, lifetime, source, mode, delivery, encryption, key_exchange FROM room_templates WHERE id = $1", {call.item}).front();
-        Settings settings = {std::stoi(*row[0]), std::stoi(*row[1]), row[2] ? std::optional(std::stoi(*row[2])) : std::nullopt, std::stoi(*row[3]), {*row[5], *row[6], *row[7], *row[8]}};
+        const auto row = database.query("SELECT tick_rate, max_players, empty_close, lifetime, source, mode, delivery, encryption, key_exchange, match_size, match_wait, players_open "
+                                        "FROM room_templates WHERE id = $1",
+                                        {call.item})
+                             .front();
+        Settings settings = {std::stoi(*row[0]), std::stoi(*row[1]), row[2] ? std::optional(std::stoi(*row[2])) : std::nullopt, std::stoi(*row[3]), {*row[5], *row[6], *row[7], *row[8]},
+                             std::stoi(*row[9]), std::stoi(*row[10]), *row[11] == "t"};
         auto plan = plan_of(database, call.game);
         auto source = call.body.find("source");
 
@@ -505,9 +550,10 @@ namespace
         const auto &connection = settings.connection;
 
         database.query("UPDATE room_templates SET tick_rate = $2, max_players = $3, empty_close = $4, lifetime = $5, source = $6, mode = $7, delivery = $8, encryption = $9, "
-                       "key_exchange = $10, updated_at = now() WHERE id = $1",
+                       "key_exchange = $10, match_size = $11, match_wait = $12, players_open = $13, updated_at = now() WHERE id = $1",
                        {call.item, std::to_string(settings.tick_rate), std::to_string(settings.max_players), optional_text(settings.empty_close), std::to_string(settings.lifetime), text,
-                        connection.mode, connection.delivery, connection.encryption, connection.key_exchange});
+                        connection.mode, connection.delivery, connection.encryption, connection.key_exchange, std::to_string(settings.match_size), std::to_string(settings.match_wait),
+                        settings.players_open ? "true" : "false"});
 
         return {.body = "{}"};
     }
@@ -606,11 +652,13 @@ namespace
         return {.body = "{}"};
     }
 
-    std::string open_error_status(const std::string &code, int &status)
+    int open_status(const std::string &code)
     {
-        status = code == "template_not_found" || code == "player_not_found" ? 404 : code == "too_many_rooms" ? 403 : code == "template_not_published" ? 409 : 400;
-
-        return code;
+        return code == "template_not_found" || code == "player_not_found" ? 404
+               : code == "too_many_rooms" || code == "region_not_allowed" || code == "players_cant_open" ? 403
+               : code == "template_not_published" ? 409
+               : code == "region_unavailable" ? 503
+               : 400;
     }
 
     Response panel_open(const Request &request)
@@ -646,17 +694,81 @@ namespace
             }
         }
 
+        options.region = text_field(call.body, "region");
+
         auto room = anteiku::rooms::open(anteiku::db::thread_connection(), call.game, text_field(call.body, "template"), options);
 
         if (!room)
         {
-            int status = 400;
-            std::string code = open_error_status(room.error(), status);
-
-            return error_response(status, code);
+            return error_response(open_status(room.error()), room.error());
         }
 
         return {.status = 201, .body = json{{"id", *room}}.dump()};
+    }
+
+    // The regions a game opens rooms in, the plan says how many it may pick
+    Response panel_regions(const Request &request)
+    {
+        auto game = panel_game(request, request.query_value("id"));
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        auto picked = json::parse(*database.query("SELECT array_to_json(room_regions)::text FROM games WHERE id = $1", {*game}).front()[0]);
+
+        return {.body = json{{"selected", picked},
+                             {"active", anteiku::rooms::regions_of(database, *game)},
+                             {"available", anteiku::rooms::network::regions(database)},
+                             {"home", anteiku::site::settings()->region},
+                             {"max", plan_of(database, *game).max_room_regions}}
+                            .dump()};
+    }
+
+    Response panel_save_regions(const Request &request)
+    {
+        PanelCall call;
+
+        if (auto stop = read_call(request, call, false))
+        {
+            return *stop;
+        }
+
+        auto &database = anteiku::db::thread_connection();
+        auto given = call.body.find("regions");
+        std::vector<std::string> regions;
+        json known = anteiku::rooms::network::regions(database);
+
+        if (given == call.body.end() || !given->is_array())
+        {
+            return error_response(400, "invalid_regions");
+        }
+
+        for (const json &region : *given)
+        {
+            bool exists = region.is_string() && std::ranges::any_of(known, [&region](const json &item) { return item["name"] == region; });
+
+            if (!exists)
+            {
+                return error_response(400, "unknown_region");
+            }
+
+            if (std::ranges::find(regions, region.get<std::string>()) == regions.end())
+            {
+                regions.push_back(region.get<std::string>());
+            }
+        }
+
+        if (static_cast<int>(regions.size()) > plan_of(database, call.game).max_room_regions)
+        {
+            return error_response(403, "too_many_regions");
+        }
+
+        database.query("UPDATE games SET room_regions = ARRAY(SELECT json_array_elements_text($2::json)) WHERE id = $1", {call.game, json(regions).dump()});
+
+        return {.body = json{{"active", anteiku::rooms::regions_of(database, call.game)}}.dump()};
     }
 
     Response panel_close(const Request &request)
@@ -705,18 +817,128 @@ namespace
             return error_response(404, "room_not_found");
         }
 
-        auto ticket = anteiku::rooms::join(access.game_id, room, player.id);
+        auto entry = anteiku::rooms::join(access.game_id, room, player.id);
 
-        if (!ticket)
+        if (!entry)
         {
-            int status = ticket.error() == "room_not_found" ? 404 : ticket.error() == "room_full" ? 409 : 403;
+            int status = entry.error() == "room_not_found" ? 404 : entry.error() == "room_full" ? 409 : entry.error() == "room_unavailable" ? 503 : 403;
 
-            return error_response(status, ticket.error());
+            return error_response(status, entry.error());
         }
 
-        auto described = anteiku::rooms::describe(access.game_id, room);
+        json described = json::parse(anteiku::rooms::describe(access.game_id, room).value_or("null"));
 
-        return {.body = R"({"ticket":")" + *ticket + R"(","room":)" + described.value_or("null") + "}"};
+        return {.body = json{{"ticket", entry->ticket}, {"url", entry->url}, {"room", described}}.dump()};
+    }
+
+    // A player looks for a room: it waits in the line of the template in a region until matching opens one for it
+    Response match_room(const GameAccess &access, const Player &player, const json &params)
+    {
+        auto region = anteiku::rooms::matching::enter(anteiku::db::thread_connection(), access.game_id, player.id, text_field(params, "template"), text_field(params, "region"));
+
+        if (!region)
+        {
+            return error_response(open_status(region.error()), region.error());
+        }
+
+        return {.body = json{{"waiting", true}, {"region", *region}}.dump()};
+    }
+
+    // Where a player stands: in a room, in line, or neither
+    Response match_state(const GameAccess &access, const Player &player)
+    {
+        Response current = current_room(access, player);
+        json body = json::parse(current.body);
+
+        body["waiting"] = anteiku::rooms::matching::waiting(access.game_id, player.id);
+
+        return {.body = body.dump()};
+    }
+
+    // A template can let players open rooms themselves, in any region the game picked
+    Response create_room(const GameAccess &access, const Player &player, const json &params)
+    {
+        auto &database = anteiku::db::thread_connection();
+        std::string name = text_field(params, "template");
+        auto rows = database.query("SELECT players_open FROM room_templates WHERE game_id = $1 AND name = $2", {access.game_id, name});
+
+        if (rows.empty())
+        {
+            return error_response(404, "template_not_found");
+        }
+
+        if (*rows.front()[0] != "t")
+        {
+            return error_response(403, "players_cant_open");
+        }
+
+        anteiku::rooms::Options options;
+        auto data = params.find("data");
+
+        options.region = text_field(params, "region");
+
+        if (data != params.end())
+        {
+            options.data = data->dump();
+
+            if (!anteiku::data::storable(*data) || options.data.size() > anteiku::data::kMaxValueSize)
+            {
+                return error_response(400, "invalid_data");
+            }
+        }
+
+        auto room = anteiku::rooms::open(database, access.game_id, name, options);
+
+        if (!room)
+        {
+            return error_response(open_status(room.error()), room.error());
+        }
+
+        // The one who opened it finds it like a room code sent it to
+        database.query("INSERT INTO room_players (room_id, player_id, invited) VALUES ($1, $2, false) ON CONFLICT DO NOTHING", {*room, player.id});
+
+        return {.status = 201, .body = json{{"room", json::parse(anteiku::rooms::describe(access.game_id, *room).value_or("null"))}}.dump()};
+    }
+
+    // Open rooms a player can join, of a template or a region when it says so
+    Response list_rooms(const GameAccess &access, const Player &player, const json &params)
+    {
+        std::string name = text_field(params, "template");
+        std::string region = text_field(params, "region");
+        json rooms = json::array();
+
+        for (const Row &row : anteiku::db::thread_connection().query(
+                 "SELECT r.id FROM rooms r LEFT JOIN room_templates t ON t.id = r.template_id WHERE r.game_id = $1 AND r.open AND ($2 = '' OR r.template_name = $2) "
+                 "AND ($3 = '' OR r.region = $3) AND r.players < COALESCE(t.max_players, 1000) "
+                 "AND (NOT EXISTS (SELECT 1 FROM room_players p WHERE p.room_id = r.id AND p.invited) OR EXISTS (SELECT 1 FROM room_players p WHERE p.room_id = r.id AND p.player_id = $4)) "
+                 "ORDER BY r.created_at DESC LIMIT 50",
+                 {access.game_id, name, region, player.id}))
+        {
+            if (auto room = anteiku::rooms::describe(access.game_id, *row[0]))
+            {
+                rooms.push_back(json::parse(*room));
+            }
+        }
+
+        return {.body = json{{"rooms", rooms}}.dump()};
+    }
+
+    // The regions rooms of the game open in, with a server to ping so the SDK can find the nearest
+    Response room_regions(const GameAccess &access)
+    {
+        auto &database = anteiku::db::thread_connection();
+        auto allowed = anteiku::rooms::regions_of(database, access.game_id);
+        json regions = json::array();
+
+        for (json region : anteiku::rooms::network::regions(database))
+        {
+            if (std::ranges::find(allowed, region.value("name", std::string())) != allowed.end() && region.value("healthy", 0) > 0)
+            {
+                regions.push_back({{"name", region["name"]}, {"probe", region["probe"]}});
+            }
+        }
+
+        return {.body = json{{"regions", regions}, {"default", allowed.front()}}.dump()};
     }
 
     Response http_call(const Request &request, std::string_view method)
@@ -768,7 +990,32 @@ Response anteiku::rooms::client_call(const GameAccess &access, std::string_view 
 
     if (method == "rooms.current")
     {
-        return current_room(access, player);
+        return match_state(access, player);
+    }
+
+    if (method == "rooms.match")
+    {
+        return match_room(access, player, params);
+    }
+
+    if (method == "rooms.cancel")
+    {
+        return {.body = json{{"waiting", false}, {"was", anteiku::rooms::matching::leave(access.game_id, player.id)}}.dump()};
+    }
+
+    if (method == "rooms.create")
+    {
+        return create_room(access, player, params);
+    }
+
+    if (method == "rooms.list")
+    {
+        return list_rooms(access, player, params);
+    }
+
+    if (method == "rooms.regions")
+    {
+        return room_regions(access);
     }
 
     return error_response(404, "unknown_method");
@@ -788,10 +1035,16 @@ void anteiku::rooms::add_routes(Router &router, const core::Config &config, link
 
     anteiku::players::add_client_route(router, "POST", "/api/rooms/join", [](const Request &request) { return http_call(request, "rooms.join"); });
     anteiku::players::add_client_route(router, "POST", "/api/rooms/current", [](const Request &request) { return http_call(request, "rooms.current"); });
+    anteiku::players::add_client_route(router, "POST", "/api/rooms/match", [](const Request &request) { return http_call(request, "rooms.match"); });
+    anteiku::players::add_client_route(router, "POST", "/api/rooms/cancel", [](const Request &request) { return http_call(request, "rooms.cancel"); });
+    anteiku::players::add_client_route(router, "POST", "/api/rooms/create", [](const Request &request) { return http_call(request, "rooms.create"); });
+    anteiku::players::add_client_route(router, "POST", "/api/rooms/list", [](const Request &request) { return http_call(request, "rooms.list"); });
+    anteiku::players::add_client_route(router, "POST", "/api/rooms/regions", [](const Request &request) { return http_call(request, "rooms.regions"); });
     anteiku::players::add_client_route(router, "POST", "/api/rooms/link", [&config](const Request &request) { return open_link(config, request); });
 
     router.add("GET", "/api/game/rooms", [](const Request &request) { return panel_list(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/room-template", [](const Request &request) { return panel_detail(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/game/rooms/regions", [](const Request &request) { return panel_regions(request); }, RouteMode::Blocking);
 
     add("/api/game/rooms/templates/create", panel_create);
     add("/api/game/rooms/templates/save", panel_save);
@@ -800,4 +1053,7 @@ void anteiku::rooms::add_routes(Router &router, const core::Config &config, link
     add("/api/game/rooms/templates/delete", panel_delete);
     add("/api/game/rooms/open", panel_open);
     add("/api/game/rooms/close", panel_close);
+    add("/api/game/rooms/regions", panel_save_regions);
+
+    anteiku::rooms::network::add_routes(router);
 }

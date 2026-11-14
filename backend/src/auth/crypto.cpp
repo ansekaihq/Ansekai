@@ -161,6 +161,31 @@ std::string anteiku::auth::sha256_hex(std::string_view text)
 }
 
 /**
+ * Sign a text with a key
+ */
+std::string anteiku::auth::hmac_sha256_hex(std::string_view key, std::string_view text)
+{
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    std::size_t size = 0;
+
+    if (EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA256", nullptr, key.data(), key.size(), reinterpret_cast<const unsigned char *>(text.data()), text.size(), digest, sizeof(digest), &size) ==
+        nullptr)
+    {
+        throw std::runtime_error("hmac failed");
+    }
+
+    return to_hex(digest, static_cast<unsigned int>(size));
+}
+
+/**
+ * Compare without telling where
+ */
+bool anteiku::auth::same_text(std::string_view first, std::string_view second)
+{
+    return first.size() == second.size() && CRYPTO_memcmp(first.data(), second.data(), first.size()) == 0;
+}
+
+/**
  * Hash a password
  */
 std::string anteiku::auth::hash_password(std::string_view password)

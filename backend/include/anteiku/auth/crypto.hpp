@@ -12,6 +12,12 @@ namespace anteiku::auth
     // Get the SHA-256 of the text as hex text
     std::string sha256_hex(std::string_view text);
 
+    // Get the HMAC-SHA256 of the text with the key as hex text, members of a network sign their calls with it
+    std::string hmac_sha256_hex(std::string_view key, std::string_view text);
+
+    // Compare two texts in a time that doesn't tell where they differ
+    bool same_text(std::string_view first, std::string_view second);
+
     // Hash a password with Argon2id, it takes a noticeable time on purpose
     std::string hash_password(std::string_view password);
 

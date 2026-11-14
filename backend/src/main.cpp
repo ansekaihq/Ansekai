@@ -15,6 +15,7 @@
 #include "anteiku/players/stopped.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/rooms/network.hpp"
 #include "anteiku/rooms/rooms.hpp"
 #include "anteiku/scylla/scylla.hpp"
 #include "anteiku/site/site.hpp"
@@ -160,6 +161,9 @@ int main()
 
         anteiku::loops::resume(anteiku::db::thread_connection());
         anteiku::rooms::forget_lost(anteiku::db::thread_connection());
+
+        // Matching, and rooms that run on other servers than their games
+        std::jthread rooms_thread([](std::stop_token stop) { anteiku::rooms::network::run(stop); });
 
         // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
         std::jthread ticker_thread([](std::stop_token stop)

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent, type MouseEvent } from "react";
 
 import type { Game, Region } from "@/lib/auth";
+import { closestMargin, speedOf, timePing } from "@/lib/ping";
 
 import styles from "./dashboard.module.css";
 
@@ -54,39 +55,6 @@ function serversOf(region: Region) {
 // Healthy, some servers down, or every server down
 function healthOf(region: Region) {
   return region.healthy === 0 ? "down" : region.healthy < region.servers ? "partial" : "healthy";
-}
-
-const pingRounds = 3; // The best of a few, after one that opens the connection
-const closestMargin = 10; // Milliseconds
-
-// How long a ping takes from this browser to a server of the region, the developer is often near the players
-async function timePing(probe: string): Promise<number | null> {
-  const address = `${probe}/api/network/ping`;
-
-  try {
-    await fetch(address, { cache: "no-store" });
-
-    let best = Number.POSITIVE_INFINITY;
-
-    for (let round = 0; round < pingRounds; round++) {
-      const start = performance.now();
-      const response = await fetch(address, { cache: "no-store" });
-
-      if (!response.ok) {
-        return null;
-      }
-
-      best = Math.min(best, performance.now() - start);
-    }
-
-    return Math.max(1, Math.round(best));
-  } catch {
-    return null;
-  }
-}
-
-function speedOf(ping: number) {
-  return ping < 80 ? "fast" : ping < 180 ? "ok" : "slow";
 }
 
 // The dialog element covers the whole screen behind its box, a click outside the box is a click on the backdrop

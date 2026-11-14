@@ -14,6 +14,8 @@ A template holds:
 | Lifetime | 10 seconds to a day, an hour when nothing is said. A room can be opened with another one |
 | Close when empty | Off, or the seconds a room may stay without players |
 | Connection | WebSocket, TCP or UDP, with delivery, encryption and key exchange like the settings of a module |
+| Matching | How many players a match puts together, and how long the first of them waits at most |
+| Players can open rooms | Lets `rooms.create` of the SDK open rooms of this template |
 
 Publishing keeps a version, new rooms take the live version and open rooms finish with the code they started with.
 
@@ -67,12 +69,32 @@ end)
 
 | Call | Does |
 | --- | --- |
-| `anteiku.rooms.create(template, options)` | Opens a room and gives its id. Options: `players` (only they can join), `lifetime` in seconds, `data`, `region` |
+| `anteiku.rooms.create(template, options)` | Opens a room and gives its id. Options: `players` (only they can join), `lifetime` in seconds, `data`, `region` (one the game picked, the first one without it) |
 | `anteiku.rooms.add(room, player)` | Sends one more player to an open room |
 | `anteiku.rooms.close(room, result)` | Ends an open room |
 | `anteiku.rooms.list()` | The open rooms of the game |
 
-A room opened without players lets every player of the game in. The panel opens rooms from a template too and closes them by hand.
+A room opened without players lets every player of the game in. The panel opens rooms from a template too and closes them by hand. A template with "Players can open rooms" lets the SDK open them with `rooms.create(template, { region })`, others find them with `rooms.list`.
+
+## Regions
+
+The Settings page of a game picks the regions its rooms open in. Solo picks 1, Studio 3, Live 10. Without a pick rooms stay in the region of the game. A room in a region that isn't picked is refused, from the panel, from Luau, by matching and by players alike.
+
+A room in another region runs on a server of that region, the one with the fewest rooms of the game. The game and its record stay on its home:
+
+- The code of the room reaches Player Data, the Realtime Database, the Cache and Storage of the game through the home. Each of these calls commits on its own there, a step of a room on another server is not one transaction.
+- The server of the room tells the home every second about its players, its use and its logs, the bill counts it on the home.
+- A room whose server stays quiet for 30 seconds is closed on the home.
+- Members sign these calls with the key of the network.
+
+## Matching
+
+```ts
+const info = await anteiku.rooms.match("duel"); // Waits in the closest region of the game
+const room = await anteiku.rooms.join(info.id);
+```
+
+Players wait in a line for each template and region on the home of the game. A room opens for them when the line has as many players as the template says, or with whoever waits when the first of them waited long enough. The SDK times a ping to a server of each region of the game and waits in the fastest, `{ region }` picks one. A game that wants its own matching still writes it in Luau with `anteiku.rooms.create` and `anteiku.rooms.add`.
 
 ## Ending
 
@@ -80,7 +102,7 @@ A room ends when its code calls `anteiku.room.close`, when it stayed empty for t
 
 ## Clients
 
-A player joins with a ticket that `rooms.join` gives, it lives a minute and works once. With a WebSocket the ticket goes to `/api/socket?ticket=`. For TCP and UDP the client gets a session key for the ticket over TLS from `/api/rooms/link`, then talks the Self protocol like the modules do. Messages are `hello` first, then `message` with `data`, and `leave`.
+A player joins with a ticket that `rooms.join` gives, it lives a minute and works once. A room on another server gives the ticket there, the answer has its address in `url`. With a WebSocket the ticket goes to `/api/socket?ticket=`. For TCP and UDP the client gets a session key for the ticket over TLS from `/api/rooms/link`, then talks the Self protocol like the modules do. Messages are `hello` first, then `message` with `data`, and `leave`.
 
 ## Billing
 

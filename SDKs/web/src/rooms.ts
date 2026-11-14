@@ -11,7 +11,15 @@ export type RoomInfo = {
   players: number;
   maxPlayers: number;
   closesIn: number; // Seconds until its lifetime is up
+  url: string; // The server the room runs on, empty when it is the home of the game
   connection: RoomConnection;
+};
+
+export type RoomRegion = { name: string; probe: string | null }; // Probe is a server of the region to ping, empty is the home of the game
+
+export type MatchOptions = {
+  region?: string; // Without one the player waits in the closest region of the game
+  signal?: AbortSignal; // Stops waiting, the player leaves the line
 };
 
 export type RoomClosed = { reason: string; result: unknown };
@@ -39,6 +47,8 @@ type Pipe = {
 };
 
 const assignedPollMs = 2000;
+const matchPollMs = 1000;
+const pingRounds = 3;
 const inNode = typeof process !== "undefined" && process.versions?.node !== undefined;
 
 type PipeEvents = { push(text: string): void; lost(): void };
@@ -211,19 +221,90 @@ export class Rooms {
     this.auth = auth;
   }
 
-  // The newest open room that code sent this player to, null when there is none
+  // The newest open room that code, matching or the player itself sent this player to, null when there is none
   async current(): Promise<RoomInfo | null> {
-    const answer = await request<{ room: RoomInfo | null }>(this.http, "/api/rooms/current", { method: "POST", token: await this.playerToken(), body: {} });
+    return (await this.state()).room;
+  }
 
-    return answer.room;
+  // Wait in line for a room of a template, it comes back when matching opened one, join it then
+  async match(template: string, options: MatchOptions = {}): Promise<RoomInfo> {
+    const region = options.region ?? (await this.nearestRegion());
+    const before = (await this.state()).room?.id ?? null;
+
+    await this.call("/api/rooms/match", { template, ...(region ? { region } : {}) });
+
+    try {
+      for (;;) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, matchPollMs);
+
+          options.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new AnteikuError("aborted"));
+          }, { once: true });
+        });
+
+        const state = await this.state();
+
+        if (state.room && state.room.id !== before) {
+          return state.room;
+        }
+
+        // A line that forgot the player, after a restart of the server or a long wait, takes it again
+        if (!state.waiting) {
+          await this.call("/api/rooms/match", { template, ...(region ? { region } : {}) });
+        }
+      }
+    } catch (error) {
+      await this.cancel().catch(() => {});
+      throw error;
+    }
+  }
+
+  // Leave the line, false when the player wasn't waiting
+  async cancel(): Promise<boolean> {
+    return ((await this.call("/api/rooms/cancel", {})) as { was: boolean }).was;
+  }
+
+  // Open a room of a template that lets players do so, in a region of the game, then join it
+  async create(template: string, options: { region?: string; data?: unknown } = {}): Promise<RoomInfo> {
+    return ((await this.call("/api/rooms/create", { template, ...options })) as { room: RoomInfo }).room;
+  }
+
+  // Open rooms this player can join, of a template or a region
+  async list(options: { template?: string; region?: string } = {}): Promise<RoomInfo[]> {
+    return ((await this.call("/api/rooms/list", options)) as { rooms: RoomInfo[] }).rooms;
+  }
+
+  // The regions rooms of the game open in
+  async regions(): Promise<{ regions: RoomRegion[]; default: string }> {
+    return (await this.call("/api/rooms/regions", {})) as { regions: RoomRegion[]; default: string };
+  }
+
+  // The region whose server answers this device the fastest, the default of the game when nothing answers
+  async nearestRegion(): Promise<string> {
+    const { regions, default: fallback } = await this.regions();
+
+    if (regions.length < 2) {
+      return regions[0]?.name ?? fallback;
+    }
+
+    const timed = await Promise.all(regions.map(async (region) => ({ name: region.name, ping: region.probe === null ? null : await this.ping(region.probe || this.http.url) })));
+    const best = timed.filter((item): item is { name: string; ping: number } => item.ping !== null).sort((first, second) => first.ping - second.ping)[0];
+
+    return best?.name ?? fallback;
   }
 
   // Join an open room, the connection opens and the room hears join
   async join<Message = unknown>(roomId: string): Promise<Room<Message>> {
-    const answer = await request<{ ticket: string; room: RoomInfo }>(this.http, "/api/rooms/join", { method: "POST", token: await this.playerToken(), body: { room: roomId } });
+    const answer = (await this.call("/api/rooms/join", { room: roomId })) as { ticket: string; url: string; room: RoomInfo };
     const room = new Room<Message>(answer.room);
 
     await locate(this.http);
+
+    // A room on another server is reached there, the key of the game and the session stay the same
+    const target: HttpOptions = answer.url ? { ...this.http, url: answer.url, origin: answer.url, storage: undefined, located: Promise.resolve() } : this.http;
+
     await room.attach(async (events) => {
       const { mode, keyExchange, encryption } = answer.room.connection;
 
@@ -232,11 +313,11 @@ export class Rooms {
         const { openSession, linkCipher } = await import(/* webpackIgnore: true */ /* @vite-ignore */ "./link.js");
 
         if (linkCipher(encryption)) {
-          return linkPipe(await openSession(this.http, mode, "/api/rooms/link", { ticket: answer.ticket }), events);
+          return linkPipe(await openSession(target, mode, "/api/rooms/link", { ticket: answer.ticket }), events);
         }
       }
 
-      const socket = new WebSocket(`${this.http.url.replace(/^http/, "ws")}/api/socket?ticket=${encodeURIComponent(answer.ticket)}`);
+      const socket = new WebSocket(`${target.url.replace(/^http/, "ws")}/api/socket?ticket=${encodeURIComponent(answer.ticket)}`);
 
       await new Promise<void>((resolve, reject) => {
         socket.addEventListener("open", () => resolve(), { once: true });
@@ -280,6 +361,40 @@ export class Rooms {
     return () => {
       stopped = true;
     };
+  }
+
+  private async state(): Promise<{ room: RoomInfo | null; waiting: boolean }> {
+    return (await this.call("/api/rooms/current", {})) as { room: RoomInfo | null; waiting: boolean };
+  }
+
+  private async call(path: string, body: Record<string, unknown>): Promise<unknown> {
+    return request<unknown>(this.http, path, { method: "POST", token: await this.playerToken(), body });
+  }
+
+  // The best of a few after one that opens the connection
+  private async ping(server: string): Promise<number | null> {
+    const address = `${server}/api/network/ping`;
+
+    try {
+      await this.http.fetch(address, { cache: "no-store" });
+
+      let best = Number.POSITIVE_INFINITY;
+
+      for (let round = 0; round < pingRounds; round++) {
+        const start = performance.now();
+        const response = await this.http.fetch(address, { cache: "no-store" });
+
+        if (!response.ok) {
+          return null;
+        }
+
+        best = Math.min(best, performance.now() - start);
+      }
+
+      return best;
+    } catch {
+      return null;
+    }
   }
 
   private async playerToken(): Promise<string> {

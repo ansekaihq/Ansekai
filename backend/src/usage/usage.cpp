@@ -416,6 +416,20 @@ void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros, in
 }
 
 /**
+ * Count ticks of a room on another server
+ */
+void Meter::add_ticks(const std::string &game_id, int64_t ticks, int64_t errors, int64_t micros, int64_t cpu_micros)
+{
+    std::scoped_lock lock(mutex_);
+    Traffic &game = games_[game_id];
+
+    game.ticks += ticks;
+    game.tick_errors += errors;
+    game.tick_micros += micros;
+    game.tick_cpu_micros += cpu_micros;
+}
+
+/**
  * Count bytes of files that game clients moved
  */
 void Meter::add_files(const std::string &game_id, int64_t downloaded, int64_t uploaded)

@@ -2901,6 +2901,48 @@ end)
     check(call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key, base=SECURE_BASE)[1] and json.loads(call("POST", "/api/rooms/link", {"ticket": join(carol, plain)[1]["ticket"]}, extra=key, base=SECURE_BASE)[2])["error"] == "room_wants_websocket", "a WebSocket room has no link")
     panel("close", {"roomId": plain})
 
+    # Matching puts waiting players together, the template says how many and how long they wait
+    make("duel", "anteiku.on('join', function() end)", tickRate=1, matchSize=2, matchWait=1)
+
+    def client(path, body, who):
+        status, _, text = call("POST", f"/api/rooms/{path}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    check(client("match", {"template": "nothing"}, alice)[0] == 404, "matching needs a template")
+    check(client("match", {"template": "duel", "region": "Mars"}, alice)[1]["error"] == "region_not_allowed", "only the regions of the game")
+    status, body = client("match", {"template": "duel"}, alice)
+    check(status == 200 and body["waiting"] is True and body["region"] == client("regions", {}, alice)[1]["default"], f"a player waits, got {status} {body}")
+    check(client("current", {}, alice)[1]["waiting"] is True, "it knows it waits")
+    check(client("cancel", {}, alice)[1]["was"] is True and client("current", {}, alice)[1]["waiting"] is False, "it can stop waiting")
+    client("match", {"template": "duel"}, alice)
+    client("match", {"template": "duel"}, bob)
+    wait_for(lambda: (client("current", {}, alice)[1]["room"] or {}).get("template") == "duel", "two players get a room")
+    duel = client("current", {}, alice)[1]["room"]
+    check(client("current", {}, bob)[1]["room"]["id"] == duel["id"] and duel["url"] == "", "the same room for both, on this server")
+    check(join(carol, duel["id"])[1]["error"] == "not_invited", "a matched room is for its players")
+    client("match", {"template": "duel"}, carol)
+    wait_for(lambda: (client("current", {}, carol)[1]["room"] or {}).get("template") == "duel", "a lone player gets a room when the wait is over", 4)
+    check(client("current", {}, carol)[1]["room"]["id"] != duel["id"], "a room of its own")
+
+    # A template can let players open rooms, they list the ones they can join
+    check(client("create", {"template": "duel"}, alice)[1]["error"] == "players_cant_open", "players open rooms only when the template says so")
+    duel_template = next(item for item in listing()["templates"] if item["name"] == "duel")
+    check(panel("templates/save", {"templateId": duel_template["id"], "playersOpen": True})[0] == 200, "let players open rooms")
+    check(client("create", {"template": "duel", "region": "Mars"}, alice)[1]["error"] == "region_not_allowed", "a player opens rooms in the regions of the game")
+    status, body = client("create", {"template": "duel", "data": {"map": "docks"}}, alice)
+    check(status == 201 and body["room"]["template"] == "duel", f"a player opens a room, got {status} {body}")
+    opened = body["room"]["id"]
+    check(opened in [room["id"] for room in client("list", {"template": "duel"}, bob)[1]["rooms"]], "others find it")
+    check(duel["id"] not in [room["id"] for room in client("list", {"template": "duel"}, carol)[1]["rooms"]], "a room for others isn't listed")
+    check(client("list", {"region": "Mars"}, bob)[1]["rooms"] == [], "rooms of a region")
+
+    # The regions of the game, one server here
+    regions = json.loads(call("GET", f"/api/game/rooms/regions?id={game_id}", cookie=owner)[2])
+    check(regions["selected"] == [] and regions["active"] == [regions["home"]] and regions["max"] == 10, f"rooms stay in the region of the game, got {regions}")
+    check(panel("regions", {"regions": ["Mars"]})[1]["error"] == "unknown_region", "a region of the network")
+    check(panel("regions", {"regions": [regions["home"]]})[1]["active"] == [regions["home"]], "pick a region")
+    check(panel("open", {"template": "duel", "region": "Mars"})[1]["error"] == "region_not_allowed", "the panel opens rooms in them too")
+
     check(any(line["template"] == "arena" for line in listing()["logs"]), "rooms keep logs")
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])
     check(usage is not None, "usage still reads")
@@ -4017,6 +4059,7 @@ def test_network(admin, path):
         check(status == 409 and json.loads(text)["error"] == "name_locked", "the name of a server stays once others know it")
 
         homes = test_homes(admin, node_url)
+        test_room_network(node_url)
         test_quotas(admin, node_url, homes)
         test_delete_games(admin, node_url)
         node = test_holds(admin, path, node, node_url)
@@ -4145,6 +4188,163 @@ def test_network(admin, path):
 
         for database in NODE_DATABASES:
             subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", database], stdout=subprocess.DEVNULL)
+
+
+def test_room_network(node_url):
+    # A game of the main opens rooms on a server of another region, its code still reaches the data of the game
+    owner = new_account("rooms.net@example.com")
+    check(give_plan(owner, "live") == 200, "plan for rooms on the network")
+    game_id = json.loads(create_game(owner, "Net Rooms")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for rooms on the network")
+    node_port = int(node_url.rsplit(":", 1)[1])
+
+    def player(email):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=key)[2])
+        return {**key, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+
+    alice, alice_id = player("net.alice@example.com")
+    bob, bob_id = player("net.bob@example.com")
+
+    def panel(path, body, cookie=owner):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def client(path, body, who):
+        status, _, text = call("POST", f"/api/rooms/{path}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    def listing():
+        return json.loads(call("GET", f"/api/game/rooms?id={game_id}", cookie=owner)[2])
+
+    def read(path):
+        status, _, text = call("POST", "/api/realtime/get", {"path": path}, extra=key)
+        return json.loads(text)["node"]["value"] if status == 200 else None
+
+    def wait_for(condition, what, seconds=6):
+        ending = time.time() + seconds
+
+        while time.time() < ending:
+            if condition():
+                return
+
+            time.sleep(0.1)
+
+        check(False, what)
+
+    def say(sock, kind, data=None):
+        sock.next_id += 1
+        sock.socket.sendall(sock.frame(1, json.dumps({"id": sock.next_id, "type": kind, "data": data}).encode()))
+
+        while True:
+            message = sock.read_text()
+
+            if "event" in message:
+                sock.events.append(message)
+            elif message["id"] == sock.next_id:
+                return message["reply"]
+
+    def event(sock, name):
+        ending = time.time() + 6
+
+        while time.time() < ending:
+            message = sock.wait_event()
+
+            if message["event"] == name:
+                return message
+
+        check(False, f"no {name}")
+
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "far", "matchSize": 2, "matchWait": 30, "playersOpen": True, "source": """
+anteiku.start(function(ctx)
+  anteiku.realtime.set("net/started", { id = anteiku.room.id, map = anteiku.room.data.map })
+end)
+
+anteiku.on("join", function(ctx, player)
+  local visits = anteiku.data.increment(player, "visits", 1)
+  anteiku.room.broadcast({ joined = player, visits = visits })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  local ok = pcall(anteiku.data.get, player, "bad key!")
+  anteiku.cache.set("last", message)
+  anteiku.room.send(player, { echo = message, badKeyFailed = not ok, cached = anteiku.cache.get("last") })
+end)
+"""}, cookie=owner)
+    template = json.loads(text)["id"]
+    check(status == 201 and panel("templates/publish", {"templateId": template})[0] == 200, "a template for the network")
+
+    # The game picks its regions, the plan says how many
+    regions = json.loads(call("GET", f"/api/game/rooms/regions?id={game_id}", cookie=owner)[2])
+    check(regions["active"] == ["Default"] and {item["name"]: item["probe"] for item in regions["available"]} == {"Default": "", "Europe": node_url}, f"the regions of the network, got {regions}")
+    check(panel("open", {"template": "far", "region": "Europe"})[1]["error"] == "region_not_allowed", "a region the game didn't pick")
+    check(client("match", {"template": "far", "region": "Europe"}, alice)[1]["error"] == "region_not_allowed", "players can't go there either")
+    check(panel("regions", {"regions": ["Default", "Europe"]})[1]["active"] == ["Default", "Europe"], "the game picks two regions")
+    small = new_account("rooms.small@example.com")
+    check(give_plan(small, "solo") == 200, "a small plan")
+    small_game = json.loads(create_game(small, "Small Net")[2])["game"]["id"]
+    status, _, text = call("POST", "/api/game/rooms/regions", {"gameId": small_game, "regions": ["Default", "Europe"]}, cookie=small)
+    check(status == 403 and json.loads(text)["error"] == "too_many_regions", "solo picks one region")
+    regions = json.loads(call("GET", "/api/rooms/regions", {}, extra=alice)[2]) if False else client("regions", {}, alice)[1]
+    check(regions == {"regions": [{"name": "Default", "probe": ""}, {"name": "Europe", "probe": node_url}], "default": "Default"}, f"the SDK learns where to ping, got {regions}")
+
+    # A room in Europe runs on the node, the record stays on the main
+    status, body = panel("open", {"template": "far", "region": "Europe", "data": {"map": "docks"}})
+    check(status == 201, f"a room in another region, got {status} {body}")
+    room = body["id"]
+    wait_for(lambda: (read("net/started") or {}).get("id") == room, "the code of the room writes to the data of the game")
+    check(read("net/started")["map"] == "docks", "with the data it was opened with")
+    opened = listing()["open"]
+    check([(item["id"], item["region"], item["node"]) for item in opened] == [(room, "Europe", node_url)], f"the panel sees where it runs, got {opened}")
+
+    status, body = client("join", {"room": room}, alice)
+    check(status == 200 and body["url"] == node_url and body["room"]["region"] == "Europe", f"the join sends the player to the node, got {status} {body}")
+    check(Socket(None, ticket=body["ticket"]).status == 401, "the ticket is for the node")
+    status, body = client("join", {"room": room}, alice)
+    sock = Socket(None, port=node_port, ticket=body["ticket"])
+    check(sock.status == 101, "the node takes the socket")
+    check(say(sock, "hello")["body"]["players"] == [alice_id], "hello on the node")
+    check(event(sock, "room.message")["data"] == {"joined": alice_id, "visits": 1}, "the room counts with the data of the game")
+    status, _, text = call("POST", "/api/data/get", {"key": "visits"}, extra=alice)
+    check(json.loads(text)["entry"]["value"] == 1, "the write is on the home")
+    say(sock, "message", {"hi": 1})
+    check(event(sock, "room.message")["data"] == {"echo": {"hi": 1}, "badKeyFailed": True, "cached": {"hi": 1}}, "errors and answers come back from the home")
+    wait_for(lambda: listing()["open"][0]["players"] == 1, "the node tells the home its players")
+    wait_for(lambda: any(line["template"] == "far" and line["message"] == "opened" for line in listing()["logs"]), "and its logs")
+
+    # Closing goes to the node, the players hear it there
+    check(panel("close", {"roomId": room})[0] == 200, "the panel closes a room on the node")
+    check(event(sock, "room.closed")["reason"] == "panel", "the player hears it")
+    wait_for(lambda: listing()["open"] == [] and listing()["recent"][0]["closeReason"] == "panel", "the record ends")
+
+    # Matching in a region opens the room there
+    client("match", {"template": "far", "region": "Europe"}, alice)
+    client("match", {"template": "far", "region": "Europe"}, bob)
+    wait_for(lambda: (client("current", {}, alice)[1]["room"] or {}).get("region") == "Europe", "matched players get a room in their region")
+    matched = client("current", {}, alice)[1]["room"]
+    check(matched["url"] == node_url and client("current", {}, bob)[1]["room"]["id"] == matched["id"], "both are sent to the node")
+    status, body = client("join", {"room": matched["id"]}, bob)
+    check(status == 200, "a matched player joins on the node")
+
+    # A player opens a room in a region, others find it there
+    status, body = client("create", {"template": "far", "region": "Europe"}, alice)
+    check(status == 201 and body["room"]["url"] == node_url, "a player opens a room on the node")
+    check(body["room"]["id"] in [item["id"] for item in client("list", {"region": "Europe"}, bob)[1]["rooms"]], "others find it")
+
+    # Code opens rooms in other regions too
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "net_matcher", "source": """
+anteiku.rpc("far_room", function(ctx)
+  return { room = anteiku.rooms.create("far", { region = "Europe", players = { ctx.player } }) }
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "a plugin that opens rooms")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "far_room", "params": {}}, extra=alice)
+    check(status == 200 and next(item for item in listing()["open"] if item["id"] == json.loads(text)["result"]["room"])["node"] == node_url, f"a plugin opens a room on the node, got {text}")
+
+    for item in listing()["open"]:
+        panel("close", {"roomId": item["id"]})
+
+    wait_for(lambda: listing()["open"] == [], "every room closes")
 
 
 def test_homes(admin, node_url):

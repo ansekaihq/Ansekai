@@ -4,7 +4,6 @@ import { Suspense } from "react";
 
 import { getGame } from "@/lib/auth";
 
-import { DeleteGame } from "./delete-game";
 import styles from "./game.module.css";
 import { UsagePanel } from "./usage-panel";
 
@@ -26,7 +25,6 @@ async function Home({ params }: { params: Promise<{ gameId: string }> }) {
       <p className={styles.subtitle}>{game.region}</p>
 
       <UsagePanel gameId={game.id} />
-      <DeleteGame gameId={game.id} name={game.name} />
     </>
   );
 }

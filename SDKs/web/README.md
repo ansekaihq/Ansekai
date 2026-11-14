@@ -116,29 +116,33 @@ A full cache throws `cache_full`. Plugins and loops reach it as `anteiku.cache` 
 
 ## Rooms
 
-A room runs the Luau of a template on the server for a match, a lobby or a world, players join it and talk to its code. Server code opens rooms with `anteiku.rooms.create` and sends players to them, the game finds and joins its room:
+A room runs the Luau of a template on the server for a match, a lobby or a world, players join it and talk to its code. Matching puts waiting players into rooms, server code opens rooms with `anteiku.rooms.create` and sends players to them:
 
 ```ts
-const stop = anteiku.rooms.onAssigned(async (info) => {
-  stop();
+const info = await anteiku.rooms.match("duel");
+const room = await anteiku.rooms.join(info.id);
 
-  const room = await anteiku.rooms.join(info.id);
+room.on("message", (message) => draw(message));
+room.on("closed", ({ reason, result }) => showResult(reason, result));
 
-  room.on("message", (message) => draw(message));
-  room.on("closed", ({ reason, result }) => showResult(reason, result));
-
-  await room.send({ kind: "move", x: 3, y: 4 });
-});
+await room.send({ kind: "move", x: 3, y: 4 });
 ```
 
 | Call | Does |
 | --- | --- |
-| `rooms.current()` | The newest open room that code sent the player to, `null` if there is none |
+| `rooms.match(template, { region })` | Waits in line in the closest region of the game, or the one given, and gives the room matching opened |
+| `rooms.cancel()` | Leaves the line |
+| `rooms.create(template, { region, data })` | Opens a room when the template lets players do so |
+| `rooms.list({ template, region })` | Open rooms the player can join |
+| `rooms.regions()`, `rooms.nearestRegion()` | The regions rooms of the game open in, and the one whose server answers this device the fastest |
+| `rooms.current()` | The newest open room that code, matching or the player sent the player to, `null` if there is none |
 | `rooms.onAssigned(listener)` | Calls the listener when code sends the player to a room, the result stops it |
 | `rooms.join(id)` | Joins an open room and opens its connection, the room hears `join` |
 | `room.send(message)` | Sends anything JSON can hold, the room hears it in `anteiku.on("message")` |
 | `room.on(name, listener)` | `message`, `closed` (with its reason and result), `kicked` and `lost` |
 | `room.leave()` | Leaves the room, the room hears `leave` |
+
+A room can run on a server of another region than the game, `rooms.join` connects there by itself.
 
 The template picks the connection like the settings of a module: WebSocket, TCP or UDP with its delivery, encryption and key exchange. Node takes TCP or UDP when the template asks for it, a browser always joins with a WebSocket. `room.protocol` tells which one a room uses.
 

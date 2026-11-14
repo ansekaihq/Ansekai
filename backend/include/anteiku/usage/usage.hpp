@@ -58,6 +58,9 @@ namespace anteiku::usage
         // Count a step of a loop or of a room, an event of a room costs its time but isn't a tick
         void add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, bool counted = true);
 
+        // Count the ticks that a room on another server ran for a game of this one, they come together
+        void add_ticks(const std::string &game_id, int64_t ticks, int64_t errors, int64_t micros, int64_t cpu_micros);
+
         // Count bytes of files that game clients moved
         void add_files(const std::string &game_id, int64_t downloaded, int64_t uploaded);
 

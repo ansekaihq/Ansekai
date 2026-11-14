@@ -999,6 +999,49 @@ namespace
         return results;
     }
 
+    // The data of a room on another server lives on the home of its game, the call goes there and its answer comes back as values
+    // The module and the name are the upvalues of the function, each call commits on its own over there
+    int home_call(lua_State *state, Context &context)
+    {
+        std::string module = lua_tostring(state, lua_upvalueindex(1));
+        std::string name = lua_tostring(state, lua_upvalueindex(2));
+        int count = lua_gettop(state);
+        json arguments = json::array();
+
+        for (int index = 1; index <= count; index++)
+        {
+            arguments.push_back(read_json(state, index, 0));
+        }
+
+        json answer = context.room->call_home(module, name, arguments);
+
+        if (!answer.is_object() || answer.contains("error"))
+        {
+            throw ApiError(answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>() : "the home of the game didn't answer");
+        }
+
+        int results = answer.value("n", 0);
+        const json &values = answer.contains("values") && answer["values"].is_object() ? answer["values"] : json::object();
+
+        luaL_checkstack(state, results + 3, "too many results");
+
+        for (int index = 1; index <= results; index++)
+        {
+            auto value = values.find(std::to_string(index));
+
+            if (value == values.end() || value->is_null())
+            {
+                lua_pushnil(state);
+            }
+            else
+            {
+                push_json(state, *value);
+            }
+        }
+
+        return results;
+    }
+
     void plugin_only(lua_State *state, Context &context)
     {
         if (context.loop)
@@ -1193,6 +1236,21 @@ namespace
         lua_setfield(state, -2, name);
     }
 
+    // A function of the data of a game, a room on another server sends it to the home
+    void add_api(lua_State *state, Context &context, const char *module, const char *name, lua_CFunction function)
+    {
+        if (context.room == nullptr || !context.room->remote())
+        {
+            add_function(state, name, function);
+            return;
+        }
+
+        lua_pushstring(state, module);
+        lua_pushstring(state, name);
+        lua_pushcclosure(state, api_call<home_call>, name, 2);
+        lua_setfield(state, -2, name);
+    }
+
     // Open a machine with the libraries that can't reach outside of it, then lock everything the code could change for later code
     lua_State *open_machine(Context &context)
     {
@@ -1224,29 +1282,29 @@ namespace
         add_function(state, "log", write_log);
 
         lua_createtable(state, 0, 5);
-        add_function(state, "get", api_call<data_get>);
-        add_function(state, "list", api_call<data_list>);
-        add_function(state, "set", api_call<data_set>);
-        add_function(state, "delete", api_call<data_delete>);
-        add_function(state, "increment", api_call<data_increment>);
+        add_api(state, context, "data", "get", api_call<data_get>);
+        add_api(state, context, "data", "list", api_call<data_list>);
+        add_api(state, context, "data", "set", api_call<data_set>);
+        add_api(state, context, "data", "delete", api_call<data_delete>);
+        add_api(state, context, "data", "increment", api_call<data_increment>);
         lua_setreadonly(state, -1, 1); // The sandbox only locks the first level
         lua_setfield(state, -2, "data");
 
         lua_createtable(state, 0, 4);
-        add_function(state, "get", api_call<realtime_get>);
-        add_function(state, "list", api_call<realtime_list>);
-        add_function(state, "set", api_call<realtime_set>);
-        add_function(state, "delete", api_call<realtime_delete>);
+        add_api(state, context, "realtime", "get", api_call<realtime_get>);
+        add_api(state, context, "realtime", "list", api_call<realtime_list>);
+        add_api(state, context, "realtime", "set", api_call<realtime_set>);
+        add_api(state, context, "realtime", "delete", api_call<realtime_delete>);
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "realtime");
 
         lua_createtable(state, 0, 6);
-        add_function(state, "info", api_call<storage_info>);
-        add_function(state, "list", api_call<storage_list>);
-        add_function(state, "read", api_call<storage_read>);
-        add_function(state, "url", api_call<storage_url>);
-        add_function(state, "setAccess", api_call<storage_set_access>);
-        add_function(state, "delete", api_call<storage_delete>);
+        add_api(state, context, "storage", "info", api_call<storage_info>);
+        add_api(state, context, "storage", "list", api_call<storage_list>);
+        add_api(state, context, "storage", "read", api_call<storage_read>);
+        add_api(state, context, "storage", "url", api_call<storage_url>);
+        add_api(state, context, "storage", "setAccess", api_call<storage_set_access>);
+        add_api(state, context, "storage", "delete", api_call<storage_delete>);
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "storage");
 
@@ -1258,18 +1316,18 @@ namespace
         lua_setfield(state, -2, "physics2d");
 
         lua_createtable(state, 0, 4);
-        add_function(state, "get", api_call<cache_get>);
-        add_function(state, "set", api_call<cache_set>);
-        add_function(state, "delete", api_call<cache_delete>);
-        add_function(state, "increment", api_call<cache_increment>);
+        add_api(state, context, "cache", "get", api_call<cache_get>);
+        add_api(state, context, "cache", "set", api_call<cache_set>);
+        add_api(state, context, "cache", "delete", api_call<cache_delete>);
+        add_api(state, context, "cache", "increment", api_call<cache_increment>);
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "cache");
 
         lua_createtable(state, 0, 4);
-        add_function(state, "create", api_call<rooms_create>);
-        add_function(state, "add", api_call<rooms_add>);
-        add_function(state, "close", api_call<rooms_close>);
-        add_function(state, "list", api_call<rooms_list>);
+        add_api(state, context, "rooms", "create", api_call<rooms_create>);
+        add_api(state, context, "rooms", "add", api_call<rooms_add>);
+        add_api(state, context, "rooms", "close", api_call<rooms_close>);
+        add_api(state, context, "rooms", "list", api_call<rooms_list>);
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "rooms");
 

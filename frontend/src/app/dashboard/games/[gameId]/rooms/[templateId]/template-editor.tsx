@@ -16,7 +16,7 @@ import { ConnectionSettings, modeLabels } from "./connection-settings";
 type Template = RoomTemplate & { source: string; versions: { version: number; createdAt: string }[] };
 
 // What the side panel edits, it is saved with the code
-type Settings = { tickRate: number; maxPlayers: number; lifetimeMinutes: number; emptyClose: number | null };
+type Settings = { tickRate: number; maxPlayers: number; lifetimeMinutes: number; emptyClose: number | null; matchSize: number; matchWait: number; playersOpen: boolean };
 
 const problems: Record<string, string> = {
   invalid_tick_rate: "Pick one of the tick rates.",
@@ -24,12 +24,22 @@ const problems: Record<string, string> = {
   invalid_max_players: "A room holds 1 to 1000 players.",
   invalid_lifetime: "A room lives from 10 seconds to a day.",
   invalid_empty_close: "Pick from 1 second to a day.",
+  invalid_match_size: "A match puts 1 to 1000 players together.",
+  invalid_match_wait: "Players wait 0 to 600 seconds.",
   template_not_published: "Publish this template first.",
   too_many_rooms: "Your plan can't keep more rooms open at once.",
 };
 
 function settingsOf(item: RoomTemplate): Settings {
-  return { tickRate: item.tickRate, maxPlayers: item.maxPlayers, lifetimeMinutes: item.lifetime / 60, emptyClose: item.emptyClose };
+  return {
+    tickRate: item.tickRate,
+    maxPlayers: item.maxPlayers,
+    lifetimeMinutes: item.lifetime / 60,
+    emptyClose: item.emptyClose,
+    matchSize: item.matchSize,
+    matchWait: item.matchWait,
+    playersOpen: item.playersOpen,
+  };
 }
 
 export function TemplateEditor({ gameId, templateId }: { gameId: string; templateId: string }) {
@@ -117,6 +127,9 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
       maxPlayers: values.maxPlayers,
       lifetime: Math.round(values.lifetimeMinutes * 60),
       emptyClose: values.emptyClose,
+      matchSize: values.matchSize,
+      matchWait: values.matchWait,
+      playersOpen: values.playersOpen,
     });
 
     if (response.ok) {
@@ -325,9 +338,38 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
         </section>
 
         <section className={styles.sideCard}>
-          <h2>How players get in</h2>
+          <h2>Matching</h2>
           <p className={styles.hint}>
-            Luau opens a room with <code>anteiku.rooms.create(&quot;{item.name}&quot;, {"{ players = { ... } }"})</code> and sends more players with <code>anteiku.rooms.add</code>. The game finds the room with <code>rooms.current()</code> and joins it with <code>rooms.join(id)</code>, a room opened without players lets every player of the game in.
+            Players that call <code>rooms.match(&quot;{item.name}&quot;)</code> wait in the closest region. A room opens when enough of them wait, or with whoever waits when the time is up.
+          </p>
+
+          <label className={styles.roomField}>
+            <span>Players in a match</span>
+            <input type="number" min={1} max={1000} value={settings.matchSize} onChange={(event) => change({ matchSize: event.target.valueAsNumber || 1 })} />
+          </label>
+
+          <label className={styles.roomField}>
+            <span>Wait at most, in seconds</span>
+            <input type="number" min={0} max={600} value={settings.matchWait} onChange={(event) => change({ matchWait: Number.isNaN(event.target.valueAsNumber) ? 0 : event.target.valueAsNumber })} />
+          </label>
+
+          <label className={styles.roomCheck}>
+            <input type="checkbox" checked={settings.playersOpen} onChange={(event) => change({ playersOpen: event.target.checked })} />
+            <span>Players can open rooms</span>
+          </label>
+
+          <p className={styles.hint}>
+            {settings.playersOpen
+              ? "rooms.create opens a room in any region of the game, every player finds it with rooms.list."
+              : "Only Luau, matching and the panel open rooms of this template."}
+          </p>
+        </section>
+
+        <section className={styles.sideCard}>
+          <h2>From Luau</h2>
+          <p className={styles.hint}>
+            <code>anteiku.rooms.create(&quot;{item.name}&quot;, {"{ players = { ... }, region = \"...\" }"})</code> opens a room in a region of the game and <code>anteiku.rooms.add</code> sends more players. The game finds the room with{" "}
+            <code>rooms.current()</code> and joins it with <code>rooms.join(id)</code>, a room opened without players lets every player in.
           </p>
         </section>
 

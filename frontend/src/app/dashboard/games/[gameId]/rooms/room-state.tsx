@@ -10,6 +10,9 @@ export type RoomTemplate = {
   liveVersion: number | null;
   updatedAt: string;
   connection: RoomConnection;
+  matchSize: number;
+  matchWait: number;
+  playersOpen: boolean;
 };
 
 export type RoomRecord = {

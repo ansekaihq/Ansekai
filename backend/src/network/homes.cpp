@@ -666,7 +666,8 @@ std::optional<Response> anteiku::network::homes::forward(const Request &request)
  */
 std::optional<Response> anteiku::network::homes::misdirected(const Request &request)
 {
-    if (anteiku::site::settings()->role != "main" || request.path.starts_with("/api/network/"))
+    // A room of a game of another server can run here, its players come with the key of their game
+    if (anteiku::site::settings()->role != "main" || request.path.starts_with("/api/network/") || request.path == "/api/rooms/link")
     {
         return std::nullopt;
     }

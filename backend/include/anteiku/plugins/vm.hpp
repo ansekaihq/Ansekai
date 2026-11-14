@@ -108,6 +108,18 @@ namespace anteiku::plugins
 
         // End the room after this step, the result goes to the record of the room
         virtual void room_close(const std::string &result_json) = 0;
+
+        // A room on another server than its game reaches the data of the game through the home of the game
+        virtual bool remote() const
+        {
+            return false;
+        }
+
+        // Run anteiku.<module>.<name> with the arguments on the home, the answer is {"n": count, "values": {"1": ...}} or {"error": text}
+        virtual nlohmann::json call_home(const std::string &, const std::string &, const nlohmann::json &)
+        {
+            return {{"error", "this room has no home to call"}};
+        }
     };
 
     // A machine that stays between ticks, so the variables of the code are still there on the next one

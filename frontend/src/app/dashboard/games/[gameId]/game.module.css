@@ -1726,6 +1726,49 @@ a.pluginCard:hover {
   margin-top: 0.6rem;
 }
 
+/* Settings of the game */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.6rem;
+  margin: 0.8rem 0 0.4rem;
+}
+
+.facts div {
+  padding: 0.75rem 0.95rem;
+  border-radius: 1rem;
+  background: var(--page);
+}
+
+.facts dt {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.facts dd {
+  overflow: hidden;
+  margin: 0.15rem 0 0;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.facts + .hint {
+  margin-top: 0.7rem;
+}
+
+.regionCount {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.roomRegions {
+  margin-top: 0.9rem;
+}
+
 /* Rooms, open ones on top and the ones that closed lately under the templates */
 .sectionTitle {
   margin: 1.6rem 0 0.8rem;

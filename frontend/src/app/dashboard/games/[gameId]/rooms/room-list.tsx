@@ -26,6 +26,8 @@ const problems: Record<string, string> = {
   too_many_rooms: "Your plan can't keep more rooms open at once.",
   invalid_lifetime: "A room lives from 10 seconds to a day.",
   invalid_data: "The data isn't valid JSON or is over 12 KB.",
+  region_not_allowed: "Pick this region in the settings of the game first.",
+  region_unavailable: "No server of that region answers right now.",
 };
 
 export function RoomList({ gameId }: { gameId: string }) {
@@ -38,6 +40,8 @@ export function RoomList({ gameId }: { gameId: string }) {
   const [logs, setLogs] = useState<Log[]>([]);
   const [plan, setPlan] = useState<RoomPlan | null>(null);
   const [rates, setRates] = useState<number[]>([]);
+  const [regions, setRegions] = useState<string[]>([]);
+  const [region, setRegion] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [onlyErrors, setOnlyErrors] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -62,7 +66,7 @@ export function RoomList({ gameId }: { gameId: string }) {
         throw new Error(`Loading failed with ${response.status}`);
       }
 
-      const body = (await response.json()) as { templates: RoomTemplate[]; open: RoomRecord[]; recent: RoomRecord[]; logs: Log[]; plan: RoomPlan; tickRates: number[] };
+      const body = (await response.json()) as { templates: RoomTemplate[]; open: RoomRecord[]; recent: RoomRecord[]; logs: Log[]; plan: RoomPlan; tickRates: number[]; regions: string[] };
 
       setTemplates(body.templates);
       setOpen(body.open);
@@ -70,6 +74,7 @@ export function RoomList({ gameId }: { gameId: string }) {
       setLogs(body.logs);
       setPlan(body.plan);
       setRates(body.tickRates);
+      setRegions(body.regions);
       setNow(Date.now());
       setFailed(false);
     },
@@ -134,6 +139,7 @@ export function RoomList({ gameId }: { gameId: string }) {
 
   function startOpening(template?: string) {
     setChosen(template ?? published[0]?.name ?? "");
+    setRegion(regions[0] ?? "");
     setLifetime("");
     setData("");
     setProblem(null);
@@ -159,7 +165,7 @@ export function RoomList({ gameId }: { gameId: string }) {
 
     try {
       const minutes = Number(lifetime);
-      const { response, answer } = await post("open", { template: chosen, lifetime: lifetime ? Math.round(minutes * 60) : null, ...(parsed === undefined ? {} : { data: parsed }) });
+      const { response, answer } = await post("open", { template: chosen, region, lifetime: lifetime ? Math.round(minutes * 60) : null, ...(parsed === undefined ? {} : { data: parsed }) });
 
       if (response.ok) {
         opening.current?.close();
@@ -415,6 +421,15 @@ export function RoomList({ gameId }: { gameId: string }) {
               </option>
             ))}
           </select>
+          {regions.length > 1 && (
+            <select aria-label="Region" value={region} onChange={(event) => setRegion(event.target.value)}>
+              {regions.map((item) => (
+                <option key={item} value={item}>
+                  {item || "This server"}
+                </option>
+              ))}
+            </select>
+          )}
           <input
             aria-label="Lifetime in minutes"
             type="number"

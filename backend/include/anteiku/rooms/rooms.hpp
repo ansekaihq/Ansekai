@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <map>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -48,8 +49,11 @@ namespace anteiku::rooms
         std::optional<int64_t> lifetime_seconds; // Empty takes the lifetime of the template
         std::string data = "null";               // JSON that the code of the room reads as anteiku.room.data
         std::vector<std::string> players;        // Only these can join when it isn't empty
-        std::string region;                      // Empty is the region of this server
+        std::string region;                      // Empty is the first region the game picked for its rooms
     };
+
+    // The regions a game opens rooms in, the ones it picked as far as its plan allows, or the region of the game
+    std::vector<std::string> regions_of(db::Database &database, const std::string &game_id);
 
     // Open a room from the live version of a template, the error is a code for the caller
     std::expected<std::string, std::string> open(db::Database &database, const std::string &game_id, const std::string &template_name, const Options &options);
@@ -67,6 +71,7 @@ namespace anteiku::rooms
         std::string template_name;
         int players = 0;
         std::string region;
+        std::string node;
     };
 
     std::vector<Summary> open_rooms(const std::string &game_id);
@@ -77,11 +82,32 @@ namespace anteiku::rooms
     // Rooms live in memory, the records of the ones that were open when this server stopped say so at start
     void forget_lost(db::Database &database);
 
-    // Check that a player may join an open room and give a ticket for its socket, the error is a code for the caller
-    std::expected<std::string, std::string> join(const std::string &game_id, const std::string &room_id, const std::string &player_id);
+    // Where a player connects to a room: the ticket, and the address of the server of the room when it isn't this one
+    struct Entry
+    {
+        std::string ticket;
+        std::string url;
+    };
 
-    // An open room as JSON for a client, empty when it isn't open here
+    // Check that a player may join an open room and give a ticket for its socket, the error is a code for the caller
+    // A room on another server gives the ticket there
+    std::expected<Entry, std::string> join(const std::string &game_id, const std::string &room_id, const std::string &player_id);
+
+    // An open room as JSON for a client, empty when it isn't open
     std::optional<std::string> describe(const std::string &game_id, const std::string &room_id);
+
+    // The other side of a room that runs on this server for a game of another one
+    // Start it from what the home sent, the error is a code for the home
+    std::expected<void, std::string> start_remote(const nlohmann::json &spec, const std::string &home);
+
+    // Close a room of this server by its id, the home asked for it
+    void close_here(const std::string &room_id, const std::string &reason);
+
+    // What every room here tells its home since the last time, by the name of the home: players, use, logs and the rooms that ended
+    std::map<std::string, nlohmann::json> collect_beats();
+
+    // Put back what a beat carried when the home didn't take it, the use and the ends must not get lost
+    void return_beat(const std::string &home, const nlohmann::json &beat);
 
     // Count the memory of open rooms, write their logs and drop the TCP and UDP sessions they left, the ticker calls these
     void meter_memory();

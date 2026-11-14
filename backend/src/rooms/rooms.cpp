@@ -11,6 +11,7 @@
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/hub.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/rooms/network.hpp"
 #include "anteiku/site/site.hpp"
 #include "anteiku/usage/cpu.hpp"
 #include "anteiku/usage/usage.hpp"
@@ -138,6 +139,17 @@ namespace
         std::optional<std::chrono::seconds> empty_close;
         anteiku::rooms::Connection connection;
         Clock::time_point closes_at;
+        anteiku::players::GameAccess access;
+
+        // A room for a game of another server: its home keeps the record, the use and the logs go there with the beats
+        bool remote_room = false;
+        std::string home;
+        std::atomic<int64_t> beat_ticks{0};
+        std::atomic<int64_t> beat_errors{0};
+        std::atomic<int64_t> beat_micros{0};
+        std::atomic<int64_t> beat_cpu_micros{0};
+        std::atomic<int64_t> beat_byte_seconds{0};
+        std::vector<anteiku::logs::Line> beat_logs; // Under the mutex
 
         // Only the job that holds busy touches these
         std::unique_ptr<LoopMachine> machine;
@@ -259,6 +271,23 @@ namespace
             }
         }
 
+        bool remote() const override
+        {
+            return remote_room;
+        }
+
+        json call_home(const std::string &module, const std::string &name, const json &arguments) override
+        {
+            auto answer = anteiku::rooms::network::call(home, "/api/network/rooms/call", {{"room", id}, {"game", game_id}, {"module", module}, {"name", name}, {"arguments", arguments}});
+
+            if (!answer)
+            {
+                return {{"error", answer.error().body.is_object() && answer.error().body.contains("error") ? answer.error().body["error"] : json("the home of the game didn't answer")}};
+            }
+
+            return *answer;
+        }
+
         std::vector<std::shared_ptr<Channel>> channels() const
         {
             std::scoped_lock lock(mutex);
@@ -296,9 +325,22 @@ namespace
 
         if (from != 0 && now > from)
         {
-            anteiku::usage::meter().add_loop_memory(room.game_id, static_cast<int64_t>(room.memory.load()) * (now - from) / 1000);
+            int64_t byte_seconds = static_cast<int64_t>(room.memory.load()) * (now - from) / 1000;
+
+            if (room.remote_room)
+            {
+                room.beat_byte_seconds += byte_seconds;
+            }
+            else
+            {
+                anteiku::usage::meter().add_loop_memory(room.game_id, byte_seconds);
+            }
         }
     }
+
+    // Rooms of other homes that ended here, the next beat tells their homes
+    std::mutex ends_mutex;
+    std::map<std::string, std::vector<json>> ends;
 
     // Keeps the time of every open room of this server, the work happens on the threads of the pool
     class Host
@@ -383,8 +425,20 @@ namespace
             return taken;
         }
 
-        void log(const Room &room, bool failed, std::string message)
+        void log(Room &room, bool failed, std::string message)
         {
+            if (room.remote_room)
+            {
+                std::scoped_lock lock(room.mutex);
+
+                if (room.beat_logs.size() < kMaxWaitingLogs)
+                {
+                    room.beat_logs.push_back({room.game_id, room.template_name, failed, std::move(message)});
+                }
+
+                return;
+            }
+
             std::scoped_lock lock(log_mutex_);
 
             if (logs_.size() < kMaxWaitingLogs)
@@ -512,7 +566,17 @@ namespace
 
         bool crashed = result.outcome != Outcome::Done && result.outcome != Outcome::Failed;
 
-        anteiku::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
+        if (room->remote_room)
+        {
+            room->beat_ticks += tick.phase == "tick" ? 1 : 0;
+            room->beat_errors += crashed ? 1 : 0;
+            room->beat_micros += result.micros;
+            room->beat_cpu_micros += result.cpu_micros;
+        }
+        else
+        {
+            anteiku::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
+        }
         room->memory = room->machine->memory();
 
         if (Clock::now() - room->log_window >= std::chrono::seconds(1))
@@ -575,6 +639,34 @@ namespace
             rooms_.erase(room->id);
         }
 
+        log(*room, false, "closed: " + reason);
+
+        // The home keeps the record of a room of another server, the last beat of the room carries the end
+        if (room->remote_room)
+        {
+            json end = {{"id", room->id}, {"reason", reason}, {"result", json::parse(result, nullptr, false)}};
+
+            {
+                std::scoped_lock lock(room->mutex);
+
+                end["logs"] = json::array();
+
+                for (auto &line : std::exchange(room->beat_logs, {}))
+                {
+                    end["logs"].push_back({{"failed", line.failed}, {"message", std::move(line.message)}});
+                }
+            }
+
+            end["usage"] = {{"ticks", room->beat_ticks.exchange(0)}, {"errors", room->beat_errors.exchange(0)}, {"micros", room->beat_micros.exchange(0)},
+                            {"cpuMicros", room->beat_cpu_micros.exchange(0)}, {"byteSeconds", room->beat_byte_seconds.exchange(0)}};
+
+            std::scoped_lock lock(ends_mutex);
+
+            ends[room->home].push_back(std::move(end));
+
+            return;
+        }
+
         try
         {
             anteiku::db::thread_connection().query("UPDATE rooms SET open = false, closed_at = now(), close_reason = $2, result = $3::jsonb, players = 0 WHERE id = $1",
@@ -584,8 +676,6 @@ namespace
         {
             std::cerr << "room close failed: " << error.what() << std::endl;
         }
-
-        log(*room, false, "closed: " + reason);
     }
 
     void Host::work(const std::shared_ptr<Room> &room)
@@ -598,16 +688,7 @@ namespace
             {
                 room->started = true;
 
-                auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), room->game_id, "plugins");
-
-                if (!access)
-                {
-                    finish(room, "the game is gone", "null");
-                    room->busy = false;
-                    return;
-                }
-
-                room->machine = std::make_unique<LoopMachine>(*access, room->template_name, *room->bytecode, room.get());
+                room->machine = std::make_unique<LoopMachine>(room->access, room->template_name, *room->bytecode, room.get());
 
                 if (!room->machine->error().empty())
                 {
@@ -670,7 +751,7 @@ namespace
             }
 
             // The count of the record only changes with the players
-            if (playing > 0)
+            if (playing > 0 && !room->remote_room)
             {
                 anteiku::db::thread_connection().query("UPDATE rooms SET players = $2 WHERE id = $1", {room->id, std::to_string(room->room_players().size())});
             }
@@ -809,6 +890,39 @@ namespace
 } // namespace
 
 /**
+ * The regions a game opens rooms in
+ */
+std::vector<std::string> anteiku::rooms::regions_of(Database &database, const std::string &game_id)
+{
+    auto rows = database.query("SELECT array_to_json(g.room_regions)::text, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id});
+
+    if (rows.empty())
+    {
+        return {};
+    }
+
+    json picked = json::parse(*rows.front()[0], nullptr, false);
+    auto plan = *anteiku::auth::find_plan(*rows.front()[1]);
+    std::vector<std::string> regions;
+
+    // A plan that went down keeps the first regions it still allows
+    for (const json &region : picked.is_array() ? picked : json::array())
+    {
+        if (region.is_string() && static_cast<int>(regions.size()) < plan.max_room_regions)
+        {
+            regions.push_back(region.get<std::string>());
+        }
+    }
+
+    if (regions.empty())
+    {
+        regions.push_back(anteiku::site::settings()->region);
+    }
+
+    return regions;
+}
+
+/**
  * Open a room from a template
  */
 std::expected<std::string, std::string> anteiku::rooms::open(Database &database, const std::string &game_id, const std::string &template_name, const Options &options)
@@ -831,13 +945,16 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
 
     auto plan = *anteiku::auth::find_plan(*row[6]);
     auto settings = anteiku::site::settings();
+    auto regions = regions_of(database, game_id);
+    std::string region = options.region.empty() ? regions.front() : options.region;
 
-    if (!options.region.empty() && options.region != settings->region)
+    // Only the regions the game picked, a room elsewhere would cost what the owner didn't choose
+    if (std::ranges::find(regions, region) == regions.end())
     {
-        return std::unexpected("region_unavailable");
+        return std::unexpected("region_not_allowed");
     }
 
-    if (static_cast<int>(host().of_game(game_id).size()) >= plan.max_rooms)
+    if (std::stoi(*database.query("SELECT count(*) FROM rooms WHERE game_id = $1 AND open", {game_id}).front()[0]) >= plan.max_rooms)
     {
         return std::unexpected("too_many_rooms");
     }
@@ -857,8 +974,23 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
         }
     }
 
+    // The room runs here when the region is the one of this server, on a server of that region otherwise
+    std::string node = settings->node_name;
+
+    if (region != settings->region)
+    {
+        auto member = anteiku::rooms::network::pick(database, region);
+
+        if (!member)
+        {
+            return std::unexpected("region_unavailable");
+        }
+
+        node = *member;
+    }
+
     int version = std::stoi(*row[1]);
-    auto bytecode = compiled(database, *row[0], version);
+    auto bytecode = node == settings->node_name ? compiled(database, *row[0], version) : std::make_shared<const std::string>();
 
     if (!bytecode)
     {
@@ -867,26 +999,64 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
 
     // A plan with a lower limit than the template ticks at its own limit
     int rate = std::min(std::stoi(*row[2]), plan.max_room_tick_rate);
-    auto room = std::make_shared<Room>();
-
-    room->id = *database.query("INSERT INTO rooms (game_id, template_id, template_name, version, node, region, tick_rate, closes_at) "
-                               "VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::int * interval '1 second') RETURNING id",
-                               {game_id, *row[0], template_name, std::to_string(version), settings->node_name, settings->region, std::to_string(rate), std::to_string(lifetime)})
-                        .front()[0];
+    anteiku::rooms::Connection connection = {*row[7], *row[8], *row[9], *row[10]};
+    std::string id = *database.query("INSERT INTO rooms (game_id, template_id, template_name, version, node, region, tick_rate, closes_at) "
+                                     "VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::int * interval '1 second') RETURNING id",
+                                     {game_id, *row[0], template_name, std::to_string(version), node, region, std::to_string(rate), std::to_string(lifetime)})
+                          .front()[0];
 
     for (const std::string &player : options.players)
     {
-        database.query("INSERT INTO room_players (room_id, player_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", {room->id, player});
+        database.query("INSERT INTO room_players (room_id, player_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", {id, player});
     }
 
+    auto access = anteiku::players::find_access_by_id(database, game_id, "plugins");
+
+    if (!access)
+    {
+        return std::unexpected("template_not_found");
+    }
+
+    if (node != settings->node_name)
+    {
+        // The server of the room compiles the code itself, bytecode never comes from anywhere else
+        std::string source = *database.query("SELECT source FROM room_template_versions WHERE template_id = $1 AND version = $2", {*row[0], std::to_string(version)}).front()[0];
+        json spec = {{"id", id},
+                     {"game", game_id},
+                     {"template", template_name},
+                     {"source", source},
+                     {"region", region},
+                     {"tickRate", rate},
+                     {"maxPlayers", std::stoi(*row[3])},
+                     {"emptyClose", row[4] ? json(std::stoll(*row[4])) : json(nullptr)},
+                     {"lifetime", lifetime},
+                     {"data", json::parse(options.data, nullptr, false)},
+                     {"players", options.players},
+                     {"connection", {{"mode", connection.mode}, {"delivery", connection.delivery}, {"encryption", connection.encryption}, {"keyExchange", connection.key_exchange}}}};
+        auto started = anteiku::rooms::network::call(node, "/api/network/rooms/start", spec);
+
+        if (!started)
+        {
+            database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server of the region refused it', players = 0 WHERE id = $1", {id});
+
+            return std::unexpected(started.error().body.is_object() && started.error().body.contains("error") ? started.error().body["error"].get<std::string>() : "region_unavailable");
+        }
+
+        return id;
+    }
+
+    auto room = std::make_shared<Room>();
+
+    room->id = id;
     room->game_id = game_id;
     room->template_name = template_name;
-    room->region = settings->region;
+    room->region = region;
     room->bytecode = std::move(bytecode);
     room->data = options.data;
     room->rate = rate;
     room->max_players = std::stoi(*row[3]);
-    room->connection = {*row[7], *row[8], *row[9], *row[10]};
+    room->connection = connection;
+    room->access = *access;
     room->closes_at = Clock::now() + std::chrono::seconds(lifetime);
     room->allowed = {options.players.begin(), options.players.end()};
 
@@ -895,11 +1065,179 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
         room->empty_close = std::chrono::seconds(std::stoll(*row[4]));
     }
 
-    std::string id = room->id;
-
     host().start(std::move(room));
 
     return id;
+}
+
+/**
+ * Start a room that a home sent here
+ */
+std::expected<void, std::string> anteiku::rooms::start_remote(const json &spec, const std::string &home)
+{
+    static std::mutex mutex;
+    static std::map<std::string, std::shared_ptr<const std::string>> cache; // By the hash of the source, every room of a template shares it
+
+    std::string source = spec.value("source", std::string());
+    std::string hash = anteiku::auth::sha256_hex(source);
+    std::shared_ptr<const std::string> bytecode;
+
+    {
+        std::scoped_lock lock(mutex);
+
+        if (auto found = cache.find(hash); found != cache.end())
+        {
+            bytecode = found->second;
+        }
+    }
+
+    if (!bytecode)
+    {
+        auto code = anteiku::plugins::compile(source);
+
+        if (!code.error.empty())
+        {
+            return std::unexpected("template_not_published");
+        }
+
+        bytecode = std::make_shared<const std::string>(std::move(code.bytecode));
+        std::scoped_lock lock(mutex);
+
+        cache.insert_or_assign(hash, bytecode);
+    }
+
+    const json &connection = spec.contains("connection") && spec["connection"].is_object() ? spec["connection"] : json::object();
+    auto room = std::make_shared<Room>();
+
+    room->id = spec.value("id", std::string());
+    room->game_id = spec.value("game", std::string());
+    room->template_name = spec.value("template", std::string());
+    room->region = spec.value("region", std::string());
+    room->bytecode = std::move(bytecode);
+    room->data = spec.contains("data") ? spec["data"].dump() : "null";
+    room->rate = std::clamp(spec.value("tickRate", 1), 1, kTickRates.back());
+    room->max_players = std::clamp(spec.value("maxPlayers", 16), 1, kMaxPlayers);
+    room->connection = {connection.value("mode", std::string("websocket")), connection.value("delivery", std::string("reliable")),
+                        connection.value("encryption", std::string("chacha20_poly1305")), connection.value("keyExchange", std::string("tls"))};
+    room->closes_at = Clock::now() + std::chrono::seconds(std::clamp<int64_t>(spec.value("lifetime", kDefaultLifetimeSeconds), 10, kMaxLifetimeSeconds));
+    room->remote_room = true;
+    room->home = home;
+
+    if (!is_uuid(room->id) || !is_uuid(room->game_id) || host().find(room->id))
+    {
+        return std::unexpected("invalid_request");
+    }
+
+    // Only what the code needs to know about its game, every call to its data goes to the home
+    room->access.game_id = room->game_id;
+    room->access.module = "plugins";
+    room->access.mode = room->connection.mode;
+    room->access.delivery = room->connection.delivery;
+    room->access.encryption = room->connection.encryption;
+    room->access.key_exchange = room->connection.key_exchange;
+
+    if (spec.contains("emptyClose") && spec["emptyClose"].is_number_integer())
+    {
+        room->empty_close = std::chrono::seconds(spec["emptyClose"].get<int64_t>());
+    }
+
+    for (const json &player : spec.value("players", json::array()))
+    {
+        if (player.is_string())
+        {
+            room->allowed.insert(player.get<std::string>());
+        }
+    }
+
+    host().start(std::move(room));
+
+    return {};
+}
+
+/**
+ * Close a room here for its home
+ */
+void anteiku::rooms::close_here(const std::string &room_id, const std::string &reason)
+{
+    if (auto room = host().find(room_id))
+    {
+        close(room->game_id, room_id, reason);
+    }
+}
+
+/**
+ * What the rooms here tell their homes
+ */
+std::map<std::string, json> anteiku::rooms::collect_beats()
+{
+    std::map<std::string, json> beats;
+
+    for (const auto &room : host().all())
+    {
+        if (!room->remote_room || room->finished)
+        {
+            continue;
+        }
+
+        meter_room(*room);
+
+        json entry = {{"id", room->id},
+                      {"players", room->room_players().size()},
+                      {"usage", {{"ticks", room->beat_ticks.exchange(0)}, {"errors", room->beat_errors.exchange(0)}, {"micros", room->beat_micros.exchange(0)},
+                                 {"cpuMicros", room->beat_cpu_micros.exchange(0)}, {"byteSeconds", room->beat_byte_seconds.exchange(0)}}},
+                      {"logs", json::array()}};
+
+        {
+            std::scoped_lock lock(room->mutex);
+
+            for (auto &line : std::exchange(room->beat_logs, {}))
+            {
+                entry["logs"].push_back({{"failed", line.failed}, {"message", std::move(line.message)}});
+            }
+        }
+
+        beats[room->home]["rooms"].push_back(std::move(entry));
+    }
+
+    std::scoped_lock lock(ends_mutex);
+
+    for (auto &[home, list] : std::exchange(ends, {}))
+    {
+        for (auto &end : list)
+        {
+            beats[home]["ended"].push_back(std::move(end));
+        }
+    }
+
+    return beats;
+}
+
+/**
+ * Keep what a beat that didn't arrive carried
+ */
+void anteiku::rooms::return_beat(const std::string &home, const json &beat)
+{
+    // Use of open rooms goes back on them, the logs of a lost beat are a help and can go
+    for (const json &entry : beat.value("rooms", json::array()))
+    {
+        if (auto room = host().find(entry.value("id", std::string())))
+        {
+            const json &usage = entry["usage"];
+
+            room->beat_ticks += usage.value("ticks", int64_t(0));
+            room->beat_errors += usage.value("errors", int64_t(0));
+            room->beat_micros += usage.value("micros", int64_t(0));
+            room->beat_cpu_micros += usage.value("cpuMicros", int64_t(0));
+            room->beat_byte_seconds += usage.value("byteSeconds", int64_t(0));
+        }
+    }
+
+    std::scoped_lock lock(ends_mutex);
+
+    for (const json &end : beat.value("ended", json::array()))
+    {
+        ends[home].push_back(end);
+    }
 }
 
 /**
@@ -909,12 +1247,30 @@ bool anteiku::rooms::add_player(Database &database, const std::string &game_id, 
 {
     auto room = host().find(room_id);
 
-    if (!room || room->game_id != game_id || room->finished)
+    // A room of a game here that runs on another server: the record is here, the list of who may join is there
+    if (!room)
+    {
+        auto rows = database.query("SELECT node FROM rooms WHERE id = $1 AND game_id = $2 AND open", {room_id, game_id});
+
+        if (rows.empty() || !anteiku::rooms::network::call(*rows.front()[0], "/api/network/rooms/add", {{"room", room_id}, {"game", game_id}, {"player", player_id}}))
+        {
+            return false;
+        }
+
+        database.query("INSERT INTO room_players (room_id, player_id) VALUES ($1, $2) ON CONFLICT (room_id, player_id) DO UPDATE SET added_at = now()", {room_id, player_id});
+
+        return true;
+    }
+
+    if (room->game_id != game_id || room->finished)
     {
         return false;
     }
 
-    database.query("INSERT INTO room_players (room_id, player_id) VALUES ($1, $2) ON CONFLICT (room_id, player_id) DO UPDATE SET added_at = now()", {room_id, player_id});
+    if (!room->remote_room)
+    {
+        database.query("INSERT INTO room_players (room_id, player_id) VALUES ($1, $2) ON CONFLICT (room_id, player_id) DO UPDATE SET added_at = now()", {room_id, player_id});
+    }
 
     std::scoped_lock lock(room->mutex);
 
@@ -934,7 +1290,24 @@ bool anteiku::rooms::close(const std::string &game_id, const std::string &room_i
 {
     auto room = host().find(room_id);
 
-    if (!room || room->game_id != game_id)
+    if (!room)
+    {
+        // A room on another server hears it now, or with its next beat when the call doesn't arrive
+        auto &database = anteiku::db::thread_connection();
+        auto rows = database.query("UPDATE rooms SET close_request = $3 WHERE id = $1 AND game_id = $2 AND open AND node <> $4 RETURNING node",
+                                   {room_id, game_id, reason, anteiku::site::settings()->node_name});
+
+        if (rows.empty())
+        {
+            return false;
+        }
+
+        anteiku::rooms::network::call(*rows.front()[0], "/api/network/rooms/close", {{"room", room_id}, {"reason", reason}});
+
+        return true;
+    }
+
+    if (room->game_id != game_id)
     {
         return false;
     }
@@ -960,9 +1333,12 @@ std::vector<anteiku::rooms::Summary> anteiku::rooms::open_rooms(const std::strin
 {
     std::vector<Summary> rooms;
 
-    for (const auto &room : host().of_game(game_id))
+    // Rooms of this server count their players now, the others as their last beat said
+    for (const auto &row : anteiku::db::thread_connection().query("SELECT id, template_name, players, region, node FROM rooms WHERE game_id = $1 AND open ORDER BY created_at", {game_id}))
     {
-        rooms.push_back({room->id, room->template_name, static_cast<int>(room->room_players().size()), room->region});
+        auto room = host().find(*row[0]);
+
+        rooms.push_back({*row[0], *row[1], room ? static_cast<int>(room->room_players().size()) : std::stoi(*row[2]), *row[3], *row[4]});
     }
 
     return rooms;
@@ -973,9 +1349,9 @@ std::vector<anteiku::rooms::Summary> anteiku::rooms::open_rooms(const std::strin
  */
 void anteiku::rooms::stop_game(const std::string &game_id)
 {
-    for (const auto &room : host().of_game(game_id))
+    for (const auto &room : open_rooms(game_id))
     {
-        close(game_id, room->id, "the game is stopped");
+        close(game_id, room.id, "the game is stopped");
     }
 }
 
@@ -991,11 +1367,33 @@ void anteiku::rooms::forget_lost(Database &database)
 /**
  * Let a player in or out of a room, the join gives the ticket of the socket
  */
-std::expected<std::string, std::string> anteiku::rooms::join(const std::string &game_id, const std::string &room_id, const std::string &player_id)
+std::expected<anteiku::rooms::Entry, std::string> anteiku::rooms::join(const std::string &game_id, const std::string &room_id, const std::string &player_id)
 {
     auto room = host().find(room_id);
 
-    if (!room || room->game_id != game_id || room->finished)
+    // The server of the room checks the player and gives the ticket, the client goes there with it
+    if (!room)
+    {
+        auto rows = anteiku::db::thread_connection().query("SELECT node FROM rooms WHERE id = $1 AND game_id = $2 AND open", {room_id, game_id});
+
+        if (rows.empty() || *rows.front()[0] == anteiku::site::settings()->node_name)
+        {
+            return std::unexpected("room_not_found");
+        }
+
+        auto answer = anteiku::rooms::network::call(*rows.front()[0], "/api/network/rooms/join", {{"room", room_id}, {"game", game_id}, {"player", player_id}});
+
+        if (!answer)
+        {
+            const json &body = answer.error().body;
+
+            return std::unexpected(body.is_object() && body.contains("error") && body["error"].is_string() ? body["error"].get<std::string>() : "room_unavailable");
+        }
+
+        return Entry{answer->value("ticket", std::string()), anteiku::rooms::network::address(*rows.front()[0])};
+    }
+
+    if (room->game_id != game_id || room->finished)
     {
         return std::unexpected("room_not_found");
     }
@@ -1019,7 +1417,7 @@ std::expected<std::string, std::string> anteiku::rooms::join(const std::string &
         }
     }
 
-    return host().give_ticket(room_id, player_id);
+    return Entry{host().give_ticket(room_id, player_id), ""};
 }
 
 /**
@@ -1027,23 +1425,30 @@ std::expected<std::string, std::string> anteiku::rooms::join(const std::string &
  */
 std::optional<std::string> anteiku::rooms::describe(const std::string &game_id, const std::string &room_id)
 {
-    auto room = host().find(room_id);
+    auto rows = anteiku::db::thread_connection().query("SELECT r.template_name, r.region, r.tick_rate, r.players, t.max_players, EXTRACT(EPOCH FROM r.closes_at - now())::bigint, "
+                                                       "t.mode, t.delivery, t.encryption, t.key_exchange, r.node FROM rooms r LEFT JOIN room_templates t ON t.id = r.template_id "
+                                                       "WHERE r.id = $1 AND r.game_id = $2 AND r.open",
+                                                       {room_id, game_id});
 
-    if (!room || room->game_id != game_id || room->finished)
+    if (rows.empty())
     {
         return std::nullopt;
     }
 
-    auto left = std::chrono::duration_cast<std::chrono::seconds>(room->closes_at - Clock::now()).count();
+    const auto &row = rows.front();
+    auto room = host().find(room_id);
+    auto text = [&row](std::size_t index, const char *fallback) { return row[index] ? *row[index] : std::string(fallback); };
+    std::string node = *row[10];
 
-    return json{{"id", room->id},
-                {"template", room->template_name},
-                {"region", room->region},
-                {"tickRate", room->rate},
-                {"players", room->room_players().size()},
-                {"maxPlayers", room->max_players},
-                {"closesIn", std::max<int64_t>(left, 0)},
-                {"connection", {{"mode", room->connection.mode}, {"delivery", room->connection.delivery}, {"encryption", room->connection.encryption}, {"keyExchange", room->connection.key_exchange}}}}
+    return json{{"id", room_id},
+                {"template", *row[0]},
+                {"region", *row[1]},
+                {"tickRate", std::stoi(*row[2])},
+                {"players", room ? static_cast<int>(room->room_players().size()) : std::stoi(*row[3])},
+                {"maxPlayers", room ? room->max_players : std::stoi(text(4, "16"))},
+                {"closesIn", std::max<int64_t>(std::stoll(*row[5]), 0)},
+                {"url", node == anteiku::site::settings()->node_name ? "" : anteiku::rooms::network::address(node)},
+                {"connection", {{"mode", text(6, "websocket")}, {"delivery", text(7, "reliable")}, {"encryption", text(8, "chacha20_poly1305")}, {"keyExchange", text(9, "tls")}}}}
         .dump();
 }
 
@@ -1252,14 +1657,9 @@ Response anteiku::rooms::open_link(const core::Config &config, const Request &re
         return error_response(409, "room_wants_websocket");
     }
 
-    auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), room->game_id, "plugins");
-
-    if (!access)
-    {
-        return error_response(404, "room_not_found");
-    }
-
     // The room says how its players talk, the rest of the access is the one of its game
+    auto access = std::optional(room->access);
+
     access->mode = room->connection.mode;
     access->delivery = room->connection.delivery;
     access->encryption = room->connection.encryption;

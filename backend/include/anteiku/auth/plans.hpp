@@ -21,6 +21,7 @@ namespace anteiku::auth
         int dollars;                   // A month of the plan, usage above it comes on top
         int max_room_tick_rate;        // Rooms tick at 1, 2, 4 and so on up to this
         int max_rooms;                 // Rooms of one game open at once
+        int max_room_regions;          // Regions a game picks for its rooms
     };
 
     // A server of its own owner can give everyone the unlimited plan, Anteiku is open source
