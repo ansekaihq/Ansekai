@@ -3986,6 +3986,60 @@ def stop_node(process):
     process.wait()
 
 
+def test_docs(admin, path):
+    head = {"X-Anteiku-Admin": path}
+
+    def change(action, body, cookie=admin, extra=head):
+        status, _, text = call("POST", f"/api/admin/docs/{action}", body, cookie=cookie, extra=extra)
+        return status, json.loads(text) if text else {}
+
+    def admin_list():
+        return json.loads(call("GET", "/api/admin/docs", cookie=admin, extra=head)[2])["docs"]
+
+    def public_list():
+        return json.loads(call("GET", "/api/docs")[2])["docs"]
+
+    # The first set comes with the server and is public
+    slugs = [doc["slug"] for doc in public_list()]
+    check(slugs[:3] == ["introduction", "getting-started", "web-sdk"] and "rooms" in slugs, f"the first docs, got {slugs}")
+    status, _, text = call("GET", "/api/docs/page?slug=rooms")
+    check(status == 200 and json.loads(text)["doc"]["body"].startswith("# Rooms") and json.loads(text)["doc"]["section"] == "Server code", "a public page")
+    check(call("GET", "/api/docs/page?slug=nothing")[0] == 404, "a page that isn't there")
+
+    # Only the admin writes them
+    stranger = new_account("docs.stranger@example.com")
+    check(change("create", {"slug": "x", "title": "X"}, cookie=stranger)[0] == 404, "the admin side is hidden from others")
+    check(change("create", {"slug": "x", "title": "X"}, extra={})[0] == 404, "and needs its path")
+    check(call("GET", "/api/admin/docs", cookie=admin)[0] == 404, "the list too")
+    check(change("create", {"slug": "Bad Slug", "title": "X"})[1]["error"] == "invalid_slug", "a slug is small letters, digits and dashes")
+    check(change("create", {"slug": "a--b", "title": "X"})[1]["error"] == "invalid_slug", "single dashes")
+    check(change("create", {"slug": "fine", "title": ""})[1]["error"] == "invalid_title", "a title")
+    check(change("create", {"slug": "rooms", "title": "Again"})[1]["error"] == "slug_taken", "a slug is once")
+
+    status, body = change("create", {"slug": "matchmaking", "title": "Matchmaking", "section": "Start"})
+    check(status == 201, f"create a doc, got {status} {body}")
+    created = body["id"]
+    order = [doc["slug"] for doc in admin_list()]
+    check(order.index("matchmaking") == order.index("getting-started") + 1, f"a new doc goes to the end of its section, got {order}")
+    check("matchmaking" not in [doc["slug"] for doc in public_list()], "a new doc is a draft")
+
+    detail = json.loads(call("GET", f"/api/admin/doc?id={created}", cookie=admin, extra=head)[2])["doc"]
+    check(detail["body"] == "# Matchmaking\n\n" and detail["published"] is False, "it starts with its title")
+    save = {"id": created, "slug": "matching", "title": "Matching", "section": "Start", "body": "# Matching\n\nPlayers wait in line.", "published": True}
+    check(change("save", save)[0] == 200, "save and publish")
+    check(change("save", {**save, "slug": "rooms"})[1]["error"] == "slug_taken", "a saved slug is once too")
+    check(change("save", {**save, "body": "x" * 125000})[0] == 413, "a body has a size")
+    check(json.loads(call("GET", "/api/docs/page?slug=matching")[2])["doc"]["body"].endswith("Players wait in line."), "the docs site sees it")
+    check(change("save", {**save, "body": "x" * 100000})[0] == 200, "a long page fits")
+
+    check(change("move", {"id": created, "direction": "up"})[0] == 200, "move it up")
+    order = [doc["slug"] for doc in admin_list()]
+    check(order.index("matching") == order.index("getting-started") - 1, f"it went up one place, got {order}")
+    check(change("move", {"id": created, "direction": "sideways"})[0] == 400, "up or down")
+    check(change("delete", {"id": created})[0] == 200 and "matching" not in [doc["slug"] for doc in admin_list()], "delete it")
+    check(change("delete", {"id": created})[0] == 404, "once")
+
+
 def test_network(admin, path):
     def network(extra=None):
         status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Anteiku-Admin": path, **(extra or {})})
@@ -4805,6 +4859,8 @@ def main():
         if os.environ.get("E2E_ONLY"):
             if os.environ["E2E_ONLY"] == "test_network":
                 test_network(*test_site())  # The network needs the setup of the main first
+            elif os.environ["E2E_ONLY"] == "test_docs":
+                test_docs(*test_site())
             else:
                 globals()[os.environ["E2E_ONLY"]]()
             print("ok")
@@ -4837,7 +4893,9 @@ def main():
         test_storage()
         test_cache()
         test_plugin_settings()
-        test_network(*test_site())  # Last, the setup changes what every request sees
+        admin, path = test_site()
+        test_docs(admin, path)
+        test_network(admin, path)  # Last, the setup changes what every request sees
         print("ok")
     finally:
         server.terminate()

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -14,9 +15,14 @@ namespace anteiku::http
 
     // The code of a plugin is the only thing that needs more, only the routes under this path take it
     inline constexpr std::size_t kMaxLargeRequestSize = 128 * 1024;
-    inline constexpr std::string_view kLargeRequestPath = "/api/game/plugins";
-    inline constexpr std::string_view kLargeLoopRequestPath = "/api/game/loops";
-    inline constexpr std::string_view kLargeAdminRequestPath = "/api/admin/content"; // The whole landing page in two languages
+    // Routes that take code or long text, a POST to them reaches the bigger limit
+    inline constexpr std::array<std::string_view, 5> kLargeRequestPaths = {
+        "/api/game/plugins",
+        "/api/game/loops",
+        "/api/game/rooms",     // Room templates
+        "/api/admin/content",  // The whole landing page in two languages
+        "/api/admin/docs",     // A page of the docs
+    };
 
     enum class ParseStatus
     {

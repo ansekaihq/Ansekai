@@ -222,7 +222,9 @@ namespace
     {
         std::string_view path = data.substr(0, 5) == "POST " ? data.substr(5) : std::string_view();
 
-        return path.starts_with(anteiku::http::kLargeRequestPath) || path.starts_with(anteiku::http::kLargeLoopRequestPath) || path.starts_with(anteiku::http::kLargeAdminRequestPath) ? anteiku::http::kMaxLargeRequestSize : anteiku::http::kMaxRequestSize;
+        bool large = std::ranges::any_of(anteiku::http::kLargeRequestPaths, [path](std::string_view prefix) { return path.starts_with(prefix); });
+
+        return large ? anteiku::http::kMaxLargeRequestSize : anteiku::http::kMaxRequestSize;
     }
 } // namespace
 

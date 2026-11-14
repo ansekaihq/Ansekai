@@ -20,8 +20,9 @@ import game from "../dashboard/games/[gameId]/game.module.css";
 import { DashboardNav } from "../dashboard/dashboard-nav";
 import { SignOutButton } from "../dashboard/sign-out-button";
 import styles from "./admin.module.css";
+import { DocsEditor } from "./docs-editor";
 
-type Tab = "setup" | "site" | "landing" | "network" | "users" | "observe";
+type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "observe";
 
 type Observed = {
   server: { name: string; role: string; region: string; software: string; format: number; uptime: number };
@@ -912,6 +913,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                   { href: `/${state.adminPath}`, icon: "site", label: words.site, exact: true },
                   { href: `/${state.adminPath}/setup`, icon: "setup", label: words.setup },
                   { href: `/${state.adminPath}/landing`, icon: "landing", label: words.landing },
+                  { href: `/${state.adminPath}/docs`, icon: "docs", label: words.docs },
                 ],
               },
               {
@@ -926,9 +928,10 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
           />
 
           <div className={styles.content}>
-            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : words.site}</h1>
-            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : words.text}</p>
+            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : words.site}</h1>
+            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : words.text}</p>
 
+            {tab === "docs" && <DocsEditor adminPath={state.adminPath} words={words.docsWords} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
 

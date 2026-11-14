@@ -1,0 +1,422 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+/* Pages on the left, in their sections */
+.list {
+  position: sticky;
+  top: 1.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  padding: 1rem;
+  border-radius: 1.75rem;
+  background: var(--card);
+}
+
+.newPage {
+  height: 2.6rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  font-weight: 700;
+  transition: background 160ms ease;
+}
+
+.newPage:hover {
+  background: #ede8df;
+}
+
+.hint {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.section small {
+  display: block;
+  margin: 0 0 0.35rem 0.6rem;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.section ul {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.section li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 0.9rem;
+  transition: background 160ms ease;
+}
+
+.section li:hover,
+.section li.current {
+  background: var(--page);
+}
+
+.section li.current .pageButton span {
+  color: var(--brand);
+  font-weight: 700;
+}
+
+.pageButton {
+  display: flex;
+  flex: 1;
+  gap: 0.4rem;
+  align-items: center;
+  min-width: 0;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.pageButton span {
+  overflow: hidden;
+  font-size: 0.93rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pageButton em {
+  flex: none;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: #fbefd2;
+  color: #94650c;
+  font-size: 0.7rem;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.moves {
+  display: flex;
+  gap: 0.1rem;
+  padding-right: 0.3rem;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.section li:hover .moves,
+.section li:focus-within .moves {
+  opacity: 1;
+}
+
+.moves button {
+  display: grid;
+  width: 1.6rem;
+  height: 1.6rem;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--ink-soft);
+}
+
+.moves button:hover {
+  color: var(--ink);
+}
+
+/* The page being written */
+.blank,
+.editor {
+  padding: 1.5rem;
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.blank {
+  display: grid;
+  min-height: 18rem;
+  place-items: center;
+  color: var(--ink-soft);
+}
+
+.fields {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.titleInput {
+  width: 100%;
+  padding: 0.2rem 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-family: var(--display);
+  font-size: 2rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.titleInput:focus {
+  border-bottom-color: var(--brand);
+  outline: none;
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem;
+}
+
+.meta label,
+.modal label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.meta input,
+.modal input {
+  width: 100%;
+  height: 2.6rem;
+  padding: 0 0.9rem;
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  background: var(--page);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.meta input:focus,
+.modal input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.slug {
+  position: relative;
+}
+
+.slug i {
+  position: absolute;
+  top: 50%;
+  left: 0.9rem;
+  color: var(--ink-soft);
+  font-style: normal;
+  transform: translateY(-50%);
+}
+
+.slug input {
+  padding-left: 1.6rem;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.88rem;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  align-items: center;
+  margin: 1.2rem 0 0.8rem;
+}
+
+.bar small {
+  margin-right: auto;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.bar :global(.button) {
+  font-size: 0.95rem;
+  padding: 0.65rem 1.3rem;
+}
+
+.bar :global(.button:disabled) {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+
+.quiet {
+  padding: 0.6rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  font-size: 0.92rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.quiet:hover {
+  background: #ede8df;
+}
+
+.body {
+  display: block;
+  width: 100%;
+  min-height: 34rem;
+  padding: 1.1rem 1.2rem;
+  border: 0;
+  border-radius: 1.4rem;
+  background: #17151f;
+  color: #ece9f6;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.9rem;
+  line-height: 1.65;
+  resize: vertical;
+  tab-size: 2;
+}
+
+.body:focus {
+  outline: 3px solid color-mix(in srgb, var(--brand) 60%, transparent);
+}
+
+/* The preview looks like a page of Takatsuki */
+.preview {
+  min-height: 34rem;
+  padding: 0.4rem 0.2rem;
+  line-height: 1.7;
+}
+
+.preview :is(h1, h2, h3) {
+  margin: 1.6rem 0 0.6rem;
+}
+
+.preview h1 {
+  margin-top: 0.4rem;
+  font-size: 2.2rem;
+}
+
+.preview h2 {
+  font-size: 1.55rem;
+}
+
+.preview h3 {
+  font-size: 1.2rem;
+}
+
+.preview :is(p, ul, ol, table, pre) {
+  margin: 0.8rem 0;
+}
+
+.preview ul {
+  padding-left: 1.3rem;
+  list-style: disc;
+}
+
+.preview ol {
+  padding-left: 1.3rem;
+  list-style: decimal;
+}
+
+.preview a {
+  color: var(--brand);
+}
+
+.preview code {
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.45rem;
+  background: var(--page);
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.86em;
+}
+
+.preview pre {
+  overflow-x: auto;
+  padding: 1rem 1.2rem;
+  border-radius: 1.2rem;
+  background: #17151f;
+  color: #ece9f6;
+}
+
+.preview pre code {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
+.preview table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93rem;
+}
+
+.preview :is(th, td) {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.preview th {
+  font-weight: 700;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.danger {
+  padding: 0.55rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: #fbe3e3;
+  color: #b42f2f;
+  font-weight: 700;
+}
+
+.danger:hover {
+  background: #f6d0d0;
+}
+
+.modal {
+  width: min(28rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: 1.75rem;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.modal::backdrop {
+  background: rgba(23, 21, 31, 0.45);
+}
+
+.modal form {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.modal h3 {
+  font-size: 1.35rem;
+}
+
+.problem {
+  color: #b42f2f;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .list {
+    position: static;
+  }
+
+  .meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
