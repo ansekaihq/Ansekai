@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { Arrow } from "@/components/ui/arrow";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Segmented } from "@/components/ui/segmented";
 import { SwitchRow } from "@/components/ui/switch";
-import type { Dictionary } from "@/lib/i18n";
+import type { Dictionary, Language } from "@/lib/i18n";
 import { renderMarkdown } from "@/lib/markdown";
 
 import styles from "./docs-editor.module.css";
@@ -14,6 +14,7 @@ type Words = Dictionary["admin"]["docsWords"];
 
 type DocSummary = { id: string; slug: string; title: string; section: string; position: number; published: boolean; updatedAt: string };
 type Doc = DocSummary & { body: string };
+type View = "write" | "split" | "preview";
 
 // Where the docs site runs, the link of a page opens it there
 const docsUrl = (process.env.NEXT_PUBLIC_TAKATSUKI_URL ?? "http://localhost:3001").replace(/\/+$/, "");
@@ -48,15 +49,24 @@ function grouped(docs: DocSummary[], other: string) {
   return sections;
 }
 
-export function DocsEditor({ adminPath, words }: { adminPath: string; words: Words }) {
+function ArrowIcon({ down }: { down?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={down ? "M6 9l6 6 6-6" : "M6 15l6-6 6 6"} />
+    </svg>
+  );
+}
+
+// The pages of the docs, a page opens in an editor that takes the whole screen like the editor of a plugin
+export function DocsEditor({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
   const [docs, setDocs] = useState<DocSummary[] | null>(null);
   const [doc, setDoc] = useState<Doc | null>(null);
   const [changed, setChanged] = useState(false);
-  const [view, setView] = useState<"write" | "preview">("write");
+  const [view, setView] = useState<View>("split");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<"delete" | "leave" | null>(null);
   const [draft, setDraft] = useState({ title: "", slug: "", section: "", typed: false });
   const modal = useRef<HTMLDialogElement>(null);
   const headers = useMemo(() => ({ "X-Anteiku-Admin": adminPath }), [adminPath]);
@@ -83,12 +93,6 @@ export function DocsEditor({ adminPath, words }: { adminPath: string; words: Wor
     [headers],
   );
 
-  useEffect(() => {
-    const first = window.setTimeout(() => void loadList(), 0);
-
-    return () => window.clearTimeout(first);
-  }, [loadList]);
-
   const post = useCallback(
     async (path: string, body: object) => {
       const response = await fetch(`/api/admin/docs/${path}`, {
@@ -102,50 +106,95 @@ export function DocsEditor({ adminPath, words }: { adminPath: string; words: Wor
     [headers],
   );
 
+  useEffect(() => {
+    const first = window.setTimeout(() => void loadList(), 0);
+
+    return () => window.clearTimeout(first);
+  }, [loadList]);
+
+  // The page behind the editor doesn't scroll while it is open
+  useEffect(() => {
+    if (!doc) {
+      return;
+    }
+
+    const before = document.documentElement.style.overflow;
+
+    document.documentElement.style.overflow = "hidden";
+
+    return () => {
+      document.documentElement.style.overflow = before;
+    };
+  }, [doc]);
+
   function edit(change: Partial<Doc>) {
     setDoc((current) => (current ? { ...current, ...change } : current));
     setChanged(true);
     setNotice(null);
   }
 
-  const save = useCallback(async () => {
+  const save = useCallback(
+    async (change: Partial<Doc> = {}) => {
+      if (!doc) {
+        return;
+      }
+
+      const next = { ...doc, ...change };
+
+      setPending(true);
+      setProblem(null);
+
+      try {
+        const { response, answer } = await post("save", { id: next.id, slug: next.slug, title: next.title, section: next.section, body: next.body, published: next.published });
+
+        if (response.ok) {
+          setDoc(next);
+          setChanged(false);
+          setNotice(words.saved);
+          await loadList();
+        } else {
+          setProblem(words.errors[answer?.error ?? ""] ?? "Couldn't save. Try again.");
+        }
+      } catch {
+        setProblem("Can't reach the server. Check your connection.");
+      }
+
+      setPending(false);
+    },
+    [doc, loadList, post, words],
+  );
+
+  const close = useCallback(() => {
+    setAsking(null);
+    setDoc(null);
+    setChanged(false);
+  }, []);
+
+  // Ctrl or Cmd and S saves like in any editor, Escape goes back to the list
+  useEffect(() => {
     if (!doc) {
       return;
     }
 
-    setPending(true);
-    setProblem(null);
-
-    try {
-      const { response, answer } = await post("save", { id: doc.id, slug: doc.slug, title: doc.title, section: doc.section, body: doc.body, published: doc.published });
-
-      if (response.ok) {
-        setChanged(false);
-        setNotice(words.saved);
-        await loadList();
-      } else {
-        setProblem(words.errors[answer?.error ?? ""] ?? "Couldn't save. Try again.");
-      }
-    } catch {
-      setProblem("Can't reach the server. Check your connection.");
-    }
-
-    setPending(false);
-  }, [doc, loadList, post, words]);
-
-  // Ctrl or Cmd and S saves like in any editor
-  useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         void save();
+      } else if (event.key === "Escape" && !asking) {
+        event.preventDefault();
+
+        if (changed) {
+          setAsking("leave");
+        } else {
+          close();
+        }
       }
     };
 
     window.addEventListener("keydown", keydown);
 
     return () => window.removeEventListener("keydown", keydown);
-  }, [save]);
+  }, [asking, changed, close, doc, save]);
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -175,136 +224,161 @@ export function DocsEditor({ adminPath, words }: { adminPath: string; words: Wor
       return;
     }
 
-    setAsking(false);
     await post("delete", { id: doc.id });
-    setDoc(null);
+    close();
     await loadList();
   }
 
-  const preview = useMemo(() => (doc && view === "preview" ? renderMarkdown(doc.body) : ""), [doc, view]);
+  const updatedOn = (date: string) => words.updated.replace("{date}", new Date(date).toLocaleDateString(language === "tr" ? "tr-TR" : "en-US", { dateStyle: "medium" }));
+  const preview = useMemo(() => (doc && view !== "write" ? renderMarkdown(doc.body) : ""), [doc, view]);
 
   if (!docs) {
     return null;
   }
 
   return (
-    <div className={styles.layout}>
-      <aside className={styles.list} aria-label="Pages">
+    <>
+      <div className={styles.head}>
         <button
-          className={styles.newPage}
+          className="button"
           type="button"
           onClick={() => {
-            setDraft({ title: "", slug: "", section: doc?.section ?? "", typed: false });
+            setDraft({ title: "", slug: "", section: "", typed: false });
             setProblem(null);
             modal.current?.showModal();
           }}
         >
           + {words.new}
         </button>
+      </div>
 
-        {docs.length === 0 && <p className={styles.hint}>{words.empty}</p>}
+      {docs.length === 0 && <p className={styles.empty}>{words.empty}</p>}
 
+      <div className={styles.sections}>
         {grouped(docs, words.noSection).map((section) => (
-          <div key={section.name} className={styles.section}>
-            <small>{section.name}</small>
+          <section key={section.name} className={styles.section}>
+            <h2>{section.name}</h2>
 
             <ul>
               {section.docs.map((item) => (
-                <li key={item.id} className={item.id === doc?.id ? styles.current : ""}>
-                  <button className={styles.pageButton} type="button" onClick={() => void open(item.id)}>
-                    <span>{item.title}</span>
-                    {!item.published && <em>{words.draft}</em>}
+                <li key={item.id}>
+                  <button className={styles.row} type="button" onClick={() => void open(item.id)}>
+                    <span className={styles.rowMain}>
+                      <b>{item.title}</b>
+                      <small>/{item.slug}</small>
+                    </span>
+                    <span className={item.published ? styles.live : styles.draft}>{item.published ? words.published : words.draft}</span>
+                    <small className={styles.when}>{updatedOn(item.updatedAt)}</small>
                   </button>
 
                   <span className={styles.moves}>
                     <button type="button" aria-label={words.up} title={words.up} onClick={() => void move(item.id, "up")}>
-                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M6 15l6-6 6 6" />
-                      </svg>
+                      <ArrowIcon />
                     </button>
                     <button type="button" aria-label={words.down} title={words.down} onClick={() => void move(item.id, "down")}>
-                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M6 9l6 6 6-6" />
-                      </svg>
+                      <ArrowIcon down />
                     </button>
                   </span>
                 </li>
               ))}
             </ul>
-          </div>
+          </section>
         ))}
-      </aside>
+      </div>
 
-      {!doc ? (
-        <section className={styles.blank}>
-          <p>{words.pick}</p>
-        </section>
-      ) : (
-        <section className={styles.editor} aria-label={doc.title}>
-          <div className={styles.fields}>
-            <input className={styles.titleInput} aria-label={words.title} value={doc.title} maxLength={120} onChange={(event) => edit({ title: event.target.value })} />
+      {doc && (
+        <div className={styles.screen} role="dialog" aria-modal="true" aria-label={doc.title}>
+          <section className={styles.writer} aria-label={words.write}>
+            <div className={styles.bar}>
+              <button className={styles.back} type="button" onClick={() => (changed ? setAsking("leave") : close())}>
+                <Arrow />
+                {words.back}
+              </button>
 
-            <div className={styles.meta}>
-              <label>
+              <span className={styles.file}>
+                <i className={doc.published ? styles.on : ""} aria-hidden="true" />
+                {doc.slug || "untitled"}.md
+                <small role="status">{problem ?? notice ?? (changed ? words.unsaved : "")}</small>
+              </span>
+
+              <span className={styles.views} role="group" aria-label={words.preview}>
+                {(["write", "split", "preview"] as const).map((mode) => (
+                  <button key={mode} type="button" aria-pressed={view === mode} onClick={() => setView(mode)}>
+                    {mode === "write" ? words.write : mode === "split" ? words.split : words.preview}
+                  </button>
+                ))}
+              </span>
+
+              <button className={styles.save} type="button" disabled={pending || !changed} onClick={() => void save()}>
+                {pending ? words.saving : words.save}
+              </button>
+              <button className={styles.publish} type="button" disabled={pending} onClick={() => void save({ published: !doc.published })}>
+                {doc.published ? words.unpublish : words.publish}
+              </button>
+            </div>
+
+            <div className={`${styles.panes} ${styles[view]}`}>
+              {view !== "preview" && (
+                <textarea className={styles.text} aria-label={words.write} value={doc.body} spellCheck={false} autoFocus data-lenis-prevent onChange={(event) => edit({ body: event.target.value })} />
+              )}
+              {view !== "write" && <article className={styles.preview} data-lenis-prevent dangerouslySetInnerHTML={{ __html: preview }} />}
+            </div>
+          </section>
+
+          <aside className={styles.side} data-lenis-prevent>
+            <section className={styles.card}>
+              <h2>{words.page}</h2>
+
+              <label className={styles.field}>
+                <span>{words.title}</span>
+                <input value={doc.title} maxLength={120} onChange={(event) => edit({ title: event.target.value })} />
+              </label>
+              <label className={styles.field}>
                 <span>{words.slug}</span>
                 <span className={styles.slug}>
                   <i>/</i>
                   <input value={doc.slug} maxLength={80} spellCheck={false} onChange={(event) => edit({ slug: event.target.value.toLowerCase() })} />
                 </span>
               </label>
-              <label>
+              <label className={styles.field}>
                 <span>{words.section}</span>
-                <input value={doc.section} maxLength={60} placeholder={words.noSection} onChange={(event) => edit({ section: event.target.value })} />
+                <input value={doc.section} maxLength={60} placeholder={words.noSection} list="doc-sections" onChange={(event) => edit({ section: event.target.value })} />
               </label>
-            </div>
 
-            <SwitchRow label={doc.published ? words.published : words.draft} checked={doc.published} onChange={(published) => edit({ published })} />
-          </div>
+              <SwitchRow label={doc.published ? words.published : words.draft} checked={doc.published} onChange={(published) => edit({ published })} />
 
-          <div className={styles.bar}>
-            <Segmented
-              label={words.write}
-              value={view}
-              options={[
-                { id: "write", label: words.write },
-                { id: "preview", label: words.preview },
-              ]}
-              onChange={setView}
-            />
+              <p className={styles.hint}>{updatedOn(doc.updatedAt)}</p>
 
-            <small role="status">{problem ?? notice ?? (changed ? words.unsaved : "")}</small>
+              {doc.published && (
+                <a className={styles.link} href={`${docsUrl}/${doc.slug}`} target="_blank" rel="noreferrer">
+                  {words.open}
+                </a>
+              )}
+            </section>
 
-            {doc.published && (
-              <a className={styles.quiet} href={`${docsUrl}/${doc.slug}`} target="_blank" rel="noreferrer">
-                {words.open}
-              </a>
-            )}
-            <button className="button" type="button" disabled={pending || !changed} onClick={() => void save()}>
-              {pending ? words.saving : words.save}
-            </button>
-          </div>
+            <section className={styles.card}>
+              <button className={styles.danger} type="button" onClick={() => setAsking("delete")}>
+                {words.delete}
+              </button>
+            </section>
+          </aside>
 
-          {view === "write" ? (
-            <textarea className={styles.body} aria-label={words.write} value={doc.body} spellCheck={false} onChange={(event) => edit({ body: event.target.value })} />
-          ) : (
-            <article className={styles.preview} dangerouslySetInnerHTML={{ __html: preview }} />
-          )}
-
-          <div className={styles.footer}>
-            <button className={styles.danger} type="button" onClick={() => setAsking(true)}>
-              {words.delete}
-            </button>
-          </div>
-
-          {asking && <ConfirmDialog title={words.deleteTitle} subject={doc.title} text={words.deleteText} action={words.delete} cancel={words.cancel} onClose={() => setAsking(false)} onConfirm={() => void remove()} />}
-        </section>
+          {asking === "delete" && <ConfirmDialog title={words.deleteTitle} subject={doc.title} text={words.deleteText} action={words.delete} cancel={words.cancel} onClose={() => setAsking(null)} onConfirm={() => void remove()} />}
+          {asking === "leave" && <ConfirmDialog title={words.leaveTitle} subject={doc.title} text={words.leaveText} action={words.leave} cancel={words.stay} onClose={() => setAsking(null)} onConfirm={close} />}
+        </div>
       )}
+
+      <datalist id="doc-sections">
+        {[...new Set(docs.map((item) => item.section).filter(Boolean))].map((section) => (
+          <option key={section} value={section} />
+        ))}
+      </datalist>
 
       <dialog ref={modal} className={styles.modal} aria-label={words.new}>
         <form onSubmit={create}>
           <h3>{words.new}</h3>
 
-          <label>
+          <label className={styles.field}>
             <span>{words.title}</span>
             <input
               required
@@ -313,18 +387,13 @@ export function DocsEditor({ adminPath, words }: { adminPath: string; words: Wor
               onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value, slug: current.typed ? current.slug : slugOf(event.target.value) }))}
             />
           </label>
-          <label>
+          <label className={styles.field}>
             <span>{words.slug}</span>
             <input required maxLength={80} spellCheck={false} value={draft.slug} onChange={(event) => setDraft((current) => ({ ...current, slug: event.target.value.toLowerCase(), typed: true }))} />
           </label>
-          <label>
+          <label className={styles.field}>
             <span>{words.section}</span>
             <input maxLength={60} value={draft.section} list="doc-sections" placeholder={words.sectionHint} onChange={(event) => setDraft((current) => ({ ...current, section: event.target.value }))} />
-            <datalist id="doc-sections">
-              {[...new Set(docs.map((item) => item.section).filter(Boolean))].map((section) => (
-                <option key={section} value={section} />
-              ))}
-            </datalist>
           </label>
 
           {problem && <p className={styles.problem}>{problem}</p>}
@@ -339,6 +408,6 @@ export function DocsEditor({ adminPath, words }: { adminPath: string; words: Wor
           </div>
         </form>
       </dialog>
-    </div>
+    </>
   );
 }

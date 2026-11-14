@@ -927,11 +927,11 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
             ]}
           />
 
-          <div className={`${styles.content} ${tab === "docs" ? styles.roomy : ""}`}>
+          <div className={styles.content}>
             <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : words.site}</h1>
             <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : words.text}</p>
 
-            {tab === "docs" && <DocsEditor adminPath={state.adminPath} words={words.docsWords} />}
+            {tab === "docs" && <DocsEditor adminPath={state.adminPath} words={words.docsWords} language={settings.language} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
 
