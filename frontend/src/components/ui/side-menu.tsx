@@ -18,6 +18,7 @@ const icons: Record<string, ReactNode> = {
   cache: <path d="M13 3L5 13.5h6L10 21l8-10.5h-6z" />,
   plugins: <path d="M9.5 4.5a2 2 0 014 0V6H17v3.5h1.5a2 2 0 010 4H17V18h-3.5v-1.5a2 2 0 00-4 0V18H6v-4.5h1.5a2 2 0 000-4H6V6h3.5z" />,
   loops: <path d="M19 12a7 7 0 01-12.3 4.6M5 12a7 7 0 0112.3-4.6M17.5 3.5v4h-4M6.5 20.5v-4h4" />,
+  rooms: <path d="M3.5 10.5L12 4l8.5 6.5M5.5 9v10.5h13V9M10 19.5v-5h4v5" />,
   setup: <path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4.5v5M8 14.5v5" />,
   site: <path d="M12 3.5a8.5 8.5 0 100 17 8.5 8.5 0 000-17zM3.5 12h17M12 3.5c2.3 2.3 3.5 5.2 3.5 8.5s-1.2 6.2-3.5 8.5c-2.3-2.3-3.5-5.2-3.5-8.5s1.2-6.2 3.5-8.5z" />,
   landing: <path d="M4.5 5h15v14h-15zM4.5 9h15M8 13h8M8 16h5" />,

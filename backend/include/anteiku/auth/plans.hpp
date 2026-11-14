@@ -19,6 +19,8 @@ namespace anteiku::auth
         int64_t cache_memory;          // Cache in memory that this server always keeps for the account, more is lent while there is room
         int64_t cache_disk;            // Cache on disk, it counts against the cloud saves
         int dollars;                   // A month of the plan, usage above it comes on top
+        int max_room_tick_rate;        // Rooms tick at 1, 2, 4 and so on up to this
+        int max_rooms;                 // Rooms of one game open at once
     };
 
     // A server of its own owner can give everyone the unlimited plan, Anteiku is open source

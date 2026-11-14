@@ -69,7 +69,9 @@ namespace anteiku::plugins
     // One step of a loop
     struct Tick
     {
-        std::string phase; // start, tick or stop
+        std::string phase; // start, tick or stop, a room also has join, leave and message
+        std::string player;  // Who joined, left or sent the message
+        std::string message; // JSON, what a player sent to a room
         double seconds = 0; // Time since the last tick
         int64_t count = 0;
         int rate = 0;
@@ -87,13 +89,35 @@ namespace anteiku::plugins
         int64_t cpu_micros = 0; // Time the thread really ran, this is billed
     };
 
+    // What the code of a room reaches of its room, the rooms module gives this to the machine
+    class RoomLink
+    {
+    public:
+        virtual ~RoomLink() = default;
+
+        virtual std::string room_id() const = 0;
+        virtual std::string room_data() const = 0; // JSON that the room was opened with
+        virtual std::vector<std::string> room_players() const = 0;
+
+        // Send JSON to one player of the room or to all of them, false when the player isn't there
+        virtual bool room_send(const std::string &player, const std::string &json) = 0;
+        virtual void room_broadcast(const std::string &json) = 0;
+
+        // Send a player out of the room, it can come back unless the code says no
+        virtual bool room_kick(const std::string &player) = 0;
+
+        // End the room after this step, the result goes to the record of the room
+        virtual void room_close(const std::string &result_json) = 0;
+    };
+
     // A machine that stays between ticks, so the variables of the code are still there on the next one
     // It belongs to one thread at a time, but it can change threads between steps
     class LoopMachine
     {
     public:
         // Load the code and run its top, error() says if that failed
-        LoopMachine(players::GameAccess access, std::string name, const std::string &bytecode);
+        // A room gives its link, the code of a room offers join, leave and message and needs no tick
+        LoopMachine(players::GameAccess access, std::string name, const std::string &bytecode, RoomLink *room = nullptr);
 
         // Destructor
         ~LoopMachine();

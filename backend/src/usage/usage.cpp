@@ -404,12 +404,12 @@ void Meter::add_run(const std::string &game_id, bool failed, int64_t micros, int
 /**
  * Count a step of a loop
  */
-void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros)
+void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, bool counted)
 {
     std::scoped_lock lock(mutex_);
     Traffic &game = games_[game_id];
 
-    game.ticks++;
+    game.ticks += counted ? 1 : 0;
     game.tick_errors += failed ? 1 : 0;
     game.tick_micros += micros;
     game.tick_cpu_micros += cpu_micros;

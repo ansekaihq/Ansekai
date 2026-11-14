@@ -16,6 +16,9 @@ namespace anteiku::players
     // The config and the table must live as long as the router
     void add_routes(http::Router &router, const core::Config &config, link::SessionTable &sessions);
 
+    // Hand out a key for TCP or UDP after the checks of the caller, the session runs its messages as session_game
+    http::Response link_session(const core::Config &config, link::SessionTable &sessions, const http::Request &request, const GameAccess &access, const std::string &session_game);
+
     // Add a route for game clients, browser games on other addresses can reach it
     void add_client_route(http::Router &router, const char *method, const char *path, http::Handler handler);
 

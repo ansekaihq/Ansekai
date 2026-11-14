@@ -138,7 +138,7 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
 void anteiku::games::purge_game(Database &database, const std::string &game_id)
 {
     // Children first, the usage of every month and the counters of the game stay
-    static constexpr std::array<std::string_view, 15> kTables = {"storage_files", "storage_folders", "player_data", "players", "realtime_changes",
+    static constexpr std::array<std::string_view, 18> kTables = {"storage_files", "storage_folders", "room_logs", "rooms", "room_templates", "player_data", "players", "realtime_changes",
                                                                 "realtime_nodes", "realtime_games", "plugin_handlers", "plugin_logs", "plugins",
                                                                 "loop_logs", "loops", "game_modules", "game_auth_methods", "game_tokens"};
     Transaction transaction(database);

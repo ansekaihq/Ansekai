@@ -46,6 +46,9 @@ namespace anteiku::realtime
         // Stop listening to everything
         void clear();
 
+        // Send text to the client of this channel, a room talks to its players through here
+        void send(const std::string &text);
+
         // Say if the client showed a good token now, it has to show one again before this runs out
         void set_player(bool signed_in);
 

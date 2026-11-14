@@ -5,6 +5,7 @@ import { Storage } from "./files.js";
 import { AnteikuError } from "./errors.js";
 import { Plugins } from "./plugins.js";
 import { Realtime } from "./realtime.js";
+import { Rooms } from "./rooms.js";
 import { browserStorage, memoryStorage, type SessionStorage } from "./storage.js";
 import { Connection, httpTransport, type LiveProtocol, type Protocol } from "./transport.js";
 import { locate, type HttpOptions } from "./http.js";
@@ -27,6 +28,7 @@ export class Anteiku {
   readonly plugins: Plugins;
   readonly storage: Storage;
   readonly cache: Cache;
+  readonly rooms: Rooms;
   private readonly connection: Connection;
 
   constructor(options: ClientOptions) {
@@ -74,6 +76,7 @@ export class Anteiku {
     this.plugins = new Plugins(this.auth);
     this.storage = new Storage(http, this.auth);
     this.cache = new Cache(this.auth);
+    this.rooms = new Rooms(http, this.auth);
   }
 
   // The connection that the calls of auth use now

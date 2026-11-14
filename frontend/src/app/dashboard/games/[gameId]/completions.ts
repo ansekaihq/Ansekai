@@ -56,6 +56,23 @@ const physics2dMembers: Completion[] = [
   ),
 ];
 
+const roomsMembers: Completion[] = [
+  call("create", 'create("${template}", { players = { ${} } })', "(template, options?)", "Opens a room from a published template and gives its id. Options: players (only they can join), lifetime in seconds, data (the room reads it as anteiku.room.data), region."),
+  call("add", "add(${room}, ${player})", "(room, player)", "Sends a player to an open room, the player finds it with rooms.current. false when the room isn't open."),
+  call("close", "close(${room})", "(room, result?)", "Ends an open room, the result is kept with its record."),
+  call("list", "list()", "()", "The open rooms of the game, each with id, template, players and region."),
+];
+
+const roomMembers: Completion[] = [
+  { label: "id", detail: "string", info: "The id of this room.", type: "property" },
+  { label: "data", detail: "any", info: "What the room was opened with.", type: "property" },
+  call("players", "players()", "()", "The players that are in the room now."),
+  call("send", "send(${player}, ${message})", "(player, message)", "Sends a table to one player, false when the player isn't in the room."),
+  call("broadcast", "broadcast(${message})", "(message)", "Sends a table to every player in the room."),
+  call("kick", "kick(${player})", "(player)", "Sends a player out, its socket closes. It can join again."),
+  call("close", "close(${result})", "(result?)", "Ends the room after this step, the stop function runs and the result is kept with its record."),
+];
+
 const pluginMembers: Completion[] = [
   call("rpc", 'rpc("${name}", function(ctx, params)\n\t${}\nend)', "(name, function, options?)", "A function that game clients call. Add { public = true } to allow calls without a player."),
   call("on", 'on("${player.registered}", function(ctx, event)\n\t${}\nend)', "(hook, function)", "Runs by itself when something happens."),
@@ -71,12 +88,18 @@ const sharedMembers: Completion[] = [
   { label: "cache", detail: "Cache", info: "Fast values that are gone after a restart.", type: "namespace" },
   { label: "physics", detail: "Jolt Physics", info: "Worlds with boxes, spheres and capsules. Keep a world at the top of a loop and step it in the tick.", type: "namespace" },
   { label: "physics2d", detail: "Box2D", info: "Flat worlds with boxes, circles and capsules, for platformers and top down games.", type: "namespace" },
+  { label: "rooms", detail: "Rooms", info: "Open rooms from templates and send players to them.", type: "namespace" },
 ];
 
 const loopMembers: Completion[] = [
   call("tick", "tick(function(ctx, seconds)\n\t${}\nend)", "(function)", "Runs at the tick rate. Variables outside of it stay between ticks. seconds is the time since the last tick."),
   call("start", "start(function(ctx)\n\t${}\nend)", "(function)", "Runs once when the loop starts."),
   call("stop", "stop(function(ctx)\n\t${}\nend)", "(function)", "Runs once when the loop stops, a crash skips it."),
+];
+
+const roomEvents: Completion[] = [
+  call("on", 'on("${join}", function(ctx, player)\n\t${}\nend)', "(event, function)", "Runs when a player joins or leaves, or with (ctx, player, message) when a player sends something."),
+  { label: "room", detail: "Room", info: "This room, its players and its messages.", type: "namespace" },
 ];
 
 const pluginContext: Completion[] = [
@@ -88,6 +111,12 @@ const loopContext: Completion[] = [
   { label: "tick", detail: "number", info: "How many ticks ran before this one.", type: "property" },
   { label: "rate", detail: "number", info: "Ticks in a second, it can change while the loop runs.", type: "property" },
   { label: "loop", detail: "string", info: "The name of this loop.", type: "property" },
+];
+
+const roomContext: Completion[] = [
+  { label: "tick", detail: "number", info: "How many ticks ran before this one.", type: "property" },
+  { label: "rate", detail: "number", info: "Ticks in a second.", type: "property" },
+  { label: "room", detail: "string", info: "The id of this room.", type: "property" },
 ];
 
 const eventMembers: Completion[] = [{ label: "player", detail: "string", info: "The id of the player this event is about.", type: "property" }];
@@ -130,6 +159,13 @@ const loopBlocks: Completion[] = [
   snippetCompletion("anteiku.stop(function(ctx)\n\t${}\nend)", { label: "stop", detail: "once", info: "Runs once when the loop stops.", type: "keyword" }),
 ];
 
+const roomBlocks: Completion[] = [
+  snippetCompletion('anteiku.on("join", function(ctx, player)\n\t${}\nend)', { label: "join", detail: "a player came", info: "Runs when a player joins the room.", type: "keyword" }),
+  snippetCompletion('anteiku.on("message", function(ctx, player, message)\n\t${}\nend)', { label: "message", detail: "a player sent", info: "Runs for every message of a player.", type: "keyword" }),
+  snippetCompletion('anteiku.on("leave", function(ctx, player)\n\t${}\nend)', { label: "leave", detail: "a player went", info: "Runs when a player leaves or its connection drops.", type: "keyword" }),
+  ...loopBlocks,
+];
+
 function topLevel(blocks: Completion[]): Completion[] {
   const all = [...blocks, ...codeBlocks];
 
@@ -149,12 +185,14 @@ const shared: Record<string, Completion[]> = {
   "anteiku.cache": cacheMembers,
   "anteiku.physics": physicsMembers,
   "anteiku.physics2d": physics2dMembers,
+  "anteiku.rooms": roomsMembers,
   ...Object.fromEntries(Object.entries(libraries).map(([library, names]) => [library, names.map((label) => ({ label, type: "function" }))])),
 };
 
 const kinds = {
   plugin: { top: topLevel(pluginBlocks), members: { ...shared, anteiku: [...pluginMembers, ...sharedMembers], ctx: pluginContext, event: eventMembers } as Record<string, Completion[]> },
   loop: { top: topLevel(loopBlocks), members: { ...shared, anteiku: [...loopMembers, ...sharedMembers], ctx: loopContext } as Record<string, Completion[]> },
+  room: { top: topLevel(roomBlocks), members: { ...shared, anteiku: [...loopMembers, ...roomEvents, ...sharedMembers], "anteiku.room": roomMembers, ctx: roomContext } as Record<string, Completion[]> },
 };
 
 // The names that this file made itself, a function parameter counts too
@@ -173,7 +211,7 @@ function namesIn(text: string, skip: number) {
   return [...names].map((label) => ({ label, type: "variable", boost: 5 }));
 }
 
-// A loop and a plugin offer different things, the editor only shows what will work
+// A loop, a room and a plugin offer different things, the editor only shows what will work
 export function luauCompletions(kind: keyof typeof kinds) {
   const { top, members } = kinds[kind];
 
@@ -188,7 +226,7 @@ export function luauCompletions(kind: keyof typeof kinds) {
     const line = context.state.doc.lineAt(context.pos);
     const hook = /anteiku\.on\(\s*"([\w.]*)$/.exec(line.text.slice(0, context.pos - line.from));
 
-    if (hook) {
+    if (hook && kind !== "room") {
       return { from: context.pos - (hook[1]?.length ?? 0), options: hooks, validFor: /^[\w.]*$/ };
     }
 

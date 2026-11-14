@@ -55,8 +55,8 @@ namespace anteiku::usage
         // Count a run of a plugin
         void add_run(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, int64_t byte_seconds);
 
-        // Count a step of a loop
-        void add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros);
+        // Count a step of a loop or of a room, an event of a room costs its time but isn't a tick
+        void add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, bool counted = true);
 
         // Count bytes of files that game clients moved
         void add_files(const std::string &game_id, int64_t downloaded, int64_t uploaded);

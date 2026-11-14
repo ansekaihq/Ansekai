@@ -15,6 +15,7 @@
 #include "anteiku/players/stopped.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/rooms/rooms.hpp"
 #include "anteiku/scylla/scylla.hpp"
 #include "anteiku/site/site.hpp"
 #include "anteiku/storage/routes.hpp"
@@ -105,11 +106,26 @@ int main()
         anteiku::usage::add_routes(server.router());
         anteiku::plugins::add_routes(server.router());
         anteiku::loops::add_routes(server.router());
+        anteiku::rooms::add_routes(server.router(), config, sessions);
 
-        server.set_sockets({anteiku::players::socket_accept, anteiku::players::socket_message, anteiku::players::clients_stopped});
+        // A socket with a ticket belongs to a room, the rest to the modules of a game
+        server.set_sockets({[](const anteiku::http::Request &request, std::string &game_id)
+                            { return request.query_value("ticket").empty() ? anteiku::players::socket_accept(request, game_id) : anteiku::rooms::socket_accept(request, game_id); },
+                            [](const std::string &game_id, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
+                            {
+                                return game_id.starts_with(anteiku::rooms::kSocketPrefix) ? anteiku::rooms::socket_message(game_id, channel, message)
+                                                                                          : anteiku::players::socket_message(game_id, ip, channel, message);
+                            },
+                            [](const std::string &game_id)
+                            { return game_id.starts_with(anteiku::rooms::kSocketPrefix) ? anteiku::rooms::socket_closed(game_id) : anteiku::players::clients_stopped(game_id); }});
 
         anteiku::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
-                                   sessions, anteiku::players::link_call);
+                                   sessions, [](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
+                                   {
+                                       // A session of a room was opened with its ticket, everything else belongs to the modules of a game
+                                       return game_id.starts_with(anteiku::rooms::kSocketPrefix) ? anteiku::rooms::link_message(game_id, channel, message)
+                                                                                                 : anteiku::players::link_call(game_id, transport, ip, channel, message);
+                                   });
 
         std::jthread link_thread([&link]
         {
@@ -143,6 +159,7 @@ int main()
         });
 
         anteiku::loops::resume(anteiku::db::thread_connection());
+        anteiku::rooms::forget_lost(anteiku::db::thread_connection());
 
         // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
         std::jthread ticker_thread([](std::stop_token stop)
@@ -158,6 +175,8 @@ int main()
                     anteiku::plugins::run_due_jobs();
                     anteiku::loops::flush_logs(anteiku::db::thread_connection());
                     anteiku::loops::meter_memory();
+                    anteiku::rooms::flush_logs(anteiku::db::thread_connection());
+                    anteiku::rooms::meter_memory();
                     anteiku::usage::meter().flush(anteiku::db::thread_connection());
                     anteiku::storage::sweep(anteiku::db::thread_connection());
                     anteiku::cache::sweep();

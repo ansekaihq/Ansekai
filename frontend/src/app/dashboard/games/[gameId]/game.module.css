@@ -407,6 +407,27 @@
   outline: none;
 }
 
+.smallModal select {
+  width: 100%;
+  height: 2.75rem;
+  margin-top: 0.3rem;
+  padding: 0 0.9rem;
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+}
+
+.smallModal select:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.smallModal .rateChips {
+  margin-top: 0.6rem;
+}
+
 .modalActions {
   display: flex;
   justify-content: flex-end;
@@ -1705,6 +1726,110 @@ a.pluginCard:hover {
   margin-top: 0.6rem;
 }
 
+/* Rooms, open ones on top and the ones that closed lately under the templates */
+.sectionTitle {
+  margin: 1.6rem 0 0.8rem;
+  font-size: 1.15rem;
+}
+
+.roomList {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.6rem;
+  list-style: none;
+}
+
+.roomRow {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 8rem 8.5rem 5rem auto;
+  gap: 0.85rem;
+  align-items: center;
+  min-height: 3.6rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 1.1rem;
+  animation: appear 220ms ease;
+  transition: background 160ms ease;
+}
+
+.roomRow:hover {
+  background: var(--page);
+}
+
+.roomRow code {
+  font-size: 0.78rem;
+}
+
+.roomMark {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border-radius: 0.85rem;
+  font-family: var(--display);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.roomClosed {
+  grid-template-columns: 2.5rem minmax(0, 1fr) 8rem minmax(0, 14rem);
+}
+
+.roomClosed .roomMark {
+  opacity: 0.55;
+}
+
+.roomReason {
+  color: var(--ink-soft);
+}
+
+.roomField {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-top: 0.7rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.roomField input {
+  width: 6.5rem;
+  height: 2.3rem;
+  padding: 0 0.75rem;
+  border: 2px solid transparent;
+  border-radius: 0.85rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  text-align: right;
+}
+
+.roomField input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.roomCheck {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.85rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.roomCheck + .hint,
+.roomField + .hint {
+  margin-top: 0.85rem;
+}
+
+.roomCheck input {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--brand);
+}
+
 @media (max-width: 1000px) {
   .ideScreen {
     display: flex;
@@ -1741,6 +1866,15 @@ a.pluginCard:hover {
 }
 
 @media (max-width: 860px) {
+  .roomRow,
+  .roomClosed {
+    grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+  }
+
+  .roomRow > .userSeen {
+    display: none;
+  }
+
   .dataShell {
     grid-template-columns: minmax(0, 1fr);
   }

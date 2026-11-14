@@ -17,14 +17,14 @@ constexpr int64_t kGigabyte = 1000 * kMegabyte;
 constexpr int64_t kMillion = 1000 * 1000;
 
 constexpr std::array<Plan, 3> kPlans = {{
-    {"solo", 1, kGigabyte, 1, 5, 50, kMillion, 50 * kMegabyte, kMegabyte, 50 * kMegabyte, 0},
-    {"studio", 5, 50 * kGigabyte, 5, 20, 200, 10 * kMillion, kGigabyte, 32 * kMegabyte, 500 * kMegabyte, 49},
-    {"live", std::nullopt, 500 * kGigabyte, 20, 60, 1000, 100 * kMillion, 5 * kGigabyte, 256 * kMegabyte, 5 * kGigabyte, 299},
+    {"solo", 1, kGigabyte, 1, 5, 50, kMillion, 50 * kMegabyte, kMegabyte, 50 * kMegabyte, 0, 8, 5},
+    {"studio", 5, 50 * kGigabyte, 5, 20, 200, 10 * kMillion, kGigabyte, 32 * kMegabyte, 500 * kMegabyte, 49, 32, 100},
+    {"live", std::nullopt, 500 * kGigabyte, 20, 60, 1000, 100 * kMillion, 5 * kGigabyte, 256 * kMegabyte, 5 * kGigabyte, 299, 128, 1000},
 }};
 
 // No limit that matters on a server of one owner, the numbers only keep the arithmetic away from overflows
 constexpr Plan kUnlimitedPlan = {anteiku::auth::kUnlimited, std::nullopt, 1000 * 1000 * kGigabyte, 100, 60, 1000, 1000 * 1000 * kMillion, 50 * kGigabyte, 256 * kMegabyte,
-                                 1000 * kGigabyte, 0};
+                                 1000 * kGigabyte, 0, 128, 10000};
 
 std::atomic<bool> unlimited_for_everyone = false;
 

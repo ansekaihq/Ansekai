@@ -222,3 +222,11 @@ Hub &anteiku::realtime::hub()
 
     return hub;
 }
+
+/**
+ * Send text to the client of this channel
+ */
+void Channel::send(const std::string &text)
+{
+    push_(text);
+}

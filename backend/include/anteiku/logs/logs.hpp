@@ -13,12 +13,12 @@ namespace anteiku::logs
     struct Line
     {
         std::string game_id;
-        std::string name; // The plugin or the loop
+        std::string name; // The plugin, the loop or the template of the room
         bool failed = false;
         std::string message;
     };
 
-    // Keep lines of plugins or loops, source is plugin or loop
+    // Keep lines of plugins, loops or rooms, source is plugin, loop or room
     // With ScyllaDB they live there for 30 days, without it this server keeps the last ones of every game
     // Lines are a help, not data: while ScyllaDB is away they are dropped, false tells that
     bool write(db::Database &database, std::string_view source, const std::vector<Line> &lines);

@@ -5,6 +5,7 @@
 #include "anteiku/db/database.hpp"
 #include "anteiku/plugins/physics.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/rooms/rooms.hpp"
 #include "anteiku/storage/routes.hpp"
 #include "anteiku/storage/storage.hpp"
 #include "anteiku/usage/cpu.hpp"
@@ -73,6 +74,7 @@ namespace
     {
         const anteiku::players::GameAccess *access = nullptr; // Empty while the top of the code runs
         bool loop = false; // A loop offers other things than a plugin
+        anteiku::plugins::RoomLink *room = nullptr; // The room of the code, a room is a loop with players
         const std::function<void()> *before_data = nullptr;
         int max_api_calls = kMaxApiCalls;
         std::size_t max_memory = kMaxMemory;
@@ -595,6 +597,172 @@ namespace
         return 1;
     }
 
+    // The room of the code, these only exist inside a room
+    anteiku::plugins::RoomLink &room_of(lua_State *state)
+    {
+        return *context_of(state).room;
+    }
+
+    int room_players(lua_State *state)
+    {
+        auto players = room_of(state).room_players();
+
+        lua_createtable(state, static_cast<int>(players.size()), 0);
+
+        for (std::size_t index = 0; index < players.size(); index++)
+        {
+            lua_pushstring(state, players[index].c_str());
+            lua_rawseti(state, -2, static_cast<int>(index + 1));
+        }
+
+        return 1;
+    }
+
+    std::string message_argument(lua_State *state, int index)
+    {
+        json value = read_json(state, index, 0);
+        std::string text = value.dump();
+
+        if (!anteiku::data::storable(value) || text.size() > anteiku::data::kMaxValueSize)
+        {
+            luaL_errorL(state, "a message is JSON of 12 KB at most");
+        }
+
+        return text;
+    }
+
+    int room_send(lua_State *state)
+    {
+        std::string player = text_argument(state, 1);
+
+        lua_pushboolean(state, room_of(state).room_send(player, message_argument(state, 2)) ? 1 : 0);
+
+        return 1;
+    }
+
+    int room_broadcast(lua_State *state)
+    {
+        room_of(state).room_broadcast(message_argument(state, 1));
+
+        return 0;
+    }
+
+    int room_kick(lua_State *state)
+    {
+        lua_pushboolean(state, room_of(state).room_kick(text_argument(state, 1)) ? 1 : 0);
+
+        return 1;
+    }
+
+    int room_close(lua_State *state)
+    {
+        room_of(state).room_close(lua_isnoneornil(state, 1) ? "null" : message_argument(state, 1));
+
+        return 0;
+    }
+
+    // Rooms opened from a plugin, a loop or another room
+    int rooms_create(lua_State *state, Context &context)
+    {
+        std::string name = text_argument(state, 1);
+        json options = lua_isnoneornil(state, 2) ? json::object() : read_json(state, 2, 0);
+        anteiku::rooms::Options opening;
+
+        if (!options.is_object())
+        {
+            throw ApiError("options must be a table");
+        }
+
+        if (auto lifetime = options.find("lifetime"); lifetime != options.end())
+        {
+            if (!lifetime->is_number_integer())
+            {
+                throw ApiError("invalid_lifetime");
+            }
+
+            opening.lifetime_seconds = lifetime->get<int64_t>();
+        }
+
+        if (auto data = options.find("data"); data != options.end())
+        {
+            opening.data = data->dump();
+        }
+
+        if (auto players = options.find("players"); players != options.end())
+        {
+            if (!players->is_array())
+            {
+                throw ApiError("players must be a list of ids");
+            }
+
+            for (const auto &player : *players)
+            {
+                if (!player.is_string())
+                {
+                    throw ApiError("players must be a list of ids");
+                }
+
+                opening.players.push_back(player.get<std::string>());
+            }
+        }
+
+        opening.region = options.value("region", std::string());
+
+        auto opened = anteiku::rooms::open(anteiku::db::thread_connection(), context.access->game_id, name, opening);
+
+        if (!opened)
+        {
+            throw ApiError(opened.error());
+        }
+
+        lua_pushstring(state, opened->c_str());
+
+        return 1;
+    }
+
+    int rooms_add(lua_State *state, Context &context)
+    {
+        std::string room = text_argument(state, 1);
+        std::string player = player_argument(state, context, 2);
+
+        lua_pushboolean(state, anteiku::rooms::add_player(anteiku::db::thread_connection(), context.access->game_id, room, player) ? 1 : 0);
+
+        return 1;
+    }
+
+    int rooms_close(lua_State *state, Context &context)
+    {
+        std::string room = text_argument(state, 1);
+        std::string result = lua_isnoneornil(state, 2) ? "null" : read_json(state, 2, 0).dump();
+
+        lua_pushboolean(state, anteiku::rooms::close(context.access->game_id, room, "code", result) ? 1 : 0);
+
+        return 1;
+    }
+
+    int rooms_list(lua_State *state, Context &context)
+    {
+        auto rooms = anteiku::rooms::open_rooms(context.access->game_id);
+
+        lua_createtable(state, static_cast<int>(rooms.size()), 0);
+
+        for (std::size_t index = 0; index < rooms.size(); index++)
+        {
+            lua_createtable(state, 0, 4);
+            lua_pushstring(state, rooms[index].id.c_str());
+            lua_setfield(state, -2, "id");
+            lua_pushstring(state, rooms[index].template_name.c_str());
+            lua_setfield(state, -2, "template");
+            lua_pushinteger(state, rooms[index].players);
+            lua_setfield(state, -2, "players");
+            lua_pushstring(state, rooms[index].region.c_str());
+            lua_setfield(state, -2, "region");
+            lua_rawseti(state, -2, static_cast<int>(index + 1));
+        }
+
+        return 1;
+    }
+
     json realtime_call(Context &context, std::string_view method, const json &params)
     {
         if (!context.realtime)
@@ -910,6 +1078,28 @@ namespace
     {
         Context &context = context_of(state);
 
+        // A room hears its players, each of these once
+        if (context.room != nullptr)
+        {
+            std::string event = text_argument(state, 1);
+
+            luaL_checktype(state, 2, LUA_TFUNCTION);
+
+            if (event != "join" && event != "leave" && event != "message")
+            {
+                luaL_errorL(state, "a room hears join, leave and message");
+            }
+
+            if (context.references.contains(event))
+            {
+                luaL_errorL(state, "%s is there twice", event.c_str());
+            }
+
+            context.references[event] = lua_ref(state, 2);
+
+            return 0;
+        }
+
         plugin_only(state, context);
 
         std::string name = text_argument(state, 1);
@@ -1075,6 +1265,31 @@ namespace
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "cache");
 
+        lua_createtable(state, 0, 4);
+        add_function(state, "create", api_call<rooms_create>);
+        add_function(state, "add", api_call<rooms_add>);
+        add_function(state, "close", api_call<rooms_close>);
+        add_function(state, "list", api_call<rooms_list>);
+        lua_setreadonly(state, -1, 1);
+        lua_setfield(state, -2, "rooms");
+
+        // Only the code of a room has its room
+        if (context.room != nullptr)
+        {
+            lua_createtable(state, 0, 8);
+            lua_pushstring(state, context.room->room_id().c_str());
+            lua_setfield(state, -2, "id");
+            push_json(state, json::parse(context.room->room_data(), nullptr, false));
+            lua_setfield(state, -2, "data");
+            add_function(state, "players", room_players);
+            add_function(state, "send", room_send);
+            add_function(state, "broadcast", room_broadcast);
+            add_function(state, "kick", room_kick);
+            add_function(state, "close", room_close);
+            lua_setreadonly(state, -1, 1);
+            lua_setfield(state, -2, "room");
+        }
+
         lua_setglobal(state, "anteiku");
 
         luaL_sandbox(state);
@@ -1136,11 +1351,12 @@ struct anteiku::plugins::LoopMachine::State : LoopMachineState
 {
 };
 
-LoopMachine::LoopMachine(anteiku::players::GameAccess access, std::string name, const std::string &bytecode) : state_(std::make_unique<State>())
+LoopMachine::LoopMachine(anteiku::players::GameAccess access, std::string name, const std::string &bytecode, RoomLink *room) : state_(std::make_unique<State>())
 {
     state_->access = std::move(access);
     state_->name = std::move(name);
     state_->context.loop = true;
+    state_->context.room = room;
     state_->context.max_memory = kMaxLoopMemory;
     state_->context.max_api_calls = kMaxLoopApiCalls;
     state_->machine = open_machine(state_->context);
@@ -1150,7 +1366,7 @@ LoopMachine::LoopMachine(anteiku::players::GameAccess access, std::string name, 
     {
         state_->error = "the top of the code ran out of time";
     }
-    else if (state_->error.empty() && !has("tick"))
+    else if (state_->error.empty() && room == nullptr && !has("tick"))
     {
         state_->error = "a loop needs anteiku.tick(function(ctx, seconds) ... end)";
     }
@@ -1228,16 +1444,32 @@ TickResult LoopMachine::step(const Tick &tick)
         lua_getref(thread, handler->second);
 
         lua_createtable(thread, 0, 3);
-        lua_pushstring(thread, state_->name.c_str());
-        lua_setfield(thread, -2, "loop");
+        lua_pushstring(thread, context.room != nullptr ? context.room->room_id().c_str() : state_->name.c_str());
+        lua_setfield(thread, -2, context.room != nullptr ? "room" : "loop");
         lua_pushnumber(thread, static_cast<double>(tick.count));
         lua_setfield(thread, -2, "tick");
         lua_pushinteger(thread, tick.rate);
         lua_setfield(thread, -2, "rate");
 
-        lua_pushnumber(thread, tick.seconds);
+        int arguments = 2;
 
-        int status = lua_pcall(thread, 2, 0, 0);
+        // A player event gives the player, a message gives what it sent too
+        if (tick.phase == "join" || tick.phase == "leave" || tick.phase == "message")
+        {
+            lua_pushstring(thread, tick.player.c_str());
+
+            if (tick.phase == "message")
+            {
+                push_json(thread, json::parse(tick.message, nullptr, false));
+                arguments = 3;
+            }
+        }
+        else
+        {
+            lua_pushnumber(thread, tick.seconds);
+        }
+
+        int status = lua_pcall(thread, arguments, 0, 0);
 
         if (context.failure)
         {

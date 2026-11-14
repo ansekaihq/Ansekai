@@ -13,6 +13,7 @@
 #include "anteiku/players/stopped.hpp"
 #include "anteiku/plugins/routes.hpp"
 #include "anteiku/realtime/routes.hpp"
+#include "anteiku/rooms/rooms.hpp"
 #include "anteiku/storage/routes.hpp"
 #include "anteiku/usage/cpu.hpp"
 
@@ -410,11 +411,6 @@ namespace
     // Keys of the TCP and UDP ports travel inside TLS, nothing else on this server hands out secrets
     Response open_link(const Config &config, SessionTable &sessions, const Request &request)
     {
-        if (!request.secure && !config.insecure_link)
-        {
-            return error_response(403, "tls_required");
-        }
-
         json wanted = json::parse(request.body, nullptr, false);
         std::string module = wanted.is_object() ? wanted.value("module", "auth") : "auth";
 
@@ -435,50 +431,63 @@ namespace
             return stop;
         }
 
-        std::optional<anteiku::link::Encapsulation> encapsulation;
-
-        if (access->key_exchange != "tls")
-        {
-            json body = json::parse(request.body, nullptr, false);
-            auto public_key = body.is_object() ? from_hex(text_field(body, "publicKey")) : std::nullopt;
-
-            if (public_key)
-            {
-                encapsulation = anteiku::link::encapsulate(algorithm_of(access->key_exchange), *public_key);
-            }
-
-            if (!encapsulation)
-            {
-                return error_response(400, "invalid_public_key");
-            }
-        }
-
-        auto session = sessions.create(access->game_id, anteiku::link::cipher_from(access->encryption), access->delivery == "reliable");
-
-        if (!session)
-        {
-            return error_response(503, "busy");
-        }
-
-        json answer = {{"sessionId", to_hex(session->id)},
-                       {"key", to_hex(session->key)},
-                       {"encryption", access->encryption},
-                       {"keyExchange", access->key_exchange},
-                       {"mode", access->mode},
-                       {"tcpPort", config.tcp_port},
-                       {"udpPort", config.udp_port}};
-
-        if (encapsulation)
-        {
-            answer["ciphertext"] = to_hex(encapsulation->ciphertext);
-
-            // Nothing can use the session yet, its id only leaves with this answer
-            session->key = anteiku::link::derive_key(encapsulation->secret, session->key);
-        }
-
-        return {.status = 201, .body = answer.dump()};
+        return anteiku::players::link_session(config, sessions, request, *access, access->game_id);
     }
 } // namespace
+
+/**
+ * Hand out a key for TCP or UDP, the session belongs to the game or to a room of it
+ */
+Response anteiku::players::link_session(const Config &config, SessionTable &sessions, const Request &request, const GameAccess &access, const std::string &session_game)
+{
+    if (!request.secure && !config.insecure_link)
+    {
+        return error_response(403, "tls_required");
+    }
+
+    std::optional<anteiku::link::Encapsulation> encapsulation;
+
+    if (access.key_exchange != "tls")
+    {
+        json body = json::parse(request.body, nullptr, false);
+        auto public_key = body.is_object() ? from_hex(text_field(body, "publicKey")) : std::nullopt;
+
+        if (public_key)
+        {
+            encapsulation = anteiku::link::encapsulate(algorithm_of(access.key_exchange), *public_key);
+        }
+
+        if (!encapsulation)
+        {
+            return error_response(400, "invalid_public_key");
+        }
+    }
+
+    auto session = sessions.create(session_game, anteiku::link::cipher_from(access.encryption), access.delivery == "reliable");
+
+    if (!session)
+    {
+        return error_response(503, "busy");
+    }
+
+    json answer = {{"sessionId", to_hex(session->id)},
+                   {"key", to_hex(session->key)},
+                   {"encryption", access.encryption},
+                   {"keyExchange", access.key_exchange},
+                   {"mode", access.mode},
+                   {"tcpPort", config.tcp_port},
+                   {"udpPort", config.udp_port}};
+
+    if (encapsulation)
+    {
+        answer["ciphertext"] = to_hex(encapsulation->ciphertext);
+
+        // Nothing can use the session yet, its id only leaves with this answer
+        session->key = anteiku::link::derive_key(encapsulation->secret, session->key);
+    }
+
+    return {.status = 201, .body = answer.dump()};
+}
 
 /**
  * Add a route for game clients
@@ -617,7 +626,9 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         bool plugin_call = module == "plugins";
         bool storage_call = module == "storage";
         bool cache_call = module == "cache";
-        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id, data_call || realtime_call || plugin_call || storage_call || cache_call ? module : "auth");
+        bool rooms_call = module == "rooms"; // Rooms run code, the key of plugins lets a client reach them
+        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id,
+                                                          rooms_call ? "plugins" : data_call || realtime_call || plugin_call || storage_call || cache_call ? module : "auth");
 
         if (!access)
         {
@@ -676,6 +687,11 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         if (cache_call)
         {
             return reply(anteiku::cache::client_call(*access, method, values, token));
+        }
+
+        if (rooms_call)
+        {
+            return reply(anteiku::rooms::client_call(*access, method, values, token));
         }
 
         if (method == "auth.register")

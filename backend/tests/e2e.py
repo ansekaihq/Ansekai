@@ -565,7 +565,7 @@ class TcpLink(Link):
 class Socket:
     """A WebSocket client, it masks its frames like a browser."""
 
-    def __init__(self, key, port=None, wrap=False, module=None):
+    def __init__(self, key, port=None, wrap=False, module=None, ticket=None):
         self.socket = socket.create_connection(("127.0.0.1", port or PORT), timeout=5)
 
         if wrap:
@@ -578,7 +578,7 @@ class Socket:
         self.events = []
         self.buffer = b""
         self.client_key = base64.b64encode(os.urandom(16)).decode()
-        target = f"/api/socket?key={key}" + (f"&module={module}" if module else "")
+        target = f"/api/socket?ticket={ticket}" if ticket else f"/api/socket?key={key}" + (f"&module={module}" if module else "")
         self.socket.sendall((f"GET {target} HTTP/1.1\r\nHost: game\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                              f"Sec-WebSocket-Key: {self.client_key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
 
@@ -2627,6 +2627,285 @@ end)
     check(abs(later - after) < 1e-9, f"a stopped loop pays nothing and nothing is counted twice, got {after} and {later}")
 
 
+def test_rooms():
+    owner = new_account("room.owner@example.com")
+    small = new_account("room.small@example.com")
+    check(give_plan(owner, "live") == 200, "plan for room tests")
+    game_id = json.loads(create_game(owner, "Room Game")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for room tests")
+
+    def player(email):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=key)[2])
+        return {**key, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+
+    alice, alice_id = player("room.alice@example.com")
+    bob, bob_id = player("room.bob@example.com")
+    carol, carol_id = player("room.carol@example.com")
+
+    def panel(path, body, cookie=owner, game=game_id):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game, **body}, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def make(name, source, **settings):
+        status, body = panel("templates/create", {"name": name, "source": source, **settings})
+        check(status == 201, f"create {name}, got {status} {body}")
+        status, published = panel("templates/publish", {"templateId": body["id"]})
+        check(status == 200, f"publish {name}, got {status} {published}")
+        return body["id"]
+
+    def listing():
+        return json.loads(call("GET", f"/api/game/rooms?id={game_id}", cookie=owner)[2])
+
+    def read(path):
+        status, _, text = call("POST", "/api/realtime/get", {"path": path}, extra=key)
+        return json.loads(text)["node"]["value"] if status == 200 else None
+
+    def wait_for(condition, what, seconds=5):
+        ending = time.time() + seconds
+
+        while time.time() < ending:
+            if condition():
+                return
+
+            time.sleep(0.05)
+
+        check(False, what)
+
+    def join(who, room):
+        status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=who)
+        return status, json.loads(text)
+
+    def enter(who, room):
+        status, body = join(who, room)
+        check(status == 200 and body["ticket"], f"join a room, got {status} {body}")
+        sock = Socket(None, ticket=body["ticket"])
+        check(sock.status == 101, "the socket of a room opens")
+        return sock
+
+    def say(sock, kind, data=None):
+        sock.next_id += 1
+        sock.socket.sendall(sock.frame(1, json.dumps({"id": sock.next_id, "type": kind, "data": data}).encode()))
+
+        while True:
+            message = sock.read_text()
+
+            if "event" in message:
+                sock.events.append(message)
+            elif message["id"] == sock.next_id:
+                return message["reply"]
+
+    def event(sock, name):
+        ending = time.time() + 5
+
+        while time.time() < ending:
+            message = sock.wait_event()
+
+            if message["event"] == name:
+                return message
+
+        check(False, f"no {name}")
+
+    # Templates
+    check(panel("templates/create", {"name": "x"}, cookie=small)[0] == 404, "the game of someone else")
+    check(panel("templates/create", {"name": "bad name"})[0] == 400, "a bad name")
+    check(panel("templates/create", {"name": "odd", "tickRate": 10})[0] == 400, "a rate is a power of two")
+    check(panel("templates/create", {"name": "huge", "maxPlayers": 1001})[0] == 400, "players have a limit")
+    check(panel("templates/create", {"name": "short", "lifetime": 5})[0] == 400, "a room lives at least ten seconds")
+    draft = panel("templates/create", {"name": "draft"})[1]["id"]
+    check(panel("templates/create", {"name": "draft"})[0] == 409, "a name is once")
+    check(panel("open", {"template": "draft"})[1]["error"] == "template_not_published", "a draft can't open")
+    check(panel("open", {"template": "nothing"})[0] == 404, "a missing template")
+    check(panel("templates/save", {"templateId": draft, "source": "anteiku.on('jump', function() end)"})[0] == 200, "save a template")
+    check("join, leave and message" in panel("templates/publish", {"templateId": draft})[1]["message"], "a room hears only its players")
+    panel("templates/save", {"templateId": draft, "source": "anteiku.on('join', function() end)\nanteiku.on('join', function() end)"})
+    check("twice" in panel("templates/publish", {"templateId": draft})[1]["message"], "one join")
+    panel("templates/save", {"templateId": draft, "source": "anteiku.on('join', function() end)", "tickRate": 64, "emptyClose": 30})
+    check(panel("templates/publish", {"templateId": draft})[0] == 200, "a room needs no tick")
+    detail = json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={draft}", cookie=owner)[2])["template"]
+    check(detail["tickRate"] == 64 and detail["emptyClose"] == 30 and detail["liveVersion"] == 1 and len(detail["versions"]) == 1, f"the numbers are saved, got {detail}")
+    check(panel("templates/delete", {"templateId": draft})[0] == 200, "delete a template")
+
+    # A plan has its rate
+    check(give_plan(small, "solo") == 200, "a small plan")
+    small_game = json.loads(create_game(small, "Small Rooms")[2])["game"]["id"]
+    check(panel("templates/create", {"name": "fast", "tickRate": 16}, cookie=small, game=small_game)[1]["error"] == "tick_rate_over_plan", "solo ticks at most 8")
+    check(panel("templates/create", {"name": "fast", "tickRate": 8}, cookie=small, game=small_game)[0] == 201, "solo ticks at 8")
+
+    # A room runs code with its players
+    arena = make("arena", """
+local scores = {}
+
+anteiku.start(function(ctx)
+  anteiku.realtime.set("room/opened", { id = anteiku.room.id, mode = anteiku.room.data.mode })
+end)
+
+anteiku.tick(function(ctx, seconds)
+  anteiku.realtime.set("room/ticks", ctx.tick)
+end)
+
+anteiku.on("join", function(ctx, player)
+  scores[player] = 0
+  anteiku.room.broadcast({ joined = player, count = #anteiku.room.players() })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  if message.kind == "score" then
+    scores[player] = scores[player] + message.points
+    anteiku.room.send(player, { score = scores[player] })
+  elseif message.kind == "kick" then
+    anteiku.room.kick(message.player)
+  elseif message.kind == "end" then
+    anteiku.room.close({ winner = player, score = scores[player] })
+  end
+end)
+
+anteiku.on("leave", function(ctx, player)
+  anteiku.realtime.set("room/left", player)
+end)
+
+anteiku.stop(function(ctx)
+  anteiku.realtime.set("room/stopped", true)
+end)
+""", tickRate=32, maxPlayers=2)
+
+    status, body = panel("open", {"template": "arena", "data": {"mode": "duel"}})
+    check(status == 201, f"open a room from the panel, got {status} {body}")
+    room = body["id"]
+    wait_for(lambda: (read("room/opened") or {}).get("id") == room, "the room starts")
+    check(read("room/opened")["mode"] == "duel", "the room reads its data")
+    wait_for(lambda: (read("room/ticks") or 0) >= 16, "the room ticks", 3)
+    opened = listing()
+    check([item["id"] for item in opened["open"]] == [room] and opened["open"][0]["tickRate"] == 32 and opened["open"][0]["region"] is not None, f"the panel sees it, got {opened['open']}")
+    check(opened["plan"] == {"maxTickRate": 128, "maxRooms": 1000} and opened["tickRates"] == [1, 2, 4, 8, 16, 32, 64, 128], "the plan and the rates")
+
+    check(join(alice, "00000000-0000-0000-0000-000000000000")[0] == 404, "a room that isn't there")
+    check(call("POST", "/api/rooms/join", {"room": room}, extra=key)[0] == 401, "joining needs a player")
+    check(Socket(None, ticket="nothing").status == 401, "a socket needs a ticket")
+    first = enter(alice, room)
+    check(say(first, "message", {"kind": "score"})["status"] == 409, "hello comes first")
+    check(say(first, "hello")["body"]["players"] == [alice_id], "alice is in")
+    check(event(first, "room.message")["data"] == {"joined": alice_id, "count": 1}, "the room greets her")
+    status, body = join(alice, room)
+    check(Socket(None, ticket=body["ticket"]).status == 101 and Socket(None, ticket=body["ticket"]).status == 401, "a ticket is used once")
+    second = enter(bob, room)
+    say(second, "hello")
+    check(event(first, "room.message")["data"] == {"joined": bob_id, "count": 2}, "everyone hears a join")
+    check(join(carol, room)[1]["error"] == "room_full", "the room has a limit")
+    check(say(first, "message", {"kind": "score", "points": 5})["status"] == 202, "send to the room")
+    check(event(first, "room.message")["data"] == {"score": 5}, "the room answers one player")
+    check(say(first, "message", "x" * 13000)["status"] == 400, "messages have a size")
+
+    current = json.loads(call("POST", "/api/rooms/current", {}, extra=alice)[2])
+    check(current["room"] is None, "a room from the panel isn't sent to anyone")
+
+    say(first, "message", {"kind": "kick", "player": bob_id})
+    event(second, "room.kicked")
+    check(second.closed(), "a kicked player is out")
+    wait_for(lambda: read("room/left") == bob_id, "the room hears the kick")
+
+    say(first, "message", {"kind": "score", "points": 2})
+    event(first, "room.message")
+    say(first, "message", {"kind": "end"})
+    closed = event(first, "room.closed")
+    check(closed["reason"] == "code" and closed["result"] == {"winner": alice_id, "score": 7}, f"code ends a room with a result, got {closed}")
+    check(first.closed(), "the sockets of an ended room close")
+    wait_for(lambda: read("room/stopped") is True, "the room stops")
+    wait_for(lambda: listing()["open"] == [], "the room is gone")
+    check(listing()["recent"][0]["closeReason"] == "code", "the record says why")
+
+    # Code opens rooms for players, they find them
+    lobby = make("lobby", "anteiku.on('join', function() end)", tickRate=1, emptyClose=1, lifetime=600)
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "matcher", "source": """
+anteiku.rpc("match", function(ctx, params)
+  local room = anteiku.rooms.create("lobby", { players = { ctx.player }, lifetime = 30, data = { level = 3 } })
+  anteiku.rooms.add(room, params.friend)
+  return { room = room, open = #anteiku.rooms.list() }
+end)
+
+anteiku.rpc("bad", function(ctx)
+  local ok, problem = pcall(anteiku.rooms.create, "nothing")
+  return { ok = ok, problem = tostring(problem) }
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the matcher")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "match", "params": {"friend": bob_id}}, extra=alice)
+    check(status == 200, f"a plugin opens a room, got {status} {text}")
+    matched = json.loads(text)["result"]["room"]
+    current = json.loads(call("POST", "/api/rooms/current", {}, extra=bob)[2])["room"]
+    check(current["id"] == matched and current["template"] == "lobby" and 25 <= current["closesIn"] <= 30, f"the friend finds the room, got {current}")
+    check(json.loads(call("POST", "/api/rooms/current", {}, extra=alice)[2])["room"]["id"] == matched, "the player finds it too")
+    check(join(carol, matched)[1]["error"] == "not_invited", "a room for some players")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "bad", "params": {}}, extra=alice)
+    check("template_not_found" in text, f"code hears what went wrong, got {status} {text}")
+
+    # Rooms end when they are empty, by the panel and by time
+    lone = enter(bob, matched)
+    say(lone, "hello")
+    say(lone, "leave")
+    wait_for(lambda: matched not in [item["id"] for item in listing()["open"]], "an empty room ends", 4)
+    check(next(item for item in listing()["recent"] if item["id"] == matched)["closeReason"] == "empty", "it was empty")
+
+    timed = panel("open", {"template": "arena", "lifetime": 10})[1]["id"]
+    check(panel("open", {"template": "lobby", "lifetime": 5})[1]["error"] == "invalid_lifetime", "a lifetime has a floor")
+    other = panel("open", {"template": "arena"})[1]["id"]
+    watcher = enter(alice, other)
+    say(watcher, "hello")
+    check(panel("close", {"roomId": other})[0] == 200, "the panel ends a room")
+    check(event(watcher, "room.closed")["reason"] == "panel", "the players hear it")
+    check(panel("close", {"roomId": other}, cookie=small)[0] == 404, "only the owner")
+    wait_for(lambda: timed not in [item["id"] for item in listing()["open"]], "a room ends on time", 13)
+    check(next(item for item in listing()["recent"] if item["id"] == timed)["closeReason"] == "lifetime", "its time was up")
+
+    # A template says how its players connect, like the settings of a module
+    relay = """
+anteiku.on("message", function(ctx, player, message)
+  anteiku.room.send(player, { echo = message })
+  if message == "end" then anteiku.room.close({ over = true }) end
+end)
+"""
+    check(panel("templates/create", {"name": "moon", "connection": {"mode": "carrier"}})[1]["error"] == "invalid_mode", "a connection mode is known")
+    check(panel("templates/create", {"name": "moon", "connection": {"mode": "udp", "encryption": "rot13"}})[1]["error"] == "invalid_encryption", "an encryption is known")
+    tcp_template = make("over_tcp", relay, connection={"mode": "tcp"})
+    make("over_udp", relay, connection={"mode": "udp", "delivery": "unreliable", "encryption": "aes_256_gcm"})
+    saved = json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={tcp_template}", cookie=owner)[2])["template"]["connection"]
+    check(saved == {"mode": "tcp", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}, f"the connection is saved, got {saved}")
+
+    for template, link_class in (("over_tcp", TcpLink), ("over_udp", UdpLink)):
+        room = panel("open", {"template": template})[1]["id"]
+        status, body = join(carol, room)
+        check(body["room"]["connection"]["mode"] == template[5:], "the join says how to connect")
+        check(call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key)[0] == 403, "a key of a room needs TLS too")
+        status, _, text = call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key, base=SECURE_BASE)
+        check(status == 201, f"a ticket opens a link, got {status} {text}")
+        session = json.loads(text)
+        check(session["mode"] == template[5:] and session["encryption"] == ("aes_256_gcm" if template == "over_udp" else "chacha20_poly1305"), "the template picks the cipher")
+        check(call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key, base=SECURE_BASE)[0] == 401, "a link ticket is used once")
+        link = link_class(session)
+        check(link.call("message", {"data": 1})["status"] == 409, f"{template}: hello comes first")
+        check(link.call("hello")["body"]["players"] == [carol_id], f"{template}: hello")
+        check(link.call("message", {"data": {"x": 2}})["status"] == 202, f"{template}: send")
+        check(link.wait_push() == {"event": "room.message", "data": {"echo": {"x": 2}}}, f"{template}: the room answers over the link")
+        link.call("message", {"data": "end"})
+        pushes = [link.wait_push(), link.wait_push()]
+        check({"event": "room.closed", "reason": "code", "result": {"over": True}} in pushes, f"{template}: the end comes over the link, got {pushes}")
+
+        # A browser has no TCP or UDP, the same room takes its WebSocket
+        other_room = panel("open", {"template": template})[1]["id"]
+        browser = enter(alice, other_room)
+        check(say(browser, "hello")["status"] == 200, f"{template}: a browser joins with a WebSocket")
+        panel("close", {"roomId": other_room})
+
+    plain = panel("open", {"template": "arena"})[1]["id"]
+    status, body = join(carol, plain)
+    check(call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key, base=SECURE_BASE)[1] and json.loads(call("POST", "/api/rooms/link", {"ticket": join(carol, plain)[1]["ticket"]}, extra=key, base=SECURE_BASE)[2])["error"] == "room_wants_websocket", "a WebSocket room has no link")
+    panel("close", {"roomId": plain})
+
+    check(any(line["template"] == "arena" for line in listing()["logs"]), "rooms keep logs")
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])
+    check(usage is not None, "usage still reads")
+
+
 def test_physics():
     owner = new_account("physics.owner@example.com")
     check(give_plan(owner, "live") == 200, "plan for physics tests")
@@ -4353,6 +4632,7 @@ def main():
         test_plugins()
         test_loops()
         test_physics()
+        test_rooms()
         test_exclusive_connections()
         test_storage()
         test_cache()

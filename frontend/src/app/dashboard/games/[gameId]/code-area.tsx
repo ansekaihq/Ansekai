@@ -14,7 +14,7 @@ import styles from "./game.module.css";
 
 type CodeAreaProps = {
   start: string; // Only the first text, the editor owns the text after that
-  kind: "plugin" | "loop"; // What the code can use
+  kind: "plugin" | "loop" | "room"; // What the code can use
   onChange: (text: string) => void;
   onSave: () => void;
 };
