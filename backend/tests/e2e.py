@@ -4001,7 +4001,7 @@ def test_docs(admin, path):
 
     # The first set comes with the server and is public
     slugs = [doc["slug"] for doc in public_list()]
-    check(slugs[:3] == ["introduction", "getting-started", "web-sdk"] and "rooms" in slugs, f"the first docs, got {slugs}")
+    check(slugs[:3] == ["introduction", "getting-started", "how-it-works"] and {"rooms", "player-data", "configuration"} <= set(slugs), f"the first docs, got {slugs}")
     status, _, text = call("GET", "/api/docs/page?slug=rooms")
     check(status == 200 and json.loads(text)["doc"]["body"].startswith("# Rooms") and json.loads(text)["doc"]["section"] == "Server code", "a public page")
     check(call("GET", "/api/docs/page?slug=nothing")[0] == 404, "a page that isn't there")
@@ -4020,7 +4020,7 @@ def test_docs(admin, path):
     check(status == 201, f"create a doc, got {status} {body}")
     created = body["id"]
     order = [doc["slug"] for doc in admin_list()]
-    check(order.index("matchmaking") == order.index("getting-started") + 1, f"a new doc goes to the end of its section, got {order}")
+    check(order.index("matchmaking") == order.index("how-it-works") + 1, f"a new doc goes to the end of its section, got {order}")
     check("matchmaking" not in [doc["slug"] for doc in public_list()], "a new doc is a draft")
 
     detail = json.loads(call("GET", f"/api/admin/doc?id={created}", cookie=admin, extra=head)[2])["doc"]
@@ -4034,7 +4034,7 @@ def test_docs(admin, path):
 
     check(change("move", {"id": created, "direction": "up"})[0] == 200, "move it up")
     order = [doc["slug"] for doc in admin_list()]
-    check(order.index("matching") == order.index("getting-started") - 1, f"it went up one place, got {order}")
+    check(order.index("matching") == order.index("how-it-works") - 1, f"it went up one place, got {order}")
     check(change("move", {"id": created, "direction": "sideways"})[0] == 400, "up or down")
     check(change("delete", {"id": created})[0] == 200 and "matching" not in [doc["slug"] for doc in admin_list()], "delete it")
     check(change("delete", {"id": created})[0] == 404, "once")
