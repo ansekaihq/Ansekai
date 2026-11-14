@@ -18,7 +18,8 @@
   "scripts": {
     "build": "tsc",
     "test": "tsc && node --test \"test/*.test.mjs\"",
-    "example": "tsc && node examples/basic-site/serve.mjs"
+    "example": "tsc && node examples/basic-site/serve.mjs",
+    "isles": "tsc && node examples/open-world/serve.mjs"
   },
   "engines": {
     "node": ">=20"

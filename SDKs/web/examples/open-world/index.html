@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Driftwood Isles</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+    </script>
+  </head>
+  <body>
+    <canvas id="view" aria-label="The isles"></canvas>
+
+    <div id="front" class="front">
+      <section class="card">
+        <h1>Driftwood Isles</h1>
+        <p class="lead">Wander a small archipelago with everyone near you, pick up shells and crystals, and say hello.</p>
+
+        <form id="connect" hidden>
+          <label>Server <input name="url" type="url" value="http://127.0.0.1:4000" required /></label>
+          <label>Game key <input name="gameKey" required autocomplete="off" spellcheck="false" /></label>
+          <button type="submit">Connect</button>
+        </form>
+
+        <div id="sign-in" hidden>
+          <form id="account">
+            <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+            <label>Password <input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
+            <div class="row">
+              <button type="submit" name="intent" value="login">Sign in</button>
+              <button type="submit" name="intent" value="register" class="quiet">Create account</button>
+            </div>
+          </form>
+          <button id="guest" class="quiet wide" type="button">Play as a guest</button>
+        </div>
+
+        <form id="character" hidden>
+          <label>Name <input name="name" maxlength="20" required autocomplete="nickname" /></label>
+          <fieldset class="colors">
+            <legend>Color</legend>
+            <div id="colors"></div>
+          </fieldset>
+          <p id="where" class="hint">Looking for the closest region…</p>
+          <button type="submit">Set sail</button>
+          <button id="sign-out" class="link" type="button">Sign out</button>
+        </form>
+
+        <p id="message" role="status"></p>
+        <button id="forget" class="link" type="button" hidden>Use another game</button>
+      </section>
+    </div>
+
+    <div id="hud" hidden>
+      <div class="top">
+        <div class="pill" id="place"></div>
+        <div class="pill" id="people"></div>
+        <div class="bag">
+          <span class="pill shell" title="Shells"><i></i><b id="shells">0</b></span>
+          <span class="pill crystal" title="Crystals"><i></i><b id="crystals">0</b></span>
+        </div>
+      </div>
+
+      <div id="toasts" aria-live="polite"></div>
+
+      <div class="chat">
+        <ul id="lines"></ul>
+        <form id="say">
+          <input name="text" maxlength="120" placeholder="Press Enter to talk" autocomplete="off" />
+        </form>
+      </div>
+
+      <p class="keys">WASD to walk · Shift to run · Space to jump · drag to look · E or walk over to pick up</p>
+    </div>
+
+    <div id="gone" class="front" hidden>
+      <section class="card">
+        <h2 id="gone-title">The tide took the isle</h2>
+        <p id="gone-text" class="lead"></p>
+        <button id="again" type="button">Sail again</button>
+      </section>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
