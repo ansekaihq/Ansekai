@@ -98,17 +98,26 @@
   font-weight: 700;
 }
 
+/* The arrows sit over the end of the row, the title only gives way while they show */
 .moves {
+  position: absolute;
+  right: 0.3rem;
   display: flex;
   gap: 0.1rem;
-  padding-right: 0.3rem;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 140ms ease;
 }
 
 .section li:hover .moves,
 .section li:focus-within .moves {
   opacity: 1;
+  pointer-events: auto;
+}
+
+.section li:hover .pageButton,
+.section li:focus-within .pageButton {
+  padding-right: 3.8rem;
 }
 
 .moves button {

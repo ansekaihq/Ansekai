@@ -14,9 +14,9 @@
   overflow-wrap: anywhere;
 }
 
-/* Writing docs needs the whole width of the screen */
-main.wide {
-  width: min(100%, 120rem);
+/* Writing docs needs room, the page grows to the right into the empty side of a wide screen and the menu stays where it is */
+.roomy {
+  margin-right: clamp(-20rem, calc((78rem - 100vw) / 2), 0rem);
 }
 
 .title {

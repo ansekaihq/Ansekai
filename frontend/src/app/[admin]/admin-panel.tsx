@@ -902,7 +902,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
         <SignOutButton label={dictionaries[settings.language].dashboard.signOut} />
       </header>
 
-      <main className={`${panel.main} ${tab === "docs" ? styles.wide : ""}`}>
+      <main className={panel.main}>
         <div className={styles.shell}>
           <SideMenu
             label={words.title}
@@ -927,7 +927,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
             ]}
           />
 
-          <div className={styles.content}>
+          <div className={`${styles.content} ${tab === "docs" ? styles.roomy : ""}`}>
             <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : words.site}</h1>
             <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : words.text}</p>
 
