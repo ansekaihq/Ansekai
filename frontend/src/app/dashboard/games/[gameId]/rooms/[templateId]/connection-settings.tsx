@@ -12,10 +12,14 @@ const tabs = [
   { id: "security", label: "Security" },
 ] as const;
 
-// A room hears its players all the time, HTTP can't bring its messages
-const roomModes = modes.filter((item) => item.id !== "http");
+// A room hears its players all the time, HTTP can't bring its messages, and only rooms have WebTransport
+const roomModes = [
+  ...modes.filter((item) => item.id === "websocket"),
+  { id: "webtransport", label: "WebTransport", text: "UDP in browsers too, the state of the room may arrive out of order." },
+  ...modes.filter((item) => item.id === "tcp" || item.id === "udp"),
+];
 
-export const modeLabels: Record<RoomConnection["mode"], string> = { websocket: "WebSocket", tcp: "TCP", udp: "UDP" };
+export const modeLabels: Record<RoomConnection["mode"], string> = { websocket: "WebSocket", webtransport: "WebTransport", tcp: "TCP", udp: "UDP" };
 
 // The settings of how players reach the rooms of a template, they look like the settings of a module
 export function ConnectionSettings({ gameId, templateId, connection, onSaved }: { gameId: string; templateId: string; connection: RoomConnection; onSaved: (connection: RoomConnection) => void }) {
@@ -26,7 +30,7 @@ export function ConnectionSettings({ gameId, templateId, connection, onSaved }: 
   const saving = useRef(Promise.resolve());
   const saved = useRef(connection);
 
-  const overTls = selected.mode === "websocket";
+  const overTls = selected.mode === "websocket" || selected.mode === "webtransport";
 
   // The choice shows at once, saves wait for each other so the last click always wins
   function save(change: Partial<RoomConnection>) {
@@ -91,7 +95,7 @@ export function ConnectionSettings({ gameId, templateId, connection, onSaved }: 
 
           <div className={styles.tabPanel} role="tabpanel" aria-label="Connection" hidden={tab !== "connection"}>
             <h3 className={styles.group}>Connection</h3>
-            <p className={styles.hint}>How the players of these rooms connect. A browser has no TCP or UDP, it always takes the WebSocket.</p>
+            <p className={styles.hint}>How the players of these rooms connect. A browser has no TCP or UDP and takes the WebSocket for them. WebTransport falls back to the WebSocket where UDP is blocked.</p>
 
             <div className={styles.choices} role="radiogroup" aria-label="Connection">
               {roomModes.map((item) => (
@@ -122,7 +126,11 @@ export function ConnectionSettings({ gameId, templateId, connection, onSaved }: 
           <div className={styles.tabPanel} role="tabpanel" aria-label="Security" hidden={tab !== "security"}>
             <div className={`${styles.reveal} ${overTls ? styles.revealOpen : ""}`}>
               <div>
-                <p className={styles.hint}>The WebSocket is protected by TLS on the HTTPS port of your server, with a quantum safe key when the client supports it.</p>
+                <p className={styles.hint}>
+                  {selected.mode === "webtransport"
+                    ? "WebTransport is protected by the TLS of QUIC with the certificate of your HTTPS port."
+                    : "The WebSocket is protected by TLS on the HTTPS port of your server, with a quantum safe key when the client supports it."}
+                </p>
               </div>
             </div>
 

@@ -87,6 +87,7 @@ namespace anteiku::rooms
     {
         std::string ticket;
         std::string url;
+        nlohmann::json webtransport = nullptr; // The port and maybe the hash of the certificate, null when the server of the room has no WebTransport
     };
 
     // Check that a player may join an open room and give a ticket for its socket, the error is a code for the caller
@@ -118,6 +119,9 @@ namespace anteiku::rooms
     // A binary message is a packet of the binary format of rooms, its answer is binary too and empty when it has none
     std::string socket_message(const std::string &socket_game, const std::shared_ptr<realtime::Channel> &channel, std::string_view message, bool binary);
     bool socket_closed(const std::string &socket_game);
+
+    // The same over WebTransport: the CONNECT shows the ticket to socket_accept, then the packets are binary and the state goes in datagrams
+    std::string session_message(const std::string &socket_game, const std::shared_ptr<realtime::Channel> &channel, std::string_view message);
 
     // The same over TCP or UDP: a ticket gets a key over TLS, then the link server brings the messages
     http::Response open_link(const core::Config &config, const http::Request &request);

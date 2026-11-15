@@ -24,6 +24,7 @@ async function open(format = "json") {
       },
       input: (data) => said.push({ type: "input", data }),
       pong: (time) => said.push({ type: "pong", data: { time } }),
+      ...(format === "datagrams" ? { ack: (seq) => said.push({ type: "ack", data: seq }) } : {}),
       close() {},
     };
   });
@@ -125,4 +126,15 @@ test("binary events and pings reach the room", async () => {
   room.on("closed", (end) => (closed = end));
   packet(new WireWriter().byte(packets.event).text("room.closed").value({ reason: "code", result: { winner: "a" } }).bytes());
   assert.deepEqual(closed, { reason: "code", result: { winner: "a" } });
+});
+
+test("over datagrams a late change is dropped and every change is acked", async () => {
+  const { room, said, packet } = await open("datagrams");
+  const state = (seq, hp) => new WireWriter().byte(packets.state).varint(seq).byte(seq === 1 ? 1 : 0).f64(seq).varint(1).varint(1).text("hp").varint(1).varint(1).value(hp).varint(0).bytes();
+
+  packet(state(1, 100));
+  packet(state(3, 80));
+  packet(state(2, 90));
+  assert.equal(room.state.get("hp"), 80);
+  assert.deepEqual(said.filter((item) => item.type === "ack").map((item) => item.data), [1, 3]);
 });

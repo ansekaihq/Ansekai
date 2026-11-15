@@ -293,7 +293,7 @@ namespace
             return error_response(entry.error() == "room_not_found" ? 404 : entry.error() == "room_full" ? 409 : 403, entry.error());
         }
 
-        return {.body = json{{"ticket", entry->ticket}}.dump()};
+        return {.body = json{{"ticket", entry->ticket}, {"webtransport", entry->webtransport}}.dump()};
     }
 
     Response room_add(const Request &request)

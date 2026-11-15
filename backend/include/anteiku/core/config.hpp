@@ -18,6 +18,7 @@ namespace anteiku::core
         std::string tls_certificate; // Empty keeps the TLS port closed
         std::string tls_key;
         uint16_t tls_port;
+        uint16_t webtransport_port; // UDP for rooms in browsers, the same number as TLS unless set, 0 keeps it closed
         std::string link_address;
         uint16_t tcp_port;
         uint16_t udp_port;
@@ -31,6 +32,7 @@ namespace anteiku::core
         std::string node_name;     // How the others reach this server, empty means the host of the public URL
         std::string gossip_address; // Members watch each other over UDP here, empty means the link address
         uint16_t gossip_port;
+        uint16_t peer_port; // Members call this server over TCP and QUIC here, 0 leaves them HTTP only
         std::string region; // Where this server is, a new game picks a region and stays on a server of it
         bool insecure_network; // Lets members talk over plain HTTP, only for a machine of a developer
         std::string scylla_hosts;    // ScyllaDB that keeps usage and logs for the whole network, empty keeps them on this server

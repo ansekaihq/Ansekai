@@ -3386,6 +3386,216 @@ end)
     check(usage is not None, "usage still reads")
 
 
+def test_webtransport():
+    try:
+        import asyncio
+        from aioquic.asyncio import connect
+        from aioquic.asyncio.protocol import QuicConnectionProtocol
+        from aioquic.h3.connection import H3_ALPN, H3Connection
+        from aioquic.h3.events import DatagramReceived, HeadersReceived, WebTransportStreamDataReceived
+        from aioquic.quic.configuration import QuicConfiguration
+        from aioquic.quic.events import ConnectionTerminated
+    except ImportError:
+        print("skipped WebTransport: no aioquic")
+        return
+
+    owner = new_account("wt.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for WebTransport")
+    game_id = json.loads(create_game(owner, "Browser Rooms")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for WebTransport")
+    session = json.loads(call("POST", "/api/players/register", {"email": "wt.player@example.com", "password": "a good password"}, extra=key)[2])
+    player = {**key, "Authorization": f"Bearer {session['token']}"}
+    player_id = session["player"]["id"]
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    status, created = panel("templates/create", {"name": "browser", "tickRate": 16, "connection": {"mode": "webtransport"}, "source": """
+anteiku.on("join", function(ctx, player)
+  anteiku.room.state.set("players/" .. player, { hp = 100 })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  local me = anteiku.room.state.get("players/" .. player)
+  me.hp -= message.damage
+  anteiku.room.state.set("players/" .. player, me)
+end)
+"""})
+    check(status == 201, f"a template of WebTransport, got {status} {created}")
+    check(panel("templates/publish", {"templateId": created["id"]})[0] == 200, "publish it")
+    room = panel("open", {"template": "browser"})[1]["id"]
+
+    def join():
+        status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=player)
+        check(status == 200, f"join for WebTransport, got {status} {text}")
+        return json.loads(text)
+
+    entry = join()
+    check(entry["room"]["connection"]["mode"] == "webtransport" and entry["webtransport"]["port"] == TLS_PORT, f"the join tells where WebTransport is, got {entry}")
+    check(re.fullmatch(r"[0-9a-f]{64}", entry["webtransport"]["certificateHash"] or ""), "a certificate a browser can pin gives its hash")
+
+    class Client(QuicConnectionProtocol):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.h3 = H3Connection(self._quic, enable_webtransport=True)
+            self.status = asyncio.get_event_loop().create_future()
+            self.stream_bytes = b""
+            self.datagrams = asyncio.Queue()
+            self.packets = asyncio.Queue()
+            self.closed = asyncio.get_event_loop().create_future()
+
+        def quic_event_received(self, event):
+            if isinstance(event, ConnectionTerminated) and not self.closed.done():
+                self.closed.set_result(True)
+
+            for item in self.h3.handle_event(event):
+                if isinstance(item, HeadersReceived) and not self.status.done():
+                    self.status.set_result(dict(item.headers).get(b":status"))
+                elif isinstance(item, WebTransportStreamDataReceived):
+                    self.stream_bytes += item.data
+
+                    while True:
+                        try:
+                            size, index = wire_quic_varint(self.stream_bytes, 0)
+                        except IndexError:
+                            break
+
+                        if len(self.stream_bytes) < index + size:
+                            break
+
+                        self.packets.put_nowait(self.stream_bytes[index:index + size])
+                        self.stream_bytes = self.stream_bytes[index + size:]
+                elif isinstance(item, DatagramReceived):
+                    self.datagrams.put_nowait(item.data)
+
+        def open_session(self, ticket):
+            self.session = self._quic.get_next_available_stream_id()
+            self.h3.send_headers(self.session, [(b":method", b"CONNECT"), (b":protocol", b"webtransport"), (b":scheme", b"https"),
+                                                (b":authority", f"127.0.0.1:{TLS_PORT}".encode()), (b":path", f"/api/rooms/webtransport?ticket={ticket}".encode())])
+            self.transmit()
+
+        def send_stream(self, packet):
+            if not hasattr(self, "stream"):
+                self.stream = self.h3.create_webtransport_stream(self.session)
+
+            self._quic.send_stream_data(self.stream, wire_quic_varint_bytes(len(packet)) + packet)
+            self.transmit()
+
+        def send_datagram(self, packet):
+            self.h3.send_datagram(self.session, packet)
+            self.transmit()
+
+    async def play():
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN, verify_mode=ssl.CERT_NONE, max_datagram_frame_size=65536)
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as stranger:
+            stranger.open_session("nothing")
+            check(await asyncio.wait_for(stranger.status, 5) == b"401", "a session needs a ticket")
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as client:
+            client.open_session(entry["ticket"])
+            check(await asyncio.wait_for(client.status, 5) == b"200", "a session opens with the ticket of the join")
+
+            client.send_stream(bytes([0x81]) + wire_varint(1) + wire_text("hello") + wire_value(None))
+            reply = await asyncio.wait_for(client.packets.get(), 5)
+            number, index = wire_read_varint(reply, 1)
+            status, index = wire_read_varint(reply, index)
+            body, _ = wire_read(reply, index)
+            check(reply[0] == 0x91 and number == 1 and status == 200 and body["players"] == [player_id], f"hello goes on the stream, got {reply[:40]}")
+
+            async def next_datagram(kind):
+                while True:
+                    packet = await asyncio.wait_for(client.datagrams.get(), 5)
+
+                    if packet[0] == kind:
+                        return packet
+
+            def read_state(packet):
+                index = 1
+                seq, index = wire_read_varint(packet, index)
+                full = packet[index]
+                index += 9
+                count, index = wire_read_varint(packet, index)
+                names = {}
+
+                for _ in range(count):
+                    number, index = wire_read_varint(packet, index)
+                    names[number], index = wire_read_text(packet, index)
+
+                count, index = wire_read_varint(packet, index)
+                changes = {}
+
+                for _ in range(count):
+                    number, index = wire_read_varint(packet, index)
+                    changes[names.get(number, number)], index = wire_read(packet, index)
+
+                return seq, full, names, changes
+
+            seq, full, names, changes = read_state(await next_datagram(0x93))
+            check(full == 1 and changes == {f"players/{player_id}": {"hp": 100}}, f"the state comes as a datagram, got {changes}")
+
+            # Without an ack the next state still names the key, a datagram may have been lost
+            client.send_datagram(bytes([0x82]) + wire_value({"damage": 10}))
+            seq, full, names, changes = read_state(await next_datagram(0x93))
+            check(changes == {f"players/{player_id}": {"hp": 90}} and names, f"an input as a datagram, the change comes with its key again, got {names} {changes}")
+
+            client.send_datagram(bytes([0x83]) + wire_varint(seq))
+            await asyncio.sleep(0.3)
+            client.send_datagram(bytes([0x82]) + wire_value({"damage": 5}))
+            seq, full, names, changes = read_state(await next_datagram(0x93))
+            check(not names and list(changes.values()) == [{"hp": 85}], f"after the ack only the number of the key, got {names} {changes}")
+
+            ping = await next_datagram(0x94)
+            client.send_datagram(bytes([0x84]) + ping[1:9])
+            rtt = struct.unpack("<d", (await next_datagram(0x94))[9:17])[0]
+            check(0 <= rtt < 1, f"a ping over datagrams, got {rtt}")
+
+            check(panel("close", {"roomId": room})[0] == 200, "close the room of the session")
+            ending = await asyncio.wait_for(client.packets.get(), 5)
+            name, index = wire_read_text(ending, 1)
+            check(ending[0] == 0x92 and name == "room.closed", f"the player hears the end on the stream, got {ending[:30]}")
+            await asyncio.wait_for(client.closed, 5)
+
+    asyncio.run(play())
+
+    # A real browser with the Web SDK, it needs Chromium in ANTEIKU_E2E_CHROMIUM and playwright-core in NODE_PATH
+    chrome = os.environ.get("ANTEIKU_E2E_CHROMIUM")
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webtransport_browser.cjs")
+
+    if not chrome or not shutil.which("node"):
+        print("skipped WebTransport in a browser: no ANTEIKU_E2E_CHROMIUM")
+        return
+
+    browser_room = panel("open", {"template": "browser"})[1]["id"]
+    run = subprocess.run(["node", script, chrome, BASE, key["X-Anteiku-Key"], "wt.player@example.com", browser_room], capture_output=True, text=True, timeout=60)
+    check(run.returncode == 0, f"the browser joins over WebTransport, got {run.stderr[-800:]}")
+    seen = json.loads(run.stdout.strip().splitlines()[-1])
+    check(seen["protocol"] == "webtransport" and seen["first"] == {"hp": 100} and seen["hit"] == {"hp": 90}, f"the browser keeps the state over WebTransport, got {seen}")
+    check(0 <= seen["ping"] < 1 and abs(seen["clock"]) < 1, f"the browser knows the clock of the room, got {seen}")
+    check(panel("close", {"roomId": browser_room})[0] == 200, "close the room of the browser")
+
+
+def wire_quic_varint(data, index):
+    size = 1 << (data[index] >> 6)
+    value = data[index] & 0x3f
+
+    for offset in range(1, size):
+        value = value << 8 | data[index + offset]
+
+    return value, index + size
+
+
+def wire_quic_varint_bytes(value):
+    if value < 0x40:
+        return bytes([value])
+    if value < 0x4000:
+        return bytes([0x40 | value >> 8, value & 0xff])
+
+    return (0x80000000 | value).to_bytes(4, "big")
+
+
 def test_physics():
     owner = new_account("physics.owner@example.com")
     check(give_plan(owner, "live") == 200, "plan for physics tests")
@@ -5427,6 +5637,7 @@ def main():
         test_loops()
         test_physics()
         test_rooms()
+        test_webtransport()
         test_exclusive_connections()
         test_storage()
         test_cache()

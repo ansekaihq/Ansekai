@@ -31,6 +31,7 @@ find_package(OpenSSL 3.2 REQUIRED) # Argon2 comes with 3.2
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PQ REQUIRED IMPORTED_TARGET libpq)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+pkg_check_modules(QUIC REQUIRED IMPORTED_TARGET libngtcp2 libngtcp2_crypto_ossl libnghttp3) # WebTransport, HTTP/3 over QUIC with the TLS of OpenSSL
 pkg_check_modules(CASSANDRA REQUIRED IMPORTED_TARGET cassandra) # The driver of DataStax, it talks to ScyllaDB
 
 include(FetchContent)
@@ -92,7 +93,7 @@ target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=1024)
 add_library(anteiku_core STATIC ${ANTEIKU_SOURCES})
 
 target_include_directories(anteiku_core PUBLIC include)
-target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d)
+target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d)
 target_compile_options(anteiku_core PRIVATE -Wall -Wextra)
 target_compile_definitions(anteiku_core PRIVATE ANTEIKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(anteiku_core PUBLIC ANTEIKU_VERSION="${PROJECT_VERSION}") # Members tell each other which build they run

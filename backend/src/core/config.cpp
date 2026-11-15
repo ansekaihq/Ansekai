@@ -80,6 +80,8 @@ anteiku::core::Config anteiku::core::load_config()
     config.tls_certificate = env_or("ANTEIKU_TLS_CERT", "");
     config.tls_key = env_or("ANTEIKU_TLS_KEY", "");
     config.tls_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_TLS_PORT", "4443")));
+    config.peer_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_PEER_PORT", "4006")));
+    config.webtransport_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_WEBTRANSPORT_PORT", std::to_string(config.tls_port).c_str())));
     config.link_address = env_or("ANTEIKU_LINK_ADDRESS", "127.0.0.1");
     config.tcp_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_TCP_PORT", "4001")));
     config.udp_port = static_cast<uint16_t>(std::stoi(env_or("ANTEIKU_UDP_PORT", "4002")));

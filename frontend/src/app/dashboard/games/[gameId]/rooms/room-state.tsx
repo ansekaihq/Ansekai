@@ -1,4 +1,4 @@
-export type RoomConnection = { mode: "websocket" | "tcp" | "udp"; delivery: "reliable" | "reliable_unordered" | "sequenced" | "unreliable"; encryption: string; keyExchange: string };
+export type RoomConnection = { mode: "websocket" | "webtransport" | "tcp" | "udp"; delivery: "reliable" | "reliable_unordered" | "sequenced" | "unreliable"; encryption: string; keyExchange: string };
 
 export type RoomTemplate = {
   id: string;

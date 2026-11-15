@@ -227,7 +227,7 @@ namespace
         std::string encryption = given->value("encryption", connection.encryption);
         std::string key_exchange = given->value("keyExchange", connection.key_exchange);
 
-        if (mode != "websocket" && mode != "tcp" && mode != "udp")
+        if (mode != "websocket" && mode != "webtransport" && mode != "tcp" && mode != "udp")
         {
             return error_response(400, "invalid_mode");
         }
@@ -848,7 +848,7 @@ namespace
 
         json described = json::parse(anteiku::rooms::describe(access.game_id, room).value_or("null"));
 
-        return {.body = json{{"ticket", entry->ticket}, {"url", entry->url}, {"room", described}}.dump()};
+        return {.body = json{{"ticket", entry->ticket}, {"url", entry->url}, {"room", described}, {"webtransport", entry->webtransport}}.dump()};
     }
 
     // A player looks for a room: it waits in the line of the template in a region until matching opens one for it

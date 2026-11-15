@@ -24,6 +24,7 @@
 #include "anteiku/storage/storage.hpp"
 #include "anteiku/http/server.hpp"
 #include "anteiku/usage/usage.hpp"
+#include "anteiku/webtransport/server.hpp"
 
 #include <curl/curl.h>
 
@@ -140,6 +141,40 @@ int main()
             catch (const std::exception &error)
             {
                 std::cerr << "link server failed: " << error.what() << std::endl;
+            }
+        });
+
+        // Rooms in browsers over WebTransport, on UDP with the certificate of TLS
+        std::unique_ptr<anteiku::webtransport::Server> webtransport;
+
+        if (!config.tls_certificate.empty() && config.webtransport_port != 0)
+        {
+            try
+            {
+                webtransport = std::make_unique<anteiku::webtransport::Server>(
+                    anteiku::webtransport::Options{.address = config.address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key});
+                std::cout << "webtransport on udp " << config.address << ":" << config.webtransport_port << std::endl;
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "webtransport failed: " << error.what() << std::endl;
+            }
+        }
+
+        std::jthread webtransport_thread([&webtransport]
+        {
+            if (!webtransport)
+            {
+                return;
+            }
+
+            try
+            {
+                webtransport->run();
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "webtransport failed: " << error.what() << std::endl;
             }
         });
 

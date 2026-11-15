@@ -2,6 +2,7 @@ import type { Auth } from "./auth.js";
 import { AnteikuError } from "./errors.js";
 import { locate, request, type HttpOptions } from "./http.js";
 import type { Transport } from "./transport.js";
+import { openWebTransport, webTransportAvailable, type WebTransportInfo } from "./webtransport.js";
 import { packets, WireReader, WireWriter } from "./wire.js";
 
 export type RoomInfo = {
@@ -41,7 +42,7 @@ type Events<Message> = {
 
 // How a room is reached, the template picks it and a browser always takes the WebSocket
 export type RoomConnection = {
-  mode: "websocket" | "tcp" | "udp";
+  mode: "websocket" | "webtransport" | "tcp" | "udp";
   delivery: string;
   encryption: string;
   keyExchange: string;
@@ -49,8 +50,9 @@ export type RoomConnection = {
 
 // The line between a player and its room, a WebSocket or a link of TCP or UDP
 type Pipe = {
-  readonly protocol: "websocket" | "tcp" | "udp";
+  readonly protocol: "websocket" | "webtransport" | "tcp" | "udp";
   readonly format: RoomFormat;
+  ack?(seq: number): void; // Only where the state may get lost, the room resends it until this comes
   say(type: string, data?: unknown): Promise<unknown>;
   input(data: unknown): void; // No reply, the room hears it as a message
   pong(time: number): void;
@@ -60,6 +62,7 @@ type Pipe = {
 const assignedPollMs = 2000;
 const matchPollMs = 1000;
 const pingRounds = 3;
+const webTransportTimeoutMs = 4000; // A network that blocks UDP takes the WebSocket after this
 const clockSmoothing = 0.2; // How much one ping of the room moves the clock
 const defaultDelay = 0.1; // Seconds behind the server that other players are drawn, the server allows a shot this far back
 const inNode = typeof process !== "undefined" && process.versions?.node !== undefined;
@@ -260,6 +263,7 @@ export class Room<Message = unknown> {
   private offset: number | null = null; // The clock of the room minus the one here, in seconds
   private rtt: number | null = null;
   private readonly names = new Map<number, string>(); // Keys of the state by their number, the binary format sends a key once
+  private stateSeq = 0; // The newest change of the state here, a datagram that comes late is older
   // What the code wrote with anteiku.room.state, changes come by themselves
   readonly state = new Map<string, unknown>();
 
@@ -403,7 +407,13 @@ export class Room<Message = unknown> {
 
       this.clock(time, Number.isNaN(rtt) ? null : rtt);
     } else if (kind === packets.state) {
-      reader.varint();
+      const seq = reader.varint();
+
+      if (seq <= this.stateSeq) {
+        return;
+      }
+
+      this.stateSeq = seq;
 
       const full = reader.byte() === 1;
       const time = reader.f64();
@@ -442,6 +452,7 @@ export class Room<Message = unknown> {
       }
 
       this.changeState({ set, removed, full, time });
+      this.pipe?.ack?.(seq);
     }
   }
 
@@ -561,7 +572,7 @@ export class Rooms {
   // Binary is the format unless JSON is asked for
   async join<Message = unknown>(roomId: string, options: { format?: RoomFormat } = {}): Promise<Room<Message>> {
     const format = options.format ?? "binary";
-    const answer = (await this.call("/api/rooms/join", { room: roomId })) as { ticket: string; url: string; room: RoomInfo };
+    const answer = (await this.call("/api/rooms/join", { room: roomId })) as { ticket: string; url: string; room: RoomInfo; webtransport: WebTransportInfo | null };
     const room = new Room<Message>(answer.room);
 
     await locate(this.http);
@@ -581,7 +592,22 @@ export class Rooms {
         }
       }
 
-      const socket = new WebSocket(`${target.url.replace(/^http/, "ws")}/api/socket?ticket=${encodeURIComponent(answer.ticket)}`);
+      let ticket = answer.ticket;
+
+      // A browser takes WebTransport when the template asks for it, a network that blocks UDP falls back to the WebSocket with a new ticket
+      if (mode === "webtransport" && format === "binary" && answer.webtransport && webTransportAvailable()) {
+        const address = `https://${new URL(target.url).hostname}:${answer.webtransport.port}/api/rooms/webtransport?ticket=${encodeURIComponent(ticket)}`;
+
+        try {
+          const pipe = await openWebTransport(address, answer.webtransport, events, webTransportTimeoutMs);
+
+          return { protocol: "webtransport", format: "binary", ...pipe };
+        } catch {
+          ticket = ((await this.call("/api/rooms/join", { room: roomId })) as { ticket: string }).ticket;
+        }
+      }
+
+      const socket = new WebSocket(`${target.url.replace(/^http/, "ws")}/api/socket?ticket=${encodeURIComponent(ticket)}`);
 
       await new Promise<void>((resolve, reject) => {
         socket.addEventListener("open", () => resolve(), { once: true });

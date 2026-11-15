@@ -17,6 +17,7 @@
 #include "anteiku/site/site.hpp"
 #include "anteiku/usage/cpu.hpp"
 #include "anteiku/usage/usage.hpp"
+#include "anteiku/webtransport/server.hpp"
 #include "anteiku/wire/wire.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1663,7 +1664,7 @@ std::expected<anteiku::rooms::Entry, std::string> anteiku::rooms::join(const std
             return std::unexpected(body.is_object() && body.contains("error") && body["error"].is_string() ? body["error"].get<std::string>() : "room_unavailable");
         }
 
-        return Entry{answer->value("ticket", std::string()), anteiku::rooms::network::address(*rows.front()[0])};
+        return Entry{answer->value("ticket", std::string()), anteiku::rooms::network::address(*rows.front()[0]), answer->value("webtransport", json(nullptr))};
     }
 
     if (room->game_id != game_id || room->finished)
@@ -1690,7 +1691,7 @@ std::expected<anteiku::rooms::Entry, std::string> anteiku::rooms::join(const std
         }
     }
 
-    return Entry{host().give_ticket(room_id, player_id), ""};
+    return Entry{host().give_ticket(room_id, player_id), "", anteiku::webtransport::info()};
 }
 
 /**
@@ -1752,7 +1753,7 @@ Response anteiku::rooms::socket_accept(const Request &request, std::string &sock
 namespace
 {
     // What a player says to its room, the same on every connection: hello, message or leave
-    json answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, const std::string &type, const json *data, bool binary)
+    json answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, const std::string &type, const json *data, bool binary, bool datagrams = false)
     {
         auto status = [](int code, json body) { return json{{"status", code}, {"body", std::move(body)}}; };
         auto target = socket_target(socket_game);
@@ -1778,6 +1779,7 @@ namespace
 
             // A new socket starts the state over, it gets the whole state with the next change
             room->seats[player] = {.binary = binary, .acked = 0, .viewer = {}};
+            room->seats[player].viewer.reliable = !datagrams; // Datagrams may get lost, its state counts as had when it acks
 
             if (added)
             {
@@ -1854,7 +1856,7 @@ namespace
     }
 
     // A packet of the binary format: a call gets a reply, an input, an ack and a pong get nothing
-    std::string binary_answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
+    std::string binary_answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message, bool datagrams = false)
     {
         using namespace anteiku::plugins::replica;
 
@@ -1877,7 +1879,7 @@ namespace
                 return "";
             }
 
-            json reply = answer(socket_game, channel, type, data.is_null() ? nullptr : &data, true);
+            json reply = answer(socket_game, channel, type, data.is_null() ? nullptr : &data, true, datagrams);
             anteiku::wire::Writer writer;
 
             writer.byte(kReply);
@@ -1925,6 +1927,14 @@ std::string anteiku::rooms::socket_message(const std::string &socket_game, const
     auto data = body.is_object() ? body.find("data") : body.end();
 
     return json{{"id", id}, {"reply", answer(socket_game, channel, type, body.is_object() && data != body.end() ? &*data : nullptr, false)}}.dump();
+}
+
+/**
+ * Run a packet of a WebTransport session of a room, its state goes in datagrams
+ */
+std::string anteiku::rooms::session_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
+{
+    return binary_answer(socket_game, channel, message, true);
 }
 
 /**
@@ -2017,7 +2027,7 @@ Response anteiku::rooms::open_link(const core::Config &config, const Request &re
         return error_response(404, "room_not_found");
     }
 
-    if (room->connection.mode == "websocket")
+    if (room->connection.mode == "websocket" || room->connection.mode == "webtransport")
     {
         return error_response(409, "room_wants_websocket");
     }
