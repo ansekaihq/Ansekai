@@ -1,6 +1,6 @@
 // The Web SDK in a room of the e2e server: node sdk_room.mjs <url> <game key> <email> <room> <format>
-// It prints what it saw as JSON, e2e.py checks it
-import { createClient, Vector3 } from "../../SDKs/web/dist/index.js";
+// It prints what it saw as JSON, rooms.py of the e2e tests checks it
+import { createClient, Vector3 } from "../../../SDKs/web/dist/index.js";
 
 const [url, gameKey, email, roomId, format] = process.argv.slice(2);
 const anteiku = createClient({ url, gameKey });

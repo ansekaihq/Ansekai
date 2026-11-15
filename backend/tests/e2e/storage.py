@@ -1,0 +1,443 @@
+"""Files and the cache."""
+import base64
+from datetime import datetime, timezone
+import ctypes
+import email
+import email.policy
+import hashlib
+import hmac
+import http.client
+import http.server
+import json
+import os
+import re
+import socket
+import shutil
+import socketserver
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from harness import *  # noqa: F401,F403
+from clients import *  # noqa: F401,F403
+from wire import *  # noqa: F401,F403
+
+
+def test_storage():
+    owner = new_account("storage.owner@example.com")
+    stranger = new_account("storage.stranger@example.com")
+    game_id = json.loads(create_game(owner, "Storage Game")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    key = {"X-Anteiku-Key": game_key}
+    check(game_detail(owner, game_id)["modules"]["storage"]["settings"] == {}, "storage starts with the defaults")
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for storage tests")
+
+    def sql(text):
+        return subprocess.run(["psql", *ADMIN, DATABASE, "-Atc", text], check=True, capture_output=True, text=True).stdout.strip()
+
+    def player(email):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=key)[2])
+        return {**key, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+
+    alice, alice_id = player("files.alice@example.com")
+    bob, bob_id = player("files.bob@example.com")
+
+    def raw(method, path, body=b"", headers=None, connection=None):
+        own = connection is None
+        connection = connection or http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+        connection.request(method, path, body=body, headers=headers or {})
+        response = connection.getresponse()
+        data = response.read()
+
+        if own:
+            connection.close()
+
+        return response.status, response.headers, data
+
+    def upload(data, name="file.bin", who=alice, access=None, file_id=None, content_type="application/octet-stream", extra=""):
+        query = {"name": name, **({"access": access} if access else {}), **({"id": file_id} if file_id else {})}
+        status, _, text = raw("POST", "/api/storage/upload?" + urllib.parse.urlencode(query) + extra, data, {**who, "Content-Type": content_type})
+        return status, json.loads(text) if text else {}
+
+    def files(path, body, who=alice):
+        status, _, text = call("POST", f"/api/storage/{path}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    def download(file_id, who=alice, headers=None, query=""):
+        return raw("GET", f"/api/storage/file?id={file_id}{query}", headers={**who, **(headers or {})})
+
+    # Uploads and downloads stream, this one is far bigger than any other request can be
+    big = os.urandom(5 * 1000 * 1000 + 17)
+    status, body = upload(big, "level.pak")
+    check(status == 201, f"upload a big file, got {status} {body}")
+    file = body["file"]
+    check(file["size"] == len(big) and file["etag"] == hashlib.sha256(big).hexdigest() and file["access"] == "private" and file["ownerId"] == alice_id, "the file as it was sent")
+    status, headers, data = download(file["id"])
+    check(status == 200 and data == big and headers["Content-Length"] == str(len(big)) and headers["ETag"] == f"\"{file['etag']}\"", "download it back")
+    check(headers["Content-Disposition"].startswith('inline; filename="level.pak"'), "the name goes along")
+
+    status, headers, data = download(file["id"], headers={"Range": "bytes=100-199"})
+    check(status == 206 and data == big[100:200] and headers["Content-Range"] == f"bytes 100-199/{len(big)}", "a range")
+    check(download(file["id"], headers={"Range": "bytes=-10"})[2] == big[-10:], "the last bytes")
+    check(download(file["id"], headers={"Range": f"bytes={len(big)}-"})[0] == 416, "a range after the end")
+    check(download(file["id"], headers={"If-None-Match": f"\"{file['etag']}\""})[0] == 304, "an unchanged file")
+
+    # One connection carries an upload, a download and a call after each other
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    first = raw("POST", "/api/storage/upload?name=a.txt", b"hello", {**alice, "Content-Type": "text/plain"}, connection)
+    second = raw("GET", f"/api/storage/file?id={json.loads(first[2])['file']['id']}", b"", alice, connection)
+    third = raw("POST", "/api/storage/info", json.dumps({"id": file["id"]}).encode(), {**alice, "Content-Type": "application/json"}, connection)
+    connection.close()
+    check(first[0] == 201 and second[2] == b"hello" and second[1]["Content-Type"] == "text/plain" and third[0] == 200, "keep alive after streams")
+    small = json.loads(first[2])["file"]
+
+    check(upload(b"", "empty.bin")[1]["file"]["size"] == 0, "an empty file")
+    check(upload(b"x", content_type="text plain")[0] == 400, "a broken content type")
+    check(upload(b"x", "")[0] == 400, "a file needs a name")
+    check(upload(b"x", "a\nb")[0] == 400, "no control characters in names")
+    check(upload(b"x", access="everyone")[0] == 400, "unknown access")
+    check(upload(b"x", who=key)[0] == 401, "an upload needs a player")
+    check(upload(b"x", who={"X-Anteiku-Key": "wrong"})[0] == 401, "a wrong key")
+
+    # Bigger than the plan without sending the bytes, the server refuses at the head
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    connection.putrequest("POST", "/api/storage/upload?name=huge.bin")
+    for name, value in {**alice, "Content-Type": "application/octet-stream", "Content-Length": str(60 * 1000 * 1000)}.items():
+        connection.putheader(name, value)
+    connection.endheaders()
+    response = connection.getresponse()
+    check(response.status == 413 and json.loads(response.read())["error"] == "file_too_large", "bigger than the plan allows")
+    connection.close()
+
+    # Who reads what
+    check(download(file["id"], who=bob)[0] == 404, "a private file of someone else")
+    check(download(file["id"], who=key)[0] == 404, "a private file without a player")
+    check(files("info", {"id": file["id"]}, bob)[0] == 404, "its info is hidden too")
+    check(files("update", {"id": file["id"], "access": "players"}, bob)[0] == 404, "nobody else changes it")
+    check(files("update", {"id": file["id"], "access": "players"})[1]["file"]["access"] == "players", "the owner shares it")
+    check(download(small["id"], who=bob)[0] == 404, "other files stay private")
+    check(download(file["id"], who=bob)[2] == big, "players read a shared file")
+    check(download(file["id"], who=key)[0] == 404, "but not without signing in")
+    check(files("delete", {"id": file["id"]}, bob)[0] == 403, "only the owner deletes")
+    check(files("update", {"id": file["id"], "access": "public", "name": "public.pak"})[0] == 200, "make it public")
+    status, headers, data = download(file["id"], who={}, query=f"&key={game_key}")
+    check(status == 200 and data == big and headers["Cache-Control"].startswith("public"), "a public file with the key in the address")
+    check(download(file["id"], who={})[0] == 401, "but some key is needed")
+
+    status, body = files("url", {"id": small["id"], "expiresIn": 60})
+    check(status == 200 and body["url"].startswith("/api/storage/file?id="), "a signed link")
+    check(raw("GET", body["url"])[2] == b"hello", "a signed link works without a key")
+    check(raw("GET", body["url"][:-4] + "0000")[0] == 403, "a changed signature")
+    check(raw("GET", re.sub(r"expires=\d+", "expires=1", body["url"]))[0] == 403, "an old link")
+    check(files("url", {"id": small["id"]}, bob)[0] == 404, "no links to files that can't be read")
+    check(files("url", {"id": small["id"], "expiresIn": 999999999})[0] == 400, "a link lives a week at most")
+
+    # The id stays when the bytes change, the old bytes go to the trash
+    old_object = sql(f"SELECT object FROM storage_files WHERE id = '{small['id']}'")
+    status, body = upload(b"hello again", file_id=small["id"], name="")
+    check(status == 200 and body["file"]["id"] == small["id"] and body["file"]["size"] == 11 and body["file"]["name"] == "a.txt", "replace keeps the id and the name")
+    check(download(small["id"])[2] == b"hello again", "the new bytes")
+    check(sql(f"SELECT count(*) FROM storage_trash WHERE object = '{old_object}'") == "1", "the old bytes wait for the sweep")
+    check(upload(b"x", file_id=small["id"], who=bob)[0] == 404, "nobody else replaces it")
+
+    listing = files("list", {})[1]
+    check([entry["name"] for entry in listing["files"]] == ["empty.bin", "a.txt", "public.pak"] and listing["next"] is None, "the files of a player from the newest")
+    check([entry["name"] for entry in files("list", {"playerId": alice_id}, bob)[1]["files"]] == ["public.pak"], "others see what is shared")
+    check(files("list", {"limit": 1})[1]["next"] is not None, "pages")
+    check(files("list", {}, key)[0] == 401, "a list needs a player")
+
+    # Settings of the module
+    def settings(cookie=owner, **values):
+        body = {"gameId": game_id, "playerUploads": True, "maxFileSize": 10000000, "defaultAccess": "private", "maxFilesPerPlayer": 100, **values}
+        return call("POST", "/api/game/storage/settings", body, cookie=cookie)[0]
+
+    check(settings(stranger) == 404, "settings of someone else")
+    check(settings(defaultAccess="nobody") == 400, "a bad setting")
+    check(settings(maxFilesPerPlayer=4, maxFileSize=1000, defaultAccess="players") == 200, "change the settings")
+    status, body = upload(b"y" * 10, "fourth.txt")
+    check(status == 201 and body["file"]["access"] == "players", "the default access")
+    check(upload(b"y", "fifth.txt")[1].get("error") == "too_many_files", "files of a player have a limit")
+    check(upload(b"y" * 2000, "big.txt", who=bob)[1].get("error") == "file_too_large", "the setting of the size")
+    check(settings(playerUploads=False) == 200 and upload(b"z", "no.txt", who=bob)[1].get("error") == "uploads_disabled", "uploads can be closed")
+    check(settings() == 200, "settings back")
+
+    # The panel
+    panel_list = json.loads(call("GET", f"/api/game/storage?id={game_id}", cookie=owner)[2])
+    check(panel_list["count"] == 4 and panel_list["bytes"] == len(big) + 11 + 10, "the panel sees every file")
+    check(call("GET", f"/api/game/storage?id={game_id}", cookie=stranger)[0] == 404, "the files of someone else")
+    status, _, data = raw("GET", f"/api/storage/file?id={small['id']}", headers={"Cookie": owner})
+    check(status == 200 and data == b"hello again", "the panel downloads a private file")
+    check(raw("GET", f"/api/storage/file?id={small['id']}", headers={"Cookie": stranger})[0] == 404, "but not someone else")
+    status, _, text = raw("POST", f"/api/storage/upload?gameId={game_id}&name=banner.png&access=public", b"\x89PNG", {"Cookie": owner, "Content-Type": "image/png"})
+    banner = json.loads(text)["file"]
+    check(status == 201 and banner["ownerId"] is None, "the panel uploads a file of the game")
+    check(call("POST", "/api/game/storage/update", {"gameId": game_id, "fileId": banner["id"], "name": "logo.png"}, cookie=owner)[0] == 200, "the panel renames")
+    check(json.loads(call("POST", "/api/game/storage/url", {"gameId": game_id, "fileId": small["id"]}, cookie=owner)[2])["url"].startswith("/api/storage/file"), "the panel signs links")
+
+    # Plugins reach the files of their game
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "files", "source": f"""
+anteiku.rpc("look", function(ctx, params)
+    local file = anteiku.storage.info(params.id)
+    local text = anteiku.storage.read(params.id)
+    local missing = anteiku.storage.info("00000000-0000-0000-0000-000000000000")
+    anteiku.storage.setAccess(params.id, "public")
+    return {{ name = file.name, text = text, missing = missing == nil, count = #anteiku.storage.list(ctx.player).files }}
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the file plugin")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "look", "params": {"id": small["id"]}}, extra=alice)
+    check(status == 200 and json.loads(text)["result"] == {"name": "a.txt", "text": "hello again", "missing": True, "count": 4}, f"a plugin reads files, got {status} {text}")
+    check(files("info", {"id": small["id"]})[1]["file"]["access"] == "public", "a plugin changes the access")
+
+    # Deleting, the bytes leave with the sweep
+    check(files("delete", {"id": small["id"]})[0] == 200, "delete a file")
+    check(files("info", {"id": small["id"]})[0] == 404 and download(small["id"])[0] == 404, "it is gone")
+    check(call("POST", "/api/game/storage/delete", {"gameId": game_id, "fileId": banner["id"]}, cookie=owner)[0] == 200, "the panel deletes")
+
+    for _ in range(100):
+        if sql("SELECT count(*) FROM storage_trash WHERE due_at <= now()") == "0":
+            break
+        time.sleep(0.1)
+
+    check(sql("SELECT count(*) FROM storage_trash WHERE due_at <= now()") == "0", "the sweep empties the trash")
+
+    # Room and money
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["files"]
+    check(usage["gameBytes"] == len(big) + 10 + 0 and usage["downloadBytes"] >= 3 * len(big), f"the usage of files, got {usage}")
+    saves = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["storage"]
+    check(saves["files"] == usage["gameBytes"] and saves["accountUsed"] >= usage["gameBytes"] and saves["accountLimit"] == 1000000000, f"files are part of the cloud saves, got {saves}")
+
+    # Player Data and files fill the same cloud saves
+    kept = sql("SELECT storage_bytes FROM users WHERE email = 'storage.owner@example.com'")
+    sql("UPDATE users SET storage_bytes = 1000000000 - 5 - file_bytes WHERE email = 'storage.owner@example.com'")
+    status, body = upload(b"x" * 100, "full.bin")
+    check(status == 403 and body["error"] == "storage_full", f"saves leave no room for a file, got {status} {body}")
+    sql(f"UPDATE users SET storage_bytes = {kept} WHERE email = 'storage.owner@example.com'")
+    check(usage["dollars"] > 0 and usage["dollarsPerGb"] == 0.08, "downloads cost money")
+
+    # Folders, a file keeps its id when it moves
+    check(upload(b"x", "bad.txt", extra="&folder=a/../b")[0] == 400, "no steps up in folders")
+    check(upload(b"x", "bad.txt", extra="&folder=" + "/".join(["f"] * 17))[0] == 400, "folders have a depth")
+    status, body = upload(b"lvl", "one.dat", who=bob, extra="&folder=/levels/forest/")
+    check(status == 201 and body["file"]["folder"] == "levels/forest", "an upload into a folder, slashes at the ends go away")
+    forest = body["file"]
+    upload(b"lvl2", "two.dat", who=bob, extra="&folder=levels")
+    upload(b"root", "three.dat", who=bob)
+    listing = files("list", {"folder": ""}, bob)[1]
+    check([entry["name"] for entry in listing["files"]] == ["three.dat"] and listing["folders"] == [{"name": "levels", "path": "levels", "files": 2, "bytes": 7}], "the root shows its files and folders")
+    listing = files("list", {"folder": "levels"}, bob)[1]
+    check([entry["name"] for entry in listing["files"]] == ["two.dat"] and [folder["path"] for folder in listing["folders"]] == ["levels/forest"], "one folder down")
+    check(len(files("list", {}, bob)[1]["files"]) == 3, "without a folder every folder counts")
+    check(files("list", {"folder": "a/../b"}, bob)[0] == 400, "a bad folder in a list")
+    moved = files("update", {"id": forest["id"], "folder": "maps"}, bob)[1]["file"]
+    check(moved["id"] == forest["id"] and moved["folder"] == "maps" and download(forest["id"], who=bob)[2] == b"lvl", "a moved file keeps its id and bytes")
+
+    def folder(path, body):
+        status, _, text = call("POST", f"/api/game/storage/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    check(folder("folder", {"path": "art/empty"})[0] == 201, "the panel makes an empty folder")
+    check(folder("folder", {"path": "../x"})[0] == 400, "not a bad one")
+    check(call("POST", "/api/game/storage/folder", {"gameId": game_id, "path": "x"}, cookie=stranger)[0] == 404, "not in a game of someone else")
+    root = json.loads(call("GET", f"/api/game/storage?id={game_id}&folder=", cookie=owner)[2])
+    check([entry["path"] for entry in root["folders"]] == ["art", "levels", "maps"], f"the panel sees every folder, got {root['folders']}")
+    check(files("list", {"folder": ""}, bob)[1]["folders"][0]["path"] == "levels" and len(files("list", {"folder": ""}, bob)[1]["folders"]) == 2, "a player doesn't see empty folders of the panel")
+    check(folder("folder/move", {"from": "levels", "to": "levels/inner"})[0] == 400, "a folder can't move into itself")
+    check(folder("folder/move", {"from": "levels", "to": "worlds"})[0] == 200, "move a folder")
+    check(json.loads(call("GET", f"/api/game/storage?id={game_id}&folder=worlds", cookie=owner)[2])["files"][0]["name"] == "two.dat", "its files went along")
+    check(folder("folder/move", {"from": "art", "to": "pictures"})[0] == 200, "an empty folder moves too")
+    status, body = folder("folder/delete", {"path": "worlds"})
+    check(status == 200 and body["files"] == 1, "delete a folder with its files")
+    root = json.loads(call("GET", f"/api/game/storage?id={game_id}&folder=", cookie=owner)[2])
+    check([entry["path"] for entry in root["folders"]] == ["maps", "pictures"], "what is left")
+
+    # Deleting a player takes the files along
+    check(call("POST", "/api/game/player/delete", {"gameId": game_id, "playerId": alice_id}, cookie=owner)[0] == 200, "delete the player")
+    check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == sql(f"SELECT COALESCE(sum(size), 0) FROM storage_files WHERE game_id = '{game_id}'"), "the files and their room go with the player")
+
+
+def test_cache():
+    owner = new_account("cache.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for cache tests")
+    game_id = json.loads(create_game(owner, "Cache Game")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    key = {"X-Anteiku-Key": game_key}
+    check(game_detail(owner, game_id)["modules"]["cache"]["sdkAccess"] is True, "the cache is a module")
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for cache tests")
+
+    def player(email, game_key_header=key):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=game_key_header)[2])
+        return {**game_key_header, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"], session["token"]
+
+    alice, alice_id, alice_token = player("cache.alice@example.com")
+    bob, _, _ = player("cache.bob@example.com")
+
+    def cache(path, body, who=alice):
+        status, _, text = call("POST", f"/api/cache/{path}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    def usage(cookie=owner, game=game_id):
+        return json.loads(call("GET", f"/api/game/cache?id={game}", cookie=cookie)[2])
+
+    check(cache("get", {"key": "x"}, key)[0] == 401, "the cache needs a token")
+    check(cache("get", {"key": "bad key!"})[0] == 400, "bad key name")
+    check(cache("get", {"key": "nothing"})[1].get("error") == "key_not_found", "a missing key")
+
+    status, body = cache("set", {"key": "room", "value": {"players": [1, 2]}})
+    check(status == 200 and body["entry"]["tier"] == "memory" and body["entry"]["expiresAt"] is None, "memory is the default tier")
+    check(cache("get", {"key": "room"})[1]["entry"]["value"] == {"players": [1, 2]}, "read it back")
+    check(cache("get", {"key": "room"}, bob)[0] == 404, "a key of a player is only his")
+    check(cache("set", {"key": "room", "value": 1, "tier": "moon"})[0] == 400, "an unknown tier")
+    check(cache("set", {"key": "room", "value": 1, "ttl": 40 * 24 * 3600})[0] == 400, "an end too far away")
+    check(cache("set", {"key": "room", "value": 1, "ttl": "5"})[0] == 400, "an end is whole seconds")
+    check(cache("set", {"key": "big", "value": "x" * 12288})[0] == 413, "values have a size")
+    check(cache("set", {"key": "none"})[0] == 400, "a write needs a value")
+
+    status, body = cache("set", {"key": "room", "value": 2, "onlyIfAbsent": True})
+    check(status == 409 and body["error"] == "key_exists", "only a new key")
+    check(cache("get", {"key": "room"})[1]["entry"]["value"] == {"players": [1, 2]}, "the old value stays")
+    check(cache("set", {"key": "lock", "value": 1, "onlyIfAbsent": True})[0] == 200, "a new key goes in")
+
+    status, body = cache("set", {"key": "short", "value": "soon gone", "ttl": 1})
+    check(status == 200 and body["entry"]["expiresAt"].endswith("Z"), "a key with an end")
+    time.sleep(1.2)
+    check(cache("get", {"key": "short"})[0] == 404, "the key ran out")
+
+    check(cache("increment", {"key": "hits"})[1]["entry"]["value"] == 1, "increment starts from zero")
+    check(cache("increment", {"key": "hits", "by": 2.5})[1]["entry"]["value"] == 3.5, "increment adds")
+    check(cache("increment", {"key": "hits", "by": "1"})[0] == 400, "the amount is a number")
+    check(cache("increment", {"key": "room"})[1]["error"] == "not_a_number", "only numbers increment")
+
+    # The disk keeps more for longer, the game picks it for each key
+    status, body = cache("set", {"key": "level", "value": {"map": "x" * 5000}, "tier": "disk", "ttl": 3600})
+    check(status == 200 and body["entry"]["tier"] == "disk", "a key on disk")
+    check(cache("get", {"key": "level"})[1]["entry"]["value"] == {"map": "x" * 5000}, "read it from disk")
+    check(cache("increment", {"key": "level"})[1]["error"] == "not_a_number", "a disk value is checked too")
+    check(cache("increment", {"key": "visits", "tier": "disk"})[1]["entry"]["tier"] == "disk", "a counter on disk")
+    check(cache("increment", {"key": "visits"})[1]["entry"] == {"key": "visits", "value": 2, "tier": "disk", "expiresAt": None}, "it stays on disk")
+
+    numbers = usage()
+    check(numbers["disk"] > 5000 and numbers["memory"] > 0 and numbers["keys"] == 5, f"the panel sees the cache, got {numbers}")
+    storage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["storage"]
+    check(storage["cache"] == numbers["disk"] and storage["accountUsed"] >= numbers["disk"], "the disk counts against the cloud saves")
+
+    check(cache("set", {"key": "level", "value": 1})[1]["entry"]["tier"] == "memory", "a key moves to memory")
+    check(usage()["disk"] < numbers["disk"], "and leaves the disk")
+
+    for disk in (False, True):
+        results = []
+        name = "race-disk" if disk else "race"
+        body = {"key": name, **({"tier": "disk"} if disk else {})}
+        threads = [threading.Thread(target=lambda: results.append(cache("increment", body)[0])) for _ in range(20)]
+
+        for thread in threads:
+            thread.start()
+
+        for thread in threads:
+            thread.join()
+
+        check(results.count(200) == 20 and cache("get", {"key": name})[1]["entry"]["value"] == 20, f"no increment is lost, disk {disk}")
+
+    # The game takes less of the disk than its plan allows, a smaller limit drops its oldest keys at once
+    def disk_limit(value):
+        status, _, text = call("POST", "/api/game/cache/settings", {"gameId": game_id, "maxDisk": value}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    check(disk_limit(-1)[1].get("error") == "invalid_limit" and disk_limit(10 ** 12)[1].get("error") == "invalid_limit", "a limit stays inside the plan")
+    check(usage()["ownDiskLimit"] is False and usage()["gameDiskLimit"] == usage()["diskLimit"], "the plan is the limit at first")
+    check(disk_limit(12000)[0] == 200 and usage()["gameDiskLimit"] == 12000, "a limit of the game")
+    check(usage()["disk"] <= 12000, f"a smaller limit drops what doesn't fit, got {usage()['disk']}")
+
+    for name in ("map1", "map2", "map3"):
+        check(cache("set", {"key": name, "value": "x" * 5000, "tier": "disk"})[0] == 200, f"a key on a small disk {name}")
+
+    check(cache("get", {"key": "map1"})[0] == 404 and cache("get", {"key": "map3"})[0] == 200 and usage()["disk"] <= 12000, "the oldest key of the game makes room")
+    check(disk_limit(0)[0] == 200 and usage()["disk"] == 0, "a limit of zero empties the disk of the game")
+    check(cache("set", {"key": "map4", "value": 1, "tier": "disk"})[1].get("error") == "cache_full", "and nothing goes there")
+    check(cache("set", {"key": "map4", "value": 1})[0] == 200, "memory still works")
+    check(disk_limit(None)[0] == 200 and usage()["ownDiskLimit"] is False, "no limit of its own gives the plan back")
+
+    check(cache("delete", {"key": "room"})[0] == 200 and cache("get", {"key": "room"})[0] == 404, "delete a key")
+    check(cache("delete", {"key": "room"})[0] == 404, "a key goes once")
+
+    # Every connection reaches it
+    socket_client = Socket(game_key, module="cache")
+    reply = socket_client.call("cache.set", {"key": "live", "value": 5}, alice_token)
+    check(reply["status"] == 200 and cache("get", {"key": "live"})[1]["entry"]["value"] == 5, "the cache over a WebSocket")
+    socket_client.socket.close()
+
+    # Keys of the whole game belong to server code, clients only read them
+    check(cache("get", {"key": "top", "shared": True})[0] == 404, "no game key yet")
+    check(cache("set", {"key": "top", "value": 1, "shared": True})[1]["error"] == "read_only_key", "a client can't write a game key")
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "cacher", "source": """
+anteiku.rpc("cache", function(ctx, params)
+  local fresh = anteiku.cache.set("top", { leader = ctx.player }, { ttl = 60, onlyIfAbsent = true })
+  local again = anteiku.cache.set("top", { leader = "nobody" }, { onlyIfAbsent = true })
+  local count = anteiku.cache.increment("plays", 1, { player = ctx.player, tier = "disk" })
+  anteiku.cache.set("note", "from the server", { player = ctx.player })
+  return { fresh = fresh, again = again, count = count, top = anteiku.cache.get("top"), note = anteiku.cache.get("note", ctx.player),
+           gone = anteiku.cache.delete("nothing"), missing = anteiku.cache.get("nothing") }
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the cache plugin")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "cache", "params": {}}, extra=alice)
+    answer = json.loads(text)
+    check(status == 200 and answer["result"] == {"fresh": True, "again": False, "count": 1, "top": {"leader": alice_id}, "note": "from the server", "gone": False},
+          f"plugins use the cache, got {status} {answer}")
+    check(cache("get", {"key": "top", "shared": True})[1]["entry"]["value"] == {"leader": alice_id}, "a client reads a game key")
+    check(cache("get", {"key": "plays"})[1]["entry"]["tier"] == "disk", "a plugin picks the tier")
+
+    check(call("POST", "/api/game/cache/clear", {"gameId": game_id}, cookie=new_account("cache.stranger@example.com"))[0] == 404, "the cache of someone else")
+    check(call("POST", "/api/game/cache/clear", {"gameId": game_id}, cookie=owner)[0] == 200, "clear the cache")
+    check(usage() == {**usage(), "memory": 0, "disk": 0, "keys": 0} and cache("get", {"key": "live"})[0] == 404, "the cache is empty")
+
+    # The memory of the tests is 3 MB, a small plan keeps 1 MB of it and borrows the rest while it is free
+    def filler(email):
+        cookie = new_account(email)
+        game = json.loads(create_game(cookie, email.split("@")[0])[2])["game"]["id"]
+        header = {"X-Anteiku-Key": game_detail(cookie, game)["apiKey"]}
+        check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=cookie)[0] == 200, "method for the filler")
+        return cookie, game, player(f"p.{email}", header)[0]
+
+    lender, lender_game, lender_player = filler("cache.lender@example.com")
+    keeper, keeper_game, keeper_player = filler("cache.keeper@example.com")
+    value = "v" * 10000
+
+    for index in range(250):
+        check(cache("set", {"key": f"k{index}", "value": value}, lender_player)[0] == 200, f"borrowed memory {index}")
+
+    check(usage(lender, lender_game)["memory"] > 2_000_000, "a small plan borrows free memory")
+
+    for index in range(60):
+        check(cache("set", {"key": f"k{index}", "value": value}, keeper_player)[0] == 200, f"own memory {index}")
+
+    check(cache("get", {"key": "k0"}, lender_player)[0] == 404 and cache("get", {"key": "k249"}, lender_player)[0] == 200, "borrowed keys go first, the oldest of them")
+    check(all(cache("get", {"key": f"k{index}"}, keeper_player)[0] == 200 for index in range(60)), "the part of a plan stays")
+
+    for index in range(60, 400):
+        check(cache("set", {"key": f"k{index}", "value": value}, keeper_player)[0] == 200, f"borrow back {index}")
+
+    lent = usage(lender, lender_game)["memory"]
+    check(900_000 < lent <= 1_000_000, f"what a plan keeps is never taken, got {lent}")
+    check(cache("get", {"key": "k60"}, keeper_player)[0] == 404, "a borrower drops its own oldest keys at the end")
+
+    status, _, text = call("POST", "/api/game/delete", {"gameId": keeper_game, "name": "cache.keeper"}, cookie=keeper)
+    check(status == 200, f"delete the keeper, got {status} {text}")
+
+    for index in range(250, 400):
+        check(cache("set", {"key": f"k{index}", "value": value}, lender_player)[0] == 200, f"memory after the delete {index}")
+
+    check(usage(lender, lender_game)["memory"] > 2_000_000, "a deleted game gave its memory back")

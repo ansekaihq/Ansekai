@@ -1,0 +1,804 @@
+"""Rooms: templates, matching, lag compensation, the state and its binary format, and WebTransport."""
+import base64
+from datetime import datetime, timezone
+import ctypes
+import email
+import email.policy
+import hashlib
+import hmac
+import http.client
+import http.server
+import json
+import os
+import re
+import socket
+import shutil
+import socketserver
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from harness import *  # noqa: F401,F403
+from clients import *  # noqa: F401,F403
+from wire import *  # noqa: F401,F403
+
+
+def test_rooms():
+    owner = new_account("room.owner@example.com")
+    small = new_account("room.small@example.com")
+    check(give_plan(owner, "live") == 200, "plan for room tests")
+    game_id = json.loads(create_game(owner, "Room Game")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for room tests")
+
+    def player(email):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=key)[2])
+        return {**key, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+
+    alice, alice_id = player("room.alice@example.com")
+    bob, bob_id = player("room.bob@example.com")
+    carol, carol_id = player("room.carol@example.com")
+
+    def panel(path, body, cookie=owner, game=game_id):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game, **body}, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def make(name, source, **settings):
+        status, body = panel("templates/create", {"name": name, "source": source, **settings})
+        check(status == 201, f"create {name}, got {status} {body}")
+        status, published = panel("templates/publish", {"templateId": body["id"]})
+        check(status == 200, f"publish {name}, got {status} {published}")
+        return body["id"]
+
+    def listing():
+        return json.loads(call("GET", f"/api/game/rooms?id={game_id}", cookie=owner)[2])
+
+    def read(path):
+        status, _, text = call("POST", "/api/realtime/get", {"path": path}, extra=key)
+        return json.loads(text)["node"]["value"] if status == 200 else None
+
+    def wait_for(condition, what, seconds=5):
+        ending = time.time() + seconds
+
+        while time.time() < ending:
+            if condition():
+                return
+
+            time.sleep(0.05)
+
+        check(False, what)
+
+    def join(who, room):
+        status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=who)
+        return status, json.loads(text)
+
+    def enter(who, room):
+        status, body = join(who, room)
+        check(status == 200 and body["ticket"], f"join a room, got {status} {body}")
+        sock = Socket(None, ticket=body["ticket"])
+        check(sock.status == 101, "the socket of a room opens")
+        return sock
+
+    def say(sock, kind, data=None):
+        sock.next_id += 1
+        sock.socket.sendall(sock.frame(1, json.dumps({"id": sock.next_id, "type": kind, "data": data}).encode()))
+
+        while True:
+            message = sock.read_text()
+
+            if "event" in message:
+                sock.events.append(message)
+            elif message["id"] == sock.next_id:
+                return message["reply"]
+
+    def event(sock, name):
+        ending = time.time() + 5
+
+        while time.time() < ending:
+            message = sock.wait_event()
+
+            if message["event"] == name:
+                return message
+
+        check(False, f"no {name}")
+
+    # Templates
+    check(panel("templates/create", {"name": "x"}, cookie=small)[0] == 404, "the game of someone else")
+    check(panel("templates/create", {"name": "bad name"})[0] == 400, "a bad name")
+    check(panel("templates/create", {"name": "odd", "tickRate": 10})[0] == 400, "a rate is a power of two")
+    check(panel("templates/create", {"name": "huge", "maxPlayers": 1001})[0] == 400, "players have a limit")
+    check(panel("templates/create", {"name": "short", "lifetime": 5})[0] == 400, "a room lives at least ten seconds")
+    draft = panel("templates/create", {"name": "draft"})[1]["id"]
+    check(panel("templates/create", {"name": "draft"})[0] == 409, "a name is once")
+    check(panel("open", {"template": "draft"})[1]["error"] == "template_not_published", "a draft can't open")
+    check(panel("open", {"template": "nothing"})[0] == 404, "a missing template")
+    check(panel("templates/save", {"templateId": draft, "source": "anteiku.on('jump', function() end)"})[0] == 200, "save a template")
+    check("join, leave and message" in panel("templates/publish", {"templateId": draft})[1]["message"], "a room hears only its players")
+    panel("templates/save", {"templateId": draft, "source": "anteiku.on('join', function() end)\nanteiku.on('join', function() end)"})
+    check("twice" in panel("templates/publish", {"templateId": draft})[1]["message"], "one join")
+    panel("templates/save", {"templateId": draft, "source": "anteiku.on('join', function() end)", "tickRate": 64, "emptyClose": 30})
+    check(panel("templates/publish", {"templateId": draft})[0] == 200, "a room needs no tick")
+    detail = json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={draft}", cookie=owner)[2])["template"]
+    check(detail["tickRate"] == 64 and detail["emptyClose"] == 30 and detail["liveVersion"] == 1 and len(detail["versions"]) == 1, f"the numbers are saved, got {detail}")
+    check(panel("templates/delete", {"templateId": draft})[0] == 200, "delete a template")
+
+    # A plan has its rate
+    check(give_plan(small, "solo") == 200, "a small plan")
+    small_game = json.loads(create_game(small, "Small Rooms")[2])["game"]["id"]
+    check(panel("templates/create", {"name": "fast", "tickRate": 16}, cookie=small, game=small_game)[1]["error"] == "tick_rate_over_plan", "solo ticks at most 8")
+    check(panel("templates/create", {"name": "fast", "tickRate": 8}, cookie=small, game=small_game)[0] == 201, "solo ticks at 8")
+
+    # A room runs code with its players
+    arena = make("arena", """
+local scores = {}
+
+anteiku.start(function(ctx)
+  anteiku.realtime.set("room/opened", { id = anteiku.room.id, mode = anteiku.room.data.mode })
+end)
+
+anteiku.tick(function(ctx, seconds)
+  anteiku.realtime.set("room/ticks", ctx.tick)
+end)
+
+anteiku.on("join", function(ctx, player)
+  scores[player] = 0
+  anteiku.room.broadcast({ joined = player, count = #anteiku.room.players() })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  if message.kind == "score" then
+    scores[player] = scores[player] + message.points
+    anteiku.room.send(player, { score = scores[player] })
+  elseif message.kind == "kick" then
+    anteiku.room.kick(message.player)
+  elseif message.kind == "end" then
+    anteiku.room.close({ winner = player, score = scores[player] })
+  end
+end)
+
+anteiku.on("leave", function(ctx, player)
+  anteiku.realtime.set("room/left", player)
+end)
+
+anteiku.stop(function(ctx)
+  anteiku.realtime.set("room/stopped", true)
+end)
+""", tickRate=32, maxPlayers=2)
+
+    status, body = panel("open", {"template": "arena", "data": {"mode": "duel"}})
+    check(status == 201, f"open a room from the panel, got {status} {body}")
+    room = body["id"]
+    wait_for(lambda: (read("room/opened") or {}).get("id") == room, "the room starts")
+    check(read("room/opened")["mode"] == "duel", "the room reads its data")
+    wait_for(lambda: (read("room/ticks") or 0) >= 16, "the room ticks", 3)
+    opened = listing()
+    check([item["id"] for item in opened["open"]] == [room] and opened["open"][0]["tickRate"] == 32 and opened["open"][0]["region"] is not None, f"the panel sees it, got {opened['open']}")
+    check(opened["plan"] == {"maxTickRate": 128, "maxRooms": 1000} and opened["tickRates"] == [1, 2, 4, 8, 16, 32, 64, 128], "the plan and the rates")
+
+    check(join(alice, "00000000-0000-0000-0000-000000000000")[0] == 404, "a room that isn't there")
+    check(call("POST", "/api/rooms/join", {"room": room}, extra=key)[0] == 401, "joining needs a player")
+    check(Socket(None, ticket="nothing").status == 401, "a socket needs a ticket")
+    first = enter(alice, room)
+    check(say(first, "message", {"kind": "score"})["status"] == 409, "hello comes first")
+    check(say(first, "hello")["body"]["players"] == [alice_id], "alice is in")
+    check(event(first, "room.message")["data"] == {"joined": alice_id, "count": 1}, "the room greets her")
+    status, body = join(alice, room)
+    check(Socket(None, ticket=body["ticket"]).status == 101 and Socket(None, ticket=body["ticket"]).status == 401, "a ticket is used once")
+    second = enter(bob, room)
+    say(second, "hello")
+    check(event(first, "room.message")["data"] == {"joined": bob_id, "count": 2}, "everyone hears a join")
+    check(join(carol, room)[1]["error"] == "room_full", "the room has a limit")
+    check(say(first, "message", {"kind": "score", "points": 5})["status"] == 202, "send to the room")
+    check(event(first, "room.message")["data"] == {"score": 5}, "the room answers one player")
+    check(say(first, "message", "x" * 13000)["status"] == 400, "messages have a size")
+
+    current = json.loads(call("POST", "/api/rooms/current", {}, extra=alice)[2])
+    check(current["room"] is None, "a room from the panel isn't sent to anyone")
+
+    say(first, "message", {"kind": "kick", "player": bob_id})
+    event(second, "room.kicked")
+    check(second.closed(), "a kicked player is out")
+    wait_for(lambda: read("room/left") == bob_id, "the room hears the kick")
+
+    say(first, "message", {"kind": "score", "points": 2})
+    event(first, "room.message")
+    say(first, "message", {"kind": "end"})
+    closed = event(first, "room.closed")
+    check(closed["reason"] == "code" and closed["result"] == {"winner": alice_id, "score": 7}, f"code ends a room with a result, got {closed}")
+    check(first.closed(), "the sockets of an ended room close")
+    wait_for(lambda: read("room/stopped") is True, "the room stops")
+    wait_for(lambda: listing()["open"] == [], "the room is gone")
+    check(listing()["recent"][0]["closeReason"] == "code", "the record says why")
+
+    # Code opens rooms for players, they find them
+    lobby = make("lobby", "anteiku.on('join', function() end)", tickRate=1, emptyClose=1, lifetime=600)
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "matcher", "source": """
+anteiku.rpc("match", function(ctx, params)
+  local room = anteiku.rooms.create("lobby", { players = { ctx.player }, lifetime = 30, data = { level = 3 } })
+  anteiku.rooms.add(room, params.friend)
+  return { room = room, open = #anteiku.rooms.list() }
+end)
+
+anteiku.rpc("bad", function(ctx)
+  local ok, problem = pcall(anteiku.rooms.create, "nothing")
+  return { ok = ok, problem = tostring(problem) }
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the matcher")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "match", "params": {"friend": bob_id}}, extra=alice)
+    check(status == 200, f"a plugin opens a room, got {status} {text}")
+    matched = json.loads(text)["result"]["room"]
+    current = json.loads(call("POST", "/api/rooms/current", {}, extra=bob)[2])["room"]
+    check(current["id"] == matched and current["template"] == "lobby" and 25 <= current["closesIn"] <= 30, f"the friend finds the room, got {current}")
+    check(json.loads(call("POST", "/api/rooms/current", {}, extra=alice)[2])["room"]["id"] == matched, "the player finds it too")
+    check(join(carol, matched)[1]["error"] == "not_invited", "a room for some players")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "bad", "params": {}}, extra=alice)
+    check("template_not_found" in text, f"code hears what went wrong, got {status} {text}")
+
+    # Rooms end when they are empty, by the panel and by time
+    lone = enter(bob, matched)
+    say(lone, "hello")
+    say(lone, "leave")
+    wait_for(lambda: matched not in [item["id"] for item in listing()["open"]], "an empty room ends", 4)
+    check(next(item for item in listing()["recent"] if item["id"] == matched)["closeReason"] == "empty", "it was empty")
+
+    timed = panel("open", {"template": "arena", "lifetime": 10})[1]["id"]
+    check(panel("open", {"template": "lobby", "lifetime": 5})[1]["error"] == "invalid_lifetime", "a lifetime has a floor")
+    other = panel("open", {"template": "arena"})[1]["id"]
+    watcher = enter(alice, other)
+    say(watcher, "hello")
+    check(panel("close", {"roomId": other})[0] == 200, "the panel ends a room")
+    check(event(watcher, "room.closed")["reason"] == "panel", "the players hear it")
+    check(panel("close", {"roomId": other}, cookie=small)[0] == 404, "only the owner")
+    wait_for(lambda: timed not in [item["id"] for item in listing()["open"]], "a room ends on time", 13)
+    check(next(item for item in listing()["recent"] if item["id"] == timed)["closeReason"] == "lifetime", "its time was up")
+
+    # A template says how its players connect, like the settings of a module
+    relay = """
+anteiku.on("message", function(ctx, player, message)
+  anteiku.room.send(player, { echo = message })
+  if message == "end" then anteiku.room.close({ over = true }) end
+end)
+"""
+    check(panel("templates/create", {"name": "moon", "connection": {"mode": "carrier"}})[1]["error"] == "invalid_mode", "a connection mode is known")
+    check(panel("templates/create", {"name": "moon", "connection": {"mode": "udp", "encryption": "rot13"}})[1]["error"] == "invalid_encryption", "an encryption is known")
+    tcp_template = make("over_tcp", relay, connection={"mode": "tcp"})
+    make("over_udp", relay, connection={"mode": "udp", "delivery": "unreliable", "encryption": "aes_256_gcm"})
+    saved = json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={tcp_template}", cookie=owner)[2])["template"]["connection"]
+    check(saved == {"mode": "tcp", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}, f"the connection is saved, got {saved}")
+
+    for template, link_class in (("over_tcp", TcpLink), ("over_udp", UdpLink)):
+        room = panel("open", {"template": template})[1]["id"]
+        status, body = join(carol, room)
+        check(body["room"]["connection"]["mode"] == template[5:], "the join says how to connect")
+        check(call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key)[0] == 403, "a key of a room needs TLS too")
+        status, _, text = call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key, base=SECURE_BASE)
+        check(status == 201, f"a ticket opens a link, got {status} {text}")
+        session = json.loads(text)
+        check(session["mode"] == template[5:] and session["encryption"] == ("aes_256_gcm" if template == "over_udp" else "chacha20_poly1305"), "the template picks the cipher")
+        check(call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key, base=SECURE_BASE)[0] == 401, "a link ticket is used once")
+        link = link_class(session)
+        check(link.call("message", {"data": 1})["status"] == 409, f"{template}: hello comes first")
+        check(link.call("hello")["body"]["players"] == [carol_id], f"{template}: hello")
+        check(link.call("message", {"data": {"x": 2}})["status"] == 202, f"{template}: send")
+        check(link.wait_push() == {"event": "room.message", "data": {"echo": {"x": 2}}}, f"{template}: the room answers over the link")
+        link.call("message", {"data": "end"})
+        pushes = [link.wait_push(), link.wait_push()]
+        check({"event": "room.closed", "reason": "code", "result": {"over": True}} in pushes, f"{template}: the end comes over the link, got {pushes}")
+
+        # A browser has no TCP or UDP, the same room takes its WebSocket
+        other_room = panel("open", {"template": template})[1]["id"]
+        browser = enter(alice, other_room)
+        check(say(browser, "hello")["status"] == 200, f"{template}: a browser joins with a WebSocket")
+        panel("close", {"roomId": other_room})
+
+    plain = panel("open", {"template": "arena"})[1]["id"]
+    status, body = join(carol, plain)
+    check(call("POST", "/api/rooms/link", {"ticket": body["ticket"]}, extra=key, base=SECURE_BASE)[1] and json.loads(call("POST", "/api/rooms/link", {"ticket": join(carol, plain)[1]["ticket"]}, extra=key, base=SECURE_BASE)[2])["error"] == "room_wants_websocket", "a WebSocket room has no link")
+    panel("close", {"roomId": plain})
+
+    # Matching puts waiting players together, the template says how many and how long they wait
+    make("duel", "anteiku.on('join', function() end)", tickRate=1, matchSize=2, matchWait=1)
+
+    def client(path, body, who):
+        status, _, text = call("POST", f"/api/rooms/{path}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    check(client("match", {"template": "nothing"}, alice)[0] == 404, "matching needs a template")
+    check(client("match", {"template": "duel", "region": "Mars"}, alice)[1]["error"] == "region_not_allowed", "only the regions of the game")
+    status, body = client("match", {"template": "duel"}, alice)
+    check(status == 200 and body["waiting"] is True and body["region"] == client("regions", {}, alice)[1]["default"], f"a player waits, got {status} {body}")
+    check(client("current", {}, alice)[1]["waiting"] is True, "it knows it waits")
+    check(client("cancel", {}, alice)[1]["was"] is True and client("current", {}, alice)[1]["waiting"] is False, "it can stop waiting")
+    client("match", {"template": "duel"}, alice)
+    client("match", {"template": "duel"}, bob)
+    wait_for(lambda: (client("current", {}, alice)[1]["room"] or {}).get("template") == "duel", "two players get a room")
+    duel = client("current", {}, alice)[1]["room"]
+    check(client("current", {}, bob)[1]["room"]["id"] == duel["id"] and duel["url"] == "", "the same room for both, on this server")
+    check(join(carol, duel["id"])[1]["error"] == "not_invited", "a matched room is for its players")
+    client("match", {"template": "duel"}, carol)
+    wait_for(lambda: (client("current", {}, carol)[1]["room"] or {}).get("template") == "duel", "a lone player gets a room when the wait is over", 4)
+    check(client("current", {}, carol)[1]["room"]["id"] != duel["id"], "a room of its own")
+
+    # A template can let players open rooms, they list the ones they can join
+    check(client("create", {"template": "duel"}, alice)[1]["error"] == "players_cant_open", "players open rooms only when the template says so")
+    duel_template = next(item for item in listing()["templates"] if item["name"] == "duel")
+    check(panel("templates/save", {"templateId": duel_template["id"], "playersOpen": True})[0] == 200, "let players open rooms")
+    check(client("create", {"template": "duel", "region": "Mars"}, alice)[1]["error"] == "region_not_allowed", "a player opens rooms in the regions of the game")
+    status, body = client("create", {"template": "duel", "data": {"map": "docks"}}, alice)
+    check(status == 201 and body["room"]["template"] == "duel", f"a player opens a room, got {status} {body}")
+    opened = body["room"]["id"]
+    check(opened in [room["id"] for room in client("list", {"template": "duel"}, bob)[1]["rooms"]], "others find it")
+    check(duel["id"] not in [room["id"] for room in client("list", {"template": "duel"}, carol)[1]["rooms"]], "a room for others isn't listed")
+    check(client("list", {"region": "Mars"}, bob)[1]["rooms"] == [], "rooms of a region")
+
+    # The regions of the game, one server here
+    regions = json.loads(call("GET", f"/api/game/rooms/regions?id={game_id}", cookie=owner)[2])
+    check(regions["selected"] == [] and regions["active"] == [regions["home"]] and regions["max"] == 10, f"rooms stay in the region of the game, got {regions}")
+    check(panel("regions", {"regions": ["Mars"]})[1]["error"] == "unknown_region", "a region of the network")
+    check(panel("regions", {"regions": [regions["home"]]})[1]["active"] == [regions["home"]], "pick a region")
+    check(panel("open", {"template": "duel", "region": "Mars"})[1]["error"] == "region_not_allowed", "the panel opens rooms in them too")
+
+    # A fast room has a thread of its own and the last second of hit shapes, a shot looks back to where the target was
+    make("range", """
+local start = 0
+local ticks = 0
+local counted = 0
+local speed = 20
+
+local function x_at(at)
+  return (at - start) * speed
+end
+
+anteiku.start(function(ctx)
+  start = anteiku.room.time()
+end)
+
+anteiku.tick(function(ctx, seconds)
+  ticks += 1
+  local x = x_at(anteiku.room.time())
+  anteiku.history.record("target", {
+    body = { capsule = { vector.create(x, 0, 10), vector.create(x, 1.2, 10) }, radius = 0.4 },
+    head = { sphere = vector.create(x, 1.7, 10), radius = 0.25 },
+  })
+  anteiku.history.record("wall", { side = { box = vector.create(0, 0, 40), size = vector.create(400, 10, 1) } })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  if message.kind == "count" then
+    counted = ticks
+    anteiku.room.send(player, { counted = true })
+  elseif message.kind == "rate" then
+    anteiku.room.send(player, { ticks = ticks - counted })
+  elseif message.kind == "shoot" then
+    local now = anteiku.room.time()
+    local at = now - message.back
+    local aim = vector.create(x_at(at), message.height, 10)
+    local options = message.player and { player = player } or nil
+    local hit = anteiku.history.raycast(at, vector.create(aim.x, aim.y, 0), vector.create(0, 0, 1), 100, options)
+    local past = anteiku.history.at(at, "target")
+    anteiku.room.send(player, {
+      hit = hit and hit.id, part = hit and hit.part, distance = hit and hit.distance, rewound = hit and (now - hit.at),
+      pastX = past and past.body.capsule[1].x, aimX = aim.x,
+      near = #anteiku.history.overlap(at, aim, 0.1, { ignore = "wall" }),
+      kept = anteiku.history.newest() - anteiku.history.oldest(),
+      ping = anteiku.room.ping(player),
+    })
+  end
+end)
+""", tickRate=128)
+
+    status, body = panel("open", {"template": "range"})
+    check(status == 201, f"open a fast room, got {status} {body}")
+    fast_room = body["id"]
+    shooter = enter(alice, fast_room)
+    check(say(shooter, "hello")["status"] == 200, "the shooter is in")
+
+    def ask(message):
+        say(shooter, "message", message)
+        return event(shooter, "room.message")["data"]
+
+    # The room pings, an answer gives the player a ping in the room
+    ping = event(shooter, "room.ping")
+    check(isinstance(ping["time"], float) and abs(ping["time"] - time.time()) < 5 and ping["rtt"] is None, f"a ping carries the clock of the room, got {ping}")
+    check(say(shooter, "pong", {"time": ping["time"] + 1})["status"] == 200, "a pong for a ping that wasn't sent is ignored")
+    check(say(shooter, "pong", {"time": ping["time"]})["status"] == 200, "answer the ping")
+    second = event(shooter, "room.ping")
+    check(second["rtt"] is not None and 0 <= second["rtt"] < 1, f"the next ping knows the ping, got {second}")
+
+    check(ask({"kind": "count"})["counted"], "start counting ticks")
+    time.sleep(1)
+    rate = ask({"kind": "rate"})["ticks"]
+    check(110 <= rate <= 140, f"a room of 128 Hz keeps its rate on its own thread, got {rate} ticks in a second")
+
+    shot = ask({"kind": "shoot", "back": 0.3, "height": 0.6})
+    check(shot["hit"] == "target" and shot["part"] == "body" and abs(shot["distance"] - 9.6) < 0.05, f"a shot hits where the target was 0.3 seconds ago, got {shot}")
+    check(abs(shot["pastX"] - shot["aimX"]) < 0.3 and shot["near"] == 1 and shot["kept"] >= 0.9, f"the history knows where it was, got {shot}")
+    check(ask({"kind": "shoot", "back": 0.3, "height": 1.7})["part"] == "head", "the head is a part of its own")
+    check(ask({"kind": "shoot", "back": 0.3, "height": 3})["hit"] == "wall", "above the target the wall is hit")
+    check(ask({"kind": "shoot", "back": 0, "height": 0.6})["hit"] == "target", "a shot of now hits now")
+    held = ask({"kind": "shoot", "back": 0.9, "height": 0.6, "player": True})
+    check(held["hit"] == "wall" and held["rewound"] < 0.4 and held["ping"] is not None, f"a player can't look back further than its ping allows, got {held}")
+    shooter.socket.close()
+    check(panel("close", {"roomId": fast_room})[0] == 200, "the fast room ends and its thread with it")
+
+    # The state of a room goes to its players, each one gets only what changed, in JSON or in the binary format
+    make("board", """
+anteiku.on("join", function(ctx, player)
+  anteiku.room.state.set("players/" .. player, { hp = 100, at = vector.create(1, 2, 3) })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  local key = "players/" .. player
+  if message.kind == "hit" then
+    local me = anteiku.room.state.get(key)
+    me.hp -= message.damage
+    anteiku.room.state.set(key, me)
+  elseif message.kind == "echo" then
+    anteiku.room.send(player, { got = message.value, keys = anteiku.room.state.keys("players/"), at = anteiku.room.state.get(key).at.y })
+  end
+end)
+
+anteiku.tick(function(ctx, seconds)
+  anteiku.room.state.set("round", 1)
+end)
+""", tickRate=16)
+
+    status, body = panel("open", {"template": "board"})
+    check(status == 201, f"open a room with state, got {status} {body}")
+    board = body["id"]
+    viewer = enter(alice, board)
+    check(say(viewer, "hello")["status"] == 200, "a player of JSON is in")
+    first = event(viewer, "room.state")
+    check(first["full"] and first["set"][f"players/{alice_id}"] == {"hp": 100, "at": {"x": 1, "y": 2, "z": 3}} and first["set"]["round"] == 1, f"the whole state comes first, got {first}")
+    say(viewer, "message", {"kind": "hit", "damage": 30})
+    change = event(viewer, "room.state")
+    check(not change["full"] and change["set"] == {f"players/{alice_id}": {"hp": 70, "at": {"x": 1, "y": 2, "z": 3}}} and change["seq"] > first["seq"], f"then only what changed, got {change}")
+
+    binary = enter(bob, board)
+    calls = iter(range(1, 1000))
+
+    def packet(kind, *parts):
+        return bytes([kind]) + b"".join(parts)
+
+    def call_binary(kind, data=None):
+        number = next(calls)
+        binary.socket.sendall(binary.frame(2, packet(0x81, wire_varint(number), wire_text(kind), wire_value(data))))
+
+        while True:
+            opcode, payload = binary.read_frame()
+
+            if opcode == 2 and payload[0] == 0x91:
+                index, (got, status, reply) = 1, (None, None, None)
+                got, index = wire_read_varint(payload, index)
+                status, index = wire_read_varint(payload, index)
+                reply, index = wire_read(payload, index)
+
+                if got == number:
+                    return status, reply
+            elif opcode == 2:
+                binary.events.append(payload)
+
+    def next_binary(kind):
+        ending = time.time() + 5
+
+        while time.time() < ending:
+            payload = binary.events.pop(0) if binary.events else binary.read_frame()[1]
+
+            if payload and payload[0] == kind:
+                return payload
+
+        check(False, f"no binary packet {kind:#x}")
+
+    names = {}
+
+    def read_state(payload):
+        index = 1
+        seq, index = wire_read_varint(payload, index)
+        full = payload[index]
+        index += 9
+        count, index = wire_read_varint(payload, index)
+        defined = []
+
+        for _ in range(count):
+            number, index = wire_read_varint(payload, index)
+            name, index = wire_read_text(payload, index)
+            names[number] = name
+            defined.append(name)
+
+        count, index = wire_read_varint(payload, index)
+        changes = {}
+
+        for _ in range(count):
+            number, index = wire_read_varint(payload, index)
+            changes[names[number]], index = wire_read(payload, index)
+
+        count, index = wire_read_varint(payload, index)
+        check(index + count <= len(payload), "a state packet is whole")
+        return seq, full, defined, changes
+
+    status, reply = call_binary("hello")
+    check(status == 200 and sorted(reply["players"]) == sorted([alice_id, bob_id]), f"a binary player says hello, got {status} {reply}")
+    seq, full, defined, changes = read_state(next_binary(0x93))
+    check(full == 1 and changes[f"players/{bob_id}"] == {"hp": 100, "at": {"x": 1, "y": 2, "z": 3}} and changes[f"players/{alice_id}"]["hp"] == 70 and changes["round"] == 1,
+          f"the binary player gets the whole state with names, got {changes}")
+    binary.socket.sendall(binary.frame(2, packet(0x82, wire_value({"kind": "hit", "damage": 5}))))
+    seq, full, defined, changes = read_state(next_binary(0x93))
+    check(full == 0 and defined == [] and changes == {f"players/{bob_id}": {"hp": 95, "at": {"x": 1, "y": 2, "z": 3}}}, f"an input without a reply, then only the change by number, got {defined} {changes}")
+    binary.socket.sendall(binary.frame(2, packet(0x83, wire_varint(seq))))
+
+    call_binary("message", {"kind": "echo", "value": WireVector(4, 5, 6)})
+    echoed = next_binary(0x92)
+    name, index = wire_read_text(echoed, 1)
+    data, _ = wire_read(echoed, index)
+    check(name == "room.message" and data["got"] == {"x": 4, "y": 5, "z": 6} and data["at"] == 2 and sorted(data["keys"]) == sorted([f"players/{alice_id}", f"players/{bob_id}"]),
+          f"a vector travels both ways, got {name} {data}")
+
+    ping = next_binary(0x94)
+    sent = struct.unpack("<d", ping[1:9])[0]
+    check(abs(sent - time.time()) < 5, "a binary ping has the clock of the room")
+    binary.socket.sendall(binary.frame(2, packet(0x84, struct.pack("<d", sent))))
+    rtt = struct.unpack("<d", next_binary(0x94)[9:17])[0]
+    check(0 <= rtt < 1, f"a binary pong gives a ping, got {rtt}")
+    viewer.socket.close()
+    binary.socket.close()
+
+    # The Web SDK in the same room, it needs Node and a built SDK
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk_room.mjs")
+    built = os.path.join(os.path.dirname(script), "..", "..", "..", "SDKs", "web", "dist", "index.js")
+
+    if shutil.which("node") and os.path.exists(built):
+        board_source = json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={next(item['id'] for item in listing()['templates'] if item['name'] == 'board')}", cookie=owner)[2])["template"]["source"]
+        make("board_tcp", board_source, tickRate=16, connection={"mode": "tcp"})
+        over_tcp = panel("open", {"template": "board_tcp"})[1]["id"]
+
+        # The keys of TCP come over TLS, the certificate of the test is made for this run only
+        for room_id, base, format in ((board, BASE, "binary"), (board, BASE, "json"), (over_tcp, SECURE_BASE, "binary")):
+            run = subprocess.run(["node", script, base, key["X-Anteiku-Key"], "room.carol@example.com", room_id, format], capture_output=True, text=True, timeout=30,
+                                 env={**os.environ, "NODE_TLS_REJECT_UNAUTHORIZED": "0"})
+            check(run.returncode == 0, f"the SDK plays in {format}, got {run.stderr[-500:]}")
+            seen = json.loads(run.stdout.strip().splitlines()[-1])
+            check(seen["protocol"] == ("tcp" if room_id == over_tcp else "websocket"), f"the SDK takes the connection of the template, got {seen['protocol']}")
+            check(seen["format"] == format and seen["first"]["hp"] == 100 and seen["first"]["at"] == {"x": 1, "y": 2, "z": 3} and seen["hit"]["hp"] == 90, f"the SDK keeps the state in {format}, got {seen}")
+            check(seen["echo"]["got"] == {"x": 7, "y": 8, "z": 9} and seen["round"] == 1 and 0 <= seen["ping"] < 1 and abs(seen["clock"]) < 1, f"the SDK talks to the room in {format}, got {seen}")
+
+        check(panel("close", {"roomId": over_tcp})[0] == 200, "close the room over TCP")
+    else:
+        print("skipped the SDK in a room: no node or no SDKs/web/dist")
+
+    check(panel("close", {"roomId": board})[0] == 200, "close the room with state")
+
+    check(any(line["template"] == "arena" for line in listing()["logs"]), "rooms keep logs")
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])
+    check(usage is not None, "usage still reads")
+
+
+def test_webtransport():
+    try:
+        import asyncio
+        from aioquic.asyncio import connect
+        from aioquic.asyncio.protocol import QuicConnectionProtocol
+        from aioquic.h3.connection import H3_ALPN, H3Connection
+        from aioquic.h3.events import DatagramReceived, HeadersReceived, WebTransportStreamDataReceived
+        from aioquic.quic.configuration import QuicConfiguration
+        from aioquic.quic.events import ConnectionTerminated
+    except ImportError:
+        print("skipped WebTransport: no aioquic")
+        return
+
+    owner = new_account("wt.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for WebTransport")
+    game_id = json.loads(create_game(owner, "Browser Rooms")[2])["game"]["id"]
+    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for WebTransport")
+    session = json.loads(call("POST", "/api/players/register", {"email": "wt.player@example.com", "password": "a good password"}, extra=key)[2])
+    player = {**key, "Authorization": f"Bearer {session['token']}"}
+    player_id = session["player"]["id"]
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    status, created = panel("templates/create", {"name": "browser", "tickRate": 16, "connection": {"mode": "webtransport"}, "source": """
+anteiku.on("join", function(ctx, player)
+  anteiku.room.state.set("players/" .. player, { hp = 100 })
+end)
+
+anteiku.on("message", function(ctx, player, message)
+  local me = anteiku.room.state.get("players/" .. player)
+  me.hp -= message.damage
+  anteiku.room.state.set("players/" .. player, me)
+end)
+"""})
+    check(status == 201, f"a template of WebTransport, got {status} {created}")
+    check(panel("templates/publish", {"templateId": created["id"]})[0] == 200, "publish it")
+    room = panel("open", {"template": "browser"})[1]["id"]
+
+    def join():
+        status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=player)
+        check(status == 200, f"join for WebTransport, got {status} {text}")
+        return json.loads(text)
+
+    entry = join()
+    check(entry["room"]["connection"]["mode"] == "webtransport" and entry["webtransport"]["port"] == TLS_PORT, f"the join tells where WebTransport is, got {entry}")
+    check(re.fullmatch(r"[0-9a-f]{64}", entry["webtransport"]["certificateHash"] or ""), "a certificate a browser can pin gives its hash")
+
+    class Client(QuicConnectionProtocol):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.h3 = H3Connection(self._quic, enable_webtransport=True)
+            self.status = asyncio.get_event_loop().create_future()
+            self.stream_bytes = b""
+            self.datagrams = asyncio.Queue()
+            self.packets = asyncio.Queue()
+            self.closed = asyncio.get_event_loop().create_future()
+
+        def quic_event_received(self, event):
+            if isinstance(event, ConnectionTerminated) and not self.closed.done():
+                self.closed.set_result(True)
+
+            for item in self.h3.handle_event(event):
+                if isinstance(item, HeadersReceived) and not self.status.done():
+                    self.status.set_result(dict(item.headers).get(b":status"))
+                elif isinstance(item, WebTransportStreamDataReceived):
+                    self.stream_bytes += item.data
+
+                    while True:
+                        try:
+                            size, index = wire_quic_varint(self.stream_bytes, 0)
+                        except IndexError:
+                            break
+
+                        if len(self.stream_bytes) < index + size:
+                            break
+
+                        self.packets.put_nowait(self.stream_bytes[index:index + size])
+                        self.stream_bytes = self.stream_bytes[index + size:]
+                elif isinstance(item, DatagramReceived):
+                    self.datagrams.put_nowait(item.data)
+
+        def open_session(self, ticket):
+            self.session = self._quic.get_next_available_stream_id()
+            self.h3.send_headers(self.session, [(b":method", b"CONNECT"), (b":protocol", b"webtransport"), (b":scheme", b"https"),
+                                                (b":authority", f"127.0.0.1:{TLS_PORT}".encode()), (b":path", f"/api/rooms/webtransport?ticket={ticket}".encode())])
+            self.transmit()
+
+        def send_stream(self, packet):
+            if not hasattr(self, "stream"):
+                self.stream = self.h3.create_webtransport_stream(self.session)
+
+            self._quic.send_stream_data(self.stream, wire_quic_varint_bytes(len(packet)) + packet)
+            self.transmit()
+
+        def send_datagram(self, packet):
+            self.h3.send_datagram(self.session, packet)
+            self.transmit()
+
+    async def play():
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN, verify_mode=ssl.CERT_NONE, max_datagram_frame_size=65536)
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as stranger:
+            stranger.open_session("nothing")
+            check(await asyncio.wait_for(stranger.status, 5) == b"401", "a session needs a ticket")
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as client:
+            client.open_session(entry["ticket"])
+            check(await asyncio.wait_for(client.status, 5) == b"200", "a session opens with the ticket of the join")
+
+            client.send_stream(bytes([0x81]) + wire_varint(1) + wire_text("hello") + wire_value(None))
+            reply = await asyncio.wait_for(client.packets.get(), 5)
+            number, index = wire_read_varint(reply, 1)
+            status, index = wire_read_varint(reply, index)
+            body, _ = wire_read(reply, index)
+            check(reply[0] == 0x91 and number == 1 and status == 200 and body["players"] == [player_id], f"hello goes on the stream, got {reply[:40]}")
+
+            async def next_datagram(kind):
+                while True:
+                    packet = await asyncio.wait_for(client.datagrams.get(), 5)
+
+                    if packet[0] == kind:
+                        return packet
+
+            def read_state(packet):
+                index = 1
+                seq, index = wire_read_varint(packet, index)
+                full = packet[index]
+                index += 9
+                count, index = wire_read_varint(packet, index)
+                names = {}
+
+                for _ in range(count):
+                    number, index = wire_read_varint(packet, index)
+                    names[number], index = wire_read_text(packet, index)
+
+                count, index = wire_read_varint(packet, index)
+                changes = {}
+
+                for _ in range(count):
+                    number, index = wire_read_varint(packet, index)
+                    changes[names.get(number, number)], index = wire_read(packet, index)
+
+                return seq, full, names, changes
+
+            seq, full, names, changes = read_state(await next_datagram(0x93))
+            check(full == 1 and changes == {f"players/{player_id}": {"hp": 100}}, f"the state comes as a datagram, got {changes}")
+
+            # Without an ack the next state still names the key, a datagram may have been lost
+            client.send_datagram(bytes([0x82]) + wire_value({"damage": 10}))
+            seq, full, names, changes = read_state(await next_datagram(0x93))
+            check(changes == {f"players/{player_id}": {"hp": 90}} and names, f"an input as a datagram, the change comes with its key again, got {names} {changes}")
+
+            client.send_datagram(bytes([0x83]) + wire_varint(seq))
+            await asyncio.sleep(0.3)
+            client.send_datagram(bytes([0x82]) + wire_value({"damage": 5}))
+            seq, full, names, changes = read_state(await next_datagram(0x93))
+            check(not names and list(changes.values()) == [{"hp": 85}], f"after the ack only the number of the key, got {names} {changes}")
+
+            ping = await next_datagram(0x94)
+            client.send_datagram(bytes([0x84]) + ping[1:9])
+            rtt = struct.unpack("<d", (await next_datagram(0x94))[9:17])[0]
+            check(0 <= rtt < 1, f"a ping over datagrams, got {rtt}")
+
+            check(panel("close", {"roomId": room})[0] == 200, "close the room of the session")
+            ending = await asyncio.wait_for(client.packets.get(), 5)
+            name, index = wire_read_text(ending, 1)
+            check(ending[0] == 0x92 and name == "room.closed", f"the player hears the end on the stream, got {ending[:30]}")
+            await asyncio.wait_for(client.closed, 5)
+
+        # The modules take WebTransport too: the key in the address and the same JSON calls as on the WebSocket
+        def module_session(client, key_value):
+            client.session = client._quic.get_next_available_stream_id()
+            client.h3.send_headers(client.session, [(b":method", b"CONNECT"), (b":protocol", b"webtransport"), (b":scheme", b"https"),
+                                                    (b":authority", f"127.0.0.1:{TLS_PORT}".encode()),
+                                                    (b":path", f"/api/webtransport?key={key_value}&module=realtime".encode())])
+            client.transmit()
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as stranger:
+            module_session(stranger, "wrong")
+            check(await asyncio.wait_for(stranger.status, 5) == b"401", "the modules need the key of the game")
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as client:
+            module_session(client, key["X-Anteiku-Key"])
+            check(await asyncio.wait_for(client.status, 5) == b"200", "a session for the modules")
+
+            for number in (1, 2):
+                client.send_stream(json.dumps({"id": number, "method": "realtime.get", "params": {"path": "nothing/here"}}).encode())
+
+            answers = [json.loads(await asyncio.wait_for(client.packets.get(), 5)) for _ in range(2)]
+            check([answer["id"] for answer in answers] == [1, 2] and all(answer["reply"]["body"].get("error") == "path_not_found" for answer in answers),
+                  f"calls of the modules go one after another and come back in order, got {answers}")
+            check("protocol" not in answers[0]["reply"], f"WebTransport is the connection the module asked for, got {answers[0]}")
+
+    check(call("POST", "/api/game/module", {"gameId": game_id, "module": "realtime", "mode": "webtransport", "delivery": "reliable", "encryption": "chacha20_poly1305",
+                                            "keyExchange": "tls"}, cookie=owner)[0] == 200, "a module asks for WebTransport")
+    asyncio.run(play())
+
+    # A real browser with the Web SDK, it needs Chromium in ANTEIKU_E2E_CHROMIUM and playwright-core in NODE_PATH
+    chrome = os.environ.get("ANTEIKU_E2E_CHROMIUM")
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webtransport_browser.cjs")
+
+    if not chrome or not shutil.which("node"):
+        print("skipped WebTransport in a browser: no ANTEIKU_E2E_CHROMIUM")
+        return
+
+    browser_room = panel("open", {"template": "browser"})[1]["id"]
+    run = subprocess.run(["node", script, chrome, BASE, key["X-Anteiku-Key"], "wt.player@example.com", browser_room], capture_output=True, text=True, timeout=60)
+    check(run.returncode == 0, f"the browser joins over WebTransport, got {run.stderr[-800:]}")
+    seen = json.loads(run.stdout.strip().splitlines()[-1])
+    check(seen["protocol"] == "webtransport" and seen["first"] == {"hp": 100} and seen["hit"] == {"hp": 90}, f"the browser keeps the state over WebTransport, got {seen}")
+    check(0 <= seen["ping"] < 1 and abs(seen["clock"]) < 1, f"the browser knows the clock of the room, got {seen}")
+    check(seen["modules"] == "webtransport" and seen["node"] is None, f"the modules of the browser move to WebTransport, got {seen}")
+    check(panel("close", {"roomId": browser_room})[0] == 200, "close the room of the browser")

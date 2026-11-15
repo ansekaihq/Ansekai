@@ -1,0 +1,373 @@
+"""The base of every run: ports, the fake Google and mail server, the calls of the panel and the servers of the network."""
+import base64
+from datetime import datetime, timezone
+import ctypes
+import email
+import email.policy
+import hashlib
+import hmac
+import http.client
+import http.server
+import json
+import os
+import re
+import socket
+import shutil
+import socketserver
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+
+
+PORT = 4100
+
+
+GOOGLE_PORT = 4101
+
+
+TLS_PORT = 4102
+
+
+TCP_PORT = 4103
+
+
+UDP_PORT = 4104
+
+
+GOSSIP_PORT = 4105
+
+
+SMTP_PORT = 4106  # A mail server of the tests, it keeps every mail it gets
+
+
+PEER_PORT = 4107  # Members call each other here over TCP and QUIC
+
+
+SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
+
+
+SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "anteiku-scylla-dev")  # Usage of the network lives in this ScyllaDB
+
+
+SCYLLA_KEYSPACE = "anteiku_test"
+
+
+WITH_SCYLLA = not os.environ.get("E2E_NO_SCYLLA")  # Without it a server keeps logs and usage for itself, the network tests need it
+
+
+BASE = f"http://127.0.0.1:{PORT}"
+
+
+SECURE_BASE = f"https://127.0.0.1:{TLS_PORT}"
+
+
+PUBLIC = "http://public.test"
+
+
+MAIN_NAME = BASE  # The others reach the main of the tests here, a member is known by the address it is reached at
+
+
+DATABASE = "anteiku_test"
+
+
+ADMIN = ["-h", "localhost", "-U", "postgres"]
+
+
+CLIENT_ID = "test-client"
+
+
+google_claims = {}
+
+
+def jwt(claims):
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    return f"e30.{payload}.signature"
+
+
+mails = []
+
+
+mails_lock = threading.Lock()
+
+
+class FakeSmtp(socketserver.StreamRequestHandler):
+    """Speaks just enough SMTP for curl and keeps what arrives."""
+
+    def reply(self, line):
+        self.wfile.write(line.encode() + b"\r\n")
+
+    def handle(self):
+        self.reply("220 tests")
+        recipients = []
+
+        while True:
+            line = self.rfile.readline()
+
+            if not line:
+                return
+
+            command = line.decode(errors="replace").strip()
+            verb = command.split(" ")[0].upper()
+
+            if verb in ("EHLO", "HELO"):
+                self.wfile.write(b"250-tests\r\n250 8BITMIME\r\n")
+            elif verb == "RCPT":
+                recipients.append(command.split("<", 1)[1].rstrip(">"))
+                self.reply("250 OK")
+            elif verb == "DATA":
+                self.reply("354 go on")
+                data = b""
+
+                while not data.endswith(b"\r\n.\r\n"):
+                    data += self.rfile.readline()
+
+                message = email.message_from_bytes(data[:-5], policy=email.policy.default)
+
+                with mails_lock:
+                    mails.append({"to": recipients[:], "kind": message["X-Anteiku-Mail"], "subject": str(message["Subject"]), "message": message})
+
+                recipients.clear()
+                self.reply("250 kept")
+            elif verb == "QUIT":
+                self.reply("221 bye")
+                return
+            else:
+                self.reply("250 OK")
+
+
+def mail_to(address, kind, seconds=10):
+    # The outbox is read every few seconds, a mail takes a moment
+    ending = time.time() + seconds
+
+    while time.time() < ending:
+        with mails_lock:
+            found = [mail for mail in mails if address in mail["to"] and mail["kind"] == kind]
+
+        if found:
+            return found[-1]
+
+        time.sleep(0.2)
+
+    return None
+
+
+def mail_text(mail):
+    return mail["message"].get_body(preferencelist=("plain",)).get_content()
+
+
+class FakeGoogle(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+
+        if form.get("code") != ["good"] or form.get("client_secret") != ["test-secret"]:
+            self.send_response(400)
+            self.end_headers()
+            return
+
+        body = json.dumps({"id_token": jwt(google_claims)}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+opener = urllib.request.build_opener(NoRedirect)
+
+
+tls_context = ssl.create_default_context()
+
+
+tls_context.check_hostname = False
+
+
+tls_context.verify_mode = ssl.CERT_NONE
+
+
+def call(method, path, body=None, cookie=None, content_type="application/json", extra=None, base=BASE):
+    data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
+    headers = {}
+
+    if data is not None and content_type:
+        headers["Content-Type"] = content_type
+
+    if cookie:
+        headers["Cookie"] = cookie
+
+    headers.update(extra or {})
+
+    request = urllib.request.Request(base + path, data=data, method=method, headers=headers)
+    active = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=tls_context)) if base == SECURE_BASE else opener
+
+    try:
+        response = active.open(request, timeout=5)
+    except urllib.error.HTTPError as error:
+        response = error
+
+    text = response.read().decode()
+
+    return response.status if hasattr(response, "status") else response.code, response.headers, text
+
+
+def session_cookie(headers):
+    for value in headers.get_all("Set-Cookie") or []:
+        match = re.match(r"(anteiku_session=[0-9a-f]+);", value)
+
+        if match:
+            return match.group(1)
+
+
+# The test that runs now, a failure names it
+running = {"test": ""}
+
+
+def check(condition, name):
+    if not condition:
+        print(f"FAILED in {running['test']}: {name}" if running["test"] else f"FAILED: {name}")
+        sys.exit(1)
+
+
+def wait_for_server(port=PORT):
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            return
+        except OSError:
+            time.sleep(0.05)
+
+    check(False, "server starts")
+
+
+def new_account(email):
+    status, headers, text = call("POST", "/api/auth/register", {"email": email, "password": "a good password"})
+    check(status == 201, f"register for games, got {status} {text}")
+
+    return session_cookie(headers)
+
+
+def give_plan(cookie, plan):
+    # Payments live on a page of the frontend, a test gives the plan the way the admin of the server does
+    user = json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["id"]
+    subprocess.run(["psql", *ADMIN, DATABASE, "-c", f"UPDATE users SET plan = '{plan}', account_revision = account_revision + 1 WHERE id = '{user}'"],
+                   check=True, capture_output=True)
+    return 200
+
+
+def create_game(cookie, name):
+    return call("POST", "/api/games", {"name": name}, cookie=cookie)
+
+
+def game_detail(cookie, game_id):
+    return json.loads(call("GET", f"/api/game?id={game_id}", cookie=cookie)[2])["game"]
+
+
+def set_auth(owner, game_id, **settings):
+    body = {"gameId": game_id, "module": "auth", "mode": "http", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls", **settings}
+    check(call("POST", "/api/game/module", body, cookie=owner)[0] == 200, "save auth settings")
+
+
+def sql_count(text):
+    return subprocess.run(["psql", *ADMIN, DATABASE, "-Atc", text], check=True, capture_output=True, text=True).stdout.strip()
+
+
+NODE_DATABASES = ["anteiku_test_node1", "anteiku_test_node2"]
+
+
+server_environment = {}
+
+
+def start_node(index, **values):
+    # Another server on its own ports and database, the main of the tests is the seed
+    port = PORT + 10 * (index + 1)
+    files = tempfile.TemporaryDirectory()
+    subprocess.run(["dropdb", *ADMIN, "--if-exists", NODE_DATABASES[index]], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["createdb", *ADMIN, NODE_DATABASES[index]], check=True)
+
+    environment = {**server_environment,
+                   "DATABASE_URL": f"postgresql://postgres@localhost:5432/{NODE_DATABASES[index]}",
+                   "ANTEIKU_PORT": str(port),
+                   "ANTEIKU_TLS_CERT": "",
+                   "ANTEIKU_TCP_PORT": str(port + 3),
+                   "ANTEIKU_UDP_PORT": str(port + 4),
+                   "ANTEIKU_GOSSIP_PORT": str(port + 5),
+                   "ANTEIKU_PEER_PORT": str(port + 6),
+                   "ANTEIKU_STORAGE_PATH": files.name,
+                   "ANTEIKU_CACHE_PATH": f"{files.name}/cache",
+                   **values}
+    process = subprocess.Popen([sys.argv[1]], env=environment)
+    process.files = files
+    process.environment = environment
+    wait_for_node(port)
+
+    return process, f"http://127.0.0.1:{port}"
+
+
+def wait_for_node(port):
+    # A port that takes connections isn't enough, the server must answer
+    for _ in range(100):
+        try:
+            if call("GET", "/api/site", base=f"http://127.0.0.1:{port}")[0] == 200:
+                return
+        except OSError:
+            pass
+
+        time.sleep(0.05)
+
+    check(False, "the node starts")
+
+
+def stop_node(process):
+    process.terminate()
+    process.wait()
+
+
+def node_sql(text):
+    return subprocess.run(["psql", *ADMIN, "-d", NODE_DATABASES[0], "-tAc", text], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def main_sql(text):
+    return subprocess.run(["psql", *ADMIN, "-d", DATABASE, "-tAc", text], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def cql(statement):
+    command = ["docker", "exec", SCYLLA_CONTAINER, "cqlsh", "-e", statement]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def scylla_rows(statement):
+    # cqlsh prints a table, the rows are the lines between the dashes and the count
+    lines = cql(statement).splitlines()
+    start = next(index for index, line in enumerate(lines) if line.startswith("-"))
+    return [[part.strip() for part in line.split("|")] for line in lines[start + 1:] if line.strip() and not line.startswith("(")]
+
+
+def start_node_again(process, index):
+    # The same database and folder, only the process is new
+    port = PORT + 10 * (index + 1)
+    restarted = subprocess.Popen(process.args, env=process.environment)
+    restarted.files = process.files
+    restarted.environment = process.environment
+    wait_for_node(port)
+
+    return restarted, f"http://127.0.0.1:{port}"

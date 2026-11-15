@@ -5,7 +5,7 @@ const path = require("node:path");
 const { chromium } = require("playwright-core");
 
 const [chrome, url, gameKey, email, roomId] = process.argv.slice(2);
-const dist = path.join(__dirname, "..", "..", "SDKs", "web", "dist");
+const dist = path.join(__dirname, "..", "..", "..", "SDKs", "web", "dist");
 
 (async () => {
   const browser = await chromium.launch({ executablePath: chrome });

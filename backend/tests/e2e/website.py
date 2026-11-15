@@ -1,0 +1,293 @@
+"""The site: setup, the admin side, the docs and pre-registration."""
+import base64
+from datetime import datetime, timezone
+import ctypes
+import email
+import email.policy
+import hashlib
+import hmac
+import http.client
+import http.server
+import json
+import os
+import re
+import socket
+import shutil
+import socketserver
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from harness import *  # noqa: F401,F403
+from clients import *  # noqa: F401,F403
+from wire import *  # noqa: F401,F403
+
+
+def test_site():
+    remote = {"X-Anteiku-Client": "203.0.113.7"}  # What the frontend says when a visitor came from the internet
+
+    def site(extra=None):
+        status, _, text = call("GET", "/api/site", extra=extra)
+        return status, json.loads(text) if text else {}
+
+    status, body = site()
+    check(status == 200 and body["setup"] is False and body["local"] is True, "a new server waits for its setup")
+    check(site(remote)[1] == {"setup": False, "local": False, "public": False}, "the internet only learns that the site is closed")
+    check(call("POST", "/api/players/register", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Anteiku-Key": "x"})[0] == 404, "not even the API of games")
+    check(site({"X-Anteiku-Client": "127.0.0.1"})[1]["local"] is True, "this machine through the frontend")
+
+    def setup(body, extra=None):
+        status, headers, text = call("POST", "/api/setup", body, extra=extra)
+        return status, headers, json.loads(text) if text else {}
+
+    good = {"username": "root", "password": "a good password", "language": "tr", "public": False, "landing": False}
+    check(setup(good, remote)[0] == 404, "the setup only works from this machine")
+    check(setup({**good, "username": "a b"})[2].get("error") == "invalid_username", "a bad username")
+    check(setup({**good, "password": "short"})[2].get("error") == "invalid_password", "a short password")
+    check(setup({**good, "language": "de"})[0] == 400, "an unknown language")
+    check(setup({**good, "unlimited": "yes"})[0] == 400, "unlimited is a boolean")
+
+    status, headers, body = setup(good)
+    admin = session_cookie(headers)
+    path = body["user"]["adminPath"]
+    check(status == 201 and body["user"]["isAdmin"] is True and re.fullmatch(r"[0-9a-f]{16}", path) and admin, "the setup makes the admin and signs it in")
+    check(setup({**good, "username": "again"})[0] == 404, "the setup happens once")
+
+    status, body = site()
+    check(body["setup"] is True and body["language"] == "tr" and body["public"] is False and body["landing"] is False, "the choices of the setup")
+
+    # A private site keeps its panel on this machine and its games open
+    check(call("GET", "/api/games", extra=remote)[0] == 404, "the panel is hidden from the internet")
+    check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"}, extra=remote)[0] == 404, "so is its sign in")
+    check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Anteiku-Key": "nothing"})[0] == 401, "games still reach their API")
+    check(site(remote)[1] == {"setup": True, "local": False, "public": False}, "a private site tells a stranger nothing more")
+
+    # The admin side is a missing page unless everything is right
+    def state(cookie=admin, header=path, extra=None):
+        return call("GET", "/api/admin/state", cookie=cookie, extra={**({"X-Anteiku-Admin": header} if header else {}), **(extra or {})})[0]
+
+    user = new_account("site.user@example.com")
+    check(state() == 200, "the admin opens its side")
+    check(state(header=None) == 404, "without the path it is missing")
+    check(state(header="0" * 16) == 404, "a wrong path is missing")
+    check(state(cookie=None) == 404, "without a session it is missing")
+    check(state(cookie=user) == 404, "another account sees it missing")
+    check(state(extra=remote) == 404, "and the internet can't reach a private panel")
+
+    def settings(**values):
+        body = {"public": False, "landing": False, "signIn": True, "signUp": True, "language": "tr", **values}
+        return call("POST", "/api/admin/settings", body, cookie=admin, extra={"X-Anteiku-Admin": path})[0]
+
+    check(call("POST", "/api/admin/settings", {"public": True}, cookie=user, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin changes settings")
+    check(settings(language="xx") == 400, "a bad setting")
+
+    # Open source: the owner of a server can lift every limit for everyone, plans and the bill go away
+    me = lambda: json.loads(call("GET", "/api/auth/me", cookie=user)[2])["user"]
+    check(me()["plan"] == "solo" and site()[1]["unlimited"] is False, "plans work as usual first")
+    check(settings(unlimited="yes") == 400, "unlimited is a boolean")
+    check(settings(unlimited=True) == 200, "everyone unlimited")
+    check(site()[1]["unlimited"] is True and me()["plan"] == "unlimited" and me()["gameLimit"] is None, "every account has no limit")
+    status, _, text = call("POST", "/api/plan", {"plan": "studio"}, cookie=user)
+    check(status == 403 and json.loads(text)["error"] == "plans_off", "there is no plan to change")
+    check(all(create_game(user, f"Free {index}")[0] == 201 for index in range(3)), "more games than a free plan has")
+    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "unlimited"}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] == 400,
+          "nobody gets the unlimited plan for good")
+    check(settings() == 200 and me()["plan"] == "unlimited", "a setting left out stays as it is")
+    check(settings(unlimited=False) == 200 and me()["plan"] == "solo", "plans again")
+    status, _, text = call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=admin, extra={"X-Anteiku-Admin": path})
+    check(status == 200 and json.loads(text)["user"]["plan"] == "live" and me()["plan"] == "live", "the admin gives a plan without paying")
+    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=user, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin gives plans")
+    check(call("POST", "/api/plan", {"plan": "solo"}, cookie=user)[0] == 409, "a cheaper plan changes by itself, when the games fit")
+    check(settings(signIn=False, signUp=False) == 200, "close signing in and new accounts")
+    status, _, text = call("POST", "/api/auth/login", {"email": "site.user@example.com", "password": "a good password"})
+    check(status == 403 and json.loads(text)["error"] == "login_disabled", "nobody else signs in")
+    check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"})[0] == 200, "the admin always can, with its name")
+    check(json.loads(call("POST", "/api/auth/register", {"email": "new@example.com", "password": "a good password"})[2])["error"] == "signup_disabled", "no new accounts")
+    check(settings(public=True, landing=True) == 200, "open the site")
+    check(call("GET", "/api/games", extra=remote)[0] == 401, "the internet reaches the panel now")
+
+    content = {"tr": {"hero": {"visible": True, "title": "Merhaba"}, "faq": {"visible": False}}}
+    check(call("POST", "/api/admin/content", {"content": content}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] == 200, "save the landing page")
+    check(site()[1]["content"] == content, "the site hands out the content")
+    check(call("POST", "/api/admin/content", {"content": {"x": "y" * 130000}}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] in (413, 431), "content has a size")
+    check(json.loads(call("GET", "/api/auth/me", cookie=user)[2])["user"].get("adminPath") is None, "only the admin learns the path")
+
+    # Everything the setup asked can change later, but the admin account
+    def change_setup(cookie=admin, **values):
+        body = {"language": "tr", "public": True, "landing": True, "region": "Default", "name": MAIN_NAME, **values}
+        status, _, text = call("POST", "/api/admin/setup", body, cookie=cookie, extra={"X-Anteiku-Admin": path})
+        return status, json.loads(text) if text else {}
+
+    def admin_view():
+        return json.loads(call("GET", "/api/admin/state", cookie=admin, extra={"X-Anteiku-Admin": path})[2])
+
+    view = admin_view()
+    check(view["region"] == "Default" and view["nodeName"] == MAIN_NAME and view["nameLocked"] is False, "the admin sees the region and the name of the server")
+    check(change_setup(cookie=user)[0] == 404, "only the admin changes the setup")
+    check(change_setup(region="<b>")[1].get("error") == "invalid_region", "a region is a plain name")
+    check(change_setup(name="bad name")[1].get("error") == "invalid_name", "so is the name")
+
+    games_here = main_sql(f"SELECT count(*) FROM games WHERE home = '{MAIN_NAME}'")
+    check(change_setup(region="Türkiye", language="en", public=False, landing=False)[0] == 200, "a new region and the other choices")
+    check(site()[1]["language"] == "en" and site()[1]["public"] is False and site()[1]["landing"] is False, "the site follows them")
+    check(admin_view()["region"] == "Türkiye" and main_sql(f"SELECT count(*) FROM games WHERE home = '{MAIN_NAME}' AND region = 'Türkiye'") == games_here,
+          "the games of the server take the new name of its region")
+
+    check(change_setup(name="http://renamed.test")[0] == 200 and admin_view()["nodeName"] == "http://renamed.test", "a server alone renames itself")
+    check(main_sql("SELECT count(*) FROM games WHERE home = 'http://renamed.test'") == games_here, "its games follow the name")
+    check(change_setup()[0] == 200 and admin_view()["nodeName"] == MAIN_NAME and admin_view()["region"] == "Default", "and everything goes back")
+
+    return admin, path
+
+
+def test_docs(admin, path):
+    head = {"X-Anteiku-Admin": path}
+
+    def change(action, body, cookie=admin, extra=head):
+        status, _, text = call("POST", f"/api/admin/docs/{action}", body, cookie=cookie, extra=extra)
+        return status, json.loads(text) if text else {}
+
+    def admin_list():
+        return json.loads(call("GET", "/api/admin/docs", cookie=admin, extra=head)[2])["docs"]
+
+    def public_list():
+        return json.loads(call("GET", "/api/docs")[2])["docs"]
+
+    # The first set comes with the server and is public
+    slugs = [doc["slug"] for doc in public_list()]
+    check(slugs[:3] == ["introduction", "getting-started", "how-it-works"] and {"rooms", "player-data", "errors"} <= set(slugs), f"the first docs, got {slugs}")
+    check(not {"admin-side", "writing-docs", "installing", "configuration", "cluster"} & set(slugs), "pages for whoever runs the server are drafts")
+    check({"admin-side", "configuration"} <= {doc["slug"] for doc in admin_list()}, "the admin still has them")
+    status, _, text = call("GET", "/api/docs/page?slug=rooms")
+    check(status == 200 and json.loads(text)["doc"]["body"].startswith("# Rooms") and json.loads(text)["doc"]["section"] == "Server code", "a public page")
+    check(call("GET", "/api/docs/page?slug=nothing")[0] == 404, "a page that isn't there")
+
+    # Only the admin writes them
+    stranger = new_account("docs.stranger@example.com")
+    check(change("create", {"slug": "x", "title": "X"}, cookie=stranger)[0] == 404, "the admin side is hidden from others")
+    check(change("create", {"slug": "x", "title": "X"}, extra={})[0] == 404, "and needs its path")
+    check(call("GET", "/api/admin/docs", cookie=admin)[0] == 404, "the list too")
+    check(change("create", {"slug": "Bad Slug", "title": "X"})[1]["error"] == "invalid_slug", "a slug is small letters, digits and dashes")
+    check(change("create", {"slug": "a--b", "title": "X"})[1]["error"] == "invalid_slug", "single dashes")
+    check(change("create", {"slug": "fine", "title": ""})[1]["error"] == "invalid_title", "a title")
+    check(change("create", {"slug": "rooms", "title": "Again"})[1]["error"] == "slug_taken", "a slug is once")
+
+    status, body = change("create", {"slug": "matchmaking", "title": "Matchmaking", "section": "Start"})
+    check(status == 201, f"create a doc, got {status} {body}")
+    created = body["id"]
+    order = [doc["slug"] for doc in admin_list()]
+    check(order.index("matchmaking") == order.index("how-it-works") + 1, f"a new doc goes to the end of its section, got {order}")
+    check("matchmaking" not in [doc["slug"] for doc in public_list()], "a new doc is a draft")
+
+    detail = json.loads(call("GET", f"/api/admin/doc?id={created}", cookie=admin, extra=head)[2])["doc"]
+    check(detail["body"] == "# Matchmaking\n\n" and detail["published"] is False, "it starts with its title")
+    save = {"id": created, "slug": "matching", "title": "Matching", "section": "Start", "body": "# Matching\n\nPlayers wait in line.", "published": True}
+    check(change("save", save)[0] == 200, "save and publish")
+    check(change("save", {**save, "slug": "rooms"})[1]["error"] == "slug_taken", "a saved slug is once too")
+    check(change("save", {**save, "body": "x" * 125000})[0] == 413, "a body has a size")
+    check(json.loads(call("GET", "/api/docs/page?slug=matching")[2])["doc"]["body"].endswith("Players wait in line."), "the docs site sees it")
+    check(change("save", {**save, "body": "x" * 100000})[0] == 200, "a long page fits")
+
+    check(change("move", {"id": created, "direction": "up"})[0] == 200, "move it up")
+    order = [doc["slug"] for doc in admin_list()]
+    check(order.index("matching") == order.index("how-it-works") - 1, f"it went up one place, got {order}")
+    check(change("move", {"id": created, "direction": "sideways"})[0] == 400, "up or down")
+    check(change("delete", {"id": created})[0] == 200 and "matching" not in [doc["slug"] for doc in admin_list()], "delete it")
+    check(change("delete", {"id": created})[0] == 404, "once")
+
+
+def test_pre_registration(admin, path):
+    head = {"X-Anteiku-Admin": path}
+
+    def site():
+        return json.loads(call("GET", "/api/site")[2])
+
+    def settings(**values):
+        now = site()
+        body = {key: now[key] for key in ("public", "landing", "signIn", "signUp", "language")}
+        return call("POST", "/api/admin/settings", {**body, **values}, cookie=admin, extra=head)[0]
+
+    def register(email, password="a good password", name="Waiting One"):
+        status, headers, text = call("POST", "/api/auth/register", {"email": email, "password": password, "displayName": name})
+        return status, json.loads(text) if text else {}, headers
+
+    def login(email, password="a good password"):
+        status, _, text = call("POST", "/api/auth/login", {"email": email, "password": password})
+        return status, json.loads(text) if text else {}
+
+    def requests(status="pending"):
+        status_code, _, text = call("GET", f"/api/admin/pre-registrations?status={status}", cookie=admin, extra=head)
+        return json.loads(text) if status_code == 200 else None
+
+    def decide(request_id, decision, cookie=admin, extra=head):
+        status, _, text = call("POST", "/api/admin/pre-registrations/decide", {"id": request_id, "decision": decision}, cookie=cookie, extra=extra)
+        return status, json.loads(text) if text else {}
+
+    check(site()["preRegistration"] is False and settings(signIn=True, signUp=True) == 200, "pre-registration starts off")
+    check(settings(preRegistration="yes") == 400, "pre-registration is a boolean")
+    check(settings(preRegistration=True) == 200 and site()["preRegistration"] is True, "turn pre-registration on")
+    check(settings() == 200 and site()["preRegistration"] is True, "a setting left out stays")
+
+    # A sign up only leaves a request, nobody is signed in
+    status, body, headers = register("wait.one@example.com")
+    check(status == 202 and body["preRegistration"] == {"email": "wait.one@example.com", "status": "pending"} and "Set-Cookie" not in headers, f"a sign up waits, got {status} {body}")
+    check(register("wait.one@example.com", name="Again")[0] == 202, "asking again only waits")
+    check(mail_to("wait.one@example.com", "pre_registered") is not None, "a pre-registration is told")
+    check(register("bad", )[0] == 400 and register("short@example.com", password="x")[0] == 400, "the form is checked like a sign up")
+    check(login("wait.one@example.com") == (403, {"error": "pre_registration_pending"}), "the one who asked learns that it waits")
+    check(login("wait.one@example.com", "wrong password")[1]["error"] == "invalid_credentials", "a wrong password learns nothing")
+    check(register("site.user@example.com")[1].get("error") == "email_taken", "an account that is there")
+
+    # Only the admin sees and decides
+    check(call("GET", "/api/admin/pre-registrations", cookie=admin)[0] == 404, "the list needs the path of the admin side")
+    listed = requests()
+    check(listed["counts"]["pending"] == 1 and [(item["email"], item["displayName"], item["method"]) for item in listed["requests"]] == [("wait.one@example.com", "Again", "email")],
+          f"the admin sees the request, got {listed}")
+    first = listed["requests"][0]["id"]
+    register("wait.two@example.com", name="Waiting Two")
+    second = next(item["id"] for item in requests()["requests"] if item["email"] == "wait.two@example.com")
+    check(decide(first, "maybe")[0] == 400 and decide("00000000-0000-0000-0000-000000000000", "approve")[0] == 404, "a decision is approve or reject")
+    check(decide(first, "approve", extra={})[0] == 404, "only the admin decides")
+
+    # Letting in makes the account with the password of the form
+    check(decide(first, "approve")[0] == 200, "approve")
+    check(mail_to("wait.one@example.com", "pre_approved") is not None, "approval is told")
+    status, body = login("wait.one@example.com")
+    check(status == 200 and body["user"]["displayName"] == "Again", f"the account opens with its own password, got {status} {body}")
+    check(requests("approved")["requests"][0]["email"] == "wait.one@example.com" and requests()["counts"]["approved"] == 1, "it moves to approved")
+    check(decide(first, "reject")[1].get("error") == "already_approved", "an account that is in stays in")
+
+    # Turning away keeps the request so it can't ask again, the admin can still change its mind
+    check(decide(second, "reject")[0] == 200, "reject")
+    check(mail_to("wait.two@example.com", "pre_rejected") is not None, "a rejection is told")
+    check(login("wait.two@example.com") == (403, {"error": "pre_registration_rejected"}), "the one turned away learns it")
+    check(register("wait.two@example.com")[1].get("error") == "pre_registration_rejected", "and can't ask again")
+    check(decide(second, "approve")[0] == 200 and login("wait.two@example.com")[0] == 200, "the admin changes its mind")
+
+    # The admin gives a plan and holds an account, the owner hears both
+    user_id = login("wait.one@example.com")[1]["user"]["id"]
+    check(call("POST", "/api/admin/users/plan", {"userId": user_id, "plan": "studio"}, cookie=admin, extra=head)[0] == 200, "give a plan")
+    check(mail_to("wait.one@example.com", "plan_changed") is not None, "a new plan is told")
+    check(call("POST", "/api/admin/users/hold", {"userId": user_id, "status": "suspended", "days": 3, "reason": "checking"}, cookie=admin, extra=head)[0] == 200, "hold it")
+    held = mail_to("wait.one@example.com", "account_held")
+    check(held is not None and "checking" in mail_text(held), "a hold is told with its reason")
+    check(call("POST", "/api/admin/users/hold", {"userId": user_id, "status": "active", "days": None, "reason": ""}, cookie=admin, extra=head)[0] == 200, "lift it")
+    check(mail_to("wait.one@example.com", "account_released") is not None, "and so is the end of it")
+
+    # Off again, sign ups make accounts at once
+    check(settings(preRegistration=False) == 200, "turn pre-registration off")
+    status, _, headers = register("open.again@example.com")
+    check(status == 201 and "Set-Cookie" in headers, "a sign up makes an account again")

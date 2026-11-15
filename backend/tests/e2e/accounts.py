@@ -1,0 +1,211 @@
+"""Accounts of the panel: sign up and in, mails, Google, and requests that try to break in."""
+import base64
+from datetime import datetime, timezone
+import ctypes
+import email
+import email.policy
+import hashlib
+import hmac
+import http.client
+import http.server
+import json
+import os
+import re
+import socket
+import shutil
+import socketserver
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from harness import *  # noqa: F401,F403
+from clients import *  # noqa: F401,F403
+from wire import *  # noqa: F401,F403
+
+
+def test_mails():
+    # Mails to an account: the sign up, every sign in, games and changes of how players sign in
+    address = "mail.owner@example.com"
+    status, headers, _ = call("POST", "/api/auth/register", {"email": address, "password": "a good password", "displayName": "Mira"})
+    owner = session_cookie(headers)
+    check(status == 201, "an account for mails")
+    welcome = mail_to(address, "welcome")
+    check(welcome is not None and welcome["subject"] == "Welcome to Anteiku", f"a welcome mail, got {welcome and welcome['subject']}")
+    message = welcome["message"]
+    check(message["From"] == "Anteiku <no-reply@anteiku.test>" and message["Reply-To"] == "support@anteiku.test", "it comes from the address of the config")
+    check("Hi Mira," in mail_text(welcome) and "Open the panel" in mail_text(welcome) and "Open the panel" in message.get_body(preferencelist=("html",)).get_content(), "text and HTML")
+    pictures = [part for part in message.walk() if part["Content-ID"]]
+    html = message.get_body(preferencelist=("html",)).get_content()
+    check({part["Content-ID"] for part in pictures} == {"<logo@anteiku>"} and "cid:logo@anteiku" in html and "/mail/" not in html,
+          "the pictures travel inside the mail")
+
+    # The frontend tells the address of its visitor, this machine before the setup
+    call("POST", "/api/auth/login", {"email": address, "password": "a good password"}, extra={"X-Anteiku-Client": "127.0.0.9"})
+    signed = mail_to(address, "signed_in")
+    check(signed is not None and "127.0.0.9" in mail_text(signed), f"a sign in is told with the address the frontend saw, got {signed and mail_text(signed)}")
+    check(call("POST", "/api/auth/login", {"email": address, "password": "wrong password"})[0] == 401, "a wrong password")
+
+    game_id = json.loads(create_game(owner, "Mail Game")[2])["game"]["id"]
+    created = mail_to(address, "game_created")
+    check(created is not None and created["subject"] == "Mail Game is ready", "a new game is told")
+    call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)
+    changed = mail_to(address, "security_changed")
+    check(changed is not None and "Guest was turned on" in mail_text(changed), f"a change of sign in is told, got {changed and mail_text(changed)}")
+    call("POST", "/api/game/tokens", {"gameId": game_id, "type": "jwt_hs256", "days": 7}, cookie=owner)
+    ending = time.time() + 10
+
+    while time.time() < ending and not any(mail["kind"] == "security_changed" and "7 days" in mail_text(mail) for mail in list(mails)):
+        time.sleep(0.2)
+
+    check(any(mail["kind"] == "security_changed" and "7 days" in mail_text(mail) for mail in list(mails)), "so is a change of tokens")
+    call("POST", "/api/game/delete", {"gameId": game_id, "name": "Mail Game"}, cookie=owner)
+    deleted = mail_to(address, "game_deleted")
+    check(deleted is not None and "Gone for good on" in mail_text(deleted), "a deleted game is told with the day it goes")
+
+
+def test_accounts():
+    email = "player@example.com"
+    password = "a good password"
+
+    status, headers, text = call("POST", "/api/auth/register", {"email": "Player@Example.com", "password": password, "displayName": "Player"})
+    check(status == 201, "register")
+    check(json.loads(text)["user"]["email"] == email, "email is normalized")
+    check("HttpOnly" in headers["Set-Cookie"] and "SameSite=Lax" in headers["Set-Cookie"], "cookie flags")
+    cookie = session_cookie(headers)
+
+    check(call("GET", "/api/auth/me", cookie=cookie)[0] == 200, "session works")
+    check(call("GET", "/api/auth/me")[0] == 401, "no cookie")
+    check(call("GET", "/api/auth/me", cookie="anteiku_session=" + "0" * 64)[0] == 401, "unknown token")
+
+    status, _, text = call("POST", "/api/auth/register", {"email": email, "password": password})
+    check(status == 409 and "email_taken" in text, "email is unique")
+
+    check(call("POST", "/api/auth/register", {"email": "bad", "password": password})[0] == 400, "bad email")
+    check(call("POST", "/api/auth/register", {"email": "b@example.com", "password": "short"})[0] == 400, "short password")
+    check(call("POST", "/api/auth/register", {"email": "c@example.com", "password": "x" * 129})[0] == 400, "long password")
+    check(call("POST", "/api/auth/login", {"email": email}, content_type="text/plain")[0] == 400, "forms of other sites")
+
+    wrong = call("POST", "/api/auth/login", {"email": email, "password": "wrong password"})
+    missing = call("POST", "/api/auth/login", {"email": "nobody@example.com", "password": password})
+    check(wrong[0] == 401 and missing[0] == 401 and wrong[2] == missing[2], "login errors look the same")
+
+    status, headers, _ = call("POST", "/api/auth/login", {"email": email, "password": password})
+    check(status == 200, "login")
+    second = session_cookie(headers)
+    check(second != cookie, "every login has its own session")
+
+    status, headers, _ = call("POST", "/api/auth/logout", cookie=second)
+    check(status == 200 and "Max-Age=0" in headers["Set-Cookie"], "logout")
+    check(call("GET", "/api/auth/me", cookie=second)[0] == 401, "session is closed")
+    check(call("GET", "/api/auth/me", cookie=cookie)[0] == 200, "other session stays")
+
+
+def test_cors():
+    status, headers, _ = call("OPTIONS", "/api/players/login")
+    check(status == 204, "preflight answers")
+    check(headers["Access-Control-Allow-Origin"] == "*", "preflight allows browser games")
+    check("X-Anteiku-Key" in headers["Access-Control-Allow-Headers"], "preflight allows the key")
+    check("Authorization" in headers["Access-Control-Allow-Headers"], "preflight allows the token")
+    check("X-Anteiku-Protocol" in headers["Access-Control-Expose-Headers"], "browser games can read the road")
+
+    status, headers, _ = call("POST", "/api/players/login", {})
+    check(status == 401 and headers["Access-Control-Allow-Origin"] == "*", "errors reach browser games too")
+
+    check(call("GET", "/api/players/me", extra={"X-Anteiku-Key": "wrong"})[1]["Access-Control-Allow-Origin"] == "*", "get has cors")
+    check("Access-Control-Allow-Origin" not in call("GET", "/api/auth/me")[1], "the panel stays closed to other sites")
+
+
+def test_sql_injection():
+    text = "' OR 1=1; DROP TABLE users; --"
+
+    check(call("POST", "/api/auth/login", {"email": f"{text}@example.com", "password": "x" * 8})[0] == 401, "injection")
+    check(call("GET", "/api/auth/me")[0] == 401, "tables are still there")
+
+
+def google_callback(state, code="good", cookie=None):
+    query = urllib.parse.urlencode({"state": state, "code": code})
+
+    return call("GET", f"/api/auth/google/callback?{query}", cookie=cookie if cookie is not None else f"anteiku_oauth_state={state}")
+
+
+def test_google():
+    status, headers, _ = call("GET", "/api/auth/google")
+    location = headers["Location"]
+    check(status == 302 and location.startswith("https://accounts.google.com/"), "google redirect")
+    check(f"redirect_uri={urllib.parse.quote(PUBLIC, safe='')}" in location, "redirect uri")
+
+    state = re.search(r"state=([0-9a-f]+)", location).group(1)
+    check(f"anteiku_oauth_state={state}" in headers["Set-Cookie"], "state cookie")
+
+    now = int(time.time())
+    google_claims.clear()
+    google_claims.update(iss="https://accounts.google.com", aud=CLIENT_ID, exp=now + 600, sub="g-1", email="G@Example.com", email_verified=True, name="Google User")
+
+    status, headers, _ = google_callback(state)
+    check(status == 302 and headers["Location"] == PUBLIC + "/dashboard", "google login")
+    cookie = session_cookie(headers)
+    status, _, text = call("GET", "/api/auth/me", cookie=cookie)
+    check(status == 200 and json.loads(text)["user"]["displayName"] == "Google User", "google session")
+
+    status, headers, _ = google_callback(state)
+    check(session_cookie(headers) and call("GET", "/api/auth/me", cookie=session_cookie(headers))[2] == text, "second login finds the account")
+
+    def refused(name, **change):
+        google_claims.update(change)
+        status, headers, _ = google_callback(state)
+        check(status == 302 and "error=google_failed" in headers["Location"] and not session_cookie(headers), name)
+
+    status, headers, _ = google_callback(state, cookie="anteiku_oauth_state=other")
+    check("error=google_failed" in headers["Location"], "stolen state")
+    status, headers, _ = google_callback(state, code="bad")
+    check("error=google_failed" in headers["Location"], "bad code")
+
+    good = dict(google_claims)
+    refused("other audience", aud="someone-else")
+    google_claims.update(good)
+    refused("expired token", exp=now - 10)
+    google_claims.update(good)
+    refused("unverified email", email_verified=False)
+    google_claims.update(good)
+    refused("other issuer", iss="https://evil.example.com")
+    google_claims.update(good)
+
+    # A Google account must not join a password account that nobody proved to own
+    call("POST", "/api/auth/register", {"email": "owner@example.com", "password": "a good password"})
+    google_claims.update(sub="g-2", email="owner@example.com")
+    status, headers, _ = google_callback(state)
+    check("error=email_taken" in headers["Location"] and not session_cookie(headers), "email taken")
+
+
+def test_order():
+    login = json.dumps({"email": "player@example.com", "password": "a good password"}).encode()
+    blocking = b"POST /api/auth/login HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: " + str(len(login)).encode() + b"\r\n\r\n" + login
+    inline = b"GET /api/hello HTTP/1.1\r\n\r\n"
+    closing = b"GET /api/hello HTTP/1.1\r\nConnection: close\r\n\r\n"
+
+    client = socket.create_connection(("127.0.0.1", PORT), timeout=5)
+    client.sendall(blocking + inline + blocking + closing)
+
+    data = b""
+    while True:
+        part = client.recv(65536)
+        if not part:
+            break
+        data += part
+
+    bodies = re.findall(rb"\r\n\r\n(\{.*?\}\}?)(?=HTTP|$)", data)
+    check(len(bodies) == 4, "four responses")
+    check(b"user" in bodies[0] and b"Hello" in bodies[1] and b"user" in bodies[2] and b"Hello" in bodies[3], "responses keep the order")

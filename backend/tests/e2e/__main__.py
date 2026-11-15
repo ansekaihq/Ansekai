@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Runs the real server against a test database, a fake Google and a fake mail server.
+
+Usage: python3 tests/e2e path/to/anteiku [suite or test ...]
+
+Without names every test runs in order. A name is a suite like rooms or a test like test_webtransport (or webtransport),
+the tests it needs run before it. E2E_ONLY=test_x picks one like a name does.
+
+Usage of the network lives in ScyllaDB, the tests use the container of a developer:
+    docker run -d --name anteiku-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+
+WebTransport needs aioquic and is skipped without it, a real browser runs too with ANTEIKU_E2E_CHROMIUM and playwright-core in NODE_PATH.
+"""
+import http.server
+import os
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+import accounts
+import connections
+import games
+import network
+import players
+import realtime
+import rooms
+import server_code
+import storage
+import usage
+import website
+from harness import (ADMIN, CLIENT_ID, DATABASE, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SMTP_PORT, TCP_PORT,
+                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, running, server_environment, wait_for_server)
+
+
+class Step:
+    """A test of the run: what it gives to the ones after it and what it needs from the ones before it."""
+
+    def __init__(self, suite, test, gives=None, needs=None):
+        self.suite = suite.__name__
+        self.test = test
+        self.name = test.__name__
+        self.gives = gives
+        self.needs = needs
+
+
+# The order of a whole run, the network goes last because its setup changes what every request sees
+PLAN = [
+    Step(accounts, accounts.test_accounts),
+    Step(accounts, accounts.test_mails),
+    Step(accounts, accounts.test_sql_injection),
+    Step(accounts, accounts.test_google),
+    Step(accounts, accounts.test_order),
+    Step(games, games.test_games),
+    Step(games, games.test_game_limit_race),
+    Step(games, games.test_modules, gives="module game"),
+    Step(games, games.test_players, needs="module game"),
+    Step(connections, connections.test_tls),
+    Step(connections, connections.test_links),
+    Step(connections, connections.test_limits),
+    Step(accounts, accounts.test_cors),
+    Step(players, players.test_tokens),
+    Step(players, players.test_player_list),
+    Step(players, players.test_guests),
+    Step(players, players.test_player_actions),
+    Step(games, games.test_sdk_access),
+    Step(players, players.test_player_data),
+    Step(realtime, realtime.test_realtime),
+    Step(usage, usage.test_usage),
+    Step(server_code, server_code.test_plugins),
+    Step(server_code, server_code.test_loops),
+    Step(server_code, server_code.test_physics),
+    Step(rooms, rooms.test_rooms),
+    Step(rooms, rooms.test_webtransport),
+    Step(connections, connections.test_exclusive_connections),
+    Step(storage, storage.test_storage),
+    Step(storage, storage.test_cache),
+    Step(server_code, server_code.test_plugin_settings),
+    Step(website, website.test_site, gives="admin"),
+    Step(website, website.test_docs, needs="admin"),
+    Step(website, website.test_pre_registration, needs="admin"),
+    Step(network, network.test_network, needs="admin"),
+]
+
+
+def pick(names):
+    """The steps of the names in the order of the plan, with the steps whose results they need."""
+    if not names:
+        return PLAN
+
+    wanted = set()
+
+    for name in names:
+        # A suite wins over a test of the same name, players is the suite and test_players the test
+        suite = "website" if name == "site" else name
+        found = [step for step in PLAN if step.suite == suite] or [step for step in PLAN if name in (step.name, step.name.removeprefix("test_"))]
+
+        if not found:
+            print(f"No suite or test named {name}, the suites are: {', '.join(sorted({step.suite for step in PLAN}))}")
+            sys.exit(2)
+
+        wanted.update(step.name for step in found)
+
+    needed = {step.needs for step in PLAN if step.name in wanted and step.needs}
+
+    return [step for step in PLAN if step.name in wanted or (step.gives and step.gives in needed)]
+
+
+def run(steps):
+    results = {}
+    total = time.monotonic()
+
+    for step in steps:
+        running["test"] = step.name
+        started = time.monotonic()
+        result = step.test(*results[step.needs]) if step.needs else step.test()
+
+        if step.gives:
+            results[step.gives] = result
+
+        print(f"  {step.name:<32} {time.monotonic() - started:6.1f} s", flush=True)
+
+    running["test"] = ""
+    print(f"ok, {len(steps)} tests in {time.monotonic() - total:.0f} s")
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        sys.exit(2)
+
+    names = sys.argv[2:] + ([os.environ["E2E_ONLY"]] if os.environ.get("E2E_ONLY") else [])
+    steps = pick(names)
+
+    subprocess.run(["dropdb", *ADMIN, "--if-exists", DATABASE], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["createdb", *ADMIN, DATABASE], check=True)
+
+    if WITH_SCYLLA:
+        cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
+
+    google = http.server.ThreadingHTTPServer(("127.0.0.1", GOOGLE_PORT), FakeGoogle)
+    threading.Thread(target=google.serve_forever, daemon=True).start()
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    smtp = socketserver.ThreadingTCPServer(("127.0.0.1", SMTP_PORT), FakeSmtp)
+    smtp.daemon_threads = True
+    threading.Thread(target=smtp.serve_forever, daemon=True).start()
+
+    environment = {
+        **os.environ,
+        "DATABASE_URL": f"postgresql://postgres@localhost:5432/{DATABASE}",
+        "ANTEIKU_PORT": str(PORT),
+        "ANTEIKU_PUBLIC_URL": PUBLIC,
+        "ANTEIKU_NODE_NAME": MAIN_NAME,
+        "GOOGLE_CLIENT_ID": CLIENT_ID,
+        "GOOGLE_CLIENT_SECRET": "test-secret",
+        "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
+        "ANTEIKU_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
+        # Mails go to the server of the tests, never to the real one a developer put in .env
+        "ANTEIKU_SMTP_HOST": "127.0.0.1",
+        "ANTEIKU_SMTP_PORT": str(SMTP_PORT),
+        "ANTEIKU_SMTP_SECURITY": "none",
+        "ANTEIKU_SMTP_USERNAME": "",
+        "ANTEIKU_SMTP_PASSWORD": "",
+        "ANTEIKU_MAIL_FROM": "Anteiku <no-reply@anteiku.test>",
+        "ANTEIKU_MAIL_REPLY_TO": "support@anteiku.test",
+    }
+
+    certificate = tempfile.TemporaryDirectory()
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+                    "-subj", "/CN=localhost", "-keyout", f"{certificate.name}/key.pem", "-out", f"{certificate.name}/cert.pem"],
+                   check=True, stderr=subprocess.DEVNULL)
+
+    environment.update({
+        "ANTEIKU_TLS_CERT": f"{certificate.name}/cert.pem",
+        "ANTEIKU_TLS_KEY": f"{certificate.name}/key.pem",
+        "ANTEIKU_TLS_PORT": str(TLS_PORT),
+        "ANTEIKU_TCP_PORT": str(TCP_PORT),
+        "ANTEIKU_UDP_PORT": str(UDP_PORT),
+        "ANTEIKU_GOSSIP_PORT": str(GOSSIP_PORT),
+        "ANTEIKU_PEER_PORT": str(PEER_PORT),
+        "ANTEIKU_INSECURE_NETWORK": "true",  # Every server of the tests is plain HTTP on this machine
+        "ANTEIKU_SCYLLA_HOSTS": "127.0.0.1" if WITH_SCYLLA else "",
+        "ANTEIKU_SCYLLA_PORT": str(SCYLLA_PORT),
+        "ANTEIKU_SCYLLA_KEYSPACE": SCYLLA_KEYSPACE,
+    })
+
+    files = tempfile.TemporaryDirectory()
+    environment["ANTEIKU_STORAGE_PATH"] = files.name
+    cache_files = tempfile.TemporaryDirectory()
+    environment["ANTEIKU_CACHE_PATH"] = cache_files.name
+    environment["ANTEIKU_CACHE_MEMORY"] = "3"  # Megabytes, small enough to fill
+
+    server_environment.update(environment)
+    server = subprocess.Popen([sys.argv[1]], env=environment)
+
+    try:
+        wait_for_server()
+        run(steps)
+    finally:
+        server.terminate()
+        server.wait()
+        google.shutdown()
+        time.sleep(0.2)
+        subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", DATABASE], stdout=subprocess.DEVNULL)
+
+        if WITH_SCYLLA:
+            cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
+
+
+if __name__ == "__main__":
+    main()

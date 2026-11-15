@@ -1576,7 +1576,8 @@ bool anteiku::rooms::close(const std::string &game_id, const std::string &room_i
             return false;
         }
 
-        anteiku::rooms::network::call(*rows.front()[0], "/api/network/rooms/close", {{"room", room_id}, {"reason", reason}});
+        // A call that doesn't arrive changes nothing, the request is in the record and the next beat carries it
+        static_cast<void>(anteiku::rooms::network::call(*rows.front()[0], "/api/network/rooms/close", {{"room", room_id}, {"reason", reason}}));
 
         return true;
     }
