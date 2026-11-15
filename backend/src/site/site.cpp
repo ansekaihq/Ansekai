@@ -46,7 +46,7 @@ constexpr std::size_t kMaxContent = 120 * 1024;
 constexpr std::size_t kAdminPathBytes = 8; // 16 letters of hex
 
 // A private site still serves the games that run on it, their clients come from everywhere
-constexpr std::size_t kMaxDocsUrl = 300;
+constexpr std::size_t kMaxDocsUrl = 300; // An address of a setting, the docs or the heartbeat
 constexpr std::array<std::string_view, 7> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket"};
 
 namespace
@@ -211,11 +211,38 @@ namespace
         body["adminPath"] = settings->admin_path;
         body["region"] = settings->region;
         body["nodeName"] = settings->node_name;
+        body["heartbeatUrl"] = settings->heartbeat_url;
 
         // The others know this server by its name, so it only changes while there are no others
         body["nameLocked"] = !anteiku::db::thread_connection().query("SELECT 1 FROM network_members WHERE name <> $1 LIMIT 1", {settings->node_name}).empty();
 
         return {.body = body.dump()};
+    }
+
+    // An address on the web of a setting, empty clears it and left out keeps the current one, nothing when it can't be one
+    std::optional<std::string> web_address(const json &body, const char *name, const std::string &current)
+    {
+        auto field = body.find(name);
+
+        if (field == body.end())
+        {
+            return current;
+        }
+
+        if (!field->is_string())
+        {
+            return std::nullopt;
+        }
+
+        std::string address = field->get<std::string>();
+        bool web = address.starts_with("https://") || address.starts_with("http://");
+
+        if (address.size() > kMaxDocsUrl || (!address.empty() && !web) || address.find_first_of(" \t\r\n<>\"") != std::string::npos)
+        {
+            return std::nullopt;
+        }
+
+        return address;
     }
 
     Response admin_settings(const Request &request)
@@ -262,21 +289,27 @@ namespace
 
         bool waitlist = pre_registration != body.end() ? pre_registration->get<bool>() : anteiku::site::settings()->pre_registration;
 
-        // The docs are a page on the web or nothing, left out keeps what there is
-        auto docs = body.find("docsUrl");
-        std::string docs_url = docs != body.end() && docs->is_string() ? docs->get<std::string>() : anteiku::site::settings()->docs_url;
+        // The docs and the heartbeat are pages on the web or nothing, left out keeps what there is
+        auto docs_url = web_address(body, "docsUrl", anteiku::site::settings()->docs_url);
+        auto heartbeat_url = web_address(body, "heartbeatUrl", anteiku::site::settings()->heartbeat_url);
 
-        if ((docs != body.end() && !docs->is_string()) || docs_url.size() > kMaxDocsUrl ||
-            (!docs_url.empty() && !docs_url.starts_with("https://") && !docs_url.starts_with("http://")) || docs_url.find_first_of(" \t\r\n<>\"") != std::string::npos)
+        if (!docs_url)
         {
             return error_response(400, "invalid_docs_url");
+        }
+
+        if (!heartbeat_url)
+        {
+            return error_response(400, "invalid_heartbeat_url");
         }
 
         auto flag = [&body](const char *name) { return std::string(body[name].get<bool>() ? "true" : "false"); };
         auto &database = anteiku::db::thread_connection();
 
-        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5, unlimited = $6, pre_registration = $7, docs_url = $8",
-                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp"), everyone ? "true" : "false", waitlist ? "true" : "false", docs_url});
+        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5, unlimited = $6, pre_registration = $7, docs_url = $8, "
+                       "heartbeat_url = $9",
+                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp"), everyone ? "true" : "false", waitlist ? "true" : "false", *docs_url,
+                        *heartbeat_url});
         anteiku::site::load(database);
 
         if (everyone != was_unlimited)
@@ -327,7 +360,7 @@ namespace
 void anteiku::site::load(db::Database &database)
 {
     auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration, "
-                               "peer_transport, docs_url FROM site_settings");
+                               "peer_transport, docs_url, heartbeat_url FROM site_settings");
 
     if (rows.empty())
     {
@@ -342,6 +375,7 @@ void anteiku::site::load(db::Database &database)
     loaded->pre_registration = *row[19] == "t";
     loaded->peer_transport = *row[20];
     loaded->docs_url = *row[21];
+    loaded->heartbeat_url = *row[22];
 
     anteiku::network::peers::set_transport(anteiku::network::peers::transport_from(loaded->peer_transport).value_or(anteiku::network::peers::Transport::Http));
 

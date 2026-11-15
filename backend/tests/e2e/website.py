@@ -226,6 +226,83 @@ def test_docs(admin, path):
     check(settings(docsUrl="") == 200 and site()["docsUrl"] == "", "an empty address hides the link")
 
 
+def test_status(admin, path):
+    head = {"X-Anteiku-Admin": path}
+
+    def status():
+        return json.loads(call("GET", "/api/site/status")[2])
+
+    def save(body, cookie=admin):
+        status_code, _, text = call("POST", "/api/admin/incidents/save", body, cookie=cookie, extra=head)
+        return status_code, json.loads(text) if text else {}
+
+    def change(action, incident_id):
+        return call("POST", f"/api/admin/incidents/{action}", {"id": incident_id}, cookie=admin, extra=head)[0]
+
+    def wait_for(condition, what, seconds=6):
+        ending = time.time() + seconds
+
+        while time.time() < ending:
+            if condition():
+                return
+
+            time.sleep(0.2)
+
+        check(False, what)
+
+    # A minute of the tests is a second, the main counts its region every one
+    first = status()
+    check(len(first["days"]) == 90 and first["operational"] is True, f"ninety days and all is well, got {first['operational']}")
+    wait_for(lambda: status()["days"][-1]["checked"] >= 2, "today is counted every minute")
+    today = status()
+    check(today["days"][-1]["down"] == 0 and today["uptime"] == 1, f"a region that answers is up, got {today['days'][-1]} {today['uptime']}")
+
+    # A time the main didn't run counts as down for its region, like after a crash or a long stop
+    main_sql("UPDATE site_settings SET status_checked_at = now() - interval '10 seconds'")
+
+    def stopped():
+        return next((item for item in status()["incidents"] if item["cause"] == "stopped"), None)
+
+    wait_for(lambda: stopped() is not None, "a gap in the checks is an outage of its own")
+    gap = status()
+    check(stopped()["endedAt"] is not None and gap["days"][-1]["down"] >= 8 and gap["uptime"] < 1 and gap["operational"] is True,
+          f"the gap is counted as down and is over, got {gap['days'][-1]} {gap['uptime']}")
+
+    # The admin writes incidents: an outage, maintenance or a notice
+    check(save({"kind": "outage"}, cookie=None)[0] == 404, "only the admin writes incidents")
+    check(save({"kind": "flood", "title": "x", "startedAt": "2026-01-01T00:00:00Z"})[1].get("error") == "invalid_kind", "a kind it knows")
+    check(save({"kind": "outage", "startedAt": "2026-01-01T00:00:00Z"})[1].get("error") == "title_and_start", "a new incident has a title")
+    check(save({"kind": "outage", "title": "x", "startedAt": "yesterday at noon"})[1].get("error") == "invalid_time", "a time it can read")
+    check(save({"kind": "notice", "title": "x" * 121, "startedAt": "2026-01-01T00:00:00Z"})[1].get("error") == "too_long", "a title has a length")
+
+    started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    status_code, body = save({"kind": "outage", "title": "Rooms don't open", "body": "We are on it.", "region": "Default", "startedAt": started})
+    check(status_code == 201, f"open an outage by hand, got {status_code} {body}")
+    outage = body["id"]
+    check(status()["operational"] is False and status()["incidents"][0]["title"] == "Rooms don't open", "an open outage shows on the landing")
+    check(save({"id": outage, "kind": "outage", "title": "Rooms didn't open", "body": "Fixed.", "startedAt": started})[0] == 200, "change its words")
+    check(change("close", outage) == 200 and status()["operational"] is True, "close it, all is well again")
+    closed = next(item for item in status()["incidents"] if item["id"] == outage)
+    check(closed["title"] == "Rooms didn't open" and closed["endedAt"] is not None and status()["outages"] >= 1, f"it stays in the ninety days, got {closed}")
+
+    status_code, body = save({"kind": "maintenance", "title": "New database", "startedAt": "2099-01-01T00:00:00Z", "endedAt": "2099-01-01T01:00:00Z"})
+    check(status_code == 201 and status()["operational"] is True, "planned maintenance leaves the network operational")
+    check(change("delete", body["id"]) == 200 and change("delete", body["id"]) == 404, "delete an incident once")
+    listed = json.loads(call("GET", "/api/admin/incidents", cookie=admin, extra=head)[2])["incidents"]
+    check(any(item["id"] == outage for item in listed), "the admin lists the incidents")
+
+    # The heartbeat goes to an outside service every minute, only the admin sees its address
+    heartbeat = f"http://127.0.0.1:{GOOGLE_PORT}/heartbeat?token=secret"
+    now = json.loads(call("GET", "/api/site")[2])
+    settings = {key: now[key] for key in ("public", "landing", "signIn", "signUp", "language")}
+    check(call("POST", "/api/admin/settings", {**settings, "heartbeatUrl": "ftp://x"}, cookie=admin, extra=head)[0] == 400, "a heartbeat on the web")
+    check(call("POST", "/api/admin/settings", {**settings, "heartbeatUrl": heartbeat}, cookie=admin, extra=head)[0] == 200, "set the heartbeat")
+    check("heartbeatUrl" not in json.loads(call("GET", "/api/site")[2]), "a visitor doesn't see the heartbeat")
+    check(json.loads(call("GET", "/api/admin/state", cookie=admin, extra=head)[2])["heartbeatUrl"] == heartbeat, "the admin sees it")
+    wait_for(lambda: any("token=secret" in beat for beat in heartbeats), "the main beats the heartbeat")
+    check(call("POST", "/api/admin/settings", {**settings, "heartbeatUrl": ""}, cookie=admin, extra=head)[0] == 200, "stop the heartbeat")
+
+
 def test_pre_registration(admin, path):
     head = {"X-Anteiku-Admin": path}
 

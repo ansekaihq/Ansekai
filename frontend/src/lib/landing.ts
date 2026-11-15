@@ -57,6 +57,14 @@ export type LandingContent = {
     longest: string;
     daysAgo: string;
     today: string;
+    degraded: string;
+    underMaintenance: string;
+    noData: string;
+    quiet: string;
+    regionDown: string;
+    stopped: string;
+    minutes: string;
+    hours: string;
   };
   engine: { visible: boolean; title: string; text: string; gauges: Item<"value" | "label">[]; footnote: string };
   files: { visible: boolean; title: string; text: string; heading: string; files: string; saved: string; slots: Item<"name" | "value" | "label">[]; footnote: string };
@@ -192,6 +200,14 @@ const english: LandingContent = {
     longest: "Longest",
     daysAgo: "90 days ago",
     today: "Today",
+    degraded: "Some regions are down",
+    underMaintenance: "Maintenance in progress",
+    noData: "Not checked",
+    quiet: "No incidents",
+    regionDown: "{region} wasn't answering",
+    stopped: "The server wasn't running",
+    minutes: "{n} min",
+    hours: "{n} h",
   },
   engine: {
     visible: true,
@@ -379,6 +395,14 @@ const turkish: LandingContent = {
     longest: "En uzun",
     daysAgo: "90 gün önce",
     today: "Bugün",
+    degraded: "Bazı bölgeler çalışmıyor",
+    underMaintenance: "Bakım sürüyor",
+    noData: "Kontrol edilmedi",
+    quiet: "Olay yok",
+    regionDown: "{region} yanıt vermiyordu",
+    stopped: "Sunucu çalışmıyordu",
+    minutes: "{n} dk",
+    hours: "{n} sa",
   },
   engine: {
     visible: true,

@@ -231,6 +231,18 @@ def test_network(admin, path):
             time.sleep(0.25)
 
         check(remote_down(), "the panel sees that the home of the game is down")
+
+        # A region without a server that answers is an outage on the status of the landing
+        def region_outage():
+            incidents = json.loads(call("GET", "/api/site/status")[2])["incidents"]
+            return next((item for item in incidents if item["cause"] == "region_down" and item["region"] == "Europe" and item["endedAt"] is None), None)
+
+        deadline = time.time() + 10
+
+        while time.time() < deadline and not region_outage():
+            time.sleep(0.25)
+
+        check(region_outage() is not None and json.loads(call("GET", "/api/site/status")[2])["operational"] is False, "an outage opens by itself when a region is down")
         status, _, text = call("GET", f"/api/game?id={game_id}", cookie=admin)
         check(status == 503 and json.loads(text)["error"] == "node_down", "its pages say so")
         check(call("GET", f"/api/game?id={homes['local']}", cookie=admin)[0] == 200, "games of other servers go on")

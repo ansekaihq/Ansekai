@@ -169,7 +169,19 @@ def mail_text(mail):
     return mail["message"].get_body(preferencelist=("plain",)).get_content()
 
 
+# The heartbeats the main sent to the fake server, like an outside service would count them
+heartbeats = []
+
+
 class FakeGoogle(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/heartbeat"):
+            heartbeats.append(self.path)
+
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self):
         form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
 

@@ -87,6 +87,7 @@ int main()
         anteiku::site::add_user_routes(server.router());
         anteiku::site::add_doc_routes(server.router());
         anteiku::site::add_pre_registration_routes(server.router());
+        anteiku::site::add_status_routes(server.router());
         anteiku::site::add_observe_routes(server.router());
         anteiku::network::add_routes(server.router(), config);
         anteiku::network::homes::add_routes(server.router());
@@ -235,6 +236,9 @@ int main()
         // Mails to accounts go out in the background, none while the mail server isn't set
         anteiku::mail::configure(config);
         std::jthread mail_thread([](std::stop_token stop) { anteiku::mail::run(stop); });
+
+        // The main counts the minutes of every region for the status of the landing
+        std::jthread status_thread([&config](std::stop_token stop) { anteiku::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); });
 
         // Matching, and rooms that run on other servers than their games
         std::jthread rooms_thread([](std::stop_token stop) { anteiku::rooms::network::run(stop); });

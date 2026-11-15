@@ -70,6 +70,22 @@
   font-style: normal;
 }
 
+.state[data-state="degraded"] i {
+  background: #e8a317;
+}
+
+.state[data-state="maintenance"] i {
+  background: #6a5ae0;
+}
+
+.state[data-state="waiting"] i {
+  background: var(--page);
+}
+
+.timeline {
+  position: relative;
+}
+
 .days {
   display: grid;
   grid-template-columns: repeat(90, minmax(0, 1fr));
@@ -77,18 +93,69 @@
   height: 3rem;
 }
 
-.days i {
+.days button {
+  padding: 0;
+  border: 0;
   border-radius: 999px;
   background: #17a862;
+  cursor: default;
   transition: opacity 150ms ease;
 }
 
-.days i:hover {
+.days button:hover,
+.days button:focus-visible {
   opacity: 0.6;
+  outline: none;
 }
 
 .days .degraded {
   background: #e8a317;
+}
+
+.days .down {
+  background: #d9483b;
+}
+
+.days .empty {
+  background: var(--page);
+}
+
+.tip {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: clamp(6rem, var(--at), calc(100% - 6rem));
+  z-index: 2;
+  display: grid;
+  gap: 0.15rem;
+  width: max-content;
+  max-width: 14rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 1rem;
+  background: var(--ink);
+  color: var(--card);
+  font-size: 0.82rem;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.tip span,
+.tip small {
+  opacity: 0.8;
+}
+
+.tip small[data-kind="outage"]::before,
+.tip small[data-kind="maintenance"]::before,
+.tip small[data-kind="notice"]::before {
+  content: "● ";
+  color: #e8a317;
+}
+
+.tip small[data-kind="maintenance"]::before {
+  color: #a99cf5;
+}
+
+.tip small[data-kind="notice"]::before {
+  color: #4fd18f;
 }
 
 .scale {

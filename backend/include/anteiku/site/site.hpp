@@ -5,8 +5,10 @@
 #include "anteiku/db/database.hpp"
 #include "anteiku/http/router.hpp"
 
+#include <chrono>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 
 namespace anteiku::site
@@ -36,6 +38,7 @@ namespace anteiku::site
         bool pre_registration = false; // A sign up waits for the admin instead of making an account
         std::string peer_transport = "tcp"; // How members call each other: http, tcp or quic
         std::string docs_url = "";          // The docs of this site, empty hides the link of the landing
+        std::string heartbeat_url = "";     // An outside service hears this server every minute here, only the admin sees it
     };
 
     // Read the settings from the database, it runs at start and after every change
@@ -77,4 +80,11 @@ namespace anteiku::site
 
     // Add the route of the observation page: the health, calls and counts of the network as this server sees them
     void add_observe_routes(http::Router &router);
+
+    // The status of the network on the main: every minute it counts the regions that answer, opens and closes outages and beats the heartbeat
+    // A minute is shorter in the tests
+    void run_status(std::stop_token stop, std::chrono::seconds minute);
+
+    // Add /api/site/status for the landing and the incidents of the admin side
+    void add_status_routes(http::Router &router);
 } // namespace anteiku::site

@@ -81,6 +81,7 @@ PLAN = [
     Step(website, website.test_site, gives="admin"),
     Step(website, website.test_docs, needs="admin"),
     Step(website, website.test_pre_registration, needs="admin"),
+    Step(website, website.test_status, needs="admin"),
     Step(network, network.test_network, needs="admin"),
 ]
 
@@ -165,6 +166,7 @@ def main():
         "ANTEIKU_SMTP_PASSWORD": "",
         "ANTEIKU_MAIL_FROM": "Anteiku <no-reply@anteiku.test>",
         "ANTEIKU_MAIL_REPLY_TO": "support@anteiku.test",
+        "ANTEIKU_STATUS_MINUTE": "1",  # The status counts every second, the tests can't wait for minutes
     }
 
     certificate = tempfile.TemporaryDirectory()

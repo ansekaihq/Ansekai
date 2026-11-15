@@ -21,9 +21,10 @@ import { DashboardNav } from "../dashboard/dashboard-nav";
 import { SignOutButton } from "../dashboard/sign-out-button";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
+import { Incidents } from "./incidents";
 import { PreRegistrations } from "./pre-registrations";
 
-type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "observe";
+type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "incidents" | "observe";
 
 type Observed = {
   server: { name: string; role: string; region: string; software: string; format: number; uptime: number };
@@ -879,7 +880,7 @@ function Observe({ adminPath, words, language }: { adminPath: string; words: Wor
 }
 
 export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Tab; network?: NetworkState }) {
-  const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, unlimited: state.unlimited ?? false, preRegistration: state.preRegistration ?? false, docsUrl: state.docsUrl ?? "", language: state.language });
+  const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, unlimited: state.unlimited ?? false, preRegistration: state.preRegistration ?? false, docsUrl: state.docsUrl ?? "", heartbeatUrl: state.heartbeatUrl ?? "", language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
   const [editing, setEditing] = useState<Language>(state.language);
   const [content, setContent] = useState<LandingContent>(() => landingContent(state.language, state.content));
@@ -975,6 +976,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                   { href: `/${state.adminPath}/network`, icon: "network", label: words.network },
                   { href: `/${state.adminPath}/users`, icon: "users", label: words.users },
                   { href: `/${state.adminPath}/pre-registrations`, icon: "waitlist", label: words.preRegistrations },
+                  { href: `/${state.adminPath}/incidents`, icon: "incidents", label: words.incidents },
                   { href: `/${state.adminPath}/observe`, icon: "observe", label: words.observe },
                 ],
               },
@@ -982,11 +984,12 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
           />
 
           <div className={styles.content}>
-            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : words.site}</h1>
-            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : words.text}</p>
+            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "incidents" ? words.incidents : words.site}</h1>
+            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "incidents" ? words.incidentsText : words.text}</p>
 
             {tab === "docs" && <DocsEditor adminPath={state.adminPath} words={words.docsWords} language={settings.language} />}
             {tab === "pre-registrations" && <PreRegistrations adminPath={state.adminPath} words={words.preWords} language={settings.language} open={settings.preRegistration} />}
+            {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
 
@@ -1054,6 +1057,12 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                   <span>{words.docsUrl}</span>
                   <input type="url" value={settings.docsUrl} maxLength={300} spellCheck={false} placeholder="https://docs.anteiku.app" onChange={(event) => setSettings({ ...settings, docsUrl: event.target.value.trim() })} />
                   <small className={styles.hint}>{words.docsUrlHint}</small>
+                </label>
+
+                <label className={styles.field}>
+                  <span>{words.heartbeatUrl}</span>
+                  <input type="url" value={settings.heartbeatUrl} maxLength={300} spellCheck={false} placeholder="https://hc-ping.com/…" onChange={(event) => setSettings({ ...settings, heartbeatUrl: event.target.value.trim() })} />
+                  <small className={styles.hint}>{words.heartbeatUrlHint}</small>
                 </label>
 
                 <div className={styles.address}>
