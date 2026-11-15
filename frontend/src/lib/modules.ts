@@ -22,6 +22,7 @@ export const gameModules: { id: string; label: string; path: string; group: (typ
 export const modes: { id: ModuleMode; label: string; text: string }[] = [
   { id: "http", label: "HTTP", text: "Simple requests, nothing to keep open." },
   { id: "websocket", label: "WebSocket", text: "A live connection that works in browsers too." },
+  { id: "webtransport", label: "WebTransport", text: "UDP in browsers, the WebSocket where UDP is blocked." },
   { id: "tcp", label: "TCP", text: "A live connection that keeps the order." },
   { id: "udp", label: "UDP", text: "The lowest delay, for fast moving games." },
 ];

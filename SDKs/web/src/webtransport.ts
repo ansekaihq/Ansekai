@@ -1,4 +1,6 @@
 import { AnteikuError } from "./errors.js";
+import { request, type HttpOptions } from "./http.js";
+import { toAnswer, type Answer, type Call, type LiveEvents, type Transport } from "./transport.js";
 import { packets, WireReader, WireWriter } from "./wire.js";
 
 // WebTransport for rooms in a browser: one stream for what must arrive, datagrams for the state and the pings
@@ -54,8 +56,8 @@ function hexBytes(hex: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-// Open a session to the room, the hash of the certificate is pinned only for one the server says a browser can pin
-export async function openWebTransport(url: string, info: WebTransportInfo, events: WebTransportEvents, timeoutMs: number): Promise<WebTransportPipe> {
+// A session that is ready in time, the hash of the certificate is pinned only for one the server says a browser can pin
+async function connect(url: string, info: WebTransportInfo, timeoutMs: number): Promise<WebTransport> {
   const options: WebTransportOptions = info.certificateHash ? { serverCertificateHashes: [{ algorithm: "sha-256", value: hexBytes(info.certificateHash) }] } : {};
   const transport = new WebTransport(url, options);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -74,6 +76,53 @@ export async function openWebTransport(url: string, info: WebTransportInfo, even
     clearTimeout(timer);
   }
 
+  return transport;
+}
+
+// The stream brings packets that may be cut anywhere, a packet is whole when its length is there
+async function readPackets(readable: ReadableStream<Uint8Array>, take: (packet: Uint8Array) => void): Promise<void> {
+  const reader = readable.getReader();
+  let pending = new Uint8Array(0);
+
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+
+      if (done) {
+        return;
+      }
+
+      pending = concat(pending, value);
+
+      while (pending.length > 0) {
+        const size = 1 << (pending[0]! >> 6);
+
+        if (pending.length < size) {
+          break;
+        }
+
+        let length = pending[0]! & 0x3f;
+
+        for (let index = 1; index < size; index++) {
+          length = length * 256 + pending[index]!;
+        }
+
+        if (pending.length < size + length) {
+          break;
+        }
+
+        take(pending.slice(size, size + length));
+        pending = pending.slice(size + length);
+      }
+    }
+  } catch {
+    // The session ended
+  }
+}
+
+// Open a session to the room
+export async function openWebTransport(url: string, info: WebTransportInfo, events: WebTransportEvents, timeoutMs: number): Promise<WebTransportPipe> {
+  const transport = await connect(url, info, timeoutMs);
   const stream = await transport.createBidirectionalStream();
   const writer = stream.writable.getWriter();
   const datagrams = transport.datagrams.writable.getWriter();
@@ -120,52 +169,7 @@ export async function openWebTransport(url: string, info: WebTransportInfo, even
     }
   };
 
-  // The stream brings packets that may be cut anywhere, a packet is whole when its length is there
-  void (async () => {
-    const reader = stream.readable.getReader();
-    let pending = new Uint8Array(0);
-
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-
-        if (done) {
-          break;
-        }
-
-        pending = concat(pending, value);
-
-        for (;;) {
-          if (pending.length === 0) {
-            break;
-          }
-
-          const size = 1 << (pending[0]! >> 6);
-
-          if (pending.length < size) {
-            break;
-          }
-
-          let length = pending[0]! & 0x3f;
-
-          for (let index = 1; index < size; index++) {
-            length = length * 256 + pending[index]!;
-          }
-
-          if (pending.length < size + length) {
-            break;
-          }
-
-          take(pending.slice(size, size + length));
-          pending = pending.slice(size + length);
-        }
-      }
-    } catch {
-      // The session ended
-    }
-
-    lost();
-  })();
+  void readPackets(stream.readable, take).then(lost);
 
   void (async () => {
     const reader = transport.datagrams.readable.getReader();
@@ -228,4 +232,128 @@ export async function openWebTransport(url: string, info: WebTransportInfo, even
       transport.close();
     },
   };
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+const infos = new Map<string, Promise<WebTransportInfo | null>>();
+
+type Pending = { resolve: (answer: Answer) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
+
+// The modules over WebTransport: the same JSON calls and changes as on the WebSocket, on one stream
+class ModuleTransport implements Transport {
+  readonly protocol = "webtransport";
+  private readonly pending = new Map<number, Pending>();
+  private events: LiveEvents | null = null;
+  private nextId = 1;
+  private open = true;
+
+  constructor(
+    private readonly session: WebTransport,
+    private readonly writer: WritableStreamDefaultWriter<Uint8Array>,
+    readable: ReadableStream<Uint8Array>,
+    private readonly timeoutMs: number,
+  ) {
+    const lost = () => {
+      if (this.open) {
+        this.open = false;
+        this.failAll();
+        this.events?.lost();
+      }
+    };
+
+    void readPackets(readable, (packet) => this.take(textDecoder.decode(packet))).then(lost);
+    session.closed.then(lost, lost);
+  }
+
+  listen(events: LiveEvents | null) {
+    this.events = events;
+  }
+
+  send(call: Call): Promise<Answer> {
+    if (!this.open) {
+      return Promise.reject(new AnteikuError("network_error"));
+    }
+
+    const id = this.nextId++;
+    const text = textEncoder.encode(JSON.stringify({ id, method: call.method, params: call.params ?? {}, token: call.token }));
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new AnteikuError("timeout"));
+      }, this.timeoutMs);
+
+      this.pending.set(id, { resolve, reject, timer });
+      void this.writer.write(concat(quicVarint(text.length), text)).catch(() => this.close());
+    });
+  }
+
+  private take(text: string) {
+    const message = JSON.parse(text) as { event?: string; id?: number; reply?: unknown };
+
+    if (message.event) {
+      this.events?.push(text);
+      return;
+    }
+
+    const entry = this.pending.get(message.id ?? 0);
+
+    if (!entry) {
+      return;
+    }
+
+    clearTimeout(entry.timer);
+    this.pending.delete(message.id ?? 0);
+
+    try {
+      entry.resolve(toAnswer(JSON.stringify(message.reply)));
+    } catch (error) {
+      entry.reject(error as Error);
+    }
+  }
+
+  private failAll() {
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(new AnteikuError("network_error"));
+    }
+
+    this.pending.clear();
+  }
+
+  close() {
+    this.open = false;
+    this.failAll();
+    this.session.close();
+  }
+}
+
+// Where the server takes WebTransport, asked once for each server
+function infoOf(http: HttpOptions): Promise<WebTransportInfo | null> {
+  let info = infos.get(http.url);
+
+  if (!info) {
+    info = request<{ webtransport: WebTransportInfo | null }>(http, "/api/link/webtransport", { method: "GET" })
+      .then((answer) => answer.webtransport)
+      .catch(() => null);
+    infos.set(http.url, info);
+  }
+
+  return info;
+}
+
+// The modules of a game over WebTransport, the key goes in the address like on the WebSocket
+export async function openModules(http: HttpOptions, module: string): Promise<Transport> {
+  const info = await infoOf(http);
+
+  if (!info) {
+    throw new AnteikuError("network_error");
+  }
+
+  const query = new URLSearchParams({ key: http.gameKey, module });
+  const session = await connect(`https://${new URL(http.url).hostname}:${info.port}/api/webtransport?${query}`, info, http.timeoutMs);
+  const stream = await session.createBidirectionalStream();
+
+  return new ModuleTransport(session, stream.writable.getWriter(), stream.readable, http.timeoutMs);
 }

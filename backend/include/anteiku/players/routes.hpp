@@ -48,6 +48,7 @@ namespace anteiku::players
     // Answer an upgrade to a WebSocket, status zero means yes
     http::Response socket_accept(const http::Request &request, std::string &game_id);
 
-    // Answer a message that came from a WebSocket
-    std::string socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<realtime::Channel> &channel, std::string_view message);
+    // Answer a message that came from a WebSocket, or from a WebTransport session that speaks the same
+    std::string socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<realtime::Channel> &channel, std::string_view message,
+                               std::string_view transport = "websocket");
 } // namespace anteiku::players

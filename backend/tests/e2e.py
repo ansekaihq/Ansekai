@@ -45,6 +45,7 @@ TCP_PORT = 4103
 UDP_PORT = 4104
 GOSSIP_PORT = 4105
 SMTP_PORT = 4106  # A mail server of the tests, it keeps every mail it gets
+PEER_PORT = 4107  # Members call each other here over TCP and QUIC
 SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
 SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "anteiku-scylla-dev")  # Usage of the network lives in this ScyllaDB
 SCYLLA_KEYSPACE = "anteiku_test"
@@ -3558,6 +3559,32 @@ end)
             check(ending[0] == 0x92 and name == "room.closed", f"the player hears the end on the stream, got {ending[:30]}")
             await asyncio.wait_for(client.closed, 5)
 
+        # The modules take WebTransport too: the key in the address and the same JSON calls as on the WebSocket
+        def module_session(client, key_value):
+            client.session = client._quic.get_next_available_stream_id()
+            client.h3.send_headers(client.session, [(b":method", b"CONNECT"), (b":protocol", b"webtransport"), (b":scheme", b"https"),
+                                                    (b":authority", f"127.0.0.1:{TLS_PORT}".encode()),
+                                                    (b":path", f"/api/webtransport?key={key_value}&module=realtime".encode())])
+            client.transmit()
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as stranger:
+            module_session(stranger, "wrong")
+            check(await asyncio.wait_for(stranger.status, 5) == b"401", "the modules need the key of the game")
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as client:
+            module_session(client, key["X-Anteiku-Key"])
+            check(await asyncio.wait_for(client.status, 5) == b"200", "a session for the modules")
+
+            for number in (1, 2):
+                client.send_stream(json.dumps({"id": number, "method": "realtime.get", "params": {"path": "nothing/here"}}).encode())
+
+            answers = [json.loads(await asyncio.wait_for(client.packets.get(), 5)) for _ in range(2)]
+            check([answer["id"] for answer in answers] == [1, 2] and all(answer["reply"]["body"].get("error") == "path_not_found" for answer in answers),
+                  f"calls of the modules go one after another and come back in order, got {answers}")
+            check("protocol" not in answers[0]["reply"], f"WebTransport is the connection the module asked for, got {answers[0]}")
+
+    check(call("POST", "/api/game/module", {"gameId": game_id, "module": "realtime", "mode": "webtransport", "delivery": "reliable", "encryption": "chacha20_poly1305",
+                                            "keyExchange": "tls"}, cookie=owner)[0] == 200, "a module asks for WebTransport")
     asyncio.run(play())
 
     # A real browser with the Web SDK, it needs Chromium in ANTEIKU_E2E_CHROMIUM and playwright-core in NODE_PATH
@@ -3574,6 +3601,7 @@ end)
     seen = json.loads(run.stdout.strip().splitlines()[-1])
     check(seen["protocol"] == "webtransport" and seen["first"] == {"hp": 100} and seen["hit"] == {"hp": 90}, f"the browser keeps the state over WebTransport, got {seen}")
     check(0 <= seen["ping"] < 1 and abs(seen["clock"]) < 1, f"the browser knows the clock of the room, got {seen}")
+    check(seen["modules"] == "webtransport" and seen["node"] is None, f"the modules of the browser move to WebTransport, got {seen}")
     check(panel("close", {"roomId": browser_room})[0] == 200, "close the room of the browser")
 
 
@@ -4604,6 +4632,7 @@ def start_node(index, **values):
                    "ANTEIKU_TCP_PORT": str(port + 3),
                    "ANTEIKU_UDP_PORT": str(port + 4),
                    "ANTEIKU_GOSSIP_PORT": str(port + 5),
+                   "ANTEIKU_PEER_PORT": str(port + 6),
                    "ANTEIKU_STORAGE_PATH": files.name,
                    "ANTEIKU_CACHE_PATH": f"{files.name}/cache",
                    **values}
@@ -4847,6 +4876,7 @@ def test_network(admin, path):
 
         homes = test_homes(admin, node_url)
         test_room_network(node_url)
+        test_peer_transports(admin, path, node_url, homes["remote"])
         test_quotas(admin, node_url, homes)
         test_delete_games(admin, node_url)
         node = test_holds(admin, path, node, node_url)
@@ -4975,6 +5005,33 @@ def test_network(admin, path):
 
         for database in NODE_DATABASES:
             subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", database], stdout=subprocess.DEVNULL)
+
+
+def test_peer_transports(admin, path, node_url, remote_game):
+    # Members call each other over TCP unless the main picks QUIC or HTTP, the routes don't see a difference
+    def network():
+        return json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Anteiku-Admin": path})[2])
+
+    def pick(transport):
+        status, _, text = call("POST", "/api/admin/network/transport", {"transport": transport}, cookie=admin, extra={"X-Anteiku-Admin": path})
+        return status, json.loads(text)
+
+    body = network()
+    node = next(member for member in body["members"] if member["name"] == node_url)
+    check(body["transport"] == "tcp" and node["peerPort"] == int(node_url.rsplit(":", 1)[1]) + 6, f"members call each other over TCP and gossip tells the port, got {body['transport']} {node}")
+    check(pick("pigeon")[1].get("error") == "invalid_transport", "a transport the network knows")
+
+    for transport in ("tcp", "quic", "http"):
+        check(pick(transport) == (200, {"transport": transport}), f"pick {transport}")
+        before = network()["transports"][transport]
+
+        for _ in range(3):
+            check(game_detail(admin, remote_game)["id"] == remote_game, f"the panel reaches a game on the node over {transport}")
+
+        after = network()["transports"][transport]
+        check(after["calls"] >= before["calls"] + 3 and after["fellBack"] == before["fellBack"], f"the calls went over {transport}, got {before} then {after}")
+
+    check(pick("tcp")[0] == 200, "back to TCP")
 
 
 def test_room_network(node_url):
@@ -5583,6 +5640,7 @@ def main():
         "ANTEIKU_TCP_PORT": str(TCP_PORT),
         "ANTEIKU_UDP_PORT": str(UDP_PORT),
         "ANTEIKU_GOSSIP_PORT": str(GOSSIP_PORT),
+        "ANTEIKU_PEER_PORT": str(PEER_PORT),
         "ANTEIKU_INSECURE_NETWORK": "true",  # Every server of the tests is plain HTTP on this machine
         "ANTEIKU_SCYLLA_HOSTS": "127.0.0.1" if WITH_SCYLLA else "",
         "ANTEIKU_SCYLLA_PORT": str(SCYLLA_PORT),

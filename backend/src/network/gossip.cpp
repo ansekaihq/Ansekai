@@ -86,6 +86,7 @@ namespace
         std::string software;                               // The build it runs and the formats it reads, as it told
         int oldest = 0;
         int newest = 0;
+        uint16_t peer = 0;                                  // Where it takes calls of members over TCP and QUIC, as it told
     };
 
     // One fact about a member, the newest one wins
@@ -101,6 +102,7 @@ namespace
         std::string software = {};    // Only a member itself tells its build and the formats it reads
         int oldest = 0;
         int newest = 0;
+        uint16_t peer = 0;            // And its port for calls of members
     };
 
     struct Broadcast
@@ -186,6 +188,7 @@ namespace
         std::string region = {};
         std::string certificate = {};
         std::string public_key = {};   // Of the main, every certificate is checked with it
+        uint16_t peer = 0;             // The port of this server for calls of members
         std::string previous_key = {}; // The key of gossip before the last change
         Clock::time_point previous_until = {};
         std::set<std::string> removed = {}; // Names the main took out
@@ -251,7 +254,7 @@ namespace
 
         if (update.newest != 0)
         {
-            value["v"] = {{"software", update.software}, {"oldest", update.oldest}, {"newest", update.newest}};
+            value["v"] = {{"software", update.software}, {"oldest", update.oldest}, {"newest", update.newest}, {"peer", update.peer}};
         }
 
         return value;
@@ -286,6 +289,7 @@ namespace
             update.software = build.value("software", "");
             update.oldest = build.contains("oldest") && build["oldest"].is_number_integer() ? build["oldest"].get<int>() : 0;
             update.newest = build.contains("newest") && build["newest"].is_number_integer() ? build["newest"].get<int>() : 0;
+            update.peer = build.contains("peer") && build["peer"].is_number_unsigned() && build["peer"].get<uint64_t>() <= 65535 ? build["peer"].get<uint16_t>() : 0;
         }
 
         return update;
@@ -294,7 +298,7 @@ namespace
     Update self_update(const State &state, uint16_t port)
     {
         return {state.name,        state.role, state.region, port, Status::Alive, state.incarnation, state.certificate, std::string(anteiku::network::protocol::kSoftware),
-                anteiku::network::protocol::kOldest, anteiku::network::protocol::kNewest};
+                anteiku::network::protocol::kOldest, anteiku::network::protocol::kNewest, state.peer};
     }
 
     // The host part of a name like n1.example.com, http://10.0.0.5:4000 or https://[::1]:4000
@@ -452,11 +456,11 @@ namespace
 
         for (const auto &[name, member] : state.members)
         {
-            health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest};
+            health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest, member.peer};
         }
 
         health[state.name] = {"alive", now_ms(), std::string(anteiku::network::protocol::kSoftware), anteiku::network::protocol::kOldest,
-                              anteiku::network::protocol::kNewest};
+                              anteiku::network::protocol::kNewest, state.peer};
 
         std::scoped_lock lock(shared_mutex);
 
@@ -581,6 +585,7 @@ namespace
             member.software = update.software;
             member.oldest = update.oldest;
             member.newest = update.newest;
+            member.peer = update.peer;
         }
 
         if (!added)
@@ -993,6 +998,8 @@ void anteiku::network::gossip::run(const Config &config)
     kagune::Timer syncs(loop);
     Worker worker;
     State state{.loop = loop, .socket = socket, .indirect = indirect, .worker = worker, .v6 = config.gossip_address.contains(':')};
+
+    state.peer = config.peer_port;
     uint16_t port = config.gossip_port;
 
     socket.on_recv([&state, port](kagune::net::udp::RecvResult packet)

@@ -28,7 +28,7 @@ export type Game = {
 // Probe is a healthy server of the region to time a ping to, empty means the site itself and null that none answers
 export type Region = { name: string; servers: number; healthy: number; probe: string | null };
 
-export type ModuleMode = "http" | "websocket" | "tcp" | "udp";
+export type ModuleMode = "http" | "websocket" | "webtransport" | "tcp" | "udp";
 export type ModuleDelivery = "reliable" | "reliable_unordered" | "sequenced" | "unreliable";
 export type ModuleEncryption = "chacha20_poly1305" | "aes_256_gcm" | "aes_128_gcm" | "aes_256_gcm_siv" | "aes_128_gcm_siv" | "aria_256_gcm";
 export type ModuleKeyExchange = "tls" | "ml_kem_512" | "ml_kem_768" | "ml_kem_1024";

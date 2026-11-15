@@ -7,6 +7,7 @@
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/peers.hpp"
 #include "anteiku/network/protocol.hpp"
 
 #include <nlohmann/json.hpp>
@@ -304,8 +305,8 @@ namespace
  */
 void anteiku::site::load(db::Database &database)
 {
-    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration "
-                               "FROM site_settings");
+    auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration, "
+                               "peer_transport FROM site_settings");
 
     if (rows.empty())
     {
@@ -318,6 +319,9 @@ void anteiku::site::load(db::Database &database)
 
     loaded->unlimited = *row[18] == "t";
     loaded->pre_registration = *row[19] == "t";
+    loaded->peer_transport = *row[20];
+
+    anteiku::network::peers::set_transport(anteiku::network::peers::transport_from(loaded->peer_transport).value_or(anteiku::network::peers::Transport::Http));
 
     // Only the main decides it, a node learns the plan of every account from the main
     anteiku::auth::set_everyone_unlimited(loaded->unlimited && loaded->role == "main");

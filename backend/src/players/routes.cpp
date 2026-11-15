@@ -16,6 +16,7 @@
 #include "anteiku/rooms/rooms.hpp"
 #include "anteiku/storage/routes.hpp"
 #include "anteiku/usage/cpu.hpp"
+#include "anteiku/webtransport/server.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -574,6 +575,9 @@ void anteiku::players::add_routes(Router &router, const Config &config, SessionT
     add("POST", "/api/players/logout", [](const Request &request) { return http_token_call(request, logout); });
     add("GET", "/api/players/me", [](const Request &request) { return http_token_call(request, me); });
     add("POST", "/api/link/session", [&config, &sessions](const Request &request) { return open_link(config, sessions, request); });
+
+    // Where a browser reaches the modules over WebTransport, null when this server has none
+    router.add("GET", "/api/link/webtransport", [](const Request &) { return Response{.body = json{{"webtransport", anteiku::webtransport::info()}}.dump()}; });
 }
 
 /**
@@ -775,10 +779,11 @@ Response anteiku::players::socket_accept(const Request &request, std::string &ga
 /**
  * Answer a message that came from a WebSocket
  */
-std::string anteiku::players::socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
+std::string anteiku::players::socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message,
+                                            std::string_view transport)
 {
     json body = json::parse(message, nullptr, false);
     json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
 
-    return R"({"id":)" + id.dump() + R"(,"reply":)" + anteiku::players::link_call(game_id, "websocket", ip, channel, message) + "}";
+    return R"({"id":)" + id.dump() + R"(,"reply":)" + anteiku::players::link_call(game_id, transport, ip, channel, message) + "}";
 }

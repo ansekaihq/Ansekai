@@ -1,7 +1,13 @@
 #include "anteiku/webtransport/server.hpp"
 
 #include "anteiku/auth/crypto.hpp"
+#include "anteiku/core/thread_pool.hpp"
 #include "anteiku/http/request.hpp"
+#include "anteiku/http/router.hpp"
+#include "anteiku/network/peers.hpp"
+#include "anteiku/network/quic_client.hpp"
+#include "anteiku/players/routes.hpp"
+#include "anteiku/players/stopped.hpp"
 #include "anteiku/plugins/replica.hpp"
 #include "anteiku/realtime/hub.hpp"
 #include "anteiku/rooms/rooms.hpp"
@@ -186,9 +192,13 @@ namespace anteiku::webtransport
         uint64_t id = 0; // For pushes from other threads
         int64_t connect_stream = -1;
         int64_t data_stream = -1; // The first stream the player opened, what must arrive goes there
-        std::string socket_game;
+        std::string socket_game; // A game for the modules, a room and a player for a room
         std::shared_ptr<anteiku::realtime::Channel> channel;
         std::deque<std::string> waiting; // Packets for the player before it opened its stream
+        bool module = false;              // The calls of the modules like on the WebSocket, not a room
+        std::string ip;
+        bool busy = false;                // A call of the modules runs, the next ones wait like on the WebSocket
+        std::deque<std::string> calls;
     };
 
     // A stream of QUIC as this server sees it
@@ -200,6 +210,7 @@ namespace anteiku::webtransport
             Http,
             WebTransport,
             Ignored,
+            Peer, // A call of a member, its answer goes back on it
         };
 
         Kind kind = Kind::Unknown;
@@ -217,7 +228,8 @@ namespace anteiku::webtransport
         SSL *ssl = nullptr;
         ngtcp2_crypto_ossl_ctx *crypto = nullptr;
         ngtcp2_crypto_conn_ref ref{};
-        kagune::net::Address peer;
+        kagune::net::Address address;
+        std::string peer_ip;
         ngtcp2_sockaddr_union local_address{};
         ngtcp2_sockaddr_union remote_address{};
         std::vector<std::string> cids;
@@ -231,6 +243,8 @@ namespace anteiku::webtransport
         std::unique_ptr<kagune::Timer> timer;
         bool closing = false;
         bool draining = false;
+        int peer = -1; // A connection of a member and not of a browser, known with the first stream
+        uint64_t id = 0;
         ngtcp2_ccerr error{};
     };
 
@@ -247,6 +261,9 @@ namespace anteiku::webtransport
         uint64_t next_session = 1;
         kagune::net::Address local;
         std::atomic<bool> stopped{false};
+        std::optional<anteiku::core::ThreadPool> pool; // Calls of members use the database
+        std::unordered_map<uint64_t, Connection *> by_id;
+        uint64_t next_connection = 1;
     };
 } // namespace anteiku::webtransport
 
@@ -346,9 +363,30 @@ namespace
         connection.sessions.erase(found);
     }
 
+    void run_call(ServerState &state, uint64_t session_id);
+
     // A whole packet of a room from the player, the answer goes back on the stream
+    // A call of the modules uses the database, it runs on the pool one at a time like on the WebSocket
     void take_room_packet(Connection &connection, Session &session, std::string_view packet)
     {
+        if (session.module)
+        {
+            if (session.calls.size() >= 256)
+            {
+                connection.closing = true;
+                return;
+            }
+
+            session.calls.emplace_back(packet);
+
+            if (!session.busy)
+            {
+                run_call(*connection.server, session.id);
+            }
+
+            return;
+        }
+
         std::string answer = anteiku::rooms::session_message(session.socket_game, session.channel, packet);
 
         if (!answer.empty())
@@ -580,6 +618,144 @@ namespace
         return nghttp3_conn_submit_response(connection.h3, stream_id, headers.data(), session ? 2 : 1, session ? &reader : nullptr);
     }
 
+    // A session for the modules shows the key of the game like a WebSocket does, finding it takes the database so it happens on the pool
+    int accept_modules(Connection &connection, int64_t stream_id, std::string query)
+    {
+        ServerState &state = *connection.server;
+        uint64_t connection_id = connection.id;
+        std::string ip = connection.peer_ip;
+
+        bool accepted = state.pool->submit([&state, connection_id, stream_id, query = std::move(query), ip]
+        {
+            anteiku::http::Request request;
+            std::string game_id;
+
+            request.method = "GET";
+            request.path = anteiku::webtransport::kModulePath;
+            request.query = query;
+            request.secure = true;
+            request.peer = ip;
+
+            auto refused = anteiku::players::socket_accept(request, game_id);
+
+            state.loop->post([&state, connection_id, stream_id, game_id, ip, status = refused.status]
+            {
+                auto found = state.by_id.find(connection_id);
+
+                if (found == state.by_id.end())
+                {
+                    return;
+                }
+
+                Connection &connection = *found->second;
+
+                if (status != 0)
+                {
+                    respond(connection, stream_id, status == 401 ? "401" : status == 403 ? "403" : "400", false);
+                    flush(connection);
+                    return;
+                }
+
+                uint64_t id = state.next_session++;
+                Session &session = connection.sessions[stream_id];
+
+                session.id = id;
+                session.connect_stream = stream_id;
+                session.socket_game = game_id;
+                session.module = true;
+                session.ip = ip;
+                state.sessions[id] = {&connection, stream_id};
+
+                // Changes of the Realtime Database come as text, they go on the stream like the answers
+                session.channel = anteiku::realtime::hub().channel(game_id, [&state, id](const std::string &data, bool)
+                {
+                    state.loop->post([&state, id, data]
+                    {
+                        auto found = state.sessions.find(id);
+
+                        if (found == state.sessions.end())
+                        {
+                            return;
+                        }
+
+                        auto [connection, stream] = found->second;
+
+                        if (Session *session = session_of(*connection, stream); session != nullptr)
+                        {
+                            deliver(*connection, *session, data);
+                            flush(*connection);
+                        }
+                    });
+                });
+
+                respond(connection, stream_id, "200", true);
+                flush(connection);
+            });
+        });
+
+        return accepted || respond(connection, stream_id, "503", false) == 0 ? 0 : NGHTTP3_ERR_CALLBACK_FAILURE;
+    }
+
+    // The next call of a session of the modules, its answer goes back on the stream and the one after it starts
+    void run_call(ServerState &state, uint64_t session_id)
+    {
+        auto found = state.sessions.find(session_id);
+
+        if (found == state.sessions.end())
+        {
+            return;
+        }
+
+        auto [connection, stream] = found->second;
+        Session *session = session_of(*connection, stream);
+
+        if (session == nullptr || session->calls.empty())
+        {
+            if (session != nullptr)
+            {
+                session->busy = false;
+            }
+
+            return;
+        }
+
+        session->busy = true;
+
+        std::string call = std::move(session->calls.front());
+
+        session->calls.pop_front();
+
+        bool accepted = state.pool->submit([&state, session_id, game_id = session->socket_game, ip = session->ip, channel = session->channel, call = std::move(call)]
+        {
+            std::string answer = anteiku::players::socket_message(game_id, ip, channel, call, "webtransport");
+
+            state.loop->post([&state, session_id, answer = std::move(answer)]
+            {
+                auto found = state.sessions.find(session_id);
+
+                if (found == state.sessions.end())
+                {
+                    return;
+                }
+
+                auto [connection, stream] = found->second;
+
+                if (Session *session = session_of(*connection, stream); session != nullptr)
+                {
+                    deliver(*connection, *session, answer);
+                    flush(*connection);
+                    run_call(state, session_id);
+                }
+            });
+        });
+
+        // A busy server drops the call like the WebSocket does, the client sees its timeout and tries again
+        if (!accepted)
+        {
+            run_call(state, session_id);
+        }
+    }
+
     int h3_end_headers(nghttp3_conn *, int64_t stream_id, int, void *user_data, void *)
     {
         auto &connection = *static_cast<Connection *>(user_data);
@@ -595,9 +771,17 @@ namespace
 
         path = path.substr(0, path.find('?'));
 
-        if (method != "CONNECT" || protocol != "webtransport" || path != anteiku::webtransport::kPath || connection.sessions.size() >= kMaxSessions)
+        bool module = path == anteiku::webtransport::kModulePath;
+
+        if (method != "CONNECT" || protocol != "webtransport" || (path != anteiku::webtransport::kPath && !module) || connection.sessions.size() >= kMaxSessions ||
+            !connection.server->options.rooms)
         {
             return respond(connection, stream_id, "404", false) == 0 ? 0 : NGHTTP3_ERR_CALLBACK_FAILURE;
+        }
+
+        if (module)
+        {
+            return accept_modules(connection, stream_id, query);
         }
 
         // The ticket of the join is the same one a WebSocket shows
@@ -727,9 +911,73 @@ namespace
         return static_cast<Connection *>(ref->user_data)->conn;
     }
 
+    // A call of a member is the whole stream, its answer goes back with the end of the stream
+    int take_peer_data(Connection &connection, int64_t stream_id, const uint8_t *data, std::size_t size, bool fin)
+    {
+        Stream &stream = connection.streams[stream_id];
+        ServerState &state = *connection.server;
+
+        stream.kind = Stream::Kind::Peer;
+        stream.in.append(reinterpret_cast<const char *>(data), size);
+        ngtcp2_conn_extend_max_stream_offset(connection.conn, stream_id, size);
+        ngtcp2_conn_extend_max_offset(connection.conn, size);
+
+        if (!fin)
+        {
+            return 0;
+        }
+
+        uint64_t id = connection.id;
+        std::string ip = connection.peer_ip;
+        bool accepted = state.pool->submit([&state, id, stream_id, request = std::move(stream.in), ip]
+        {
+            std::string answer = anteiku::network::peers::answer_request(*state.options.peers, request, ip);
+
+            state.loop->post([&state, id, stream_id, answer = std::move(answer)]
+            {
+                auto found = state.by_id.find(id);
+
+                if (found == state.by_id.end())
+                {
+                    return;
+                }
+
+                Stream &stream = found->second->streams[stream_id];
+
+                stream.kind = Stream::Kind::Peer;
+                stream.out.data += answer;
+                stream.out.fin = true;
+                flush(*found->second);
+            });
+        });
+
+        if (!accepted)
+        {
+            stream.out.data = anteiku::network::peers::busy_answer();
+            stream.out.fin = true;
+        }
+
+        return 0;
+    }
+
     int quic_recv_stream_data(ngtcp2_conn *, uint32_t flags, int64_t stream_id, uint64_t, const uint8_t *data, std::size_t size, void *user_data, void *)
     {
         auto &connection = *static_cast<Connection *>(user_data);
+
+        // The protocol the client asked for tells a member from a browser
+        if (connection.peer < 0)
+        {
+            const unsigned char *alpn = nullptr;
+            unsigned int alpn_size = 0;
+
+            SSL_get0_alpn_selected(connection.ssl, &alpn, &alpn_size);
+            connection.peer = std::string_view(reinterpret_cast<const char *>(alpn), alpn_size) == anteiku::network::quic::kAlpn ? 1 : 0;
+        }
+
+        if (connection.peer == 1)
+        {
+            return take_peer_data(connection, stream_id, data, size, (flags & NGTCP2_STREAM_DATA_FLAG_FIN) != 0);
+        }
 
         if (!open_h3(connection))
         {
@@ -918,7 +1166,7 @@ namespace
 
     ngtcp2_path path_of(Connection &connection)
     {
-        return {{&connection.local_address.sa, connection.server->local.size()}, {&connection.remote_address.sa, connection.peer.size()}, nullptr};
+        return {{&connection.local_address.sa, connection.server->local.size()}, {&connection.remote_address.sa, connection.address.size()}, nullptr};
     }
 
     void arm_timer(Connection &connection)
@@ -962,7 +1210,7 @@ namespace
 
             if (written > 0)
             {
-                send_packet(*connection.server, connection.peer, std::string_view(reinterpret_cast<const char *>(packet.data()), static_cast<std::size_t>(written)));
+                send_packet(*connection.server, connection.address, std::string_view(reinterpret_cast<const char *>(packet.data()), static_cast<std::size_t>(written)));
             }
 
             drop(connection);
@@ -1113,7 +1361,7 @@ namespace
                 break;
             }
 
-            send_packet(*connection.server, connection.peer, std::string_view(reinterpret_cast<const char *>(packet.data()), static_cast<std::size_t>(written)));
+            send_packet(*connection.server, connection.address, std::string_view(reinterpret_cast<const char *>(packet.data()), static_cast<std::size_t>(written)));
         }
 
         arm_timer(connection);
@@ -1134,6 +1382,8 @@ namespace
         std::unique_ptr<Connection> owned = std::move(found->second);
 
         state.connections.erase(found);
+
+        state.by_id.erase(owned->id);
 
         for (const std::string &cid : owned->cids)
         {
@@ -1218,7 +1468,11 @@ namespace
         Connection &connection = *owned;
 
         connection.server = &state;
-        connection.peer = from;
+        connection.peer = -1;
+        connection.address = from;
+        connection.peer_ip = from.ip();
+        connection.id = state.next_connection++;
+        state.by_id[connection.id] = &connection;
         connection.timer = std::make_unique<kagune::Timer>(*state.loop);
         std::memcpy(&connection.local_address, state.local.native(), state.local.size());
         std::memcpy(&connection.remote_address, from.native(), from.size());
@@ -1323,8 +1577,10 @@ namespace
         accept_connection(state, data, from);
     }
 
-    int select_alpn(SSL *, const unsigned char **out, unsigned char *out_size, const unsigned char *in, unsigned int in_size, void *)
+    int select_alpn(SSL *, const unsigned char **out, unsigned char *out_size, const unsigned char *in, unsigned int in_size, void *argument)
     {
+        auto &options = *static_cast<const anteiku::webtransport::Options *>(argument);
+
         for (unsigned int index = 0; index < in_size;)
         {
             unsigned int size = in[index];
@@ -1334,7 +1590,9 @@ namespace
                 break;
             }
 
-            if (std::string_view(reinterpret_cast<const char *>(in + index + 1), size) == "h3")
+            std::string_view offered(reinterpret_cast<const char *>(in + index + 1), size);
+
+            if ((offered == "h3" && options.rooms) || (offered == anteiku::network::quic::kAlpn && options.peers != nullptr))
             {
                 *out = in + index + 1;
                 *out_size = static_cast<unsigned char>(size);
@@ -1345,6 +1603,35 @@ namespace
         }
 
         return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+
+    // A certificate for this run when there is none, members check each other with the key of gossip and not with it
+    bool make_certificate(SSL_CTX *context)
+    {
+        if (context == nullptr)
+        {
+            return false;
+        }
+
+        EVP_PKEY *key = EVP_EC_gen("P-256");
+        X509 *certificate = X509_new();
+        bool made = key != nullptr && certificate != nullptr;
+
+        if (made)
+        {
+            ASN1_INTEGER_set(X509_get_serialNumber(certificate), 1);
+            X509_gmtime_adj(X509_getm_notBefore(certificate), -60);
+            X509_gmtime_adj(X509_getm_notAfter(certificate), 60L * 60 * 24 * 14);
+            X509_set_pubkey(certificate, key);
+            X509_NAME_add_entry_by_txt(X509_get_subject_name(certificate), "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("anteiku"), -1, -1, 0);
+            X509_set_issuer_name(certificate, X509_get_subject_name(certificate));
+            made = X509_sign(certificate, key, EVP_sha256()) > 0 && SSL_CTX_use_certificate(context, certificate) == 1 && SSL_CTX_use_PrivateKey(context, key) == 1;
+        }
+
+        X509_free(certificate);
+        EVP_PKEY_free(key);
+
+        return made;
     }
 
     // A browser pins a certificate by its hash only when it signed itself, is ECDSA and lives 14 days at most
@@ -1405,14 +1692,19 @@ Server::Server(Options options) : state_(std::make_unique<State>())
 
     state_->tls = SSL_CTX_new(TLS_server_method());
 
-    if (state_->tls == nullptr || SSL_CTX_set_min_proto_version(state_->tls, TLS1_3_VERSION) != 1 ||
-        SSL_CTX_use_certificate_chain_file(state_->tls, state_->options.certificate.c_str()) != 1 ||
-        SSL_CTX_use_PrivateKey_file(state_->tls, state_->options.key.c_str(), SSL_FILETYPE_PEM) != 1)
+    bool loaded = state_->options.certificate.empty() ? make_certificate(state_->tls)
+                                                      : SSL_CTX_use_certificate_chain_file(state_->tls, state_->options.certificate.c_str()) == 1 &&
+                                                            SSL_CTX_use_PrivateKey_file(state_->tls, state_->options.key.c_str(), SSL_FILETYPE_PEM) == 1;
+
+    if (state_->tls == nullptr || SSL_CTX_set_min_proto_version(state_->tls, TLS1_3_VERSION) != 1 || !loaded)
     {
-        throw std::runtime_error("the certificate of WebTransport can't be loaded");
+        throw std::runtime_error("the certificate of QUIC can't be loaded");
     }
 
-    SSL_CTX_set_alpn_select_cb(state_->tls, select_alpn, nullptr);
+    SSL_CTX_set_alpn_select_cb(state_->tls, select_alpn, &state_->options);
+
+    // Calls of members and of the modules use the database
+    state_->pool.emplace(8, 4096);
     random_bytes(state_->reset_secret.data(), state_->reset_secret.size());
 
     state_->local = kagune::net::Address(state_->options.address, state_->options.port);
@@ -1459,6 +1751,7 @@ void Server::run()
     state.socket.emplace(UdpSocket::bind(*state.loop, state.options.address, state.options.port));
 
     // Clients learn about this server only once it listens
+    if (state.options.rooms)
     {
         std::scoped_lock lock(info_mutex);
 
@@ -1490,7 +1783,7 @@ void Server::run()
         {
             for (const auto &[stream, session] : connection->sessions)
             {
-                if (anteiku::rooms::socket_closed(session.socket_game))
+                if (session.module ? anteiku::players::clients_stopped(session.socket_game) : anteiku::rooms::socket_closed(session.socket_game))
                 {
                     ended.push_back(pointer);
                     break;

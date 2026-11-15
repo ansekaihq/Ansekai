@@ -4,6 +4,7 @@
 #include "anteiku/logs/logs.hpp"
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/peers.hpp"
 #include "anteiku/players/players.hpp"
 #include "anteiku/plugins/vm.hpp"
 #include "anteiku/realtime/routes.hpp"
@@ -345,6 +346,22 @@ namespace
     }
 } // namespace
 
+namespace
+{
+    // The answer of a member, the same over HTTP and over the transport of the network
+    std::expected<json, Failure> finish(long status, const std::string &answer)
+    {
+        json parsed = json::parse(answer, nullptr, false);
+
+        if (status < 200 || status >= 300)
+        {
+            return std::unexpected(Failure{status, parsed.is_discarded() ? json(nullptr) : parsed});
+        }
+
+        return parsed.is_discarded() ? json::object() : parsed;
+    }
+} // namespace
+
 /**
  * Sign and send a call to a member
  */
@@ -355,6 +372,15 @@ std::expected<json, Failure> anteiku::rooms::network::call(const std::string &me
     std::string time = std::to_string(now_seconds());
     std::string sign = anteiku::auth::hmac_sha256_hex(settings->gossip_key, signed_text(settings->node_name, time, path, text));
     std::string url = address(member) + std::string(path);
+    std::string answer;
+    long status = 0;
+
+    // The transport of the network first, HTTP when it can't take the call
+    if (auto peer = anteiku::network::peers::call(member, "POST", path, {{std::string(kMemberHeader), settings->node_name}, {std::string(kTimeHeader), time}, {std::string(kSignHeader), sign}},
+                                                  text, "application/json"))
+    {
+        return finish(peer->status, peer->body);
+    }
 
     CURL *curl = handle();
     curl_slist *list = curl_slist_append(nullptr, "Content-Type: application/json");
@@ -364,8 +390,6 @@ std::expected<json, Failure> anteiku::rooms::network::call(const std::string &me
     list = curl_slist_append(list, (std::string(kSignHeader) + ": " + sign).c_str());
 
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
-    std::string answer;
-    long status = 0;
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
@@ -384,14 +408,7 @@ std::expected<json, Failure> anteiku::rooms::network::call(const std::string &me
 
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
 
-    json parsed = json::parse(answer, nullptr, false);
-
-    if (status < 200 || status >= 300)
-    {
-        return std::unexpected(Failure{status, parsed.is_discarded() ? json(nullptr) : parsed});
-    }
-
-    return parsed.is_discarded() ? json::object() : parsed;
+    return finish(status, answer);
 }
 
 /**

@@ -12,12 +12,8 @@ const tabs = [
   { id: "security", label: "Security" },
 ] as const;
 
-// A room hears its players all the time, HTTP can't bring its messages, and only rooms have WebTransport
-const roomModes = [
-  ...modes.filter((item) => item.id === "websocket"),
-  { id: "webtransport", label: "WebTransport", text: "UDP in browsers too, the state of the room may arrive out of order." },
-  ...modes.filter((item) => item.id === "tcp" || item.id === "udp"),
-];
+// A room hears its players all the time, HTTP can't bring its messages
+const roomModes = modes.filter((item) => item.id !== "http");
 
 export const modeLabels: Record<RoomConnection["mode"], string> = { websocket: "WebSocket", webtransport: "WebTransport", tcp: "TCP", udp: "UDP" };
 
@@ -95,9 +91,9 @@ export function ConnectionSettings({ gameId, templateId, connection, onSaved }: 
 
           <div className={styles.tabPanel} role="tabpanel" aria-label="Connection" hidden={tab !== "connection"}>
             <h3 className={styles.group}>Connection</h3>
-            <p className={styles.hint}>How the players of these rooms connect. A browser has no TCP or UDP and takes the WebSocket for them. WebTransport falls back to the WebSocket where UDP is blocked.</p>
+            <p className={styles.hint}>How the players of these rooms connect. A browser has no TCP or UDP, it takes the WebSocket for them.</p>
 
-            <div className={styles.choices} role="radiogroup" aria-label="Connection">
+            <div className={`${styles.choices} ${styles.fourChoices}`} role="radiogroup" aria-label="Connection">
               {roomModes.map((item) => (
                 <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.mode} onClick={() => item.id !== selected.mode && save({ mode: item.id as RoomConnection["mode"] })}>
                   <b>{item.label}</b>

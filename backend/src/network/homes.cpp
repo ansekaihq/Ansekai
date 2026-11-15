@@ -8,6 +8,7 @@
 #include "anteiku/loops/loops.hpp"
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/peers.hpp"
 #include "anteiku/network/protocol.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/players/stopped.hpp"
@@ -516,7 +517,18 @@ std::expected<Answer, Response> anteiku::network::homes::call_member(const std::
     }
 
     auto started = Clock::now();
-    Answer answer = call(method, anteiku::network::url_of(home) + std::string(path), body, content_type, ticket);
+    std::string format = std::to_string(anteiku::network::protocol::sending());
+    Answer answer;
+
+    // The transport of the network first, HTTP when it can't take the call
+    if (auto peer = anteiku::network::peers::call(home, method, path, {{"X-Anteiku-Ticket", ticket}, {std::string(anteiku::network::protocol::kHeader), format}}, body, content_type))
+    {
+        answer = {peer->status, peer->content_type, std::move(peer->body)};
+    }
+    else
+    {
+        answer = call(method, anteiku::network::url_of(home) + std::string(path), body, content_type, ticket);
+    }
     std::scoped_lock lock(breakers_mutex);
     Breaker &breaker = breakers[home];
 

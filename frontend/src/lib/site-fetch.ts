@@ -69,10 +69,25 @@ export type NetworkMember = {
   lastSeen: number;
   software: string;
   protocol: [number, number] | null;
+  peerPort: number | null;
 };
 
+export type PeerTransport = "http" | "tcp" | "quic";
+
+// What the calls of this server to other members did on each transport since it started
+export type TransportCounts = { calls: number; fellBack: number; averageUs: number };
+
 // Format is what the network speaks now, newestFormat what this build could speak if every member read it
-export type NetworkState = { network: string; key: string; name: string; members: NetworkMember[]; format: number; newestFormat: number };
+export type NetworkState = {
+  network: string;
+  key: string;
+  name: string;
+  members: NetworkMember[];
+  format: number;
+  newestFormat: number;
+  transport: PeerTransport;
+  transports: Record<PeerTransport, TransportCounts>;
+};
 
 // The network page of the admin side, behind the same check as the rest of it
 export async function adminNetwork(path: string, cookie: string, client: string | null): Promise<NetworkState | null> {

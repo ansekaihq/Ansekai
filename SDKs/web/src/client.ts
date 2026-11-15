@@ -9,6 +9,7 @@ import { Rooms } from "./rooms.js";
 import { browserStorage, memoryStorage, type SessionStorage } from "./storage.js";
 import { Connection, httpTransport, type LiveProtocol, type Protocol } from "./transport.js";
 import { locate, type HttpOptions } from "./http.js";
+import { openModules, webTransportAvailable } from "./webtransport.js";
 import { openSocket } from "./websocket.js";
 
 export type ClientOptions = {
@@ -57,6 +58,16 @@ export class Anteiku {
         return openSocket(http, module);
       }
 
+      // A network that blocks UDP keeps the WebSocket, WebTransport isn't tried again by this client
+      if (protocol === "webtransport") {
+        try {
+          return await openModules(http, module);
+        } catch {
+          reachable.splice(reachable.indexOf("webtransport"), 1);
+          return openSocket(http, module);
+        }
+      }
+
       const { openLink } = await import(/* webpackIgnore: true */ /* @vite-ignore */ "./link.js");
 
       return openLink(http, protocol, module);
@@ -64,6 +75,10 @@ export class Anteiku {
 
     // A browser has no TCP or UDP, it knows what the module wants and stays where it can
     const reachable: LiveProtocol[] = "WebSocket" in globalThis ? ["websocket"] : [];
+
+    if (webTransportAvailable()) {
+      reachable.push("webtransport");
+    }
 
     if (inNode) {
       reachable.push("tcp", "udp");

@@ -13,7 +13,7 @@ import { toneOf } from "@/lib/format";
 import { dictionaries, languages, type Dictionary, type Language } from "@/lib/i18n";
 import { defaultContent, landingContent, sectionOrder, type LandingContent, type SectionId, type StoredContent } from "@/lib/landing";
 import { plans } from "@/lib/site-data";
-import type { AdminState, NetworkState } from "@/lib/site-fetch";
+import type { AdminState, NetworkState, PeerTransport } from "@/lib/site-fetch";
 
 import panel from "../dashboard/dashboard.module.css";
 import game from "../dashboard/games/[gameId]/game.module.css";
@@ -320,6 +320,32 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
     }
   }
 
+  // The main picks how members call each other, the nodes follow
+  async function pickTransport(transport: PeerTransport) {
+    const before = network.transport;
+
+    setNetwork({ ...network, transport });
+
+    try {
+      const response = await fetch("/api/admin/network/transport", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        body: JSON.stringify({ transport }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Saving failed with ${response.status}`);
+      }
+    } catch {
+      setNetwork((current) => ({ ...current, transport: before }));
+      setNote(words.failed);
+    }
+  }
+
+  function average(micros: number) {
+    return micros >= 1000 ? `${(micros / 1000).toFixed(1)} ms` : `${micros} µs`;
+  }
+
   async function rotate() {
     setAsking(null);
     setStatus("saving");
@@ -359,6 +385,32 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
           </button>
           <span role="status">{status === "failed" ? words.failed : ""}</span>
         </div>
+      </section>
+
+      <section className={styles.card}>
+        <h2>{words.transport}</h2>
+        <p className={styles.hint}>{words.transportText}</p>
+
+        <div className={styles.transports} role="radiogroup" aria-label={words.transport}>
+          {(["tcp", "quic", "http"] as const).map((transport) => {
+            const counts = network.transports?.[transport];
+            const [label, text] = words.transports[transport] ?? [transport, ""];
+
+            return (
+              <button key={transport} type="button" role="radio" aria-checked={network.transport === transport} onClick={() => network.transport !== transport && void pickTransport(transport)}>
+                <b>{label}</b>
+                <small>{text}</small>
+                {counts && counts.calls > 0 && (
+                  <small className={styles.transportCounts}>
+                    {words.transportCalls.replace("{calls}", String(counts.calls)).replace("{average}", average(counts.averageUs))}
+                    {counts.fellBack > 0 ? ` · ${words.transportFellBack.replace("{count}", String(counts.fellBack))}` : ""}
+                  </small>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <p className={styles.hint}>{words.transportNodes}</p>
       </section>
 
       {network.format < network.newestFormat && (

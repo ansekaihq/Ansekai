@@ -11,6 +11,7 @@
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/homes.hpp"
 #include "anteiku/network/network.hpp"
+#include "anteiku/network/peers.hpp"
 #include "anteiku/players/routes.hpp"
 #include "anteiku/players/stopped.hpp"
 #include "anteiku/plugins/routes.hpp"
@@ -160,6 +161,37 @@ int main()
                 std::cerr << "webtransport failed: " << error.what() << std::endl;
             }
         }
+
+        // Other members call this server over TCP and QUIC on the peer port, HTTP stays open for them too
+        std::jthread peers_tcp([&config, &server]
+        {
+            try
+            {
+                if (config.peer_port != 0)
+                {
+                    anteiku::network::peers::serve_tcp(config.gossip_address, config.peer_port, server.router());
+                }
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "calls of members over tcp failed: " << error.what() << std::endl;
+            }
+        });
+
+        std::jthread peers_quic([&config, &server]
+        {
+            try
+            {
+                if (config.peer_port != 0)
+                {
+                    anteiku::network::peers::serve_quic(config.gossip_address, config.peer_port, config.tls_certificate, config.tls_key, server.router());
+                }
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "calls of members over quic failed: " << error.what() << std::endl;
+            }
+        });
 
         std::jthread webtransport_thread([&webtransport]
         {

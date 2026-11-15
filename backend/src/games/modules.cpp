@@ -26,7 +26,7 @@ constexpr std::array<std::string_view, 2> kSafeDeliveries = {"reliable", "reliab
 constexpr std::array<std::string_view, 2> kAuthMethods = {"email_password", "guest"};
 // Only the SDKs that exist can be turned on, the engine ones come later
 constexpr std::array<std::string_view, 1> kSdks = {"web"};
-constexpr std::array<std::string_view, 4> kModes = {"http", "websocket", "tcp", "udp"};
+constexpr std::array<std::string_view, 5> kModes = {"http", "websocket", "webtransport", "tcp", "udp"};
 constexpr std::array<std::string_view, 6> kEncryptions = {"chacha20_poly1305", "aes_256_gcm",     "aes_128_gcm",
                                                          "aes_256_gcm_siv",   "aes_128_gcm_siv", "aria_256_gcm"};
 constexpr std::array<std::string_view, 4> kKeyExchanges = {"tls", "ml_kem_512", "ml_kem_768", "ml_kem_1024"};

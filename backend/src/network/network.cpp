@@ -4,6 +4,7 @@
 #include "anteiku/auth/routes.hpp"
 #include "anteiku/network/gossip.hpp"
 #include "anteiku/network/homes.hpp"
+#include "anteiku/network/peers.hpp"
 #include "anteiku/network/protocol.hpp"
 #include "anteiku/site/site.hpp"
 
@@ -420,6 +421,22 @@ namespace
                             .dump()};
     }
 
+    // How the calls of this server went on each transport, the main shows its own
+    json transports_json()
+    {
+        json all = json::object();
+
+        for (auto transport : {anteiku::network::peers::Transport::Http, anteiku::network::peers::Transport::Tcp, anteiku::network::peers::Transport::Quic})
+        {
+            auto counts = anteiku::network::peers::counts(transport);
+
+            all[std::string(anteiku::network::peers::name_of(transport))] = {{"calls", counts.calls}, {"fellBack", counts.fell_back}, {"averageUs", counts.average_us}};
+        }
+
+        return all;
+    }
+
+    // The members with what gossip says about them now, and the key that lets a new server in
     Response admin_network(const Request &request)
     {
         if (!anteiku::site::admin_of(request))
@@ -443,6 +460,7 @@ namespace
             member["lastSeen"] = found != health.end() ? found->second.last_seen : 0;
             member["software"] = found != health.end() ? found->second.software : "";
             member["protocol"] = found != health.end() && found->second.newest != 0 ? json::array({found->second.oldest, found->second.newest}) : json(nullptr);
+            member["peerPort"] = found != health.end() && found->second.peer != 0 ? json(found->second.peer) : json(nullptr);
             member.erase("gossipPort");
             member.erase("certificate");
         }
@@ -454,8 +472,34 @@ namespace
                              {"region", settings->region},
                              {"format", anteiku::network::protocol::sending()},
                              {"newestFormat", anteiku::network::protocol::kNewest},
+                             {"transport", settings->peer_transport},
+                             {"transports", transports_json()},
                              {"members", members}}
                             .dump()};
+    }
+
+    // The main picks how members call each other, the nodes learn it the next time they ask for the key of gossip
+    Response admin_transport(const Request &request)
+    {
+        if (!anteiku::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+        std::string transport = body.is_object() ? text_field(body, "transport") : "";
+
+        if (!anteiku::auth::is_json(request) || !anteiku::network::peers::transport_from(transport))
+        {
+            return error_response(400, "invalid_transport");
+        }
+
+        auto &database = anteiku::db::thread_connection();
+
+        database.query("UPDATE site_settings SET peer_transport = $1", {transport});
+        anteiku::site::load(database);
+
+        return {.body = json{{"transport", transport}}.dump()};
     }
 
     // What the setup asked, but the admin account: the language, who opens the site, the landing page, the region and the name
@@ -632,7 +676,7 @@ namespace
             return error_response(403, "wrong_proof");
         }
 
-        return {.body = json{{"gossipKey", settings->gossip_key}, {"removed", removed_names(database)}}.dump()};
+        return {.body = json{{"gossipKey", settings->gossip_key}, {"removed", removed_names(database)}, {"peerTransport", settings->peer_transport}}.dump()};
     }
 
     // The admin takes a member out: its name is never admitted again and everyone else gets a new key of gossip
@@ -886,6 +930,15 @@ void anteiku::network::refresh_key(Database &database)
     {
         take_key(database, text_field(answer, "gossipKey"), removed);
     }
+
+    // How members call each other comes from the main too
+    std::string transport = text_field(answer, "peerTransport");
+
+    if (anteiku::network::peers::transport_from(transport) && transport != anteiku::site::settings()->peer_transport)
+    {
+        database.query("UPDATE site_settings SET peer_transport = $1", {transport});
+        anteiku::site::load(database);
+    }
 }
 
 /**
@@ -1071,5 +1124,6 @@ void anteiku::network::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/admin/network/remove", [](const Request &request) { return admin_remove(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/network", [](const Request &request) { return admin_network(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/rotate", [](const Request &request) { return admin_rotate(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/transport", [](const Request &request) { return admin_transport(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/setup", [](const Request &request) { return admin_setup(request); }, RouteMode::Blocking);
 }

@@ -34,6 +34,7 @@ namespace anteiku::site
         std::string member_secret;  // Only on a node, it proves to the main who this server is
         bool unlimited = false;     // Everyone has the unlimited plan, nobody pays
         bool pre_registration = false; // A sign up waits for the admin instead of making an account
+        std::string peer_transport = "tcp"; // How members call each other: http, tcp or quic
     };
 
     // Read the settings from the database, it runs at start and after every change

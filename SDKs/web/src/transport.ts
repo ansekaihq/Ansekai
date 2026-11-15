@@ -1,7 +1,7 @@
 import { AnteikuError } from "./errors.js";
 import { request, type HttpOptions } from "./http.js";
 
-export type Protocol = "http" | "websocket" | "tcp" | "udp";
+export type Protocol = "http" | "websocket" | "webtransport" | "tcp" | "udp";
 export type LiveProtocol = Exclude<Protocol, "http">;
 
 // What a module asks for, every connection carries the same calls

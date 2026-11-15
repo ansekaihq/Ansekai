@@ -16,6 +16,7 @@ namespace anteiku::network::gossip
         std::string software = {}; // The build it runs, empty until it said so
         int oldest = 0;            // The formats it reads, 0 until it said so
         int newest = 0;
+        uint16_t peer = 0;         // Its port for calls of members over TCP and QUIC, 0 until it said so
     };
 
     // Watch the members on the current thread, it waits until this server is in a network

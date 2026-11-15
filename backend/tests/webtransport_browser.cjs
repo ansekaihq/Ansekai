@@ -46,7 +46,13 @@ const dist = path.join(__dirname, "..", "..", "SDKs", "web", "dist");
       const hit = await until(() => (room.state.get(key)?.hp === 90 ? room.state.get(key) : null));
       const ping = await until(() => room.ping);
 
-      return { protocol: room.protocol, secure: isSecureContext, first, hit, ping, clock: room.serverTime() - Date.now() / 1000 };
+      // The Realtime Database asked for WebTransport, the first call over HTTP hears it and the next ones move
+      await anteiku.realtime.get("nothing/here");
+      await until(() => anteiku.protocolOf("realtime") === "webtransport");
+
+      const node = await anteiku.realtime.get("nothing/here");
+
+      return { protocol: room.protocol, modules: anteiku.protocolOf("realtime"), node, secure: isSecureContext, first, hit, ping, clock: room.serverTime() - Date.now() / 1000 };
     },
     { url, gameKey, email, roomId },
   );

@@ -6,18 +6,27 @@
 #include <memory>
 #include <string>
 
+namespace anteiku::http
+{
+    class Router;
+} // namespace anteiku::http
+
 // WebTransport for rooms: HTTP/3 over QUIC on UDP, a browser reaches a room with it like a game in Node does with UDP
 // A player opens a stream for what must arrive, the state and the pings of the room come as datagrams that may get lost
+// The same server takes the calls of members over QUIC when it has a router for them, each call on a stream of its own
 namespace anteiku::webtransport
 {
     inline constexpr std::string_view kPath = "/api/rooms/webtransport";
+    inline constexpr std::string_view kModulePath = "/api/webtransport"; // The modules, like /api/socket of the WebSocket
 
     struct Options
     {
         std::string address;
         uint16_t port = 0;
-        std::string certificate; // The files of TLS, the same ones HTTPS uses
+        std::string certificate; // The files of TLS, the same ones HTTPS uses, empty makes one for this run that members don't check
         std::string key;
+        bool rooms = true;                       // WebTransport for players
+        const http::Router *peers = nullptr;     // Calls of members, they go to this router like ones over HTTP
     };
 
     class Server

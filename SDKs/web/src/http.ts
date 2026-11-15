@@ -108,7 +108,7 @@ export async function request<Result>(
 
   const protocol = response.headers.get("X-Anteiku-Protocol");
 
-  if (protocol === "websocket" || protocol === "tcp" || protocol === "udp") {
+  if (protocol === "websocket" || protocol === "webtransport" || protocol === "tcp" || protocol === "udp") {
     onProtocol?.(protocol);
   }
 

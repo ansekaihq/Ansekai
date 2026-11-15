@@ -1,0 +1,1078 @@
+#include "anteiku/network/peers.hpp"
+
+#include "anteiku/auth/crypto.hpp"
+#include "anteiku/core/thread_pool.hpp"
+#include "anteiku/http/request.hpp"
+#include "anteiku/http/response.hpp"
+#include "anteiku/http/router.hpp"
+#include "anteiku/http/server.hpp"
+#include "anteiku/link/cipher.hpp"
+#include "anteiku/network/gossip.hpp"
+#include "anteiku/network/network.hpp"
+#include "anteiku/network/quic_client.hpp"
+#include "anteiku/site/site.hpp"
+#include "anteiku/webtransport/server.hpp"
+
+#include "kagune/kagune.hpp"
+
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <future>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+/**
+ * Usings
+ */
+using anteiku::network::peers::Answer;
+using anteiku::network::peers::Counts;
+using anteiku::network::peers::Headers;
+using anteiku::network::peers::Transport;
+using Clock = std::chrono::steady_clock;
+
+/**
+ * Constants
+ */
+constexpr std::string_view kMagic = "AKP1";
+constexpr std::size_t kNonceSize = 16;
+constexpr std::size_t kMacSize = 32;
+constexpr std::size_t kMaxFrame = 32 * 1024 * 1024;      // A call carries what an HTTP call would, files of the panel included
+constexpr int64_t kHandshakeLife = 60;                     // Seconds, like a signed call over HTTP
+constexpr std::chrono::seconds kCallTimeout(15);
+constexpr std::chrono::seconds kConnectTimeout(3);
+constexpr std::chrono::seconds kRestAfterFailure(10);      // A member that couldn't be reached gets HTTP for a while
+constexpr unsigned kServerThreads = 8;
+constexpr std::size_t kServerQueue = 4096;
+
+namespace
+{
+    std::atomic<int> current_transport{static_cast<int>(Transport::Tcp)};
+
+    struct Counter
+    {
+        std::atomic<int64_t> calls{0};
+        std::atomic<int64_t> fell_back{0};
+        std::atomic<int64_t> micros{0};
+    };
+
+    std::array<Counter, 3> counters;
+
+    void put_u32(std::string &out, uint32_t value)
+    {
+        for (int shift = 24; shift >= 0; shift -= 8)
+        {
+            out.push_back(static_cast<char>((value >> shift) & 0xff));
+        }
+    }
+
+    bool take_u32(std::string_view data, std::size_t &position, uint32_t &value)
+    {
+        if (data.size() - position < 4)
+        {
+            return false;
+        }
+
+        value = 0;
+
+        for (int index = 0; index < 4; index++)
+        {
+            value = (value << 8) | static_cast<uint8_t>(data[position++]);
+        }
+
+        return true;
+    }
+
+    void put_text(std::string &out, std::string_view text)
+    {
+        put_u32(out, static_cast<uint32_t>(text.size()));
+        out += text;
+    }
+
+    bool take_text(std::string_view data, std::size_t &position, std::string &text)
+    {
+        uint32_t size = 0;
+
+        if (!take_u32(data, position, size) || data.size() - position < size)
+        {
+            return false;
+        }
+
+        text.assign(data.substr(position, size));
+        position += size;
+
+        return true;
+    }
+
+    // What a key of gossip in hex makes for one direction of one connection
+    std::string direction_key(std::string_view gossip_key, std::string_view label, std::string_view nonces)
+    {
+        std::string hex = anteiku::auth::hmac_sha256_hex(gossip_key, std::string(label) + std::string(nonces));
+        std::string key;
+
+        for (std::size_t index = 0; index + 1 < hex.size(); index += 2)
+        {
+            key.push_back(static_cast<char>(std::stoi(hex.substr(index, 2), nullptr, 16)));
+        }
+
+        return key;
+    }
+
+    std::string nonce_of(uint64_t counter)
+    {
+        std::string nonce(anteiku::link::kNonceSize, '\0');
+
+        for (int index = 0; index < 8; index++)
+        {
+            nonce[anteiku::link::kNonceSize - 1 - index] = static_cast<char>((counter >> (index * 8)) & 0xff);
+        }
+
+        return nonce;
+    }
+
+    int64_t now_seconds()
+    {
+        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+
+    std::string hello_mac(std::string_view key, std::string_view name, int64_t time, std::string_view nonce)
+    {
+        return anteiku::auth::hmac_sha256_hex(key, "peer-hello\n" + std::string(name) + "\n" + std::to_string(time) + "\n" + std::string(nonce));
+    }
+
+    std::string welcome_mac(std::string_view key, std::string_view client_nonce, std::string_view server_nonce)
+    {
+        return anteiku::auth::hmac_sha256_hex(key, "peer-welcome\n" + std::string(client_nonce) + std::string(server_nonce));
+    }
+
+    // Where a member takes calls of members, the host of its name and the port gossip heard from it
+    std::optional<std::pair<std::string, uint16_t>> peer_address(const std::string &member)
+    {
+        auto health = anteiku::network::gossip::health();
+        auto found = health.find(member);
+
+        if (found == health.end() || found->second.peer == 0 || found->second.status == "dead")
+        {
+            return std::nullopt;
+        }
+
+        std::string_view name = member;
+
+        if (std::size_t scheme = name.find("://"); scheme != std::string_view::npos)
+        {
+            name.remove_prefix(scheme + 3);
+        }
+
+        name = name.substr(0, name.find('/'));
+
+        std::string host;
+
+        if (name.starts_with('['))
+        {
+            host = std::string(name.substr(1, name.find(']') - 1));
+        }
+        else
+        {
+            host = std::string(name.substr(0, name.find(':')));
+        }
+
+        return std::pair{host, found->second.peer};
+    }
+} // namespace
+
+namespace anteiku::network::peers
+{
+    // A request as it travels between members, the same on TCP and on QUIC
+    std::string encode_request(std::string_view method, std::string_view target, const Headers &headers, std::string_view body, std::string_view content_type)
+    {
+        std::string out;
+
+        put_text(out, method);
+        put_text(out, target);
+        put_text(out, content_type);
+        put_u32(out, static_cast<uint32_t>(headers.size()));
+
+        for (const auto &[name, value] : headers)
+        {
+            put_text(out, name);
+            put_text(out, value);
+        }
+
+        put_text(out, body);
+
+        return out;
+    }
+
+    std::string encode_answer(const http::Response &response)
+    {
+        std::string out;
+
+        put_u32(out, static_cast<uint32_t>(response.status));
+        put_text(out, response.content_type);
+        put_text(out, response.body);
+
+        return out;
+    }
+
+    std::optional<Answer> decode_answer(std::string_view data)
+    {
+        Answer answer;
+        std::size_t position = 0;
+        uint32_t status = 0;
+
+        if (!take_u32(data, position, status) || !take_text(data, position, answer.content_type) || !take_text(data, position, answer.body))
+        {
+            return std::nullopt;
+        }
+
+        answer.status = status;
+
+        return answer;
+    }
+
+    // Run a request of a member like the HTTP server would, a streaming route goes back to HTTP
+    http::Response run_request(const http::Router &router, std::string_view data, const std::string &peer)
+    {
+        std::size_t position = 0;
+        std::string method;
+        std::string target;
+        std::string content_type;
+        std::string body;
+        uint32_t count = 0;
+        std::vector<std::pair<std::string, std::string>> owned;
+
+        if (!take_text(data, position, method) || !take_text(data, position, target) || !take_text(data, position, content_type) || !take_u32(data, position, count) ||
+            count > 64)
+        {
+            return http::error_response(400, "bad_request");
+        }
+
+        for (uint32_t index = 0; index < count; index++)
+        {
+            std::string name;
+            std::string value;
+
+            if (!take_text(data, position, name) || !take_text(data, position, value))
+            {
+                return http::error_response(400, "bad_request");
+            }
+
+            owned.emplace_back(std::move(name), std::move(value));
+        }
+
+        if (!take_text(data, position, body))
+        {
+            return http::error_response(400, "bad_request");
+        }
+
+        owned.emplace_back("Content-Type", content_type);
+        owned.emplace_back("Content-Length", std::to_string(body.size()));
+
+        http::Request request;
+        std::string_view view = target;
+
+        request.method = method;
+        request.path = view.substr(0, view.find('?'));
+        request.query = view.find('?') == std::string_view::npos ? std::string_view() : view.substr(view.find('?') + 1);
+        request.body = body;
+        request.secure = true; // It came sealed with the key of gossip or over QUIC
+        request.peer = peer;
+
+        for (const auto &[name, value] : owned)
+        {
+            request.headers.emplace_back(name, value);
+        }
+
+        const http::Route *route = router.find(request);
+
+        if (route != nullptr && route->mode == http::RouteMode::Stream)
+        {
+            return http::error_response(501, "peer_unsupported");
+        }
+
+        return router.handle(request);
+    }
+} // namespace anteiku::network::peers
+
+namespace
+{
+    using anteiku::network::peers::decode_answer;
+    using anteiku::network::peers::encode_answer;
+    using anteiku::network::peers::encode_request;
+    using anteiku::network::peers::run_request;
+
+    bool write_all(int fd, std::string_view data)
+    {
+        while (!data.empty())
+        {
+            ssize_t written = ::send(fd, data.data(), data.size(), MSG_NOSIGNAL);
+
+            if (written <= 0)
+            {
+                return false;
+            }
+
+            data.remove_prefix(static_cast<std::size_t>(written));
+        }
+
+        return true;
+    }
+
+    bool read_all(int fd, char *data, std::size_t size)
+    {
+        while (size > 0)
+        {
+            ssize_t got = ::recv(fd, data, size, 0);
+
+            if (got <= 0)
+            {
+                return false;
+            }
+
+            data += got;
+            size -= static_cast<std::size_t>(got);
+        }
+
+        return true;
+    }
+
+    int connect_tcp(const std::string &host, uint16_t port)
+    {
+        addrinfo hints{};
+        addrinfo *found = nullptr;
+
+        hints.ai_socktype = SOCK_STREAM;
+
+        if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found) != 0 || found == nullptr)
+        {
+            return -1;
+        }
+
+        int fd = -1;
+
+        for (addrinfo *item = found; item != nullptr && fd < 0; item = item->ai_next)
+        {
+            fd = ::socket(item->ai_family, item->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, item->ai_protocol);
+
+            if (fd < 0)
+            {
+                continue;
+            }
+
+            int result = ::connect(fd, item->ai_addr, item->ai_addrlen);
+            pollfd wait{fd, POLLOUT, 0};
+            int error = 0;
+            socklen_t size = sizeof(error);
+
+            if (result != 0 && (errno != EINPROGRESS || ::poll(&wait, 1, static_cast<int>(std::chrono::milliseconds(kConnectTimeout).count())) != 1 ||
+                                getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0 || error != 0))
+            {
+                ::close(fd);
+                fd = -1;
+            }
+        }
+
+        freeaddrinfo(found);
+
+        if (fd >= 0)
+        {
+            int flags = 1;
+
+            // Back to blocking for the reader thread, and no waiting for small frames
+            ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &flags, sizeof(flags));
+            ::fcntl(fd, F_SETFL, 0);
+        }
+
+        return fd;
+    }
+
+    // One TCP connection to a member, calls from any thread share it and a thread reads the answers
+    class TcpLink
+    {
+    public:
+        TcpLink(std::string member, std::string host, uint16_t port) : member_(std::move(member)), host_(std::move(host)), port_(port)
+        {
+        }
+
+        ~TcpLink()
+        {
+            close();
+
+            if (reader_.joinable())
+            {
+                reader_.join();
+            }
+        }
+
+        bool open()
+        {
+            auto settings = anteiku::site::settings();
+
+            if (settings->gossip_key.empty())
+            {
+                return false;
+            }
+
+            fd_ = connect_tcp(host_, port_);
+
+            if (fd_ < 0)
+            {
+                return false;
+            }
+
+            timeval wait{static_cast<time_t>(kConnectTimeout.count()), 0};
+
+            ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+
+            // The hello proves this server knows the key of gossip, the welcome proves the other one does
+            std::string client_nonce = anteiku::auth::random_token(kNonceSize / 2);
+            int64_t time = now_seconds();
+            std::string hello(kMagic);
+
+            hello.push_back(static_cast<char>(settings->node_name.size()));
+            hello += settings->node_name;
+            put_u32(hello, static_cast<uint32_t>(time >> 32));
+            put_u32(hello, static_cast<uint32_t>(time));
+            hello += client_nonce;
+            hello += hello_mac(settings->gossip_key, settings->node_name, time, client_nonce);
+
+            std::string welcome(kMagic.size() + kNonceSize + kMacSize * 2, '\0');
+
+            if (settings->node_name.size() > 255 || !write_all(fd_, hello) || !read_all(fd_, welcome.data(), welcome.size()) || !welcome.starts_with(kMagic))
+            {
+                close();
+                return false;
+            }
+
+            std::string server_nonce = welcome.substr(kMagic.size(), kNonceSize);
+
+            if (!anteiku::auth::same_text(welcome.substr(kMagic.size() + kNonceSize), welcome_mac(settings->gossip_key, client_nonce, server_nonce)))
+            {
+                close();
+                return false;
+            }
+
+            send_key_ = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce);
+            receive_key_ = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
+
+            timeval forever{0, 0};
+
+            ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &forever, sizeof(forever));
+            open_ = true;
+            reader_ = std::thread([this] { read_answers(); });
+
+            return true;
+        }
+
+        bool alive() const
+        {
+            return open_;
+        }
+
+        std::optional<Answer> call(std::string_view request)
+        {
+            auto promise = std::make_shared<std::promise<std::optional<Answer>>>();
+            auto future = promise->get_future();
+            uint32_t id = 0;
+
+            {
+                std::scoped_lock lock(mutex_);
+
+                if (!open_)
+                {
+                    return std::nullopt;
+                }
+
+                id = next_id_++;
+                waiting_[id] = promise;
+
+                std::string plain;
+
+                put_u32(plain, id);
+                plain += request;
+
+                std::string sealed = anteiku::link::seal(anteiku::link::Cipher::ChaCha20Poly1305, send_key_, nonce_of(send_counter_++), "", plain);
+                std::string frame;
+
+                put_u32(frame, static_cast<uint32_t>(sealed.size()));
+                frame += sealed;
+
+                if (!write_all(fd_, frame))
+                {
+                    waiting_.erase(id);
+                    fail_locked();
+                    return std::nullopt;
+                }
+            }
+
+            if (future.wait_for(kCallTimeout) != std::future_status::ready)
+            {
+                std::scoped_lock lock(mutex_);
+
+                waiting_.erase(id);
+                return std::nullopt;
+            }
+
+            return future.get();
+        }
+
+        void close()
+        {
+            std::scoped_lock lock(mutex_);
+
+            fail_locked();
+        }
+
+    private:
+        // Every call that waits goes to HTTP, the link is done
+        void fail_locked()
+        {
+            open_ = false;
+
+            if (fd_ >= 0)
+            {
+                ::shutdown(fd_, SHUT_RDWR);
+            }
+
+            for (auto &[id, promise] : waiting_)
+            {
+                promise->set_value(std::nullopt);
+            }
+
+            waiting_.clear();
+        }
+
+        void read_answers()
+        {
+            uint64_t counter = 0;
+
+            for (;;)
+            {
+                char head[4];
+
+                if (!read_all(fd_, head, sizeof(head)))
+                {
+                    break;
+                }
+
+                std::size_t position = 0;
+                uint32_t size = 0;
+
+                take_u32(std::string_view(head, 4), position, size);
+
+                if (size > kMaxFrame)
+                {
+                    break;
+                }
+
+                std::string sealed(size, '\0');
+
+                if (!read_all(fd_, sealed.data(), size))
+                {
+                    break;
+                }
+
+                auto plain = anteiku::link::open(anteiku::link::Cipher::ChaCha20Poly1305, receive_key_, nonce_of(counter++), "", sealed);
+                uint32_t id = 0;
+                std::size_t offset = 0;
+
+                if (!plain || !take_u32(*plain, offset, id))
+                {
+                    break;
+                }
+
+                std::scoped_lock lock(mutex_);
+                auto found = waiting_.find(id);
+
+                if (found != waiting_.end())
+                {
+                    found->second->set_value(decode_answer(std::string_view(*plain).substr(offset)));
+                    waiting_.erase(found);
+                }
+            }
+
+            std::scoped_lock lock(mutex_);
+
+            fail_locked();
+            ::close(fd_);
+            fd_ = -1;
+        }
+
+        std::string member_;
+        std::string host_;
+        uint16_t port_;
+        int fd_ = -1;
+        std::string send_key_;
+        std::string receive_key_;
+        uint64_t send_counter_ = 0;
+        uint32_t next_id_ = 1;
+        bool open_ = false;
+        std::mutex mutex_;
+        std::map<uint32_t, std::shared_ptr<std::promise<std::optional<Answer>>>> waiting_;
+        std::thread reader_;
+    };
+
+    // The links of this server to each member, a member that couldn't be reached rests a while
+    struct Links
+    {
+        std::mutex mutex;
+        std::map<std::string, std::shared_ptr<TcpLink>> tcp;
+        std::map<std::string, std::shared_ptr<anteiku::network::quic::Client>> quic;
+        std::map<std::string, Clock::time_point> resting;
+    };
+
+    Links &links()
+    {
+        static Links value;
+
+        return value;
+    }
+
+    std::shared_ptr<TcpLink> tcp_link(const std::string &member, const std::string &host, uint16_t port)
+    {
+        Links &all = links();
+        std::shared_ptr<TcpLink> link;
+
+        {
+            std::scoped_lock lock(all.mutex);
+
+            if (auto resting = all.resting.find(member); resting != all.resting.end() && resting->second > Clock::now())
+            {
+                return nullptr;
+            }
+
+            if (auto found = all.tcp.find(member); found != all.tcp.end() && found->second->alive())
+            {
+                return found->second;
+            }
+
+            link = std::make_shared<TcpLink>(member, host, port);
+            all.tcp[member] = link;
+        }
+
+        // Two callers may open at once, both links work and the later one stays in the map
+        if (!link->open())
+        {
+            std::scoped_lock lock(all.mutex);
+
+            all.resting[member] = Clock::now() + kRestAfterFailure;
+            all.tcp.erase(member);
+            return nullptr;
+        }
+
+        return link;
+    }
+
+    std::shared_ptr<anteiku::network::quic::Client> quic_link(const std::string &member, const std::string &host, uint16_t port)
+    {
+        Links &all = links();
+        std::scoped_lock lock(all.mutex);
+
+        if (auto resting = all.resting.find(member); resting != all.resting.end() && resting->second > Clock::now())
+        {
+            return std::shared_ptr<anteiku::network::quic::Client>();
+        }
+
+        if (auto found = all.quic.find(member); found != all.quic.end() && found->second->alive())
+        {
+            return found->second;
+        }
+
+        // The certificate is checked like HTTPS checks it, a member over plain HTTP on a machine of a developer has none
+        auto client = std::make_shared<anteiku::network::quic::Client>(host, port, anteiku::network::url_of(member).starts_with("https://"));
+
+        all.quic[member] = client;
+
+        return client;
+    }
+
+    void rest(const std::string &member)
+    {
+        Links &all = links();
+        std::scoped_lock lock(all.mutex);
+
+        all.resting[member] = Clock::now() + kRestAfterFailure;
+        all.tcp.erase(member);
+        all.quic.erase(member);
+    }
+
+    // A connection of another member on the TCP server
+    struct Incoming
+    {
+        Incoming(kagune::net::tcp::Stream accepted, std::string address) : stream(std::move(accepted)), ip(std::move(address))
+        {
+        }
+
+        kagune::net::tcp::Stream stream;
+        std::string ip;
+        std::string pending;
+        bool ready = false;
+        std::string receive_key;
+        std::string send_key;
+        uint64_t receive_counter = 0;
+        uint64_t send_counter = 0;
+    };
+
+    struct TcpServer
+    {
+        TcpServer(kagune::Loop &given_loop, const anteiku::http::Router &given_router) : loop(given_loop), router(given_router)
+        {
+        }
+
+        kagune::Loop &loop;
+        const anteiku::http::Router &router;
+        anteiku::core::ThreadPool pool{kServerThreads, kServerQueue};
+        std::unordered_map<uint64_t, Incoming> connections;
+        uint64_t next = 1;
+    };
+
+    void send_frame(TcpServer &server, uint64_t id, std::string_view plain)
+    {
+        auto found = server.connections.find(id);
+
+        if (found == server.connections.end())
+        {
+            return;
+        }
+
+        Incoming &connection = found->second;
+        std::string sealed = anteiku::link::seal(anteiku::link::Cipher::ChaCha20Poly1305, connection.send_key, nonce_of(connection.send_counter++), "", plain);
+        std::string frame;
+
+        put_u32(frame, static_cast<uint32_t>(sealed.size()));
+        frame += sealed;
+
+        auto buffer = server.loop.allocate(frame.size());
+
+        if (!buffer || !buffer->append(frame))
+        {
+            server.connections.erase(found);
+            return;
+        }
+
+        connection.stream.write(std::move(*buffer));
+    }
+
+    // The hello of a member: the key of gossip, a recent time and a nonce, then frames that are sealed both ways
+    bool take_hello(TcpServer &server, uint64_t id, Incoming &connection)
+    {
+        auto settings = anteiku::site::settings();
+        std::string_view data = connection.pending;
+
+        if (data.size() < kMagic.size() + 1)
+        {
+            return true;
+        }
+
+        std::size_t name_size = static_cast<uint8_t>(data[kMagic.size()]);
+        std::size_t size = kMagic.size() + 1 + name_size + 8 + kNonceSize + kMacSize * 2;
+
+        if (data.size() < size)
+        {
+            return true;
+        }
+
+        if (!data.starts_with(kMagic) || settings->gossip_key.empty())
+        {
+            return false;
+        }
+
+        std::size_t position = kMagic.size() + 1;
+        std::string name(data.substr(position, name_size));
+        uint32_t high = 0;
+        uint32_t low = 0;
+
+        position += name_size;
+        take_u32(data, position, high);
+        take_u32(data, position, low);
+
+        int64_t time = static_cast<int64_t>((static_cast<uint64_t>(high) << 32) | low);
+        std::string client_nonce(data.substr(position, kNonceSize));
+        std::string mac(data.substr(position + kNonceSize, kMacSize * 2));
+
+        if (std::abs(now_seconds() - time) > kHandshakeLife || !anteiku::auth::same_text(mac, hello_mac(settings->gossip_key, name, time, client_nonce)))
+        {
+            return false;
+        }
+
+        std::string server_nonce = anteiku::auth::random_token(kNonceSize / 2);
+        std::string welcome = std::string(kMagic) + server_nonce + welcome_mac(settings->gossip_key, client_nonce, server_nonce);
+
+        connection.receive_key = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce);
+        connection.send_key = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
+        connection.pending.erase(0, size);
+        connection.ready = true;
+
+        auto buffer = server.loop.allocate(welcome.size());
+
+        if (!buffer || !buffer->append(welcome))
+        {
+            return false;
+        }
+
+        connection.stream.write(std::move(*buffer));
+        (void)id;
+
+        return true;
+    }
+
+    bool take_frames(TcpServer &server, uint64_t id, Incoming &connection)
+    {
+        for (;;)
+        {
+            std::size_t position = 0;
+            uint32_t size = 0;
+
+            if (!take_u32(connection.pending, position, size))
+            {
+                return true;
+            }
+
+            if (size > kMaxFrame)
+            {
+                return false;
+            }
+
+            if (connection.pending.size() - position < size)
+            {
+                return true;
+            }
+
+            auto plain = anteiku::link::open(anteiku::link::Cipher::ChaCha20Poly1305, connection.receive_key, nonce_of(connection.receive_counter++), "",
+                                             std::string_view(connection.pending).substr(position, size));
+
+            connection.pending.erase(0, position + size);
+
+            uint32_t call = 0;
+            std::size_t offset = 0;
+
+            if (!plain || !take_u32(*plain, offset, call))
+            {
+                return false;
+            }
+
+            // The route may use the database, the answer comes back to the loop
+            bool accepted = server.pool.submit([&server, id, call, request = plain->substr(offset), ip = connection.ip]
+            {
+                std::string answer;
+
+                put_u32(answer, call);
+                answer += encode_answer(run_request(server.router, request, ip));
+
+                server.loop.post([&server, id, answer = std::move(answer)] { send_frame(server, id, answer); });
+            });
+
+            if (!accepted)
+            {
+                std::string answer;
+
+                put_u32(answer, call);
+                answer += encode_answer(anteiku::http::error_response(503, "busy"));
+                send_frame(server, id, answer);
+            }
+        }
+    }
+} // namespace
+
+/**
+ * Run a call of a member for the QUIC server
+ */
+std::string anteiku::network::peers::answer_request(const http::Router &router, std::string_view request, const std::string &peer)
+{
+    return encode_answer(run_request(router, request, peer));
+}
+
+std::string anteiku::network::peers::busy_answer()
+{
+    return encode_answer(http::error_response(503, "busy"));
+}
+
+/**
+ * Take the calls of other members over QUIC
+ */
+void anteiku::network::peers::serve_quic(const std::string &address, uint16_t port, const std::string &certificate, const std::string &key, const http::Router &router)
+{
+    anteiku::webtransport::Server server({.address = address, .port = port, .certificate = certificate, .key = key, .rooms = false, .peers = &router});
+
+    std::cout << "members call on quic " << address << ":" << port << std::endl;
+    server.run();
+}
+
+/**
+ * Names of the transports
+ */
+std::string_view anteiku::network::peers::name_of(Transport transport)
+{
+    switch (transport)
+    {
+        case Transport::Http:
+            return "http";
+        case Transport::Tcp:
+            return "tcp";
+        case Transport::Quic:
+            return "quic";
+    }
+
+    return "http";
+}
+
+std::optional<Transport> anteiku::network::peers::transport_from(std::string_view name)
+{
+    for (Transport transport : {Transport::Http, Transport::Tcp, Transport::Quic})
+    {
+        if (name == name_of(transport))
+        {
+            return transport;
+        }
+    }
+
+    return std::nullopt;
+}
+
+Transport anteiku::network::peers::transport()
+{
+    return static_cast<Transport>(current_transport.load());
+}
+
+void anteiku::network::peers::set_transport(Transport transport)
+{
+    current_transport = static_cast<int>(transport);
+}
+
+Counts anteiku::network::peers::counts(Transport transport)
+{
+    const Counter &counter = counters[static_cast<std::size_t>(transport)];
+    int64_t calls = counter.calls;
+
+    return {calls, counter.fell_back, calls > 0 ? counter.micros / calls : 0};
+}
+
+/**
+ * Send a request to a member over the transport of the network
+ */
+std::optional<Answer> anteiku::network::peers::call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
+                                                    std::string_view content_type)
+{
+    Transport using_transport = transport();
+
+    if (using_transport == Transport::Http)
+    {
+        counters[0].calls++;
+        return std::nullopt;
+    }
+
+    Counter &counter = counters[static_cast<std::size_t>(using_transport)];
+    auto address = peer_address(member);
+    auto started = Clock::now();
+
+    counter.calls++;
+
+    if (!address)
+    {
+        counter.fell_back++;
+        return std::nullopt;
+    }
+
+    std::string request = encode_request(method, target, headers, body, content_type);
+    std::optional<Answer> answer;
+
+    if (using_transport == Transport::Tcp)
+    {
+        if (auto link = tcp_link(member, address->first, address->second))
+        {
+            answer = link->call(request);
+        }
+    }
+    else if (auto client = quic_link(member, address->first, address->second))
+    {
+        auto bytes = client->call(request, kCallTimeout);
+
+        answer = bytes ? decode_answer(*bytes) : std::nullopt;
+    }
+
+    // A streaming route takes HTTP, a member that didn't answer rests a while and HTTP takes the call
+    if (!answer || (answer->status == 501 && answer->body.find("peer_unsupported") != std::string::npos))
+    {
+        if (!answer)
+        {
+            rest(member);
+        }
+
+        counter.fell_back++;
+        return std::nullopt;
+    }
+
+    counter.micros += std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
+
+    return answer;
+}
+
+/**
+ * Take the calls of other members on TCP
+ */
+void anteiku::network::peers::serve_tcp(const std::string &address, uint16_t port, const http::Router &router)
+{
+    kagune::Loop loop({.entries = 1024, .buffer_count = 1024, .buffer_size = 16384});
+    auto listener = kagune::net::tcp::Listener::listen(loop, address, port);
+    TcpServer server(loop, router);
+
+    listener.on_accept([&server](kagune::net::tcp::AcceptResult accepted)
+    {
+        if (!accepted)
+        {
+            return;
+        }
+
+        uint64_t id = server.next++;
+        std::string ip = anteiku::http::peer_address(accepted->fd());
+        auto &connection = server.connections.try_emplace(id, std::move(*accepted), std::move(ip)).first->second;
+
+        connection.stream.on_recv([&server, id](kagune::net::tcp::RecvResult data)
+        {
+            auto found = server.connections.find(id);
+
+            if (found == server.connections.end())
+            {
+                return;
+            }
+
+            if (!data || data->empty())
+            {
+                server.connections.erase(found);
+                return;
+            }
+
+            Incoming &connection = found->second;
+
+            connection.pending += data->data();
+
+            if (connection.pending.size() > kMaxFrame + 8)
+            {
+                server.connections.erase(found);
+                return;
+            }
+
+            bool good = connection.ready ? take_frames(server, id, connection) : take_hello(server, id, connection) && (!connection.ready || take_frames(server, id, connection));
+
+            if (!good)
+            {
+                server.connections.erase(id);
+            }
+        });
+    });
+
+    std::cout << "members call on tcp " << address << ":" << port << std::endl;
+    loop.run();
+}

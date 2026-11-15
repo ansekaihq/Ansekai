@@ -2243,6 +2243,24 @@ a.pluginCard:hover {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* Five connections: the three of browsers on top, TCP and UDP below them */
+.modeChoices {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.modeChoices > :nth-child(-n + 3) {
+  grid-column: span 2;
+}
+
+.modeChoices > :nth-child(n + 4) {
+  grid-column: span 3;
+}
+
+/* A part that opens under a choice keeps its distance from it */
+.reveal > div > .group:first-child {
+  padding-top: 0.75rem;
+}
+
 .group {
   margin: 1.25rem 0 0.1rem;
   font-size: 1.1rem;
@@ -2571,6 +2589,10 @@ a.pluginCard:hover {
   .choices,
   .lists {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .modeChoices > :nth-child(n) {
+    grid-column: auto;
   }
 
   /* The email and the menu stay on a narrow screen */
