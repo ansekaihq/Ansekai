@@ -62,7 +62,9 @@ export function SaveSlots({ heading, files, saved, slots }: { heading: string; f
             </div>
 
             <span className={styles.state} aria-hidden="true">
-              <i className={styles.done} />
+              <i className={styles.done}>
+                <svg viewBox="0 0 16 16"><path d="M4.6 8.4l2.3 2.2 4.5-4.8" /></svg>
+              </i>
               {saved}
             </span>
           </li>

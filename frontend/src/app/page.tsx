@@ -350,8 +350,8 @@ function Landing({ content: c, docsUrl }: { content: LandingContent; docsUrl: st
               )}
             </Reveal>
 
-            <Reveal delay={100} className={styles.splitSide}>
-              <CodeTabs />
+            <Reveal delay={100} className={`${styles.splitSide} ${styles.codeSide}`}>
+              <CodeTabs fill />
             </Reveal>
           </section>
         )}

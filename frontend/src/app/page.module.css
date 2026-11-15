@@ -73,6 +73,13 @@
   min-width: 0;
 }
 
+/* The code is as tall as the text next to it and scrolls, the text takes no empty space under it */
+.codeSide {
+  position: relative;
+  align-self: stretch;
+  min-height: 18rem;
+}
+
 .splitText {
   margin-top: 1rem;
   color: var(--ink-soft);
@@ -924,6 +931,10 @@
   .split,
   .lead {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .codeSide {
+    min-height: 26rem;
   }
 }
 

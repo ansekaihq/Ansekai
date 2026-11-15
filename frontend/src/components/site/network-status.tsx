@@ -115,7 +115,7 @@ export function NetworkStatus({ labels }: { labels: Labels }) {
         <h3>{labels.daysTitle}</h3>
 
         <p className={styles.state} data-state={state ?? "waiting"}>
-          <i aria-hidden="true">{state === "degraded" ? "!" : state === "maintenance" ? "⚙" : "✓"}</i>
+          <i aria-hidden="true">{state === "degraded" ? "!" : state === "maintenance" ? "⚙" : <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4.6 8.4l2.3 2.2 4.5-4.8" /></svg>}</i>
           {state === "degraded" ? labels.degraded : state === "maintenance" ? labels.underMaintenance : state ? labels.operational : "…"}
         </p>
 
