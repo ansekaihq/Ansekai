@@ -7,6 +7,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 // Packets of rooms, the first byte says what a packet is
+/** @internal */
 export const packets = {
   call: 0x81,
   input: 0x82,
@@ -27,6 +28,8 @@ export class Vector3 {
   ) {}
 }
 
+// The writer and the reader stay out of the types a game sees, they are only for the rooms of the SDK
+/** @internal */
 export class WireWriter {
   private buffer: Uint8Array<ArrayBuffer> = new Uint8Array(64);
   private view = new DataView(this.buffer.buffer);
@@ -141,6 +144,7 @@ export class WireWriter {
   }
 }
 
+/** @internal */
 export class WireReader {
   private readonly view: DataView;
   offset = 0;
