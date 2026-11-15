@@ -109,6 +109,18 @@ def test_network(admin, path):
         check(status == 409 and json.loads(text)["error"] == "name_locked", "the name of a server stays once others know it")
 
         homes = test_homes(admin, node_url)
+
+        # The strip of the landing counts every member: the main asks the node for its matches of the day
+        node_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at, open) "
+                 f"VALUES ('{homes['remote']}', 'duel', 1, 'here', 'Europe', 20, now(), false)")
+        day = "SELECT count(*) FROM rooms WHERE created_at > now() - interval '1 day'"
+        deadline = time.time() + 10
+
+        while time.time() < deadline and json.loads(call("GET", "/api/site/numbers")[2])["matches"] != int(main_sql(day)) + int(node_sql(day)):
+            time.sleep(0.25)
+
+        check(json.loads(call("GET", "/api/site/numbers")[2])["matches"] == int(main_sql(day)) + int(node_sql(day)), "the main adds up the matches of every member")
+        check(call("GET", "/api/network/numbers", base=node_url)[0] == 404, "a node tells its numbers only to the main")
         test_room_network(node_url)
         test_peer_transports(admin, path, node_url, homes["remote"])
         test_quotas(admin, node_url, homes)

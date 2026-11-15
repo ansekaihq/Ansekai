@@ -385,3 +385,49 @@ def test_pre_registration(admin, path):
     check(settings(preRegistration=False) == 200, "turn pre-registration off")
     status, _, headers = register("open.again@example.com")
     check(status == 201 and "Set-Cookie" in headers, "a sign up makes an account again")
+
+
+def test_numbers(admin, path):
+    head = {"X-Anteiku-Admin": path}
+
+    def numbers():
+        return json.loads(call("GET", "/api/site/numbers")[2])
+
+    def wait_for(condition, what, seconds=6):
+        ending = time.time() + seconds
+
+        while time.time() < ending:
+            if condition():
+                return
+
+            time.sleep(0.2)
+
+        check(False, what)
+
+    # The main counts the network every minute, a second in the tests
+    wait_for(lambda: numbers()["online"] is not None, "the main counts the numbers")
+    first = numbers()
+    games = int(sql_count("SELECT count(*) FROM games WHERE deleted_at IS NULL AND state = 'ready'"))
+    check(first["games"] == games and isinstance(first["matches"], int) and 0 < first["uptime"] <= 1, f"the strip has real numbers, got {first}")
+
+    # A client that connects is online, it leaves when it goes
+    game_id = json.loads(create_game(admin, "Counted Game")[2])["game"]["id"]
+    client = Socket(game_detail(admin, game_id)["apiKey"])
+    check(client.status == 101, "a client connects")
+    wait_for(lambda: numbers()["online"] >= first["online"] + 1, "a live client is online")
+    client.socket.close()
+    wait_for(lambda: numbers()["online"] == first["online"], "a client that left isn't")
+
+    # A room that opened is a match of the day
+    main_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at, open) "
+             f"VALUES ('{game_id}', 'duel', 1, 'here', 'Default', 20, now(), false)")
+    wait_for(lambda: numbers()["matches"] == first["matches"] + 1, "an opened room counts as a match")
+    main_sql(f"UPDATE rooms SET created_at = now() - interval '25 hours' WHERE game_id = '{game_id}'")
+    wait_for(lambda: numbers()["matches"] == first["matches"], "only the last day counts")
+
+    # The admin picks games for the landing by name, only the admin sees the list
+    status, _, text = call("GET", "/api/admin/games", cookie=admin, extra=head)
+    check(status == 200 and any(game["id"] == game_id and game["name"] == "Counted Game" for game in json.loads(text)["games"]), "the admin sees the games")
+    check(call("GET", "/api/admin/games", cookie=admin)[0] == 404, "only on the admin path")
+    check(call("GET", "/api/network/numbers")[0] == 404, "the main asks members, nobody asks the main")
+    check(call("POST", "/api/game/delete", {"gameId": game_id, "name": "Counted Game"}, cookie=admin)[0] == 200, "clean up")

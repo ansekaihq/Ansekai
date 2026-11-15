@@ -82,6 +82,7 @@ PLAN = [
     Step(website, website.test_docs, needs="admin"),
     Step(website, website.test_pre_registration, needs="admin"),
     Step(website, website.test_status, needs="admin"),
+    Step(website, website.test_numbers, needs="admin"),
     Step(network, network.test_network, needs="admin"),
 ]
 

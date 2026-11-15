@@ -338,6 +338,7 @@ void anteiku::site::run_status(std::stop_token stop, std::chrono::seconds minute
             if (settings->setup_done && settings->role == "main")
             {
                 check(anteiku::db::thread_connection(), down_for, minute);
+                anteiku::site::count_numbers(anteiku::db::thread_connection());
 
                 if (!settings->heartbeat_url.empty())
                 {

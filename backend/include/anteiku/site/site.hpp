@@ -81,10 +81,16 @@ namespace anteiku::site
     // Add the route of the observation page: the health, calls and counts of the network as this server sees them
     void add_observe_routes(http::Router &router);
 
-    // The status of the network on the main: every minute it counts the regions that answer, opens and closes outages and beats the heartbeat
+    // The status of the network on the main: every minute it counts the regions that answer, opens and closes outages, counts the numbers and beats the heartbeat
     // A minute is shorter in the tests
     void run_status(std::stop_token stop, std::chrono::seconds minute);
 
     // Add /api/site/status for the landing and the incidents of the admin side
     void add_status_routes(http::Router &router);
+
+    // On the main: the live clients of the whole network and the matches of the last day, every member tells its own
+    void count_numbers(db::Database &database);
+
+    // Add /api/site/numbers for the strip of the landing, the route the main asks members on, and the games the admin can show
+    void add_numbers_routes(http::Router &router);
 } // namespace anteiku::site

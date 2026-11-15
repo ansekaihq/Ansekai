@@ -8,7 +8,7 @@ type Item<Fields extends string> = Record<Fields, string>;
 export type LandingContent = {
   nav: { visible: boolean; games: string; features: string; rooms: string; panel: string; engine: string; developers: string; docs: string; pricing: string; faq: string; start: string; open: string };
   hero: { visible: boolean; title: string };
-  stats: { visible: boolean; items: Item<"value" | "label">[] };
+  stats: { visible: boolean; online: string; matches: string; games: string; uptime: string }; // The numbers come from the server, these are their words
   marquee: { visible: boolean; label: string; games: Item<"name" | "genre">[] };
   world: { visible: boolean; steps: Item<"title" | "text">[] };
   games: { visible: boolean; title: string; cards: Item<"title" | "text">[] };
@@ -86,28 +86,15 @@ const english: LandingContent = {
   hero: { visible: true, title: "One backend for every kind of world" },
   stats: {
     visible: true,
-    items: [
-      { value: "2.4M", label: "Players online right now" },
-      { value: "38M", label: "Matches played today" },
-      { value: "412", label: "Games live on Anteiku" },
-      { value: "99.98%", label: "Uptime over 90 days" },
-    ],
+    online: "Players online right now",
+    matches: "Matches in the last 24 hours",
+    games: "Games live on Anteiku",
+    uptime: "Uptime over 90 days",
   },
   marquee: {
     visible: true,
     label: "Games running on Anteiku",
-    games: [
-      { name: "Ashen Pact", genre: "Action RPG" },
-      { name: "Neon Drift 9", genre: "Racing" },
-      { name: "Hollow Keep", genre: "Survival" },
-      { name: "Orbit Tactics", genre: "Strategy" },
-      { name: "Tiny Harbor", genre: "Sandbox" },
-      { name: "Last Lantern", genre: "Co-op horror" },
-      { name: "Duel Atelier", genre: "Card game" },
-      { name: "Iron Pigeons", genre: "Fighting" },
-      { name: "Mossfall", genre: "Adventure" },
-      { name: "Dropzone Sigma", genre: "Battle royale" },
-    ],
+    games: [], // The admin picks real games of this server
   },
   world: {
     visible: true,
@@ -281,28 +268,15 @@ const turkish: LandingContent = {
   hero: { visible: true, title: "Her türden dünya için tek bir backend" },
   stats: {
     visible: true,
-    items: [
-      { value: "2,4M", label: "Şu an çevrim içi oyuncu" },
-      { value: "38M", label: "Bugün oynanan maç" },
-      { value: "412", label: "Anteiku'da yayında oyun" },
-      { value: "%99,98", label: "Son 90 günde çalışma süresi" },
-    ],
+    online: "Şu an çevrim içi oyuncu",
+    matches: "Son 24 saatte oynanan maç",
+    games: "Anteiku'da yayında oyun",
+    uptime: "Son 90 günde çalışma süresi",
   },
   marquee: {
     visible: true,
     label: "Anteiku üzerinde çalışan oyunlar",
-    games: [
-      { name: "Ashen Pact", genre: "Aksiyon RPG" },
-      { name: "Neon Drift 9", genre: "Yarış" },
-      { name: "Hollow Keep", genre: "Hayatta kalma" },
-      { name: "Orbit Tactics", genre: "Strateji" },
-      { name: "Tiny Harbor", genre: "Sandbox" },
-      { name: "Last Lantern", genre: "Co-op korku" },
-      { name: "Duel Atelier", genre: "Kart oyunu" },
-      { name: "Iron Pigeons", genre: "Dövüş" },
-      { name: "Mossfall", genre: "Macera" },
-      { name: "Dropzone Sigma", genre: "Battle royale" },
-    ],
+    games: [], // The admin picks real games of this server
   },
   world: {
     visible: true,

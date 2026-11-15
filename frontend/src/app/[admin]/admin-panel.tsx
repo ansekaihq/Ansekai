@@ -21,6 +21,7 @@ import { DashboardNav } from "../dashboard/dashboard-nav";
 import { SignOutButton } from "../dashboard/sign-out-button";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
+import { AdminPathContext, GamePicker } from "./game-picker";
 import { Incidents } from "./incidents";
 import { PreRegistrations } from "./pre-registrations";
 
@@ -227,6 +228,18 @@ function Field({ name, value, words, onChange }: { name: string; value: Json; wo
         <span>{labelOf(words, name)}</span>
         {long ? <textarea rows={3} value={value} onChange={(event) => onChange(event.target.value)} /> : <input value={value} onChange={(event) => onChange(event.target.value)} />}
       </label>
+    );
+  }
+
+  // The games of the landing come from this server, not from a free list
+  if (Array.isArray(value) && name === "games") {
+    return (
+      <GamePicker
+        label={labelOf(words, name)}
+        value={value as { name: string; genre: string }[]}
+        words={{ genre: labelOf(words, "genre"), remove: words.remove, pickGame: words.pickGame, noGames: words.noGames }}
+        onChange={onChange}
+      />
     );
   }
 
@@ -1129,7 +1142,9 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
 
                         {expanded && (
                           <div className={styles.sectionBody}>
-                            <Field name="" value={section as unknown as Json} words={words} onChange={(value) => changeSection(id, value)} />
+                            <AdminPathContext value={state.adminPath}>
+                              <Field name="" value={section as unknown as Json} words={words} onChange={(value) => changeSection(id, value)} />
+                            </AdminPathContext>
                             <button className={styles.reset} type="button" onClick={() => changeSection(id, { ...defaultContent[editing][id], visible: section.visible } as unknown as Json)}>
                               {words.reset}
                             </button>

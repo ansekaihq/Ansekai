@@ -29,6 +29,7 @@ namespace
 Channel::Channel(Hub &hub, uint64_t id, std::string game_id, Push push)
     : hub_(hub), id_(id), game_id_(std::move(game_id)), push_(std::move(push))
 {
+    hub_.open_++;
 }
 
 /**
@@ -37,6 +38,7 @@ Channel::Channel(Hub &hub, uint64_t id, std::string game_id, Push push)
 Channel::~Channel()
 {
     clear();
+    hub_.open_--;
 }
 
 /**
@@ -234,4 +236,12 @@ void Channel::send(const std::string &text)
 void Channel::send_binary(const std::string &bytes)
 {
     push_(bytes, true);
+}
+
+/**
+ * How many clients have a live connection now
+ */
+int64_t Hub::open() const
+{
+    return open_;
 }

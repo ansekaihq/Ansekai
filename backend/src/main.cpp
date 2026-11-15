@@ -88,6 +88,7 @@ int main()
         anteiku::site::add_doc_routes(server.router());
         anteiku::site::add_pre_registration_routes(server.router());
         anteiku::site::add_status_routes(server.router());
+        anteiku::site::add_numbers_routes(server.router());
         anteiku::site::add_observe_routes(server.router());
         anteiku::network::add_routes(server.router(), config);
         anteiku::network::homes::add_routes(server.router());

@@ -28,7 +28,7 @@ import { getSite } from "@/lib/site";
 import styles from "./page.module.css";
 
 // Every word comes from the content of the site, the admin can change it and hide whole sections
-function Landing({ content: c, docsUrl }: { content: LandingContent; docsUrl: string }) {
+function Landing({ content: c, docsUrl, language }: { content: LandingContent; docsUrl: string; language: string }) {
   return (
     <>
       {c.nav.visible && (
@@ -62,8 +62,8 @@ function Landing({ content: c, docsUrl }: { content: LandingContent; docsUrl: st
             </section>
         )}
 
-        {c.stats.visible && <StatStrip items={c.stats.items} />}
-        {c.marquee.visible && <GameMarquee label={c.marquee.label} games={c.marquee.games} />}
+        {c.stats.visible && <StatStrip labels={c.stats} language={language} />}
+        {c.marquee.visible && c.marquee.games.length > 0 && <GameMarquee label={c.marquee.label} games={c.marquee.games} />}
 
         {c.world.visible && <ScrollWorld stops={c.world.steps} />}
 
@@ -440,7 +440,7 @@ const slotScenes = ["meadow", "peaks", "lake"] as const;
 async function SiteLanding() {
   const site = await getSite();
 
-  return <Landing content={landingContent(site.language, site.content)} docsUrl={site.docsUrl ?? ""} />;
+  return <Landing content={landingContent(site.language, site.content)} docsUrl={site.docsUrl ?? ""} language={site.language} />;
 }
 
 export default function LandingPage() {

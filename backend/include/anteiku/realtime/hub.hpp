@@ -79,6 +79,9 @@ namespace anteiku::realtime
         // Give a change to the channels of its path and of the paths above it, the result is how many got it
         int publish(const std::string &game_id, std::string_view path, Reader reader, const std::string &text);
 
+        // How many clients have a live connection to this server now, every connection has one channel
+        int64_t open() const;
+
     private:
         friend class Channel;
 
@@ -90,6 +93,7 @@ namespace anteiku::realtime
         std::mutex mutex_;
         std::unordered_map<std::string, std::unordered_map<std::string, Listeners>> games_;
         uint64_t next_id_ = 0;
+        std::atomic<int64_t> open_ = 0;
     };
 
     // Get the hub of this process
