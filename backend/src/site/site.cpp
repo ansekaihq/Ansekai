@@ -9,6 +9,7 @@
 #include "anteiku/network/network.hpp"
 #include "anteiku/network/peers.hpp"
 #include "anteiku/network/protocol.hpp"
+#include "anteiku/rooms/network.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
@@ -45,6 +46,7 @@ constexpr std::size_t kMaxContent = 120 * 1024;
 constexpr std::size_t kAdminPathBytes = 8; // 16 letters of hex
 
 // A private site still serves the games that run on it, their clients come from everywhere
+constexpr std::size_t kMaxDocsUrl = 300;
 constexpr std::array<std::string_view, 7> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket"};
 
 namespace
@@ -87,7 +89,15 @@ namespace
                 {"role", settings.role},
                 {"unlimited", settings.unlimited},
                 {"preRegistration", settings.pre_registration},
+                {"docsUrl", settings.docs_url},
                 {"content", json::parse(settings.content, nullptr, false)}};
+    }
+
+    // The regions of the network for the landing: how many servers and how many of them answer
+    // A visitor pings the probe of each region itself, an empty probe is this server
+    Response regions(const Request &)
+    {
+        return {.body = json{{"regions", anteiku::rooms::network::regions(anteiku::db::thread_connection())}}.dump()};
     }
 
     // The frontend asks this for every visitor, one it must turn away only learns that much
@@ -251,11 +261,22 @@ namespace
         }
 
         bool waitlist = pre_registration != body.end() ? pre_registration->get<bool>() : anteiku::site::settings()->pre_registration;
+
+        // The docs are a page on the web or nothing, left out keeps what there is
+        auto docs = body.find("docsUrl");
+        std::string docs_url = docs != body.end() && docs->is_string() ? docs->get<std::string>() : anteiku::site::settings()->docs_url;
+
+        if ((docs != body.end() && !docs->is_string()) || docs_url.size() > kMaxDocsUrl ||
+            (!docs_url.empty() && !docs_url.starts_with("https://") && !docs_url.starts_with("http://")) || docs_url.find_first_of(" \t\r\n<>\"") != std::string::npos)
+        {
+            return error_response(400, "invalid_docs_url");
+        }
+
         auto flag = [&body](const char *name) { return std::string(body[name].get<bool>() ? "true" : "false"); };
         auto &database = anteiku::db::thread_connection();
 
-        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5, unlimited = $6, pre_registration = $7",
-                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp"), everyone ? "true" : "false", waitlist ? "true" : "false"});
+        database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5, unlimited = $6, pre_registration = $7, docs_url = $8",
+                       {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp"), everyone ? "true" : "false", waitlist ? "true" : "false", docs_url});
         anteiku::site::load(database);
 
         if (everyone != was_unlimited)
@@ -306,7 +327,7 @@ namespace
 void anteiku::site::load(db::Database &database)
 {
     auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration, "
-                               "peer_transport FROM site_settings");
+                               "peer_transport, docs_url FROM site_settings");
 
     if (rows.empty())
     {
@@ -320,6 +341,7 @@ void anteiku::site::load(db::Database &database)
     loaded->unlimited = *row[18] == "t";
     loaded->pre_registration = *row[19] == "t";
     loaded->peer_transport = *row[20];
+    loaded->docs_url = *row[21];
 
     anteiku::network::peers::set_transport(anteiku::network::peers::transport_from(loaded->peer_transport).value_or(anteiku::network::peers::Transport::Http));
 
@@ -440,6 +462,7 @@ std::optional<Response> anteiku::site::gate(const Request &request)
 void anteiku::site::add_routes(Router &router, const Config &config)
 {
     router.add("GET", "/api/site", [](const Request &request) { return site_info(request); });
+    router.add("GET", "/api/site/regions", [](const Request &request) { return regions(request); }, RouteMode::Blocking);
     router.add("POST", "/api/setup", [&config](const Request &request) { return setup(config, request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/state", [](const Request &request) { return admin_state(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/settings", [](const Request &request) { return admin_settings(request); }, RouteMode::Blocking);

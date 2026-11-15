@@ -879,7 +879,7 @@ function Observe({ adminPath, words, language }: { adminPath: string; words: Wor
 }
 
 export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Tab; network?: NetworkState }) {
-  const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, unlimited: state.unlimited ?? false, preRegistration: state.preRegistration ?? false, language: state.language });
+  const [settings, setSettings] = useState({ public: state.public, landing: state.landing, signIn: state.signIn, signUp: state.signUp, unlimited: state.unlimited ?? false, preRegistration: state.preRegistration ?? false, docsUrl: state.docsUrl ?? "", language: state.language });
   const [stored, setStored] = useState<StoredContent>((state.content ?? {}) as StoredContent);
   const [editing, setEditing] = useState<Language>(state.language);
   const [content, setContent] = useState<LandingContent>(() => landingContent(state.language, state.content));
@@ -1049,6 +1049,12 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                 ).map(([key, label, text]) => (
                   <SwitchRow key={key} label={label} text={text} checked={settings[key]} onChange={(checked) => setSettings({ ...settings, [key]: checked })} />
                 ))}
+
+                <label className={styles.field}>
+                  <span>{words.docsUrl}</span>
+                  <input type="url" value={settings.docsUrl} maxLength={300} spellCheck={false} placeholder="https://docs.anteiku.app" onChange={(event) => setSettings({ ...settings, docsUrl: event.target.value.trim() })} />
+                  <small className={styles.hint}>{words.docsUrlHint}</small>
+                </label>
 
                 <div className={styles.address}>
                   <b>{words.address}</b>

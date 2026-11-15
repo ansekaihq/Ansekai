@@ -35,11 +35,6 @@
   text-align: right;
 }
 
-.regions small {
-  grid-column: 2 / -1;
-  color: var(--ink-soft);
-  font-size: 0.82rem;
-}
 
 .lane {
   height: 0.6rem;

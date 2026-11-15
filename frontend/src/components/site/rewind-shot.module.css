@@ -1,0 +1,9 @@
+/* The killcam draws itself, the card only gives it room */
+.scene {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-height: 17rem;
+  border-radius: 1.5rem;
+  background: #221d45;
+}

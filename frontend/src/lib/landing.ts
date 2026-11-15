@@ -6,7 +6,7 @@ import type { Language } from "@/lib/i18n";
 type Item<Fields extends string> = Record<Fields, string>;
 
 export type LandingContent = {
-  nav: { visible: boolean; games: string; features: string; panel: string; engine: string; developers: string; pricing: string; faq: string; start: string; open: string };
+  nav: { visible: boolean; games: string; features: string; rooms: string; panel: string; engine: string; developers: string; docs: string; pricing: string; faq: string; start: string; open: string };
   hero: { visible: boolean; title: string };
   stats: { visible: boolean; items: Item<"value" | "label">[] };
   marquee: { visible: boolean; label: string; games: Item<"name" | "genre">[] };
@@ -16,10 +16,30 @@ export type LandingContent = {
     visible: boolean;
     title: string;
     matchmaking: Item<"title" | "text">;
-    regions: Item<"title" | "text" | "closest" | "online">;
+    regions: Item<"title" | "text" | "closest" | "server" | "servers" | "measuring" | "connection" | "jitter" | "webtransport" | "ready" | "missing">;
     saves: Item<"title" | "text">;
     liveOps: Item<"title" | "text"> & { tiers: string[] };
     economy: Item<"title" | "text">;
+  };
+  rooms: {
+    visible: boolean;
+    title: string;
+    text: string;
+    rewind: Item<"title" | "text" | "saw" | "now">;
+    ticks: Item<"title" | "text">;
+    delta: Item<"title" | "text" | "json" | "binary">;
+  };
+  connections: {
+    visible: boolean;
+    title: string;
+    text: string;
+    modes: Item<"name" | "text" | "browsers" | "lost">[];
+    browsers: string;
+    lost: string;
+    waits: string;
+    drops: string;
+    security: string;
+    ciphers: string[];
   };
   panel: { visible: boolean; title: string; text: string; online: string; matches: string; ping: string };
   network: {
@@ -40,7 +60,7 @@ export type LandingContent = {
   };
   engine: { visible: boolean; title: string; text: string; gauges: Item<"value" | "label">[]; footnote: string };
   files: { visible: boolean; title: string; text: string; heading: string; files: string; saved: string; slots: Item<"name" | "value" | "label">[]; footnote: string };
-  developers: { visible: boolean; title: string; text: string };
+  developers: { visible: boolean; title: string; text: string; docs: string };
   stories: { visible: boolean; title: string; items: Item<"quote" | "name" | "role" | "studio">[] };
   pricing: { visible: boolean; title: string; popular: string; plans: (Item<"name" | "price" | "note" | "action"> & { perks: string[] })[] };
   faq: { visible: boolean; title: string; items: Item<"question" | "answer">[] };
@@ -54,7 +74,7 @@ export type SectionId = keyof LandingContent;
 export type StoredContent = Partial<Record<Language, Partial<LandingContent>>>;
 
 const english: LandingContent = {
-  nav: { visible: true, games: "Games", features: "Features", panel: "Panel", engine: "Engine", developers: "Developers", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
+  nav: { visible: true, games: "Games", features: "Features", rooms: "Rooms", panel: "Panel", engine: "Engine", developers: "Developers", docs: "Docs", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
   hero: { visible: true, title: "One backend for every kind of world" },
   stats: {
     visible: true,
@@ -103,10 +123,58 @@ const english: LandingContent = {
     visible: true,
     title: "Everything players expect, ready on day one",
     matchmaking: { title: "Matchmaking", text: "Fair fights by skill, ping and party size." },
-    regions: { title: "Global regions", text: "Players land on the closest server.", closest: "Closest to you", online: "online" },
+    regions: {
+      title: "Global regions",
+      text: "The regions of this network right now, pinged from your browser. Players land on the closest one.",
+      closest: "Closest to you",
+      server: "server",
+      servers: "servers",
+      measuring: "measuring",
+      connection: "Your connection",
+      jitter: "Jitter",
+      webtransport: "WebTransport",
+      ready: "Ready",
+      missing: "Not in this browser",
+    },
     saves: { title: "Cloud saves", text: "Progress follows players across devices." },
     liveOps: { title: "Live ops", text: "Run a season from the browser, without shipping a patch.", tiers: ["Daily quests", "Limited skins", "Double XP weekend", "Guild war", "Season finale"] },
     economy: { title: "Economy", text: "Stores, currencies and a ledger for every item." },
+  },
+  rooms: {
+    visible: true,
+    title: "Rooms fast enough for shooters",
+    text: "Your game code runs in a room on the server, next to its players. A shot is checked against the moment the player saw, and every player gets only what changed.",
+    rewind: {
+      title: "Lag compensation",
+      text: "The room keeps a second of hit boxes and rewinds to the moment the player saw. A cheater can't reach further back than its own ping.",
+      saw: "What you saw",
+      now: "Where it is now",
+    },
+    ticks: { title: "128 ticks a second", text: "A fast room gets a thread of its own, the others can't push its ticks late." },
+    delta: {
+      title: "Only what changed",
+      text: "A key travels as text once and as a small number after that, a vector is twelve bytes.",
+      json: "JSON",
+      binary: "Binary",
+    },
+  },
+  connections: {
+    visible: true,
+    title: "Pick the road for every module",
+    text: "Every module answers on every connection. Its settings say which one it wants and the SDK moves there by itself, a browser falls back where it has to.",
+    modes: [
+      { name: "HTTP", text: "Simple requests, nothing to keep open.", browsers: "yes", lost: "waits" },
+      { name: "WebSocket", text: "A live connection in every browser.", browsers: "yes", lost: "waits" },
+      { name: "WebTransport", text: "UDP in the browser. The state goes as datagrams, a late packet never holds a newer one back.", browsers: "yes", lost: "drops" },
+      { name: "TCP", text: "A live connection for engines that keeps the order.", browsers: "no", lost: "waits" },
+      { name: "UDP", text: "The lowest delay, reliable, sequenced or unreliable per module.", browsers: "no", lost: "drops" },
+    ],
+    browsers: "In browsers",
+    lost: "A lost packet",
+    waits: "holds the rest back",
+    drops: "only loses itself",
+    security: "Sealed on every road",
+    ciphers: ["TLS 1.3", "ChaCha20-Poly1305", "AES-256-GCM", "AES-GCM-SIV", "ARIA-256-GCM", "ML-KEM-768 key exchange"],
   },
   panel: { visible: true, title: "All your games, on one screen", text: "One account for the whole studio. See who is online and step in when something breaks.", online: "Players online", matches: "Matches running", ping: "Median ping" },
   network: {
@@ -150,7 +218,12 @@ const english: LandingContent = {
     ],
     footnote: "Measured on one consumer NVMe drive that writes about 400 MB/s on its own, from 8 loops. The last slot is 20 power cuts on a test file system that throws away whatever wasn't synced, with 18,524 answered writes.",
   },
-  developers: { visible: true, title: "A few lines from queue to match", text: "Join a queue, wait for a room and connect. Everything between those steps runs on our side." },
+  developers: {
+    visible: true,
+    title: "A few lines from queue to match",
+    text: "Join a queue, wait for a room and connect. Everything between those steps runs on our side.",
+    docs: "Read the docs",
+  },
   stories: {
     visible: true,
     title: "Studios that stopped babysitting servers",
@@ -165,9 +238,9 @@ const english: LandingContent = {
     title: "Start small, level up with your players",
     popular: "Most popular",
     plans: [
-      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "1 million plugin runs a month", "Files up to 50 MB", "Every module, any region"] },
-      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "10 million plugin runs a month", "Files up to 1 GB", "Every module, any region"] },
-      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "100 million plugin runs a month", "Files up to 5 GB", "Every module, any region"] },
+      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "5 rooms at 8 ticks a second", "Rooms in 1 region", "1 million plugin runs a month", "Files up to 50 MB", "Every module, any connection"] },
+      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "100 rooms at 32 ticks a second", "Rooms in 3 regions", "10 million plugin runs a month", "Files up to 1 GB", "Every module, any connection"] },
+      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "1000 rooms at 128 ticks a second", "Rooms in 10 regions", "100 million plugin runs a month", "Files up to 5 GB", "Every module, any connection"] },
     ],
   },
   faq: {
@@ -175,7 +248,8 @@ const english: LandingContent = {
     title: "Questions before you start",
     items: [
       { question: "Which engines can I use?", answer: "Anything that can open a socket. Unity, Unreal, Godot and custom engines all talk to the same API." },
-      { question: "Can I run my own game server code?", answer: "Yes. Upload a Linux build and Anteiku starts it when a match is ready, then shuts it down when the round ends." },
+      { question: "Can I run my own game server code?", answer: "Yes. Rooms, loops and plugins run your Luau on our servers, with physics, the data of the game and lag compensation. A room opens when a match is ready and closes when the round ends." },
+      { question: "Can a browser game use UDP?", answer: "Yes, over WebTransport. A browser joins a room over HTTP/3 and gets its state as datagrams. Where UDP is blocked the SDK takes the WebSocket by itself." },
       { question: "Do I need one account per game?", answer: "No. One studio account holds every game, and each person gets a role for each game." },
       { question: "What happens when I pass my player limit?", answer: "Players keep getting in. You get an email and can move to a bigger plan before the next billing date." },
       { question: "Can I export my data?", answer: "Accounts, saves and economy history can be exported as JSON at any time." },
@@ -183,11 +257,11 @@ const english: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Your players will never see any of this", button: "Start building" },
-  footer: { visible: true, note: "Games, studios, people, code and figures here are samples, except the Kagune and Kakuhou numbers.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0)." },
+  footer: { visible: true, note: "Games, studios, people, code and figures here are samples, except the Kagune and Kakuhou numbers.", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0), Warped City by Luis Zuno (public domain)." },
 };
 
 const turkish: LandingContent = {
-  nav: { visible: true, games: "Oyunlar", features: "Özellikler", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
+  nav: { visible: true, games: "Oyunlar", features: "Özellikler", rooms: "Odalar", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", docs: "Dokümanlar", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
   hero: { visible: true, title: "Her türden dünya için tek bir backend" },
   stats: {
     visible: true,
@@ -236,10 +310,58 @@ const turkish: LandingContent = {
     visible: true,
     title: "Oyuncuların beklediği her şey, ilk günden hazır",
     matchmaking: { title: "Eşleştirme", text: "Beceri, ping ve parti büyüklüğüne göre adil maçlar." },
-    regions: { title: "Dünya çapında bölgeler", text: "Oyuncular en yakın sunucuya düşer.", closest: "Sana en yakın", online: "çevrim içi" },
+    regions: {
+      title: "Dünya çapında bölgeler",
+      text: "Bu ağın şu anki bölgeleri, senin tarayıcından ölçülen pinglerle. Oyuncular en yakınına düşer.",
+      closest: "Sana en yakın",
+      server: "sunucu",
+      servers: "sunucu",
+      measuring: "ölçülüyor",
+      connection: "Bağlantın",
+      jitter: "Jitter",
+      webtransport: "WebTransport",
+      ready: "Hazır",
+      missing: "Bu tarayıcıda yok",
+    },
     saves: { title: "Bulut kayıtları", text: "İlerleme oyuncuyu her cihazda takip eder." },
     liveOps: { title: "Canlı etkinlikler", text: "Bir sezonu yama çıkarmadan tarayıcıdan yönet.", tiers: ["Günlük görevler", "Sınırlı kostümler", "Çift XP haftası", "Lonca savaşı", "Sezon finali"] },
     economy: { title: "Ekonomi", text: "Mağazalar, para birimleri ve her eşya için bir kayıt defteri." },
+  },
+  rooms: {
+    visible: true,
+    title: "Nişancı oyunlarına yetecek kadar hızlı odalar",
+    text: "Oyun kodun sunucuda, oyuncularının yanında bir odada çalışır. Bir atış oyuncunun gördüğü ana göre kontrol edilir ve her oyuncuya sadece değişenler gider.",
+    rewind: {
+      title: "Gecikme telafisi",
+      text: "Oda son bir saniyenin vuruş kutularını tutar ve oyuncunun gördüğü ana geri sarar. Hile yapan biri kendi pinginden daha geriye gidemez.",
+      saw: "Gördüğün",
+      now: "Şu an olduğu yer",
+    },
+    ticks: { title: "Saniyede 128 tick", text: "Hızlı bir oda kendi iş parçacığını alır, diğerleri onun tick'lerini geciktiremez." },
+    delta: {
+      title: "Sadece değişen",
+      text: "Bir anahtar bir kez metin olarak, sonra küçük bir sayı olarak gider, bir vektör on iki bayttır.",
+      json: "JSON",
+      binary: "İkili",
+    },
+  },
+  connections: {
+    visible: true,
+    title: "Her modül için yolu sen seç",
+    text: "Her modül her bağlantıdan cevap verir. Ayarları hangisini istediğini söyler, SDK oraya kendisi geçer, tarayıcı gerektiğinde geri düşer.",
+    modes: [
+      { name: "HTTP", text: "Basit istekler, açık tutacak bir şey yok.", browsers: "yes", lost: "waits" },
+      { name: "WebSocket", text: "Her tarayıcıda çalışan canlı bağlantı.", browsers: "yes", lost: "waits" },
+      { name: "WebTransport", text: "Tarayıcıda UDP. Durum datagram olarak gider, geç gelen bir paket yenisini bekletmez.", browsers: "yes", lost: "drops" },
+      { name: "TCP", text: "Motorlar için sırayı koruyan canlı bağlantı.", browsers: "no", lost: "waits" },
+      { name: "UDP", text: "En düşük gecikme, modül başına güvenilir, sıralı ya da güvenilmez.", browsers: "no", lost: "drops" },
+    ],
+    browsers: "Tarayıcıda",
+    lost: "Kaybolan paket",
+    waits: "arkasındakileri bekletir",
+    drops: "sadece kendini kaybeder",
+    security: "Her yol şifreli",
+    ciphers: ["TLS 1.3", "ChaCha20-Poly1305", "AES-256-GCM", "AES-GCM-SIV", "ARIA-256-GCM", "ML-KEM-768 anahtar değişimi"],
   },
   panel: { visible: true, title: "Bütün oyunların tek ekranda", text: "Tüm stüdyo için tek hesap. Kimin çevrim içi olduğunu gör, bir şey bozulunca hemen müdahale et.", online: "Çevrim içi oyuncu", matches: "Süren maç", ping: "Ortanca ping" },
   network: {
@@ -283,7 +405,12 @@ const turkish: LandingContent = {
     ],
     footnote: "Kendi başına yaklaşık 400 MB/s yazan tüketici sınıfı tek bir NVMe diskte, 8 döngüyle ölçüldü. Son yuva, senkronlanmayan her şeyi atan bir test dosya sisteminde 20 elektrik kesintisi ve onaylanan 18.524 yazmadır.",
   },
-  developers: { visible: true, title: "Kuyruktan maça birkaç satır", text: "Kuyruğa gir, odayı bekle ve bağlan. Bu adımların arasındaki her şey bizim tarafımızda çalışır." },
+  developers: {
+    visible: true,
+    title: "Kuyruktan maça birkaç satır",
+    text: "Kuyruğa gir, odayı bekle ve bağlan. Bu adımların arasındaki her şey bizim tarafımızda çalışır.",
+    docs: "Dokümanları oku",
+  },
   stories: {
     visible: true,
     title: "Sunucu bekçiliğini bırakan stüdyolar",
@@ -298,9 +425,9 @@ const turkish: LandingContent = {
     title: "Küçük başla, oyuncularınla seviye atla",
     popular: "En popüler",
     plans: [
-      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "1 GB bulut kaydı", "Bellekte 1 MB önbellek", "Saniyede 5 tick ile 1 döngü", "Ayda 1 milyon plugin çalıştırma", "50 MB'a kadar dosya", "Tüm modüller, her bölge"] },
-      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "50 GB bulut kaydı", "Bellekte 32 MB önbellek", "Saniyede 20 tick ile 5 döngü", "Ayda 10 milyon plugin çalıştırma", "1 GB'a kadar dosya", "Tüm modüller, her bölge"] },
-      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "500 GB bulut kaydı", "Bellekte 256 MB önbellek", "Saniyede 60 tick ile 20 döngü", "Ayda 100 milyon plugin çalıştırma", "5 GB'a kadar dosya", "Tüm modüller, her bölge"] },
+      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "1 GB bulut kaydı", "Bellekte 1 MB önbellek", "Saniyede 5 tick ile 1 döngü", "Saniyede 8 tick ile 5 oda", "1 bölgede oda", "Ayda 1 milyon plugin çalıştırma", "50 MB'a kadar dosya", "Tüm modüller, her bağlantı"] },
+      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "50 GB bulut kaydı", "Bellekte 32 MB önbellek", "Saniyede 20 tick ile 5 döngü", "Saniyede 32 tick ile 100 oda", "3 bölgede oda", "Ayda 10 milyon plugin çalıştırma", "1 GB'a kadar dosya", "Tüm modüller, her bağlantı"] },
+      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "500 GB bulut kaydı", "Bellekte 256 MB önbellek", "Saniyede 60 tick ile 20 döngü", "Saniyede 128 tick ile 1000 oda", "10 bölgede oda", "Ayda 100 milyon plugin çalıştırma", "5 GB'a kadar dosya", "Tüm modüller, her bağlantı"] },
     ],
   },
   faq: {
@@ -308,7 +435,8 @@ const turkish: LandingContent = {
     title: "Başlamadan önce sorular",
     items: [
       { question: "Hangi oyun motorlarını kullanabilirim?", answer: "Soket açabilen her şeyi. Unity, Unreal, Godot ve kendi motorların aynı API ile konuşur." },
-      { question: "Kendi oyun sunucusu kodumu çalıştırabilir miyim?", answer: "Evet. Bir Linux derlemesi yükle, Anteiku maç hazır olunca başlatır ve tur bitince kapatır." },
+      { question: "Kendi oyun sunucusu kodumu çalıştırabilir miyim?", answer: "Evet. Odalar, döngüler ve plugin'ler Luau kodunu bizim sunucularımızda fizik, oyunun verileri ve gecikme telafisiyle çalıştırır. Maç hazır olunca bir oda açılır, tur bitince kapanır." },
+      { question: "Tarayıcı oyunu UDP kullanabilir mi?", answer: "Evet, WebTransport ile. Tarayıcı odaya HTTP/3 ile girer ve durumu datagram olarak alır. UDP engelliyse SDK kendiliğinden WebSocket'e geçer." },
       { question: "Her oyun için ayrı hesap gerekir mi?", answer: "Hayır. Tek bir stüdyo hesabı tüm oyunları tutar, her kişi her oyunda bir rol alır." },
       { question: "Oyuncu sınırımı geçince ne olur?", answer: "Oyuncular girmeye devam eder. Sana e-posta gelir, bir sonraki faturadan önce daha büyük bir plana geçebilirsin." },
       { question: "Verilerimi dışa aktarabilir miyim?", answer: "Hesaplar, kayıtlar ve ekonomi geçmişi her an JSON olarak dışa aktarılabilir." },
@@ -316,13 +444,13 @@ const turkish: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Oyuncuların bunların hiçbirini görmeyecek", button: "Yapmaya başla" },
-  footer: { visible: true, note: "Buradaki oyunlar, stüdyolar, kişiler, kodlar ve rakamlar örnektir; Kagune ve Kakuhou rakamları hariç.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0)." },
+  footer: { visible: true, note: "Buradaki oyunlar, stüdyolar, kişiler, kodlar ve rakamlar örnektir; Kagune ve Kakuhou rakamları hariç.", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0), Luis Zuno'nun Warped City paketi (kamu malı)." },
 };
 
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["nav", "hero", "stats", "marquee", "world", "games", "features", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["nav", "hero", "stats", "marquee", "world", "games", "features", "rooms", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

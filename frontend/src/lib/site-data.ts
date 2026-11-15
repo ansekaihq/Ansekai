@@ -52,46 +52,57 @@ export const planStats: Record<PlanId, { label: string; value: string }[]> = {
 // Thousands of players, one reading every half hour from 18:00
 export const launchNight = [3, 4, 6, 9, 14, 62, 148, 236, 301, 352, 389, 412, 404, 391, 366, 331, 289, 244, 203, 171, 146, 128, 117, 109, 104];
 
-export const networkRegions = [
-  { name: "Frankfurt", ping: 11, players: "812K" },
-  { name: "Tokyo", ping: 14, players: "544K" },
-  { name: "Virginia", ping: 18, players: "631K" },
-  { name: "Singapore", ping: 27, players: "263K" },
-  { name: "Sao Paulo", ping: 34, players: "150K" },
-];
 
 export const degradedDay = 61;
 
+// Real code of the Web SDK and of a room, the landing shows what a game really writes
 export const codeSamples = [
   {
-    label: "C#",
-    code: `var ticket = await Anteiku.Matchmaking.Join(new Queue {
-    Name = "ranked",
-    Party = party.Members,
-});
-
-var room = await ticket.Ready();
-Network.Connect(room.Address, room.Token);`,
-  },
-  {
-    label: "C++",
-    code: `auto ticket = anteiku::matchmaking::join({
-    .name = "ranked",
-    .party = party.members(),
-});
-
-ticket.on_ready([](const anteiku::Room& room) {
-    network.connect(room.address, room.token);
-});`,
-  },
-  {
     label: "TypeScript",
-    code: `const ticket = await anteiku.matchmaking.join({
-  name: "ranked",
-  party: party.members,
-});
+    code: `import { createClient } from "@anteiku/web";
 
-const room = await ticket.ready();
-network.connect(room.address, room.token);`,
+const anteiku = createClient({ url, gameKey });
+await anteiku.auth.login(email, password);
+
+// Wait in the closest region until a room opens
+const info = await anteiku.rooms.match("duel");
+const room = await anteiku.rooms.join(info.id);
+
+room.on("state", () => draw(room.state));
+
+function frame() {
+  room.input({
+    move: stick(),
+    aim: aim(),
+    fire: trigger(),
+    at: room.renderTime(),
+  });
+  requestAnimationFrame(frame);
+}`,
+  },
+  {
+    label: "Luau",
+    code: `-- The room runs on the server, next to its players
+anteiku.on("join", function(ctx, player)
+  anteiku.room.state.set("players/" .. player, {
+    hp = 100,
+    at = vector.create(0, 0, 0),
+  })
+end)
+
+anteiku.on("message", function(ctx, player, input)
+  local me = anteiku.room.state.get("players/" .. player)
+  local aim = input.aim
+
+  if input.fire then
+    -- The moment the player saw, not now
+    local hit = anteiku.history.raycast(input.at, me.at,
+      vector.create(aim.x, aim.y, aim.z), 200, { player = player })
+
+    if hit and hit.part == "head" then
+      anteiku.room.broadcast({ headshot = hit.id, by = player })
+    end
+  end
+end)`,
   },
 ];

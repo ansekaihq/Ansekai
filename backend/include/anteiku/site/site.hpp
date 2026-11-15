@@ -35,6 +35,7 @@ namespace anteiku::site
         bool unlimited = false;     // Everyone has the unlimited plan, nobody pays
         bool pre_registration = false; // A sign up waits for the admin instead of making an account
         std::string peer_transport = "tcp"; // How members call each other: http, tcp or quic
+        std::string docs_url = "";          // The docs of this site, empty hides the link of the landing
     };
 
     // Read the settings from the database, it runs at start and after every change

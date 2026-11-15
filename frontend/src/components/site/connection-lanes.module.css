@@ -1,0 +1,84 @@
+.picker {
+  padding: 1.25rem;
+  border-radius: 2rem;
+  background: var(--card);
+  box-shadow: 0 30px 60px -40px rgb(23 21 31 / 35%);
+}
+
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.modes button {
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.modes button:hover {
+  background: color-mix(in srgb, var(--brand) 12%, var(--page));
+}
+
+.modes button[aria-checked="true"] {
+  background: var(--brand);
+  color: #fff;
+}
+
+/* The roads and the net graph are drawn on it */
+.track {
+  display: block;
+  width: 100%;
+  height: 17rem;
+  margin-top: 1rem;
+  border-radius: 1.5rem;
+  background: #17151f;
+}
+
+.text {
+  margin-top: 1rem;
+  color: var(--ink-soft);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.facts div {
+  padding: 0.75rem 1rem;
+  border-radius: 1.1rem;
+  background: var(--page);
+}
+
+.facts dt {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.facts dd {
+  font-weight: 700;
+}
+
+.yes {
+  color: #118150;
+}
+
+.no {
+  color: #b4532f;
+}
+
+@media (max-width: 560px) {
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

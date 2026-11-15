@@ -7,12 +7,14 @@ import { Logo } from "@/components/logo";
 import { Reveal } from "@/components/motion/reveal";
 import { TiltCard } from "@/components/motion/tilt-card";
 import { CodeTabs } from "@/components/site/code-tabs";
+import { ConnectionLanes } from "@/components/site/connection-lanes";
 import { Faq } from "@/components/site/faq";
 import { GameMarquee } from "@/components/site/game-marquee";
 import { Gauge } from "@/components/site/gauge";
 import { SaveSlots } from "@/components/site/save-slots";
 import { LaunchChart } from "@/components/site/launch-chart";
 import { NetworkStatus } from "@/components/site/network-status";
+import { RewindShot } from "@/components/site/rewind-shot";
 import { ServerBrowser } from "@/components/site/server-browser";
 import { StartLink } from "@/components/site/start-link";
 import { StatStrip } from "@/components/site/stat-strip";
@@ -26,7 +28,7 @@ import { getSite } from "@/lib/site";
 import styles from "./page.module.css";
 
 // Every word comes from the content of the site, the admin can change it and hide whole sections
-function Landing({ content: c }: { content: LandingContent }) {
+function Landing({ content: c, docsUrl }: { content: LandingContent; docsUrl: string }) {
   return (
     <>
       {c.nav.visible && (
@@ -35,9 +37,11 @@ function Landing({ content: c }: { content: LandingContent }) {
           <nav className={styles.links} aria-label="Sections">
             {c.games.visible && <a href="#games">{c.nav.games}</a>}
             {c.features.visible && <a href="#features">{c.nav.features}</a>}
+            {c.rooms.visible && <a href="#rooms">{c.nav.rooms}</a>}
             {c.panel.visible && <a href="#panel">{c.nav.panel}</a>}
             {c.engine.visible && <a href="#engine">{c.nav.engine}</a>}
             {c.developers.visible && <a href="#developers">{c.nav.developers}</a>}
+            {docsUrl && <a href={docsUrl}>{c.nav.docs}</a>}
             {c.pricing.visible && <a href="#pricing">{c.nav.pricing}</a>}
             {c.faq.visible && <a href="#faq">{c.nav.faq}</a>}
           </nav>
@@ -117,7 +121,7 @@ function Landing({ content: c }: { content: LandingContent }) {
 
               <Reveal delay={80} className={styles.radarCell}>
                 <div className={styles.radar}>
-                  <ServerBrowser closest={c.features.regions.closest} online={c.features.regions.online} />
+                  <ServerBrowser labels={c.features.regions} />
                   <h3>{c.features.regions.title}</h3>
                   <p>{c.features.regions.text}</p>
                 </div>
@@ -165,6 +169,75 @@ function Landing({ content: c }: { content: LandingContent }) {
                 </TiltCard>
               </Reveal>
             </div>
+          </section>
+        )}
+
+        {c.rooms.visible && (
+          <section id="rooms" className={styles.section}>
+            <Reveal className={styles.lead}>
+              <h2 className={styles.title}>{c.rooms.title}</h2>
+              <p>{c.rooms.text}</p>
+            </Reveal>
+
+            <div className={styles.roomsGrid}>
+              <Reveal className={styles.rewindCell}>
+                <div className={styles.rewind}>
+                  <RewindShot saw={c.rooms.rewind.saw} now={c.rooms.rewind.now} />
+                  <h3>{c.rooms.rewind.title}</h3>
+                  <p>{c.rooms.rewind.text}</p>
+                </div>
+              </Reveal>
+
+              <Reveal delay={80} className={styles.ticksCell}>
+                <div className={styles.ticks}>
+                  <div className={styles.tickBars} aria-hidden="true">
+                    {Array.from({ length: 32 }, (_, index) => (
+                      <i key={index} style={{ "--tick": index } as React.CSSProperties} />
+                    ))}
+                  </div>
+                  <h3>{c.rooms.ticks.title}</h3>
+                  <p>{c.rooms.ticks.text}</p>
+                </div>
+              </Reveal>
+
+              <Reveal delay={140} className={styles.deltaCell}>
+                <div className={styles.delta}>
+                  <div className={styles.deltaBars} aria-hidden="true">
+                    <span>
+                      <b>{c.rooms.delta.json}</b>
+                      <i style={{ "--size": 52 } as React.CSSProperties} />
+                      <small>52 B</small>
+                    </span>
+                    <span>
+                      <b>{c.rooms.delta.binary}</b>
+                      <i style={{ "--size": 14 } as React.CSSProperties} />
+                      <small>14 B</small>
+                    </span>
+                  </div>
+                  <h3>{c.rooms.delta.title}</h3>
+                  <p>{c.rooms.delta.text}</p>
+                </div>
+              </Reveal>
+            </div>
+          </section>
+        )}
+
+        {c.connections.visible && (
+          <section id="connections" className={`${styles.section} ${styles.split}`}>
+            <Reveal>
+              <h2 className={styles.title}>{c.connections.title}</h2>
+              <p className={styles.splitText}>{c.connections.text}</p>
+              <h3 className={styles.sealedTitle}>{c.connections.security}</h3>
+              <ul className={styles.sealed}>
+                {c.connections.ciphers.map((cipher, index) => (
+                  <li key={index}>{cipher}</li>
+                ))}
+              </ul>
+            </Reveal>
+
+            <Reveal delay={100} className={styles.splitSide}>
+              <ConnectionLanes modes={c.connections.modes} labels={c.connections} />
+            </Reveal>
           </section>
         )}
 
@@ -267,6 +340,14 @@ function Landing({ content: c }: { content: LandingContent }) {
             <Reveal>
               <h2 className={styles.title}>{c.developers.title}</h2>
               <p className={styles.splitText}>{c.developers.text}</p>
+
+              {/* The docs of this site, only when the admin gave their address */}
+              {docsUrl && (
+                <a className={styles.docs} href={docsUrl}>
+                  {c.developers.docs}
+                  <Arrow to="right" />
+                </a>
+              )}
             </Reveal>
 
             <Reveal delay={100} className={styles.splitSide}>
@@ -359,7 +440,7 @@ const slotScenes = ["meadow", "peaks", "lake"] as const;
 async function SiteLanding() {
   const site = await getSite();
 
-  return <Landing content={landingContent(site.language, site.content)} />;
+  return <Landing content={landingContent(site.language, site.content)} docsUrl={site.docsUrl ?? ""} />;
 }
 
 export default function LandingPage() {

@@ -208,6 +208,23 @@ def test_docs(admin, path):
     check(change("delete", {"id": created})[0] == 200 and "matching" not in [doc["slug"] for doc in admin_list()], "delete it")
     check(change("delete", {"id": created})[0] == 404, "once")
 
+    # The address of the docs, the landing links there when it is filled in
+    def site():
+        return json.loads(call("GET", "/api/site")[2])
+
+    def settings(**values):
+        now = site()
+        body = {key: now[key] for key in ("public", "landing", "signIn", "signUp", "language")}
+        return call("POST", "/api/admin/settings", {**body, **values}, cookie=admin, extra=head)[0]
+
+    check(site()["docsUrl"] == "", "the docs have no address at first")
+    check(settings(docsUrl="javascript:alert(1)") == 400 and settings(docsUrl="https://docs.example.com/a b") == 400 and settings(docsUrl=5) == 400,
+          "the docs are a page on the web")
+    check(settings(docsUrl="https://x.example.com/" + "a" * 300) == 400, "an address of the docs has a length")
+    check(settings(docsUrl="https://docs.example.com") == 200 and site()["docsUrl"] == "https://docs.example.com", "the admin gives the address of the docs")
+    check(settings() == 200 and site()["docsUrl"] == "https://docs.example.com", "a setting left out keeps the address")
+    check(settings(docsUrl="") == 200 and site()["docsUrl"] == "", "an empty address hides the link")
+
 
 def test_pre_registration(admin, path):
     head = {"X-Anteiku-Admin": path}

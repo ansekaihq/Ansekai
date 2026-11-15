@@ -79,6 +79,28 @@
   font-size: 1.1rem;
 }
 
+/* The way to the docs, under the text of the developers */
+.docs {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 1.5rem;
+  padding: 0.85rem 1.4rem;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font-family: var(--display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 300ms var(--ease-out), background 200ms ease;
+}
+
+.docs:hover {
+  background: var(--brand);
+  transform: translate3d(0, -2px, 0);
+}
+
 .lead {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -192,6 +214,163 @@
   min-height: 15rem;
   padding: 1.6rem;
   border-radius: 2rem;
+}
+
+/* Rooms: a shooter on the wide card, a rhythm of ticks and two bars of bytes beside it */
+.roomsGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+
+.roomsGrid h3 {
+  font-size: 1.7rem;
+}
+
+.rewindCell {
+  grid-column: span 4;
+  grid-row: span 2;
+}
+
+.ticksCell,
+.deltaCell {
+  grid-column: span 2;
+}
+
+.rewind,
+.ticks,
+.delta {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 15rem;
+  padding: 1.6rem;
+  border-radius: 2rem;
+}
+
+.rewind {
+  gap: 0.3rem;
+  background: #1f1b3a;
+  color: #fff;
+}
+
+.rewind h3 {
+  margin-top: 1.1rem;
+}
+
+.rewind p {
+  max-width: 46ch;
+  color: rgb(255 255 255 / 75%);
+}
+
+.ticks {
+  justify-content: flex-end;
+  background: var(--brand);
+  color: #fff;
+}
+
+.ticks p {
+  color: rgb(255 255 255 / 80%);
+}
+
+/* An equalizer that never rests, each bar is a tick */
+.tickBars {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  align-items: flex-end;
+  min-height: 4.5rem;
+  margin-bottom: 1rem;
+}
+
+.tickBars i {
+  flex: 1;
+  height: 100%;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 85%);
+  transform-origin: bottom;
+  animation: tick 1s linear infinite;
+  animation-delay: calc(var(--tick) * -0.03125s);
+}
+
+@keyframes tick {
+  0% {
+    transform: scaleY(1);
+  }
+
+  20% {
+    transform: scaleY(0.22);
+    opacity: 0.55;
+  }
+
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+.delta {
+  justify-content: flex-end;
+  background: var(--card);
+}
+
+.delta p {
+  color: var(--ink-soft);
+}
+
+.deltaBars {
+  display: grid;
+  flex: 1;
+  gap: 0.6rem;
+  align-content: center;
+  margin-bottom: 1rem;
+}
+
+.deltaBars span {
+  display: grid;
+  grid-template-columns: 4.2rem minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.deltaBars b {
+  font-size: 0.85rem;
+}
+
+.deltaBars i {
+  width: calc(var(--size) / 52 * 100%);
+  height: 0.9rem;
+  border-radius: 999px;
+  background: var(--brand);
+}
+
+.deltaBars span:first-child i {
+  background: #ffb199;
+}
+
+.deltaBars small {
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.sealedTitle {
+  margin-top: 2rem;
+  font-size: 1.2rem;
+}
+
+.sealed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.7rem;
+}
+
+.sealed li {
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  background: var(--card);
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 
 /* Two fighters on a slanted split, the screen before every round */
@@ -717,8 +896,16 @@
     row-gap: 7rem;
   }
 
-  .bento {
+  .bento,
+  .roomsGrid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rewindCell,
+  .ticksCell,
+  .deltaCell {
+    grid-column: auto;
+    grid-row: auto;
   }
 
   .versusCell,
@@ -784,6 +971,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tickBars i {
+    animation: none;
+  }
+
   .vs,
   .cards span,
   .character,

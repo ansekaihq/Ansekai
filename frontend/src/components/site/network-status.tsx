@@ -1,29 +1,32 @@
-import { degradedDay, networkRegions } from "@/lib/site-data";
+"use client";
+
+import { degradedDay } from "@/lib/site-data";
+import { useRegions } from "@/lib/use-regions";
 
 import styles from "./network-status.module.css";
 
 const days = 90;
-const slowest = Math.max(...networkRegions.map((region) => region.ping));
 
-type Labels = { pingTitle: string; online: string; daysTitle: string; operational: string; uptime: string; incidents: string; longest: string; daysAgo: string; today: string };
+type Labels = { pingTitle: string; daysTitle: string; operational: string; uptime: string; incidents: string; longest: string; daysAgo: string; today: string };
 
 export function NetworkStatus({ labels }: { labels: Labels }) {
+  // The regions of this network as this browser reaches them, the bars are against the slowest one
+  const regions = useRegions() ?? [];
+  const slowest = Math.max(1, ...regions.map((region) => region.ping ?? 0));
+
   return (
     <div className={styles.grid}>
       <div className={styles.card}>
         <h3>{labels.pingTitle}</h3>
 
         <ul className={styles.regions}>
-          {networkRegions.map((region) => (
+          {regions.map((region) => (
             <li key={region.name}>
               <span>{region.name}</span>
               <div className={styles.lane}>
-                <i style={{ width: `${(region.ping / slowest) * 100}%` }} />
+                <i style={{ width: `${region.ping === null ? 0 : Math.max(4, (region.ping / slowest) * 100)}%` }} />
               </div>
-              <b>{region.ping} ms</b>
-              <small>
-                {region.players} {labels.online}
-              </small>
+              <b>{region.ping === null ? "…" : `${region.ping} ms`}</b>
             </li>
           ))}
         </ul>
