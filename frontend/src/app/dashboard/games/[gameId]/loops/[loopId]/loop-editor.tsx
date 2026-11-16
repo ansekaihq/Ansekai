@@ -49,6 +49,7 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
   const text = useRef("");
   const drawn = useRef<Graph | null>(null);
   const [startGraph, setStartGraph] = useState<Graph | null>(null);
+  const [drawing, setDrawing] = useState(false); // Kumi draws on a light card
 
   const post = useCallback(
     async (path: string, body: object) => {
@@ -93,6 +94,7 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
           if (loaded) {
             text.current = loaded.source;
             drawn.current = readGraph(loaded.graph);
+            setDrawing(drawn.current !== null);
             setStartGraph(drawn.current);
             setStart(loaded.source);
           }
@@ -205,7 +207,7 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
 
   return (
     <div className={styles.ideScreen}>
-      <section className={`${styles.console} ${styles.ideEditor}`} aria-label="Editor">
+      <section className={`${styles.console} ${styles.ideEditor} ${drawing ? styles.lightConsole : ""}`} aria-label="Editor">
         <div className={styles.consoleBar}>
           <Link className={styles.ideBack} href={`/dashboard/games/${gameId}/loops`} data-iris="off">
             <Arrow />
@@ -234,6 +236,7 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
           onChange={(value, graph) => {
             text.current = value;
             drawn.current = graph;
+            setDrawing(graph !== null);
             setChanged(true);
           }}
           onSave={saveNow}

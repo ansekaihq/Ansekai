@@ -1,0 +1,84 @@
+.check {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.15rem 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.box {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 1.5px solid #cfc8bb;
+  border-radius: 0.4rem;
+  background: var(--card);
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    transform 260ms var(--ease-out),
+    box-shadow 200ms ease;
+}
+
+.check:hover .box {
+  border-color: var(--brand);
+}
+
+.check:focus-visible {
+  outline: none;
+}
+
+.check:focus-visible .box {
+  box-shadow: 0 0 0 3px rgba(91, 75, 255, 0.18);
+}
+
+.check:active .box {
+  transform: scale(0.88);
+}
+
+.box svg {
+  width: 0.8rem;
+  height: 0.8rem;
+  fill: none;
+  stroke: #fff;
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.4;
+  transition: stroke-dashoffset 240ms var(--ease-out) 40ms;
+}
+
+.check[aria-checked="true"] .box {
+  border-color: var(--brand);
+  background: var(--brand);
+  animation: pop 320ms var(--ease-out);
+}
+
+.check[aria-checked="true"] .box svg {
+  stroke-dashoffset: 0;
+}
+
+@keyframes pop {
+  40% {
+    transform: scale(1.14);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .box,
+  .box svg {
+    transition: none;
+  }
+
+  .check[aria-checked="true"] .box {
+    animation: none;
+  }
+}

@@ -20,8 +20,10 @@ import {
   type NodeChange,
   type NodeProps,
 } from "@xyflow/react";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 
+import { Check } from "@/components/ui/check";
+import { Select } from "@/components/ui/select";
 import { compile, fits, nodeOfError, pinsOf, type Compiled } from "@/lib/kumi/compile";
 import type { Graph, KumiKind, PinType, Value, Variable } from "@/lib/kumi/graph";
 import { defaultValues, hooks, nodeDef, nodeDefs, type Category, type Field, type NodeDef, type Pin } from "@/lib/kumi/nodes";
@@ -43,6 +45,7 @@ type KumiNode = Node<NodeData, "kumi">;
 type Shared = {
   variables: Variable[];
   connected: Set<string>; // node:pin of inputs a wire reaches
+  linked: Set<string>; // node:pin of every pin with a wire, it shows filled
   problems: Map<string, string[]>;
   broken: string | null; // The node of the last error of the server
   setValue: (node: string, key: string, value: Value) => void;
@@ -50,35 +53,37 @@ type Shared = {
 
 const SharedContext = createContext<Shared | null>(null);
 
+// Soft colors on the light card of the site, a category shows as a dot and a pale head
 export const categoryColors: Record<Category, string> = {
-  Events: "#ff7a8a",
-  Flow: "#9d92ff",
-  Variables: "#ffb37a",
-  Values: "#8ed6a8",
-  Math: "#7fc8f8",
-  Logic: "#f7d774",
-  Text: "#f59ac0",
-  Tables: "#c4a3ff",
-  "Player Data": "#5fd0c5",
-  Realtime: "#5fd0c5",
-  Files: "#5fd0c5",
-  Cache: "#5fd0c5",
-  Rooms: "#5fd0c5",
-  "This room": "#6fb4ff",
-  Server: "#a9a4b8",
+  Events: "#ff6b81",
+  Flow: "#5b4bff",
+  Variables: "#f2994a",
+  Values: "#3fb67a",
+  Math: "#3b8fd8",
+  Logic: "#d9a400",
+  Text: "#d65b97",
+  Tables: "#8a63e8",
+  "Player Data": "#1fb5a8",
+  Realtime: "#1fb5a8",
+  Files: "#1fb5a8",
+  Cache: "#1fb5a8",
+  Rooms: "#1fb5a8",
+  "This room": "#3b7cff",
+  Server: "#8f8a99",
 };
 
 const pinColors: Record<PinType, string> = {
-  exec: "#f4f2fa",
-  any: "#a9a4b8",
-  number: "#7fc8f8",
-  string: "#f59ac0",
-  boolean: "#ff7a8a",
-  table: "#c4a3ff",
-  vector: "#f7d774",
+  exec: "#3a3644",
+  any: "#a8a3b3",
+  number: "#3b8fd8",
+  string: "#d65b97",
+  boolean: "#ff6b81",
+  table: "#8a63e8",
+  vector: "#d9a400",
 };
 
 const categories = [...new Set(nodeDefs.map((def) => def.category))];
+const variableTypes = ["number", "string", "boolean", "table", "vector", "any"] as const;
 const starters: Record<KumiKind, string> = { plugin: "rpc", loop: "tick", room: "room.join" };
 
 let counter = 0;
@@ -119,7 +124,15 @@ function inputType(nodes: KumiNode[], id: string, pin: string | null | undefined
 function styled(edge: Edge, nodes: KumiNode[]): Edge {
   const type = outputType(nodes, edge.source, edge.sourceHandle) ?? "any";
 
-  return { ...edge, type: "default", animated: type === "exec", style: { stroke: pinColors[type], strokeWidth: type === "exec" ? 2.5 : 2 } };
+  return { ...edge, type: "default", style: { stroke: pinColors[type], strokeWidth: type === "exec" ? 2.6 : 2, strokeLinecap: "round", opacity: type === "exec" ? 0.7 : 0.85 } };
+}
+
+// A pin is a ring that fills once a wire reaches it, white pins are a short capsule instead of a ring
+function pinLook(type: PinType, linked: boolean): { className: string; style: CSSProperties } {
+  return {
+    className: `${type === "exec" ? styles.execHandle : styles.dataHandle} ${linked ? styles.linked : ""}`,
+    style: { "--pin": pinColors[type] } as CSSProperties,
+  };
 }
 
 function FieldInput({ node, field, value }: { node: string; field: Field; value: Value }) {
@@ -127,29 +140,20 @@ function FieldInput({ node, field, value }: { node: string; field: Field; value:
   const set = (next: Value) => shared.setValue(node, field.id, next);
 
   if (field.type === "boolean") {
-    return (
-      <label className={`${styles.field} ${styles.check} nodrag`}>
-        <input type="checkbox" checked={value === true} onChange={(event) => set(event.target.checked)} />
-        {field.label}
-      </label>
-    );
+    return <Check label={field.label} checked={value === true} onChange={set} />;
   }
 
   if (field.type === "select") {
-    const options = field.id === "variable" ? shared.variables.map((variable) => ({ value: variable.id, label: variable.name })) : (field.id === "hook" ? hooks : (field.options ?? [])).map((item) => ({ value: item, label: item }));
+    const options =
+      field.id === "variable"
+        ? shared.variables.map((variable) => ({ value: variable.id, label: variable.name, color: pinColors[variable.type] }))
+        : (field.id === "hook" ? hooks : (field.options ?? [])).map((item) => ({ value: item, label: item }));
 
     return (
-      <label className={`${styles.field} nodrag`}>
+      <div className={styles.field}>
         <span>{field.label}</span>
-        <select value={String(value ?? "")} onChange={(event) => set(event.target.value)}>
-          {field.id === "variable" && <option value="">Choose…</option>}
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
+        <Select label={field.label} value={String(value ?? "")} options={options} placeholder={field.id === "variable" ? "Choose a variable" : "Choose…"} small onChange={set} />
+      </div>
     );
   }
 
@@ -171,7 +175,7 @@ function InlineValue({ node, pin, value }: { node: string; pin: Pin; value: Valu
   const shared = useContext(SharedContext)!;
 
   if (pin.type === "boolean") {
-    return <input className={`${styles.inline} nodrag`} type="checkbox" aria-label={pin.label} checked={value === true} onChange={(event) => shared.setValue(node, pin.id, event.target.checked)} />;
+    return <Check label={pin.label} hideLabel checked={value === true} onChange={(checked) => shared.setValue(node, pin.id, checked)} />;
   }
 
   if (pin.type !== "number" && pin.type !== "string" && pin.type !== "any") {
@@ -205,10 +209,13 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
 
   return (
     <div className={`${styles.node} ${selected ? styles.selected : ""} ${problems.length || shared.broken === id ? styles.wrong : ""} ${def.shape === "pure" ? styles.pure : ""}`} title={def.info}>
-      <header style={{ background: categoryColors[def.category] }}>
-        {def.shape === "event" && <i className={styles.bolt} aria-hidden="true" />}
-        {def.type === "getVariable" || def.type === "setVariable" ? `${def.title} ${shared.variables.find((variable) => variable.id === values.variable)?.name ?? ""}` : def.title}
+      <header style={def.shape === "event" ? { background: `${categoryColors[def.category]}1a` } : undefined}>
+        <i className={styles.dot} style={{ background: categoryColors[def.category] }} aria-hidden="true" />
+        <b>{def.type === "getVariable" || def.type === "setVariable" ? `${def.title} ${shared.variables.find((variable) => variable.id === values.variable)?.name ?? ""}` : def.title}</b>
+        {def.shape === "event" && <small>event</small>}
       </header>
+
+      {def.formula && <div className={styles.formula}>{def.formula}</div>}
 
       {fields.length > 0 && (
         <div className={styles.fields}>
@@ -222,7 +229,7 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
         <div>
           {inputs.map((pin) => (
             <div key={pin.id} className={styles.pin}>
-              <Handle type="target" position={Position.Left} id={pin.id} className={pin.type === "exec" ? styles.execHandle : styles.dataHandle} style={{ background: pinColors[pin.type] }} />
+              <Handle type="target" position={Position.Left} id={pin.id} {...pinLook(pin.type, shared.linked.has(`${id}:${pin.id}`))} />
               <span>{pin.label}</span>
               {pin.type !== "exec" && !shared.connected.has(`${id}:${pin.id}`) && <InlineValue node={id} pin={pin} value={values[pin.id] ?? null} />}
             </div>
@@ -233,7 +240,7 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
           {outputs.map((pin) => (
             <div key={pin.id} className={styles.pin}>
               <span>{pin.label}</span>
-              <Handle type="source" position={Position.Right} id={pin.id} className={pin.type === "exec" ? styles.execHandle : styles.dataHandle} style={{ background: pinColors[pin.type] }} />
+              <Handle type="source" position={Position.Right} id={pin.id} {...pinLook(pin.type, shared.linked.has(`${id}:${pin.id}`))} />
             </div>
           ))}
         </div>
@@ -261,7 +268,10 @@ function Palette({ kind, onAdd }: { kind: KumiKind; onAdd: (def: NodeDef) => voi
         return (
           defs.length > 0 && (
             <section key={category}>
-              <h3 style={{ color: categoryColors[category] }}>{category}</h3>
+              <h3>
+                <i className={styles.dot} style={{ background: categoryColors[category] }} aria-hidden="true" />
+                {category}
+              </h3>
 
               {defs.map((def) => (
                 <button
@@ -293,20 +303,25 @@ function Variables({ variables, onChange }: { variables: Variable[]; onChange: (
       {variables.map((variable) => (
         <div key={variable.id} className={styles.variable}>
           <input aria-label="Name" spellCheck={false} value={variable.name} onChange={(event) => update(variable.id, { name: event.target.value })} />
-          <select aria-label="Type" value={variable.type} onChange={(event) => update(variable.id, { type: event.target.value as Variable["type"], initial: null })}>
-            {(["any", "number", "string", "boolean", "table", "vector"] as const).map((type) => (
-              <option key={type} value={type}>
-                {type}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="Starts as"
-            placeholder="nil"
-            spellCheck={false}
-            value={variable.initial === null ? "" : String(variable.initial)}
-            onChange={(event) => update(variable.id, { initial: variable.type === "number" ? (event.target.value === "" ? null : Number(event.target.value)) : variable.type === "boolean" ? event.target.value === "true" : event.target.value })}
+          <Select
+            label="Type"
+            value={variable.type}
+            options={variableTypes.map((type) => ({ value: type, label: type, color: pinColors[type] }))}
+            small
+            onChange={(type) => update(variable.id, { type: type as Variable["type"], initial: type === "boolean" ? false : null })}
           />
+          {variable.type === "boolean" ? (
+            <Check label="Starts as true" hideLabel checked={variable.initial === true} onChange={(checked) => update(variable.id, { initial: checked })} />
+          ) : (
+            <input
+              aria-label="Starts as"
+              placeholder="nil"
+              spellCheck={false}
+              disabled={variable.type === "table" || variable.type === "vector"}
+              value={variable.initial === null ? "" : String(variable.initial)}
+              onChange={(event) => update(variable.id, { initial: variable.type === "number" ? (event.target.value === "" ? null : Number(event.target.value)) : event.target.value })}
+            />
+          )}
           <button type="button" aria-label="Remove" onClick={() => onChange(variables.filter((item) => item.id !== variable.id))}>
             ×
           </button>
@@ -362,7 +377,10 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
       }
     }
 
-    return { variables, connected: new Set(edges.map((edge) => `${edge.target}:${edge.targetHandle}`)), problems, broken, setValue };
+    const connected = new Set(edges.map((edge) => `${edge.target}:${edge.targetHandle}`));
+    const linked = new Set([...connected, ...edges.map((edge) => `${edge.source}:${edge.sourceHandle}`)]);
+
+    return { variables, connected, linked, problems, broken, setValue };
   }, [variables, edges, compiled, broken, setValue]);
 
   const add = useCallback(
@@ -443,10 +461,11 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
-            colorMode="dark"
+            colorMode="light"
             onNodesChange={(changes: NodeChange<KumiNode>[]) => setNodes((current) => applyNodeChanges(changes, current))}
             onEdgesChange={(changes: EdgeChange[]) => setEdges((current) => applyEdgeChanges(changes, current))}
             onConnect={connect}
+            connectionLineStyle={{ stroke: "#5b4bff", strokeWidth: 2, strokeLinecap: "round", strokeDasharray: "6 6" }}
             isValidConnection={valid}
             deleteKeyCode={["Backspace", "Delete"]}
             fitView
@@ -454,7 +473,7 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
             minZoom={0.2}
             proOptions={{ hideAttribution: true }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="rgba(255, 255, 255, 0.12)" />
+            <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} color="#d9d3c7" />
             <Controls showInteractive={false} />
           </ReactFlow>
 

@@ -68,6 +68,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
   const text = useRef("");
   const drawn = useRef<Graph | null>(null);
   const [startGraph, setStartGraph] = useState<Graph | null>(null);
+  const [drawing, setDrawing] = useState(false); // Kumi draws on a light card
 
   const post = useCallback(
     async (path: string, body: object) => {
@@ -111,6 +112,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
 
         text.current = body.plugin.source;
         drawn.current = readGraph(body.plugin.graph);
+        setDrawing(drawn.current !== null);
         setStartGraph(drawn.current);
         setPlugin(body.plugin);
         setStart(body.plugin.source);
@@ -246,7 +248,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
 
   return (
     <div className={styles.ideScreen}>
-      <section className={`${styles.console} ${styles.ideEditor}`} aria-label="Editor">
+      <section className={`${styles.console} ${styles.ideEditor} ${drawing ? styles.lightConsole : ""}`} aria-label="Editor">
         <div className={styles.consoleBar}>
           <Link className={styles.ideBack} href={`/dashboard/games/${gameId}/plugins`} data-iris="off">
             <Arrow />
@@ -279,6 +281,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
           onChange={(value, graph) => {
             text.current = value;
             drawn.current = graph;
+            setDrawing(graph !== null);
             setChanged(true);
           }}
           onSave={saveNow}

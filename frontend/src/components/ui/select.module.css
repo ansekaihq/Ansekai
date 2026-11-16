@@ -1,0 +1,167 @@
+.trigger {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0.45rem 0.6rem 0.45rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.trigger:hover {
+  background: #f1ece3;
+}
+
+.trigger:focus-visible,
+.trigger[aria-expanded="true"] {
+  border-color: var(--brand);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(91, 75, 255, 0.14);
+}
+
+.small {
+  padding: 0.28rem 0.45rem 0.28rem 0.6rem;
+  border-radius: 0.65rem;
+  font-size: 0.78rem;
+}
+
+.trigger > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.placeholder {
+  color: var(--ink-soft);
+}
+
+.chevron {
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  transition: transform 260ms var(--ease-out);
+}
+
+.trigger[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+.swatch {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+}
+
+/* The list floats over the page, it grows from its button */
+.list {
+  position: fixed;
+  z-index: 1000;
+  display: grid;
+  gap: 0.1rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--card);
+  box-shadow: 0 18px 44px rgba(23, 21, 31, 0.16);
+  list-style: none;
+  transform-origin: top center;
+  animation: open 200ms var(--ease-out) both;
+}
+
+.up {
+  transform: translateY(-100%);
+  transform-origin: bottom center;
+  animation-name: openUp;
+}
+
+.list li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.7rem;
+  color: var(--ink);
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.list li > span {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.list .active {
+  background: var(--page);
+}
+
+.list .none {
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+.tick {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  fill: none;
+  opacity: 0;
+  stroke: var(--brand);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.2;
+}
+
+.list li[aria-selected="true"] {
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.list li[aria-selected="true"] .tick {
+  opacity: 1;
+}
+
+@keyframes open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+
+@keyframes openUp {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-100% + 4px)) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .list {
+    animation: none;
+  }
+
+  .chevron {
+    transition: none;
+  }
+}

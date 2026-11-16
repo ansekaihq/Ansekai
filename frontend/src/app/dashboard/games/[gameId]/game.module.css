@@ -1280,6 +1280,7 @@ a.pluginCard:hover {
   border-radius: 1.5rem;
   background: #17151f;
   color: #ece9f5;
+  transition: background-color 420ms var(--ease-out), color 420ms var(--ease-out);
 }
 
 .consoleBar {
@@ -1582,6 +1583,216 @@ a.pluginCard:hover {
 .ideRun:disabled {
   cursor: default;
   opacity: 0.55;
+}
+
+/* Kumi is drawn on the light card of the site, the bar above it follows */
+.console.lightConsole {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.lightConsole .consoleBar {
+  border-bottom-color: var(--line);
+}
+
+.lightConsole .ideBack,
+.lightConsole .ideTitle small {
+  color: var(--ink-soft);
+}
+
+.lightConsole .ideBack:hover {
+  background: var(--page);
+  color: var(--ink);
+}
+
+.lightConsole .ideTitle {
+  font-family: var(--display);
+  font-size: 1rem;
+}
+
+.lightConsole .ideTitle i {
+  background: var(--line);
+}
+
+.console.lightConsole .ideSave {
+  background: var(--page);
+  color: var(--ink);
+}
+
+.lightConsole .scriptModes {
+  background: var(--page);
+}
+
+.lightConsole .scriptModes button {
+  color: var(--ink-soft);
+}
+
+.lightConsole .scriptModes button[aria-selected="true"] {
+  color: #fff;
+}
+
+.lightConsole .codeError {
+  background: #fde8eb;
+  color: #b4233a;
+}
+
+/* Switching between code and Kumi: the old view fades and sinks, the new one rises in */
+.scriptView {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  animation: scriptEnter 380ms var(--ease-out) both;
+}
+
+.scriptLeaving {
+  animation: scriptLeave 180ms ease-in both;
+}
+
+@keyframes scriptEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+    filter: blur(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes scriptLeave {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+    filter: blur(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scriptView,
+  .scriptLeaving {
+    animation: none;
+  }
+
+  .console {
+    transition: none;
+  }
+}
+
+/* Code or Kumi, above the editor, the pill slides to the one that is on */
+.scriptModes {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-self: flex-start;
+  margin: 0.55rem 0 0.35rem 1rem;
+  padding: 0.2rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.scriptModes button {
+  position: relative;
+  z-index: 1;
+  min-width: 4.6rem;
+  padding: 0.3rem 0.85rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #a9a4b8;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: color 300ms var(--ease-out);
+}
+
+.scriptModes button[aria-selected="true"] {
+  color: #fff;
+}
+
+.scriptPill {
+  position: absolute;
+  top: 0.2rem;
+  bottom: 0.2rem;
+  left: 0.2rem;
+  width: calc(50% - 0.2rem);
+  border-radius: 999px;
+  background: var(--brand);
+  transition: transform 420ms var(--ease-out);
+}
+
+.scriptPill[data-on="kumi"] {
+  transform: translateX(100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scriptPill {
+    transition: none;
+  }
+}
+
+.codeError {
+  background: #fde8eb;
+  color: #b4233a;
+}
+
+/* Switching between code and Kumi: the old view fades and sinks, the new one rises in */
+.scriptView {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  animation: scriptEnter 380ms var(--ease-out) both;
+}
+
+.scriptLeaving {
+  animation: scriptLeave 180ms ease-in both;
+}
+
+@keyframes scriptEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+    filter: blur(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes scriptLeave {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+    filter: blur(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scriptView,
+  .scriptLeaving {
+    animation: none;
+  }
+
+  .console {
+    transition: none;
+  }
 }
 
 /* Code or Kumi, above the editor */
