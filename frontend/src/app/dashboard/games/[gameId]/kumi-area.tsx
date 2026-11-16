@@ -224,7 +224,7 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
             ))}
           </div>
 
-          <b className={`${styles.symbol} ${def.symbol.length > 1 ? styles.word : ""}`} style={{ color: categoryColors[def.category] }}>
+          <b className={styles.symbol} style={{ "--tint": categoryColors[def.category] } as CSSProperties}>
             {def.symbol}
           </b>
 
