@@ -14,8 +14,8 @@ def kumi(graph, kind):
     return json.loads(done.stdout)
 
 
-def node(id, type, x=0, y=0, **values):
-    return {"id": id, "type": type, "x": x, "y": y, "values": values}
+def node(id, type, x=0, y=0, values=None, **more):
+    return {"id": id, "type": type, "x": x, "y": y, "values": {**(values or {}), **more}}
 
 
 def wire(source, out, target, pin):
@@ -53,6 +53,43 @@ SUM = {
         wire("total", "value", "answer", "value"),
     ],
     "variables": [{"id": "v", "name": "total", "type": "number", "initial": 0}],
+}
+
+# A ball dropped on a box for two seconds of Jolt Physics, the call answers how high it rests
+FALL = {
+    "version": 1,
+    "nodes": [
+        node("call", "rpc", name="fall", public=True),
+        node("world", "physics.world"),
+        node("groundSize", "vector", values={"x": 20, "y": 1, "z": 20}),
+        node("groundAt", "vector", values={"x": 0, "y": -0.5, "z": 0}),
+        node("ground", "physics.addBox", motion="static"),
+        node("ballAt", "vector", values={"x": 0, "y": 5, "z": 0}),
+        node("ball", "physics.addSphere", radius=0.5),
+        node("count", "forRange", first=1, last=120),
+        node("step", "physics.step", seconds=1 / 60),
+        node("at", "physics.position"),
+        node("height", "vectorY"),
+        node("answer", "return"),
+    ],
+    "edges": [
+        wire("call", "next", "world", "run"),
+        wire("world", "next", "ground", "run"),
+        wire("ground", "next", "ball", "run"),
+        wire("ball", "next", "count", "run"),
+        wire("count", "body", "step", "run"),
+        wire("count", "done", "answer", "run"),
+        wire("world", "world", "ground", "world"),
+        wire("world", "world", "ball", "world"),
+        wire("world", "world", "step", "world"),
+        wire("groundSize", "value", "ground", "size"),
+        wire("groundAt", "value", "ground", "position"),
+        wire("ballAt", "value", "ball", "position"),
+        wire("ball", "body", "at", "body"),
+        wire("at", "value", "height", "vector"),
+        wire("height", "value", "answer", "value"),
+    ],
+    "variables": [],
 }
 
 # A loop that counts its ticks into the realtime database
@@ -109,6 +146,14 @@ def test_kumi():
     check(panel("plugins/save", {"pluginId": plugin, "source": compiled["source"], "graph": None})[0] == 200, "turn it into code")
     plain = detail(plugin)
     check(plain["graph"] is None and plain["source"] == compiled["source"], "the code stays after the graph is gone")
+
+    # Physics drawn in Kumi: the ball falls on the box and rests on it
+    fall = kumi(FALL, "plugin")
+    check(fall["problems"] == [], f"the physics graph has nothing to fix, got {fall['problems']}")
+    status, body = panel("plugins/create", {"name": "physics", "source": fall["source"], "graph": FALL})
+    check(status == 201 and panel("plugins/publish", {"pluginId": body["id"]})[0] == 200, f"the physics graph publishes, got {status} {body}")
+    status, body = rpc("fall", {})
+    check(status == 200 and 0.45 <= body["result"] <= 0.52, f"the ball rests on the box, got {status} {body}")
 
     # A loop and a room drawn in Kumi publish like written ones
     loop = kumi(TICKS, "loop")

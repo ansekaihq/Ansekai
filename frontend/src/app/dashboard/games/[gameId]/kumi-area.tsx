@@ -64,6 +64,8 @@ export const categoryColors: Record<Category, string> = {
   Logic: "#d9a400",
   Text: "#d65b97",
   Tables: "#8a63e8",
+  Physics: "#ef7d3c",
+  "Physics 2D": "#ef7d3c",
   "Player Data": "#1fb5a8",
   Realtime: "#1fb5a8",
   Files: "#1fb5a8",
@@ -81,10 +83,14 @@ const pinColors: Record<PinType, string> = {
   boolean: "#ff6b81",
   table: "#8a63e8",
   vector: "#d9a400",
+  world: "#ef7d3c",
+  body: "#f2a65a",
+  world2d: "#c45f9e",
+  body2d: "#e08cc0",
 };
 
 const categories = [...new Set(nodeDefs.map((def) => def.category))];
-const variableTypes = ["number", "string", "boolean", "table", "vector", "any"] as const;
+const variableTypes = ["number", "string", "boolean", "table", "vector", "world", "body", "world2d", "body2d", "any"] as const;
 const starters: Record<KumiKind, string> = { plugin: "rpc", loop: "tick", room: "room.join" };
 
 let counter = 0;
@@ -462,7 +468,7 @@ function Variables({ variables, onChange }: { variables: Variable[]; onChange: (
               aria-label="Starts as"
               placeholder="nil"
               spellCheck={false}
-              disabled={variable.type === "table" || variable.type === "vector"}
+              disabled={!["number", "string", "any"].includes(variable.type)}
               value={variable.initial === null ? "" : String(variable.initial)}
               onChange={(event) => update(variable.id, { initial: variable.type === "number" ? (event.target.value === "" ? null : Number(event.target.value)) : event.target.value })}
             />

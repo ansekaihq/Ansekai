@@ -221,6 +221,12 @@ export function compile(graph: Graph, kind: KumiKind): Compiled {
 
       const args = Object.fromEntries(pins.inputs.map((input) => [input.id, inputOf(scope, node, input, values, visiting)]));
 
+      for (const input of pins.inputs) {
+        if (args[input.id] === undefined && !input.optional && input.type !== "any") {
+          problem(node.id, `${input.label || input.id} needs a value`);
+        }
+      }
+
       visiting.delete(node.id);
 
       return def.expression?.({ in: args, values }) ?? "nil";
@@ -347,7 +353,10 @@ export function compile(graph: Graph, kind: KumiKind): Compiled {
     const result = outputs.find((output) => output.type !== "exec");
     const call = def.call({ in: args, values });
 
-    emit(depth, result ? `${localName(node.id, result.id)} = ${call}` : call, node.id);
+    // A line that starts with a parenthesis could be read as a call of the line before it, a block of its own can't
+    const line = result ? `${localName(node.id, result.id)} = ${call}` : call;
+
+    emit(depth, line.startsWith("(") ? `do ${line} end` : line, node.id);
     chain(scope, node.id, "next", depth, next);
   };
 

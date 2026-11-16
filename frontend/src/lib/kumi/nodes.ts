@@ -17,7 +17,24 @@ export type Field = {
   default: Value;
 };
 
-export type Category = "Events" | "Flow" | "Variables" | "Values" | "Math" | "Logic" | "Text" | "Tables" | "Player Data" | "Realtime" | "Files" | "Cache" | "Rooms" | "This room" | "Server";
+export type Category =
+  | "Events"
+  | "Flow"
+  | "Variables"
+  | "Values"
+  | "Math"
+  | "Logic"
+  | "Text"
+  | "Tables"
+  | "Physics"
+  | "Physics 2D"
+  | "Player Data"
+  | "Realtime"
+  | "Files"
+  | "Cache"
+  | "Rooms"
+  | "This room"
+  | "Server";
 
 // What a node turns into, the compiler gives the inputs as Luau expressions, nil when nothing reaches them
 export type Args = {
@@ -356,6 +373,108 @@ const tables: NodeDef[] = [
   statement("insert", "Add to list", "Tables", all, "Puts a value at the end of a list.", [pin("table", "List", "table"), pin("value", "Value", "any")], [], ({ in: args }) => `table.insert(${args.table ?? "{}"}, ${args.value ?? "nil"})`),
 ];
 
+// Physics: a world is made, bodies go in it, it steps at every tick and its bodies are read and pushed
+// A world lives in a variable so the ticks of a loop or a room share it, the call of a plugin makes its own
+
+// A world or a body that no wire reaches: the node already reports it, the code still has to be Luau
+const missing = "table.freeze({})";
+
+// A method of a world or a body, its inputs in order are its arguments
+function method(type: string, title: string, category: Category, info: string, self: Pin, name: string, inputs: Pin[], outputs: Pin[]): NodeDef {
+  return statement(type, title, category, all, info, [self, ...inputs], outputs, ({ in: args }) => `${args[self.id] ?? missing}:${name}(${argumentList(inputs.map((input) => args[input.id]))})`);
+}
+
+// A reading of a body: it reads the body when the node that needs it runs, so it is always the value of now
+function reading(type: string, title: string, category: Category, info: string, self: Pin, name: string, output: Pin): NodeDef {
+  return pure(type, title, category, info, [self], output, ({ in: args }) => `${args[self.id] ?? missing}:${name}()`);
+}
+
+const motion: Field = { id: "motion", label: "Motion", type: "select", options: ["dynamic", "static", "kinematic"], default: "dynamic" };
+const sensor: Field = { id: "sensor", label: "Sensor, only reports touches", type: "boolean", default: false };
+
+// The options table of a new body: what is wired or written, and the settings of the node
+function bodyOptions(args: Args, keys: string[]): string {
+  const parts = keys.filter((key) => args.in[key] !== undefined).map((key) => `${key} = ${args.in[key]}`);
+
+  parts.push(`motion = ${luauString(text(args.values, "motion") || "dynamic")}`);
+
+  if (args.values.sensor) {
+    parts.push("sensor = true");
+  }
+
+  return `{ ${parts.join(", ")} }`;
+}
+
+function adder(type: string, title: string, category: Category, info: string, self: Pin, body: Pin, name: string, inputs: Pin[]): NodeDef {
+  return statement(type, title, category, all, info, [self, ...inputs], [body], (args) => `${args.in[self.id] ?? missing}:${name}(${bodyOptions(args, inputs.map((input) => input.id))})`, [motion, sensor]);
+}
+
+function physicsNodes(dimensions: 2 | 3): NodeDef[] {
+  const flat = dimensions === 2;
+  const category: Category = flat ? "Physics 2D" : "Physics";
+  const prefix = flat ? "physics2d" : "physics";
+  const world = pin("world", "World", flat ? "world2d" : "world");
+  const body = pin("body", "Body", flat ? "body2d" : "body");
+  const position = pin("position", "Position", "vector", true);
+  const mass = pin("mass", "Mass", "number", true);
+  const turn: NodeDef[] = flat
+    ? [
+        reading(`${prefix}.angle`, "Angle", category, "How far the body turned, in radians.", body, "angle", pin("value", "", "number")),
+        reading(`${prefix}.spin`, "Spin", category, "How fast the body turns, in radians a second.", body, "spin", pin("value", "", "number")),
+        method(`${prefix}.setAngle`, "Set angle", category, "Turns the body to an angle in radians.", body, "setAngle", [pin("angle", "Angle", "number")], []),
+        method(`${prefix}.setSpin`, "Set spin", category, "Makes the body turn this fast, in radians a second.", body, "setSpin", [pin("spin", "Spin", "number")], []),
+      ]
+    : [
+        reading(`${prefix}.rotation`, "Rotation", category, "How the body is turned, as angles in radians around x, y and z.", body, "rotation", pin("value", "", "vector")),
+        reading(`${prefix}.spin`, "Spin", category, "How fast the body turns around each axis.", body, "spin", pin("value", "", "vector")),
+        method(`${prefix}.setRotation`, "Set rotation", category, "Turns the body to angles in radians around x, y and z.", body, "setRotation", [pin("rotation", "Rotation", "vector")], []),
+        method(`${prefix}.setSpin`, "Set spin", category, "Makes the body turn this fast around each axis.", body, "setSpin", [pin("spin", "Spin", "vector")], []),
+      ];
+
+  return [
+    statement(
+      `${prefix}.world`,
+      flat ? "Make 2D world" : "Make world",
+      category,
+      all,
+      flat ? "A flat world of Box2D, for platformers and top down games. Keep it in a variable and step it in On tick." : "A world of Jolt Physics. Keep it in a variable and step it in On tick.",
+      [pin("gravity", "Gravity", "vector", true), pin("maxBodies", "Max bodies", "number", true)],
+      [world],
+      ({ in: args }) => `ansekai.${prefix}.world({ ${[args.gravity && `gravity = ${args.gravity}`, args.maxBodies && `maxBodies = ${args.maxBodies}`].filter(Boolean).join(", ")} })`,
+    ),
+    adder(`${prefix}.addBox`, "Add box", category, flat ? "A box of this width and height, z is left out." : "A box of this width, height and depth.", world, body, "addBox", [pin("size", "Size", "vector"), position, mass]),
+    flat
+      ? adder(`${prefix}.addCircle`, "Add circle", category, "A circle of this radius.", world, body, "addCircle", [pin("radius", "Radius", "number"), position, mass])
+      : adder(`${prefix}.addSphere`, "Add sphere", category, "A sphere of this radius.", world, body, "addSphere", [pin("radius", "Radius", "number"), position, mass]),
+    adder(`${prefix}.addCapsule`, "Add capsule", category, "A capsule, a good shape for a character.", world, body, "addCapsule", [pin("radius", "Radius", "number"), pin(flat ? "length" : "height", flat ? "Length" : "Height", "number"), position, mass]),
+    method(`${prefix}.step`, "Step", category, "Moves the world forward, give it the seconds of the tick.", world, "step", [pin("seconds", "Seconds", "number")], []),
+    method(`${prefix}.raycast`, "Raycast", category, "The first body on a line, nil when nothing is there. The hit has body, point, normal and fraction.", world, "raycast", [pin("from", "From", "vector"), pin("to", "To", "vector")], [pin("hit", "Hit", "table")]),
+    method(`${prefix}.contacts`, "Contacts", category, "What touched in the last step, a list of pairs with a and b. Go through it with For each.", world, "contacts", [], [pin("pairs", "Pairs", "table")]),
+    method(`${prefix}.body`, "Find body", category, "A body of this world by its id, nil when it is gone.", world, "body", [pin("id", "Id", "number")], [body]),
+    method(`${prefix}.bodyCount`, "Body count", category, "How many bodies are in the world.", world, "bodyCount", [], [pin("count", "Count", "number")]),
+    reading(`${prefix}.position`, "Position", category, "Where the body is now.", body, "position", pin("value", "", "vector")),
+    reading(`${prefix}.velocity`, "Velocity", category, "How fast the body moves and where to.", body, "velocity", pin("value", "", "vector")),
+    reading(`${prefix}.id`, "Body id", category, "The id of a body, a client can keep it and find it again.", body, "id", pin("value", "", "number")),
+    reading(`${prefix}.valid`, "Is there", category, "False once the body was removed.", body, "valid", pin("value", "", "boolean")),
+    reading(`${prefix}.active`, "Is moving", category, "False when the body rests and the world stopped moving it.", body, "active", pin("value", "", "boolean")),
+    ...turn,
+    method(`${prefix}.setPosition`, "Set position", category, "Puts the body somewhere at once.", body, "setPosition", [pin("position", "Position", "vector")], []),
+    method(`${prefix}.setVelocity`, "Set velocity", category, "Makes the body move this fast.", body, "setVelocity", [pin("velocity", "Velocity", "vector")], []),
+    method(`${prefix}.addForce`, "Push", category, "A force on the body for the next step, like wind or a jetpack.", body, "addForce", [pin("force", "Force", "vector")], []),
+    method(`${prefix}.addImpulse`, "Kick", category, "A sudden push, like a jump or a hit.", body, "addImpulse", [pin("impulse", "Impulse", "vector")], []),
+    method(`${prefix}.moveTo`, "Move to", category, "Moves a kinematic body to a place within the seconds, like a moving platform.", body, "moveTo", [pin("position", "Position", "vector"), pin("seconds", "Seconds", "number")], []),
+    method(`${prefix}.remove`, "Remove", category, "Takes the body out of the world.", body, "remove", [], []),
+  ];
+}
+
+const physics: NodeDef[] = [
+  ...physicsNodes(3),
+  ...physicsNodes(2),
+  pure("hit.body", "Hit body", "Physics", "The body a ray hit, nil when it hit nothing.", [pin("hit", "Hit", "table")], pin("value", "", "any"), ({ in: args }) => `(${args.hit ?? "nil"} and ${args.hit ?? "nil"}.body)`),
+  pure("hit.point", "Hit point", "Physics", "Where a ray hit.", [pin("hit", "Hit", "table")], pin("value", "", "vector"), ({ in: args }) => `(${args.hit ?? "nil"} and ${args.hit ?? "nil"}.point)`),
+  pure("hit.normal", "Hit normal", "Physics", "Which way the surface a ray hit faces.", [pin("hit", "Hit", "table")], pin("value", "", "vector"), ({ in: args }) => `(${args.hit ?? "nil"} and ${args.hit ?? "nil"}.normal)`),
+];
+
 const player = pin("player", "Player", "string");
 const key = pin("key", "Key", "string");
 const path = pin("path", "Path", "string");
@@ -411,7 +530,7 @@ const room: NodeDef[] = [
   api("room.state.delete", "Delete state", "This room", ["room"], "Removes a key of the state.", "ansekai.room.state.delete", [key], []),
 ];
 
-export const nodeDefs: NodeDef[] = [...events, ...flow, ...variables, ...values, ...math, ...logic, ...texts, ...tables, ...services, ...room].map((def) =>
+export const nodeDefs: NodeDef[] = [...events, ...flow, ...variables, ...values, ...math, ...logic, ...texts, ...tables, ...physics, ...services, ...room].map((def) =>
   // Room nodes are only for rooms even when their helper said all
   def.category === "This room" ? { ...def, kinds: ["room"] } : def,
 );

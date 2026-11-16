@@ -3,7 +3,7 @@
 
 export type KumiKind = "plugin" | "loop" | "room";
 
-export type PinType = "exec" | "any" | "number" | "string" | "boolean" | "table" | "vector";
+export type PinType = "exec" | "any" | "number" | "string" | "boolean" | "table" | "vector" | "world" | "body" | "world2d" | "body2d"; // A world and a body of physics, 3D and 2D apart
 
 export type Value = string | number | boolean | null;
 
