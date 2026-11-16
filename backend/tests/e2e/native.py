@@ -160,6 +160,15 @@ def test_native_links():
         output = (done.stdout + done.stderr).strip()
         check(done.returncode == 0 and output.endswith("ok"), f"modules over {mode} with {encryption}: {output}")
 
+    # UDP can't open without TLS, the module only takes UDP and what it names for browsers: the client takes that and is let in
+    for module in ("data", "realtime"):
+        body = {"gameId": game_id, "module": module, "mode": "udp", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls", "exclusive": True, "browser": ["websocket"]}
+        check(call("POST", "/api/game/module", body, cookie=owner)[0] == 200, f"{module} only on udp with the websocket for browsers")
+
+    done = subprocess.run([links, BASE, game_key, "native.link.fallback@example.com", "a good password", "-", "websocket"], capture_output=True, text=True, timeout=120)
+    output = (done.stdout + done.stderr).strip()
+    check(done.returncode == 0 and output.endswith("ok"), f"a udp module that can't open takes what it names for browsers: {output}")
+
 
 def test_native_siv():
     siv = program("siv")
