@@ -42,7 +42,7 @@ export type NodeDef = {
   inputs: (values: Record<string, Value>) => Pin[];
   outputs: (values: Record<string, Value>) => Pin[];
   fields?: Field[];
-  formula?: string; // What a node of two inputs does, like A > B, shown on the node so the order is never a guess
+  symbol?: string; // An operator of two inputs draws as a small node with this between A above and B below
   expression?: (args: Args) => string; // A pure node
   call?: (args: Args) => string; // A statement, its first value output takes what it gives
   event?: EventCode;
@@ -113,10 +113,10 @@ function pure(type: string, title: string, category: Category, info: string, inp
   return { type, title, category, info, kinds: all, shape: "pure", inputs: fixed(inputs), outputs: fixed([output]), fields, expression };
 }
 
-function binary(type: string, title: string, category: Category, operator: string, formula: string, info: string, input: PinType, output: PinType): NodeDef {
+function binary(type: string, title: string, category: Category, operator: string, symbol: string, info: string, input: PinType, output: PinType): NodeDef {
   return {
     ...pure(type, title, category, info, [pin("a", "A", input), pin("b", "B", input)], pin("result", "", output), ({ in: args }) => `(${args.a ?? "nil"} ${operator} ${args.b ?? "nil"})`),
-    formula,
+    symbol,
   };
 }
 
@@ -288,12 +288,12 @@ const values: NodeDef[] = [
 ];
 
 const math: NodeDef[] = [
-  binary("add", "Add", "Math", "+", "A + B", "A plus B.", "number", "number"),
-  binary("subtract", "Subtract", "Math", "-", "A − B", "B taken away from A.", "number", "number"),
-  binary("multiply", "Multiply", "Math", "*", "A × B", "A times B.", "number", "number"),
-  binary("divide", "Divide", "Math", "/", "A ÷ B", "A divided by B.", "number", "number"),
-  binary("modulo", "Remainder", "Math", "%", "A mod B", "What is left after A is divided by B.", "number", "number"),
-  binary("power", "Power", "Math", "^", "A ^ B", "A to the power of B, 2 ^ 3 is 8.", "number", "number"),
+  binary("add", "Add", "Math", "+", "+", "A plus B.", "number", "number"),
+  binary("subtract", "Subtract", "Math", "-", "−", "B taken away from A.", "number", "number"),
+  binary("multiply", "Multiply", "Math", "*", "×", "A times B.", "number", "number"),
+  binary("divide", "Divide", "Math", "/", "÷", "A divided by B.", "number", "number"),
+  binary("modulo", "Remainder", "Math", "%", "mod", "What is left after A is divided by B.", "number", "number"),
+  binary("power", "Power", "Math", "^", "^", "A to the power of B, 2 ^ 3 is 8.", "number", "number"),
   library("min", "Min", "Math", "The smaller one.", "math.min", [pin("a", "A", "number"), pin("b", "B", "number")], pin("result", "", "number")),
   library("max", "Max", "Math", "The bigger one.", "math.max", [pin("a", "A", "number"), pin("b", "B", "number")], pin("result", "", "number")),
   library("clamp", "Clamp", "Math", "Keeps a number between Min and Max.", "math.clamp", [pin("value", "Value", "number"), pin("min", "Min", "number"), pin("max", "Max", "number")], pin("result", "", "number")),
@@ -307,14 +307,14 @@ const math: NodeDef[] = [
 ];
 
 const logic: NodeDef[] = [
-  binary("equal", "Equal", "Logic", "==", "A = B", "True when A and B are the same.", "any", "boolean"),
-  binary("notEqual", "Not equal", "Logic", "~=", "A ≠ B", "True when A and B are different.", "any", "boolean"),
-  binary("less", "Less", "Logic", "<", "A < B", "True when A is smaller than B.", "number", "boolean"),
-  binary("lessEqual", "Less or equal", "Logic", "<=", "A ≤ B", "True when A is smaller than B or the same.", "number", "boolean"),
-  binary("greater", "Greater", "Logic", ">", "A > B", "True when A is bigger than B.", "number", "boolean"),
-  binary("greaterEqual", "Greater or equal", "Logic", ">=", "A ≥ B", "True when A is bigger than B or the same.", "number", "boolean"),
-  binary("and", "And", "Logic", "and", "A and B", "True when both are true.", "boolean", "boolean"),
-  binary("or", "Or", "Logic", "or", "A or B", "True when either is true.", "boolean", "boolean"),
+  binary("equal", "Equal", "Logic", "==", "=", "True when A and B are the same.", "any", "boolean"),
+  binary("notEqual", "Not equal", "Logic", "~=", "≠", "True when A and B are different.", "any", "boolean"),
+  binary("less", "Less", "Logic", "<", "<", "True when A is smaller than B.", "number", "boolean"),
+  binary("lessEqual", "Less or equal", "Logic", "<=", "≤", "True when A is smaller than B or the same.", "number", "boolean"),
+  binary("greater", "Greater", "Logic", ">", ">", "True when A is bigger than B.", "number", "boolean"),
+  binary("greaterEqual", "Greater or equal", "Logic", ">=", "≥", "True when A is bigger than B or the same.", "number", "boolean"),
+  binary("and", "And", "Logic", "and", "and", "True when both are true.", "boolean", "boolean"),
+  binary("or", "Or", "Logic", "or", "or", "True when either is true.", "boolean", "boolean"),
   pure("not", "Not", "Logic", "True when the value isn't.", [pin("value", "Value", "boolean")], pin("result", "", "boolean"), ({ in: args }) => `(not ${args.value ?? "nil"})`),
   pure("isNil", "Is nothing", "Logic", "True when the value is nil.", [pin("value", "Value", "any")], pin("result", "", "boolean"), ({ in: args }) => `(${args.value ?? "nil"} == nil)`),
   pure("orDefault", "Or default", "Logic", "The value, or Default when it is nil.", [pin("value", "Value", "any"), pin("default", "Default", "any")], pin("result", "", "any"), ({ in: args }) => `(if ${args.value ?? "nil"} == nil then ${args.default ?? "nil"} else ${args.value ?? "nil"})`),

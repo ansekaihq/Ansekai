@@ -205,17 +205,47 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
 
   const { def, inputs, outputs, values } = pins;
   const problems = shared.problems.get(id) ?? [];
+  const look = `${styles.node} ${selected ? styles.selected : ""} ${problems.length || shared.broken === id ? styles.wrong : ""}`;
+
+  // An operator is small: A above, B below, its symbol between them and the result on the right, its name shows under the pointer
+  if (def.symbol) {
+    const result = outputs[0]!;
+
+    return (
+      <div className={`${look} ${styles.compact}`} title={`${def.title}: ${def.info}`}>
+        <div className={styles.compactBody}>
+          <div className={styles.compactInputs}>
+            {inputs.map((pin) => (
+              <div key={pin.id} className={styles.pin}>
+                <Handle type="target" position={Position.Left} id={pin.id} {...pinLook(pin.type, shared.linked.has(`${id}:${pin.id}`))} />
+                <span>{pin.label}</span>
+                {!shared.connected.has(`${id}:${pin.id}`) && <InlineValue node={id} pin={pin} value={values[pin.id] ?? null} />}
+              </div>
+            ))}
+          </div>
+
+          <b className={`${styles.symbol} ${def.symbol.length > 1 ? styles.word : ""}`} style={{ color: categoryColors[def.category] }}>
+            {def.symbol}
+          </b>
+
+          <div className={styles.compactOutput}>
+            <Handle type="source" position={Position.Right} id={result.id} {...pinLook(result.type, shared.linked.has(`${id}:${result.id}`))} />
+          </div>
+        </div>
+
+        {problems.length > 0 && <footer>{problems[0]}</footer>}
+      </div>
+    );
+  }
   const fields = (def.fields ?? []).filter((field) => !(def.type === "getVariable" || def.type === "setVariable") || field.id === "variable");
 
   return (
-    <div className={`${styles.node} ${selected ? styles.selected : ""} ${problems.length || shared.broken === id ? styles.wrong : ""} ${def.shape === "pure" ? styles.pure : ""}`} title={def.info}>
+    <div className={`${look} ${def.shape === "pure" ? styles.pure : ""}`} title={def.info}>
       <header style={def.shape === "event" ? { background: `${categoryColors[def.category]}1a` } : undefined}>
         <i className={styles.dot} style={{ background: categoryColors[def.category] }} aria-hidden="true" />
         <b>{def.type === "getVariable" || def.type === "setVariable" ? `${def.title} ${shared.variables.find((variable) => variable.id === values.variable)?.name ?? ""}` : def.title}</b>
         {def.shape === "event" && <small>event</small>}
       </header>
-
-      {def.formula && <div className={styles.formula}>{def.formula}</div>}
 
       {fields.length > 0 && (
         <div className={styles.fields}>
