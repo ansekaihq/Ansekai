@@ -16,6 +16,7 @@ import {
   type Connection,
   type Edge,
   type EdgeChange,
+  type FinalConnectionState,
   type Node,
   type NodeChange,
   type NodeProps,
@@ -121,8 +122,8 @@ function inputType(nodes: KumiNode[], id: string, pin: string | null | undefined
 }
 
 // White wires are thick and move, value wires take the color of what they carry
-function styled(edge: Edge, nodes: KumiNode[]): Edge {
-  const type = outputType(nodes, edge.source, edge.sourceHandle) ?? "any";
+function styled(edge: Edge, nodes: KumiNode[], known?: PinType): Edge {
+  const type = known ?? outputType(nodes, edge.source, edge.sourceHandle) ?? "any";
 
   return { ...edge, type: "default", style: { stroke: pinColors[type], strokeWidth: type === "exec" ? 2.6 : 2, strokeLinecap: "round", opacity: type === "exec" ? 0.7 : 0.85 } };
 }
@@ -323,6 +324,120 @@ function Palette({ kind, onAdd }: { kind: KumiKind; onAdd: (def: NodeDef) => voi
   );
 }
 
+// Where a wire was let go on the empty canvas, with the pin it came from
+type Dropped = { left: number; top: number; at: { x: number; y: number }; node: string; pin: string; side: "source" | "target"; type: PinType };
+
+// The pin of a node that a wire from this side and type can reach, one of the same type first
+function matchingPin(def: NodeDef, side: Dropped["side"], type: PinType): Pin | null {
+  const values = defaultValues(def);
+  const pins = side === "source" ? def.inputs(values) : def.outputs(values);
+  const fitting = pins.filter((pin) => (side === "source" ? fits(type, pin.type) : fits(pin.type, type)));
+
+  return fitting.find((pin) => pin.type === type) ?? fitting[0] ?? null;
+}
+
+// The nodes that fit a wire let go on the empty canvas, picked like in the palette and wired at once
+function DropMenu({ dropped, kind, onChoose, onClose }: { dropped: Dropped; kind: KumiKind; onChoose: (def: NodeDef, pin: Pin) => void; onClose: () => void }) {
+  const [search, setSearch] = useState("");
+  const [active, setActive] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const query = search.trim().toLowerCase();
+  const offered = useMemo(
+    () =>
+      nodeDefs
+        .filter((def) => def.kinds.includes(kind) && def.shape !== "event" && (!query || `${def.title} ${def.category} ${def.info}`.toLowerCase().includes(query)))
+        .map((def) => ({ def, pin: matchingPin(def, dropped.side, dropped.type) }))
+        .filter((item): item is { def: NodeDef; pin: Pin } => item.pin !== null),
+    [kind, query, dropped],
+  );
+
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (!list.current?.parentElement?.contains(event.target as globalThis.Node)) {
+        onClose();
+      }
+    };
+
+    document.addEventListener("pointerdown", outside, true);
+
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [onClose]);
+
+  function keys(event: KeyboardEvent) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive((current) => Math.min(Math.max(current + (event.key === "ArrowDown" ? 1 : -1), 0), offered.length - 1));
+    } else if (event.key === "Enter" && offered[active]) {
+      event.preventDefault();
+      onChoose(offered[active].def, offered[active].pin);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+    }
+  }
+
+  let index = -1;
+
+  return (
+    <div className={`${styles.dropMenu} nodrag nowheel`} style={{ left: dropped.left, top: dropped.top }} onKeyDown={keys} data-lenis-prevent>
+      <input
+        className={styles.search}
+        type="search"
+        autoFocus
+        placeholder={`Nodes for this ${dropped.type === "exec" ? "white wire" : dropped.type === "any" ? "value" : dropped.type}`}
+        value={search}
+        onChange={(event) => {
+          setSearch(event.target.value);
+          setActive(0);
+        }}
+      />
+
+      <div ref={list} className={styles.dropList}>
+        {offered.length === 0 && <p className={styles.none}>No node fits here</p>}
+
+        {categories.map((category) => {
+          const items = offered.filter((item) => item.def.category === category);
+
+          return (
+            items.length > 0 && (
+              <section key={category}>
+                <h3>
+                  <i className={styles.dot} style={{ background: categoryColors[category] }} aria-hidden="true" />
+                  {category}
+                </h3>
+
+                {items.map((item) => {
+                  index++;
+                  const mine = index;
+
+                  return (
+                    <button
+                      key={item.def.type}
+                      type="button"
+                      data-index={mine}
+                      className={mine === active ? styles.activeItem : ""}
+                      title={item.def.info}
+                      onPointerEnter={() => setActive(mine)}
+                      onClick={() => onChoose(item.def, item.pin)}
+                    >
+                      <span>{item.def.symbol ? `${item.def.title} (${item.def.symbol})` : item.def.title}</span>
+                      {item.pin.label && <small>{item.pin.label}</small>}
+                    </button>
+                  );
+                })}
+              </section>
+            )
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function Variables({ variables, onChange }: { variables: Variable[]; onChange: (variables: Variable[]) => void }) {
   const update = (id: string, change: Partial<Variable>) => onChange(variables.map((variable) => (variable.id === id ? { ...variable, ...change } : variable)));
 
@@ -373,6 +488,8 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
   const [edges, setEdges] = useState<Edge[]>(first.edges);
   const [variables, setVariables] = useState<Variable[]>(start.variables);
   const [showCode, setShowCode] = useState(false);
+  const [dropped, setDropped] = useState<Dropped | null>(null);
+  const droppedAt = useRef(0); // The click that ends a dragged wire must not close the menu it opened
   const handlers = useRef({ onChange, onSave });
   const last = useRef(JSON.stringify(start));
 
@@ -429,8 +546,8 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
   );
 
   const connect = useCallback(
-    (connection: Connection) => {
-      const type = outputType(nodes, connection.source, connection.sourceHandle);
+    (connection: Connection, known?: PinType) => {
+      const type = known ?? outputType(nodes, connection.source, connection.sourceHandle);
 
       setEdges((current) => {
         // An input takes one value and a white output goes to one node, a new wire replaces the old one
@@ -438,7 +555,7 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
           type === "exec" ? !(edge.source === connection.source && edge.sourceHandle === connection.sourceHandle) : !(edge.target === connection.target && edge.targetHandle === connection.targetHandle),
         );
 
-        return [...kept, styled({ id: newId("e"), source: connection.source, sourceHandle: connection.sourceHandle, target: connection.target, targetHandle: connection.targetHandle }, nodes)];
+        return [...kept, styled({ id: newId("e"), source: connection.source, sourceHandle: connection.sourceHandle, target: connection.target, targetHandle: connection.targetHandle }, nodes, type ?? undefined)];
       });
     },
     [nodes],
@@ -453,6 +570,60 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
     },
     [nodes],
   );
+
+  // A wire let go on the empty canvas opens the nodes that fit it, right where it was let go
+  const connectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+      const point = "changedTouches" in event ? event.changedTouches[0] : event;
+      const box = host.current?.getBoundingClientRect();
+
+      if (state.isValid || state.toNode || !state.fromNode || !state.fromHandle || !point || !box) {
+        return;
+      }
+
+      const side = state.fromHandle.type;
+      const pin = state.fromHandle.id ?? "";
+      const type = side === "source" ? outputType(nodes, state.fromNode.id, pin) : inputType(nodes, state.fromNode.id, pin);
+
+      if (!type) {
+        return;
+      }
+
+      // The menu stays inside the canvas, near the end of the wire
+      const left = Math.min(Math.max(point.clientX - box.left, 8), box.width - 268);
+      const top = Math.min(Math.max(point.clientY - box.top, 8), box.height - 340);
+
+      droppedAt.current = event.timeStamp;
+      setDropped({ left, top, at: flow.screenToFlowPosition({ x: point.clientX, y: point.clientY }), node: state.fromNode.id, pin, side, type });
+    },
+    [nodes, flow],
+  );
+
+  function chooseDropped(def: NodeDef, pin: Pin) {
+    if (!dropped) {
+      return;
+    }
+
+    const id = newId("n");
+    const values = defaultValues(def);
+
+    if ((def.type === "getVariable" || def.type === "setVariable") && variables[0]) {
+      values.variable = variables[0].id;
+    }
+
+    // A node fed by the wire goes to its right, one that feeds it to its left
+    const position = dropped.side === "source" ? { x: dropped.at.x + 24, y: dropped.at.y - 40 } : { x: dropped.at.x - 250, y: dropped.at.y - 40 };
+    const added: KumiNode = { id, type: "kumi", position, data: { type: def.type, values }, selected: true };
+
+    setNodes((current) => [...current.map((node) => ({ ...node, selected: false })), added]);
+    connect(
+      dropped.side === "source"
+        ? { source: dropped.node, sourceHandle: dropped.pin, target: id, targetHandle: pin.id }
+        : { source: id, sourceHandle: pin.id, target: dropped.node, targetHandle: dropped.pin },
+      dropped.side === "source" ? dropped.type : pin.type,
+    );
+    setDropped(null);
+  }
 
   function drop(event: DragEvent) {
     const def = nodeDef.get(event.dataTransfer.getData("application/kumi"));
@@ -494,7 +665,9 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
             colorMode="light"
             onNodesChange={(changes: NodeChange<KumiNode>[]) => setNodes((current) => applyNodeChanges(changes, current))}
             onEdgesChange={(changes: EdgeChange[]) => setEdges((current) => applyEdgeChanges(changes, current))}
-            onConnect={connect}
+            onConnect={(connection) => connect(connection)}
+            onConnectEnd={connectEnd}
+            onPaneClick={(event) => event.timeStamp - droppedAt.current > 300 && setDropped(null)}
             connectionLineStyle={{ stroke: "#5b4bff", strokeWidth: 2, strokeLinecap: "round", strokeDasharray: "6 6" }}
             isValidConnection={valid}
             deleteKeyCode={["Backspace", "Delete"]}
@@ -506,6 +679,8 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
             <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} color="#d9d3c7" />
             <Controls showInteractive={false} />
           </ReactFlow>
+
+          {dropped && <DropMenu dropped={dropped} kind={kind} onChoose={chooseDropped} onClose={() => setDropped(null)} />}
 
           {nodes.length === 0 && (
             <div className={styles.empty}>
