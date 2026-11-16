@@ -1,4 +1,4 @@
-#include "anteiku/tls/tls.hpp"
+#include "ansekai/tls/tls.hpp"
 
 #include <openssl/bio.h>
 #include <openssl/err.h>
@@ -10,8 +10,8 @@
 /**
  * Usings
  */
-using Context = anteiku::tls::Context;
-using Session = anteiku::tls::Session;
+using Context = ansekai::tls::Context;
+using Session = ansekai::tls::Session;
 
 /**
  * Constants

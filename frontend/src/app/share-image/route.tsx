@@ -15,7 +15,7 @@ const files = Promise.all([
 
 // The picture of a shared link, 1200 by 630 like Discord, X and the rest expect, with the words of the landing
 export async function GET(request: Request) {
-  const site = await fetchSite(request.headers.get("x-anteiku-client"));
+  const site = await fetchSite(request.headers.get("x-ansekai-client"));
   const c = landingContent(site.language, site.content);
   const [medium, bold, world] = await files;
   const pills = [c.features.matchmaking.title, c.rooms.rewind.title, c.features.saves.title];
@@ -29,7 +29,7 @@ export async function GET(request: Request) {
               <rect width="24" height="24" rx="6" fill="#5b4bff" />
               <path d="M6.5 17.5 12 6.5l5.5 11" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none" />
             </svg>
-            <span style={{ fontSize: 32, fontWeight: 700 }}>Anteiku</span>
+            <span style={{ fontSize: 32, fontWeight: 700 }}>Ansekai</span>
           </div>
 
           <div style={{ display: "flex", marginTop: 40, fontSize: 60, fontWeight: 700, lineHeight: 1.04, letterSpacing: -1 }}>{c.hero.title}</div>

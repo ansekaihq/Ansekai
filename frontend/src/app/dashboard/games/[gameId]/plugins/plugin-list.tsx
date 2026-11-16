@@ -211,7 +211,7 @@ export function PluginList({ gameId }: { gameId: string }) {
         </div>
 
         {shownLogs.length === 0 ? (
-          <p className={styles.logEmpty}>{onlyErrors ? "No errors, nice." : "Errors and anteiku.log lines show up here."}</p>
+          <p className={styles.logEmpty}>{onlyErrors ? "No errors, nice." : "Errors and ansekai.log lines show up here."}</p>
         ) : (
           <ul className={styles.logList}>
             {shownLogs.map((line, index) => (

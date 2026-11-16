@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { UserList } from "./user-list";
 
 export const metadata: Metadata = {
-  title: "Users · Anteiku",
+  title: "Users · Ansekai",
 };
 
 async function Users({ params }: { params: Promise<{ gameId: string }> }) {

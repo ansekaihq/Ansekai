@@ -142,7 +142,7 @@ export function ExclusiveSwitch({ gameId, module, config, webSdk, onSaved }: Exc
       )}
 
       <p className={styles.exclusiveNote}>
-        There is no fallback{config.mode === "tcp" || config.mode === "udp" ? ", except what browsers take for it" : ""}. A player who is online on another connection fails one call: the answer names {name} and the next call goes there. The Anteiku SDKs send that call again by
+        There is no fallback{config.mode === "tcp" || config.mode === "udp" ? ", except what browsers take for it" : ""}. A player who is online on another connection fails one call: the answer names {name} and the next call goes there. The Ansekai SDKs send that call again by
         themselves, a client of your own has to read the protocol in the answer. Waiting a few hours gives online players time to move first.
       </p>
 

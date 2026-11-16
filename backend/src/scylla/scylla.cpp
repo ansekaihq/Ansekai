@@ -1,4 +1,4 @@
-#include "anteiku/scylla/scylla.hpp"
+#include "ansekai/scylla/scylla.hpp"
 
 #include <cassandra.h>
 
@@ -15,8 +15,8 @@
 /**
  * Usings
  */
-using anteiku::scylla::Rows;
-using anteiku::scylla::Value;
+using ansekai::scylla::Rows;
+using ansekai::scylla::Value;
 
 /**
  * Constants
@@ -170,7 +170,7 @@ namespace
         return true;
     }
 
-    bool connect(const anteiku::core::Config &config, const std::string &folder)
+    bool connect(const ansekai::core::Config &config, const std::string &folder)
     {
         FuturePointer opened(cass_session_connect(session, cluster), cass_future_free);
 
@@ -190,7 +190,7 @@ namespace
 /**
  * Connect to the cluster
  */
-void anteiku::scylla::start(const core::Config &config, const std::string &cql_folder)
+void ansekai::scylla::start(const core::Config &config, const std::string &cql_folder)
 {
     if (config.scylla_hosts.empty())
     {
@@ -230,7 +230,7 @@ void anteiku::scylla::start(const core::Config &config, const std::string &cql_f
 /**
  * Does .env name a cluster
  */
-bool anteiku::scylla::enabled()
+bool ansekai::scylla::enabled()
 {
     return configured;
 }
@@ -238,7 +238,7 @@ bool anteiku::scylla::enabled()
 /**
  * Is the session open
  */
-bool anteiku::scylla::connected()
+bool ansekai::scylla::connected()
 {
     return ready;
 }
@@ -246,7 +246,7 @@ bool anteiku::scylla::connected()
 /**
  * Run a statement
  */
-std::optional<Rows> anteiku::scylla::query(std::string_view cql, const std::vector<Value> &values)
+std::optional<Rows> ansekai::scylla::query(std::string_view cql, const std::vector<Value> &values)
 {
     if (!ready)
     {

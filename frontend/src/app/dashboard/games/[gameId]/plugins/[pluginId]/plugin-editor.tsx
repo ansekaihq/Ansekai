@@ -33,7 +33,7 @@ type TestResult = { outcome: string; value: unknown; code: string; error: string
 
 const outcomes: Record<string, string> = {
   done: "Finished",
-  failed: "Stopped with anteiku.fail",
+  failed: "Stopped with ansekai.fail",
   crashed: "Crashed",
   timeout: "Ran out of time",
   memory: "Ran out of memory",

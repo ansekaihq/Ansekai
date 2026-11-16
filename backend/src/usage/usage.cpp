@@ -1,13 +1,13 @@
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/usage/usage.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/cache/cache.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/loops/loops.hpp"
-#include "anteiku/scylla/scylla.hpp"
-#include "anteiku/site/site.hpp"
-#include "anteiku/usage/cpu.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/cache/cache.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/loops/loops.hpp"
+#include "ansekai/scylla/scylla.hpp"
+#include "ansekai/site/site.hpp"
+#include "ansekai/usage/cpu.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -23,14 +23,14 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::usage::Meter;
-using anteiku::usage::Traffic;
+using ansekai::db::Database;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::usage::Meter;
+using ansekai::usage::Traffic;
 using json = nlohmann::json;
 
 /**
@@ -119,28 +119,28 @@ namespace
         Costs costs;
 
         costs.traffic = month.read / kGigabyte * kReadDollarsPerGb + month.write / kGigabyte * kWriteDollarsPerGb;
-        costs.downloads = month.downloads / kGigabyte * anteiku::usage::kFileDownloadDollarsPerGb;
+        costs.downloads = month.downloads / kGigabyte * ansekai::usage::kFileDownloadDollarsPerGb;
         costs.runs = std::max(month.runs - static_cast<double>(included_runs), 0.0) / 1000000.0 * kDollarsPerMillionRuns;
-        costs.plugin_cpu = month.plugin_cpu_micros / 1000000.0 * anteiku::usage::kDollarsPerCpuSecond;
-        costs.plugin_memory = megabyte_minutes(month.plugin_byte_seconds) * anteiku::usage::kDollarsPerMegabyteMinute;
-        costs.loop_memory = megabyte_minutes(month.loop_byte_seconds) * anteiku::usage::kDollarsPerMegabyteMinute;
-        costs.loop_cpu = month.loop_cpu_micros / 1000000.0 * anteiku::usage::kDollarsPerCpuSecond;
-        costs.ticks = month.ticks / 1000000.0 * anteiku::usage::kDollarsPerMillionTicks;
+        costs.plugin_cpu = month.plugin_cpu_micros / 1000000.0 * ansekai::usage::kDollarsPerCpuSecond;
+        costs.plugin_memory = megabyte_minutes(month.plugin_byte_seconds) * ansekai::usage::kDollarsPerMegabyteMinute;
+        costs.loop_memory = megabyte_minutes(month.loop_byte_seconds) * ansekai::usage::kDollarsPerMegabyteMinute;
+        costs.loop_cpu = month.loop_cpu_micros / 1000000.0 * ansekai::usage::kDollarsPerCpuSecond;
+        costs.ticks = month.ticks / 1000000.0 * ansekai::usage::kDollarsPerMillionTicks;
 
         return costs;
     }
 
     // The columns that local_month and the usage of one game read, after the id of the game
-    #define ANTEIKU_MONTH_COLUMNS "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), COALESCE(f.download_bytes, 0), COALESCE(p.runs, 0), " \
+    #define ANSEKAI_MONTH_COLUMNS "COALESCE(t.read_bytes, 0), COALESCE(t.write_bytes, 0), COALESCE(f.download_bytes, 0), COALESCE(p.runs, 0), " \
                                   "COALESCE(p.cpu_micros, 0), COALESCE(p.byte_seconds, 0), COALESCE(l.ticks, 0), COALESCE(l.cpu_micros, 0), COALESCE(l.byte_seconds, 0)"
 
-    #define ANTEIKU_MONTH_JOINS "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
+    #define ANSEKAI_MONTH_JOINS "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
                                 "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
                                 "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
                                 "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
 
     // The month of one game from the columns above that start at first, with what is still in the meter
-    Month month_from(const anteiku::db::Row &row, std::size_t first, const Traffic &pending)
+    Month month_from(const ansekai::db::Row &row, std::size_t first, const Traffic &pending)
     {
         auto at = [&row, first](std::size_t index) { return static_cast<double>(std::stoll(*row[first + index])); };
 
@@ -160,11 +160,11 @@ namespace
     {
         Month month;
 
-        for (const auto &row : database.query("SELECT g.id, " ANTEIKU_MONTH_COLUMNS " FROM games g " ANTEIKU_MONTH_JOINS "WHERE g.owner_id = $1", {account}))
+        for (const auto &row : database.query("SELECT g.id, " ANSEKAI_MONTH_COLUMNS " FROM games g " ANSEKAI_MONTH_JOINS "WHERE g.owner_id = $1", {account}))
         {
-            auto live = anteiku::loops::live(*row[0]);
+            auto live = ansekai::loops::live(*row[0]);
 
-            month = month + month_from(row, 1, anteiku::usage::meter().pending(*row[0]));
+            month = month + month_from(row, 1, ansekai::usage::meter().pending(*row[0]));
             running.bytes += static_cast<double>(live.memory);
             running.ticks += static_cast<double>(live.ticks);
             running.micros += static_cast<double>(live.micros);
@@ -177,18 +177,18 @@ namespace
     Month remote_month(const std::string &account, const std::string &month_name)
     {
         Month month;
-        std::string self = anteiku::site::settings()->node_name;
+        std::string self = ansekai::site::settings()->node_name;
 
-        if (self.empty() || !anteiku::scylla::connected())
+        if (self.empty() || !ansekai::scylla::connected())
         {
             return month;
         }
 
         auto number = [](const std::optional<std::string> &value) { return static_cast<double>(std::stoll(value.value_or("0"))); };
-        std::vector<anteiku::scylla::Value> key = {anteiku::scylla::Uuid{account}, month_name};
+        std::vector<ansekai::scylla::Value> key = {ansekai::scylla::Uuid{account}, month_name};
 
-        for (const auto &row : anteiku::scylla::query("SELECT node, runs, read_bytes, write_bytes, download_bytes, loop_byte_seconds FROM monthly_usage WHERE account = ? AND month = ?", key)
-                                   .value_or(anteiku::scylla::Rows{}))
+        for (const auto &row : ansekai::scylla::query("SELECT node, runs, read_bytes, write_bytes, download_bytes, loop_byte_seconds FROM monthly_usage WHERE account = ? AND month = ?", key)
+                                   .value_or(ansekai::scylla::Rows{}))
         {
             if (*row[0] != self)
             {
@@ -196,8 +196,8 @@ namespace
             }
         }
 
-        for (const auto &row : anteiku::scylla::query("SELECT node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds FROM monthly_compute WHERE account = ? AND month = ?", key)
-                                   .value_or(anteiku::scylla::Rows{}))
+        for (const auto &row : ansekai::scylla::query("SELECT node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds FROM monthly_compute WHERE account = ? AND month = ?", key)
+                                   .value_or(ansekai::scylla::Rows{}))
         {
             if (*row[0] != self)
             {
@@ -230,7 +230,7 @@ namespace
 
     Response game_usage(const Request &request)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -238,30 +238,30 @@ namespace
         }
 
         std::string id = request.query_value("id");
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
-        if (!is_uuid(id) || !anteiku::games::find_game(database, user->id, id))
+        if (!is_uuid(id) || !ansekai::games::find_game(database, user->id, id))
         {
             return error_response(404, "game_not_found");
         }
 
         const auto row = database.query("SELECT COALESCE(s.data_bytes, 0), COALESCE(s.realtime_bytes, 0), COALESCE(s.file_bytes, 0), u.plan, "
                                         "to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), COALESCE(p.errors, 0), COALESCE(p.micros, 0), "
-                                        "COALESCE(l.errors, 0), COALESCE(l.micros, 0), COALESCE(f.upload_bytes, 0), " ANTEIKU_MONTH_COLUMNS " "
+                                        "COALESCE(l.errors, 0), COALESCE(l.micros, 0), COALESCE(f.upload_bytes, 0), " ANSEKAI_MONTH_COLUMNS " "
                                         "FROM games g JOIN users u ON u.id = g.owner_id "
-                                        "LEFT JOIN game_storage s ON s.game_id = g.id " ANTEIKU_MONTH_JOINS
+                                        "LEFT JOIN game_storage s ON s.game_id = g.id " ANSEKAI_MONTH_JOINS
                                         "WHERE g.id = $1",
                                         {id})
                              .front();
 
-        const auto plan = *anteiku::auth::find_plan(*row[3]);
-        Traffic pending = anteiku::usage::meter().pending(id);
+        const auto plan = *ansekai::auth::find_plan(*row[3]);
+        Traffic pending = ansekai::usage::meter().pending(id);
         Month game = month_from(row, 10, pending);
         Costs spent = costs_of(game, plan.included_runs);
 
-        anteiku::usage::AccountBytes account = anteiku::usage::account_totals(database, user->id);
-        auto cache = anteiku::cache::game_usage(id);
-        auto live = anteiku::loops::live(id);
+        ansekai::usage::AccountBytes account = ansekai::usage::account_totals(database, user->id);
+        auto cache = ansekai::cache::game_usage(id);
+        auto live = ansekai::loops::live(id);
 
         // The bill is for the account: the plan and the use of every game on every server
         auto now = std::chrono::system_clock::now();
@@ -307,7 +307,7 @@ namespace
                        {"cacheMemory", cache.memory},
                        {"cacheMemoryLimit", plan.cache_memory},
                        {"ticksPerSecond", live.ticks},
-                       {"cpuPercent", anteiku::usage::cpu::percent(id)}, // Everything the game made the server do, loops are only a part
+                       {"cpuPercent", ansekai::usage::cpu::percent(id)}, // Everything the game made the server do, loops are only a part
                        {"budgetPercent", plan.loop_budget_ms > 0 ? static_cast<double>(live.micros) / (plan.loop_budget_ms * 10.0) : 0.0}}},
                      {"bill",
                       {{"planDollars", plan.dollars},
@@ -317,9 +317,9 @@ namespace
                        {"estimate", {{"traffic", estimate.traffic}, {"plugins", estimate.plugins()}, {"loops", estimate.loops()}, {"downloads", estimate.downloads}}},
                        {"monthEnd", std::format("{:%F}", month_end - std::chrono::days(1))}}},
                      {"prices",
-                      {{"cpuSecond", anteiku::usage::kDollarsPerCpuSecond},
-                       {"megabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute},
-                       {"millionTicks", anteiku::usage::kDollarsPerMillionTicks},
+                      {{"cpuSecond", ansekai::usage::kDollarsPerCpuSecond},
+                       {"megabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute},
+                       {"millionTicks", ansekai::usage::kDollarsPerMillionTicks},
                        {"millionRuns", kDollarsPerMillionRuns}}},
                      {"realtime",
                       {{"month", *row[4]},
@@ -351,7 +351,7 @@ namespace
                        {"megabyteMinutes", megabyte_minutes(game.loop_byte_seconds)},
                        {"memoryDollars", spent.loop_memory},
                        {"dollars", spent.loops()},
-                       {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute},
+                       {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute},
                        {"errors", std::stoll(*row[7]) + pending.tick_errors},
                        {"micros", std::stoll(*row[8]) + pending.tick_micros}}},
                      {"files",
@@ -360,7 +360,7 @@ namespace
                        {"downloadBytes", game.downloads},
                        {"uploadBytes", std::stoll(*row[9]) + pending.file_uploads},
                        {"dollars", spent.downloads},
-                       {"dollarsPerGb", anteiku::usage::kFileDownloadDollarsPerGb}}}};
+                       {"dollarsPerGb", ansekai::usage::kFileDownloadDollarsPerGb}}}};
 
         return {.body = body.dump()};
     }
@@ -538,7 +538,7 @@ void Meter::flush(Database &database)
 /**
  * Get the meter of this process
  */
-Meter &anteiku::usage::meter()
+Meter &ansekai::usage::meter()
 {
     static Meter meter;
 
@@ -548,7 +548,7 @@ Meter &anteiku::usage::meter()
 /**
  * Does a write fit the plan
  */
-bool anteiku::usage::fits_plan(Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes)
+bool ansekai::usage::fits_plan(Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes)
 {
     if (new_bytes <= old_bytes)
     {
@@ -564,7 +564,7 @@ bool anteiku::usage::fits_plan(Database &database, const std::string &game_id, i
 /**
  * Add the route of /api/game/usage
  */
-void anteiku::usage::add_routes(Router &router)
+void ansekai::usage::add_routes(Router &router)
 {
     router.add("GET", "/api/game/usage", [](const Request &request) { return game_usage(request); }, RouteMode::Blocking);
 }

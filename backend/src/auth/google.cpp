@@ -1,4 +1,4 @@
-#include "anteiku/auth/google.hpp"
+#include "ansekai/auth/google.hpp"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -15,8 +15,8 @@
 /**
  * Usings
  */
-using Config = anteiku::core::Config;
-using GoogleProfile = anteiku::auth::GoogleProfile;
+using Config = ansekai::core::Config;
+using GoogleProfile = ansekai::auth::GoogleProfile;
 using json = nlohmann::json;
 
 /**
@@ -108,7 +108,7 @@ namespace
 /**
  * Get the page of Google that asks the user
  */
-std::string anteiku::auth::google_login_url(const Config &config, const std::string &state)
+std::string ansekai::auth::google_login_url(const Config &config, const std::string &state)
 {
     return std::format("{}?client_id={}&redirect_uri={}&response_type=code&scope=openid%20email%20profile&state={}&prompt=select_account",
                        kAuthorizeUrl, escape(config.google_client_id), escape(redirect_uri(config)), escape(state));
@@ -117,7 +117,7 @@ std::string anteiku::auth::google_login_url(const Config &config, const std::str
 /**
  * Trade the code of the callback for the profile
  */
-std::optional<GoogleProfile> anteiku::auth::google_profile(const Config &config, const std::string &code)
+std::optional<GoogleProfile> ansekai::auth::google_profile(const Config &config, const std::string &code)
 {
     std::string form = std::format("grant_type=authorization_code&code={}&client_id={}&client_secret={}&redirect_uri={}",
                                    escape(code), escape(config.google_client_id), escape(config.google_client_secret),

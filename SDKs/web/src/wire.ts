@@ -19,7 +19,7 @@ export const packets = {
   ping: 0x94,
 } as const;
 
-// A vector of the room, anteiku.room.state and messages carry it in twelve bytes, Luau sees a vector
+// A vector of the room, ansekai.room.state and messages carry it in twelve bytes, Luau sees a vector
 export class Vector3 {
   constructor(
     public x: number,

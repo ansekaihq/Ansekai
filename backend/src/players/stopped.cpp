@@ -1,6 +1,6 @@
-#include "anteiku/players/stopped.hpp"
+#include "ansekai/players/stopped.hpp"
 
-#include "anteiku/link/sessions.hpp"
+#include "ansekai/link/sessions.hpp"
 
 #include <atomic>
 #include <map>
@@ -15,13 +15,13 @@ namespace
 {
     std::mutex mutex;
     std::map<std::string, std::optional<Clock::time_point>, std::less<>> stopped; // Game, until when, empty for good
-    std::atomic<anteiku::link::SessionTable *> sessions = nullptr;
+    std::atomic<ansekai::link::SessionTable *> sessions = nullptr;
 } // namespace
 
 /**
  * Watch the sessions of TCP and UDP
  */
-void anteiku::players::watch_sessions(link::SessionTable &table)
+void ansekai::players::watch_sessions(link::SessionTable &table)
 {
     sessions = &table;
 }
@@ -29,7 +29,7 @@ void anteiku::players::watch_sessions(link::SessionTable &table)
 /**
  * Cut the clients of a game
  */
-void anteiku::players::stop_clients(const std::string &game_id, std::optional<Clock::time_point> until)
+void ansekai::players::stop_clients(const std::string &game_id, std::optional<Clock::time_point> until)
 {
     {
         std::scoped_lock lock(mutex);
@@ -45,7 +45,7 @@ void anteiku::players::stop_clients(const std::string &game_id, std::optional<Cl
 /**
  * Let the clients of a game back
  */
-void anteiku::players::resume_clients(const std::string &game_id)
+void ansekai::players::resume_clients(const std::string &game_id)
 {
     std::scoped_lock lock(mutex);
 
@@ -55,7 +55,7 @@ void anteiku::players::resume_clients(const std::string &game_id)
 /**
  * Are the clients of a game cut now
  */
-bool anteiku::players::clients_stopped(const std::string &game_id)
+bool ansekai::players::clients_stopped(const std::string &game_id)
 {
     std::scoped_lock lock(mutex);
     auto found = stopped.find(game_id);
@@ -78,7 +78,7 @@ bool anteiku::players::clients_stopped(const std::string &game_id)
 /**
  * Follow the hold of an account
  */
-void anteiku::players::follow_hold(db::Database &database, const std::string &owner_id)
+void ansekai::players::follow_hold(db::Database &database, const std::string &owner_id)
 {
     auto rows = database.query("SELECT g.id, u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now()), "
                                "COALESCE(extract(epoch FROM u.status_until)::bigint, 0) "

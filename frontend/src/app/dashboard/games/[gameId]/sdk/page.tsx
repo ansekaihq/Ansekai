@@ -8,7 +8,7 @@ import styles from "../game.module.css";
 import { SdkPicker } from "./sdk-picker";
 
 export const metadata: Metadata = {
-  title: "SDK · Anteiku",
+  title: "SDK · Ansekai",
 };
 
 async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
@@ -23,36 +23,36 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
   const quantum = keyExchange !== "tls";
   const overTls = mode === "http" || mode === "websocket";
 
-  const login = `curl -X POST $ANTEIKU_URL/api/players/login \\
+  const login = `curl -X POST $ANSEKAI_URL/api/players/login \\
   -H "Content-Type: application/json" \\
-  -H "X-Anteiku-Key: ${game.apiKey}" \\
+  -H "X-Ansekai-Key: ${game.apiKey}" \\
   -d '{"email":"player@example.com","password":"a good password"}'`;
 
-  const web = `import { createClient } from "@anteiku/web";
+  const web = `import { createClient } from "@ansekai/web";
 
-const anteiku = createClient({
+const ansekai = createClient({
   url: "https://your-server",
   gameKey: "${game.apiKey}",
 });
 
 ${game.authMethods.guest ? `// A guest plays at once, it can add an email later and keep everything
-await anteiku.auth.guest();` : `await anteiku.auth.login("player@example.com", "a good password");`}
+await ansekai.auth.guest();` : `await ansekai.auth.login("player@example.com", "a good password");`}
 
-await anteiku.data.set("hero", { level: 3 });
-const hero = await anteiku.data.get("hero");
+await ansekai.data.set("hero", { level: 3 });
+const hero = await ansekai.data.get("hero");
 
-anteiku.realtime.subscribe("config/version", (change) => {
+ansekai.realtime.subscribe("config/version", (change) => {
   console.log("New version", change.value);
 });
 
-const answer = await anteiku.plugins.call("buySword");
+const answer = await ansekai.plugins.call("buySword");
 
-const avatar = await anteiku.storage.upload(file, { name: "avatar.png", access: "public" });
-await anteiku.data.set("avatar", avatar.id);`;
+const avatar = await ansekai.storage.upload(file, { name: "avatar.png", access: "public" });
+await ansekai.data.set("avatar", avatar.id);`;
 
-  const link = `curl -X POST https://$ANTEIKU_HOST:4443/api/link/session \\
+  const link = `curl -X POST https://$ANSEKAI_HOST:4443/api/link/session \\
   -H "Content-Type: application/json" \\
-  -H "X-Anteiku-Key: ${game.apiKey}" \\
+  -H "X-Ansekai-Key: ${game.apiKey}" \\
   -d '${quantum ? '{"publicKey":"<ML-KEM public key as hex>"}' : "{}"}'`;
 
   return (

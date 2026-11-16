@@ -1,4 +1,4 @@
-#include "anteiku/usage/cpu.hpp"
+#include "ansekai/usage/cpu.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -9,7 +9,7 @@
 /**
  * Usings
  */
-using anteiku::usage::cpu::Scope;
+using ansekai::usage::cpu::Scope;
 using Clock = std::chrono::steady_clock;
 
 /**
@@ -62,7 +62,7 @@ namespace
 /**
  * Time that this thread really ran
  */
-long long anteiku::usage::cpu::thread_micros()
+long long ansekai::usage::cpu::thread_micros()
 {
     // Waiting for the database or the disk isn't in it
     timespec now{};
@@ -85,7 +85,7 @@ Scope::Scope(const std::string &game) : outer_(!running.active)
 
     running.active = true;
     running.game = game;
-    start_ = anteiku::usage::cpu::thread_micros();
+    start_ = ansekai::usage::cpu::thread_micros();
 }
 
 /**
@@ -100,7 +100,7 @@ Scope::~Scope()
 
     if (!running.game.empty())
     {
-        add(running.game, anteiku::usage::cpu::thread_micros() - start_);
+        add(running.game, ansekai::usage::cpu::thread_micros() - start_);
     }
 
     running.active = false;
@@ -110,7 +110,7 @@ Scope::~Scope()
 /**
  * Name the game of the scope that runs on this thread
  */
-void anteiku::usage::cpu::charge(const std::string &game)
+void ansekai::usage::cpu::charge(const std::string &game)
 {
     if (running.active && running.game.empty())
     {
@@ -121,7 +121,7 @@ void anteiku::usage::cpu::charge(const std::string &game)
 /**
  * The CPU time of a game in the last whole second
  */
-double anteiku::usage::cpu::percent(const std::string &game)
+double ansekai::usage::cpu::percent(const std::string &game)
 {
     std::scoped_lock lock(mutex);
     auto found = windows.find(game);

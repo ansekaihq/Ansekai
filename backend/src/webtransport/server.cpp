@@ -1,18 +1,18 @@
-#include "anteiku/webtransport/server.hpp"
+#include "ansekai/webtransport/server.hpp"
 
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/core/thread_pool.hpp"
-#include "anteiku/http/request.hpp"
-#include "anteiku/http/router.hpp"
-#include "anteiku/network/peers.hpp"
-#include "anteiku/network/quic_client.hpp"
-#include "anteiku/players/routes.hpp"
-#include "anteiku/players/stopped.hpp"
-#include "anteiku/plugins/replica.hpp"
-#include "anteiku/realtime/hub.hpp"
-#include "anteiku/rooms/rooms.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/thread_pool.hpp"
+#include "ansekai/http/request.hpp"
+#include "ansekai/http/router.hpp"
+#include "ansekai/network/peers.hpp"
+#include "ansekai/network/quic_client.hpp"
+#include "ansekai/players/routes.hpp"
+#include "ansekai/players/stopped.hpp"
+#include "ansekai/plugins/replica.hpp"
+#include "ansekai/realtime/hub.hpp"
+#include "ansekai/rooms/rooms.hpp"
 
-#include <kagune/kagune.hpp>
+#include <tsunagi/tsunagi.hpp>
 
 #include <nghttp3/nghttp3.h>
 #include <ngtcp2/ngtcp2.h>
@@ -41,8 +41,8 @@
 /**
  * Usings
  */
-using anteiku::webtransport::Server;
-using kagune::net::udp::UdpSocket;
+using ansekai::webtransport::Server;
+using tsunagi::net::udp::UdpSocket;
 using json = nlohmann::json;
 
 /**
@@ -182,7 +182,7 @@ namespace
     };
 } // namespace
 
-namespace anteiku::webtransport
+namespace ansekai::webtransport
 {
     struct Connection;
 
@@ -193,7 +193,7 @@ namespace anteiku::webtransport
         int64_t connect_stream = -1;
         int64_t data_stream = -1; // The first stream the player opened, what must arrive goes there
         std::string socket_game; // A game for the modules, a room and a player for a room
-        std::shared_ptr<anteiku::realtime::Channel> channel;
+        std::shared_ptr<ansekai::realtime::Channel> channel;
         std::deque<std::string> waiting; // Packets for the player before it opened its stream
         bool module = false;              // The calls of the modules like on the WebSocket, not a room
         std::string ip;
@@ -228,7 +228,7 @@ namespace anteiku::webtransport
         SSL *ssl = nullptr;
         ngtcp2_crypto_ossl_ctx *crypto = nullptr;
         ngtcp2_crypto_conn_ref ref{};
-        kagune::net::Address address;
+        tsunagi::net::Address address;
         std::string peer_ip;
         ngtcp2_sockaddr_union local_address{};
         ngtcp2_sockaddr_union remote_address{};
@@ -240,7 +240,7 @@ namespace anteiku::webtransport
         std::map<int64_t, std::string> methods;
         int64_t control_stream = -1;
         std::deque<std::string> datagrams; // With their quarter stream id in front
-        std::unique_ptr<kagune::Timer> timer;
+        std::unique_ptr<tsunagi::Timer> timer;
         bool closing = false;
         bool draining = false;
         int peer = -1; // A connection of a member and not of a browser, known with the first stream
@@ -251,7 +251,7 @@ namespace anteiku::webtransport
     struct Server::State
     {
         Options options;
-        std::optional<kagune::Loop> loop; // Made on the thread of run(), io_uring belongs to the thread that made it
+        std::optional<tsunagi::Loop> loop; // Made on the thread of run(), io_uring belongs to the thread that made it
         std::optional<UdpSocket> socket;
         SSL_CTX *tls = nullptr;
         std::array<uint8_t, 32> reset_secret{};
@@ -259,20 +259,20 @@ namespace anteiku::webtransport
         std::map<Connection *, std::unique_ptr<Connection>> connections;
         std::unordered_map<uint64_t, std::pair<Connection *, int64_t>> sessions; // By id
         uint64_t next_session = 1;
-        kagune::net::Address local;
+        tsunagi::net::Address local;
         std::atomic<bool> stopped{false};
-        std::optional<anteiku::core::ThreadPool> pool; // Calls of members use the database
+        std::optional<ansekai::core::ThreadPool> pool; // Calls of members use the database
         std::unordered_map<uint64_t, Connection *> by_id;
         uint64_t next_connection = 1;
     };
-} // namespace anteiku::webtransport
+} // namespace ansekai::webtransport
 
 namespace
 {
-    using anteiku::webtransport::Connection;
-    using anteiku::webtransport::Session;
-    using anteiku::webtransport::Stream;
-    using ServerState = anteiku::webtransport::Server::State;
+    using ansekai::webtransport::Connection;
+    using ansekai::webtransport::Session;
+    using ansekai::webtransport::Stream;
+    using ServerState = ansekai::webtransport::Server::State;
 
     void flush(Connection &connection);
     void drop(Connection &connection);
@@ -282,7 +282,7 @@ namespace
         RAND_bytes(data, static_cast<int>(size));
     }
 
-    void send_packet(ServerState &state, const kagune::net::Address &to, std::string_view packet)
+    void send_packet(ServerState &state, const tsunagi::net::Address &to, std::string_view packet)
     {
         auto buffer = state.loop->allocate(packet.size());
 
@@ -318,7 +318,7 @@ namespace
     {
         uint8_t kind = packet.empty() ? 0 : static_cast<uint8_t>(packet.front());
 
-        if ((kind == anteiku::plugins::replica::kState || kind == anteiku::plugins::replica::kPing) && packet.size() <= kMaxDatagram)
+        if ((kind == ansekai::plugins::replica::kState || kind == ansekai::plugins::replica::kPing) && packet.size() <= kMaxDatagram)
         {
             std::string datagram;
 
@@ -387,7 +387,7 @@ namespace
             return;
         }
 
-        std::string answer = anteiku::rooms::session_message(session.socket_game, session.channel, packet);
+        std::string answer = ansekai::rooms::session_message(session.socket_game, session.channel, packet);
 
         if (!answer.empty())
         {
@@ -627,16 +627,16 @@ namespace
 
         bool accepted = state.pool->submit([&state, connection_id, stream_id, query = std::move(query), ip]
         {
-            anteiku::http::Request request;
+            ansekai::http::Request request;
             std::string game_id;
 
             request.method = "GET";
-            request.path = anteiku::webtransport::kModulePath;
+            request.path = ansekai::webtransport::kModulePath;
             request.query = query;
             request.secure = true;
             request.peer = ip;
 
-            auto refused = anteiku::players::socket_accept(request, game_id);
+            auto refused = ansekai::players::socket_accept(request, game_id);
 
             state.loop->post([&state, connection_id, stream_id, game_id, ip, status = refused.status]
             {
@@ -667,7 +667,7 @@ namespace
                 state.sessions[id] = {&connection, stream_id};
 
                 // Changes of the Realtime Database come as text, they go on the stream like the answers
-                session.channel = anteiku::realtime::hub().channel(game_id, [&state, id](const std::string &data, bool)
+                session.channel = ansekai::realtime::hub().channel(game_id, [&state, id](const std::string &data, bool)
                 {
                     state.loop->post([&state, id, data]
                     {
@@ -727,7 +727,7 @@ namespace
 
         bool accepted = state.pool->submit([&state, session_id, game_id = session->socket_game, ip = session->ip, channel = session->channel, call = std::move(call)]
         {
-            std::string answer = anteiku::players::socket_message(game_id, ip, channel, call, "webtransport");
+            std::string answer = ansekai::players::socket_message(game_id, ip, channel, call, "webtransport");
 
             state.loop->post([&state, session_id, answer = std::move(answer)]
             {
@@ -771,9 +771,9 @@ namespace
 
         path = path.substr(0, path.find('?'));
 
-        bool module = path == anteiku::webtransport::kModulePath;
+        bool module = path == ansekai::webtransport::kModulePath;
 
-        if (method != "CONNECT" || protocol != "webtransport" || (path != anteiku::webtransport::kPath && !module) || connection.sessions.size() >= kMaxSessions ||
+        if (method != "CONNECT" || protocol != "webtransport" || (path != ansekai::webtransport::kPath && !module) || connection.sessions.size() >= kMaxSessions ||
             !connection.server->options.rooms)
         {
             return respond(connection, stream_id, "404", false) == 0 ? 0 : NGHTTP3_ERR_CALLBACK_FAILURE;
@@ -785,7 +785,7 @@ namespace
         }
 
         // The ticket of the join is the same one a WebSocket shows
-        anteiku::http::Request request;
+        ansekai::http::Request request;
         std::string socket_game;
 
         request.method = "GET";
@@ -793,7 +793,7 @@ namespace
         request.query = query;
         request.secure = true;
 
-        auto refused = anteiku::rooms::socket_accept(request, socket_game);
+        auto refused = ansekai::rooms::socket_accept(request, socket_game);
 
         if (refused.status != 0)
         {
@@ -810,7 +810,7 @@ namespace
         state.sessions[id] = {&connection, stream_id};
 
         // A push of the room comes from any thread and goes to the loop of this server
-        session.channel = anteiku::realtime::hub().channel(socket_game, [&state, id](const std::string &data, bool binary)
+        session.channel = ansekai::realtime::hub().channel(socket_game, [&state, id](const std::string &data, bool binary)
         {
             if (!binary)
             {
@@ -931,7 +931,7 @@ namespace
         std::string ip = connection.peer_ip;
         bool accepted = state.pool->submit([&state, id, stream_id, request = std::move(stream.in), ip]
         {
-            std::string answer = anteiku::network::peers::answer_request(*state.options.peers, request, ip);
+            std::string answer = ansekai::network::peers::answer_request(*state.options.peers, request, ip);
 
             state.loop->post([&state, id, stream_id, answer = std::move(answer)]
             {
@@ -953,7 +953,7 @@ namespace
 
         if (!accepted)
         {
-            stream.out.data = anteiku::network::peers::busy_answer();
+            stream.out.data = ansekai::network::peers::busy_answer();
             stream.out.fin = true;
         }
 
@@ -971,7 +971,7 @@ namespace
             unsigned int alpn_size = 0;
 
             SSL_get0_alpn_selected(connection.ssl, &alpn, &alpn_size);
-            connection.peer = std::string_view(reinterpret_cast<const char *>(alpn), alpn_size) == anteiku::network::quic::kAlpn ? 1 : 0;
+            connection.peer = std::string_view(reinterpret_cast<const char *>(alpn), alpn_size) == ansekai::network::quic::kAlpn ? 1 : 0;
         }
 
         if (connection.peer == 1)
@@ -1455,7 +1455,7 @@ namespace
         flush(connection);
     }
 
-    void accept_connection(ServerState &state, std::string_view data, const kagune::net::Address &from)
+    void accept_connection(ServerState &state, std::string_view data, const tsunagi::net::Address &from)
     {
         ngtcp2_pkt_hd header{};
 
@@ -1473,7 +1473,7 @@ namespace
         connection.peer_ip = from.ip();
         connection.id = state.next_connection++;
         state.by_id[connection.id] = &connection;
-        connection.timer = std::make_unique<kagune::Timer>(*state.loop);
+        connection.timer = std::make_unique<tsunagi::Timer>(*state.loop);
         std::memcpy(&connection.local_address, state.local.native(), state.local.size());
         std::memcpy(&connection.remote_address, from.native(), from.size());
 
@@ -1537,7 +1537,7 @@ namespace
         read_packet(connection, data);
     }
 
-    void take_datagram(ServerState &state, std::string_view data, const kagune::net::Address &from)
+    void take_datagram(ServerState &state, std::string_view data, const tsunagi::net::Address &from)
     {
         ngtcp2_version_cid version{};
         int result = ngtcp2_pkt_decode_version_cid(&version, reinterpret_cast<const uint8_t *>(data.data()), data.size(), kCidSize);
@@ -1579,7 +1579,7 @@ namespace
 
     int select_alpn(SSL *, const unsigned char **out, unsigned char *out_size, const unsigned char *in, unsigned int in_size, void *argument)
     {
-        auto &options = *static_cast<const anteiku::webtransport::Options *>(argument);
+        auto &options = *static_cast<const ansekai::webtransport::Options *>(argument);
 
         for (unsigned int index = 0; index < in_size;)
         {
@@ -1592,7 +1592,7 @@ namespace
 
             std::string_view offered(reinterpret_cast<const char *>(in + index + 1), size);
 
-            if ((offered == "h3" && options.rooms) || (offered == anteiku::network::quic::kAlpn && options.peers != nullptr))
+            if ((offered == "h3" && options.rooms) || (offered == ansekai::network::quic::kAlpn && options.peers != nullptr))
             {
                 *out = in + index + 1;
                 *out_size = static_cast<unsigned char>(size);
@@ -1623,7 +1623,7 @@ namespace
             X509_gmtime_adj(X509_getm_notBefore(certificate), -60);
             X509_gmtime_adj(X509_getm_notAfter(certificate), 60L * 60 * 24 * 14);
             X509_set_pubkey(certificate, key);
-            X509_NAME_add_entry_by_txt(X509_get_subject_name(certificate), "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("anteiku"), -1, -1, 0);
+            X509_NAME_add_entry_by_txt(X509_get_subject_name(certificate), "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("ansekai"), -1, -1, 0);
             X509_set_issuer_name(certificate, X509_get_subject_name(certificate));
             made = X509_sign(certificate, key, EVP_sha256()) > 0 && SSL_CTX_use_certificate(context, certificate) == 1 && SSL_CTX_use_PrivateKey(context, key) == 1;
         }
@@ -1667,7 +1667,7 @@ namespace
 
             if (size > 0)
             {
-                hash = anteiku::auth::sha256_hex(std::string(reinterpret_cast<const char *>(der), static_cast<std::size_t>(size)));
+                hash = ansekai::auth::sha256_hex(std::string(reinterpret_cast<const char *>(der), static_cast<std::size_t>(size)));
                 OPENSSL_free(der);
             }
         }
@@ -1707,7 +1707,7 @@ Server::Server(Options options) : state_(std::make_unique<State>())
     state_->pool.emplace(8, 4096);
     random_bytes(state_->reset_secret.data(), state_->reset_secret.size());
 
-    state_->local = kagune::net::Address(state_->options.address, state_->options.port);
+    state_->local = tsunagi::net::Address(state_->options.address, state_->options.port);
 }
 
 Server::~Server()
@@ -1747,7 +1747,7 @@ void Server::run()
 {
     State &state = *state_;
 
-    state.loop.emplace(kagune::LoopOptions{.entries = 1024, .buffer_count = 1024, .buffer_size = 2048});
+    state.loop.emplace(tsunagi::LoopOptions{.entries = 1024, .buffer_count = 1024, .buffer_size = 2048});
     state.socket.emplace(UdpSocket::bind(*state.loop, state.options.address, state.options.port));
 
     // Clients learn about this server only once it listens
@@ -1758,7 +1758,7 @@ void Server::run()
         running_info = {{"port", state.options.port}, {"certificateHash", certificate_hash(state.options.certificate)}};
     }
 
-    state.socket->on_recv([&state](kagune::net::udp::RecvResult packet)
+    state.socket->on_recv([&state](tsunagi::net::udp::RecvResult packet)
     {
         if (packet && !packet->truncated)
         {
@@ -1767,7 +1767,7 @@ void Server::run()
     });
 
     // A session whose room ended or that was kicked closes, like a WebSocket would
-    kagune::Timer check(*state.loop);
+    tsunagi::Timer check(*state.loop);
 
     check.every(kCheckEvery, [&state]
     {
@@ -1783,7 +1783,7 @@ void Server::run()
         {
             for (const auto &[stream, session] : connection->sessions)
             {
-                if (session.module ? anteiku::players::clients_stopped(session.socket_game) : anteiku::rooms::socket_closed(session.socket_game))
+                if (session.module ? ansekai::players::clients_stopped(session.socket_game) : ansekai::rooms::socket_closed(session.socket_game))
                 {
                     ended.push_back(pointer);
                     break;
@@ -1809,7 +1809,7 @@ void Server::stop()
 /**
  * What a client needs to reach this server
  */
-json anteiku::webtransport::info()
+json ansekai::webtransport::info()
 {
     std::scoped_lock lock(info_mutex);
 

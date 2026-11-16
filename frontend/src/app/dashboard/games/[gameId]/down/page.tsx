@@ -8,7 +8,7 @@ import { getGames } from "@/lib/auth";
 import styles from "../game.module.css";
 
 export const metadata: Metadata = {
-  title: "Game · Anteiku",
+  title: "Game · Ansekai",
 };
 
 // The list of games lives on the main, so this page opens even when the server of the game doesn't answer
@@ -29,7 +29,7 @@ async function Down({ params }: { params: Promise<{ gameId: string }> }) {
         {game.pending ? (
           <>
             <b>This game is still opening.</b>
-            <p>The server in {game.region} picked for it didn&apos;t answer yet. Anteiku keeps trying for two minutes, if the server doesn&apos;t come back the game is dropped and you can create it again.</p>
+            <p>The server in {game.region} picked for it didn&apos;t answer yet. Ansekai keeps trying for two minutes, if the server doesn&apos;t come back the game is dropped and you can create it again.</p>
           </>
         ) : (
           <>

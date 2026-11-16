@@ -42,7 +42,7 @@ def test_usage():
     check(give_plan(owner, "studio") == 200, "plan for usage tests")
     first = json.loads(create_game(owner, "Usage One")[2])["game"]["id"]
     second = json.loads(create_game(owner, "Usage Two")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, first)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, first)["apiKey"]}
 
     def usage(game=first, cookie=owner):
         return json.loads(call("GET", f"/api/game/usage?id={game}", cookie=cookie)[2])
@@ -133,7 +133,7 @@ def test_usage():
     json.loads(call("GET", f"/api/game/realtime?id={first}", cookie=owner)[2])
     check(usage()["realtime"]["readBytes"] == before, "the panel reads for free")
 
-    listeners = [Socket(key["X-Anteiku-Key"]) for _ in range(3)]
+    listeners = [Socket(key["X-Ansekai-Key"]) for _ in range(3)]
 
     for listener in listeners:
         before += len(json.dumps(listener.call("realtime.subscribe", {"path": "t"})["body"], separators=(",", ":")))

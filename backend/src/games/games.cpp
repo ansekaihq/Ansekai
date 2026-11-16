@@ -1,7 +1,7 @@
-#include "anteiku/games/games.hpp"
+#include "ansekai/games/games.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,18 +11,18 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::db::Row;
-using anteiku::db::Transaction;
-using anteiku::games::ChangePlan;
-using anteiku::games::CreateGame;
-using anteiku::games::Game;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::db::Row;
+using ansekai::db::Transaction;
+using ansekai::games::ChangePlan;
+using ansekai::games::CreateGame;
+using ansekai::games::Game;
 
 /**
  * Constants
  */
-#define ANTEIKU_GAME_COLUMNS "id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region, state"
+#define ANSEKAI_GAME_COLUMNS "id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region, state"
 
 namespace
 {
@@ -48,9 +48,9 @@ namespace
 /**
  * Get the games of an account
  */
-std::vector<Game> anteiku::games::list_games(Database &database, const std::string &owner_id)
+std::vector<Game> ansekai::games::list_games(Database &database, const std::string &owner_id)
 {
-    auto rows = database.query("SELECT " ANTEIKU_GAME_COLUMNS " FROM games WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC", {owner_id});
+    auto rows = database.query("SELECT " ANSEKAI_GAME_COLUMNS " FROM games WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC", {owner_id});
 
     std::vector<Game> games;
 
@@ -65,14 +65,14 @@ std::vector<Game> anteiku::games::list_games(Database &database, const std::stri
 /**
  * Create a game if the plan of the account has room for it
  */
-CreateGame anteiku::games::create_game(Database &database, const std::string &owner_id, const std::string &name,
+CreateGame ansekai::games::create_game(Database &database, const std::string &owner_id, const std::string &name,
                                        Game &game)
 {
     Transaction transaction(database);
 
     std::string plan_id;
     int count = locked_game_count(database, owner_id, plan_id);
-    auto limit = anteiku::auth::find_plan(plan_id)->game_limit;
+    auto limit = ansekai::auth::find_plan(plan_id)->game_limit;
 
     if (limit && count >= *limit)
     {
@@ -81,7 +81,7 @@ CreateGame anteiku::games::create_game(Database &database, const std::string &ow
 
     try
     {
-        auto rows = database.query("INSERT INTO games (owner_id, name) VALUES ($1, $2) RETURNING " ANTEIKU_GAME_COLUMNS, {owner_id, name});
+        auto rows = database.query("INSERT INTO games (owner_id, name) VALUES ($1, $2) RETURNING " ANSEKAI_GAME_COLUMNS, {owner_id, name});
 
         game = game_from(rows.front());
     }
@@ -103,13 +103,13 @@ CreateGame anteiku::games::create_game(Database &database, const std::string &ow
 /**
  * Move an account to a plan
  */
-ChangePlan anteiku::games::change_plan(Database &database, const std::string &owner_id, std::string_view plan_id)
+ChangePlan ansekai::games::change_plan(Database &database, const std::string &owner_id, std::string_view plan_id)
 {
     Transaction transaction(database);
 
     std::string current;
     int count = locked_game_count(database, owner_id, current);
-    auto limit = anteiku::auth::find_plan(plan_id)->game_limit;
+    auto limit = ansekai::auth::find_plan(plan_id)->game_limit;
 
     if (limit && count > *limit)
     {
@@ -118,8 +118,8 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
 
     // The row of the account is locked, no write can slip in here
     // Games on other servers count too, with what their servers reported last
-    const auto used = anteiku::usage::account_totals(database, owner_id);
-    const auto plan = *anteiku::auth::find_plan(plan_id);
+    const auto used = ansekai::usage::account_totals(database, owner_id);
+    const auto plan = *ansekai::auth::find_plan(plan_id);
 
     if (used.total() > plan.storage_bytes)
     {
@@ -135,7 +135,7 @@ ChangePlan anteiku::games::change_plan(Database &database, const std::string &ow
 /**
  * Delete what a game kept
  */
-void anteiku::games::purge_game(Database &database, const std::string &game_id)
+void ansekai::games::purge_game(Database &database, const std::string &game_id)
 {
     // Children first, the usage of every month and the counters of the game stay
     static constexpr std::array<std::string_view, 18> kTables = {"storage_files", "storage_folders", "room_logs", "rooms", "room_templates", "player_data", "players", "realtime_changes",

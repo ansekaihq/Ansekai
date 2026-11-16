@@ -15,7 +15,7 @@ A small game that uses every module of the web SDK. It needs no build tool.
 
 ## Run it
 
-1. Start Anteiku, then create a game in the panel.
+1. Start Ansekai, then create a game in the panel.
 2. In **Auth**, add the email and password method, and the guest method for **Play as a guest**.
 3. In **Realtime Database**, open the settings and add the rule `lobby` as **Shared** on the Paths tab.
 4. Add these values in the same module:

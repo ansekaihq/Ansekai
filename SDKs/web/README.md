@@ -1,24 +1,24 @@
-# @anteiku/web
+# @ansekai/web
 
-Anteiku SDK for browser games and Node. It has no dependencies.
+Ansekai SDK for browser games and Node. It has no dependencies.
 
 ```ts
-import { createClient, AnteikuError } from "@anteiku/web";
+import { createClient, AnsekaiError } from "@ansekai/web";
 
-const anteiku = createClient({
+const ansekai = createClient({
   url: "https://your-server",
   gameKey: "key from the SDK page of the panel",
 });
 
-anteiku.auth.onChange((player) => {
+ansekai.auth.onChange((player) => {
   console.log(player ? `Signed in as ${player.email}` : "Signed out");
 });
 
 try {
-  await anteiku.auth.register("player@example.com", "a good password");
+  await ansekai.auth.register("player@example.com", "a good password");
 } catch (error) {
-  if (error instanceof AnteikuError && error.code === "email_taken") {
-    await anteiku.auth.login("player@example.com", "a good password");
+  if (error instanceof AnsekaiError && error.code === "email_taken") {
+    await ansekai.auth.login("player@example.com", "a good password");
   }
 }
 ```
@@ -29,14 +29,14 @@ The Auth module of the game must have the email and password method on.
 
 ## Connections
 
-Every module answers on every connection. A client starts on HTTP, and when the server says that a module wants WebSocket, TCP or UDP the next calls move there by themselves. `anteiku.protocol` is the connection in use, `anteiku.preferredProtocol` is the one the module asked for.
+Every module answers on every connection. A client starts on HTTP, and when the server says that a module wants WebSocket, TCP or UDP the next calls move there by themselves. `ansekai.protocol` is the connection in use, `ansekai.preferredProtocol` is the one the module asked for.
 
 | Runs on | HTTP | TCP | UDP |
 | --- | --- | --- | --- |
 | Browser | Yes | No | No |
 | Node | Yes | Yes | Yes |
 
-A browser can't open TCP or UDP sockets, so it stays on HTTP or moves to WebSocket. `realtime.subscribe` always keeps a connection open, it uses the one the module wants and WebSocket if that one is HTTP or out of reach. It reconnects by itself and only asks for what it missed. Node needs an `https` url, keys only leave over TLS. A game with AES-GCM-SIV or ML-KEM stays on HTTP in Node too, for now. A failed move never breaks a call, the client keeps the connection it has. In Node, call `anteiku.close()` when you are done. A plugin with its own settings in the panel gets its own connection the same way, the first call of its function tells the client where it goes.
+A browser can't open TCP or UDP sockets, so it stays on HTTP or moves to WebSocket. `realtime.subscribe` always keeps a connection open, it uses the one the module wants and WebSocket if that one is HTTP or out of reach. It reconnects by itself and only asks for what it missed. Node needs an `https` url, keys only leave over TLS. A game with AES-GCM-SIV or ML-KEM stays on HTTP in Node too, for now. A failed move never breaks a call, the client keeps the connection it has. In Node, call `ansekai.close()` when you are done. A plugin with its own settings in the panel gets its own connection the same way, the first call of its function tells the client where it goes.
 
 ## Auth
 
@@ -61,19 +61,19 @@ A browser can't open TCP or UDP sockets, so it stays on HTTP or moves to WebSock
 | `realtime.subscribe(path, listener)` | Calls the listener with what is there now and with every change at and under the path, the result stops it |
 | `realtime.set(path, value)` | Saves a value on a `shared` path, it takes `{ version }` like `data.set` |
 | `realtime.delete(path)` | Deletes a value on a `shared` path |
-| `plugins.call(name, params)` | Runs a function of a plugin on the server, `anteiku.fail("code")` arrives as an error with that code |
+| `plugins.call(name, params)` | Runs a function of a plugin on the server, `ansekai.fail("code")` arrives as an error with that code |
 
 ## Storage
 
 Every file gets an id when it is uploaded, and every other call reaches it by that id. The id never changes, `replace` puts new bytes under it and `move` puts the file in another folder. Folders only help people find files, a folder exists while a file is inside it. Keep it in Player Data or the Realtime Database to find the file again.
 
 ```ts
-const file = await anteiku.storage.upload(blob, { name: "avatar.png", access: "public" });
+const file = await ansekai.storage.upload(blob, { name: "avatar.png", access: "public" });
 
-await anteiku.data.set("avatar", file.id);
+await ansekai.data.set("avatar", file.id);
 
-const bytes = await anteiku.storage.download(file.id);
-image.src = anteiku.storage.publicUrl(file.id);
+const bytes = await ansekai.storage.download(file.id);
+image.src = ansekai.storage.publicUrl(file.id);
 ```
 
 | Call | Does |
@@ -97,11 +97,11 @@ Access is `private` for only its player, `players` for every signed in player an
 Fast values that don't have to last, a restart of the server empties the cache. Every key picks a tier: `memory`, the default, is the fastest and small, `disk` keeps more and counts against the cloud saves.
 
 ```ts
-await anteiku.cache.set("lobby", { players: 3 }, { ttl: 60 });
-await anteiku.cache.set("level", bigLevel, { tier: "disk", ttl: 3600 });
+await ansekai.cache.set("lobby", { players: 3 }, { ttl: 60 });
+await ansekai.cache.set("level", bigLevel, { tier: "disk", ttl: 3600 });
 
-const lobby = await anteiku.cache.get("lobby");
-const leader = await anteiku.cache.get("leader", { shared: true });
+const lobby = await ansekai.cache.get("lobby");
+const leader = await ansekai.cache.get("leader", { shared: true });
 ```
 
 | Call | Does |
@@ -112,15 +112,15 @@ const leader = await anteiku.cache.get("leader", { shared: true });
 | `cache.delete(key)` | Deletes a key, `false` if it wasn't there |
 | `cache.increment(key, by, options)` | Adds to a number in one step, a missing key starts from zero, the options only count for a new key |
 
-A full cache throws `cache_full`. Plugins and loops reach it as `anteiku.cache` with the same calls, `{ player = id }` in the options or a player id as the last argument of `get` and `delete` names a key of a player.
+A full cache throws `cache_full`. Plugins and loops reach it as `ansekai.cache` with the same calls, `{ player = id }` in the options or a player id as the last argument of `get` and `delete` names a key of a player.
 
 ## Rooms
 
-A room runs the Luau of a template on the server for a match, a lobby or a world, players join it and talk to its code. Matching puts waiting players into rooms, server code opens rooms with `anteiku.rooms.create` and sends players to them:
+A room runs the Luau of a template on the server for a match, a lobby or a world, players join it and talk to its code. Matching puts waiting players into rooms, server code opens rooms with `ansekai.rooms.create` and sends players to them:
 
 ```ts
-const info = await anteiku.rooms.match("duel");
-const room = await anteiku.rooms.join(info.id);
+const info = await ansekai.rooms.match("duel");
+const room = await ansekai.rooms.join(info.id);
 
 room.on("message", (message) => draw(message));
 room.on("closed", ({ reason, result }) => showResult(reason, result));
@@ -138,7 +138,7 @@ await room.send({ kind: "move", x: 3, y: 4 });
 | `rooms.current()` | The newest open room that code, matching or the player sent the player to, `null` if there is none |
 | `rooms.onAssigned(listener)` | Calls the listener when code sends the player to a room, the result stops it |
 | `rooms.join(id)` | Joins an open room and opens its connection, the room hears `join` |
-| `room.send(message)` | Sends anything JSON can hold, the room hears it in `anteiku.on("message")` |
+| `room.send(message)` | Sends anything JSON can hold, the room hears it in `ansekai.on("message")` |
 | `room.on(name, listener)` | `message`, `closed` (with its reason and result), `kicked` and `lost` |
 | `room.leave()` | Leaves the room, the room hears `leave` |
 
@@ -148,7 +148,7 @@ The template picks the connection like the settings of a module: WebSocket, TCP 
 
 ## Errors
 
-Everything throws `AnteikuError` with `code`, `status`, `retryAfter` in seconds and a `message` for people.
+Everything throws `AnsekaiError` with `code`, `status`, `retryAfter` in seconds and a `message` for people.
 
 ## Example
 
@@ -156,4 +156,4 @@ Everything throws `AnteikuError` with `code`, `status`, `retryAfter` in seconds 
 
 ## Tests
 
-`npm test` runs without a server. `ANTEIKU_URL` and `ANTEIKU_KEY` add a run against a real one. `test/move.mjs` follows the connection setting of a real game.
+`npm test` runs without a server. `ANSEKAI_URL` and `ANSEKAI_KEY` add a run against a real one. `test/move.mjs` follows the connection setting of a real game.

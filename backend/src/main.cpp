@@ -1,31 +1,31 @@
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/cache/cache.hpp"
-#include "anteiku/cache/routes.hpp"
-#include "anteiku/core/config.hpp"
-#include "anteiku/data/routes.hpp"
-#include "anteiku/db/database.hpp"
-#include "anteiku/db/migrations.hpp"
-#include "anteiku/games/routes.hpp"
-#include "anteiku/link/server.hpp"
-#include "anteiku/loops/loops.hpp"
-#include "anteiku/network/gossip.hpp"
-#include "anteiku/network/homes.hpp"
-#include "anteiku/network/network.hpp"
-#include "anteiku/network/peers.hpp"
-#include "anteiku/players/routes.hpp"
-#include "anteiku/players/stopped.hpp"
-#include "anteiku/plugins/routes.hpp"
-#include "anteiku/realtime/routes.hpp"
-#include "anteiku/mail/mail.hpp"
-#include "anteiku/rooms/network.hpp"
-#include "anteiku/rooms/rooms.hpp"
-#include "anteiku/scylla/scylla.hpp"
-#include "anteiku/site/site.hpp"
-#include "anteiku/storage/routes.hpp"
-#include "anteiku/storage/storage.hpp"
-#include "anteiku/http/server.hpp"
-#include "anteiku/usage/usage.hpp"
-#include "anteiku/webtransport/server.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/cache/cache.hpp"
+#include "ansekai/cache/routes.hpp"
+#include "ansekai/core/config.hpp"
+#include "ansekai/data/routes.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/db/migrations.hpp"
+#include "ansekai/games/routes.hpp"
+#include "ansekai/link/server.hpp"
+#include "ansekai/loops/loops.hpp"
+#include "ansekai/network/gossip.hpp"
+#include "ansekai/network/homes.hpp"
+#include "ansekai/network/network.hpp"
+#include "ansekai/network/peers.hpp"
+#include "ansekai/players/routes.hpp"
+#include "ansekai/players/stopped.hpp"
+#include "ansekai/plugins/routes.hpp"
+#include "ansekai/realtime/routes.hpp"
+#include "ansekai/mail/mail.hpp"
+#include "ansekai/rooms/network.hpp"
+#include "ansekai/rooms/rooms.hpp"
+#include "ansekai/scylla/scylla.hpp"
+#include "ansekai/site/site.hpp"
+#include "ansekai/storage/routes.hpp"
+#include "ansekai/storage/storage.hpp"
+#include "ansekai/http/server.hpp"
+#include "ansekai/usage/usage.hpp"
+#include "ansekai/webtransport/server.hpp"
 
 #include <curl/curl.h>
 
@@ -38,8 +38,8 @@
 #include <stop_token>
 #include <thread>
 
-using anteiku::http::Request;
-using anteiku::http::Response;
+using ansekai::http::Request;
+using ansekai::http::Response;
 
 constexpr std::chrono::seconds kTickPeriod(5);
 
@@ -47,28 +47,28 @@ int main()
 {
     try
     {
-        anteiku::core::load_env_file(ANTEIKU_SOURCE_DIR "/.env");
+        ansekai::core::load_env_file(ANSEKAI_SOURCE_DIR "/.env");
 
-        anteiku::core::Config config = anteiku::core::load_config();
+        ansekai::core::Config config = ansekai::core::load_config();
 
         // Must run before any thread touches curl
         curl_global_init(CURL_GLOBAL_DEFAULT);
 
-        anteiku::db::configure(config.database_url);
-        anteiku::db::run_migrations(anteiku::db::thread_connection(), ANTEIKU_SOURCE_DIR "/migrations");
-        anteiku::site::load(anteiku::db::thread_connection());
-        anteiku::network::start(anteiku::db::thread_connection(), config);
-        anteiku::network::homes::load(anteiku::db::thread_connection());
+        ansekai::db::configure(config.database_url);
+        ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations");
+        ansekai::site::load(ansekai::db::thread_connection());
+        ansekai::network::start(ansekai::db::thread_connection(), config);
+        ansekai::network::homes::load(ansekai::db::thread_connection());
 
         // Usage and logs of the whole network, a server keeps starting while the cluster is away
-        anteiku::scylla::start(config, ANTEIKU_SOURCE_DIR "/cql");
+        ansekai::scylla::start(config, ANSEKAI_SOURCE_DIR "/cql");
 
-        anteiku::storage::open(config.storage_path.empty() ? ANTEIKU_SOURCE_DIR "/storage" : config.storage_path);
-        anteiku::cache::open(config.cache_path.empty() ? ANTEIKU_SOURCE_DIR "/cache" : config.cache_path, config.cache_memory);
+        ansekai::storage::open(config.storage_path.empty() ? ANSEKAI_SOURCE_DIR "/storage" : config.storage_path);
+        ansekai::cache::open(config.cache_path.empty() ? ANSEKAI_SOURCE_DIR "/cache" : config.cache_path, config.cache_memory);
 
-        anteiku::link::SessionTable sessions;
+        ansekai::link::SessionTable sessions;
 
-        anteiku::http::Server server({.address = config.address,
+        ansekai::http::Server server({.address = config.address,
                                       .port = config.port,
                                       .tls_certificate = config.tls_certificate,
                                       .tls_key = config.tls_key,
@@ -77,62 +77,62 @@ int main()
 
         server.router().add("GET", "/api/hello", [](const Request &)
         {
-            return Response{.body = R"({"message":"Hello from Anteiku"})"};
+            return Response{.body = R"({"message":"Hello from Ansekai"})"};
         });
 
         // Before setup only this machine is answered, a private site keeps the panel on it too
-        server.router().set_gate(anteiku::site::gate);
+        server.router().set_gate(ansekai::site::gate);
 
-        anteiku::site::add_routes(server.router(), config);
-        anteiku::site::add_user_routes(server.router());
-        anteiku::site::add_doc_routes(server.router());
-        anteiku::site::add_pre_registration_routes(server.router());
-        anteiku::site::add_status_routes(server.router());
-        anteiku::site::add_numbers_routes(server.router());
-        anteiku::site::add_observe_routes(server.router());
-        anteiku::network::add_routes(server.router(), config);
-        anteiku::network::homes::add_routes(server.router());
+        ansekai::site::add_routes(server.router(), config);
+        ansekai::site::add_user_routes(server.router());
+        ansekai::site::add_doc_routes(server.router());
+        ansekai::site::add_pre_registration_routes(server.router());
+        ansekai::site::add_status_routes(server.router());
+        ansekai::site::add_numbers_routes(server.router());
+        ansekai::site::add_observe_routes(server.router());
+        ansekai::network::add_routes(server.router(), config);
+        ansekai::network::homes::add_routes(server.router());
 
         // The panel of the main reaches games on other servers through their homes
         server.router().set_forward([](const Request &request)
         {
-            if (auto held = anteiku::auth::refuse_held(request))
+            if (auto held = ansekai::auth::refuse_held(request))
             {
                 return held;
             }
 
-            return anteiku::network::homes::forward(request);
+            return ansekai::network::homes::forward(request);
         });
-        anteiku::auth::add_routes(server.router(), config);
-        anteiku::games::add_routes(server.router());
-        anteiku::players::add_routes(server.router(), config, sessions);
-        anteiku::data::add_routes(server.router());
-        anteiku::realtime::add_routes(server.router());
-        anteiku::storage::add_routes(server.router());
-        anteiku::cache::add_routes(server.router());
+        ansekai::auth::add_routes(server.router(), config);
+        ansekai::games::add_routes(server.router());
+        ansekai::players::add_routes(server.router(), config, sessions);
+        ansekai::data::add_routes(server.router());
+        ansekai::realtime::add_routes(server.router());
+        ansekai::storage::add_routes(server.router());
+        ansekai::cache::add_routes(server.router());
 
-        anteiku::usage::add_routes(server.router());
-        anteiku::plugins::add_routes(server.router());
-        anteiku::loops::add_routes(server.router());
-        anteiku::rooms::add_routes(server.router(), config, sessions);
+        ansekai::usage::add_routes(server.router());
+        ansekai::plugins::add_routes(server.router());
+        ansekai::loops::add_routes(server.router());
+        ansekai::rooms::add_routes(server.router(), config, sessions);
 
         // A socket with a ticket belongs to a room, the rest to the modules of a game
-        server.set_sockets({[](const anteiku::http::Request &request, std::string &game_id)
-                            { return request.query_value("ticket").empty() ? anteiku::players::socket_accept(request, game_id) : anteiku::rooms::socket_accept(request, game_id); },
-                            [](const std::string &game_id, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message, bool binary)
+        server.set_sockets({[](const ansekai::http::Request &request, std::string &game_id)
+                            { return request.query_value("ticket").empty() ? ansekai::players::socket_accept(request, game_id) : ansekai::rooms::socket_accept(request, game_id); },
+                            [](const std::string &game_id, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message, bool binary)
                             {
-                                return game_id.starts_with(anteiku::rooms::kSocketPrefix) ? anteiku::rooms::socket_message(game_id, channel, message, binary)
-                                                                                          : anteiku::players::socket_message(game_id, ip, channel, message);
+                                return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::socket_message(game_id, channel, message, binary)
+                                                                                          : ansekai::players::socket_message(game_id, ip, channel, message);
                             },
                             [](const std::string &game_id)
-                            { return game_id.starts_with(anteiku::rooms::kSocketPrefix) ? anteiku::rooms::socket_closed(game_id) : anteiku::players::clients_stopped(game_id); }});
+                            { return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::socket_closed(game_id) : ansekai::players::clients_stopped(game_id); }});
 
-        anteiku::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
-                                   sessions, [](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
+        ansekai::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
+                                   sessions, [](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message)
                                    {
                                        // A session of a room was opened with its ticket, everything else belongs to the modules of a game
-                                       return game_id.starts_with(anteiku::rooms::kSocketPrefix) ? anteiku::rooms::link_message(game_id, channel, message)
-                                                                                                 : anteiku::players::link_call(game_id, transport, ip, channel, message);
+                                       return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::link_message(game_id, channel, message)
+                                                                                                 : ansekai::players::link_call(game_id, transport, ip, channel, message);
                                    });
 
         std::jthread link_thread([&link]
@@ -148,14 +148,14 @@ int main()
         });
 
         // Rooms in browsers over WebTransport, on UDP with the certificate of TLS
-        std::unique_ptr<anteiku::webtransport::Server> webtransport;
+        std::unique_ptr<ansekai::webtransport::Server> webtransport;
 
         if (!config.tls_certificate.empty() && config.webtransport_port != 0)
         {
             try
             {
-                webtransport = std::make_unique<anteiku::webtransport::Server>(
-                    anteiku::webtransport::Options{.address = config.address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key});
+                webtransport = std::make_unique<ansekai::webtransport::Server>(
+                    ansekai::webtransport::Options{.address = config.address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key});
                 std::cout << "webtransport on udp " << config.address << ":" << config.webtransport_port << std::endl;
             }
             catch (const std::exception &error)
@@ -171,7 +171,7 @@ int main()
             {
                 if (config.peer_port != 0)
                 {
-                    anteiku::network::peers::serve_tcp(config.gossip_address, config.peer_port, server.router());
+                    ansekai::network::peers::serve_tcp(config.gossip_address, config.peer_port, server.router());
                 }
             }
             catch (const std::exception &error)
@@ -186,7 +186,7 @@ int main()
             {
                 if (config.peer_port != 0)
                 {
-                    anteiku::network::peers::serve_quic(config.gossip_address, config.peer_port, config.tls_certificate, config.tls_key, server.router());
+                    ansekai::network::peers::serve_quic(config.gossip_address, config.peer_port, config.tls_certificate, config.tls_key, server.router());
                 }
             }
             catch (const std::exception &error)
@@ -213,17 +213,17 @@ int main()
         });
 
         // Every server tells what the accounts keep on it and learns what they keep elsewhere
-        std::jthread usage_sharing([](std::stop_token stop) { anteiku::usage::share(stop); });
+        std::jthread usage_sharing([](std::stop_token stop) { ansekai::usage::share(stop); });
 
         // The main finishes games whose home didn't answer at once
-        std::jthread network_jobs([](std::stop_token stop) { anteiku::network::homes::run(stop); });
+        std::jthread network_jobs([](std::stop_token stop) { ansekai::network::homes::run(stop); });
 
         // Members of the network watch each other, a server that isn't in one yet waits inside
         std::jthread gossip_thread([&config]
         {
             try
             {
-                anteiku::network::gossip::run(config);
+                ansekai::network::gossip::run(config);
             }
             catch (const std::exception &error)
             {
@@ -231,18 +231,18 @@ int main()
             }
         });
 
-        anteiku::loops::resume(anteiku::db::thread_connection());
-        anteiku::rooms::forget_lost(anteiku::db::thread_connection());
+        ansekai::loops::resume(ansekai::db::thread_connection());
+        ansekai::rooms::forget_lost(ansekai::db::thread_connection());
 
         // Mails to accounts go out in the background, none while the mail server isn't set
-        anteiku::mail::configure(config);
-        std::jthread mail_thread([](std::stop_token stop) { anteiku::mail::run(stop); });
+        ansekai::mail::configure(config);
+        std::jthread mail_thread([](std::stop_token stop) { ansekai::mail::run(stop); });
 
         // The main counts the minutes of every region for the status of the landing
-        std::jthread status_thread([&config](std::stop_token stop) { anteiku::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); });
+        std::jthread status_thread([&config](std::stop_token stop) { ansekai::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); });
 
         // Matching, and rooms that run on other servers than their games
-        std::jthread rooms_thread([](std::stop_token stop) { anteiku::rooms::network::run(stop); });
+        std::jthread rooms_thread([](std::stop_token stop) { ansekai::rooms::network::run(stop); });
 
         // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
         std::jthread ticker_thread([](std::stop_token stop)
@@ -255,14 +255,14 @@ int main()
             {
                 try
                 {
-                    anteiku::plugins::run_due_jobs();
-                    anteiku::loops::flush_logs(anteiku::db::thread_connection());
-                    anteiku::loops::meter_memory();
-                    anteiku::rooms::flush_logs(anteiku::db::thread_connection());
-                    anteiku::rooms::meter_memory();
-                    anteiku::usage::meter().flush(anteiku::db::thread_connection());
-                    anteiku::storage::sweep(anteiku::db::thread_connection());
-                    anteiku::cache::sweep();
+                    ansekai::plugins::run_due_jobs();
+                    ansekai::loops::flush_logs(ansekai::db::thread_connection());
+                    ansekai::loops::meter_memory();
+                    ansekai::rooms::flush_logs(ansekai::db::thread_connection());
+                    ansekai::rooms::meter_memory();
+                    ansekai::usage::meter().flush(ansekai::db::thread_connection());
+                    ansekai::storage::sweep(ansekai::db::thread_connection());
+                    ansekai::cache::sweep();
                 }
                 catch (const std::exception &error)
                 {

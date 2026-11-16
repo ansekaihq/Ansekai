@@ -41,7 +41,7 @@ def test_rooms():
     small = new_account("room.small@example.com")
     check(give_plan(owner, "live") == 200, "plan for room tests")
     game_id = json.loads(create_game(owner, "Room Game")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for room tests")
 
     def player(email):
@@ -125,11 +125,11 @@ def test_rooms():
     check(panel("templates/create", {"name": "draft"})[0] == 409, "a name is once")
     check(panel("open", {"template": "draft"})[1]["error"] == "template_not_published", "a draft can't open")
     check(panel("open", {"template": "nothing"})[0] == 404, "a missing template")
-    check(panel("templates/save", {"templateId": draft, "source": "anteiku.on('jump', function() end)"})[0] == 200, "save a template")
+    check(panel("templates/save", {"templateId": draft, "source": "ansekai.on('jump', function() end)"})[0] == 200, "save a template")
     check("join, leave and message" in panel("templates/publish", {"templateId": draft})[1]["message"], "a room hears only its players")
-    panel("templates/save", {"templateId": draft, "source": "anteiku.on('join', function() end)\nanteiku.on('join', function() end)"})
+    panel("templates/save", {"templateId": draft, "source": "ansekai.on('join', function() end)\nansekai.on('join', function() end)"})
     check("twice" in panel("templates/publish", {"templateId": draft})[1]["message"], "one join")
-    panel("templates/save", {"templateId": draft, "source": "anteiku.on('join', function() end)", "tickRate": 64, "emptyClose": 30})
+    panel("templates/save", {"templateId": draft, "source": "ansekai.on('join', function() end)", "tickRate": 64, "emptyClose": 30})
     check(panel("templates/publish", {"templateId": draft})[0] == 200, "a room needs no tick")
     detail = json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={draft}", cookie=owner)[2])["template"]
     check(detail["tickRate"] == 64 and detail["emptyClose"] == 30 and detail["liveVersion"] == 1 and len(detail["versions"]) == 1, f"the numbers are saved, got {detail}")
@@ -145,36 +145,36 @@ def test_rooms():
     arena = make("arena", """
 local scores = {}
 
-anteiku.start(function(ctx)
-  anteiku.realtime.set("room/opened", { id = anteiku.room.id, mode = anteiku.room.data.mode })
+ansekai.start(function(ctx)
+  ansekai.realtime.set("room/opened", { id = ansekai.room.id, mode = ansekai.room.data.mode })
 end)
 
-anteiku.tick(function(ctx, seconds)
-  anteiku.realtime.set("room/ticks", ctx.tick)
+ansekai.tick(function(ctx, seconds)
+  ansekai.realtime.set("room/ticks", ctx.tick)
 end)
 
-anteiku.on("join", function(ctx, player)
+ansekai.on("join", function(ctx, player)
   scores[player] = 0
-  anteiku.room.broadcast({ joined = player, count = #anteiku.room.players() })
+  ansekai.room.broadcast({ joined = player, count = #ansekai.room.players() })
 end)
 
-anteiku.on("message", function(ctx, player, message)
+ansekai.on("message", function(ctx, player, message)
   if message.kind == "score" then
     scores[player] = scores[player] + message.points
-    anteiku.room.send(player, { score = scores[player] })
+    ansekai.room.send(player, { score = scores[player] })
   elseif message.kind == "kick" then
-    anteiku.room.kick(message.player)
+    ansekai.room.kick(message.player)
   elseif message.kind == "end" then
-    anteiku.room.close({ winner = player, score = scores[player] })
+    ansekai.room.close({ winner = player, score = scores[player] })
   end
 end)
 
-anteiku.on("leave", function(ctx, player)
-  anteiku.realtime.set("room/left", player)
+ansekai.on("leave", function(ctx, player)
+  ansekai.realtime.set("room/left", player)
 end)
 
-anteiku.stop(function(ctx)
-  anteiku.realtime.set("room/stopped", true)
+ansekai.stop(function(ctx)
+  ansekai.realtime.set("room/stopped", true)
 end)
 """, tickRate=32, maxPlayers=2)
 
@@ -224,16 +224,16 @@ end)
     check(listing()["recent"][0]["closeReason"] == "code", "the record says why")
 
     # Code opens rooms for players, they find them
-    lobby = make("lobby", "anteiku.on('join', function() end)", tickRate=1, emptyClose=1, lifetime=600)
+    lobby = make("lobby", "ansekai.on('join', function() end)", tickRate=1, emptyClose=1, lifetime=600)
     plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "matcher", "source": """
-anteiku.rpc("match", function(ctx, params)
-  local room = anteiku.rooms.create("lobby", { players = { ctx.player }, lifetime = 30, data = { level = 3 } })
-  anteiku.rooms.add(room, params.friend)
-  return { room = room, open = #anteiku.rooms.list() }
+ansekai.rpc("match", function(ctx, params)
+  local room = ansekai.rooms.create("lobby", { players = { ctx.player }, lifetime = 30, data = { level = 3 } })
+  ansekai.rooms.add(room, params.friend)
+  return { room = room, open = #ansekai.rooms.list() }
 end)
 
-anteiku.rpc("bad", function(ctx)
-  local ok, problem = pcall(anteiku.rooms.create, "nothing")
+ansekai.rpc("bad", function(ctx)
+  local ok, problem = pcall(ansekai.rooms.create, "nothing")
   return { ok = ok, problem = tostring(problem) }
 end)
 """}, cookie=owner)[2])["id"]
@@ -268,9 +268,9 @@ end)
 
     # A template says how its players connect, like the settings of a module
     relay = """
-anteiku.on("message", function(ctx, player, message)
-  anteiku.room.send(player, { echo = message })
-  if message == "end" then anteiku.room.close({ over = true }) end
+ansekai.on("message", function(ctx, player, message)
+  ansekai.room.send(player, { echo = message })
+  if message == "end" then ansekai.room.close({ over = true }) end
 end)
 """
     check(panel("templates/create", {"name": "moon", "connection": {"mode": "carrier"}})[1]["error"] == "invalid_mode", "a connection mode is known")
@@ -311,7 +311,7 @@ end)
     panel("close", {"roomId": plain})
 
     # Matching puts waiting players together, the template says how many and how long they wait
-    make("duel", "anteiku.on('join', function() end)", tickRate=1, matchSize=2, matchWait=1)
+    make("duel", "ansekai.on('join', function() end)", tickRate=1, matchSize=2, matchWait=1)
 
     def client(path, body, who):
         status, _, text = call("POST", f"/api/rooms/{path}", body, extra=who)
@@ -363,39 +363,39 @@ local function x_at(at)
   return (at - start) * speed
 end
 
-anteiku.start(function(ctx)
-  start = anteiku.room.time()
+ansekai.start(function(ctx)
+  start = ansekai.room.time()
 end)
 
-anteiku.tick(function(ctx, seconds)
+ansekai.tick(function(ctx, seconds)
   ticks += 1
-  local x = x_at(anteiku.room.time())
-  anteiku.history.record("target", {
+  local x = x_at(ansekai.room.time())
+  ansekai.history.record("target", {
     body = { capsule = { vector.create(x, 0, 10), vector.create(x, 1.2, 10) }, radius = 0.4 },
     head = { sphere = vector.create(x, 1.7, 10), radius = 0.25 },
   })
-  anteiku.history.record("wall", { side = { box = vector.create(0, 0, 40), size = vector.create(400, 10, 1) } })
+  ansekai.history.record("wall", { side = { box = vector.create(0, 0, 40), size = vector.create(400, 10, 1) } })
 end)
 
-anteiku.on("message", function(ctx, player, message)
+ansekai.on("message", function(ctx, player, message)
   if message.kind == "count" then
     counted = ticks
-    anteiku.room.send(player, { counted = true })
+    ansekai.room.send(player, { counted = true })
   elseif message.kind == "rate" then
-    anteiku.room.send(player, { ticks = ticks - counted })
+    ansekai.room.send(player, { ticks = ticks - counted })
   elseif message.kind == "shoot" then
-    local now = anteiku.room.time()
+    local now = ansekai.room.time()
     local at = now - message.back
     local aim = vector.create(x_at(at), message.height, 10)
     local options = message.player and { player = player } or nil
-    local hit = anteiku.history.raycast(at, vector.create(aim.x, aim.y, 0), vector.create(0, 0, 1), 100, options)
-    local past = anteiku.history.at(at, "target")
-    anteiku.room.send(player, {
+    local hit = ansekai.history.raycast(at, vector.create(aim.x, aim.y, 0), vector.create(0, 0, 1), 100, options)
+    local past = ansekai.history.at(at, "target")
+    ansekai.room.send(player, {
       hit = hit and hit.id, part = hit and hit.part, distance = hit and hit.distance, rewound = hit and (now - hit.at),
       pastX = past and past.body.capsule[1].x, aimX = aim.x,
-      near = #anteiku.history.overlap(at, aim, 0.1, { ignore = "wall" }),
-      kept = anteiku.history.newest() - anteiku.history.oldest(),
-      ping = anteiku.room.ping(player),
+      near = #ansekai.history.overlap(at, aim, 0.1, { ignore = "wall" }),
+      kept = ansekai.history.newest() - ansekai.history.oldest(),
+      ping = ansekai.room.ping(player),
     })
   end
 end)
@@ -437,23 +437,23 @@ end)
 
     # The state of a room goes to its players, each one gets only what changed, in JSON or in the binary format
     make("board", """
-anteiku.on("join", function(ctx, player)
-  anteiku.room.state.set("players/" .. player, { hp = 100, at = vector.create(1, 2, 3) })
+ansekai.on("join", function(ctx, player)
+  ansekai.room.state.set("players/" .. player, { hp = 100, at = vector.create(1, 2, 3) })
 end)
 
-anteiku.on("message", function(ctx, player, message)
+ansekai.on("message", function(ctx, player, message)
   local key = "players/" .. player
   if message.kind == "hit" then
-    local me = anteiku.room.state.get(key)
+    local me = ansekai.room.state.get(key)
     me.hp -= message.damage
-    anteiku.room.state.set(key, me)
+    ansekai.room.state.set(key, me)
   elseif message.kind == "echo" then
-    anteiku.room.send(player, { got = message.value, keys = anteiku.room.state.keys("players/"), at = anteiku.room.state.get(key).at.y })
+    ansekai.room.send(player, { got = message.value, keys = ansekai.room.state.keys("players/"), at = ansekai.room.state.get(key).at.y })
   end
 end)
 
-anteiku.tick(function(ctx, seconds)
-  anteiku.room.state.set("round", 1)
+ansekai.tick(function(ctx, seconds)
+  ansekai.room.state.set("round", 1)
 end)
 """, tickRate=16)
 
@@ -567,7 +567,7 @@ end)
 
         # The keys of TCP come over TLS, the certificate of the test is made for this run only
         for room_id, base, format in ((board, BASE, "binary"), (board, BASE, "json"), (over_tcp, SECURE_BASE, "binary")):
-            run = subprocess.run(["node", script, base, key["X-Anteiku-Key"], "room.carol@example.com", room_id, format], capture_output=True, text=True, timeout=30,
+            run = subprocess.run(["node", script, base, key["X-Ansekai-Key"], "room.carol@example.com", room_id, format], capture_output=True, text=True, timeout=30,
                                  env={**os.environ, "NODE_TLS_REJECT_UNAUTHORIZED": "0"})
             check(run.returncode == 0, f"the SDK plays in {format}, got {run.stderr[-500:]}")
             seen = json.loads(run.stdout.strip().splitlines()[-1])
@@ -602,7 +602,7 @@ def test_webtransport():
     owner = new_account("wt.owner@example.com")
     check(give_plan(owner, "live") == 200, "plan for WebTransport")
     game_id = json.loads(create_game(owner, "Browser Rooms")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for WebTransport")
     session = json.loads(call("POST", "/api/players/register", {"email": "wt.player@example.com", "password": "a good password"}, extra=key)[2])
     player = {**key, "Authorization": f"Bearer {session['token']}"}
@@ -613,14 +613,14 @@ def test_webtransport():
         return status, json.loads(text) if text else {}
 
     status, created = panel("templates/create", {"name": "browser", "tickRate": 16, "connection": {"mode": "webtransport"}, "source": """
-anteiku.on("join", function(ctx, player)
-  anteiku.room.state.set("players/" .. player, { hp = 100 })
+ansekai.on("join", function(ctx, player)
+  ansekai.room.state.set("players/" .. player, { hp = 100 })
 end)
 
-anteiku.on("message", function(ctx, player, message)
-  local me = anteiku.room.state.get("players/" .. player)
+ansekai.on("message", function(ctx, player, message)
+  local me = ansekai.room.state.get("players/" .. player)
   me.hp -= message.damage
-  anteiku.room.state.set("players/" .. player, me)
+  ansekai.room.state.set("players/" .. player, me)
 end)
 """})
     check(status == 201, f"a template of WebTransport, got {status} {created}")
@@ -771,7 +771,7 @@ end)
             check(await asyncio.wait_for(stranger.status, 5) == b"401", "the modules need the key of the game")
 
         async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as client:
-            module_session(client, key["X-Anteiku-Key"])
+            module_session(client, key["X-Ansekai-Key"])
             check(await asyncio.wait_for(client.status, 5) == b"200", "a session for the modules")
 
             for number in (1, 2):
@@ -786,16 +786,16 @@ end)
                                             "keyExchange": "tls"}, cookie=owner)[0] == 200, "a module asks for WebTransport")
     asyncio.run(play())
 
-    # A real browser with the Web SDK, it needs Chromium in ANTEIKU_E2E_CHROMIUM and playwright-core in NODE_PATH
-    chrome = os.environ.get("ANTEIKU_E2E_CHROMIUM")
+    # A real browser with the Web SDK, it needs Chromium in ANSEKAI_E2E_CHROMIUM and playwright-core in NODE_PATH
+    chrome = os.environ.get("ANSEKAI_E2E_CHROMIUM")
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webtransport_browser.cjs")
 
     if not chrome or not shutil.which("node"):
-        print("skipped WebTransport in a browser: no ANTEIKU_E2E_CHROMIUM")
+        print("skipped WebTransport in a browser: no ANSEKAI_E2E_CHROMIUM")
         return
 
     browser_room = panel("open", {"template": "browser"})[1]["id"]
-    run = subprocess.run(["node", script, chrome, BASE, key["X-Anteiku-Key"], "wt.player@example.com", browser_room], capture_output=True, text=True, timeout=60)
+    run = subprocess.run(["node", script, chrome, BASE, key["X-Ansekai-Key"], "wt.player@example.com", browser_room], capture_output=True, text=True, timeout=60)
     check(run.returncode == 0, f"the browser joins over WebTransport, got {run.stderr[-800:]}")
     seen = json.loads(run.stdout.strip().splitlines()[-1])
     check(seen["protocol"] == "webtransport" and seen["first"] == {"hp": 100} and seen["hit"] == {"hp": 90}, f"the browser keeps the state over WebTransport, got {seen}")

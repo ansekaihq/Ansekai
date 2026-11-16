@@ -55,7 +55,7 @@ const messages: Record<string, string> = {
 };
 
 // Everything the SDK throws, code is for programs and message is for people
-export class AnteikuError extends Error {
+export class AnsekaiError extends Error {
   readonly code: string;
   readonly status: number;
   readonly retryAfter: number; // Seconds, zero if the server didn't say
@@ -66,7 +66,7 @@ export class AnteikuError extends Error {
   constructor(code: string, status = 0, retryAfter = 0) {
     super(messages[code] ?? `The server said ${code}.`);
 
-    this.name = "AnteikuError";
+    this.name = "AnsekaiError";
     this.code = code;
     this.status = status;
     this.retryAfter = retryAfter;

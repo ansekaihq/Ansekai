@@ -95,7 +95,7 @@ export type StoredContent = Partial<Record<Language, Partial<LandingContent>>>;
 const english: LandingContent = {
   seo: {
     visible: true,
-    title: "Anteiku · Backend for multiplayer games",
+    title: "Ansekai · Backend for multiplayer games",
     description:
       "Matchmaking, rooms with lag compensation, player accounts, cloud saves and realtime data for multiplayer games. Open source and on servers you run, with one SDK for the browser and Luau on the server.",
   },
@@ -105,12 +105,12 @@ const english: LandingContent = {
     visible: true,
     online: "Players online right now",
     matches: "Matches in the last 24 hours",
-    games: "Games live on Anteiku",
+    games: "Games live on Ansekai",
     uptime: "Uptime over 90 days",
   },
   marquee: {
     visible: true,
-    label: "Games running on Anteiku",
+    label: "Games running on Ansekai",
     games: [], // The admin picks real games of this server
   },
   world: {
@@ -238,7 +238,7 @@ const english: LandingContent = {
   engine: {
     visible: true,
     title: "Under the hood, an engine we wrote ourselves",
-    text: "Kagune is our C++ network engine on Linux io_uring.",
+    text: "Tsunagi is our C++ network engine on Linux io_uring.",
     gauges: [
       { value: "1.84M", label: "HTTP requests a second" },
       { value: "4M", label: "UDP packets received a second" },
@@ -249,7 +249,7 @@ const english: LandingContent = {
   files: {
     visible: true,
     title: "Every save lands before the game moves on",
-    text: "Kakuhou is the file store we built on Kagune. A write is on the disk before your game hears yes, so a crash never eats a save.",
+    text: "Kura is the file store we built on Tsunagi. A write is on the disk before your game hears yes, so a crash never eats a save.",
     heading: "Load game",
     files: "files",
     saved: "Saved",
@@ -305,7 +305,7 @@ const english: LandingContent = {
 const turkish: LandingContent = {
   seo: {
     visible: true,
-    title: "Anteiku · Çok oyunculu oyunlar için backend",
+    title: "Ansekai · Çok oyunculu oyunlar için backend",
     description:
       "Çok oyunculu oyunlar için eşleştirme, gecikme telafili odalar, oyuncu hesapları, bulut kayıtları ve gerçek zamanlı veri. Açık kaynak ve kendi sunucularında; tarayıcı için tek SDK, sunucuda Luau.",
   },
@@ -315,12 +315,12 @@ const turkish: LandingContent = {
     visible: true,
     online: "Şu an çevrim içi oyuncu",
     matches: "Son 24 saatte oynanan maç",
-    games: "Anteiku'da yayında oyun",
+    games: "Ansekai'de yayında oyun",
     uptime: "Son 90 günde çalışma süresi",
   },
   marquee: {
     visible: true,
-    label: "Anteiku üzerinde çalışan oyunlar",
+    label: "Ansekai üzerinde çalışan oyunlar",
     games: [], // The admin picks real games of this server
   },
   world: {
@@ -448,7 +448,7 @@ const turkish: LandingContent = {
   engine: {
     visible: true,
     title: "Kaputun altında kendi yazdığımız bir motor",
-    text: "Kagune, Linux io_uring üzerinde çalışan C++ ağ motorumuz.",
+    text: "Tsunagi, Linux io_uring üzerinde çalışan C++ ağ motorumuz.",
     gauges: [
       { value: "1,84M", label: "Saniyede HTTP isteği" },
       { value: "4M", label: "Saniyede alınan UDP paketi" },
@@ -459,7 +459,7 @@ const turkish: LandingContent = {
   files: {
     visible: true,
     title: "Oyun devam etmeden her kayıt yerine iner",
-    text: "Kakuhou, Kagune üzerine kurduğumuz dosya deposu. Oyunun onay almadan önce yazma diske ulaşır, bir çökme hiçbir kaydı yutmaz.",
+    text: "Kura, Tsunagi üzerine kurduğumuz dosya deposu. Oyunun onay almadan önce yazma diske ulaşır, bir çökme hiçbir kaydı yutmaz.",
     heading: "Oyun yükle",
     files: "dosya",
     saved: "Kaydedildi",

@@ -1,4 +1,4 @@
-#include "anteiku/plugins/physics.hpp"
+#include "ansekai/plugins/physics.hpp"
 
 // Jolt.h comes first, every other header of Jolt needs it
 #include <Jolt/Jolt.h>
@@ -35,8 +35,8 @@
 /**
  * Usings
  */
-using anteiku::plugins::physics::Host;
-using anteiku::plugins::physics::Paying;
+using ansekai::plugins::physics::Host;
+using ansekai::plugins::physics::Paying;
 
 /**
  * Constants
@@ -57,7 +57,7 @@ namespace
 {
     void *allocate_block(std::size_t size)
     {
-        return anteiku::plugins::physics::allocate(size, 16);
+        return ansekai::plugins::physics::allocate(size, 16);
     }
 
     void *reallocate_block(void *block, std::size_t old_size, std::size_t new_size)
@@ -69,7 +69,7 @@ namespace
             std::memcpy(moved, block, std::min(old_size, new_size));
         }
 
-        anteiku::plugins::physics::release(block);
+        ansekai::plugins::physics::release(block);
 
         return moved;
     }
@@ -176,9 +176,9 @@ namespace
         {
             JPH::Allocate = allocate_block;
             JPH::Reallocate = reallocate_block;
-            JPH::Free = anteiku::plugins::physics::release;
-            JPH::AlignedAllocate = anteiku::plugins::physics::allocate;
-            JPH::AlignedFree = anteiku::plugins::physics::release;
+            JPH::Free = ansekai::plugins::physics::release;
+            JPH::AlignedAllocate = ansekai::plugins::physics::allocate;
+            JPH::AlignedFree = ansekai::plugins::physics::release;
 
             JPH::Factory::sInstance = new JPH::Factory();
             JPH::RegisterTypes();
@@ -418,12 +418,12 @@ namespace
 
         check_room(state, host);
 
-        if (host.worlds >= anteiku::plugins::physics::kMaxWorlds)
+        if (host.worlds >= ansekai::plugins::physics::kMaxWorlds)
         {
-            luaL_errorL(state, "a machine has at most %d worlds", anteiku::plugins::physics::kMaxWorlds);
+            luaL_errorL(state, "a machine has at most %d worlds", ansekai::plugins::physics::kMaxWorlds);
         }
 
-        int bodies = static_cast<int>(number_option(state, 1, "maxBodies", anteiku::plugins::physics::kDefaultBodies, 1, anteiku::plugins::physics::kMaxBodies));
+        int bodies = static_cast<int>(number_option(state, 1, "maxBodies", ansekai::plugins::physics::kDefaultBodies, 1, ansekai::plugins::physics::kMaxBodies));
         JPH::Vec3 gravity = vector_option(state, 1, "gravity", JPH::Vec3(0, -9.81f, 0));
 
         auto world = std::make_shared<World>(host);
@@ -538,9 +538,9 @@ namespace
             luaL_errorL(state, "seconds must be more than zero");
         }
 
-        seconds = std::min(seconds, anteiku::plugins::physics::kMaxStepSeconds);
+        seconds = std::min(seconds, ansekai::plugins::physics::kMaxStepSeconds);
 
-        int collision_steps = std::clamp(static_cast<int>(std::ceil(seconds / kStepLength)), 1, anteiku::plugins::physics::kMaxCollisionSteps);
+        int collision_steps = std::clamp(static_cast<int>(std::ceil(seconds / kStepLength)), 1, ansekai::plugins::physics::kMaxCollisionSteps);
 
         world.contacts.added.clear();
         world.system.Update(static_cast<float>(seconds), collision_steps, &world.temporary, &world.jobs);
@@ -841,9 +841,9 @@ namespace
 } // namespace
 
 /**
- * Push the anteiku.physics table
+ * Push the ansekai.physics table
  */
-void anteiku::plugins::physics::open(lua_State *state, Host &host)
+void ansekai::plugins::physics::open(lua_State *state, Host &host)
 {
     start_jolt();
 

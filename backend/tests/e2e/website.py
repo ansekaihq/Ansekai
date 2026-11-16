@@ -37,7 +37,7 @@ from wire import *  # noqa: F401,F403
 
 
 def test_site():
-    remote = {"X-Anteiku-Client": "203.0.113.7"}  # What the frontend says when a visitor came from the internet
+    remote = {"X-Ansekai-Client": "203.0.113.7"}  # What the frontend says when a visitor came from the internet
 
     def site(extra=None):
         status, _, text = call("GET", "/api/site", extra=extra)
@@ -46,8 +46,8 @@ def test_site():
     status, body = site()
     check(status == 200 and body["setup"] is False and body["local"] is True, "a new server waits for its setup")
     check(site(remote)[1] == {"setup": False, "local": False, "public": False}, "the internet only learns that the site is closed")
-    check(call("POST", "/api/players/register", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Anteiku-Key": "x"})[0] == 404, "not even the API of games")
-    check(site({"X-Anteiku-Client": "127.0.0.1"})[1]["local"] is True, "this machine through the frontend")
+    check(call("POST", "/api/players/register", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Ansekai-Key": "x"})[0] == 404, "not even the API of games")
+    check(site({"X-Ansekai-Client": "127.0.0.1"})[1]["local"] is True, "this machine through the frontend")
 
     def setup(body, extra=None):
         status, headers, text = call("POST", "/api/setup", body, extra=extra)
@@ -72,12 +72,12 @@ def test_site():
     # A private site keeps its panel on this machine and its games open
     check(call("GET", "/api/games", extra=remote)[0] == 404, "the panel is hidden from the internet")
     check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"}, extra=remote)[0] == 404, "so is its sign in")
-    check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Anteiku-Key": "nothing"})[0] == 401, "games still reach their API")
+    check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Ansekai-Key": "nothing"})[0] == 401, "games still reach their API")
     check(site(remote)[1] == {"setup": True, "local": False, "public": False}, "a private site tells a stranger nothing more")
 
     # The admin side is a missing page unless everything is right
     def state(cookie=admin, header=path, extra=None):
-        return call("GET", "/api/admin/state", cookie=cookie, extra={**({"X-Anteiku-Admin": header} if header else {}), **(extra or {})})[0]
+        return call("GET", "/api/admin/state", cookie=cookie, extra={**({"X-Ansekai-Admin": header} if header else {}), **(extra or {})})[0]
 
     user = new_account("site.user@example.com")
     check(state() == 200, "the admin opens its side")
@@ -89,9 +89,9 @@ def test_site():
 
     def settings(**values):
         body = {"public": False, "landing": False, "signIn": True, "signUp": True, "language": "tr", **values}
-        return call("POST", "/api/admin/settings", body, cookie=admin, extra={"X-Anteiku-Admin": path})[0]
+        return call("POST", "/api/admin/settings", body, cookie=admin, extra={"X-Ansekai-Admin": path})[0]
 
-    check(call("POST", "/api/admin/settings", {"public": True}, cookie=user, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin changes settings")
+    check(call("POST", "/api/admin/settings", {"public": True}, cookie=user, extra={"X-Ansekai-Admin": path})[0] == 404, "only the admin changes settings")
     check(settings(language="xx") == 400, "a bad setting")
 
     # Open source: the owner of a server can lift every limit for everyone, plans and the bill go away
@@ -103,13 +103,13 @@ def test_site():
     status, _, text = call("POST", "/api/plan", {"plan": "studio"}, cookie=user)
     check(status == 403 and json.loads(text)["error"] == "plans_off", "there is no plan to change")
     check(all(create_game(user, f"Free {index}")[0] == 201 for index in range(3)), "more games than a free plan has")
-    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "unlimited"}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] == 400,
+    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "unlimited"}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 400,
           "nobody gets the unlimited plan for good")
     check(settings() == 200 and me()["plan"] == "unlimited", "a setting left out stays as it is")
     check(settings(unlimited=False) == 200 and me()["plan"] == "solo", "plans again")
-    status, _, text = call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=admin, extra={"X-Anteiku-Admin": path})
+    status, _, text = call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=admin, extra={"X-Ansekai-Admin": path})
     check(status == 200 and json.loads(text)["user"]["plan"] == "live" and me()["plan"] == "live", "the admin gives a plan without paying")
-    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=user, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin gives plans")
+    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=user, extra={"X-Ansekai-Admin": path})[0] == 404, "only the admin gives plans")
     check(call("POST", "/api/plan", {"plan": "solo"}, cookie=user)[0] == 409, "a cheaper plan changes by itself, when the games fit")
     check(settings(signIn=False, signUp=False) == 200, "close signing in and new accounts")
     status, _, text = call("POST", "/api/auth/login", {"email": "site.user@example.com", "password": "a good password"})
@@ -120,19 +120,19 @@ def test_site():
     check(call("GET", "/api/games", extra=remote)[0] == 401, "the internet reaches the panel now")
 
     content = {"tr": {"hero": {"visible": True, "title": "Merhaba"}, "faq": {"visible": False}}}
-    check(call("POST", "/api/admin/content", {"content": content}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] == 200, "save the landing page")
+    check(call("POST", "/api/admin/content", {"content": content}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 200, "save the landing page")
     check(site()[1]["content"] == content, "the site hands out the content")
-    check(call("POST", "/api/admin/content", {"content": {"x": "y" * 130000}}, cookie=admin, extra={"X-Anteiku-Admin": path})[0] in (413, 431), "content has a size")
+    check(call("POST", "/api/admin/content", {"content": {"x": "y" * 130000}}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] in (413, 431), "content has a size")
     check(json.loads(call("GET", "/api/auth/me", cookie=user)[2])["user"].get("adminPath") is None, "only the admin learns the path")
 
     # Everything the setup asked can change later, but the admin account
     def change_setup(cookie=admin, **values):
         body = {"language": "tr", "public": True, "landing": True, "region": "Default", "name": MAIN_NAME, **values}
-        status, _, text = call("POST", "/api/admin/setup", body, cookie=cookie, extra={"X-Anteiku-Admin": path})
+        status, _, text = call("POST", "/api/admin/setup", body, cookie=cookie, extra={"X-Ansekai-Admin": path})
         return status, json.loads(text) if text else {}
 
     def admin_view():
-        return json.loads(call("GET", "/api/admin/state", cookie=admin, extra={"X-Anteiku-Admin": path})[2])
+        return json.loads(call("GET", "/api/admin/state", cookie=admin, extra={"X-Ansekai-Admin": path})[2])
 
     view = admin_view()
     check(view["region"] == "Default" and view["nodeName"] == MAIN_NAME and view["nameLocked"] is False, "the admin sees the region and the name of the server")
@@ -154,7 +154,7 @@ def test_site():
 
 
 def test_docs(admin, path):
-    head = {"X-Anteiku-Admin": path}
+    head = {"X-Ansekai-Admin": path}
 
     def change(action, body, cookie=admin, extra=head):
         status, _, text = call("POST", f"/api/admin/docs/{action}", body, cookie=cookie, extra=extra)
@@ -227,7 +227,7 @@ def test_docs(admin, path):
 
 
 def test_status(admin, path):
-    head = {"X-Anteiku-Admin": path}
+    head = {"X-Ansekai-Admin": path}
 
     def status():
         return json.loads(call("GET", "/api/site/status")[2])
@@ -304,7 +304,7 @@ def test_status(admin, path):
 
 
 def test_pre_registration(admin, path):
-    head = {"X-Anteiku-Admin": path}
+    head = {"X-Ansekai-Admin": path}
 
     def site():
         return json.loads(call("GET", "/api/site")[2])
@@ -388,7 +388,7 @@ def test_pre_registration(admin, path):
 
 
 def test_numbers(admin, path):
-    head = {"X-Anteiku-Admin": path}
+    head = {"X-Ansekai-Admin": path}
 
     def numbers():
         return json.loads(call("GET", "/api/site/numbers")[2])

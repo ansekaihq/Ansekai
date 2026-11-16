@@ -1,4 +1,4 @@
-#include "anteiku/auth/plans.hpp"
+#include "ansekai/auth/plans.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,7 +7,7 @@
 /**
  * Usings
  */
-using anteiku::auth::Plan;
+using ansekai::auth::Plan;
 
 /**
  * Constants
@@ -23,7 +23,7 @@ constexpr std::array<Plan, 3> kPlans = {{
 }};
 
 // No limit that matters on a server of one owner, the numbers only keep the arithmetic away from overflows
-constexpr Plan kUnlimitedPlan = {anteiku::auth::kUnlimited, std::nullopt, 1000 * 1000 * kGigabyte, 100, 60, 1000, 1000 * 1000 * kMillion, 50 * kGigabyte, 256 * kMegabyte,
+constexpr Plan kUnlimitedPlan = {ansekai::auth::kUnlimited, std::nullopt, 1000 * 1000 * kGigabyte, 100, 60, 1000, 1000 * 1000 * kMillion, 50 * kGigabyte, 256 * kMegabyte,
                                  1000 * kGigabyte, 0, 128, 10000, 100};
 
 std::atomic<bool> unlimited_for_everyone = false;
@@ -31,7 +31,7 @@ std::atomic<bool> unlimited_for_everyone = false;
 /**
  * Get a plan by its id
  */
-std::optional<Plan> anteiku::auth::find_plan(std::string_view id)
+std::optional<Plan> ansekai::auth::find_plan(std::string_view id)
 {
     // A node hears unlimited as the plan of the account, the main has it for everyone
     if (unlimited_for_everyone || id == kUnlimited)
@@ -52,7 +52,7 @@ std::optional<Plan> anteiku::auth::find_plan(std::string_view id)
 /**
  * Can an account pick this plan by itself
  */
-bool anteiku::auth::choosable_plan(std::string_view id)
+bool ansekai::auth::choosable_plan(std::string_view id)
 {
     return std::ranges::contains(kPlans, id, &Plan::id);
 }
@@ -60,12 +60,12 @@ bool anteiku::auth::choosable_plan(std::string_view id)
 /**
  * Give everyone the unlimited plan or stop it
  */
-void anteiku::auth::set_everyone_unlimited(bool unlimited)
+void ansekai::auth::set_everyone_unlimited(bool unlimited)
 {
     unlimited_for_everyone = unlimited;
 }
 
-bool anteiku::auth::everyone_unlimited()
+bool ansekai::auth::everyone_unlimited()
 {
     return unlimited_for_everyone;
 }

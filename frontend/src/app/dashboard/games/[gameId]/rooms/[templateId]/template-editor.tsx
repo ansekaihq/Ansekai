@@ -313,7 +313,7 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
           )}
 
           <p className={styles.hint}>
-            A room closes after {duration(Math.round(settings.lifetimeMinutes * 60))}, earlier when its code calls anteiku.room.close{settings.emptyClose !== null ? `, or after ${duration(settings.emptyClose)} without players` : ""}. anteiku.rooms.create can give one room another lifetime. Open rooms keep the numbers they started with.
+            A room closes after {duration(Math.round(settings.lifetimeMinutes * 60))}, earlier when its code calls ansekai.room.close{settings.emptyClose !== null ? `, or after ${duration(settings.emptyClose)} without players` : ""}. ansekai.rooms.create can give one room another lifetime. Open rooms keep the numbers they started with.
           </p>
 
           <div className={styles.sideActions}>
@@ -368,7 +368,7 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
         <section className={styles.sideCard}>
           <h2>From Luau</h2>
           <p className={styles.hint}>
-            <code>anteiku.rooms.create(&quot;{item.name}&quot;, {"{ players = { ... }, region = \"...\" }"})</code> opens a room in a region of the game and <code>anteiku.rooms.add</code> sends more players. The game finds the room with{" "}
+            <code>ansekai.rooms.create(&quot;{item.name}&quot;, {"{ players = { ... }, region = \"...\" }"})</code> opens a room in a region of the game and <code>ansekai.rooms.add</code> sends more players. The game finds the room with{" "}
             <code>rooms.current()</code> and joins it with <code>rooms.join(id)</code>, a room opened without players lets every player in.
           </p>
         </section>

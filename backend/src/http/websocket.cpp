@@ -1,4 +1,4 @@
-#include "anteiku/http/websocket.hpp"
+#include "ansekai/http/websocket.hpp"
 
 #include <openssl/evp.h>
 #include <openssl/sha.h>
@@ -8,9 +8,9 @@
 /**
  * Usings
  */
-using anteiku::http::Frame;
-using anteiku::http::FrameStatus;
-using anteiku::http::Opcode;
+using ansekai::http::Frame;
+using ansekai::http::FrameStatus;
+using ansekai::http::Opcode;
 
 /**
  * Constants
@@ -42,7 +42,7 @@ namespace
 /**
  * Get the answer to the Sec-WebSocket-Key header
  */
-std::string anteiku::http::socket_accept_key(std::string_view key)
+std::string ansekai::http::socket_accept_key(std::string_view key)
 {
     std::string text(key);
     text += kSocketGuid;
@@ -60,7 +60,7 @@ std::string anteiku::http::socket_accept_key(std::string_view key)
 /**
  * Read the first frame of the bytes that came from a client
  */
-FrameStatus anteiku::http::read_frame(std::string_view data, Frame &frame)
+FrameStatus ansekai::http::read_frame(std::string_view data, Frame &frame)
 {
     if (data.size() < 2)
     {
@@ -136,7 +136,7 @@ FrameStatus anteiku::http::read_frame(std::string_view data, Frame &frame)
 /**
  * Make a frame for a client
  */
-std::string anteiku::http::make_frame(Opcode opcode, std::string_view payload)
+std::string ansekai::http::make_frame(Opcode opcode, std::string_view payload)
 {
     std::string frame(1, static_cast<char>(kLastBit | static_cast<uint8_t>(opcode)));
 

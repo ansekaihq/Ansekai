@@ -26,9 +26,9 @@ const body = DM_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Anteiku",
+  title: "Ansekai",
   description: "Backend infrastructure and a web panel for multiplayer games",
-  applicationName: "Anteiku",
+  applicationName: "Ansekai",
 };
 
 // The color of the browser bar on phones, Discord also paints the edge of a shared link with it

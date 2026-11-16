@@ -14,7 +14,7 @@ local clock = 0
 local moved = false
 
 -- The same seed puts the items in the same places in every copy of the isles
-local seed = (anteiku.room.data and anteiku.room.data.seed) or 7
+local seed = (ansekai.room.data and ansekai.room.data.seed) or 7
 
 local function random(low, high)
   seed = (seed * 16807) % 2147483647
@@ -68,13 +68,13 @@ local function clean_name(text)
 end
 
 -- The client says who it is after the socket opens, the room answers with the whole world and the bag of the player
-anteiku.on("message", function(ctx, player, message)
+ansekai.on("message", function(ctx, player, message)
   if type(message) ~= "table" then
     return
   end
 
   if message.t == "hi" then
-    local spot = anteiku.data.get(player, "spot")
+    local spot = ansekai.data.get(player, "spot")
     local color = type(message.color) == "string" and string.match(message.color, "^#%x%x%x%x%x%x$") or "#f2a65a"
 
     players[player] = {
@@ -86,17 +86,17 @@ anteiku.on("message", function(ctx, player, message)
       angle = 0,
     }
 
-    anteiku.room.send(player, {
+    ansekai.room.send(player, {
       t = "welcome",
       you = player,
       x = players[player].x,
       z = players[player].z,
       items = item_list(),
       players = player_list(),
-      bag = { shell = anteiku.data.get(player, "shell") or 0, crystal = anteiku.data.get(player, "crystal") or 0 },
+      bag = { shell = ansekai.data.get(player, "shell") or 0, crystal = ansekai.data.get(player, "crystal") or 0 },
     })
 
-    anteiku.room.broadcast({ t = "joined", id = player, name = players[player].name, color = color, x = players[player].x, z = players[player].z })
+    ansekai.room.broadcast({ t = "joined", id = player, name = players[player].name, color = color, x = players[player].x, z = players[player].z })
 
     return
   end
@@ -125,42 +125,42 @@ anteiku.on("message", function(ctx, player, message)
     end
 
     if math.sqrt((item.x - me.x) ^ 2 + (item.z - me.z) ^ 2) > kReach then
-      anteiku.room.send(player, { t = "far", id = message.id })
+      ansekai.room.send(player, { t = "far", id = message.id })
       return
     end
 
     item.back = clock + kRespawn[item.kind]
 
-    local count = anteiku.data.increment(player, item.kind, 1)
+    local count = ansekai.data.increment(player, item.kind, 1)
 
-    anteiku.room.broadcast({ t = "picked", id = message.id, by = player, kind = item.kind, count = count })
+    ansekai.room.broadcast({ t = "picked", id = message.id, by = player, kind = item.kind, count = count })
   elseif message.t == "chat" and type(message.text) == "string" then
     local text = string.sub(string.gsub(message.text, "%c", " "), 1, kChatLength)
 
     if #text > 0 then
-      anteiku.room.broadcast({ t = "chat", from = player, name = me.name, text = text })
+      ansekai.room.broadcast({ t = "chat", from = player, name = me.name, text = text })
     end
   end
 end)
 
 -- A player who leaves comes back where it stood
-anteiku.on("leave", function(ctx, player)
+ansekai.on("leave", function(ctx, player)
   local me = players[player]
 
   if me then
-    anteiku.data.set(player, "spot", { x = me.x, z = me.z })
+    ansekai.data.set(player, "spot", { x = me.x, z = me.z })
     players[player] = nil
-    anteiku.room.broadcast({ t = "left", id = player })
+    ansekai.room.broadcast({ t = "left", id = player })
   end
 end)
 
-anteiku.tick(function(ctx, seconds)
+ansekai.tick(function(ctx, seconds)
   clock += seconds
 
   for id, item in items do
     if item.back and item.back <= clock then
       item.back = nil
-      anteiku.room.broadcast({ t = "item", id = id, kind = item.kind, x = item.x, z = item.z })
+      ansekai.room.broadcast({ t = "item", id = id, kind = item.kind, x = item.x, z = item.z })
     end
   end
 
@@ -174,6 +174,6 @@ anteiku.tick(function(ctx, seconds)
       state[id] = { player.x, player.z, player.angle }
     end
 
-    anteiku.room.broadcast({ t = "state", p = state })
+    ansekai.room.broadcast({ t = "state", p = state })
   end
 end)

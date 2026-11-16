@@ -1,10 +1,10 @@
-import { AnteikuError, createClient } from "/dist/index.js";
+import { AnsekaiError, createClient } from "/dist/index.js";
 
 import { World } from "./world.js";
 
-// Everything that talks to Anteiku lives here, world.js only draws
-const settingsKey = "anteiku.isles";
-const characterKey = "anteiku.isles.character";
+// Everything that talks to Ansekai lives here, world.js only draws
+const settingsKey = "ansekai.isles";
+const characterKey = "ansekai.isles.character";
 const template = "isles"; // The room template in the panel
 const colors = ["#e8794a", "#e0b23c", "#5aa864", "#2f8fb3", "#7b6ad6", "#d65a8c", "#3b4a63"];
 
@@ -48,7 +48,7 @@ const problems = {
   network_error: "Can't reach the server.",
 };
 
-let anteiku = null;
+let ansekai = null;
 let world = null;
 let room = null;
 let region = "";
@@ -69,7 +69,7 @@ function say(text) {
 }
 
 function problemOf(error) {
-  return error instanceof AnteikuError ? (problems[error.code] ?? `Something went wrong: ${error.code}`) : "Something went wrong.";
+  return error instanceof AnsekaiError ? (problems[error.code] ?? `Something went wrong: ${error.code}`) : "Something went wrong.";
 }
 
 async function busy(button, work) {
@@ -131,9 +131,9 @@ function updatePeople() {
 
 // Connecting to a game, the key and the server stay on this device
 async function connect(settings) {
-  anteiku = createClient(settings);
+  ansekai = createClient(settings);
 
-  const player = await anteiku.auth.me();
+  const player = await ansekai.auth.me();
 
   if (player) {
     await pickCharacter(player);
@@ -150,7 +150,7 @@ async function pickCharacter(player) {
 
   // The closest region of the game, from a ping to a server of each
   try {
-    region = await anteiku.rooms.nearestRegion();
+    region = await ansekai.rooms.nearestRegion();
     page.where.textContent = `You'll land in ${region || "this server"}, the closest region to you.`;
   } catch (error) {
     page.where.textContent = problemOf(error);
@@ -178,9 +178,9 @@ function drawColors() {
 
 // The fullest isle of the region that still has room, a new one when there is none
 async function findIsle() {
-  const open = (await anteiku.rooms.list({ template, region })).filter((item) => item.players < item.maxPlayers).sort((first, second) => second.players - first.players);
+  const open = (await ansekai.rooms.list({ template, region })).filter((item) => item.players < item.maxPlayers).sort((first, second) => second.players - first.players);
 
-  return open[0] ?? (await anteiku.rooms.create(template, { region, data: { seed: 7 } }));
+  return open[0] ?? (await ansekai.rooms.create(template, { region, data: { seed: 7 } }));
 }
 
 async function setSail() {
@@ -188,7 +188,7 @@ async function setSail() {
 
   const isle = await findIsle();
 
-  room = await anteiku.rooms.join(isle.id);
+  room = await ansekai.rooms.join(isle.id);
   world ??= new World(document.querySelector("#view"), {
     move: (x, z, a) => room?.send({ t: "move", x, z, a }).catch(() => {}),
     pick: (id) => room?.send({ t: "pick", id }).catch(() => {}),
@@ -287,13 +287,13 @@ page.account.addEventListener("submit", (event) => {
   void busy(event.submitter ?? page.guest, async () => {
     const email = String(form.get("email"));
     const password = String(form.get("password"));
-    const player = register ? await anteiku.auth.register(email, password) : await anteiku.auth.login(email, password);
+    const player = register ? await ansekai.auth.register(email, password) : await ansekai.auth.login(email, password);
 
     await pickCharacter(player);
   });
 });
 
-page.guest.addEventListener("click", () => void busy(page.guest, async () => pickCharacter(await anteiku.auth.guest())));
+page.guest.addEventListener("click", () => void busy(page.guest, async () => pickCharacter(await ansekai.auth.guest())));
 
 page.character.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -302,7 +302,7 @@ page.character.addEventListener("submit", (event) => {
 });
 
 page.signOut.addEventListener("click", () => void busy(page.signOut, async () => {
-  await anteiku.auth.logout();
+  await ansekai.auth.logout();
   show("sign-in");
 }));
 

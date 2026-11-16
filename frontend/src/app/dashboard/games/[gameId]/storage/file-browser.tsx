@@ -44,7 +44,7 @@ const problems: Record<string, string> = {
 };
 
 const linkSeconds = 24 * 60 * 60;
-const fileDrag = "application/x-anteiku-file"; // A file row that moves to a folder, files from the computer carry Files instead
+const fileDrag = "application/x-ansekai-file"; // A file row that moves to a folder, files from the computer carry Files instead
 const doneShownMs = 2500;
 
 // A short label from the name, or from the type when the name has no extension

@@ -9,7 +9,7 @@ import { RealtimeBrowser } from "./realtime-browser";
 import { RealtimeSettings } from "./realtime-settings";
 
 export const metadata: Metadata = {
-  title: "Realtime Database · Anteiku",
+  title: "Realtime Database · Ansekai",
 };
 
 async function Realtime({ params }: { params: Promise<{ gameId: string }> }) {

@@ -1,19 +1,19 @@
-#include "anteiku/games/routes.hpp"
+#include "ansekai/games/routes.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/loops/loops.hpp"
-#include "anteiku/mail/mail.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/cache/cache.hpp"
-#include "anteiku/db/database.hpp"
-#include "anteiku/games/games.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/limits/limits.hpp"
-#include "anteiku/network/homes.hpp"
-#include "anteiku/site/site.hpp"
-#include "anteiku/players/players.hpp"
-#include "anteiku/players/stopped.hpp"
-#include "anteiku/players/tokens.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/loops/loops.hpp"
+#include "ansekai/mail/mail.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/cache/cache.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/games/games.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/limits/limits.hpp"
+#include "ansekai/network/homes.hpp"
+#include "ansekai/site/site.hpp"
+#include "ansekai/players/players.hpp"
+#include "ansekai/players/stopped.hpp"
+#include "ansekai/players/tokens.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -26,15 +26,15 @@
 /**
  * Usings
  */
-using anteiku::games::ChangePlan;
-using anteiku::games::CreateGame;
-using anteiku::games::Game;
-using anteiku::games::GameDetail;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
+using ansekai::games::ChangePlan;
+using ansekai::games::CreateGame;
+using ansekai::games::Game;
+using ansekai::games::GameDetail;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
 using json = nlohmann::json;
 
 /**
@@ -55,10 +55,10 @@ namespace
     // Down means that gossip lost the home of the game, its pages wait until it comes back
     json game_json(const Game &game)
     {
-        bool remote = !game.home.empty() && game.home != anteiku::site::settings()->node_name;
+        bool remote = !game.home.empty() && game.home != ansekai::site::settings()->node_name;
 
         return {{"id", game.id}, {"name", game.name}, {"createdAt", game.created_at}, {"region", game.region},
-                {"pending", game.state == "pending"}, {"down", remote && anteiku::network::homes::down(game.home)}};
+                {"pending", game.state == "pending"}, {"down", remote && ansekai::network::homes::down(game.home)}};
     }
 
     // A bad id can't reach the database, it would fail as a wrong type there
@@ -104,7 +104,7 @@ namespace
 
     Response list(const Request &request)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -113,7 +113,7 @@ namespace
 
         json games = json::array();
 
-        for (const Game &game : anteiku::games::list_games(anteiku::db::thread_connection(), user->id))
+        for (const Game &game : ansekai::games::list_games(ansekai::db::thread_connection(), user->id))
         {
             games.push_back(game_json(game));
         }
@@ -124,11 +124,11 @@ namespace
     // How players of a game sign in or keep their tokens changed, the owner hears it
     void tell_security_change(const std::string &user_id, const std::string &game_id, json values)
     {
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto rows = database.query("SELECT name FROM games WHERE id = $1", {game_id});
 
         values["game"] = rows.empty() ? "" : *rows.front()[0];
-        anteiku::mail::send_to_user(database, user_id, anteiku::mail::templates::kSecurityChanged, values);
+        ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kSecurityChanged, values);
     }
 
     std::string plan_name(std::string id)
@@ -145,12 +145,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -165,8 +165,8 @@ namespace
         }
 
         // The region is picked once, the game stays on a server of it for life
-        auto &database = anteiku::db::thread_connection();
-        auto home = anteiku::network::homes::place(database, text_field(body, "region"));
+        auto &database = ansekai::db::thread_connection();
+        auto home = ansekai::network::homes::place(database, text_field(body, "region"));
 
         if (!home)
         {
@@ -174,9 +174,9 @@ namespace
         }
 
         Game game;
-        anteiku::db::Transaction transaction(database);
+        ansekai::db::Transaction transaction(database);
 
-        switch (anteiku::games::create_game(database, user->id, name, game))
+        switch (ansekai::games::create_game(database, user->id, name, game))
         {
         case CreateGame::NameTaken:
             return error_response(409, "name_taken");
@@ -186,7 +186,7 @@ namespace
             break;
         }
 
-        bool remote = home->name != anteiku::site::settings()->node_name;
+        bool remote = home->name != ansekai::site::settings()->node_name;
 
         game.home = home->name;
         game.region = home->region;
@@ -197,12 +197,12 @@ namespace
         transaction.commit();
 
         // A home that doesn't answer leaves the game pending, the main tries again for a while and drops it if it never comes
-        if (remote && !anteiku::network::homes::open_remote(database, home->name, game.id))
+        if (remote && !ansekai::network::homes::open_remote(database, home->name, game.id))
         {
             game.state = "ready";
         }
 
-        anteiku::mail::send_to_user(database, user->id, anteiku::mail::templates::kGameCreated, {{"game", game.name}, {"region", game.region}});
+        ansekai::mail::send_to_user(database, user->id, ansekai::mail::templates::kGameCreated, {{"game", game.name}, {"region", game.region}});
 
         return {.status = game.state == "ready" ? 201 : 202, .body = json{{"game", game_json(game)}}.dump()};
     }
@@ -210,7 +210,7 @@ namespace
 
     Response detail(const Request &request)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -218,23 +218,23 @@ namespace
         }
 
         std::string id = request.query_value("id");
-        auto game = is_uuid(id) ? anteiku::games::find_game(anteiku::db::thread_connection(), user->id, id) : std::nullopt;
+        auto game = is_uuid(id) ? ansekai::games::find_game(ansekai::db::thread_connection(), user->id, id) : std::nullopt;
 
         if (!game)
         {
             return error_response(404, "game_not_found");
         }
 
-        json auth = anteiku::games::module_json(game->auth);
+        json auth = ansekai::games::module_json(game->auth);
 
         auth["token"] = {{"type", game->token_type}, {"days", game->token_days}, {"publicKey", game->token_public_key}};
 
         json body = {{"id", game->id},
                      {"name", game->name},
                      {"createdAt", game->created_at},
-                     {"region", *anteiku::db::thread_connection().query("SELECT region FROM games WHERE id = $1", {game->id}).front()[0]},
+                     {"region", *ansekai::db::thread_connection().query("SELECT region FROM games WHERE id = $1", {game->id}).front()[0]},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", auth}, {"data", anteiku::games::module_json(game->data)}, {"realtime", anteiku::games::module_json(game->realtime)}, {"plugins", anteiku::games::module_json(game->plugins)}, {"storage", anteiku::games::module_json(game->storage)}, {"cache", anteiku::games::module_json(game->cache)}}},
+                     {"modules", {{"auth", auth}, {"data", ansekai::games::module_json(game->data)}, {"realtime", ansekai::games::module_json(game->realtime)}, {"plugins", ansekai::games::module_json(game->plugins)}, {"storage", ansekai::games::module_json(game->storage)}, {"cache", ansekai::games::module_json(game->cache)}}},
                      {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}}},
                      {"sdks", game->sdks}};
 
@@ -247,12 +247,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -260,8 +260,8 @@ namespace
         }
 
         std::string id = text_field(body, "gameId");
-        auto &database = anteiku::db::thread_connection();
-        auto rows = is_uuid(id) ? database.query("SELECT name, home FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {id, user->id}) : anteiku::db::Rows{};
+        auto &database = ansekai::db::thread_connection();
+        auto rows = is_uuid(id) ? database.query("SELECT name, home FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {id, user->id}) : ansekai::db::Rows{};
 
         if (rows.empty())
         {
@@ -275,7 +275,7 @@ namespace
         }
 
         const std::string &home = *rows.front()[1];
-        bool remote = !home.empty() && home != anteiku::site::settings()->node_name;
+        bool remote = !home.empty() && home != ansekai::site::settings()->node_name;
         auto deleted = database.query("UPDATE games SET deleted_at = now(), home_stopped = $2 WHERE id = $1 "
                                       "RETURNING to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), "
                                       "to_char((deleted_at + interval '60 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
@@ -283,16 +283,16 @@ namespace
 
         if (remote)
         {
-            anteiku::network::homes::stop_remote(database, home, id, user->id);
+            ansekai::network::homes::stop_remote(database, home, id, user->id);
         }
         else
         {
-            anteiku::loops::stop_game(id);
-            anteiku::players::stop_clients(id);
-            anteiku::cache::drop_game(id);
+            ansekai::loops::stop_game(id);
+            ansekai::players::stop_clients(id);
+            ansekai::cache::drop_game(id);
         }
 
-        anteiku::mail::send_to_user(database, user->id, anteiku::mail::templates::kGameDeleted, {{"game", *rows.front()[0]}, {"purge", deleted.front()[1]->substr(0, 10)}});
+        ansekai::mail::send_to_user(database, user->id, ansekai::mail::templates::kGameDeleted, {{"game", *rows.front()[0]}, {"purge", deleted.front()[1]->substr(0, 10)}});
 
         return {.body = json{{"deletedAt", *deleted.front()[0]}, {"purgeAt", *deleted.front()[1]}}.dump()};
     }
@@ -301,12 +301,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -324,27 +324,27 @@ namespace
         auto exclusive_in = body.find("exclusiveIn");
         auto browser = body.find("browser");
 
-        if (!anteiku::games::known_module(module) && !(is_uuid(id) && anteiku::games::module_in_game(anteiku::db::thread_connection(), id, module)))
+        if (!ansekai::games::known_module(module) && !(is_uuid(id) && ansekai::games::module_in_game(ansekai::db::thread_connection(), id, module)))
         {
             return error_response(400, "invalid_module");
         }
 
-        if (!anteiku::games::known_mode(mode))
+        if (!ansekai::games::known_mode(mode))
         {
             return error_response(400, "invalid_mode");
         }
 
-        if (!anteiku::games::allowed_delivery(module, delivery))
+        if (!ansekai::games::allowed_delivery(module, delivery))
         {
             return error_response(400, "invalid_delivery");
         }
 
-        if (!anteiku::games::known_encryption(encryption))
+        if (!ansekai::games::known_encryption(encryption))
         {
             return error_response(400, "invalid_encryption");
         }
 
-        if (!anteiku::games::known_key_exchange(key_exchange))
+        if (!ansekai::games::known_key_exchange(key_exchange))
         {
             return error_response(400, "invalid_key_exchange");
         }
@@ -377,7 +377,7 @@ namespace
                 asked.push_back(item.is_string() ? item.get<std::string>() : "");
             }
 
-            browser_modes = anteiku::games::browser_modes_of(asked);
+            browser_modes = ansekai::games::browser_modes_of(asked);
 
             if (browser_modes.empty())
             {
@@ -392,7 +392,7 @@ namespace
             exclusive_change = !exclusive->get<bool>() ? -1 : exclusive_in == body.end() ? 0 : static_cast<int>(exclusive_in->get<int64_t>());
         }
 
-        if (!is_uuid(id) || !anteiku::games::set_module(anteiku::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange, sdk_access == body.end() || sdk_access->get<bool>(),
+        if (!is_uuid(id) || !ansekai::games::set_module(ansekai::db::thread_connection(), user->id, id, module, mode, delivery, encryption, key_exchange, sdk_access == body.end() || sdk_access->get<bool>(),
                                                                     exclusive_change, browser_modes))
         {
             return error_response(404, "game_not_found");
@@ -405,12 +405,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -421,17 +421,17 @@ namespace
         std::string module = text_field(body, "module");
         auto limits = body.find("limits");
 
-        if (!anteiku::games::known_module(module) && !(is_uuid(id) && anteiku::games::module_in_game(anteiku::db::thread_connection(), id, module)))
+        if (!ansekai::games::known_module(module) && !(is_uuid(id) && ansekai::games::module_in_game(ansekai::db::thread_connection(), id, module)))
         {
             return error_response(400, "invalid_module");
         }
 
-        if (limits == body.end() || !anteiku::limits::parse_policy(*limits))
+        if (limits == body.end() || !ansekai::limits::parse_policy(*limits))
         {
             return error_response(400, "invalid_limits");
         }
 
-        if (!is_uuid(id) || !anteiku::games::set_module_limits(anteiku::db::thread_connection(), user->id, id, module, limits->dump()))
+        if (!is_uuid(id) || !ansekai::games::set_module_limits(ansekai::db::thread_connection(), user->id, id, module, limits->dump()))
         {
             return error_response(404, "game_not_found");
         }
@@ -441,7 +441,7 @@ namespace
 
     Response player_list(const Request &request)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -449,9 +449,9 @@ namespace
         }
 
         std::string id = request.query_value("id");
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
-        if (!is_uuid(id) || !anteiku::games::find_game(database, user->id, id))
+        if (!is_uuid(id) || !ansekai::games::find_game(database, user->id, id))
         {
             return error_response(404, "game_not_found");
         }
@@ -466,7 +466,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        auto page = anteiku::players::list_players(database, id, search, (page_number - 1) * kPlayersPerPage, kPlayersPerPage);
+        auto page = ansekai::players::list_players(database, id, search, (page_number - 1) * kPlayersPerPage, kPlayersPerPage);
 
         json rows = json::array();
 
@@ -489,16 +489,16 @@ namespace
     }
 
     // The three actions on a player share these checks, only the owner of the game reaches them
-    Response player_action(const Request &request, const std::function<bool(anteiku::db::Database &, const std::string &, const std::string &, const json &)> &run)
+    Response player_action(const Request &request, const std::function<bool(ansekai::db::Database &, const std::string &, const std::string &, const json &)> &run)
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -507,9 +507,9 @@ namespace
 
         std::string game = text_field(body, "gameId");
         std::string player = text_field(body, "playerId");
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
-        if (!is_uuid(game) || !anteiku::games::find_game(database, user->id, game))
+        if (!is_uuid(game) || !ansekai::games::find_game(database, user->id, game))
         {
             return error_response(404, "game_not_found");
         }
@@ -532,9 +532,9 @@ namespace
             return error_response(400, "invalid_password");
         }
 
-        return player_action(request, [&password](anteiku::db::Database &database, const std::string &game, const std::string &player, const json &)
+        return player_action(request, [&password](ansekai::db::Database &database, const std::string &game, const std::string &player, const json &)
         {
-            return anteiku::players::reset_password(database, game, player, password);
+            return ansekai::players::reset_password(database, game, player, password);
         });
     }
 
@@ -542,12 +542,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -558,12 +558,12 @@ namespace
         std::string type = text_field(body, "type");
         auto days = body.find("days");
 
-        if (!anteiku::players::known_token_type(type) || days == body.end() || !days->is_number_integer() || *days < 0 || *days > kMaxTokenDays)
+        if (!ansekai::players::known_token_type(type) || days == body.end() || !days->is_number_integer() || *days < 0 || *days > kMaxTokenDays)
         {
             return error_response(400, "invalid_token_settings");
         }
 
-        if (!is_uuid(id) || !anteiku::games::set_token_settings(anteiku::db::thread_connection(), user->id, id, type, days->get<int>()))
+        if (!is_uuid(id) || !ansekai::games::set_token_settings(ansekai::db::thread_connection(), user->id, id, type, days->get<int>()))
         {
             return error_response(404, "game_not_found");
         }
@@ -577,12 +577,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -593,12 +593,12 @@ namespace
         std::string method = text_field(body, "method");
         auto enabled = body.find("enabled");
 
-        if (!anteiku::games::known_auth_method(method) || enabled == body.end() || !enabled->is_boolean())
+        if (!ansekai::games::known_auth_method(method) || enabled == body.end() || !enabled->is_boolean())
         {
             return error_response(400, "invalid_method");
         }
 
-        if (!is_uuid(id) || !anteiku::games::set_auth_method(anteiku::db::thread_connection(), user->id, id, method, enabled->get<bool>()))
+        if (!is_uuid(id) || !ansekai::games::set_auth_method(ansekai::db::thread_connection(), user->id, id, method, enabled->get<bool>()))
         {
             return error_response(404, "game_not_found");
         }
@@ -612,12 +612,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -634,7 +634,7 @@ namespace
 
         for (const json &sdk : *sdks)
         {
-            if (!sdk.is_string() || !anteiku::games::known_sdk(sdk.get<std::string>()))
+            if (!sdk.is_string() || !ansekai::games::known_sdk(sdk.get<std::string>()))
             {
                 return error_response(400, "invalid_sdks");
             }
@@ -647,7 +647,7 @@ namespace
 
         std::string id = text_field(body, "gameId");
 
-        if (!is_uuid(id) || !anteiku::games::set_sdks(anteiku::db::thread_connection(), user->id, id, chosen))
+        if (!is_uuid(id) || !ansekai::games::set_sdks(ansekai::db::thread_connection(), user->id, id, chosen))
         {
             return error_response(404, "game_not_found");
         }
@@ -659,12 +659,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -673,33 +673,33 @@ namespace
 
         std::string plan = text_field(body, "plan");
 
-        if (!anteiku::auth::choosable_plan(plan))
+        if (!ansekai::auth::choosable_plan(plan))
         {
             return error_response(400, "invalid_plan");
         }
 
         // Everyone has every limit lifted, there is nothing to change
-        if (anteiku::auth::everyone_unlimited())
+        if (ansekai::auth::everyone_unlimited())
         {
             return error_response(403, "plans_off");
         }
 
         // A plan that costs more is bought on the payment page, only a cheaper one changes here
-        if (anteiku::auth::find_plan(plan)->dollars > anteiku::auth::find_plan(user->plan)->dollars)
+        if (ansekai::auth::find_plan(plan)->dollars > ansekai::auth::find_plan(user->plan)->dollars)
         {
             return error_response(402, "payment_required");
         }
 
-        ChangePlan result = anteiku::games::change_plan(anteiku::db::thread_connection(), user->id, plan);
+        ChangePlan result = ansekai::games::change_plan(ansekai::db::thread_connection(), user->id, plan);
 
         if (result != ChangePlan::Done)
         {
             return error_response(409, result == ChangePlan::TooManyGames ? "too_many_games" : "too_much_data");
         }
 
-        anteiku::loops::apply_plan(user->id);
-        anteiku::network::homes::push_user(anteiku::db::thread_connection(), user->id);
-        anteiku::mail::send_to_user(anteiku::db::thread_connection(), user->id, anteiku::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
+        ansekai::loops::apply_plan(user->id);
+        ansekai::network::homes::push_user(ansekai::db::thread_connection(), user->id);
+        ansekai::mail::send_to_user(ansekai::db::thread_connection(), user->id, ansekai::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
 
         return {.body = json{{"plan", plan}}.dump()};
     }
@@ -708,7 +708,7 @@ namespace
 /**
  * Get the settings of a module as the panel sees them
  */
-json anteiku::games::module_json(const anteiku::games::ModuleConfig &config)
+json ansekai::games::module_json(const ansekai::games::ModuleConfig &config)
 {
     return {{"mode", config.mode},
             {"delivery", config.delivery},
@@ -725,7 +725,7 @@ json anteiku::games::module_json(const anteiku::games::ModuleConfig &config)
 /**
  * Add the routes of /api/games, /api/game and /api/plan
  */
-void anteiku::games::add_routes(Router &router)
+void ansekai::games::add_routes(Router &router)
 {
     router.add("GET", "/api/games", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/games", [](const Request &request) { return create(request); }, RouteMode::Blocking);
@@ -737,16 +737,16 @@ void anteiku::games::add_routes(Router &router)
     router.add("POST", "/api/game/limits", [](const Request &request) { return change_limits(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/player/delete", [](const Request &request)
     {
-        return player_action(request, [](anteiku::db::Database &database, const std::string &game, const std::string &player, const json &)
+        return player_action(request, [](ansekai::db::Database &database, const std::string &game, const std::string &player, const json &)
         {
-            return anteiku::players::delete_player(database, game, player);
+            return ansekai::players::delete_player(database, game, player);
         });
     }, RouteMode::Blocking);
     router.add("POST", "/api/game/player/reset-sessions", [](const Request &request)
     {
-        return player_action(request, [](anteiku::db::Database &database, const std::string &game, const std::string &player, const json &)
+        return player_action(request, [](ansekai::db::Database &database, const std::string &game, const std::string &player, const json &)
         {
-            return anteiku::players::reset_sessions(database, game, player);
+            return ansekai::players::reset_sessions(database, game, player);
         });
     }, RouteMode::Blocking);
     router.add("POST", "/api/game/player/reset-password", [](const Request &request) { return change_player_password(request); }, RouteMode::Blocking);

@@ -57,14 +57,14 @@ export const launchNight = [3, 4, 6, 9, 14, 62, 148, 236, 301, 352, 389, 412, 40
 export const codeSamples = [
   {
     label: "TypeScript",
-    code: `import { createClient } from "@anteiku/web";
+    code: `import { createClient } from "@ansekai/web";
 
-const anteiku = createClient({ url, gameKey });
-await anteiku.auth.login(email, password);
+const ansekai = createClient({ url, gameKey });
+await ansekai.auth.login(email, password);
 
 // Wait in the closest region until a room opens
-const info = await anteiku.rooms.match("duel");
-const room = await anteiku.rooms.join(info.id);
+const info = await ansekai.rooms.match("duel");
+const room = await ansekai.rooms.join(info.id);
 
 room.on("state", () => draw(room.state));
 
@@ -81,24 +81,24 @@ function frame() {
   {
     label: "Luau",
     code: `-- The room runs on the server, next to its players
-anteiku.on("join", function(ctx, player)
-  anteiku.room.state.set("players/" .. player, {
+ansekai.on("join", function(ctx, player)
+  ansekai.room.state.set("players/" .. player, {
     hp = 100,
     at = vector.create(0, 0, 0),
   })
 end)
 
-anteiku.on("message", function(ctx, player, input)
-  local me = anteiku.room.state.get("players/" .. player)
+ansekai.on("message", function(ctx, player, input)
+  local me = ansekai.room.state.get("players/" .. player)
   local aim = input.aim
 
   if input.fire then
     -- The moment the player saw, not now
-    local hit = anteiku.history.raycast(input.at, me.at,
+    local hit = ansekai.history.raycast(input.at, me.at,
       vector.create(aim.x, aim.y, aim.z), 200, { player = player })
 
     if hit and hit.part == "head" then
-      anteiku.room.broadcast({ headshot = hit.id, by = player })
+      ansekai.room.broadcast({ headshot = hit.id, by = player })
     end
   end
 end)`,

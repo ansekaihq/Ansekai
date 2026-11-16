@@ -1,4 +1,4 @@
-import { AnteikuError } from "/dist/index.js";
+import { AnsekaiError } from "/dist/index.js";
 
 import { busy, element, log, say } from "./ui.js";
 
@@ -16,7 +16,7 @@ const page = {
 
 const portraitKey = "portrait"; // A Player Data key that keeps the id of the picture
 
-let anteiku = null;
+let ansekai = null;
 let folder = "";
 
 function size(bytes) {
@@ -29,21 +29,21 @@ function showPortrait(id) {
   page.portraitEmpty.hidden = Boolean(id);
 
   if (id) {
-    page.portrait.src = `${anteiku.storage.publicUrl(id)}&v=${Date.now()}`;
+    page.portrait.src = `${ansekai.storage.publicUrl(id)}&v=${Date.now()}`;
   }
 }
 
 async function choosePortrait(file) {
-  const saved = await anteiku.data.get(portraitKey);
+  const saved = await ansekai.data.get(portraitKey);
   const id = typeof saved?.value === "string" ? saved.value : null;
 
   // The same id stays, so every place that shows the portrait keeps working
   const stored = id
-    ? await anteiku.storage.replace(id, file, { name: file.name })
-    : await anteiku.storage.upload(file, { name: file.name, folder: "portraits", access: "public" });
+    ? await ansekai.storage.replace(id, file, { name: file.name })
+    : await ansekai.storage.upload(file, { name: file.name, folder: "portraits", access: "public" });
 
   if (!id) {
-    await anteiku.data.set(portraitKey, stored.id);
+    await ansekai.data.set(portraitKey, stored.id);
     log(`data.set("${portraitKey}", "${stored.id}")`);
   }
 
@@ -54,20 +54,20 @@ async function choosePortrait(file) {
 
 async function openFile(file) {
   // A private file needs a link with a signature, it works in a new tab for an hour
-  const url = await anteiku.storage.url(file.id, { expiresIn: 3600 });
+  const url = await ansekai.storage.url(file.id, { expiresIn: 3600 });
 
   log(`storage.url("${file.id}")`);
   window.open(url, "_blank", "noopener");
 }
 
 async function removeFile(file) {
-  await anteiku.storage.delete(file.id);
+  await ansekai.storage.delete(file.id);
   log(`storage.delete("${file.id}")`);
 
-  const saved = await anteiku.data.get(portraitKey);
+  const saved = await ansekai.data.get(portraitKey);
 
   if (saved?.value === file.id) {
-    await anteiku.data.delete(portraitKey);
+    await ansekai.data.delete(portraitKey);
     showPortrait(null);
   }
 
@@ -75,7 +75,7 @@ async function removeFile(file) {
 }
 
 export async function loadFiles() {
-  const page_ = await anteiku.storage.list({ folder });
+  const page_ = await ansekai.storage.list({ folder });
 
   page.folder.textContent = folder ? `/${folder}` : "/";
   page.files.replaceChildren();
@@ -123,14 +123,14 @@ export async function loadFiles() {
 }
 
 export async function loadStorage() {
-  const saved = await anteiku.data.get(portraitKey);
+  const saved = await ansekai.data.get(portraitKey);
 
   showPortrait(typeof saved?.value === "string" ? saved.value : null);
   await loadFiles();
 }
 
 export function startStorage(client) {
-  anteiku = client;
+  ansekai = client;
 
   page.portraitButton.addEventListener("click", () => page.portraitInput.click());
   page.portraitInput.addEventListener("change", () => {
@@ -151,13 +151,13 @@ export function startStorage(client) {
 
     busy(page.fileSave, async () => {
       try {
-        const stored = await anteiku.storage.upload(form.text.value, { name: `${form.name.value}.txt`, folder, access: form.shared.checked ? "players" : "private" });
+        const stored = await ansekai.storage.upload(form.text.value, { name: `${form.name.value}.txt`, folder, access: form.shared.checked ? "players" : "private" });
 
         log(`storage.upload("${stored.name}") gave ${stored.id}`);
         page.fileForm.reset();
         await loadFiles();
       } catch (error) {
-        if (error instanceof AnteikuError && error.code === "uploads_disabled") {
+        if (error instanceof AnsekaiError && error.code === "uploads_disabled") {
           say("Players can't upload in this game, turn uploads on in the Storage settings.", "bad");
           return;
         }

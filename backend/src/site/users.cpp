@@ -1,12 +1,12 @@
-#include "anteiku/site/site.hpp"
+#include "ansekai/site/site.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/games/games.hpp"
-#include "anteiku/loops/loops.hpp"
-#include "anteiku/mail/mail.hpp"
-#include "anteiku/network/homes.hpp"
-#include "anteiku/players/stopped.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/games/games.hpp"
+#include "ansekai/loops/loops.hpp"
+#include "ansekai/mail/mail.hpp"
+#include "ansekai/network/homes.hpp"
+#include "ansekai/players/stopped.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -16,11 +16,11 @@
 /**
  * Usings
  */
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
 using json = nlohmann::json;
 
 /**
@@ -30,19 +30,19 @@ constexpr int kUsersPerPage = 50;
 constexpr int kMaxHoldDays = 3650;
 constexpr std::size_t kMaxReason = 300;
 
-#define ANTEIKU_ISO(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+#define ANSEKAI_ISO(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
 // Columns of a row of the list, the counts leave deleted games apart
-#define ANTEIKU_USER_ROW                                                                                                                   \
-    "u.id, COALESCE(u.email, ''), u.display_name, COALESCE(u.username, ''), u.plan, u.is_admin, " ANTEIKU_ISO("u.created_at") ", "       \
+#define ANSEKAI_USER_ROW                                                                                                                   \
+    "u.id, COALESCE(u.email, ''), u.display_name, COALESCE(u.username, ''), u.plan, u.is_admin, " ANSEKAI_ISO("u.created_at") ", "       \
     "CASE WHEN u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now()) THEN u.status ELSE 'active' END, "            \
-    "COALESCE(" ANTEIKU_ISO("u.status_until") ", ''), u.status_reason, "                                                                \
+    "COALESCE(" ANSEKAI_ISO("u.status_until") ", ''), u.status_reason, "                                                                \
     "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NULL), "                                                \
     "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NOT NULL)"
 
 namespace
 {
-    json user_row(const anteiku::db::Row &row)
+    json user_row(const ansekai::db::Row &row)
     {
         return {{"id", *row[0]},
                 {"email", *row[1]},
@@ -61,18 +61,18 @@ namespace
     // Every account with its games, newest first, a word looks in emails, names and usernames
     Response list(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         std::string search = request.query_value("search");
         int page = std::max(0, std::atoi(request.query_value("page").c_str()));
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         std::string where = "WHERE $1 = '' OR u.email ILIKE '%' || $1 || '%' OR u.display_name ILIKE '%' || $1 || '%' OR u.username ILIKE '%' || $1 || '%'";
         json users = json::array();
 
-        for (const auto &row : database.query("SELECT " ANTEIKU_USER_ROW " FROM users u " + where + " ORDER BY u.created_at DESC LIMIT $2 OFFSET $3",
+        for (const auto &row : database.query("SELECT " ANSEKAI_USER_ROW " FROM users u " + where + " ORDER BY u.created_at DESC LIMIT $2 OFFSET $3",
                                               {search, std::to_string(kUsersPerPage), std::to_string(page * kUsersPerPage)}))
         {
             users.push_back(user_row(row));
@@ -98,14 +98,14 @@ namespace
     // A suspended account looks at its panel and changes nothing, a banned one can't sign in, the games of both stop everywhere
     Response hold(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("status") ||
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("status") ||
             !body["status"].is_string())
         {
             return error_response(400, "invalid_request");
@@ -122,7 +122,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto target = database.query("SELECT is_admin FROM users WHERE id::text = $1", {user});
 
         if (target.empty())
@@ -150,75 +150,75 @@ namespace
         // Games here stop now, the homes of the others hear it with the account, a home that is down hears it with the next change
         if (status != "active")
         {
-            anteiku::loops::stop_games_of(user);
+            ansekai::loops::stop_games_of(user);
         }
 
-        anteiku::players::follow_hold(database, user);
+        ansekai::players::follow_hold(database, user);
 
-        anteiku::network::homes::push_user(database, user);
+        ansekai::network::homes::push_user(database, user);
 
         // The owner learns why its games stopped, and when they run again
         if (status != "active")
         {
             auto until = database.query("SELECT COALESCE(to_char(status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '') FROM users WHERE id::text = $1", {user});
 
-            anteiku::mail::send_to_user(database, user, anteiku::mail::templates::kAccountHeld, {{"status", status}, {"until", *until.front()[0]}, {"reason", reason}});
+            ansekai::mail::send_to_user(database, user, ansekai::mail::templates::kAccountHeld, {{"status", status}, {"until", *until.front()[0]}, {"reason", reason}});
         }
         else if (was_held)
         {
-            anteiku::mail::send_to_user(database, user, anteiku::mail::templates::kAccountReleased);
+            ansekai::mail::send_to_user(database, user, ansekai::mail::templates::kAccountReleased);
         }
 
-        return {.body = json{{"user", user_row(database.query("SELECT " ANTEIKU_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
+        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
     }
 
     // The admin gives an account a plan without paying, until payments are connected this is how a plan grows
     Response give_plan(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("plan") ||
-            !body["plan"].is_string() || !anteiku::auth::choosable_plan(body["plan"].get<std::string>()))
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("plan") ||
+            !body["plan"].is_string() || !ansekai::auth::choosable_plan(body["plan"].get<std::string>()))
         {
             return error_response(400, "invalid_request");
         }
 
         std::string user = body["userId"].get<std::string>();
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         if (database.query("SELECT 1 FROM users WHERE id::text = $1", {user}).empty())
         {
             return error_response(404, "user_not_found");
         }
 
-        auto result = anteiku::games::change_plan(database, user, body["plan"].get<std::string>());
+        auto result = ansekai::games::change_plan(database, user, body["plan"].get<std::string>());
 
-        if (result != anteiku::games::ChangePlan::Done)
+        if (result != ansekai::games::ChangePlan::Done)
         {
-            return error_response(409, result == anteiku::games::ChangePlan::TooManyGames ? "too_many_games" : "too_much_data");
+            return error_response(409, result == ansekai::games::ChangePlan::TooManyGames ? "too_many_games" : "too_much_data");
         }
 
-        anteiku::loops::apply_plan(user);
-        anteiku::network::homes::push_user(database, user);
+        ansekai::loops::apply_plan(user);
+        ansekai::network::homes::push_user(database, user);
 
         std::string plan = body["plan"].get<std::string>();
 
         plan[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(plan[0])));
-        anteiku::mail::send_to_user(database, user, anteiku::mail::templates::kPlanChanged, {{"plan", plan}});
+        ansekai::mail::send_to_user(database, user, ansekai::mail::templates::kPlanChanged, {{"plan", plan}});
 
-        return {.body = json{{"user", user_row(database.query("SELECT " ANTEIKU_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
+        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
     }
 } // namespace
 
 /**
  * Add the routes of the accounts on the admin side
  */
-void anteiku::site::add_user_routes(Router &router)
+void ansekai::site::add_user_routes(Router &router)
 {
     router.add("GET", "/api/admin/users", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/users/hold", [](const Request &request) { return hold(request); }, RouteMode::Blocking);

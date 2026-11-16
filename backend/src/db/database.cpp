@@ -1,4 +1,4 @@
-#include "anteiku/db/database.hpp"
+#include "ansekai/db/database.hpp"
 
 #include <libpq-fe.h>
 
@@ -9,11 +9,11 @@
 /**
  * Usings
  */
-using Database = anteiku::db::Database;
-using DatabaseError = anteiku::db::DatabaseError;
-using Transaction = anteiku::db::Transaction;
-using Rows = anteiku::db::Rows;
-using Value = anteiku::db::Value;
+using Database = ansekai::db::Database;
+using DatabaseError = ansekai::db::DatabaseError;
+using Transaction = ansekai::db::Transaction;
+using Rows = ansekai::db::Rows;
+using Value = ansekai::db::Value;
 
 /**
  * Constants
@@ -141,7 +141,7 @@ void Database::execute(std::string_view sql)
 /**
  * Set the address of the thread connections
  */
-void anteiku::db::configure(std::string url)
+void ansekai::db::configure(std::string url)
 {
     g_url = std::move(url);
 }
@@ -151,7 +151,7 @@ void anteiku::db::configure(std::string url)
  */
 Transaction::Transaction(Database &database) : database_(database), depth_(database.transaction_depth)
 {
-    database_.execute(depth_ == 0 ? "BEGIN" : std::format("SAVEPOINT anteiku_{}", depth_));
+    database_.execute(depth_ == 0 ? "BEGIN" : std::format("SAVEPOINT ansekai_{}", depth_));
     database_.transaction_depth++;
 }
 
@@ -170,7 +170,7 @@ Transaction::~Transaction()
     // A lost connection undoes the work by itself
     try
     {
-        database_.execute(depth_ == 0 ? "ROLLBACK" : std::format("ROLLBACK TO SAVEPOINT anteiku_{}", depth_));
+        database_.execute(depth_ == 0 ? "ROLLBACK" : std::format("ROLLBACK TO SAVEPOINT ansekai_{}", depth_));
     }
     catch (const DatabaseError &)
     {
@@ -182,7 +182,7 @@ Transaction::~Transaction()
  */
 void Transaction::commit()
 {
-    database_.execute(depth_ == 0 ? "COMMIT" : std::format("RELEASE SAVEPOINT anteiku_{}", depth_));
+    database_.execute(depth_ == 0 ? "COMMIT" : std::format("RELEASE SAVEPOINT ansekai_{}", depth_));
     database_.transaction_depth--;
     finished_ = true;
 }
@@ -190,7 +190,7 @@ void Transaction::commit()
 /**
  * Get the connection of this thread
  */
-Database &anteiku::db::thread_connection()
+Database &ansekai::db::thread_connection()
 {
     // PostgreSQL can restart while the server runs
     if (t_connection && PQstatus(t_raw_connection) != CONNECTION_OK)

@@ -9,7 +9,7 @@ import { FileBrowser } from "./file-browser";
 import { StorageSettings } from "./storage-settings";
 
 export const metadata: Metadata = {
-  title: "Storage · Anteiku",
+  title: "Storage · Ansekai",
 };
 
 async function Storage({ params }: { params: Promise<{ gameId: string }> }) {

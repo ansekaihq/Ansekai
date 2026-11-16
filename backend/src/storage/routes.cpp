@@ -1,20 +1,20 @@
-#include "anteiku/storage/routes.hpp"
+#include "ansekai/storage/routes.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/core/thread_pool.hpp"
-#include "anteiku/db/database.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/network/homes.hpp"
-#include "anteiku/network/network.hpp"
-#include "anteiku/players/routes.hpp"
-#include "anteiku/site/site.hpp"
-#include "anteiku/storage/storage.hpp"
-#include "anteiku/usage/cpu.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/core/thread_pool.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/network/homes.hpp"
+#include "ansekai/network/network.hpp"
+#include "ansekai/players/routes.hpp"
+#include "ansekai/site/site.hpp"
+#include "ansekai/storage/storage.hpp"
+#include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/usage.hpp"
 
-#include "kagune/kagune.hpp"
-#include "kakuhou/kakuhou.hpp"
+#include "tsunagi/tsunagi.hpp"
+#include "kura/kura.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -29,21 +29,21 @@
 /**
  * Usings
  */
-using anteiku::http::error_response;
-using anteiku::http::Exchange;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::http::StreamContext;
-using anteiku::players::GameAccess;
-using anteiku::players::Player;
-using anteiku::players::SessionState;
-using anteiku::storage::Commit;
-using anteiku::storage::File;
-using anteiku::storage::Folder;
-using anteiku::storage::NewFile;
-using anteiku::storage::Settings;
+using ansekai::http::error_response;
+using ansekai::http::Exchange;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::http::StreamContext;
+using ansekai::players::GameAccess;
+using ansekai::players::Player;
+using ansekai::players::SessionState;
+using ansekai::storage::Commit;
+using ansekai::storage::File;
+using ansekai::storage::Folder;
+using ansekai::storage::NewFile;
+using ansekai::storage::Settings;
 using json = nlohmann::json;
 
 /**
@@ -119,7 +119,7 @@ namespace
 
         Player found;
 
-        switch (anteiku::players::session_player(anteiku::db::thread_connection(), game_id, token, found))
+        switch (ansekai::players::session_player(ansekai::db::thread_connection(), game_id, token, found))
         {
         case SessionState::Missing:
             return error_response(401, "not_signed_in");
@@ -134,7 +134,7 @@ namespace
         return std::nullopt;
     }
 
-    Response page_json(const anteiku::storage::FilePage &page, const std::function<bool(const File &)> &shown, const std::vector<anteiku::storage::Folder> &folders)
+    Response page_json(const ansekai::storage::FilePage &page, const std::function<bool(const File &)> &shown, const std::vector<ansekai::storage::Folder> &folders)
     {
         json files = json::array();
         json children = json::array();
@@ -143,13 +143,13 @@ namespace
         {
             if (shown(file))
             {
-                files.push_back(anteiku::storage::file_json(file));
+                files.push_back(ansekai::storage::file_json(file));
             }
         }
 
         for (const auto &folder : folders)
         {
-            children.push_back(anteiku::storage::folder_json(folder));
+            children.push_back(ansekai::storage::folder_json(folder));
         }
 
         return {.body = json{{"files", files}, {"folders", children}, {"next", page.next.empty() ? json(nullptr) : json(page.next)}}.dump()};
@@ -165,7 +165,7 @@ namespace
             return true;
         }
 
-        folder = field->is_string() ? anteiku::storage::clean_folder(field->get<std::string>()) : std::nullopt;
+        folder = field->is_string() ? ansekai::storage::clean_folder(field->get<std::string>()) : std::nullopt;
 
         return folder.has_value();
     }
@@ -173,14 +173,14 @@ namespace
     Response url_json(const File &file, const json &params)
     {
         auto field = params.find("expiresIn");
-        int64_t seconds = field != params.end() && field->is_number_integer() ? field->get<int64_t>() : anteiku::storage::kDefaultUrlSeconds;
+        int64_t seconds = field != params.end() && field->is_number_integer() ? field->get<int64_t>() : ansekai::storage::kDefaultUrlSeconds;
 
-        if (seconds < 1 || seconds > anteiku::storage::kMaxUrlSeconds)
+        if (seconds < 1 || seconds > ansekai::storage::kMaxUrlSeconds)
         {
             return error_response(400, "invalid_expiry");
         }
 
-        return {.body = json{{"url", anteiku::storage::sign_url(anteiku::db::thread_connection(), file, seconds)}}.dump()};
+        return {.body = json{{"url", ansekai::storage::sign_url(ansekai::db::thread_connection(), file, seconds)}}.dump()};
     }
 
     Response update_json(const std::string &game_id, const File &file, const json &params)
@@ -194,24 +194,24 @@ namespace
             return error_response(400, "invalid_folder");
         }
 
-        if (name && !anteiku::storage::valid_name(*name))
+        if (name && !ansekai::storage::valid_name(*name))
         {
             return error_response(400, "invalid_file_name");
         }
 
-        if (access && !anteiku::storage::known_access(*access))
+        if (access && !ansekai::storage::known_access(*access))
         {
             return error_response(400, "invalid_access");
         }
 
         File changed;
 
-        if (!anteiku::storage::update_file(anteiku::db::thread_connection(), game_id, file.id, name, access, folder, changed))
+        if (!ansekai::storage::update_file(ansekai::db::thread_connection(), game_id, file.id, name, access, folder, changed))
         {
             return error_response(404, "file_not_found");
         }
 
-        return {.body = json{{"file", anteiku::storage::file_json(changed)}}.dump()};
+        return {.body = json{{"file", ansekai::storage::file_json(changed)}}.dump()};
     }
 
     // Calls of clients and of server code share these, who may do what is decided before
@@ -224,7 +224,7 @@ namespace
             return std::nullopt;
         }
 
-        auto file = anteiku::storage::find_file(anteiku::db::thread_connection(), id);
+        auto file = ansekai::storage::find_file(ansekai::db::thread_connection(), id);
 
         return file && file->game_id == game_id ? file : std::nullopt;
     }
@@ -233,24 +233,24 @@ namespace
     {
         json params = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !params.is_object())
+        if (!ansekai::auth::is_json(request) || !params.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto access = anteiku::players::request_access(request, "storage");
+        auto access = ansekai::players::request_access(request, "storage");
 
         if (!access)
         {
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = anteiku::players::check_gate(*access, request.peer); stop.status != 0)
+        if (Response stop = ansekai::players::check_gate(*access, request.peer); stop.status != 0)
         {
-            return anteiku::players::name_protocol(std::move(stop), *access);
+            return ansekai::players::name_protocol(std::move(stop), *access);
         }
 
-        return anteiku::players::name_protocol(anteiku::storage::client_call(*access, method, params, anteiku::players::request_token(request)), *access);
+        return ansekai::players::name_protocol(ansekai::storage::client_call(*access, method, params, ansekai::players::request_token(request)), *access);
     }
 
     std::optional<Range> parse_range(std::string_view header, uint64_t size, bool &invalid)
@@ -333,7 +333,7 @@ namespace
         return std::format("inline; filename=\"{}\"; filename*=UTF-8''{}", ascii, encoded);
     }
 
-    // Takes the body of an upload into Kakuhou, the file shows up only after its bytes are on the disk
+    // Takes the body of an upload into Kura, the file shows up only after its bytes are on the disk
     class Upload : public Exchange, public std::enable_shared_from_this<Upload>
     {
     public:
@@ -344,7 +344,7 @@ namespace
 
         void write(std::string bytes, std::function<void(bool)> done) override
         {
-            anteiku::usage::cpu::Scope cpu(file_.game_id);
+            ansekai::usage::cpu::Scope cpu(file_.game_id);
 
             if (failure_ || !start())
             {
@@ -353,11 +353,11 @@ namespace
             }
 
             holding_ = std::move(bytes);
-            writer_->write(holding_, [self = shared_from_this(), done = std::move(done)](std::expected<void, kakuhou::Error> written)
+            writer_->write(holding_, [self = shared_from_this(), done = std::move(done)](std::expected<void, kura::Error> written)
                            {
                 if (!written)
                 {
-                    self->failure_ = error_response(written.error() == kakuhou::Error::TooLarge ? 413 : 500, written.error() == kakuhou::Error::TooLarge ? "file_too_large" : "storage_failed");
+                    self->failure_ = error_response(written.error() == kura::Error::TooLarge ? 413 : 500, written.error() == kura::Error::TooLarge ? "file_too_large" : "storage_failed");
                 }
 
                 done(written.has_value()); });
@@ -365,19 +365,19 @@ namespace
 
         void finish(std::function<void(Response)> answer) override
         {
-            anteiku::usage::cpu::Scope cpu(file_.game_id);
+            ansekai::usage::cpu::Scope cpu(file_.game_id);
 
             if (failure_ || !start())
             {
-                answer(anteiku::players::client_cors(*failure_));
+                answer(ansekai::players::client_cors(*failure_));
                 return;
             }
 
-            writer_->finish([self = shared_from_this(), answer = std::move(answer)](std::expected<kakuhou::ObjectInfo, kakuhou::Error> info)
+            writer_->finish([self = shared_from_this(), answer = std::move(answer)](std::expected<kura::ObjectInfo, kura::Error> info)
                             {
                 if (!info)
                 {
-                    answer(anteiku::players::client_cors(error_response(500, "storage_failed")));
+                    answer(ansekai::players::client_cors(error_response(500, "storage_failed")));
                     return;
                 }
 
@@ -385,13 +385,13 @@ namespace
                 {
                     Response response = self->commit(size, etag);
 
-                    self->context_.loop.post([answer, response] { answer(anteiku::players::client_cors(response)); });
+                    self->context_.loop.post([answer, response] { answer(ansekai::players::client_cors(response)); });
                 });
 
                 // The row in the trash takes the bytes away later
                 if (!accepted)
                 {
-                    answer(anteiku::players::client_cors(error_response(503, "busy")));
+                    answer(ansekai::players::client_cors(error_response(503, "busy")));
                 } });
         }
 
@@ -403,7 +403,7 @@ namespace
                 return true;
             }
 
-            auto writer = anteiku::storage::store().put(context_.loop, anteiku::storage::kBucket, file_.object, {.content_type = file_.content_type, .metadata = {}});
+            auto writer = ansekai::storage::store().put(context_.loop, ansekai::storage::kBucket, file_.object, {.content_type = file_.content_type, .metadata = {}});
 
             if (!writer)
             {
@@ -419,13 +419,13 @@ namespace
         // Runs on the thread pool
         Response commit(int64_t size, const std::string &etag)
         {
-            auto &database = anteiku::db::thread_connection();
+            auto &database = ansekai::db::thread_connection();
             File file;
             Commit result = Commit::NotFound;
 
             try
             {
-                result = anteiku::storage::commit_file(database, file_, size, etag, settings_, file);
+                result = ansekai::storage::commit_file(database, file_, size, etag, settings_, file);
             }
             catch (const std::exception &error)
             {
@@ -437,10 +437,10 @@ namespace
             {
                 if (metered_)
                 {
-                    anteiku::usage::meter().add_files(file_.game_id, 0, size);
+                    ansekai::usage::meter().add_files(file_.game_id, 0, size);
                 }
 
-                return {.status = file_.replace ? 200 : 201, .body = json{{"file", anteiku::storage::file_json(file)}}.dump()};
+                return {.status = file_.replace ? 200 : 201, .body = json{{"file", ansekai::storage::file_json(file)}}.dump()};
             }
 
             // Nothing points to the new bytes, they can go with the next sweep
@@ -467,12 +467,12 @@ namespace
         NewFile file_;
         Settings settings_;
         bool metered_;
-        std::optional<kakuhou::ObjectWriter> writer_;
-        std::string holding_; // Kakuhou needs the bytes until its callback
+        std::optional<kura::ObjectWriter> writer_;
+        std::string holding_; // Kura needs the bytes until its callback
         std::optional<Response> failure_;
     };
 
-    // Reads a file out of Kakuhou in pieces, a reader keeps its bytes even if the file is replaced meanwhile
+    // Reads a file out of Kura in pieces, a reader keeps its bytes even if the file is replaced meanwhile
     class Download : public Exchange, public std::enable_shared_from_this<Download>
     {
     public:
@@ -483,19 +483,19 @@ namespace
 
         void finish(std::function<void(Response)> answer) override
         {
-            anteiku::usage::cpu::Scope cpu(file_.game_id);
-            std::optional<kakuhou::Range> range;
+            ansekai::usage::cpu::Scope cpu(file_.game_id);
+            std::optional<kura::Range> range;
 
             if (range_)
             {
-                range = kakuhou::Range{range_->offset, range_->length};
+                range = kura::Range{range_->offset, range_->length};
             }
 
-            auto reader = anteiku::storage::store().get(context_.loop, anteiku::storage::kBucket, file_.object, range);
+            auto reader = ansekai::storage::store().get(context_.loop, ansekai::storage::kBucket, file_.object, range);
 
             if (!reader)
             {
-                answer(anteiku::players::client_cors(error_response(reader.error() == kakuhou::Error::NotFound ? 404 : 500, reader.error() == kakuhou::Error::NotFound ? "file_not_found" : "storage_failed")));
+                answer(ansekai::players::client_cors(error_response(reader.error() == kura::Error::NotFound ? 404 : 500, reader.error() == kura::Error::NotFound ? "file_not_found" : "storage_failed")));
                 return;
             }
 
@@ -514,16 +514,16 @@ namespace
             }
 
             reader_.emplace(std::move(*reader));
-            answer(anteiku::players::client_cors(std::move(response)));
+            answer(ansekai::players::client_cors(std::move(response)));
         }
 
         void read(std::function<void(std::string_view)> piece) override
         {
-            anteiku::usage::cpu::Scope cpu(file_.game_id);
+            ansekai::usage::cpu::Scope cpu(file_.game_id);
 
             buffer_.resize(kReadPiece);
 
-            reader_->read(std::span<char>(buffer_.data(), buffer_.size()), [self = shared_from_this(), piece = std::move(piece)](std::expected<std::size_t, kakuhou::Error> count)
+            reader_->read(std::span<char>(buffer_.data(), buffer_.size()), [self = shared_from_this(), piece = std::move(piece)](std::expected<std::size_t, kura::Error> count)
                           {
                 if (!count || *count == 0)
                 {
@@ -533,7 +533,7 @@ namespace
 
                 if (self->metered_)
                 {
-                    anteiku::usage::meter().add_files(self->file_.game_id, static_cast<int64_t>(*count), 0);
+                    ansekai::usage::meter().add_files(self->file_.game_id, static_cast<int64_t>(*count), 0);
                 }
 
                 piece(std::string_view(self->buffer_.data(), *count)); });
@@ -544,7 +544,7 @@ namespace
         File file_;
         std::optional<Range> range_;
         bool metered_;
-        std::optional<kakuhou::ObjectReader> reader_;
+        std::optional<kura::ObjectReader> reader_;
         std::string buffer_;
     };
 
@@ -561,13 +561,13 @@ namespace
     // A game client sends its key, the panel sends its cookie and the id of the game
     std::expected<Caller, Response> caller_of(const Request &request, const std::string &panel_game)
     {
-        auto &database = anteiku::db::thread_connection();
-        std::string_view key = request.header("X-Anteiku-Key");
+        auto &database = ansekai::db::thread_connection();
+        std::string_view key = request.header("X-Ansekai-Key");
         std::string query_key = key.empty() ? request.query_value("key") : std::string();
 
         if (!key.empty() || !query_key.empty())
         {
-            auto access = anteiku::players::find_access(database, key.empty() ? std::string_view(query_key) : key, "storage");
+            auto access = ansekai::players::find_access(database, key.empty() ? std::string_view(query_key) : key, "storage");
 
             if (!access)
             {
@@ -575,14 +575,14 @@ namespace
             }
 
             // Bytes only move over HTTP, so the connection that the module wants doesn't matter here
-            if (Response stop = anteiku::players::check_gate(*access, request.peer, ""); stop.status != 0)
+            if (Response stop = ansekai::players::check_gate(*access, request.peer, ""); stop.status != 0)
             {
                 return std::unexpected(stop);
             }
 
-            Caller caller{access->game_id, anteiku::storage::parse_settings(access->settings), std::nullopt, false, true};
+            Caller caller{access->game_id, ansekai::storage::parse_settings(access->settings), std::nullopt, false, true};
 
-            if (auto failed = session_of(access->game_id, anteiku::players::request_token(request), caller.player))
+            if (auto failed = session_of(access->game_id, ansekai::players::request_token(request), caller.player))
             {
                 return std::unexpected(*failed);
             }
@@ -590,7 +590,7 @@ namespace
             return caller;
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -598,12 +598,12 @@ namespace
         }
 
         // On a node the ticket of the main names the one game it opens
-        if (auto ticket = anteiku::network::homes::read_ticket(request); anteiku::site::settings()->role == "node" && (!ticket || ticket->game != panel_game))
+        if (auto ticket = ansekai::network::homes::read_ticket(request); ansekai::site::settings()->role == "node" && (!ticket || ticket->game != panel_game))
         {
             return std::unexpected(error_response(404, "game_not_found"));
         }
 
-        auto detail = is_uuid(panel_game) ? anteiku::games::find_game(database, user->id, panel_game) : std::nullopt;
+        auto detail = is_uuid(panel_game) ? ansekai::games::find_game(database, user->id, panel_game) : std::nullopt;
 
         if (!detail)
         {
@@ -615,18 +615,18 @@ namespace
 
         if (!home.empty())
         {
-            return std::unexpected(Response{.status = 421, .body = json{{"error", "wrong_home"}, {"home", anteiku::network::url_of(*home.front()[0])}}.dump()});
+            return std::unexpected(Response{.status = 421, .body = json{{"error", "wrong_home"}, {"home", ansekai::network::url_of(*home.front()[0])}}.dump()});
         }
 
-        return Caller{detail->id, anteiku::storage::parse_settings(detail->storage.settings), std::nullopt, true, false};
+        return Caller{detail->id, ansekai::storage::parse_settings(detail->storage.settings), std::nullopt, true, false};
     }
 
     std::expected<std::shared_ptr<Exchange>, Response> open_upload(const Request &request, uint64_t body_size, StreamContext context)
     {
-        anteiku::usage::cpu::Scope cpu;
+        ansekai::usage::cpu::Scope cpu;
 
         auto refuse = [](Response response)
-        { return std::unexpected(anteiku::players::client_cors(std::move(response))); };
+        { return std::unexpected(ansekai::players::client_cors(std::move(response))); };
         auto caller = caller_of(request, request.query_value("gameId"));
 
         if (!caller)
@@ -634,14 +634,14 @@ namespace
             return refuse(caller.error());
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         NewFile file;
 
         file.game_id = caller->game_id;
         file.name = request.query_value("name");
         file.access = request.query_value("access");
 
-        auto folder = anteiku::storage::clean_folder(request.query_value("folder"));
+        auto folder = ansekai::storage::clean_folder(request.query_value("folder"));
 
         if (!folder)
         {
@@ -683,7 +683,7 @@ namespace
             file.owner_id = player;
         }
 
-        if (!anteiku::storage::valid_content_type(file.content_type))
+        if (!ansekai::storage::valid_content_type(file.content_type))
         {
             return refuse(error_response(400, "invalid_content_type"));
         }
@@ -692,7 +692,7 @@ namespace
 
         if (!replace.empty())
         {
-            auto old = is_uuid(replace) ? anteiku::storage::find_file(database, replace) : std::nullopt;
+            auto old = is_uuid(replace) ? ansekai::storage::find_file(database, replace) : std::nullopt;
 
             if (!old || old->game_id != caller->game_id || (!caller->panel && old->owner_id != file.owner_id))
             {
@@ -716,17 +716,17 @@ namespace
             file.access = caller->settings.default_access;
         }
 
-        if ((!file.replace || !file.name.empty()) && !anteiku::storage::valid_name(file.name))
+        if ((!file.replace || !file.name.empty()) && !ansekai::storage::valid_name(file.name))
         {
             return refuse(error_response(400, "invalid_file_name"));
         }
 
-        if (!anteiku::storage::known_access(file.access))
+        if (!ansekai::storage::known_access(file.access))
         {
             return refuse(error_response(400, "invalid_access"));
         }
 
-        if (static_cast<int64_t>(body_size) > anteiku::storage::max_file_size(database, caller->game_id, caller->settings))
+        if (static_cast<int64_t>(body_size) > ansekai::storage::max_file_size(database, caller->game_id, caller->settings))
         {
             return refuse(error_response(413, "file_too_large"));
         }
@@ -735,23 +735,23 @@ namespace
         // The cache on disk isn't counted here, the commit makes room in it when the file needs it
         const auto used = database.query("SELECT u.storage_bytes + u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {caller->game_id}).front();
 
-        if (std::stoll(*used[0]) - old_size + static_cast<int64_t>(body_size) > anteiku::usage::account_limit(database, *used[2], *used[1]))
+        if (std::stoll(*used[0]) - old_size + static_cast<int64_t>(body_size) > ansekai::usage::account_limit(database, *used[2], *used[1]))
         {
             return refuse(error_response(403, "storage_full"));
         }
 
-        return std::make_shared<Upload>(context, anteiku::storage::begin_file(database, std::move(file)), caller->settings, caller->metered);
+        return std::make_shared<Upload>(context, ansekai::storage::begin_file(database, std::move(file)), caller->settings, caller->metered);
     }
 
     std::expected<std::shared_ptr<Exchange>, Response> open_download(const Request &request, uint64_t, StreamContext context)
     {
-        anteiku::usage::cpu::Scope cpu;
+        ansekai::usage::cpu::Scope cpu;
 
         auto refuse = [](Response response)
-        { return std::unexpected(anteiku::players::client_cors(std::move(response))); };
-        auto &database = anteiku::db::thread_connection();
+        { return std::unexpected(ansekai::players::client_cors(std::move(response))); };
+        auto &database = ansekai::db::thread_connection();
         std::string id = request.query_value("id");
-        auto file = is_uuid(id) ? anteiku::storage::find_file(database, id) : std::nullopt;
+        auto file = is_uuid(id) ? ansekai::storage::find_file(database, id) : std::nullopt;
 
         if (!file)
         {
@@ -762,7 +762,7 @@ namespace
         bool metered = true;
 
         // A signed link is enough on its own, an img tag can't send headers
-        if (signature.empty() || !anteiku::storage::signature_valid(database, *file, request.query_value("expires"), signature))
+        if (signature.empty() || !ansekai::storage::signature_valid(database, *file, request.query_value("expires"), signature))
         {
             if (!signature.empty())
             {
@@ -801,16 +801,16 @@ namespace
     }
 
     // The panel: the owner of the game reaches every file
-    std::optional<anteiku::games::GameDetail> panel_game(const Request &request, const std::string &game_id)
+    std::optional<ansekai::games::GameDetail> panel_game(const Request &request, const std::string &game_id)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user || !is_uuid(game_id))
         {
             return std::nullopt;
         }
 
-        return anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game_id);
+        return ansekai::games::find_game(ansekai::db::thread_connection(), user->id, game_id);
     }
 
     Response panel_list(const Request &request)
@@ -824,30 +824,30 @@ namespace
 
         std::string player = request.query_value("playerId");
         std::string after = request.query_value("after");
-        auto folder = anteiku::storage::clean_folder(request.query_value("folder"));
+        auto folder = ansekai::storage::clean_folder(request.query_value("folder"));
 
         if ((!player.empty() && !is_uuid(player)) || (!after.empty() && !is_uuid(after)) || !folder)
         {
             return error_response(400, "invalid_request");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto owner = player.empty() ? std::nullopt : std::optional(player);
-        auto page = anteiku::storage::list_files(database, game->id, owner, folder, after, kDefaultPageSize);
+        auto page = ansekai::storage::list_files(database, game->id, owner, folder, after, kDefaultPageSize);
         json files = json::array();
         json folders = json::array();
 
         for (const File &file : page.files)
         {
-            files.push_back(anteiku::storage::file_json(file));
+            files.push_back(ansekai::storage::file_json(file));
         }
 
         // The next pages only bring more files, the folders came with the first one
         if (after.empty())
         {
-            for (const auto &child : anteiku::storage::list_folders(database, game->id, owner, *folder))
+            for (const auto &child : ansekai::storage::list_folders(database, game->id, owner, *folder))
             {
-                folders.push_back(anteiku::storage::folder_json(child));
+                folders.push_back(ansekai::storage::folder_json(child));
             }
         }
 
@@ -862,11 +862,11 @@ namespace
                             .dump()};
     }
 
-    Response panel_change(const Request &request, const std::function<Response(const anteiku::games::GameDetail &, const File &, const json &)> &run)
+    Response panel_change(const Request &request, const std::function<Response(const ansekai::games::GameDetail &, const File &, const json &)> &run)
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -893,7 +893,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -912,12 +912,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -931,7 +931,7 @@ namespace
 
         if (uploads == body.end() || !uploads->is_boolean() || size == body.end() || !size->is_number_integer() || size->get<int64_t>() < 1000 ||
             size->get<int64_t>() > kMaxSettingFileSize || count == body.end() || !count->is_number_integer() || count->get<int64_t>() < 1 ||
-            count->get<int64_t>() > 10000 || !anteiku::storage::known_access(access))
+            count->get<int64_t>() > 10000 || !ansekai::storage::known_access(access))
         {
             return error_response(400, "invalid_settings");
         }
@@ -939,7 +939,7 @@ namespace
         json settings = {{"playerUploads", *uploads}, {"maxFileSize", *size}, {"defaultAccess", access}, {"maxFilesPerPlayer", *count}};
         std::string game = text_field(body, "gameId");
 
-        if (!is_uuid(game) || !anteiku::games::set_module_settings(anteiku::db::thread_connection(), user->id, game, "storage", settings.dump()))
+        if (!is_uuid(game) || !ansekai::games::set_module_settings(ansekai::db::thread_connection(), user->id, game, "storage", settings.dump()))
         {
             return error_response(404, "game_not_found");
         }
@@ -951,7 +951,7 @@ namespace
 /**
  * Run a call of a game client
  */
-Response anteiku::storage::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
+Response ansekai::storage::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
 {
     std::optional<Player> player;
 
@@ -960,7 +960,7 @@ Response anteiku::storage::client_call(const GameAccess &access, std::string_vie
         return *failed;
     }
 
-    auto &database = anteiku::db::thread_connection();
+    auto &database = ansekai::db::thread_connection();
 
     if (method == "storage.list")
     {
@@ -1037,9 +1037,9 @@ Response anteiku::storage::client_call(const GameAccess &access, std::string_vie
 /**
  * Run a call of a plugin
  */
-Response anteiku::storage::server_call(const GameAccess &access, std::string_view method, const json &params)
+Response ansekai::storage::server_call(const GameAccess &access, std::string_view method, const json &params)
 {
-    auto &database = anteiku::db::thread_connection();
+    auto &database = ansekai::db::thread_connection();
 
     if (method == "storage.list")
     {
@@ -1101,13 +1101,13 @@ Response anteiku::storage::server_call(const GameAccess &access, std::string_vie
 /**
  * Add the routes of /api/storage and /api/game/storage
  */
-void anteiku::storage::add_routes(Router &router)
+void ansekai::storage::add_routes(Router &router)
 {
     auto add = [&router](const char *path, const char *method)
     {
         std::string name = method;
 
-        anteiku::players::add_client_route(router, "POST", path, [name](const Request &request)
+        ansekai::players::add_client_route(router, "POST", path, [name](const Request &request)
                                            { return http_call(request, name); });
     };
 
@@ -1119,8 +1119,8 @@ void anteiku::storage::add_routes(Router &router)
 
     router.add_stream("POST", "/api/storage/upload", open_upload);
     router.add_stream("GET", "/api/storage/file", open_download);
-    anteiku::players::add_client_preflight(router, "/api/storage/upload");
-    anteiku::players::add_client_preflight(router, "/api/storage/file");
+    ansekai::players::add_client_preflight(router, "/api/storage/upload");
+    ansekai::players::add_client_preflight(router, "/api/storage/file");
 
     router.add("GET", "/api/game/storage", [](const Request &request)
                { return panel_list(request); }, RouteMode::Blocking);
@@ -1134,7 +1134,7 @@ void anteiku::storage::add_routes(Router &router)
     router.add("POST", "/api/game/storage/delete", [](const Request &request)
                { return panel_change(request, [](const auto &game, const File &file, const json &)
                                      {
-            delete_file(anteiku::db::thread_connection(), game.id, file.id);
+            delete_file(ansekai::db::thread_connection(), game.id, file.id);
 
             return Response{.body = "{}"}; }); }, RouteMode::Blocking);
 
@@ -1148,7 +1148,7 @@ void anteiku::storage::add_routes(Router &router)
                 return error_response(400, "invalid_folder");
             }
 
-            make_folder(anteiku::db::thread_connection(), game, *path);
+            make_folder(ansekai::db::thread_connection(), game, *path);
 
             return Response{.status = 201, .body = json{{"path", *path}}.dump()}; }); }, RouteMode::Blocking);
 
@@ -1158,7 +1158,7 @@ void anteiku::storage::add_routes(Router &router)
             auto from = clean_folder(text_field(body, "from"));
             auto to = clean_folder(text_field(body, "to"));
 
-            if (!from || !to || !move_folder(anteiku::db::thread_connection(), game, *from, *to))
+            if (!from || !to || !move_folder(ansekai::db::thread_connection(), game, *from, *to))
             {
                 return error_response(400, "invalid_folder");
             }
@@ -1175,7 +1175,7 @@ void anteiku::storage::add_routes(Router &router)
                 return error_response(400, "invalid_folder");
             }
 
-            return Response{.body = json{{"files", delete_folder(anteiku::db::thread_connection(), game, *path)}}.dump()}; }); }, RouteMode::Blocking);
+            return Response{.body = json{{"files", delete_folder(ansekai::db::thread_connection(), game, *path)}}.dump()}; }); }, RouteMode::Blocking);
 
     router.add("POST", "/api/game/storage/url", [](const Request &request)
                { return panel_change(request, [](const auto &, const File &file, const json &body)

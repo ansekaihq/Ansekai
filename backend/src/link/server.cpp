@@ -1,9 +1,9 @@
-#include "anteiku/link/server.hpp"
+#include "ansekai/link/server.hpp"
 
-#include "anteiku/http/server.hpp"
-#include "anteiku/link/cipher.hpp"
+#include "ansekai/http/server.hpp"
+#include "ansekai/link/cipher.hpp"
 
-#include "kagune/kagune.hpp"
+#include "tsunagi/tsunagi.hpp"
 
 #include <chrono>
 #include <iostream>
@@ -15,19 +15,19 @@
 /**
  * Usings
  */
-using anteiku::core::ThreadPool;
-using anteiku::link::Handler;
-using anteiku::link::Server;
-using anteiku::link::ServerOptions;
-using anteiku::link::Session;
-using anteiku::link::SessionTable;
-using anteiku::link::Transport;
+using ansekai::core::ThreadPool;
+using ansekai::link::Handler;
+using ansekai::link::Server;
+using ansekai::link::ServerOptions;
+using ansekai::link::Session;
+using ansekai::link::SessionTable;
+using ansekai::link::Transport;
 
-using kagune::net::Address;
-using kagune::net::tcp::AcceptResult;
-using kagune::net::tcp::Listener;
-using kagune::net::tcp::Stream;
-using kagune::net::udp::UdpSocket;
+using tsunagi::net::Address;
+using tsunagi::net::tcp::AcceptResult;
+using tsunagi::net::tcp::Listener;
+using tsunagi::net::tcp::Stream;
+using tsunagi::net::udp::UdpSocket;
 
 /**
  * Constants
@@ -67,7 +67,7 @@ namespace
     // Everything of the thread of the server
     struct State
     {
-        kagune::Loop &loop;
+        tsunagi::Loop &loop;
         UdpSocket &socket;
         SessionTable &sessions;
         const Handler &handler;
@@ -107,7 +107,7 @@ namespace
     // Two directions share a key, so the direction is a part of the nonce
     std::string nonce_of(uint8_t direction, std::string_view counter)
     {
-        std::string nonce(anteiku::link::kNonceSize - counter.size(), '\0');
+        std::string nonce(ansekai::link::kNonceSize - counter.size(), '\0');
 
         nonce[0] = static_cast<char>(direction);
         nonce += counter;
@@ -166,7 +166,7 @@ namespace
 
         std::string nonce = nonce_of(kFromServer, std::string_view(header).substr(1 + kIdSize));
 
-        send_bytes(state, session, header + anteiku::link::seal(session.cipher, session.key, nonce, header, message));
+        send_bytes(state, session, header + ansekai::link::seal(session.cipher, session.key, nonce, header, message));
     }
 
     void run_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, std::string text);
@@ -209,10 +209,10 @@ namespace
     }
 
     // The push runs on any thread, the session is only touched on the thread of the loop
-    std::shared_ptr<anteiku::realtime::Channel> open_channel(State &state, const std::shared_ptr<Session> &session)
+    std::shared_ptr<ansekai::realtime::Channel> open_channel(State &state, const std::shared_ptr<Session> &session)
     {
         // A push of bytes goes like one of text, the client tells them apart by the first byte
-        return anteiku::realtime::hub().channel(session->game_id, [&state, weak = std::weak_ptr<Session>(session)](const std::string &text, bool)
+        return ansekai::realtime::hub().channel(session->game_id, [&state, weak = std::weak_ptr<Session>(session)](const std::string &text, bool)
         {
             state.loop.post([&state, weak, text]
             {
@@ -302,7 +302,7 @@ namespace
     // A packet that fails any check gets no answer, nothing here must help someone who probes the port
     void take_packet(State &state, std::string_view packet, const Route &route)
     {
-        if (packet.size() < kHeaderSize + anteiku::link::kTagSize || static_cast<uint8_t>(packet[0]) != kVersion)
+        if (packet.size() < kHeaderSize + ansekai::link::kTagSize || static_cast<uint8_t>(packet[0]) != kVersion)
         {
             return;
         }
@@ -318,7 +318,7 @@ namespace
         std::string_view counter = header.substr(1 + kIdSize);
         std::string nonce = nonce_of(kFromClient, counter);
 
-        auto message = anteiku::link::open(session->cipher, session->key, nonce, header, packet.substr(kHeaderSize));
+        auto message = ansekai::link::open(session->cipher, session->key, nonce, header, packet.substr(kHeaderSize));
 
         if (!message || !session->accept_counter(read_number(counter)))
         {
@@ -381,7 +381,7 @@ Server::Server(ServerOptions options, SessionTable &sessions, Handler handler)
  */
 void Server::run()
 {
-    kagune::Loop loop({.entries = kEntries, .buffer_count = kBufferCount, .buffer_size = kBufferSize});
+    tsunagi::Loop loop({.entries = kEntries, .buffer_count = kBufferCount, .buffer_size = kBufferSize});
 
     auto listener = Listener::listen(loop, options_.address, options_.tcp_port);
     auto socket = UdpSocket::bind(loop, options_.address, options_.udp_port);
@@ -397,10 +397,10 @@ void Server::run()
         }
 
         uint64_t id = state.next_connection++;
-        std::string ip = anteiku::http::peer_address(accepted->fd());
+        std::string ip = ansekai::http::peer_address(accepted->fd());
         auto &connection = state.connections.emplace(id, Connection{std::move(*accepted), std::move(ip)}).first->second;
 
-        connection.stream.on_recv([&state, id](kagune::net::tcp::RecvResult data)
+        connection.stream.on_recv([&state, id](tsunagi::net::tcp::RecvResult data)
         {
             if (!data || data->empty())
             {
@@ -422,7 +422,7 @@ void Server::run()
         });
     });
 
-    socket.on_recv([&state](kagune::net::udp::RecvResult packet)
+    socket.on_recv([&state](tsunagi::net::udp::RecvResult packet)
     {
         if (!packet)
         {
@@ -436,7 +436,7 @@ void Server::run()
         }
     });
 
-    kagune::Timer expire(loop);
+    tsunagi::Timer expire(loop);
 
     expire.every(kExpirePeriod, [&state] { state.sessions.expire(); });
 

@@ -1,6 +1,6 @@
-#include "anteiku/auth/accounts.hpp"
+#include "ansekai/auth/accounts.hpp"
 
-#include "anteiku/auth/crypto.hpp"
+#include "ansekai/auth/crypto.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -8,9 +8,9 @@
 /**
  * Usings
  */
-using Database = anteiku::db::Database;
-using DatabaseError = anteiku::db::DatabaseError;
-using User = anteiku::auth::User;
+using Database = ansekai::db::Database;
+using DatabaseError = ansekai::db::DatabaseError;
+using User = ansekai::auth::User;
 
 /**
  * Constants
@@ -20,13 +20,13 @@ constexpr std::size_t kTokenSize = 32;
 constexpr const char *kSessionLifetime = "30 days";
 
 // The hold of an account as two columns: what it is now and until when, a hold whose time passed reads as none
-#define ANTEIKU_HOLD(prefix)                                                                                                            \
+#define ANSEKAI_HOLD(prefix)                                                                                                            \
     "CASE WHEN " prefix "status <> 'active' AND (" prefix "status_until IS NULL OR " prefix "status_until > now()) THEN " prefix "status ELSE '' END, " \
     "COALESCE(to_char(" prefix "status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '')"
 
 namespace
 {
-    User user_from(const anteiku::db::Row &row)
+    User user_from(const ansekai::db::Row &row)
     {
         return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5] == "t", *row[6], *row[7]};
     }
@@ -35,7 +35,7 @@ namespace
 /**
  * Make the text lower case and check that it looks like an email
  */
-std::string anteiku::auth::normalize_email(std::string_view email)
+std::string ansekai::auth::normalize_email(std::string_view email)
 {
     std::size_t at = email.find('@');
 
@@ -55,13 +55,13 @@ std::string anteiku::auth::normalize_email(std::string_view email)
 /**
  * Create an account
  */
-std::optional<User> anteiku::auth::create_user(Database &database, const std::string &email,
+std::optional<User> ansekai::auth::create_user(Database &database, const std::string &email,
                                                const std::string &display_name, const std::string &password)
 {
     try
     {
         auto rows = database.query("INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) "
-                                   "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANTEIKU_HOLD(""),
+                                   "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANSEKAI_HOLD(""),
                                    {email, display_name, hash_password(password)});
 
         return user_from(rows.front());
@@ -80,9 +80,9 @@ std::optional<User> anteiku::auth::create_user(Database &database, const std::st
 /**
  * Check a password
  */
-std::optional<User> anteiku::auth::verify_login(Database &database, const std::string &name, const std::string &password)
+std::optional<User> ansekai::auth::verify_login(Database &database, const std::string &name, const std::string &password)
 {
-    auto rows = database.query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANTEIKU_HOLD("") ", password_hash FROM users "
+    auto rows = database.query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANSEKAI_HOLD("") ", password_hash FROM users "
                                "WHERE email = $1 OR username = $1",
                                {name});
 
@@ -103,7 +103,7 @@ std::optional<User> anteiku::auth::verify_login(Database &database, const std::s
 /**
  * Create the admin
  */
-std::optional<User> anteiku::auth::create_admin(Database &database, const std::string &username, const std::string &password)
+std::optional<User> ansekai::auth::create_admin(Database &database, const std::string &username, const std::string &password)
 {
     try
     {
@@ -127,10 +127,10 @@ std::optional<User> anteiku::auth::create_admin(Database &database, const std::s
 /**
  * Find or create the account of a Google user
  */
-anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const std::string &google_id,
+ansekai::auth::GoogleLogin ansekai::auth::google_user(Database &database, const std::string &google_id,
                                                       const std::string &email, const std::string &display_name, User &user)
 {
-    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin, " ANTEIKU_HOLD("u.") " FROM identities i "
+    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin, " ANSEKAI_HOLD("u.") " FROM identities i "
                                "JOIN users u ON u.id = i.user_id "
                                "WHERE i.provider = 'google' AND i.provider_user_id = $1",
                                {google_id});
@@ -146,7 +146,7 @@ anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const 
     try
     {
         rows = database.query("INSERT INTO users (email, display_name) VALUES ($1, $2) "
-                              "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANTEIKU_HOLD(""),
+                              "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANSEKAI_HOLD(""),
                               {email, display_name});
 
         user = user_from(rows.front());
@@ -173,7 +173,7 @@ anteiku::auth::GoogleLogin anteiku::auth::google_user(Database &database, const 
 /**
  * Open a session
  */
-std::string anteiku::auth::create_session(Database &database, const std::string &user_id)
+std::string ansekai::auth::create_session(Database &database, const std::string &user_id)
 {
     std::string token = random_token(kTokenSize);
 
@@ -187,9 +187,9 @@ std::string anteiku::auth::create_session(Database &database, const std::string 
 /**
  * Get the user of a token
  */
-std::optional<User> anteiku::auth::session_user(Database &database, std::string_view token)
+std::optional<User> ansekai::auth::session_user(Database &database, std::string_view token)
 {
-    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin, " ANTEIKU_HOLD("u.") " FROM sessions s "
+    auto rows = database.query("SELECT u.id, COALESCE(u.email, ''), u.display_name, u.plan, COALESCE(u.username, ''), u.is_admin, " ANSEKAI_HOLD("u.") " FROM sessions s "
                                "JOIN users u ON u.id = s.user_id "
                                "WHERE s.token_hash = $1 AND s.expires_at > now()",
                                {sha256_hex(token)});
@@ -206,7 +206,7 @@ std::optional<User> anteiku::auth::session_user(Database &database, std::string_
 /**
  * Close the session of a token
  */
-void anteiku::auth::delete_session(Database &database, std::string_view token)
+void ansekai::auth::delete_session(Database &database, std::string_view token)
 {
     database.query("DELETE FROM sessions WHERE token_hash = $1", {sha256_hex(token)});
 }

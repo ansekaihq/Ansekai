@@ -7,7 +7,7 @@ import { getGame } from "@/lib/auth";
 import { SignInMethods } from "./sign-in-methods";
 
 export const metadata: Metadata = {
-  title: "Auth · Anteiku",
+  title: "Auth · Ansekai",
 };
 
 async function Auth({ params }: { params: Promise<{ gameId: string }> }) {

@@ -1,4 +1,4 @@
-#include "anteiku/link/sessions.hpp"
+#include "ansekai/link/sessions.hpp"
 
 #include <openssl/rand.h>
 
@@ -8,8 +8,8 @@
 /**
  * Usings
  */
-using anteiku::link::Session;
-using anteiku::link::SessionTable;
+using ansekai::link::Session;
+using ansekai::link::SessionTable;
 
 /**
  * Constants

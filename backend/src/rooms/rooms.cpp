@@ -1,24 +1,24 @@
-#include "anteiku/rooms/rooms.hpp"
+#include "ansekai/rooms/rooms.hpp"
 
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/core/thread_pool.hpp"
-#include "anteiku/data/data.hpp"
-#include "anteiku/link/sessions.hpp"
-#include "anteiku/logs/logs.hpp"
-#include "anteiku/players/players.hpp"
-#include "anteiku/players/routes.hpp"
-#include "anteiku/plugins/history.hpp"
-#include "anteiku/plugins/replica.hpp"
-#include "anteiku/plugins/vm.hpp"
-#include "anteiku/realtime/hub.hpp"
-#include "anteiku/realtime/routes.hpp"
-#include "anteiku/rooms/network.hpp"
-#include "anteiku/site/site.hpp"
-#include "anteiku/usage/cpu.hpp"
-#include "anteiku/usage/usage.hpp"
-#include "anteiku/webtransport/server.hpp"
-#include "anteiku/wire/wire.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/core/thread_pool.hpp"
+#include "ansekai/data/data.hpp"
+#include "ansekai/link/sessions.hpp"
+#include "ansekai/logs/logs.hpp"
+#include "ansekai/players/players.hpp"
+#include "ansekai/players/routes.hpp"
+#include "ansekai/plugins/history.hpp"
+#include "ansekai/plugins/replica.hpp"
+#include "ansekai/plugins/vm.hpp"
+#include "ansekai/realtime/hub.hpp"
+#include "ansekai/realtime/routes.hpp"
+#include "ansekai/rooms/network.hpp"
+#include "ansekai/site/site.hpp"
+#include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/usage.hpp"
+#include "ansekai/webtransport/server.hpp"
+#include "ansekai/wire/wire.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -38,17 +38,17 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::db::Transaction;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::plugins::LoopMachine;
-using anteiku::plugins::Outcome;
-using anteiku::plugins::Tick;
-using anteiku::plugins::TickResult;
-using anteiku::realtime::Channel;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::db::Transaction;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::plugins::LoopMachine;
+using ansekai::plugins::Outcome;
+using ansekai::plugins::Tick;
+using ansekai::plugins::TickResult;
+using ansekai::realtime::Channel;
 using Clock = std::chrono::steady_clock;
 using json = nlohmann::json;
 
@@ -76,11 +76,11 @@ constexpr double kPingSmoothing = 0.2;  // How much a new answer moves the ping
 
 namespace
 {
-    std::atomic<anteiku::link::SessionTable *> sessions{nullptr}; // TCP and UDP clients of rooms live there
+    std::atomic<ansekai::link::SessionTable *> sessions{nullptr}; // TCP and UDP clients of rooms live there
 
     std::string socket_key(const std::string &room, const std::string &player)
     {
-        return std::string(anteiku::rooms::kSocketPrefix) + room + ":" + player;
+        return std::string(ansekai::rooms::kSocketPrefix) + room + ":" + player;
     }
 
     // A WebSocket closes by itself on the next look, a session of TCP or UDP has to be dropped
@@ -137,9 +137,9 @@ namespace
     // An event in the binary format, a player that said hello in binary gets these
     std::string event_bytes(std::string_view name, const json &data)
     {
-        anteiku::wire::Writer writer;
+        ansekai::wire::Writer writer;
 
-        writer.byte(anteiku::plugins::replica::kEvent);
+        writer.byte(ansekai::plugins::replica::kEvent);
         writer.text(name);
         writer.json(data);
 
@@ -153,7 +153,7 @@ namespace
         std::string message;
     };
 
-    class Room final : public anteiku::plugins::RoomLink
+    class Room final : public ansekai::plugins::RoomLink
     {
     public:
         std::string id;
@@ -165,9 +165,9 @@ namespace
         int rate = 1;
         int max_players = 16;
         std::optional<std::chrono::seconds> empty_close;
-        anteiku::rooms::Connection connection;
+        ansekai::rooms::Connection connection;
         Clock::time_point closes_at;
-        anteiku::players::GameAccess access;
+        ansekai::players::GameAccess access;
 
         // A room for a game of another server: its home keeps the record, the use and the logs go there with the beats
         bool remote_room = false;
@@ -177,7 +177,7 @@ namespace
         std::atomic<int64_t> beat_micros{0};
         std::atomic<int64_t> beat_cpu_micros{0};
         std::atomic<int64_t> beat_byte_seconds{0};
-        std::vector<anteiku::logs::Line> beat_logs; // Under the mutex
+        std::vector<ansekai::logs::Line> beat_logs; // Under the mutex
 
         // Only the job that holds busy touches these
         std::unique_ptr<LoopMachine> machine;
@@ -187,7 +187,7 @@ namespace
         Clock::time_point last_tick = Clock::now();
         Clock::time_point log_window = Clock::now();
         int log_lines = 0;
-        std::unique_ptr<anteiku::plugins::history::History> history; // Made with the rate when the room starts
+        std::unique_ptr<ansekai::plugins::history::History> history; // Made with the rate when the room starts
         Clock::time_point pinged_at{};
 
         std::atomic<bool> busy{false};
@@ -212,11 +212,11 @@ namespace
         {
             bool binary = false;
             uint32_t acked = 0; // The newest change it said it has
-            anteiku::plugins::replica::Viewer viewer;
+            ansekai::plugins::replica::Viewer viewer;
         };
 
         std::map<std::string, Seat> seats;
-        anteiku::plugins::replica::Replica replica; // Only the job that holds busy touches it
+        ansekai::plugins::replica::Replica replica; // Only the job that holds busy touches it
 
         std::string room_id() const override
         {
@@ -349,12 +349,12 @@ namespace
             return found != pings.end() ? std::optional(found->second) : std::nullopt;
         }
 
-        anteiku::plugins::history::History *room_history() override
+        ansekai::plugins::history::History *room_history() override
         {
             return history.get();
         }
 
-        anteiku::plugins::replica::Replica *room_state() override
+        ansekai::plugins::replica::Replica *room_state() override
         {
             return &replica;
         }
@@ -439,9 +439,9 @@ namespace
 
                         if (seat != seats.end() && seat->second.binary)
                         {
-                            anteiku::wire::Writer writer;
+                            ansekai::wire::Writer writer;
 
-                            writer.byte(anteiku::plugins::replica::kPing);
+                            writer.byte(ansekai::plugins::replica::kPing);
                             writer.f64(now);
                             writer.f64(found != pings.end() ? found->second : std::nan(""));
                             sends.emplace_back(std::move(channel), true, writer.take());
@@ -480,7 +480,7 @@ namespace
 
         json call_home(const std::string &module, const std::string &name, const json &arguments) override
         {
-            auto answer = anteiku::rooms::network::call(home, "/api/network/rooms/call", {{"room", id}, {"game", game_id}, {"module", module}, {"name", name}, {"arguments", arguments}});
+            auto answer = ansekai::rooms::network::call(home, "/api/network/rooms/call", {{"room", id}, {"game", game_id}, {"module", module}, {"name", name}, {"arguments", arguments}});
 
             if (!answer)
             {
@@ -535,7 +535,7 @@ namespace
             }
             else
             {
-                anteiku::usage::meter().add_loop_memory(room.game_id, byte_seconds);
+                ansekai::usage::meter().add_loop_memory(room.game_id, byte_seconds);
             }
         }
     }
@@ -610,7 +610,7 @@ namespace
 
         std::string give_ticket(const std::string &room, const std::string &player)
         {
-            std::string ticket = anteiku::auth::random_token(24);
+            std::string ticket = ansekai::auth::random_token(24);
             std::scoped_lock lock(mutex_);
 
             // Old tickets go when new ones come, nobody has to sweep them
@@ -659,7 +659,7 @@ namespace
             }
         }
 
-        std::vector<anteiku::logs::Line> take_logs()
+        std::vector<ansekai::logs::Line> take_logs()
         {
             std::scoped_lock lock(log_mutex_);
 
@@ -687,9 +687,9 @@ namespace
         std::unordered_map<std::string, Ticket> tickets_;
 
         std::mutex log_mutex_;
-        std::vector<anteiku::logs::Line> logs_;
+        std::vector<ansekai::logs::Line> logs_;
 
-        anteiku::core::ThreadPool pool_;
+        ansekai::core::ThreadPool pool_;
         std::vector<Own> own_;
         std::size_t max_own_ = std::max(2u, std::thread::hardware_concurrency()); // More would fight for the cores, the rest share the pool
         std::jthread timer_;
@@ -790,9 +790,9 @@ namespace
     // One step is one transaction, like a step of a loop
     void Host::step(const std::shared_ptr<Room> &room, const Tick &tick)
     {
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         std::optional<Transaction> transaction;
-        std::optional<anteiku::realtime::HeldChanges> changes;
+        std::optional<ansekai::realtime::HeldChanges> changes;
         Tick running = tick;
 
         running.before_data = [&]
@@ -831,7 +831,7 @@ namespace
         }
         else
         {
-            anteiku::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
+            ansekai::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
         }
         room->memory = room->machine->memory() + room->history->memory() + room->replica.memory();
 
@@ -927,7 +927,7 @@ namespace
 
         try
         {
-            anteiku::db::thread_connection().query("UPDATE rooms SET open = false, closed_at = now(), close_reason = $2, result = $3::jsonb, players = 0 WHERE id = $1",
+            ansekai::db::thread_connection().query("UPDATE rooms SET open = false, closed_at = now(), close_reason = $2, result = $3::jsonb, players = 0 WHERE id = $1",
                                                    {room->id, reason, result});
         }
         catch (const std::exception &error)
@@ -938,7 +938,7 @@ namespace
 
     void Host::work(const std::shared_ptr<Room> &room)
     {
-        anteiku::usage::cpu::Scope cpu(room->game_id);
+        ansekai::usage::cpu::Scope cpu(room->game_id);
 
         try
         {
@@ -947,7 +947,7 @@ namespace
                 room->started = true;
 
                 // The history is there before the code, the code of the start can already record bodies
-                room->history = std::make_unique<anteiku::plugins::history::History>(room->rate);
+                room->history = std::make_unique<ansekai::plugins::history::History>(room->rate);
                 room->history->begin(wall_seconds());
                 room->machine = std::make_unique<LoopMachine>(room->access, room->template_name, *room->bytecode, room.get());
 
@@ -1016,7 +1016,7 @@ namespace
             // The count of the record only changes with the players
             if (playing > 0 && !room->remote_room)
             {
-                anteiku::db::thread_connection().query("UPDATE rooms SET players = $2 WHERE id = $1", {room->id, std::to_string(room->room_players().size())});
+                ansekai::db::thread_connection().query("UPDATE rooms SET players = $2 WHERE id = $1", {room->id, std::to_string(room->room_players().size())});
             }
 
             std::string reason;
@@ -1107,7 +1107,7 @@ namespace
             return nullptr;
         }
 
-        auto code = anteiku::plugins::compile(*rows.front()[0]);
+        auto code = ansekai::plugins::compile(*rows.front()[0]);
 
         if (!code.error.empty())
         {
@@ -1145,12 +1145,12 @@ namespace
     // room:<room>:<player>, the game of a socket of a room
     std::optional<std::pair<std::string, std::string>> socket_target(const std::string &socket_game)
     {
-        if (!socket_game.starts_with(anteiku::rooms::kSocketPrefix))
+        if (!socket_game.starts_with(ansekai::rooms::kSocketPrefix))
         {
             return std::nullopt;
         }
 
-        std::string rest = socket_game.substr(anteiku::rooms::kSocketPrefix.size());
+        std::string rest = socket_game.substr(ansekai::rooms::kSocketPrefix.size());
         auto split = rest.find(':');
 
         if (split == std::string::npos)
@@ -1166,7 +1166,7 @@ namespace
 /**
  * The regions a game opens rooms in
  */
-std::vector<std::string> anteiku::rooms::regions_of(Database &database, const std::string &game_id)
+std::vector<std::string> ansekai::rooms::regions_of(Database &database, const std::string &game_id)
 {
     auto rows = database.query("SELECT array_to_json(g.room_regions)::text, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id});
 
@@ -1176,7 +1176,7 @@ std::vector<std::string> anteiku::rooms::regions_of(Database &database, const st
     }
 
     json picked = json::parse(*rows.front()[0], nullptr, false);
-    auto plan = *anteiku::auth::find_plan(*rows.front()[1]);
+    auto plan = *ansekai::auth::find_plan(*rows.front()[1]);
     std::vector<std::string> regions;
 
     // A plan that went down keeps the first regions it still allows
@@ -1190,7 +1190,7 @@ std::vector<std::string> anteiku::rooms::regions_of(Database &database, const st
 
     if (regions.empty())
     {
-        regions.push_back(anteiku::site::settings()->region);
+        regions.push_back(ansekai::site::settings()->region);
     }
 
     return regions;
@@ -1199,7 +1199,7 @@ std::vector<std::string> anteiku::rooms::regions_of(Database &database, const st
 /**
  * Open a room from a template
  */
-std::expected<std::string, std::string> anteiku::rooms::open(Database &database, const std::string &game_id, const std::string &template_name, const Options &options)
+std::expected<std::string, std::string> ansekai::rooms::open(Database &database, const std::string &game_id, const std::string &template_name, const Options &options)
 {
     auto rows = database.query("SELECT t.id, t.live_version, t.tick_rate, t.max_players, t.empty_close, t.lifetime, u.plan, t.mode, t.delivery, t.encryption, t.key_exchange FROM room_templates t "
                                "JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id WHERE t.game_id = $1 AND t.name = $2",
@@ -1217,8 +1217,8 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
         return std::unexpected("template_not_published");
     }
 
-    auto plan = *anteiku::auth::find_plan(*row[6]);
-    auto settings = anteiku::site::settings();
+    auto plan = *ansekai::auth::find_plan(*row[6]);
+    auto settings = ansekai::site::settings();
     auto regions = regions_of(database, game_id);
     std::string region = options.region.empty() ? regions.front() : options.region;
 
@@ -1253,7 +1253,7 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
 
     if (region != settings->region)
     {
-        auto member = anteiku::rooms::network::pick(database, region);
+        auto member = ansekai::rooms::network::pick(database, region);
 
         if (!member)
         {
@@ -1273,7 +1273,7 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
 
     // A plan with a lower limit than the template ticks at its own limit
     int rate = std::min(std::stoi(*row[2]), plan.max_room_tick_rate);
-    anteiku::rooms::Connection connection = {*row[7], *row[8], *row[9], *row[10]};
+    ansekai::rooms::Connection connection = {*row[7], *row[8], *row[9], *row[10]};
     std::string id = *database.query("INSERT INTO rooms (game_id, template_id, template_name, version, node, region, tick_rate, closes_at) "
                                      "VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::int * interval '1 second') RETURNING id",
                                      {game_id, *row[0], template_name, std::to_string(version), node, region, std::to_string(rate), std::to_string(lifetime)})
@@ -1284,7 +1284,7 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
         database.query("INSERT INTO room_players (room_id, player_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", {id, player});
     }
 
-    auto access = anteiku::players::find_access_by_id(database, game_id, "plugins");
+    auto access = ansekai::players::find_access_by_id(database, game_id, "plugins");
 
     if (!access)
     {
@@ -1307,7 +1307,7 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
                      {"data", json::parse(options.data, nullptr, false)},
                      {"players", options.players},
                      {"connection", {{"mode", connection.mode}, {"delivery", connection.delivery}, {"encryption", connection.encryption}, {"keyExchange", connection.key_exchange}}}};
-        auto started = anteiku::rooms::network::call(node, "/api/network/rooms/start", spec);
+        auto started = ansekai::rooms::network::call(node, "/api/network/rooms/start", spec);
 
         if (!started)
         {
@@ -1347,13 +1347,13 @@ std::expected<std::string, std::string> anteiku::rooms::open(Database &database,
 /**
  * Start a room that a home sent here
  */
-std::expected<void, std::string> anteiku::rooms::start_remote(const json &spec, const std::string &home)
+std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, const std::string &home)
 {
     static std::mutex mutex;
     static std::map<std::string, std::shared_ptr<const std::string>> cache; // By the hash of the source, every room of a template shares it
 
     std::string source = spec.value("source", std::string());
-    std::string hash = anteiku::auth::sha256_hex(source);
+    std::string hash = ansekai::auth::sha256_hex(source);
     std::shared_ptr<const std::string> bytecode;
 
     {
@@ -1367,7 +1367,7 @@ std::expected<void, std::string> anteiku::rooms::start_remote(const json &spec, 
 
     if (!bytecode)
     {
-        auto code = anteiku::plugins::compile(source);
+        auto code = ansekai::plugins::compile(source);
 
         if (!code.error.empty())
         {
@@ -1431,7 +1431,7 @@ std::expected<void, std::string> anteiku::rooms::start_remote(const json &spec, 
 /**
  * Close a room here for its home
  */
-void anteiku::rooms::close_here(const std::string &room_id, const std::string &reason)
+void ansekai::rooms::close_here(const std::string &room_id, const std::string &reason)
 {
     if (auto room = host().find(room_id))
     {
@@ -1442,7 +1442,7 @@ void anteiku::rooms::close_here(const std::string &room_id, const std::string &r
 /**
  * What the rooms here tell their homes
  */
-std::map<std::string, json> anteiku::rooms::collect_beats()
+std::map<std::string, json> ansekai::rooms::collect_beats()
 {
     std::map<std::string, json> beats;
 
@@ -1489,7 +1489,7 @@ std::map<std::string, json> anteiku::rooms::collect_beats()
 /**
  * Keep what a beat that didn't arrive carried
  */
-void anteiku::rooms::return_beat(const std::string &home, const json &beat)
+void ansekai::rooms::return_beat(const std::string &home, const json &beat)
 {
     // Use of open rooms goes back on them, the logs of a lost beat are a help and can go
     for (const json &entry : beat.value("rooms", json::array()))
@@ -1517,7 +1517,7 @@ void anteiku::rooms::return_beat(const std::string &home, const json &beat)
 /**
  * Let a player into a room
  */
-bool anteiku::rooms::add_player(Database &database, const std::string &game_id, const std::string &room_id, const std::string &player_id)
+bool ansekai::rooms::add_player(Database &database, const std::string &game_id, const std::string &room_id, const std::string &player_id)
 {
     auto room = host().find(room_id);
 
@@ -1526,7 +1526,7 @@ bool anteiku::rooms::add_player(Database &database, const std::string &game_id, 
     {
         auto rows = database.query("SELECT node FROM rooms WHERE id = $1 AND game_id = $2 AND open", {room_id, game_id});
 
-        if (rows.empty() || !anteiku::rooms::network::call(*rows.front()[0], "/api/network/rooms/add", {{"room", room_id}, {"game", game_id}, {"player", player_id}}))
+        if (rows.empty() || !ansekai::rooms::network::call(*rows.front()[0], "/api/network/rooms/add", {{"room", room_id}, {"game", game_id}, {"player", player_id}}))
         {
             return false;
         }
@@ -1560,16 +1560,16 @@ bool anteiku::rooms::add_player(Database &database, const std::string &game_id, 
 /**
  * End a room
  */
-bool anteiku::rooms::close(const std::string &game_id, const std::string &room_id, const std::string &reason, const std::string &result)
+bool ansekai::rooms::close(const std::string &game_id, const std::string &room_id, const std::string &reason, const std::string &result)
 {
     auto room = host().find(room_id);
 
     if (!room)
     {
         // A room on another server hears it now, or with its next beat when the call doesn't arrive
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto rows = database.query("UPDATE rooms SET close_request = $3 WHERE id = $1 AND game_id = $2 AND open AND node <> $4 RETURNING node",
-                                   {room_id, game_id, reason, anteiku::site::settings()->node_name});
+                                   {room_id, game_id, reason, ansekai::site::settings()->node_name});
 
         if (rows.empty())
         {
@@ -1577,7 +1577,7 @@ bool anteiku::rooms::close(const std::string &game_id, const std::string &room_i
         }
 
         // A call that doesn't arrive changes nothing, the request is in the record and the next beat carries it
-        static_cast<void>(anteiku::rooms::network::call(*rows.front()[0], "/api/network/rooms/close", {{"room", room_id}, {"reason", reason}}));
+        static_cast<void>(ansekai::rooms::network::call(*rows.front()[0], "/api/network/rooms/close", {{"room", room_id}, {"reason", reason}}));
 
         return true;
     }
@@ -1604,12 +1604,12 @@ bool anteiku::rooms::close(const std::string &game_id, const std::string &room_i
 /**
  * The open rooms of a game
  */
-std::vector<anteiku::rooms::Summary> anteiku::rooms::open_rooms(const std::string &game_id)
+std::vector<ansekai::rooms::Summary> ansekai::rooms::open_rooms(const std::string &game_id)
 {
     std::vector<Summary> rooms;
 
     // Rooms of this server count their players now, the others as their last beat said
-    for (const auto &row : anteiku::db::thread_connection().query("SELECT id, template_name, players, region, node FROM rooms WHERE game_id = $1 AND open ORDER BY created_at", {game_id}))
+    for (const auto &row : ansekai::db::thread_connection().query("SELECT id, template_name, players, region, node FROM rooms WHERE game_id = $1 AND open ORDER BY created_at", {game_id}))
     {
         auto room = host().find(*row[0]);
 
@@ -1622,7 +1622,7 @@ std::vector<anteiku::rooms::Summary> anteiku::rooms::open_rooms(const std::strin
 /**
  * End every room of a game
  */
-void anteiku::rooms::stop_game(const std::string &game_id)
+void ansekai::rooms::stop_game(const std::string &game_id)
 {
     for (const auto &room : open_rooms(game_id))
     {
@@ -1633,30 +1633,30 @@ void anteiku::rooms::stop_game(const std::string &game_id)
 /**
  * Close the records of rooms that this server had when it stopped
  */
-void anteiku::rooms::forget_lost(Database &database)
+void ansekai::rooms::forget_lost(Database &database)
 {
     database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server stopped', players = 0 WHERE open AND node = $1",
-                   {anteiku::site::settings()->node_name});
+                   {ansekai::site::settings()->node_name});
 }
 
 /**
  * Let a player in or out of a room, the join gives the ticket of the socket
  */
-std::expected<anteiku::rooms::Entry, std::string> anteiku::rooms::join(const std::string &game_id, const std::string &room_id, const std::string &player_id)
+std::expected<ansekai::rooms::Entry, std::string> ansekai::rooms::join(const std::string &game_id, const std::string &room_id, const std::string &player_id)
 {
     auto room = host().find(room_id);
 
     // The server of the room checks the player and gives the ticket, the client goes there with it
     if (!room)
     {
-        auto rows = anteiku::db::thread_connection().query("SELECT node FROM rooms WHERE id = $1 AND game_id = $2 AND open", {room_id, game_id});
+        auto rows = ansekai::db::thread_connection().query("SELECT node FROM rooms WHERE id = $1 AND game_id = $2 AND open", {room_id, game_id});
 
-        if (rows.empty() || *rows.front()[0] == anteiku::site::settings()->node_name)
+        if (rows.empty() || *rows.front()[0] == ansekai::site::settings()->node_name)
         {
             return std::unexpected("room_not_found");
         }
 
-        auto answer = anteiku::rooms::network::call(*rows.front()[0], "/api/network/rooms/join", {{"room", room_id}, {"game", game_id}, {"player", player_id}});
+        auto answer = ansekai::rooms::network::call(*rows.front()[0], "/api/network/rooms/join", {{"room", room_id}, {"game", game_id}, {"player", player_id}});
 
         if (!answer)
         {
@@ -1665,7 +1665,7 @@ std::expected<anteiku::rooms::Entry, std::string> anteiku::rooms::join(const std
             return std::unexpected(body.is_object() && body.contains("error") && body["error"].is_string() ? body["error"].get<std::string>() : "room_unavailable");
         }
 
-        return Entry{answer->value("ticket", std::string()), anteiku::rooms::network::address(*rows.front()[0]), answer->value("webtransport", json(nullptr))};
+        return Entry{answer->value("ticket", std::string()), ansekai::rooms::network::address(*rows.front()[0]), answer->value("webtransport", json(nullptr))};
     }
 
     if (room->game_id != game_id || room->finished)
@@ -1692,15 +1692,15 @@ std::expected<anteiku::rooms::Entry, std::string> anteiku::rooms::join(const std
         }
     }
 
-    return Entry{host().give_ticket(room_id, player_id), "", anteiku::webtransport::info()};
+    return Entry{host().give_ticket(room_id, player_id), "", ansekai::webtransport::info()};
 }
 
 /**
  * Describe an open room for a client
  */
-std::optional<std::string> anteiku::rooms::describe(const std::string &game_id, const std::string &room_id)
+std::optional<std::string> ansekai::rooms::describe(const std::string &game_id, const std::string &room_id)
 {
-    auto rows = anteiku::db::thread_connection().query("SELECT r.template_name, r.region, r.tick_rate, r.players, t.max_players, EXTRACT(EPOCH FROM r.closes_at - now())::bigint, "
+    auto rows = ansekai::db::thread_connection().query("SELECT r.template_name, r.region, r.tick_rate, r.players, t.max_players, EXTRACT(EPOCH FROM r.closes_at - now())::bigint, "
                                                        "t.mode, t.delivery, t.encryption, t.key_exchange, r.node FROM rooms r LEFT JOIN room_templates t ON t.id = r.template_id "
                                                        "WHERE r.id = $1 AND r.game_id = $2 AND r.open",
                                                        {room_id, game_id});
@@ -1722,7 +1722,7 @@ std::optional<std::string> anteiku::rooms::describe(const std::string &game_id, 
                 {"players", room ? static_cast<int>(room->room_players().size()) : std::stoi(*row[3])},
                 {"maxPlayers", room ? room->max_players : std::stoi(text(4, "16"))},
                 {"closesIn", std::max<int64_t>(std::stoll(*row[5]), 0)},
-                {"url", node == anteiku::site::settings()->node_name ? "" : anteiku::rooms::network::address(node)},
+                {"url", node == ansekai::site::settings()->node_name ? "" : ansekai::rooms::network::address(node)},
                 {"connection", {{"mode", text(6, "websocket")}, {"delivery", text(7, "reliable")}, {"encryption", text(8, "chacha20_poly1305")}, {"keyExchange", text(9, "tls")}}}}
         .dump();
 }
@@ -1730,7 +1730,7 @@ std::optional<std::string> anteiku::rooms::describe(const std::string &game_id, 
 /**
  * Answer the upgrade of a socket of a room
  */
-Response anteiku::rooms::socket_accept(const Request &request, std::string &socket_game)
+Response ansekai::rooms::socket_accept(const Request &request, std::string &socket_game)
 {
     auto ticket = host().take_ticket(request.query_value("ticket"));
 
@@ -1828,7 +1828,7 @@ namespace
         {
             std::string text = data ? data->dump() : "null";
 
-            if (!data || !anteiku::data::storable(*data) || text.size() > anteiku::data::kMaxValueSize)
+            if (!data || !ansekai::data::storable(*data) || text.size() > ansekai::data::kMaxValueSize)
             {
                 return status(400, {{"error", "invalid_message"}});
             }
@@ -1859,9 +1859,9 @@ namespace
     // A packet of the binary format: a call gets a reply, an input, an ack and a pong get nothing
     std::string binary_answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message, bool datagrams = false)
     {
-        using namespace anteiku::plugins::replica;
+        using namespace ansekai::plugins::replica;
 
-        anteiku::wire::Reader reader(message);
+        ansekai::wire::Reader reader(message);
         uint8_t kind = 0;
 
         if (!reader.byte(kind))
@@ -1881,7 +1881,7 @@ namespace
             }
 
             json reply = answer(socket_game, channel, type, data.is_null() ? nullptr : &data, true, datagrams);
-            anteiku::wire::Writer writer;
+            ansekai::wire::Writer writer;
 
             writer.byte(kReply);
             writer.varint(id);
@@ -1915,7 +1915,7 @@ namespace
 /**
  * Run a message of a WebSocket of a room
  */
-std::string anteiku::rooms::socket_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message, bool binary)
+std::string ansekai::rooms::socket_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message, bool binary)
 {
     if (binary)
     {
@@ -1933,7 +1933,7 @@ std::string anteiku::rooms::socket_message(const std::string &socket_game, const
 /**
  * Run a packet of a WebTransport session of a room, its state goes in datagrams
  */
-std::string anteiku::rooms::session_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
+std::string ansekai::rooms::session_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
 {
     return binary_answer(socket_game, channel, message, true);
 }
@@ -1941,7 +1941,7 @@ std::string anteiku::rooms::session_message(const std::string &socket_game, cons
 /**
  * Run a message of a TCP or UDP client of a room, it calls like the modules do: the type is the method and the data is in the params
  */
-std::string anteiku::rooms::link_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
+std::string ansekai::rooms::link_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
 {
     // JSON starts with a brace, the binary format with a byte from 0x80
     if (!message.empty() && static_cast<uint8_t>(message.front()) >= 0x80)
@@ -1960,7 +1960,7 @@ std::string anteiku::rooms::link_message(const std::string &socket_game, const s
 /**
  * Should a socket of a room close now
  */
-bool anteiku::rooms::socket_closed(const std::string &socket_game)
+bool ansekai::rooms::socket_closed(const std::string &socket_game)
 {
     auto target = socket_target(socket_game);
     auto room = target ? host().find(target->first) : nullptr;
@@ -1978,7 +1978,7 @@ bool anteiku::rooms::socket_closed(const std::string &socket_game)
 /**
  * Count the memory that open rooms held since the last time
  */
-void anteiku::rooms::meter_memory()
+void ansekai::rooms::meter_memory()
 {
     for (const auto &room : host().all())
     {
@@ -1989,7 +1989,7 @@ void anteiku::rooms::meter_memory()
 /**
  * Write the waiting log lines
  */
-void anteiku::rooms::flush_logs(Database &database)
+void ansekai::rooms::flush_logs(Database &database)
 {
     run_drops();
 
@@ -1997,14 +1997,14 @@ void anteiku::rooms::flush_logs(Database &database)
 
     if (!lines.empty())
     {
-        anteiku::logs::write(database, "room", lines);
+        ansekai::logs::write(database, "room", lines);
     }
 }
 
 /**
  * Hand out a key of TCP or UDP for a ticket of a room
  */
-Response anteiku::rooms::open_link(const core::Config &config, const Request &request)
+Response ansekai::rooms::open_link(const core::Config &config, const Request &request)
 {
     // Checked before the ticket is used, a client that missed TLS can still try again with it
     if (!request.secure && !config.insecure_link)
@@ -2041,13 +2041,13 @@ Response anteiku::rooms::open_link(const core::Config &config, const Request &re
     access->encryption = room->connection.encryption;
     access->key_exchange = room->connection.key_exchange;
 
-    return anteiku::players::link_session(config, *table, request, *access, socket_key(ticket->room, ticket->player));
+    return ansekai::players::link_session(config, *table, request, *access, socket_key(ticket->room, ticket->player));
 }
 
 /**
  * Remember the sessions of TCP and UDP
  */
-void anteiku::rooms::watch_sessions(link::SessionTable &table)
+void ansekai::rooms::watch_sessions(link::SessionTable &table)
 {
     sessions = &table;
 }

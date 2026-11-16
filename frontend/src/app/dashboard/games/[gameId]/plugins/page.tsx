@@ -9,7 +9,7 @@ import { PluginList } from "./plugin-list";
 import { PluginSettings } from "./plugin-settings";
 
 export const metadata: Metadata = {
-  title: "Plugins · Anteiku",
+  title: "Plugins · Ansekai",
 };
 
 async function Plugins({ params }: { params: Promise<{ gameId: string }> }) {

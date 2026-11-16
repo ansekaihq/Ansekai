@@ -1,16 +1,16 @@
-#include "anteiku/plugins/vm.hpp"
+#include "ansekai/plugins/vm.hpp"
 
-#include "anteiku/cache/routes.hpp"
-#include "anteiku/data/data.hpp"
-#include "anteiku/db/database.hpp"
-#include "anteiku/plugins/history.hpp"
-#include "anteiku/plugins/physics.hpp"
-#include "anteiku/plugins/replica.hpp"
-#include "anteiku/realtime/routes.hpp"
-#include "anteiku/rooms/rooms.hpp"
-#include "anteiku/storage/routes.hpp"
-#include "anteiku/storage/storage.hpp"
-#include "anteiku/usage/cpu.hpp"
+#include "ansekai/cache/routes.hpp"
+#include "ansekai/data/data.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/plugins/history.hpp"
+#include "ansekai/plugins/physics.hpp"
+#include "ansekai/plugins/replica.hpp"
+#include "ansekai/realtime/routes.hpp"
+#include "ansekai/rooms/rooms.hpp"
+#include "ansekai/storage/routes.hpp"
+#include "ansekai/storage/storage.hpp"
+#include "ansekai/usage/cpu.hpp"
 
 #include "Luau/Compiler.h"
 #include "lua.h"
@@ -31,16 +31,16 @@
 /**
  * Usings
  */
-using anteiku::db::DatabaseError;
-using anteiku::plugins::Compiled;
-using anteiku::plugins::Handler;
-using anteiku::plugins::Inspection;
-using anteiku::plugins::LoopMachine;
-using anteiku::plugins::Outcome;
-using anteiku::plugins::Run;
-using anteiku::plugins::RunResult;
-using anteiku::plugins::Tick;
-using anteiku::plugins::TickResult;
+using ansekai::db::DatabaseError;
+using ansekai::plugins::Compiled;
+using ansekai::plugins::Handler;
+using ansekai::plugins::Inspection;
+using ansekai::plugins::LoopMachine;
+using ansekai::plugins::Outcome;
+using ansekai::plugins::Run;
+using ansekai::plugins::RunResult;
+using ansekai::plugins::Tick;
+using ansekai::plugins::TickResult;
 using Clock = std::chrono::steady_clock;
 using json = nlohmann::json;
 
@@ -74,9 +74,9 @@ namespace
 
     struct Context
     {
-        const anteiku::players::GameAccess *access = nullptr; // Empty while the top of the code runs
+        const ansekai::players::GameAccess *access = nullptr; // Empty while the top of the code runs
         bool loop = false; // A loop offers other things than a plugin
-        anteiku::plugins::RoomLink *room = nullptr; // The room of the code, a room is a loop with players
+        ansekai::plugins::RoomLink *room = nullptr; // The room of the code, a room is a loop with players
         const std::function<void()> *before_data = nullptr;
         int max_api_calls = kMaxApiCalls;
         std::size_t max_memory = kMaxMemory;
@@ -88,13 +88,13 @@ namespace
         bool timed_out = false;
         bool database_failed = false;
         int api_calls = 0;
-        std::optional<std::string> failure; // What anteiku.fail said, a pcall can't hide it
+        std::optional<std::string> failure; // What ansekai.fail said, a pcall can't hide it
         std::vector<Handler> handlers;
         std::map<std::string, int> references; // Functions of the handlers
-        std::optional<anteiku::players::GameAccess> realtime; // Its rules, read once when a run needs them
-        std::optional<anteiku::players::GameAccess> storage;
+        std::optional<ansekai::players::GameAccess> realtime; // Its rules, read once when a run needs them
+        std::optional<ansekai::players::GameAccess> storage;
         std::vector<std::string> logs;
-        std::unique_ptr<anteiku::plugins::physics::Host> physics = std::make_unique<anteiku::plugins::physics::Host>(); // Its worlds share the memory above
+        std::unique_ptr<ansekai::plugins::physics::Host> physics = std::make_unique<ansekai::plugins::physics::Host>(); // Its worlds share the memory above
     };
 
     Context &context_of(lua_State *state)
@@ -153,7 +153,7 @@ namespace
 
     bool valid_name(std::string_view name)
     {
-        return name.size() <= kMaxCodeSize && anteiku::data::valid_key(name);
+        return name.size() <= kMaxCodeSize && ansekai::data::valid_key(name);
     }
 
     bool valid_code(std::string_view code)
@@ -344,7 +344,7 @@ namespace
         // The id comes from the code, PostgreSQL would stop the run with an error on a bad one
         if (player.size() == 36)
         {
-            found = !anteiku::db::thread_connection().query("SELECT 1 FROM players WHERE id::text = $1 AND game_id = $2", {player, context.access->game_id}).empty();
+            found = !ansekai::db::thread_connection().query("SELECT 1 FROM players WHERE id::text = $1 AND game_id = $2", {player, context.access->game_id}).empty();
         }
 
         if (!found)
@@ -359,7 +359,7 @@ namespace
     {
         std::string key = text_argument(state, index);
 
-        if (!anteiku::data::valid_key(key))
+        if (!ansekai::data::valid_key(key))
         {
             throw ApiError("invalid_key_name");
         }
@@ -367,19 +367,19 @@ namespace
         return key;
     }
 
-    void check_write(anteiku::data::Write result)
+    void check_write(ansekai::data::Write result)
     {
         switch (result)
         {
-        case anteiku::data::Write::VersionConflict:
+        case ansekai::data::Write::VersionConflict:
             throw ApiError("version_conflict");
-        case anteiku::data::Write::TooManyKeys:
+        case ansekai::data::Write::TooManyKeys:
             throw ApiError("too_many_keys");
-        case anteiku::data::Write::NotANumber:
+        case ansekai::data::Write::NotANumber:
             throw ApiError("not_a_number");
-        case anteiku::data::Write::StorageFull:
+        case ansekai::data::Write::StorageFull:
             throw ApiError("storage_full");
-        case anteiku::data::Write::Done:
+        case ansekai::data::Write::Done:
             break;
         }
     }
@@ -387,7 +387,7 @@ namespace
     int data_get(lua_State *state, Context &context)
     {
         std::string player = player_argument(state, context, 1);
-        auto entry = anteiku::data::get_entry(anteiku::db::thread_connection(), context.access->game_id, player, key_argument(state, 2));
+        auto entry = ansekai::data::get_entry(ansekai::db::thread_connection(), context.access->game_id, player, key_argument(state, 2));
 
         if (!entry)
         {
@@ -405,7 +405,7 @@ namespace
         std::string player = player_argument(state, context, 1);
         json values = json::object();
 
-        for (const auto &entry : anteiku::data::list_entries(anteiku::db::thread_connection(), context.access->game_id, player))
+        for (const auto &entry : ansekai::data::list_entries(ansekai::db::thread_connection(), context.access->game_id, player))
         {
             values[entry.key] = json::parse(entry.value);
         }
@@ -422,14 +422,14 @@ namespace
         json value = read_json(state, 3, 0);
         std::string text = value.dump();
 
-        if (!anteiku::data::storable(value) || text.size() > anteiku::data::kMaxValueSize)
+        if (!ansekai::data::storable(value) || text.size() > ansekai::data::kMaxValueSize)
         {
             throw ApiError("value_too_large");
         }
 
-        anteiku::data::Entry entry;
+        ansekai::data::Entry entry;
 
-        check_write(anteiku::data::set_entry(anteiku::db::thread_connection(), context.access->game_id, player, key, text, version_argument(state, 4), entry));
+        check_write(ansekai::data::set_entry(ansekai::db::thread_connection(), context.access->game_id, player, key, text, version_argument(state, 4), entry));
 
         return 0;
     }
@@ -438,7 +438,7 @@ namespace
     {
         std::string player = player_argument(state, context, 1);
 
-        lua_pushboolean(state, anteiku::data::delete_entry(anteiku::db::thread_connection(), context.access->game_id, player, key_argument(state, 2), std::nullopt) ? 1 : 0);
+        lua_pushboolean(state, ansekai::data::delete_entry(ansekai::db::thread_connection(), context.access->game_id, player, key_argument(state, 2), std::nullopt) ? 1 : 0);
 
         return 1;
     }
@@ -454,16 +454,16 @@ namespace
             throw ApiError("invalid_amount");
         }
 
-        anteiku::data::Entry entry;
+        ansekai::data::Entry entry;
 
-        check_write(anteiku::data::increment_entry(anteiku::db::thread_connection(), context.access->game_id, player, key, json(amount).dump(), entry));
+        check_write(ansekai::data::increment_entry(ansekai::db::thread_connection(), context.access->game_id, player, key, json(amount).dump(), entry));
         push_json(state, json::parse(entry.value));
 
         return 1;
     }
 
     // The key of the whole game, or of one player when the code names one
-    anteiku::cache::Key cache_key(lua_State *state, Context &context, int key_index, const json &player)
+    ansekai::cache::Key cache_key(lua_State *state, Context &context, int key_index, const json &player)
     {
         std::string name = key_argument(state, key_index);
 
@@ -496,14 +496,14 @@ namespace
         return options;
     }
 
-    anteiku::cache::Write cache_write(const json &options)
+    ansekai::cache::Write cache_write(const json &options)
     {
-        anteiku::cache::Write write;
+        ansekai::cache::Write write;
         std::string tier = options.value("tier", std::string("memory"));
-        auto named = anteiku::cache::tier_named(tier);
+        auto named = ansekai::cache::tier_named(tier);
         int64_t ttl = options.contains("ttl") && options["ttl"].is_number_integer() ? options["ttl"].get<int64_t>() : 0;
 
-        if (!named || ttl < 0 || ttl > anteiku::cache::kMaxTtlSeconds || (options.contains("ttl") && !options["ttl"].is_number_integer()))
+        if (!named || ttl < 0 || ttl > ansekai::cache::kMaxTtlSeconds || (options.contains("ttl") && !options["ttl"].is_number_integer()))
         {
             throw ApiError("invalid_options");
         }
@@ -515,18 +515,18 @@ namespace
         return write;
     }
 
-    void check_cache(anteiku::cache::Result result)
+    void check_cache(ansekai::cache::Result result)
     {
         switch (result)
         {
-        case anteiku::cache::Result::NotANumber:
+        case ansekai::cache::Result::NotANumber:
             throw ApiError("not_a_number");
-        case anteiku::cache::Result::Full:
+        case ansekai::cache::Result::Full:
             throw ApiError("cache_full");
-        case anteiku::cache::Result::Failed:
+        case ansekai::cache::Result::Failed:
             throw ApiError("cache_unavailable");
-        case anteiku::cache::Result::Exists:
-        case anteiku::cache::Result::Done:
+        case ansekai::cache::Result::Exists:
+        case ansekai::cache::Result::Done:
             break;
         }
     }
@@ -534,7 +534,7 @@ namespace
     int cache_get(lua_State *state, Context &context)
     {
         json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2, 0);
-        auto entry = anteiku::cache::get(cache_key(state, context, 1, player));
+        auto entry = ansekai::cache::get(cache_key(state, context, 1, player));
 
         if (!entry)
         {
@@ -550,22 +550,22 @@ namespace
     int cache_set(lua_State *state, Context &context)
     {
         json options = options_argument(state, 3);
-        anteiku::cache::Key key = cache_key(state, context, 1, options.value("player", json(nullptr)));
-        anteiku::cache::Write write = cache_write(options);
+        ansekai::cache::Key key = cache_key(state, context, 1, options.value("player", json(nullptr)));
+        ansekai::cache::Write write = cache_write(options);
         json value = read_json(state, 2, 0);
 
         write.value = value.dump();
 
-        if (!anteiku::data::storable(value) || write.value.size() > anteiku::cache::kMaxValueSize)
+        if (!ansekai::data::storable(value) || write.value.size() > ansekai::cache::kMaxValueSize)
         {
             throw ApiError("value_too_large");
         }
 
-        anteiku::cache::Entry entry;
-        anteiku::cache::Result result = anteiku::cache::set(anteiku::cache::owner_of(anteiku::db::thread_connection(), context.access->game_id, write.tier), key, write, entry);
+        ansekai::cache::Entry entry;
+        ansekai::cache::Result result = ansekai::cache::set(ansekai::cache::owner_of(ansekai::db::thread_connection(), context.access->game_id, write.tier), key, write, entry);
 
         check_cache(result);
-        lua_pushboolean(state, result == anteiku::cache::Result::Done ? 1 : 0); // False when only a new key was asked for and it was there
+        lua_pushboolean(state, result == ansekai::cache::Result::Done ? 1 : 0); // False when only a new key was asked for and it was there
 
         return 1;
     }
@@ -574,7 +574,7 @@ namespace
     {
         json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2, 0);
 
-        lua_pushboolean(state, anteiku::cache::remove(cache_key(state, context, 1, player)) ? 1 : 0);
+        lua_pushboolean(state, ansekai::cache::remove(cache_key(state, context, 1, player)) ? 1 : 0);
 
         return 1;
     }
@@ -583,16 +583,16 @@ namespace
     {
         double amount = luaL_optnumber(state, 2, 1);
         json options = options_argument(state, 3);
-        anteiku::cache::Key key = cache_key(state, context, 1, options.value("player", json(nullptr)));
+        ansekai::cache::Key key = cache_key(state, context, 1, options.value("player", json(nullptr)));
 
         if (!std::isfinite(amount))
         {
             throw ApiError("invalid_amount");
         }
 
-        anteiku::cache::Entry entry;
+        ansekai::cache::Entry entry;
 
-        check_cache(anteiku::cache::increment(anteiku::cache::owner_of(anteiku::db::thread_connection(), context.access->game_id, anteiku::cache::Tier::Disk), key, amount,
+        check_cache(ansekai::cache::increment(ansekai::cache::owner_of(ansekai::db::thread_connection(), context.access->game_id, ansekai::cache::Tier::Disk), key, amount,
                                               cache_write(options), entry));
         push_json(state, json::parse(entry.value));
 
@@ -600,7 +600,7 @@ namespace
     }
 
     // The room of the code, these only exist inside a room
-    anteiku::plugins::RoomLink &room_of(lua_State *state)
+    ansekai::plugins::RoomLink &room_of(lua_State *state)
     {
         return *context_of(state).room;
     }
@@ -625,7 +625,7 @@ namespace
         json value = read_json(state, index, 0);
         std::string text = value.dump();
 
-        if (!anteiku::data::storable(value) || text.size() > anteiku::data::kMaxValueSize)
+        if (!ansekai::data::storable(value) || text.size() > ansekai::data::kMaxValueSize)
         {
             luaL_errorL(state, "a message is JSON of 12 KB at most");
         }
@@ -684,7 +684,7 @@ namespace
     {
         std::string name = text_argument(state, 1);
         json options = lua_isnoneornil(state, 2) ? json::object() : read_json(state, 2, 0);
-        anteiku::rooms::Options opening;
+        ansekai::rooms::Options opening;
 
         if (!options.is_object())
         {
@@ -726,7 +726,7 @@ namespace
 
         opening.region = options.value("region", std::string());
 
-        auto opened = anteiku::rooms::open(anteiku::db::thread_connection(), context.access->game_id, name, opening);
+        auto opened = ansekai::rooms::open(ansekai::db::thread_connection(), context.access->game_id, name, opening);
 
         if (!opened)
         {
@@ -743,7 +743,7 @@ namespace
         std::string room = text_argument(state, 1);
         std::string player = player_argument(state, context, 2);
 
-        lua_pushboolean(state, anteiku::rooms::add_player(anteiku::db::thread_connection(), context.access->game_id, room, player) ? 1 : 0);
+        lua_pushboolean(state, ansekai::rooms::add_player(ansekai::db::thread_connection(), context.access->game_id, room, player) ? 1 : 0);
 
         return 1;
     }
@@ -753,14 +753,14 @@ namespace
         std::string room = text_argument(state, 1);
         std::string result = lua_isnoneornil(state, 2) ? "null" : read_json(state, 2, 0).dump();
 
-        lua_pushboolean(state, anteiku::rooms::close(context.access->game_id, room, "code", result) ? 1 : 0);
+        lua_pushboolean(state, ansekai::rooms::close(context.access->game_id, room, "code", result) ? 1 : 0);
 
         return 1;
     }
 
     int rooms_list(lua_State *state, Context &context)
     {
-        auto rooms = anteiku::rooms::open_rooms(context.access->game_id);
+        auto rooms = ansekai::rooms::open_rooms(context.access->game_id);
 
         lua_createtable(state, static_cast<int>(rooms.size()), 0);
 
@@ -785,10 +785,10 @@ namespace
     {
         if (!context.realtime)
         {
-            context.realtime = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), context.access->game_id, "realtime");
+            context.realtime = ansekai::players::find_access_by_id(ansekai::db::thread_connection(), context.access->game_id, "realtime");
         }
 
-        auto answer = anteiku::realtime::server_call(*context.realtime, method, params);
+        auto answer = ansekai::realtime::server_call(*context.realtime, method, params);
         json body = json::parse(answer.body);
 
         if (answer.status >= 400 && body.value("error", "") != "path_not_found")
@@ -857,10 +857,10 @@ namespace
     {
         if (!context.storage)
         {
-            context.storage = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), context.access->game_id, "storage");
+            context.storage = ansekai::players::find_access_by_id(ansekai::db::thread_connection(), context.access->game_id, "storage");
         }
 
-        auto answer = anteiku::storage::server_call(*context.storage, method, params);
+        auto answer = ansekai::storage::server_call(*context.storage, method, params);
         json body = json::parse(answer.body);
 
         if (answer.status >= 400 && !(missing_is_nil && body.value("error", "") == "file_not_found"))
@@ -922,13 +922,13 @@ namespace
             return 1;
         }
 
-        if (body["file"]["size"].get<int64_t>() > static_cast<int64_t>(anteiku::storage::kMaxReadSize))
+        if (body["file"]["size"].get<int64_t>() > static_cast<int64_t>(ansekai::storage::kMaxReadSize))
         {
             throw ApiError("file_too_large");
         }
 
-        auto file = anteiku::storage::find_file(anteiku::db::thread_connection(), body["file"]["id"].get<std::string>());
-        auto bytes = file ? anteiku::storage::read_bytes(*file) : std::nullopt;
+        auto file = ansekai::storage::find_file(ansekai::db::thread_connection(), body["file"]["id"].get<std::string>());
+        auto bytes = file ? ansekai::storage::read_bytes(*file) : std::nullopt;
 
         if (!bytes)
         {
@@ -942,7 +942,7 @@ namespace
 
     int storage_url(lua_State *state, Context &context)
     {
-        json body = storage_call(context, "storage.url", {{"id", text_argument(state, 1)}, {"expiresIn", static_cast<int64_t>(luaL_optnumber(state, 2, anteiku::storage::kDefaultUrlSeconds))}}, false);
+        json body = storage_call(context, "storage.url", {{"id", text_argument(state, 1)}, {"expiresIn", static_cast<int64_t>(luaL_optnumber(state, 2, ansekai::storage::kDefaultUrlSeconds))}}, false);
 
         lua_pushstring(state, body["url"].get<std::string>().c_str());
 
@@ -1328,9 +1328,9 @@ namespace
 
         context.physics->lua_memory = &context.memory;
         context.physics->max_memory = &context.max_memory;
-        anteiku::plugins::physics::open(state, *context.physics);
+        ansekai::plugins::physics::open(state, *context.physics);
         lua_setfield(state, -2, "physics");
-        anteiku::plugins::physics::open_2d(state, *context.physics);
+        ansekai::plugins::physics::open_2d(state, *context.physics);
         lua_setfield(state, -2, "physics2d");
 
         lua_createtable(state, 0, 4);
@@ -1367,7 +1367,7 @@ namespace
 
             if (context.room->room_state() != nullptr)
             {
-                anteiku::plugins::replica::open(state, *context.room);
+                ansekai::plugins::replica::open(state, *context.room);
                 lua_setfield(state, -2, "state");
             }
 
@@ -1376,12 +1376,12 @@ namespace
 
             if (context.room->room_history() != nullptr)
             {
-                anteiku::plugins::history::open(state, *context.room);
+                ansekai::plugins::history::open(state, *context.room);
                 lua_setfield(state, -2, "history");
             }
         }
 
-        lua_setglobal(state, "anteiku");
+        lua_setglobal(state, "ansekai");
 
         luaL_sandbox(state);
 
@@ -1429,7 +1429,7 @@ namespace
 {
     struct LoopMachineState
     {
-    anteiku::players::GameAccess access;
+    ansekai::players::GameAccess access;
     std::string name;
     Context context;
     lua_State *machine = nullptr;
@@ -1438,11 +1438,11 @@ namespace
     };
 } // namespace
 
-struct anteiku::plugins::LoopMachine::State : LoopMachineState
+struct ansekai::plugins::LoopMachine::State : LoopMachineState
 {
 };
 
-LoopMachine::LoopMachine(anteiku::players::GameAccess access, std::string name, const std::string &bytecode, RoomLink *room) : state_(std::make_unique<State>())
+LoopMachine::LoopMachine(ansekai::players::GameAccess access, std::string name, const std::string &bytecode, RoomLink *room) : state_(std::make_unique<State>())
 {
     state_->access = std::move(access);
     state_->name = std::move(name);
@@ -1459,7 +1459,7 @@ LoopMachine::LoopMachine(anteiku::players::GameAccess access, std::string name, 
     }
     else if (state_->error.empty() && room == nullptr && !has("tick"))
     {
-        state_->error = "a loop needs anteiku.tick(function(ctx, seconds) ... end)";
+        state_->error = "a loop needs ansekai.tick(function(ctx, seconds) ... end)";
     }
 }
 
@@ -1505,7 +1505,7 @@ TickResult LoopMachine::step(const Tick &tick)
 {
     Context &context = state_->context;
     TickResult result;
-    long long cpu_start = anteiku::usage::cpu::thread_micros();
+    long long cpu_start = ansekai::usage::cpu::thread_micros();
 
     auto handler = context.references.find(tick.phase);
 
@@ -1604,7 +1604,7 @@ TickResult LoopMachine::step(const Tick &tick)
     context.before_data = nullptr;
 
     result.micros = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start - context.waited).count();
-    result.cpu_micros = anteiku::usage::cpu::thread_micros() - cpu_start;
+    result.cpu_micros = ansekai::usage::cpu::thread_micros() - cpu_start;
     result.logs = std::move(context.logs);
 
     return result;
@@ -1613,7 +1613,7 @@ TickResult LoopMachine::step(const Tick &tick)
 /**
  * Turn source into bytecode
  */
-Compiled anteiku::plugins::compile(const std::string &source)
+Compiled ansekai::plugins::compile(const std::string &source)
 {
     std::string bytecode = Luau::compile(source);
 
@@ -1629,7 +1629,7 @@ Compiled anteiku::plugins::compile(const std::string &source)
 /**
  * Run the top of the code to learn what it offers
  */
-Inspection anteiku::plugins::inspect(const std::string &name, const std::string &bytecode)
+Inspection ansekai::plugins::inspect(const std::string &name, const std::string &bytecode)
 {
     Context context;
     Machine machine{open_machine(context)};
@@ -1665,12 +1665,12 @@ Inspection anteiku::plugins::inspect(const std::string &name, const std::string 
 /**
  * Run a handler in a fresh machine
  */
-RunResult anteiku::plugins::run(const Run &request)
+RunResult ansekai::plugins::run(const Run &request)
 {
     Context context;
     RunResult result;
     Clock::time_point start = Clock::now();
-    long long cpu_start = anteiku::usage::cpu::thread_micros();
+    long long cpu_start = ansekai::usage::cpu::thread_micros();
 
     try
     {
@@ -1763,7 +1763,7 @@ RunResult anteiku::plugins::run(const Run &request)
     }
 
     result.micros = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start - context.waited).count();
-    result.cpu_micros = anteiku::usage::cpu::thread_micros() - cpu_start;
+    result.cpu_micros = ansekai::usage::cpu::thread_micros() - cpu_start;
 
     // The machine is gone, but the peak it reached stays for the bill
     auto took = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();

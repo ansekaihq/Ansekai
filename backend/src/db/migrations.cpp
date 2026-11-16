@@ -1,4 +1,4 @@
-#include "anteiku/db/migrations.hpp"
+#include "ansekai/db/migrations.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -21,7 +21,7 @@ constexpr const char *kUnlock = "SELECT pg_advisory_unlock(7262341)";
 /**
  * Run the files that didn't run yet
  */
-void anteiku::db::run_migrations(Database &database, const std::string &folder)
+void ansekai::db::run_migrations(Database &database, const std::string &folder)
 {
     database.query(kLock);
     database.execute(kCreateTable);

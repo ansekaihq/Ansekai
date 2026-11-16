@@ -10,7 +10,7 @@ const port = Number.parseInt(process.env.PORT ?? "3000", 10);
 const hostname = process.env.HOSTNAME ?? "0.0.0.0";
 
 // Behind nginx or another proxy on this machine every visitor looks local, so its address comes from the header it adds
-const trustProxy = process.env.ANTEIKU_TRUST_PROXY === "true";
+const trustProxy = process.env.ANSEKAI_TRUST_PROXY === "true";
 
 function loopback(address) {
   return address.startsWith("127.") || address === "::1" || address.startsWith("::ffff:127.");
@@ -34,7 +34,7 @@ const handle = app.getRequestHandler();
 await app.prepare();
 
 const server = createServer((request, response) => {
-  request.headers["x-anteiku-client"] = clientOf(request);
+  request.headers["x-ansekai-client"] = clientOf(request);
   handle(request, response);
 });
 

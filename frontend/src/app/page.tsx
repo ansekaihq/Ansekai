@@ -469,7 +469,7 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
 
       {c.footer.visible && (
         <footer className={styles.footer}>
-          <span>Anteiku</span>
+          <span>Ansekai</span>
           {c.footer.note && <span>{c.footer.note}</span>}
           <span>{c.footer.credit}</span>
         </footer>
@@ -495,7 +495,7 @@ export async function generateMetadata(): Promise<Metadata> {
     description: seo.description,
     alternates: { canonical: "/" },
     robots: site.public && seo.visible ? { index: true, follow: true } : { index: false, follow: false },
-    openGraph: { type: "website", url: "/", siteName: "Anteiku", title: seo.title, description: seo.description, locale: site.language === "tr" ? "tr_TR" : "en_US", images: [image] },
+    openGraph: { type: "website", url: "/", siteName: "Ansekai", title: seo.title, description: seo.description, locale: site.language === "tr" ? "tr_TR" : "en_US", images: [image] },
     twitter: { card: "summary_large_image", title: seo.title, description: seo.description, images: [image] },
   };
 }
@@ -506,10 +506,10 @@ async function StructuredData({ content }: { content: LandingContent }) {
   const data = {
     "@context": "https://schema.org",
     "@graph": [
-      { "@type": "WebSite", name: "Anteiku", url: `${origin}/`, description: content.seo.description },
+      { "@type": "WebSite", name: "Ansekai", url: `${origin}/`, description: content.seo.description },
       {
         "@type": "SoftwareApplication",
-        name: "Anteiku",
+        name: "Ansekai",
         url: `${origin}/`,
         description: content.seo.description,
         applicationCategory: "DeveloperApplication",

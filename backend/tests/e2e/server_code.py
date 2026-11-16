@@ -43,8 +43,8 @@ def test_plugins():
     game_id = json.loads(create_game(owner, "Plugin Game")[2])["game"]["id"]
     other_game = json.loads(create_game(owner, "Plugin Other")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
-    other_key = {"X-Anteiku-Key": game_detail(owner, other_game)["apiKey"]}
-    key = {"X-Anteiku-Key": game_key}
+    other_key = {"X-Ansekai-Key": game_detail(owner, other_game)["apiKey"]}
+    key = {"X-Ansekai-Key": game_key}
 
     for game in (game_id, other_game):
         check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for plugin tests")
@@ -101,13 +101,13 @@ def test_plugins():
     check(status == 400 and body["error"] == "code_error" and ":3:" in body["message"], "a syntax error says its line")
     status, body = publish(plugin, "error('boom')")
     check(status == 400 and "boom" in body["message"], "an error at the top stops the publish")
-    status, body = publish(plugin, "anteiku.data.get('x', 'y')")
+    status, body = publish(plugin, "ansekai.data.get('x', 'y')")
     check(status == 400 and "inside a handler" in body["message"], "the top can't touch data")
-    status, body = publish(plugin, "anteiku.on('moon', function() end)")
+    status, body = publish(plugin, "ansekai.on('moon', function() end)")
     check(status == 400 and "no hook" in body["message"], "an unknown hook")
-    status, body = publish(plugin, "anteiku.every('fast', 5, function() end)")
+    status, body = publish(plugin, "ansekai.every('fast', 5, function() end)")
     check(status == 400, "a job can't run that often")
-    status, body = publish(plugin, "anteiku.rpc('a', function() end)\nanteiku.rpc('a', function() end)")
+    status, body = publish(plugin, "ansekai.rpc('a', function() end)\nansekai.rpc('a', function() end)")
     check(status == 400 and "twice" in body["message"], "a name twice")
     status, body = publish(plugin, "while true do end")
     check(status == 400 and "time" in body["message"], "an endless top can't be published")
@@ -115,22 +115,22 @@ def test_plugins():
 
     long_comment = "-- " + "x" * 30000 + "\n"
     status, body = publish(plugin, long_comment + """
-anteiku.rpc("hello", function(ctx, params)
-  anteiku.log("hello from", ctx.player)
+ansekai.rpc("hello", function(ctx, params)
+  ansekai.log("hello from", ctx.player)
   return { who = ctx.player, plugin = ctx.plugin, twice = params.n * 2, list = { 1, 2, 3 }, nothing = nil }
 end)
 
-anteiku.rpc("open", function(ctx)
+ansekai.rpc("open", function(ctx)
   return { player = ctx.player ~= nil }
 end, { public = true })
 
-anteiku.rpc("broken", function()
+ansekai.rpc("broken", function()
   local nothing = nil
   return nothing.field
 end)
 
-anteiku.rpc("no", function()
-  anteiku.fail("not_enough_gold")
+ansekai.rpc("no", function()
+  ansekai.fail("not_enough_gold")
 end)
 """)
     check(status == 200 and body["liveVersion"] == 1 and len(body["handlers"]) == 4, "a plugin bigger than a normal request")
@@ -165,7 +165,7 @@ local escapes = {
   package = function() return package end,
 }
 
-anteiku.rpc("escape", function()
+ansekai.rpc("escape", function()
   local found = {}
   for name, read in escapes do
     if read() ~= nil then table.insert(found, name) end
@@ -173,11 +173,11 @@ anteiku.rpc("escape", function()
   return found
 end)
 
-anteiku.rpc("locked", function()
+ansekai.rpc("locked", function()
   local tries = {
     function() string.rep = nil end,
-    function() anteiku.data = nil end,
-    function() anteiku.data.get = nil end,
+    function() ansekai.data = nil end,
+    function() ansekai.data.get = nil end,
     function() math.pi = 3 end,
     function() setmetatable(string, {}) end,
     function() getmetatable("").__index = {} end,
@@ -192,7 +192,7 @@ end)
 count = 0
 local kept = {}
 
-anteiku.rpc("memory", function()
+ansekai.rpc("memory", function()
   count += 1
   table.insert(kept, 1)
   return { count, #kept }
@@ -220,10 +220,10 @@ end)
         "self": ("plugin_error", "local t = {} t.t = t return t"),
         "function": ("plugin_error", "return print"),
         "yield": ("plugin_error", "coroutine.yield(1) return 2"),
-        "calls": ("plugin_error", "for i = 1, 1000 do anteiku.realtime.get('x') end"),
+        "calls": ("plugin_error", "for i = 1, 1000 do ansekai.realtime.get('x') end"),
     }
 
-    install("bombs", "\n".join(f'anteiku.rpc("bomb_{name}", function() {code} end)' for name, (_, code) in bombs.items()))
+    install("bombs", "\n".join(f'ansekai.rpc("bomb_{name}", function() {code} end)' for name, (_, code) in bombs.items()))
 
     for name, (expected, _) in bombs.items():
         started = time.time()
@@ -244,67 +244,67 @@ end)
 
     # One run is one transaction
     bank = install("bank", """
-anteiku.rpc("give", function(ctx, params)
-  anteiku.data.set(ctx.player, "gold", params.gold)
-  return anteiku.data.get(ctx.player, "gold")
+ansekai.rpc("give", function(ctx, params)
+  ansekai.data.set(ctx.player, "gold", params.gold)
+  return ansekai.data.get(ctx.player, "gold")
 end)
 
-anteiku.rpc("buy", function(ctx)
-  local gold = anteiku.data.get(ctx.player, "gold") or 0
-  if gold < 100 then anteiku.fail("not_enough_gold") end
-  anteiku.data.set(ctx.player, "gold", gold - 100)
-  anteiku.data.set(ctx.player, "sword", true)
+ansekai.rpc("buy", function(ctx)
+  local gold = ansekai.data.get(ctx.player, "gold") or 0
+  if gold < 100 then ansekai.fail("not_enough_gold") end
+  ansekai.data.set(ctx.player, "gold", gold - 100)
+  ansekai.data.set(ctx.player, "sword", true)
   return gold - 100
 end)
 
-anteiku.rpc("buy_then_crash", function(ctx)
-  anteiku.data.set(ctx.player, "gold", 1)
-  anteiku.realtime.set("shop/news", "sold")
+ansekai.rpc("buy_then_crash", function(ctx)
+  ansekai.data.set(ctx.player, "gold", 1)
+  ansekai.realtime.set("shop/news", "sold")
   error("late crash")
 end)
 
-anteiku.rpc("buy_then_fail", function(ctx)
-  anteiku.data.increment(ctx.player, "gold", -50)
-  anteiku.fail("changed_my_mind")
+ansekai.rpc("buy_then_fail", function(ctx)
+  ansekai.data.increment(ctx.player, "gold", -50)
+  ansekai.fail("changed_my_mind")
 end)
 
-anteiku.rpc("hide_fail", function(ctx)
-  anteiku.data.set(ctx.player, "gold", 2)
-  pcall(function() anteiku.fail("hidden") end)
+ansekai.rpc("hide_fail", function(ctx)
+  ansekai.data.set(ctx.player, "gold", 2)
+  pcall(function() ansekai.fail("hidden") end)
   return "fine"
 end)
 
-anteiku.rpc("hide_timeout", function(ctx)
-  anteiku.data.set(ctx.player, "gold", 3)
+ansekai.rpc("hide_timeout", function(ctx)
+  ansekai.data.set(ctx.player, "gold", 3)
   pcall(function() while true do end end)
   return "fine"
 end)
 
-anteiku.rpc("news", function(ctx, params)
-  anteiku.realtime.set("shop/news", params.text)
-  return anteiku.realtime.get("shop/news")
+ansekai.rpc("news", function(ctx, params)
+  ansekai.realtime.set("shop/news", params.text)
+  return ansekai.realtime.get("shop/news")
 end)
 
-anteiku.rpc("steal", function(ctx, params)
-  return anteiku.data.get(params.player, "secret")
+ansekai.rpc("steal", function(ctx, params)
+  return ansekai.data.get(params.player, "secret")
 end)
 
-anteiku.rpc("write_stolen", function(ctx, params)
-  anteiku.data.set(params.player, "gold", 1)
+ansekai.rpc("write_stolen", function(ctx, params)
+  ansekai.data.set(params.player, "gold", 1)
 end)
 
-anteiku.rpc("check_error", function(ctx, params)
-  local good, message = pcall(function() anteiku.data.get(params.player, "x") end)
+ansekai.rpc("check_error", function(ctx, params)
+  local good, message = pcall(function() ansekai.data.get(params.player, "x") end)
   return { good, tostring(message) }
 end)
 
-anteiku.rpc("types", function(ctx, params)
-  anteiku.data.set(ctx.player, "shape", { a = 1, b = { 1, 2 }, c = "x", d = true, e = 1.5 })
-  return anteiku.data.list(ctx.player).shape
+ansekai.rpc("types", function(ctx, params)
+  ansekai.data.set(ctx.player, "shape", { a = 1, b = { 1, 2 }, c = "x", d = true, e = 1.5 })
+  return ansekai.data.list(ctx.player).shape
 end)
 
-anteiku.rpc("save_function", function(ctx)
-  anteiku.data.set(ctx.player, "bad", print)
+ansekai.rpc("save_function", function(ctx)
+  ansekai.data.set(ctx.player, "bad", print)
 end)
 """)
 
@@ -353,7 +353,7 @@ end)
     subprocess.run(["psql", *ADMIN, DATABASE, "-c", "UPDATE users SET storage_bytes = 100 WHERE email = 'plugin.owner@example.com'"], check=True, capture_output=True)
 
     # A test in the panel changes nothing
-    source = 'anteiku.rpc("dry", function(ctx) anteiku.data.set(ctx.player, "dry", 1) anteiku.log("in the test") return 7 end)'
+    source = 'ansekai.rpc("dry", function(ctx) ansekai.data.set(ctx.player, "dry", 1) ansekai.log("in the test") return 7 end)'
     status, body = panel("test", {"pluginId": bank, "source": source, "name": "dry", "playerId": alice_id})
     check(status == 200 and body["outcome"] == "done" and body["value"] == 7 and body["logs"] == ["in the test"], f"a test shows the result, got {body}")
     check(call("POST", "/api/data/get", {"key": "dry"}, extra=alice)[0] == 404, "a test undoes its writes")
@@ -363,8 +363,8 @@ end)
     check(panel("test", {"pluginId": bank, "source": source, "name": "dry", "playerId": carol_id})[0] == 404, "a test can't use another game")
 
     # Versions
-    versions = install("versions", 'anteiku.rpc("version", function() return 1 end)')
-    check(publish(versions, 'anteiku.rpc("version", function() return 2 end)')[1]["liveVersion"] == 2, "a second version")
+    versions = install("versions", 'ansekai.rpc("version", function() return 1 end)')
+    check(publish(versions, 'ansekai.rpc("version", function() return 2 end)')[1]["liveVersion"] == 2, "a second version")
     check(rpc("version")[1]["result"] == 2, "the new code runs at once")
     check(panel("rollback", {"pluginId": versions, "version": 9})[0] == 404, "an unknown version")
     check(panel("rollback", {"pluginId": versions, "version": 1})[1]["liveVersion"] == 1, "go back")
@@ -372,7 +372,7 @@ end)
     detail = json.loads(call("GET", f"/api/game/plugin?id={game_id}&pluginId={versions}", cookie=owner)[2])["plugin"]
     check("return 2" in detail["source"] and [item["version"] for item in detail["versions"]] == [2, 1] and detail["liveVersion"] == 1, "the draft stays, the versions are listed")
 
-    taken = create("taken", 'anteiku.rpc("version", function() end)')
+    taken = create("taken", 'ansekai.rpc("version", function() end)')
     check(publish(taken)[1]["error"] == "rpc_taken", "an rpc name belongs to one plugin")
     check(rpc("version")[1]["result"] == 1, "a refused publish changes nothing")
 
@@ -385,16 +385,16 @@ end)
 
     # Hooks and jobs
     install("events", """
-anteiku.on("player.registered", function(ctx, event)
-  anteiku.data.set(event.player, "starter", 500)
+ansekai.on("player.registered", function(ctx, event)
+  ansekai.data.set(event.player, "starter", 500)
 end)
 
-anteiku.on("player.signed_in", function(ctx)
-  anteiku.data.increment(ctx.player, "visits", 1)
+ansekai.on("player.signed_in", function(ctx)
+  ansekai.data.increment(ctx.player, "visits", 1)
 end)
 
-anteiku.every("tick", 60, function()
-  anteiku.realtime.set("clock/ticks", (anteiku.realtime.get("clock/ticks") or 0) + 1)
+ansekai.every("tick", 60, function()
+  ansekai.realtime.set("clock/ticks", (ansekai.realtime.get("clock/ticks") or 0) + 1)
 end)
 """)
     dave, _ = player("plug.dave@example.com")
@@ -442,7 +442,7 @@ def test_loops():
     stranger = new_account("loop.stranger@example.com")
     check(give_plan(owner, "live") == 200, "plan for loop tests")
     game_id = json.loads(create_game(owner, "Loop Game")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
 
     def panel(path, body, cookie=owner):
         status, _, text = call("POST", f"/api/game/loops/{path}", {"gameId": game_id, **body}, cookie=cookie)
@@ -484,8 +484,8 @@ def test_loops():
     check(panel("create", {"name": "fast", "tickRate": 61})[0] == 400, "a rate has a limit")
     check(panel("create", {"name": "slow", "tickRate": 0})[0] == 400, "a rate is at least one")
     check(panel("create", {"name": "large", "source": "x" * 70000})[0] == 413, "a big loop")
-    filled = panel("create", {"name": "filled", "source": "anteiku.tick(function() end)"})[1]["id"]
-    check(detail(filled)["source"] == "anteiku.tick(function() end)" and panel("publish", {"loopId": filled})[0] == 200, "a loop can start with code")
+    filled = panel("create", {"name": "filled", "source": "ansekai.tick(function() end)"})[1]["id"]
+    check(detail(filled)["source"] == "ansekai.tick(function() end)" and panel("publish", {"loopId": filled})[0] == 200, "a loop can start with code")
 
     def live():
         return json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["live"]
@@ -499,15 +499,15 @@ def test_loops():
     check(panel("create", {"name": "empty"})[0] == 409, "a name is once")
     check(panel("start", {"loopId": empty})[1]["error"] == "not_published", "a draft can't run")
     check(panel("publish", {"loopId": empty})[1]["error"] == "code_error", "a loop needs a tick")
-    panel("save", {"loopId": empty, "source": "anteiku.rpc('x', function() end)"})
+    panel("save", {"loopId": empty, "source": "ansekai.rpc('x', function() end)"})
     check("only has start" in panel("publish", {"loopId": empty})[1]["message"], "a loop has no rpc")
-    panel("save", {"loopId": empty, "source": "anteiku.tick(function() end)\nanteiku.tick(function() end)"})
+    panel("save", {"loopId": empty, "source": "ansekai.tick(function() end)\nansekai.tick(function() end)"})
     check("twice" in panel("publish", {"loopId": empty})[1]["message"], "one tick")
-    panel("save", {"loopId": empty, "source": "anteiku.data.get('a', 'b')\nanteiku.tick(function() end)"})
+    panel("save", {"loopId": empty, "source": "ansekai.data.get('a', 'b')\nansekai.tick(function() end)"})
     check("inside a handler" in panel("publish", {"loopId": empty})[1]["message"], "the top can't touch data")
     check(panel("delete", {"loopId": empty})[0] == 200, "delete a loop")
 
-    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "not_a_loop", "source": "anteiku.tick(function() end)"}, cookie=owner)[2])["id"]
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "not_a_loop", "source": "ansekai.tick(function() end)"}, cookie=owner)[2])["id"]
     status, _, text = call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)
     check(status == 400 and "only a loop" in json.loads(text)["message"], "a plugin has no tick")
 
@@ -516,20 +516,20 @@ def test_loops():
 local count = 0
 local kept = {}
 
-anteiku.start(function(ctx)
-  anteiku.realtime.set("loop/started", (anteiku.realtime.get("loop/started") or 0) + 1)
+ansekai.start(function(ctx)
+  ansekai.realtime.set("loop/started", (ansekai.realtime.get("loop/started") or 0) + 1)
 end)
 
-anteiku.tick(function(ctx, seconds)
+ansekai.tick(function(ctx, seconds)
   count += 1
   table.insert(kept, seconds)
-  anteiku.realtime.set("loop/count", count)
-  anteiku.realtime.set("loop/rate", ctx.rate)
-  anteiku.realtime.set("loop/name", ctx.loop)
+  ansekai.realtime.set("loop/count", count)
+  ansekai.realtime.set("loop/rate", ctx.rate)
+  ansekai.realtime.set("loop/name", ctx.loop)
 end)
 
-anteiku.stop(function()
-  anteiku.realtime.set("loop/stopped", count)
+ansekai.stop(function()
+  ansekai.realtime.set("loop/stopped", count)
 end)
 """, 20)
     check(detail(counter)["running"] is False and detail(counter)["stats"] is None, "publishing doesn't start it")
@@ -543,7 +543,7 @@ end)
     check(read("loop/started") == 1, "start runs once")
     check(read("loop/rate") == 20 and read("loop/name") == "counter", "ctx says what it is")
 
-    listener = Socket(key["X-Anteiku-Key"])
+    listener = Socket(key["X-Ansekai-Key"])
     listener.call("realtime.subscribe", {"path": "loop/count"})
     check(listener.wait_event()["value"] > count, "clients hear a loop")
     listener.socket.close()
@@ -561,7 +561,7 @@ end)
     check(panel("rate", {"loopId": counter, "tickRate": 20})[0] == 200, "slow down again")
 
     # A new version takes over at once, the old one says goodbye
-    panel("save", {"loopId": counter, "source": 'anteiku.tick(function() anteiku.realtime.set("loop/version", 2) end)'})
+    panel("save", {"loopId": counter, "source": 'ansekai.tick(function() ansekai.realtime.set("loop/version", 2) end)'})
     check(panel("publish", {"loopId": counter})[1]["liveVersion"] == 2, "publish while running")
     wait_for(lambda: read("loop/version") == 2, "the new code runs")
     wait_for(lambda: read("loop/stopped") is not None, "the old code ran its stop")
@@ -576,8 +576,8 @@ end)
 
     # A tick is a transaction
     undone = make("undone", """
-anteiku.tick(function(ctx)
-  anteiku.realtime.set("undone/value", 1)
+ansekai.tick(function(ctx)
+  ansekai.realtime.set("undone/value", 1)
   error("after the write")
 end)
 """, 20)
@@ -589,10 +589,10 @@ end)
     failing = make("failing", """
 local tries = 0
 
-anteiku.tick(function()
+ansekai.tick(function()
   tries += 1
-  anteiku.realtime.set("failing/tries", tries)
-  anteiku.fail("not_now")
+  ansekai.realtime.set("failing/tries", tries)
+  ansekai.fail("not_now")
 end)
 """, 20)
     panel("start", {"loopId": failing})
@@ -602,10 +602,10 @@ end)
 
     # Code that wants to hurt
     bombs = {
-        "spin": ("anteiku.tick(function() while true do end end)", "ran out of time"),
-        "hide": ("anteiku.tick(function() while true do pcall(function() while true do end end) end end)", "ran out of time"),
-        "grow": ("local kept = {}\nanteiku.tick(function() while true do table.insert(kept, string.rep('x', 100000) .. #kept) end end)", "memory"),
-        "pattern": ("anteiku.tick(function() return string.match(string.rep('a', 5000), string.rep('a-', 12) .. 'b') end)", "ran out of time"),
+        "spin": ("ansekai.tick(function() while true do end end)", "ran out of time"),
+        "hide": ("ansekai.tick(function() while true do pcall(function() while true do end end) end end)", "ran out of time"),
+        "grow": ("local kept = {}\nansekai.tick(function() while true do table.insert(kept, string.rep('x', 100000) .. #kept) end end)", "memory"),
+        "pattern": ("ansekai.tick(function() return string.match(string.rep('a', 5000), string.rep('a-', 12) .. 'b') end)", "ran out of time"),
     }
 
     for name, (source, reason) in bombs.items():
@@ -619,7 +619,7 @@ end)
     spinners = []
 
     for index in range(4):
-        loop = make(f"spin{index}", "anteiku.tick(function() local x = 0 for i = 1, 100000000 do x += i end end)", 60)
+        loop = make(f"spin{index}", "ansekai.tick(function() local x = 0 for i = 1, 100000000 do x += i end end)", 60)
         panel("start", {"loopId": loop})
         spinners.append(loop)
 
@@ -631,7 +631,7 @@ end)
         panel("stop", {"loopId": loop})
 
     # Too many log lines stay in check
-    noisy = make("noisy", 'anteiku.tick(function(ctx) anteiku.log("tick", ctx.tick) end)', 60)
+    noisy = make("noisy", 'ansekai.tick(function(ctx) ansekai.log("tick", ctx.tick) end)', 60)
     panel("start", {"loopId": noisy})
     time.sleep(1.2)
     panel("stop", {"loopId": noisy})
@@ -656,8 +656,8 @@ end)
         return loop
 
     check(small_panel("create", {"name": "x", "tickRate": 6})[0] == 400, "a plan limits the rate")
-    burner = small_loop("burner", "anteiku.tick(function() local start = os.clock() while os.clock() - start < 0.03 do end end)", 5)
-    other = small_loop("other", "anteiku.tick(function() end)", 1)
+    burner = small_loop("burner", "ansekai.tick(function() local start = os.clock() while os.clock() - start < 0.03 do end end)", 5)
+    other = small_loop("other", "ansekai.tick(function() end)", 1)
     check(small_panel("rate", {"loopId": burner, "tickRate": 6})[0] == 403, "a plan limits a change too")
     check(small_panel("start", {"loopId": burner})[0] == 200, "start on a small plan")
     check(small_panel("start", {"loopId": other})[1]["error"] == "too_many_running", "a plan limits running loops")
@@ -666,8 +666,8 @@ end)
     check(stats["skipped"] > 0 and stats["ticks"] <= 6, f"a game can't burn more than its share, got {stats}")
     small_panel("stop", {"loopId": burner})
 
-    busy = make("downgrade", "anteiku.tick(function() end)", 60)
-    second = make("downgrade2", "anteiku.tick(function() end)", 10)
+    busy = make("downgrade", "ansekai.tick(function() end)", 60)
+    second = make("downgrade2", "ansekai.tick(function() end)", 10)
     panel("start", {"loopId": busy})
     panel("start", {"loopId": second})
     time.sleep(0.2)
@@ -678,12 +678,12 @@ end)
     panel("stop", {"loopId": busy})
 
     # A test run undoes everything
-    source = 'anteiku.start(function() anteiku.log("up") end)\nanteiku.tick(function() anteiku.realtime.set("dry/run", 1) anteiku.log("tick") end)'
+    source = 'ansekai.start(function() ansekai.log("up") end)\nansekai.tick(function() ansekai.realtime.set("dry/run", 1) ansekai.log("tick") end)'
     status, body = panel("test", {"loopId": busy, "source": source})
     check(status == 200 and body["outcome"] == "done" and body["logs"] == ["up", "tick"], f"a test shows the logs, got {body}")
     check(read("dry/run") is None, "a test undoes its writes")
     check(panel("test", {"loopId": busy, "source": "x x"})[0] == 400, "a test shows syntax errors")
-    check(panel("test", {"loopId": busy, "source": "anteiku.tick(function() while true do end end)"})[1]["outcome"] == "timeout", "a test is limited too")
+    check(panel("test", {"loopId": busy, "source": "ansekai.tick(function() while true do end end)"})[1]["outcome"] == "timeout", "a test is limited too")
 
     time.sleep(5.2)
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["loops"]
@@ -694,7 +694,7 @@ end)
     check(start > 0 and abs(usage["memoryDollars"] - start * usage["dollarsPerMegabyteMinute"]) < 1e-12, f"memory is counted, got {usage}")
     check(usage["ticks"] > 0 and usage["tickDollars"] > 0 and usage["cpuSeconds"] > 0 and usage["cpuDollars"] > 0, f"a loop pays for its ticks and its CPU, got {usage}")
     check(abs(usage["dollars"] - usage["memoryDollars"] - usage["cpuDollars"] - usage["tickDollars"]) < 1e-12, "the loop costs are memory, CPU and ticks")
-    idle = make("idle", "local kept = table.create(100000, 1)\nanteiku.tick(function() return #kept end)", 1)
+    idle = make("idle", "local kept = table.create(100000, 1)\nansekai.tick(function() return #kept end)", 1)
     panel("start", {"loopId": idle})
     time.sleep(6)
     memory = detail(idle)["stats"]["memory"]
@@ -713,7 +713,7 @@ def test_physics():
     owner = new_account("physics.owner@example.com")
     check(give_plan(owner, "live") == 200, "plan for physics tests")
     game_id = json.loads(create_game(owner, "Physics Game")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
 
     def install(kind, name, source, extra=None):
         status, _, text = call("POST", f"/api/game/{kind}/create", {"gameId": game_id, "name": name, "source": source, **(extra or {})}, cookie=owner)
@@ -732,8 +732,8 @@ def test_physics():
     install("plugins", "drop", """
 local function round(n) return math.floor(n * 100 + 0.5) / 100 end
 
-anteiku.rpc("drop", function()
-  local world = anteiku.physics.world({ maxBodies = 16 })
+ansekai.rpc("drop", function()
+  local world = ansekai.physics.world({ maxBodies = 16 })
   local ground = world:addBox({ size = vector.create(20, 1, 20), position = vector.create(0, -0.5, 0), motion = "static" })
   local ball = world:addSphere({ radius = 0.5, position = { x = 0, y = 5, z = 0 }, mass = 2 })
   local gate = world:addBox({ size = { 4, 0.2, 4 }, position = { 0, 2, 0 }, motion = "static", sensor = true })
@@ -765,8 +765,8 @@ anteiku.rpc("drop", function()
   }
 end, { public = true })
 
-anteiku.rpc("fall", function()
-  local world = anteiku.physics.world()
+ansekai.rpc("fall", function()
+  local world = ansekai.physics.world()
   local ground = world:addBox({ size = vector.create(20, 1, 20), position = vector.create(0, -0.5, 0), motion = "static" })
   local ball = world:addSphere({ radius = 0.5, position = vector.create(0, 5, 0) })
 
@@ -777,8 +777,8 @@ anteiku.rpc("fall", function()
   return { y = math.floor(ball:position().y * 100 + 0.5) / 100, moving = ball:active() }
 end, { public = true })
 
-anteiku.rpc("mistakes", function()
-  local world = anteiku.physics.world({ maxBodies = 1 })
+ansekai.rpc("mistakes", function()
+  local world = ansekai.physics.world({ maxBodies = 1 })
   local results = {}
   local function try(name, f) local ok, message = pcall(f) results[name] = if ok then "ok" else tostring(message) end
 
@@ -792,7 +792,7 @@ anteiku.rpc("mistakes", function()
   try("move", function() world:addSphere({ radius = 1 }):moveTo(vector.create(1, 0, 0), 0.1) end)
   try("metatable", function() return getmetatable(world) end)
   try("change", function() world.step = nil end)
-  try("worlds", function() for _ = 1, 4 do anteiku.physics.world() end end)
+  try("worlds", function() for _ = 1, 4 do ansekai.physics.world() end end)
   return results
 end, { public = true })
 """)
@@ -819,8 +819,8 @@ end, { public = true })
     install("plugins", "flat", """
 local function round(n) return math.floor(n * 100 + 0.5) / 100 end
 
-anteiku.rpc("flat", function()
-  local world = anteiku.physics2d.world({ maxBodies = 16 })
+ansekai.rpc("flat", function()
+  local world = ansekai.physics2d.world({ maxBodies = 16 })
   local ground = world:addBox({ size = vector.create(20, 1, 0), position = vector.create(0, -0.5, 0), motion = "static" })
   local ball = world:addCircle({ radius = 0.5, position = { x = 0, y = 5 }, mass = 2 })
   local gate = world:addBox({ size = { 4, 0.2 }, position = { 0, 2 }, motion = "static", sensor = true })
@@ -846,8 +846,8 @@ anteiku.rpc("flat", function()
            same = found == ball, removed = not ball:valid(), count = world:bodyCount(), gone = world:body(12345) == nil, name = tostring(ground):sub(1, 7) }
 end, { public = true })
 
-anteiku.rpc("flatMistakes", function()
-  local world = anteiku.physics2d.world({ maxBodies = 1 })
+ansekai.rpc("flatMistakes", function()
+  local world = ansekai.physics2d.world({ maxBodies = 1 })
   local results = {}
   local function try(name, f) local ok, message = pcall(f) results[name] = if ok then "ok" else tostring(message) end
 
@@ -858,7 +858,7 @@ anteiku.rpc("flatMistakes", function()
   try("move", function() only:moveTo(vector.create(1, 0, 0), 0.1) end)
   only:remove()
   try("removed", function() return only:position() end)
-  try("worlds", function() anteiku.physics.world() for _ = 1, 3 do anteiku.physics2d.world() end end)
+  try("worlds", function() ansekai.physics.world() for _ = 1, 3 do ansekai.physics2d.world() end end)
   return results
 end, { public = true })
 """)
@@ -877,13 +877,13 @@ end, { public = true })
 
     # A loop keeps its world between ticks, and its memory counts
     loop = install("loops", "falling", """
-local world = anteiku.physics.world()
+local world = ansekai.physics.world()
 world:addBox({ size = vector.create(20, 1, 20), position = vector.create(0, -0.5, 0), motion = "static" })
 local ball = world:addSphere({ radius = 0.5, position = vector.create(0, 5, 0) })
 
-anteiku.tick(function(ctx, seconds)
+ansekai.tick(function(ctx, seconds)
   world:step(seconds)
-  anteiku.realtime.set("physics/y", math.floor(ball:position().y * 100 + 0.5) / 100)
+  ansekai.realtime.set("physics/y", math.floor(ball:position().y * 100 + 0.5) / 100)
 end)
 """, {"tickRate": 30})
     check(call("POST", "/api/game/loops/start", {"gameId": game_id, "loopId": loop}, cookie=owner)[0] == 200, "start the physics loop")
@@ -932,10 +932,10 @@ def test_plugin_settings():
     stranger = new_account("plugin.settings.stranger@example.com")
     game_id = json.loads(create_game(owner, "Plugin Settings")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
-    key = {"X-Anteiku-Key": game_key}
+    key = {"X-Ansekai-Key": game_key}
 
     def install(name, rpc):
-        plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": name, "source": f'anteiku.rpc("{rpc}", function() return "{rpc}" end, {{ public = true }})'}, cookie=owner)[2])["id"]
+        plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": name, "source": f'ansekai.rpc("{rpc}", function() return "{rpc}" end, {{ public = true }})'}, cookie=owner)[2])["id"]
         check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, f"publish {name}")
         return plugin
 
@@ -957,7 +957,7 @@ def test_plugin_settings():
     def detail(plugin):
         return json.loads(call("GET", f"/api/game/plugin?id={game_id}&pluginId={plugin}", cookie=owner)[2])["plugin"]
 
-    check(rpc("a")[0] == 200 and rpc("a")[1]["X-Anteiku-Lane"] is None, "a plugin follows the module at first")
+    check(rpc("a")[0] == 200 and rpc("a")[1]["X-Ansekai-Lane"] is None, "a plugin follows the module at first")
     check(detail(first)["ownSettings"] is False, "no own settings yet")
     check(module(f"plugin:{first}") == 400, "no settings for a plugin that follows the module")
     check(module("plugins", sdkAccess=False) == 200 and rpc("a")[2]["error"] == "sdk_disabled", "the module closes every plugin")
@@ -968,7 +968,7 @@ def test_plugin_settings():
     check(detail(first)["ownSettings"] is True, "the plugin has its own settings")
     check(module(f"plugin:{first}") == 200, "open only this plugin")
     status, headers, body = rpc("a")
-    check(status == 200 and body["result"] == "a" and headers["X-Anteiku-Lane"] == f"plugin:{first}", "its calls pass and name their road")
+    check(status == 200 and body["result"] == "a" and headers["X-Ansekai-Lane"] == f"plugin:{first}", "its calls pass and name their road")
     check(rpc("b")[2]["error"] == "sdk_disabled", "the other plugin still follows the module")
     check(module(f"plugin:{first}", cookie=stranger) == 404, "not for someone else either")
     check(module(f"plugin:{second}") == 400, "the other plugin has no own settings")
@@ -980,7 +980,7 @@ def test_plugin_settings():
     check(rpc("a")[0] == 200 and rpc("a")[0] == 429, "the limit of the plugin counts")
     check(module("plugins") == 200 and rpc("b")[0] == 200, "the module has its own count")
     check(module(f"plugin:{first}", mode="websocket") == 200, "this plugin wants a WebSocket")
-    check(rpc("b")[1]["X-Anteiku-Protocol"] is None, "the others stay on HTTP")
+    check(rpc("b")[1]["X-Ansekai-Protocol"] is None, "the others stay on HTTP")
 
     limits["limits"]["rules"] = []
     check(call("POST", "/api/game/limits", limits, cookie=owner)[0] == 200, "no limit again")
@@ -996,7 +996,7 @@ def test_plugin_settings():
     # Back to the module
     check(own(first, False)[0] == 200 and detail(first)["ownSettings"] is False, "own settings off")
     status, headers, body = rpc("a")
-    check(status == 200 and headers["X-Anteiku-Lane"] is None, "it follows the module again")
+    check(status == 200 and headers["X-Ansekai-Lane"] is None, "it follows the module again")
     check(sql_count(f"SELECT count(*) FROM game_modules WHERE module = 'plugin:{first}'") == "0", "its settings are gone")
     check(own(first, True)[0] == 200 and call("POST", "/api/game/plugins/delete", {"gameId": game_id, "pluginId": first}, cookie=owner)[0] == 200, "delete a plugin with own settings")
     check(sql_count(f"SELECT count(*) FROM game_modules WHERE module = 'plugin:{first}'") == "0", "its settings go with it")

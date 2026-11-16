@@ -60,10 +60,10 @@ PEER_PORT = 4107  # Members call each other here over TCP and QUIC
 SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
 
 
-SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "anteiku-scylla-dev")  # Usage of the network lives in this ScyllaDB
+SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "ansekai-scylla-dev")  # Usage of the network lives in this ScyllaDB
 
 
-SCYLLA_KEYSPACE = "anteiku_test"
+SCYLLA_KEYSPACE = "ansekai_test"
 
 
 WITH_SCYLLA = not os.environ.get("E2E_NO_SCYLLA")  # Without it a server keeps logs and usage for itself, the network tests need it
@@ -81,7 +81,7 @@ PUBLIC = "http://public.test"
 MAIN_NAME = BASE  # The others reach the main of the tests here, a member is known by the address it is reached at
 
 
-DATABASE = "anteiku_test"
+DATABASE = "ansekai_test"
 
 
 ADMIN = ["-h", "localhost", "-U", "postgres"]
@@ -138,7 +138,7 @@ class FakeSmtp(socketserver.StreamRequestHandler):
                 message = email.message_from_bytes(data[:-5], policy=email.policy.default)
 
                 with mails_lock:
-                    mails.append({"to": recipients[:], "kind": message["X-Anteiku-Mail"], "subject": str(message["Subject"]), "message": message})
+                    mails.append({"to": recipients[:], "kind": message["X-Ansekai-Mail"], "subject": str(message["Subject"]), "message": message})
 
                 recipients.clear()
                 self.reply("250 kept")
@@ -244,7 +244,7 @@ def call(method, path, body=None, cookie=None, content_type="application/json", 
 
 def session_cookie(headers):
     for value in headers.get_all("Set-Cookie") or []:
-        match = re.match(r"(anteiku_session=[0-9a-f]+);", value)
+        match = re.match(r"(ansekai_session=[0-9a-f]+);", value)
 
         if match:
             return match.group(1)
@@ -303,7 +303,7 @@ def sql_count(text):
     return subprocess.run(["psql", *ADMIN, DATABASE, "-Atc", text], check=True, capture_output=True, text=True).stdout.strip()
 
 
-NODE_DATABASES = ["anteiku_test_node1", "anteiku_test_node2"]
+NODE_DATABASES = ["ansekai_test_node1", "ansekai_test_node2"]
 
 
 server_environment = {}
@@ -318,14 +318,14 @@ def start_node(index, **values):
 
     environment = {**server_environment,
                    "DATABASE_URL": f"postgresql://postgres@localhost:5432/{NODE_DATABASES[index]}",
-                   "ANTEIKU_PORT": str(port),
-                   "ANTEIKU_TLS_CERT": "",
-                   "ANTEIKU_TCP_PORT": str(port + 3),
-                   "ANTEIKU_UDP_PORT": str(port + 4),
-                   "ANTEIKU_GOSSIP_PORT": str(port + 5),
-                   "ANTEIKU_PEER_PORT": str(port + 6),
-                   "ANTEIKU_STORAGE_PATH": files.name,
-                   "ANTEIKU_CACHE_PATH": f"{files.name}/cache",
+                   "ANSEKAI_PORT": str(port),
+                   "ANSEKAI_TLS_CERT": "",
+                   "ANSEKAI_TCP_PORT": str(port + 3),
+                   "ANSEKAI_UDP_PORT": str(port + 4),
+                   "ANSEKAI_GOSSIP_PORT": str(port + 5),
+                   "ANSEKAI_PEER_PORT": str(port + 6),
+                   "ANSEKAI_STORAGE_PATH": files.name,
+                   "ANSEKAI_CACHE_PATH": f"{files.name}/cache",
                    **values}
     process = subprocess.Popen([sys.argv[1]], env=environment)
     process.files = files

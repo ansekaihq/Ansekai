@@ -1,20 +1,20 @@
-#include "anteiku/http/request.hpp"
-#include "anteiku/http/response.hpp"
-#include "anteiku/http/router.hpp"
+#include "ansekai/http/request.hpp"
+#include "ansekai/http/response.hpp"
+#include "ansekai/http/router.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
 
-using anteiku::http::ParseStatus;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::Router;
-using anteiku::http::parse_request;
+using ansekai::http::ParseStatus;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::Router;
+using ansekai::http::parse_request;
 
 // Stop the test if the condition is false, it also works in release builds
-#define ANTEIKU_CHECK(condition)                                                                \
+#define ANSEKAI_CHECK(condition)                                                                \
     do                                                                                          \
     {                                                                                           \
         if (!(condition))                                                                       \
@@ -38,15 +38,15 @@ namespace
         Request request;
         auto result = parse_request(data, request);
 
-        ANTEIKU_CHECK(result.status == ParseStatus::Done);
-        ANTEIKU_CHECK(result.consumed == data.size());
-        ANTEIKU_CHECK(request.method == "GET");
-        ANTEIKU_CHECK(request.path == "/api/hello");
-        ANTEIKU_CHECK(request.query == "a=1");
-        ANTEIKU_CHECK(request.header("host") == "x");
-        ANTEIKU_CHECK(request.header("X-NAME") == "value");
-        ANTEIKU_CHECK(request.header("Missing").empty());
-        ANTEIKU_CHECK(request.keep_alive());
+        ANSEKAI_CHECK(result.status == ParseStatus::Done);
+        ANSEKAI_CHECK(result.consumed == data.size());
+        ANSEKAI_CHECK(request.method == "GET");
+        ANSEKAI_CHECK(request.path == "/api/hello");
+        ANSEKAI_CHECK(request.query == "a=1");
+        ANSEKAI_CHECK(request.header("host") == "x");
+        ANSEKAI_CHECK(request.header("X-NAME") == "value");
+        ANSEKAI_CHECK(request.header("Missing").empty());
+        ANSEKAI_CHECK(request.keep_alive());
     }
 
     void reads_the_body()
@@ -55,31 +55,31 @@ namespace
         Request request;
         auto result = parse_request(data, request);
 
-        ANTEIKU_CHECK(result.status == ParseStatus::Done);
-        ANTEIKU_CHECK(request.body == "hello");
-        ANTEIKU_CHECK(result.consumed == data.size() - 3);
+        ANSEKAI_CHECK(result.status == ParseStatus::Done);
+        ANSEKAI_CHECK(request.body == "hello");
+        ANSEKAI_CHECK(result.consumed == data.size() - 3);
     }
 
     void waits_for_more_bytes()
     {
-        ANTEIKU_CHECK(status_of("GET / HT") == ParseStatus::Incomplete);
-        ANTEIKU_CHECK(status_of("POST /x HTTP/1.1\r\nContent-Length: 5\r\n\r\nhe") == ParseStatus::Incomplete);
+        ANSEKAI_CHECK(status_of("GET / HT") == ParseStatus::Incomplete);
+        ANSEKAI_CHECK(status_of("POST /x HTTP/1.1\r\nContent-Length: 5\r\n\r\nhe") == ParseStatus::Incomplete);
     }
 
     void refuses_bad_requests()
     {
-        ANTEIKU_CHECK(status_of("NOT HTTP\r\n\r\n") == ParseStatus::Invalid);
-        ANTEIKU_CHECK(status_of("GET nopath HTTP/1.1\r\n\r\n") == ParseStatus::Invalid);
-        ANTEIKU_CHECK(status_of("GET / HTTP/1.1\r\nno colon\r\n\r\n") == ParseStatus::Invalid);
-        ANTEIKU_CHECK(status_of("POST / HTTP/1.1\r\nContent-Length: abc\r\n\r\n") == ParseStatus::Invalid);
-        ANTEIKU_CHECK(status_of("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == ParseStatus::Unsupported);
+        ANSEKAI_CHECK(status_of("NOT HTTP\r\n\r\n") == ParseStatus::Invalid);
+        ANSEKAI_CHECK(status_of("GET nopath HTTP/1.1\r\n\r\n") == ParseStatus::Invalid);
+        ANSEKAI_CHECK(status_of("GET / HTTP/1.1\r\nno colon\r\n\r\n") == ParseStatus::Invalid);
+        ANSEKAI_CHECK(status_of("POST / HTTP/1.1\r\nContent-Length: abc\r\n\r\n") == ParseStatus::Invalid);
+        ANSEKAI_CHECK(status_of("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == ParseStatus::Unsupported);
     }
 
     void refuses_big_requests()
     {
-        ANTEIKU_CHECK(status_of(std::string(anteiku::http::kMaxRequestSize + 1, 'x')) == ParseStatus::TooLarge);
-        ANTEIKU_CHECK(status_of("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n") == ParseStatus::TooLarge);
-        ANTEIKU_CHECK(status_of("POST / HTTP/1.1\r\nContent-Length: 18446744073709551615\r\n\r\n") == ParseStatus::TooLarge);
+        ANSEKAI_CHECK(status_of(std::string(ansekai::http::kMaxRequestSize + 1, 'x')) == ParseStatus::TooLarge);
+        ANSEKAI_CHECK(status_of("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n") == ParseStatus::TooLarge);
+        ANSEKAI_CHECK(status_of("POST / HTTP/1.1\r\nContent-Length: 18446744073709551615\r\n\r\n") == ParseStatus::TooLarge);
     }
 
     void reads_connection_close()
@@ -88,7 +88,7 @@ namespace
 
         parse_request("GET / HTTP/1.1\r\nConnection: Close\r\n\r\n", request);
 
-        ANTEIKU_CHECK(!request.keep_alive());
+        ANSEKAI_CHECK(!request.keep_alive());
     }
 
     void router_finds_handlers_and_errors()
@@ -101,28 +101,28 @@ namespace
         Request request;
         request.method = "GET";
         request.path = "/ok";
-        ANTEIKU_CHECK(router.handle(request).body == "fine");
+        ANSEKAI_CHECK(router.handle(request).body == "fine");
 
         request.method = "POST";
-        ANTEIKU_CHECK(router.handle(request).status == 405);
+        ANSEKAI_CHECK(router.handle(request).status == 405);
 
         request.method = "GET";
         request.path = "/none";
-        ANTEIKU_CHECK(router.handle(request).status == 404);
+        ANSEKAI_CHECK(router.handle(request).status == 404);
 
         request.path = "/bad";
-        ANTEIKU_CHECK(router.handle(request).status == 500);
+        ANSEKAI_CHECK(router.handle(request).status == 500);
     }
 
     void writes_the_head()
     {
         Response response{.body = "abc"};
-        std::string head = anteiku::http::response_head(response, true);
+        std::string head = ansekai::http::response_head(response, true);
 
-        ANTEIKU_CHECK(head.starts_with("HTTP/1.1 200 OK\r\n"));
-        ANTEIKU_CHECK(head.contains("Content-Length: 3\r\n"));
-        ANTEIKU_CHECK(head.contains("Connection: keep-alive\r\n"));
-        ANTEIKU_CHECK(head.ends_with("\r\n\r\n"));
+        ANSEKAI_CHECK(head.starts_with("HTTP/1.1 200 OK\r\n"));
+        ANSEKAI_CHECK(head.contains("Content-Length: 3\r\n"));
+        ANSEKAI_CHECK(head.contains("Connection: keep-alive\r\n"));
+        ANSEKAI_CHECK(head.ends_with("\r\n\r\n"));
     }
 } // namespace
 

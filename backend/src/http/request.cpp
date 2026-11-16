@@ -1,4 +1,4 @@
-#include "anteiku/http/request.hpp"
+#include "ansekai/http/request.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -7,9 +7,9 @@
 /**
  * Usings
  */
-using Request = anteiku::http::Request;
-using ParseResult = anteiku::http::ParseResult;
-using ParseStatus = anteiku::http::ParseStatus;
+using Request = ansekai::http::Request;
+using ParseResult = ansekai::http::ParseResult;
+using ParseStatus = ansekai::http::ParseStatus;
 
 /**
  * Constants
@@ -222,16 +222,16 @@ namespace
     {
         std::string_view path = data.substr(0, 5) == "POST " ? data.substr(5) : std::string_view();
 
-        bool large = std::ranges::any_of(anteiku::http::kLargeRequestPaths, [path](std::string_view prefix) { return path.starts_with(prefix); });
+        bool large = std::ranges::any_of(ansekai::http::kLargeRequestPaths, [path](std::string_view prefix) { return path.starts_with(prefix); });
 
-        return large ? anteiku::http::kMaxLargeRequestSize : anteiku::http::kMaxRequestSize;
+        return large ? ansekai::http::kMaxLargeRequestSize : ansekai::http::kMaxRequestSize;
     }
 } // namespace
 
 /**
  * Read only the line and the headers
  */
-ParseResult anteiku::http::parse_head(std::string_view data, Request &request, uint64_t &body_size)
+ParseResult ansekai::http::parse_head(std::string_view data, Request &request, uint64_t &body_size)
 {
     std::size_t header_end = data.find(kHeaderEnd);
 
@@ -281,7 +281,7 @@ ParseResult anteiku::http::parse_head(std::string_view data, Request &request, u
 /**
  * Read the first request of the bytes
  */
-ParseResult anteiku::http::parse_request(std::string_view data, Request &request)
+ParseResult ansekai::http::parse_request(std::string_view data, Request &request)
 {
     uint64_t body_size = 0;
     ParseResult head = parse_head(data, request, body_size);

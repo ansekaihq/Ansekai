@@ -11,7 +11,7 @@ import { AuthForm } from "./auth-form";
 import styles from "./login.module.css";
 
 export const metadata: Metadata = {
-  title: "Sign in · Anteiku",
+  title: "Sign in · Ansekai",
 };
 
 // Someone with a valid session has nothing to do here

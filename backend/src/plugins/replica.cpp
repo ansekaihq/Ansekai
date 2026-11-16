@@ -1,7 +1,7 @@
-#include "anteiku/plugins/replica.hpp"
+#include "ansekai/plugins/replica.hpp"
 
-#include "anteiku/plugins/vm.hpp"
-#include "anteiku/wire/wire.hpp"
+#include "ansekai/plugins/vm.hpp"
+#include "ansekai/wire/wire.hpp"
 
 #include <lua.h>
 #include <lualib.h>
@@ -13,12 +13,12 @@
 /**
  * Usings
  */
-using anteiku::plugins::RoomLink;
-using anteiku::plugins::replica::Replica;
-using anteiku::plugins::replica::Viewer;
-using anteiku::wire::Reader;
-using anteiku::wire::Tag;
-using anteiku::wire::Writer;
+using ansekai::plugins::RoomLink;
+using ansekai::plugins::replica::Replica;
+using ansekai::plugins::replica::Viewer;
+using ansekai::wire::Reader;
+using ansekai::wire::Tag;
+using ansekai::wire::Writer;
 using json = nlohmann::json;
 
 /**
@@ -162,7 +162,7 @@ std::string Replica::delta(Viewer &viewer, double time, bool binary) const
 
         for (const auto *change : changes)
         {
-            set[change->first] = anteiku::wire::to_json(change->second.value);
+            set[change->first] = ansekai::wire::to_json(change->second.value);
         }
 
         for (const Removal *removal : removals)
@@ -292,9 +292,9 @@ namespace
         std::size_t length = 0;
         const char *text = luaL_checklstring(state, index, &length);
 
-        if (length == 0 || length > anteiku::plugins::replica::kMaxKeySize)
+        if (length == 0 || length > ansekai::plugins::replica::kMaxKeySize)
         {
-            luaL_errorL(state, "a key of the state is text of 1 to %d characters", static_cast<int>(anteiku::plugins::replica::kMaxKeySize));
+            luaL_errorL(state, "a key of the state is text of 1 to %d characters", static_cast<int>(ansekai::plugins::replica::kMaxKeySize));
         }
 
         return {text, length};
@@ -322,9 +322,9 @@ namespace
     {
         index = lua_absindex(state, index);
 
-        if (depth > anteiku::wire::kMaxDepth)
+        if (depth > ansekai::wire::kMaxDepth)
         {
-            luaL_errorL(state, "a value of the state goes %d tables deep at most", anteiku::wire::kMaxDepth);
+            luaL_errorL(state, "a value of the state goes %d tables deep at most", ansekai::wire::kMaxDepth);
         }
 
         switch (lua_type(state, index))
@@ -409,7 +409,7 @@ namespace
     {
         uint8_t tag = 0;
 
-        if (depth > anteiku::wire::kMaxDepth || !reader.byte(tag))
+        if (depth > ansekai::wire::kMaxDepth || !reader.byte(tag))
         {
             return false;
         }
@@ -543,15 +543,15 @@ namespace
 
         write_value(state, 2, writer, 0);
 
-        if (writer.bytes().size() > anteiku::plugins::replica::kMaxValueSize)
+        if (writer.bytes().size() > ansekai::plugins::replica::kMaxValueSize)
         {
-            luaL_errorL(state, "a value of the state is %d KB at most", static_cast<int>(anteiku::plugins::replica::kMaxValueSize / 1024));
+            luaL_errorL(state, "a value of the state is %d KB at most", static_cast<int>(ansekai::plugins::replica::kMaxValueSize / 1024));
         }
 
         if (!replica.set(key, writer.take()))
         {
-            luaL_errorL(state, "the state of a room holds %d keys and %d MB at most", static_cast<int>(anteiku::plugins::replica::kMaxKeys),
-                        static_cast<int>(anteiku::plugins::replica::kMaxBytes / 1024 / 1024));
+            luaL_errorL(state, "the state of a room holds %d keys and %d MB at most", static_cast<int>(ansekai::plugins::replica::kMaxKeys),
+                        static_cast<int>(ansekai::plugins::replica::kMaxBytes / 1024 / 1024));
         }
 
         return 0;
@@ -603,9 +603,9 @@ namespace
 } // namespace
 
 /**
- * Push the anteiku.room.state table
+ * Push the ansekai.room.state table
  */
-void anteiku::plugins::replica::open(lua_State *state, RoomLink &room)
+void ansekai::plugins::replica::open(lua_State *state, RoomLink &room)
 {
     const std::pair<const char *, lua_CFunction> functions[] = {{"set", state_set}, {"get", state_get}, {"delete", state_delete}, {"keys", state_keys}};
 

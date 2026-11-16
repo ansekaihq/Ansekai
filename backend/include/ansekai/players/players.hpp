@@ -1,0 +1,136 @@
+#pragma once
+
+#include "ansekai/db/database.hpp"
+#include "ansekai/players/tokens.hpp"
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ansekai::players
+{
+    struct Player
+    {
+        std::string id;
+        std::string game_id;
+        std::string email; // Empty for a guest
+        bool guest = false;
+    };
+
+    // What a game key says about its game
+    struct GameAccess
+    {
+        std::string game_id;
+        bool email_password = false;
+        std::string mode;
+        std::string delivery;
+        std::string encryption;
+        std::string key_exchange;
+        std::string limits; // JSON
+        bool sdk_access = true;
+        std::string module;
+        std::string settings; // JSON, what only this module has
+        bool exclusive = false; // Other connections are refused
+        bool web_sdk = true;    // The game ships the Web SDK, which needs HTTP
+        bool stopped = false;   // Deleted, or its account is held, every client is refused
+        bool guest = false;     // Players can start without an account
+        std::vector<std::string> browser_modes{"webtransport", "websocket"}; // What a browser takes while the module is on TCP or UDP
+    };
+
+    // How a game makes its tokens
+    struct TokenSettings
+    {
+        std::string type;
+        int days = 0;
+        TokenKeys keys;
+    };
+
+    // A new session, the game client keeps the token
+    struct NewSession
+    {
+        std::string token;
+        std::optional<std::string> expires_at; // ISO 8601 in UTC, empty means that it never ends
+    };
+
+    // A row of the list in the panel, nothing about the password
+    struct PlayerRow
+    {
+        std::string id;
+        std::string email; // Empty for a guest
+        std::string created_at;
+        std::string last_sign_in_at; // Empty if the player never signed in
+        int active_sessions = 0;
+    };
+
+    struct PlayerPage
+    {
+        std::vector<PlayerRow> players;
+        int total = 0; // All matches, not only this page
+        int all_players = 0; // The numbers of the whole game, a search doesn't change them
+        int signed_in = 0;
+        int new_this_week = 0;
+    };
+
+    enum class SessionState
+    {
+        Active,
+        Missing, // Never existed or the player signed out
+        Expired
+    };
+
+    // Get the game of a key, empty means that the key is wrong
+    std::optional<GameAccess> find_access(db::Database &database, std::string_view api_key, const std::string &module = "auth");
+
+    // Get the same for a game that a session already knows
+    std::optional<GameAccess> find_access_by_id(db::Database &database, const std::string &game_id, const std::string &module = "auth");
+
+    // Create a player of a game, empty means that the email is taken in this game
+    std::optional<Player> create_player(db::Database &database, const std::string &game_id, const std::string &email,
+                                        const std::string &password);
+
+    // Create a guest of a game, it has no email and no password
+    Player create_guest(db::Database &database, const std::string &game_id);
+
+    enum class Upgrade
+    {
+        Done,
+        EmailTaken,
+        NotGuest // The player has an email already
+    };
+
+    // Give a guest an email and a password, its id and everything it kept stay
+    Upgrade upgrade_guest(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &email,
+                          const std::string &password, Player &player);
+
+    // Check a password, empty means that the email or the password is wrong
+    std::optional<Player> verify_player(db::Database &database, const std::string &game_id, const std::string &email,
+                                        const std::string &password);
+
+    // Get the token settings of a game, the first call makes its keys
+    TokenSettings token_settings(db::Database &database, const std::string &game_id);
+
+    // Set the type and the life of new tokens
+    void set_token_settings(db::Database &database, const std::string &game_id, const std::string &type, int days);
+
+    // Get a page of the players of a game from the newest, search looks inside the emails
+    PlayerPage list_players(db::Database &database, const std::string &game_id, const std::string &search, int offset, int limit);
+
+    // Delete a player and all sessions, false means that the game has no such player
+    bool delete_player(db::Database &database, const std::string &game_id, const std::string &player_id);
+
+    // Close all sessions of a player, false means that the game has no such player
+    bool reset_sessions(db::Database &database, const std::string &game_id, const std::string &player_id);
+
+    // Set a new password and close all sessions, false means that the game has no such player
+    bool reset_password(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &password);
+
+    // Open a session in the way that the game chose
+    NewSession create_session(db::Database &database, const Player &player);
+
+    // Get the state of a token, a token only works for the game that it was made for
+    SessionState session_player(db::Database &database, const std::string &game_id, std::string_view token, Player &player);
+
+    // Close the session of a token
+    void delete_session(db::Database &database, const std::string &game_id, std::string_view token);
+} // namespace ansekai::players

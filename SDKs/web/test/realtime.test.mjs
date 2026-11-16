@@ -64,16 +64,16 @@ afterEach(() => {
 
 test("get works without a player and a missing path is null", async () => {
   const calls = [];
-  const anteiku = client(async (url, init) => {
+  const ansekai = client(async (url, init) => {
     calls.push({ path: new URL(url).pathname, headers: init.headers });
 
     return new Response(JSON.stringify(calls.length === 1 ? { node: node("config/version", "1.0.0", 3) } : { error: "path_not_found" }), { status: calls.length === 1 ? 200 : 404 });
   });
 
-  assert.equal((await anteiku.realtime.get("config/version")).value, "1.0.0");
+  assert.equal((await ansekai.realtime.get("config/version")).value, "1.0.0");
   assert.equal(calls[0].path, "/api/realtime/get");
   assert.equal(calls[0].headers.Authorization, undefined);
-  assert.equal(await anteiku.realtime.get("nothing"), null);
+  assert.equal(await ansekai.realtime.get("nothing"), null);
 });
 
 test("set needs a player", async () => {
@@ -83,27 +83,27 @@ test("set needs a player", async () => {
 test("subscribe opens a socket with the key in the address and shows what is there", async () => {
   FakeSocket.answers["realtime.subscribe"] = () => ({ status: 200, body: { entries: [node("config/version", "1.0.0", 3)], next: null, revision: 3 } });
 
-  const anteiku = client();
+  const ansekai = client();
   const heard = [];
 
-  anteiku.realtime.subscribe("config", (change) => heard.push(change));
+  ansekai.realtime.subscribe("config", (change) => heard.push(change));
   await wait();
 
   assert.equal(FakeSocket.all.length, 1);
   assert.equal(FakeSocket.all[0].url, "ws://game.test/api/socket?key=the+key&module=realtime");
-  assert.equal(anteiku.protocolOf("realtime"), "websocket");
-  assert.equal(anteiku.protocolOf("auth"), "http");
+  assert.equal(ansekai.protocolOf("realtime"), "websocket");
+  assert.equal(ansekai.protocolOf("auth"), "http");
   assert.deepEqual(heard, [{ path: "config/version", value: "1.0.0", deleted: false, revision: 3 }]);
-  anteiku.close();
+  ansekai.close();
 });
 
 test("changes reach the right listeners once and old ones are dropped", async () => {
-  const anteiku = client();
+  const ansekai = client();
   const config = [];
   const version = [];
 
-  anteiku.realtime.subscribe("config", (change) => config.push(change.value));
-  anteiku.realtime.subscribe("config/version", (change) => version.push(change.value));
+  ansekai.realtime.subscribe("config", (change) => config.push(change.value));
+  ansekai.realtime.subscribe("config/version", (change) => version.push(change.value));
   await wait();
 
   const socket = FakeSocket.all[0];
@@ -117,33 +117,33 @@ test("changes reach the right listeners once and old ones are dropped", async ()
   assert.deepEqual(config, ["a", "b"]);
   assert.deepEqual(version, ["a"]);
   assert.equal(FakeSocket.all.length, 1);
-  anteiku.close();
+  ansekai.close();
 });
 
 test("the last stop closes the socket, a listener that left hears nothing", async () => {
-  const anteiku = client();
+  const ansekai = client();
   const heard = [];
-  const stop = anteiku.realtime.subscribe("config", (change) => heard.push(change.value));
+  const stop = ansekai.realtime.subscribe("config", (change) => heard.push(change.value));
 
   await wait();
   stop();
 
   assert.equal(FakeSocket.all[0].readyState, 3);
-  assert.equal(anteiku.protocolOf("realtime"), "http");
+  assert.equal(ansekai.protocolOf("realtime"), "http");
 });
 
 test("one of two stops only asks the server to forget that path", async () => {
-  const anteiku = client();
-  const stop = anteiku.realtime.subscribe("a", () => {});
+  const ansekai = client();
+  const stop = ansekai.realtime.subscribe("a", () => {});
 
-  anteiku.realtime.subscribe("b", () => {});
+  ansekai.realtime.subscribe("b", () => {});
   await wait();
   stop();
   await wait();
 
   assert.ok(FakeSocket.all[0].sent.some((call) => call.method === "realtime.unsubscribe" && call.params.path === "a"));
   assert.equal(FakeSocket.all[0].readyState, 1);
-  anteiku.close();
+  ansekai.close();
 });
 
 test("a lost connection comes back, listens again and reports what was deleted", async (t) => {
@@ -157,10 +157,10 @@ test("a lost connection comes back, listens again and reports what was deleted",
     return { status: 200, body: { entries: round === 1 ? [node("a/1", 1, 2), node("a/2", 2, 3)] : [node("a/1", 9, 8)], next: null, revision: round === 1 ? 3 : 8 } };
   };
 
-  const anteiku = client();
+  const ansekai = client();
   const heard = [];
 
-  anteiku.realtime.subscribe("a", (change) => heard.push([change.path, change.value, change.deleted]));
+  ansekai.realtime.subscribe("a", (change) => heard.push([change.path, change.value, change.deleted]));
 
   for (let turn = 0; turn < 20; turn++) {
     await Promise.resolve();
@@ -172,7 +172,7 @@ test("a lost connection comes back, listens again and reports what was deleted",
     await Promise.resolve();
   }
 
-  assert.equal(anteiku.protocolOf("realtime"), "http");
+  assert.equal(ansekai.protocolOf("realtime"), "http");
   t.mock.timers.tick(1000);
 
   for (let turn = 0; turn < 40; turn++) {
@@ -186,7 +186,7 @@ test("a lost connection comes back, listens again and reports what was deleted",
     ["a/1", 9, false],
     ["a/2", null, true],
   ]);
-  anteiku.close();
+  ansekai.close();
 });
 
 test("a ping shows a change that went missing", async (t) => {
@@ -199,16 +199,16 @@ test("a ping shows a change that went missing", async (t) => {
     return { status: 200, body: { revision: 9, reset: false, changes: [{ path: "a/1", value: 7, deleted: false, revision: 9 }] } };
   };
 
-  const anteiku = client();
+  const ansekai = client();
   const heard = [];
 
-  anteiku.realtime.subscribe("a", (change) => heard.push(change.value));
+  ansekai.realtime.subscribe("a", (change) => heard.push(change.value));
   await wait();
   t.mock.timers.tick(20000);
   await wait();
 
   assert.deepEqual(heard, [7]);
-  anteiku.close();
+  ansekai.close();
 });
 
 test("a ping that gets no answer starts over, a refusal doesn't", async (t) => {
@@ -216,62 +216,62 @@ test("a ping that gets no answer starts over, a refusal doesn't", async (t) => {
 
   FakeSocket.answers["realtime.ping"] = () => ({ status: 403, body: { error: "sdk_disabled" } });
 
-  const anteiku = client();
+  const ansekai = client();
 
-  anteiku.realtime.subscribe("a", () => {});
+  ansekai.realtime.subscribe("a", () => {});
   await wait();
   t.mock.timers.tick(20000);
   await wait();
 
   assert.equal(FakeSocket.all[0].readyState, 1);
-  anteiku.close();
+  ansekai.close();
 });
 
 test("a server that wants http doesn't end a live connection", async () => {
   FakeSocket.answers["realtime.get"] = () => ({ status: 200, body: { node: node("a", 1, 2) }, protocol: "http" });
 
-  const anteiku = client();
+  const ansekai = client();
 
-  anteiku.realtime.subscribe("a", () => {});
+  ansekai.realtime.subscribe("a", () => {});
   await wait();
-  await anteiku.realtime.get("a");
+  await ansekai.realtime.get("a");
   await wait();
 
-  assert.equal(anteiku.preferredProtocolOf("realtime"), "http");
-  assert.equal(anteiku.protocolOf("realtime"), "websocket");
+  assert.equal(ansekai.preferredProtocolOf("realtime"), "http");
+  assert.equal(ansekai.protocolOf("realtime"), "websocket");
   assert.equal(FakeSocket.all[0].readyState, 1);
-  anteiku.close();
+  ansekai.close();
 });
 
 test("a module that refuses http moves the call to its connection and sends it again", async () => {
   FakeSocket.answers["realtime.get"] = () => ({ status: 200, body: { node: node("a", 1, 2) } });
 
   const calls = [];
-  const anteiku = client(async (url) => {
+  const ansekai = client(async (url) => {
     calls.push(new URL(url).pathname);
 
-    return new Response(JSON.stringify({ error: "wrong_connection", protocol: "websocket" }), { status: 403, headers: { "X-Anteiku-Protocol": "websocket" } });
+    return new Response(JSON.stringify({ error: "wrong_connection", protocol: "websocket" }), { status: 403, headers: { "X-Ansekai-Protocol": "websocket" } });
   });
 
-  assert.equal((await anteiku.realtime.get("a")).value, 1);
+  assert.equal((await ansekai.realtime.get("a")).value, 1);
   assert.deepEqual(calls, ["/api/realtime/get"]);
-  assert.equal(anteiku.protocolOf("realtime"), "websocket");
-  anteiku.close();
+  assert.equal(ansekai.protocolOf("realtime"), "websocket");
+  ansekai.close();
 });
 
 test("a connection that can't be reached gives the error once", async () => {
   const calls = [];
-  const anteiku = client(async (url) => {
+  const ansekai = client(async (url) => {
     calls.push(new URL(url).pathname);
 
-    return new Response(JSON.stringify({ error: "wrong_connection", protocol: "udp" }), { status: 403, headers: { "X-Anteiku-Protocol": "udp" } });
+    return new Response(JSON.stringify({ error: "wrong_connection", protocol: "udp" }), { status: 403, headers: { "X-Ansekai-Protocol": "udp" } });
   });
 
   globalThis.WebSocket = FakeSocket;
 
-  await assert.rejects(anteiku.realtime.get("a"), { code: "wrong_connection" });
+  await assert.rejects(ansekai.realtime.get("a"), { code: "wrong_connection" });
 
   // Node tries to open the udp session, the call itself never goes twice
   assert.equal(calls.filter((path) => path === "/api/realtime/get").length, 1);
-  anteiku.close();
+  ansekai.close();
 });

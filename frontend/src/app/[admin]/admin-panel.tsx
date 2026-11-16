@@ -286,7 +286,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   useEffect(() => {
     const timer = window.setInterval(async () => {
       try {
-        const response = await fetch("/api/admin/network", { headers: { "X-Anteiku-Admin": adminPath }, cache: "no-store" });
+        const response = await fetch("/api/admin/network", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" });
 
         if (response.ok) {
           setNetwork((await response.json()) as NetworkState);
@@ -318,7 +318,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
     try {
       const response = await fetch("/api/admin/network/remove", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
         body: JSON.stringify({ name }),
       });
       const body = (await response.json().catch(() => null)) as { games?: number } | null;
@@ -343,7 +343,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
     try {
       const response = await fetch("/api/admin/network/transport", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
         body: JSON.stringify({ transport }),
       });
 
@@ -365,7 +365,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
     setStatus("saving");
 
     try {
-      const response = await fetch("/api/admin/network/rotate", { method: "POST", headers: { "X-Anteiku-Admin": adminPath } });
+      const response = await fetch("/api/admin/network/rotate", { method: "POST", headers: { "X-Ansekai-Admin": adminPath } });
       const body = (await response.json().catch(() => null)) as { key?: string } | null;
 
       if (response.ok && body?.key) {
@@ -517,7 +517,7 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      fetch(`/api/admin/users?${new URLSearchParams({ search, page: String(page) })}`, { headers: { "X-Anteiku-Admin": adminPath }, signal: controller.signal })
+      fetch(`/api/admin/users?${new URLSearchParams({ search, page: String(page) })}`, { headers: { "X-Ansekai-Admin": adminPath }, signal: controller.signal })
         .then((response) => (response.ok ? (response.json() as Promise<UserPage>) : null))
         .then((body) => body && setList(body))
         .catch(() => {});
@@ -535,7 +535,7 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
     try {
       const response = await fetch("/api/admin/users/hold", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
         body: JSON.stringify({ userId: account.id, status, days: holdFor, reason: why }),
       });
 
@@ -558,7 +558,7 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
     try {
       const response = await fetch("/api/admin/users/plan", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
         body: JSON.stringify({ userId: account.id, plan }),
       });
 
@@ -763,7 +763,7 @@ function Observe({ adminPath, words, language }: { adminPath: string; words: Wor
     let active = true;
 
     const load = () =>
-      fetch("/api/admin/observe", { headers: { "X-Anteiku-Admin": adminPath }, cache: "no-store" })
+      fetch("/api/admin/observe", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" })
         .then((response) => (response.ok ? (response.json() as Promise<Observed>) : null))
         .then((body) => {
           if (active && body) {
@@ -909,7 +909,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
     try {
       const response = await fetch(`/api/admin/${path}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": state.adminPath },
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": state.adminPath },
         body: JSON.stringify(body),
       });
 
@@ -941,7 +941,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
     try {
       const response = await fetch("/api/admin/setup", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": state.adminPath },
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": state.adminPath },
         body: JSON.stringify({ language: settings.language, public: settings.public, landing: settings.landing, region: server.region, name: server.name }),
       });
       const body = (await response.json().catch(() => null)) as { error?: string } | null;
@@ -1068,7 +1068,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
 
                 <label className={styles.field}>
                   <span>{words.docsUrl}</span>
-                  <input type="url" value={settings.docsUrl} maxLength={300} spellCheck={false} placeholder="https://docs.anteiku.app" onChange={(event) => setSettings({ ...settings, docsUrl: event.target.value.trim() })} />
+                  <input type="url" value={settings.docsUrl} maxLength={300} spellCheck={false} placeholder="https://docs.ansekai.app" onChange={(event) => setSettings({ ...settings, docsUrl: event.target.value.trim() })} />
                   <small className={styles.hint}>{words.docsUrlHint}</small>
                 </label>
 

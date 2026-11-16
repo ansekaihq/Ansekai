@@ -43,17 +43,17 @@ def test_mails():
     owner = session_cookie(headers)
     check(status == 201, "an account for mails")
     welcome = mail_to(address, "welcome")
-    check(welcome is not None and welcome["subject"] == "Welcome to Anteiku", f"a welcome mail, got {welcome and welcome['subject']}")
+    check(welcome is not None and welcome["subject"] == "Welcome to Ansekai", f"a welcome mail, got {welcome and welcome['subject']}")
     message = welcome["message"]
-    check(message["From"] == "Anteiku <no-reply@anteiku.test>" and message["Reply-To"] == "support@anteiku.test", "it comes from the address of the config")
+    check(message["From"] == "Ansekai <no-reply@ansekai.test>" and message["Reply-To"] == "support@ansekai.test", "it comes from the address of the config")
     check("Hi Mira," in mail_text(welcome) and "Open the panel" in mail_text(welcome) and "Open the panel" in message.get_body(preferencelist=("html",)).get_content(), "text and HTML")
     pictures = [part for part in message.walk() if part["Content-ID"]]
     html = message.get_body(preferencelist=("html",)).get_content()
-    check({part["Content-ID"] for part in pictures} == {"<logo@anteiku>"} and "cid:logo@anteiku" in html and "/mail/" not in html,
+    check({part["Content-ID"] for part in pictures} == {"<logo@ansekai>"} and "cid:logo@ansekai" in html and "/mail/" not in html,
           "the pictures travel inside the mail")
 
     # The frontend tells the address of its visitor, this machine before the setup
-    call("POST", "/api/auth/login", {"email": address, "password": "a good password"}, extra={"X-Anteiku-Client": "127.0.0.9"})
+    call("POST", "/api/auth/login", {"email": address, "password": "a good password"}, extra={"X-Ansekai-Client": "127.0.0.9"})
     signed = mail_to(address, "signed_in")
     check(signed is not None and "127.0.0.9" in mail_text(signed), f"a sign in is told with the address the frontend saw, got {signed and mail_text(signed)}")
     check(call("POST", "/api/auth/login", {"email": address, "password": "wrong password"})[0] == 401, "a wrong password")
@@ -88,7 +88,7 @@ def test_accounts():
 
     check(call("GET", "/api/auth/me", cookie=cookie)[0] == 200, "session works")
     check(call("GET", "/api/auth/me")[0] == 401, "no cookie")
-    check(call("GET", "/api/auth/me", cookie="anteiku_session=" + "0" * 64)[0] == 401, "unknown token")
+    check(call("GET", "/api/auth/me", cookie="ansekai_session=" + "0" * 64)[0] == 401, "unknown token")
 
     status, _, text = call("POST", "/api/auth/register", {"email": email, "password": password})
     check(status == 409 and "email_taken" in text, "email is unique")
@@ -117,14 +117,14 @@ def test_cors():
     status, headers, _ = call("OPTIONS", "/api/players/login")
     check(status == 204, "preflight answers")
     check(headers["Access-Control-Allow-Origin"] == "*", "preflight allows browser games")
-    check("X-Anteiku-Key" in headers["Access-Control-Allow-Headers"], "preflight allows the key")
+    check("X-Ansekai-Key" in headers["Access-Control-Allow-Headers"], "preflight allows the key")
     check("Authorization" in headers["Access-Control-Allow-Headers"], "preflight allows the token")
-    check("X-Anteiku-Protocol" in headers["Access-Control-Expose-Headers"], "browser games can read the road")
+    check("X-Ansekai-Protocol" in headers["Access-Control-Expose-Headers"], "browser games can read the road")
 
     status, headers, _ = call("POST", "/api/players/login", {})
     check(status == 401 and headers["Access-Control-Allow-Origin"] == "*", "errors reach browser games too")
 
-    check(call("GET", "/api/players/me", extra={"X-Anteiku-Key": "wrong"})[1]["Access-Control-Allow-Origin"] == "*", "get has cors")
+    check(call("GET", "/api/players/me", extra={"X-Ansekai-Key": "wrong"})[1]["Access-Control-Allow-Origin"] == "*", "get has cors")
     check("Access-Control-Allow-Origin" not in call("GET", "/api/auth/me")[1], "the panel stays closed to other sites")
 
 
@@ -138,7 +138,7 @@ def test_sql_injection():
 def google_callback(state, code="good", cookie=None):
     query = urllib.parse.urlencode({"state": state, "code": code})
 
-    return call("GET", f"/api/auth/google/callback?{query}", cookie=cookie if cookie is not None else f"anteiku_oauth_state={state}")
+    return call("GET", f"/api/auth/google/callback?{query}", cookie=cookie if cookie is not None else f"ansekai_oauth_state={state}")
 
 
 def test_google():
@@ -148,7 +148,7 @@ def test_google():
     check(f"redirect_uri={urllib.parse.quote(PUBLIC, safe='')}" in location, "redirect uri")
 
     state = re.search(r"state=([0-9a-f]+)", location).group(1)
-    check(f"anteiku_oauth_state={state}" in headers["Set-Cookie"], "state cookie")
+    check(f"ansekai_oauth_state={state}" in headers["Set-Cookie"], "state cookie")
 
     now = int(time.time())
     google_claims.clear()
@@ -168,7 +168,7 @@ def test_google():
         status, headers, _ = google_callback(state)
         check(status == 302 and "error=google_failed" in headers["Location"] and not session_cookie(headers), name)
 
-    status, headers, _ = google_callback(state, cookie="anteiku_oauth_state=other")
+    status, headers, _ = google_callback(state, cookie="ansekai_oauth_state=other")
     check("error=google_failed" in headers["Location"], "stolen state")
     status, headers, _ = google_callback(state, code="bad")
     check("error=google_failed" in headers["Location"], "bad code")

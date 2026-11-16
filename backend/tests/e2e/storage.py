@@ -41,7 +41,7 @@ def test_storage():
     stranger = new_account("storage.stranger@example.com")
     game_id = json.loads(create_game(owner, "Storage Game")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
-    key = {"X-Anteiku-Key": game_key}
+    key = {"X-Ansekai-Key": game_key}
     check(game_detail(owner, game_id)["modules"]["storage"]["settings"] == {}, "storage starts with the defaults")
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for storage tests")
 
@@ -110,7 +110,7 @@ def test_storage():
     check(upload(b"x", "a\nb")[0] == 400, "no control characters in names")
     check(upload(b"x", access="everyone")[0] == 400, "unknown access")
     check(upload(b"x", who=key)[0] == 401, "an upload needs a player")
-    check(upload(b"x", who={"X-Anteiku-Key": "wrong"})[0] == 401, "a wrong key")
+    check(upload(b"x", who={"X-Ansekai-Key": "wrong"})[0] == 401, "a wrong key")
 
     # Bigger than the plan without sending the bytes, the server refuses at the head
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
@@ -189,12 +189,12 @@ def test_storage():
 
     # Plugins reach the files of their game
     plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "files", "source": f"""
-anteiku.rpc("look", function(ctx, params)
-    local file = anteiku.storage.info(params.id)
-    local text = anteiku.storage.read(params.id)
-    local missing = anteiku.storage.info("00000000-0000-0000-0000-000000000000")
-    anteiku.storage.setAccess(params.id, "public")
-    return {{ name = file.name, text = text, missing = missing == nil, count = #anteiku.storage.list(ctx.player).files }}
+ansekai.rpc("look", function(ctx, params)
+    local file = ansekai.storage.info(params.id)
+    local text = ansekai.storage.read(params.id)
+    local missing = ansekai.storage.info("00000000-0000-0000-0000-000000000000")
+    ansekai.storage.setAccess(params.id, "public")
+    return {{ name = file.name, text = text, missing = missing == nil, count = #ansekai.storage.list(ctx.player).files }}
 end)
 """}, cookie=owner)[2])["id"]
     check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the file plugin")
@@ -274,7 +274,7 @@ def test_cache():
     check(give_plan(owner, "live") == 200, "plan for cache tests")
     game_id = json.loads(create_game(owner, "Cache Game")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
-    key = {"X-Anteiku-Key": game_key}
+    key = {"X-Ansekai-Key": game_key}
     check(game_detail(owner, game_id)["modules"]["cache"]["sdkAccess"] is True, "the cache is a module")
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for cache tests")
 
@@ -383,13 +383,13 @@ def test_cache():
     check(cache("get", {"key": "top", "shared": True})[0] == 404, "no game key yet")
     check(cache("set", {"key": "top", "value": 1, "shared": True})[1]["error"] == "read_only_key", "a client can't write a game key")
     plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "cacher", "source": """
-anteiku.rpc("cache", function(ctx, params)
-  local fresh = anteiku.cache.set("top", { leader = ctx.player }, { ttl = 60, onlyIfAbsent = true })
-  local again = anteiku.cache.set("top", { leader = "nobody" }, { onlyIfAbsent = true })
-  local count = anteiku.cache.increment("plays", 1, { player = ctx.player, tier = "disk" })
-  anteiku.cache.set("note", "from the server", { player = ctx.player })
-  return { fresh = fresh, again = again, count = count, top = anteiku.cache.get("top"), note = anteiku.cache.get("note", ctx.player),
-           gone = anteiku.cache.delete("nothing"), missing = anteiku.cache.get("nothing") }
+ansekai.rpc("cache", function(ctx, params)
+  local fresh = ansekai.cache.set("top", { leader = ctx.player }, { ttl = 60, onlyIfAbsent = true })
+  local again = ansekai.cache.set("top", { leader = "nobody" }, { onlyIfAbsent = true })
+  local count = ansekai.cache.increment("plays", 1, { player = ctx.player, tier = "disk" })
+  ansekai.cache.set("note", "from the server", { player = ctx.player })
+  return { fresh = fresh, again = again, count = count, top = ansekai.cache.get("top"), note = ansekai.cache.get("note", ctx.player),
+           gone = ansekai.cache.delete("nothing"), missing = ansekai.cache.get("nothing") }
 end)
 """}, cookie=owner)[2])["id"]
     check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the cache plugin")
@@ -408,7 +408,7 @@ end)
     def filler(email):
         cookie = new_account(email)
         game = json.loads(create_game(cookie, email.split("@")[0])[2])["game"]["id"]
-        header = {"X-Anteiku-Key": game_detail(cookie, game)["apiKey"]}
+        header = {"X-Ansekai-Key": game_detail(cookie, game)["apiKey"]}
         check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=cookie)[0] == 200, "method for the filler")
         return cookie, game, player(f"p.{email}", header)[0]
 

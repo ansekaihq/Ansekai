@@ -8,7 +8,7 @@ import styles from "./game.module.css";
 import { UsagePanel } from "./usage-panel";
 
 export const metadata: Metadata = {
-  title: "Game · Anteiku",
+  title: "Game · Ansekai",
 };
 
 async function Home({ params }: { params: Promise<{ gameId: string }> }) {

@@ -1,4 +1,4 @@
-#include "anteiku/realtime/hub.hpp"
+#include "ansekai/realtime/hub.hpp"
 
 #include <chrono>
 #include <utility>
@@ -7,9 +7,9 @@
 /**
  * Usings
  */
-using anteiku::realtime::Channel;
-using anteiku::realtime::Hub;
-using anteiku::realtime::Reader;
+using ansekai::realtime::Channel;
+using ansekai::realtime::Hub;
+using ansekai::realtime::Reader;
 using Clock = std::chrono::steady_clock;
 
 /**
@@ -218,7 +218,7 @@ void Hub::remove(const std::string &game_id, const std::string &path, uint64_t i
 /**
  * Get the hub of this process
  */
-Hub &anteiku::realtime::hub()
+Hub &ansekai::realtime::hub()
 {
     static Hub hub;
 

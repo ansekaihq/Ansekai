@@ -1,8 +1,8 @@
-#include "anteiku/players/players.hpp"
+#include "ansekai/players/players.hpp"
 
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/games/games.hpp"
-#include "anteiku/usage/cpu.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/games/games.hpp"
+#include "ansekai/usage/cpu.hpp"
 
 #include <chrono>
 #include <format>
@@ -11,28 +11,28 @@
 /**
  * Usings
  */
-using anteiku::auth::hash_password;
-using anteiku::auth::random_token;
-using anteiku::auth::sha256_hex;
-using anteiku::auth::verify_password;
-using anteiku::auth::waste_password_check;
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::db::Row;
-using anteiku::db::Transaction;
-using anteiku::players::GameAccess;
-using anteiku::players::NewSession;
-using anteiku::players::Player;
-using anteiku::players::PlayerPage;
-using anteiku::players::SessionState;
-using anteiku::players::TokenCheck;
-using anteiku::players::TokenKeys;
-using anteiku::players::TokenSettings;
+using ansekai::auth::hash_password;
+using ansekai::auth::random_token;
+using ansekai::auth::sha256_hex;
+using ansekai::auth::verify_password;
+using ansekai::auth::waste_password_check;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::db::Row;
+using ansekai::db::Transaction;
+using ansekai::players::GameAccess;
+using ansekai::players::NewSession;
+using ansekai::players::Player;
+using ansekai::players::PlayerPage;
+using ansekai::players::SessionState;
+using ansekai::players::TokenCheck;
+using ansekai::players::TokenKeys;
+using ansekai::players::TokenSettings;
 
 /**
  * Constants
  */
-#define ANTEIKU_ISO_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+#define ANSEKAI_ISO_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
 constexpr std::size_t kTokenSize = 32;
 constexpr std::size_t kSessionIdSize = 16;
@@ -42,7 +42,7 @@ constexpr const char *kExpiredLife = "30 days";
 constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, false), COALESCE(m.mode, 'http'), "
                                           "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
                                           "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{{}}'), COALESCE(m.sdk_access, true), COALESCE(m.settings::text, '{{}}'), "
-                                          "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks), " ANTEIKU_GAME_STOPPED("g", "u") ", COALESCE(guest.enabled, false), "
+                                          "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks), " ANSEKAI_GAME_STOPPED("g", "u") ", COALESCE(guest.enabled, false), "
                                           "array_to_string(COALESCE(m.browser_modes, '{{webtransport,websocket}}'), ',') "
                                           "FROM games g JOIN users u ON u.id = g.owner_id "
                                           "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
@@ -82,7 +82,7 @@ namespace
         return data;
     }
 
-    std::optional<GameAccess> access_from(const anteiku::db::Rows &rows, const std::string &module)
+    std::optional<GameAccess> access_from(const ansekai::db::Rows &rows, const std::string &module)
     {
         if (rows.empty())
         {
@@ -92,7 +92,7 @@ namespace
         const Row &row = rows.front();
 
         // Work that learns its game from a key is counted for that game from now on
-        anteiku::usage::cpu::charge(*row[0]);
+        ansekai::usage::cpu::charge(*row[0]);
 
         GameAccess access{*row[0], *row[1] == "t", *row[2], *row[3], *row[4], *row[5], *row[6], *row[7] == "t", module, *row[8], *row[9] == "t", *row[10] == "t", *row[11] == "t"};
 
@@ -111,7 +111,7 @@ namespace
 /**
  * Get the game of a key
  */
-std::optional<GameAccess> anteiku::players::find_access(Database &database, std::string_view api_key, const std::string &module)
+std::optional<GameAccess> ansekai::players::find_access(Database &database, std::string_view api_key, const std::string &module)
 {
     return access_from(database.query(std::format(kAccessQuery, "g.api_key = $1"), {std::string(api_key), module}), module);
 }
@@ -119,7 +119,7 @@ std::optional<GameAccess> anteiku::players::find_access(Database &database, std:
 /**
  * Get the same for a game that a session already knows
  */
-std::optional<GameAccess> anteiku::players::find_access_by_id(Database &database, const std::string &game_id, const std::string &module)
+std::optional<GameAccess> ansekai::players::find_access_by_id(Database &database, const std::string &game_id, const std::string &module)
 {
     return access_from(database.query(std::format(kAccessQuery, "g.id = $1::uuid"), {game_id, module}), module);
 }
@@ -127,7 +127,7 @@ std::optional<GameAccess> anteiku::players::find_access_by_id(Database &database
 /**
  * Create a player of a game
  */
-std::optional<Player> anteiku::players::create_player(Database &database, const std::string &game_id, const std::string &email,
+std::optional<Player> ansekai::players::create_player(Database &database, const std::string &game_id, const std::string &email,
                                                       const std::string &password)
 {
     try
@@ -152,7 +152,7 @@ std::optional<Player> anteiku::players::create_player(Database &database, const 
 /**
  * Create a guest of a game
  */
-Player anteiku::players::create_guest(Database &database, const std::string &game_id)
+Player ansekai::players::create_guest(Database &database, const std::string &game_id)
 {
     return player_from(database.query("INSERT INTO players (game_id) VALUES ($1) RETURNING id, game_id, email", {game_id}).front());
 }
@@ -160,7 +160,7 @@ Player anteiku::players::create_guest(Database &database, const std::string &gam
 /**
  * Give a guest an email and a password
  */
-anteiku::players::Upgrade anteiku::players::upgrade_guest(Database &database, const std::string &game_id, const std::string &player_id, const std::string &email,
+ansekai::players::Upgrade ansekai::players::upgrade_guest(Database &database, const std::string &game_id, const std::string &player_id, const std::string &email,
                                                           const std::string &password, Player &player)
 {
     try
@@ -191,7 +191,7 @@ anteiku::players::Upgrade anteiku::players::upgrade_guest(Database &database, co
 /**
  * Check a password
  */
-std::optional<Player> anteiku::players::verify_player(Database &database, const std::string &game_id, const std::string &email,
+std::optional<Player> ansekai::players::verify_player(Database &database, const std::string &game_id, const std::string &email,
                                                       const std::string &password)
 {
     auto rows = database.query("SELECT id, game_id, email, password_hash FROM players WHERE game_id = $1 AND email = $2",
@@ -214,7 +214,7 @@ std::optional<Player> anteiku::players::verify_player(Database &database, const 
 /**
  * Get the token settings of a game
  */
-TokenSettings anteiku::players::token_settings(Database &database, const std::string &game_id)
+TokenSettings ansekai::players::token_settings(Database &database, const std::string &game_id)
 {
     auto rows = database.query("SELECT type, days, secret, private_key, public_key FROM game_tokens WHERE game_id = $1", {game_id});
 
@@ -238,7 +238,7 @@ TokenSettings anteiku::players::token_settings(Database &database, const std::st
 /**
  * Set the type and the life of new tokens
  */
-void anteiku::players::set_token_settings(Database &database, const std::string &game_id, const std::string &type, int days)
+void ansekai::players::set_token_settings(Database &database, const std::string &game_id, const std::string &type, int days)
 {
     token_settings(database, game_id);
 
@@ -248,7 +248,7 @@ void anteiku::players::set_token_settings(Database &database, const std::string 
 /**
  * Get a page of the players of a game
  */
-PlayerPage anteiku::players::list_players(Database &database, const std::string &game_id, const std::string &search, int offset, int limit)
+PlayerPage ansekai::players::list_players(Database &database, const std::string &game_id, const std::string &search, int offset, int limit)
 {
     // The words of a search are text, % and _ must not act as patterns
     std::string pattern = "%";
@@ -279,7 +279,7 @@ PlayerPage anteiku::players::list_players(Database &database, const std::string 
     page.new_this_week = std::stoi(*stats.front()[1]);
     page.signed_in = std::stoi(*stats.front()[2]);
 
-    auto rows = database.query("SELECT p.id, p.email, " ANTEIKU_ISO_TIME("p.created_at") ", " ANTEIKU_ISO_TIME("p.last_sign_in_at") ", "
+    auto rows = database.query("SELECT p.id, p.email, " ANSEKAI_ISO_TIME("p.created_at") ", " ANSEKAI_ISO_TIME("p.last_sign_in_at") ", "
                                "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now())) "
                                "FROM players p WHERE p.game_id = $1 AND COALESCE(p.email, '') ILIKE $2 "
                                "ORDER BY p.created_at DESC, p.id LIMIT $3 OFFSET $4",
@@ -296,7 +296,7 @@ PlayerPage anteiku::players::list_players(Database &database, const std::string 
 /**
  * Delete a player and all sessions
  */
-bool anteiku::players::delete_player(Database &database, const std::string &game_id, const std::string &player_id)
+bool ansekai::players::delete_player(Database &database, const std::string &game_id, const std::string &player_id)
 {
     return !database.query("DELETE FROM players WHERE id = $1 AND game_id = $2 RETURNING id", {player_id, game_id}).empty();
 }
@@ -304,7 +304,7 @@ bool anteiku::players::delete_player(Database &database, const std::string &game
 /**
  * Close all sessions of a player
  */
-bool anteiku::players::reset_sessions(Database &database, const std::string &game_id, const std::string &player_id)
+bool ansekai::players::reset_sessions(Database &database, const std::string &game_id, const std::string &player_id)
 {
     if (database.query("SELECT 1 FROM players WHERE id = $1 AND game_id = $2", {player_id, game_id}).empty())
     {
@@ -319,7 +319,7 @@ bool anteiku::players::reset_sessions(Database &database, const std::string &gam
 /**
  * Set a new password and close all sessions
  */
-bool anteiku::players::reset_password(Database &database, const std::string &game_id, const std::string &player_id, const std::string &password)
+bool ansekai::players::reset_password(Database &database, const std::string &game_id, const std::string &player_id, const std::string &password)
 {
     std::string hash = hash_password(password);
 
@@ -340,7 +340,7 @@ bool anteiku::players::reset_password(Database &database, const std::string &gam
 /**
  * Open a session in the way that the game chose
  */
-NewSession anteiku::players::create_session(Database &database, const Player &player)
+NewSession ansekai::players::create_session(Database &database, const Player &player)
 {
     TokenSettings settings = token_settings(database, player.game_id);
 
@@ -357,7 +357,7 @@ NewSession anteiku::players::create_session(Database &database, const Player &pl
     auto rows = database.query("INSERT INTO player_sessions (token_hash, player_id, expires_at) "
                                "VALUES ($1, $2, to_timestamp($3)) "
                                "RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
-                               {sha256_hex(token), player.id, expires == 0 ? std::nullopt : anteiku::db::Value(std::to_string(expires))});
+                               {sha256_hex(token), player.id, expires == 0 ? std::nullopt : ansekai::db::Value(std::to_string(expires))});
 
     database.query("UPDATE players SET last_sign_in_at = now() WHERE id = $1", {player.id});
 
@@ -367,7 +367,7 @@ NewSession anteiku::players::create_session(Database &database, const Player &pl
 /**
  * Get the state of a token
  */
-SessionState anteiku::players::session_player(Database &database, const std::string &game_id, std::string_view token, Player &player)
+SessionState ansekai::players::session_player(Database &database, const std::string &game_id, std::string_view token, Player &player)
 {
     if (token.empty())
     {
@@ -416,7 +416,7 @@ SessionState anteiku::players::session_player(Database &database, const std::str
 /**
  * Close the session of a token
  */
-void anteiku::players::delete_session(Database &database, const std::string &game_id, std::string_view token)
+void ansekai::players::delete_session(Database &database, const std::string &game_id, std::string_view token)
 {
     database.query("DELETE FROM player_sessions s USING players p "
                    "WHERE s.player_id = p.id AND s.token_hash = $1 AND p.game_id = $2",

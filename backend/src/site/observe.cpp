@@ -1,11 +1,11 @@
-#include "anteiku/site/site.hpp"
+#include "ansekai/site/site.hpp"
 
-#include "anteiku/games/games.hpp"
-#include "anteiku/network/gossip.hpp"
-#include "anteiku/network/homes.hpp"
-#include "anteiku/network/protocol.hpp"
-#include "anteiku/scylla/scylla.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/games/games.hpp"
+#include "ansekai/network/gossip.hpp"
+#include "ansekai/network/homes.hpp"
+#include "ansekai/network/protocol.hpp"
+#include "ansekai/scylla/scylla.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -14,36 +14,36 @@
 /**
  * Usings
  */
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
 using json = nlohmann::json;
 
 namespace
 {
     const auto started = std::chrono::steady_clock::now();
 
-    int64_t count(const std::string &sql, const std::vector<anteiku::db::Value> &values = {})
+    int64_t count(const std::string &sql, const std::vector<ansekai::db::Value> &values = {})
     {
-        return std::stoll(*anteiku::db::thread_connection().query(sql, values).front()[0]);
+        return std::stoll(*ansekai::db::thread_connection().query(sql, values).front()[0]);
     }
 
     // What the network and this server are doing now, the page asks again every few seconds
     Response observe(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
-        auto settings = anteiku::site::settings();
-        auto health = anteiku::network::gossip::health();
-        auto calls = anteiku::network::homes::call_stats();
+        auto settings = ansekai::site::settings();
+        auto health = ansekai::network::gossip::health();
+        auto calls = ansekai::network::homes::call_stats();
         json members = json::array();
 
-        for (const auto &row : anteiku::db::thread_connection().query("SELECT name, role, region FROM network_members ORDER BY role, joined_at, name"))
+        for (const auto &row : ansekai::db::thread_connection().query("SELECT name, role, region FROM network_members ORDER BY role, joined_at, name"))
         {
             auto heard = health.find(*row[0]);
             auto called = calls.find(*row[0]);
@@ -73,21 +73,21 @@ namespace
              {{"name", settings->node_name},
               {"role", settings->role},
               {"region", settings->region},
-              {"software", anteiku::network::protocol::kSoftware},
-              {"format", anteiku::network::protocol::sending()},
+              {"software", ansekai::network::protocol::kSoftware},
+              {"format", ansekai::network::protocol::sending()},
               {"uptime", std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count()}}},
             {"games",
              {{"active", count("SELECT count(*) FROM games WHERE deleted_at IS NULL AND state = 'ready'")},
               {"pending", count("SELECT count(*) FROM games WHERE deleted_at IS NULL AND state = 'pending'")},
               {"deleted", count("SELECT count(*) FROM games WHERE deleted_at IS NOT NULL AND purged_at IS NULL")},
               {"purged", count("SELECT count(*) FROM games WHERE purged_at IS NOT NULL")},
-              {"held", count("SELECT count(*) FROM games g JOIN users u ON u.id = g.owner_id WHERE g.deleted_at IS NULL AND " ANTEIKU_GAME_STOPPED("g", "u"))},
+              {"held", count("SELECT count(*) FROM games g JOIN users u ON u.id = g.owner_id WHERE g.deleted_at IS NULL AND " ANSEKAI_GAME_STOPPED("g", "u"))},
               {"homeNotTold", count("SELECT count(*) FROM games WHERE deleted_at IS NOT NULL AND NOT home_stopped")}}},
             {"accounts",
              {{"total", count("SELECT count(*) FROM users")},
               {"suspended", count("SELECT count(*) FROM users WHERE status = 'suspended' AND (status_until IS NULL OR status_until > now())")},
               {"banned", count("SELECT count(*) FROM users WHERE status = 'banned' AND (status_until IS NULL OR status_until > now())")}}},
-            {"scylla", {{"enabled", anteiku::scylla::enabled()}, {"connected", anteiku::scylla::connected()}, {"lastShared", anteiku::usage::last_shared()}}},
+            {"scylla", {{"enabled", ansekai::scylla::enabled()}, {"connected", ansekai::scylla::connected()}, {"lastShared", ansekai::usage::last_shared()}}},
             {"members", members}};
 
         return {.body = body.dump()};
@@ -97,7 +97,7 @@ namespace
 /**
  * Add the route of the observation page
  */
-void anteiku::site::add_observe_routes(Router &router)
+void ansekai::site::add_observe_routes(Router &router)
 {
     router.add("GET", "/api/admin/observe", [](const Request &request) { return observe(request); }, RouteMode::Blocking);
 }

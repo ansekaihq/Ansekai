@@ -1,7 +1,7 @@
-#include "anteiku/site/site.hpp"
+#include "ansekai/site/site.hpp"
 
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/rooms/network.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/rooms/network.hpp"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -17,13 +17,13 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
 using json = nlohmann::json;
 
 /**
@@ -100,7 +100,7 @@ namespace
     // One minute: every region is up when one of its servers answers, an outage opens after a while and closes when it is back
     void check(Database &database, std::map<std::string, int> &down_for, std::chrono::seconds minute)
     {
-        auto settings = anteiku::site::settings();
+        auto settings = ansekai::site::settings();
         auto last = database.query("SELECT to_char(status_checked_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.USOF'), now() - status_checked_at > $1::interval FROM site_settings "
                                    "WHERE status_checked_at IS NOT NULL",
                                    {std::to_string(minute.count() * kGapToCount) + " seconds"});
@@ -110,7 +110,7 @@ namespace
             count_gap(database, settings->region, *last.front()[0], minute);
         }
 
-        for (const json &region : anteiku::rooms::network::regions(database))
+        for (const json &region : ansekai::rooms::network::regions(database))
         {
             std::string name = region.value("name", "");
             bool up = region.value("healthy", 0) > 0;
@@ -137,7 +137,7 @@ namespace
         database.query("UPDATE site_settings SET status_checked_at = now()");
     }
 
-    json incident_json(const anteiku::db::Row &row)
+    json incident_json(const ansekai::db::Row &row)
     {
         return {{"id", *row[0]},
                 {"kind", *row[1]},
@@ -155,7 +155,7 @@ namespace
     // What the landing shows: the last 90 days, the uptime, the incidents of them and how the network is right now
     Response status(const Request &)
     {
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         json days = json::array();
         int64_t checked = 0;
         int64_t down = 0;
@@ -199,14 +199,14 @@ namespace
 
     Response admin_list(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json incidents = json::array();
 
-        for (const auto &row : anteiku::db::thread_connection().query(std::string("SELECT ") + kIncidentColumns +
+        for (const auto &row : ansekai::db::thread_connection().query(std::string("SELECT ") + kIncidentColumns +
                                                                       " FROM incidents ORDER BY ended_at IS NOT NULL, started_at DESC LIMIT 200"))
         {
             incidents.push_back(incident_json(row));
@@ -218,14 +218,14 @@ namespace
     // A new incident or a change of one, an outage of the server itself only takes words
     Response admin_save(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -254,7 +254,7 @@ namespace
         }
 
         std::string ended_text = ended != body.end() && ended->is_string() ? ended->get<std::string>() : "";
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         try
         {
@@ -300,7 +300,7 @@ namespace
 
     Response admin_change(const Request &request, bool remove)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
@@ -308,13 +308,13 @@ namespace
         json body = json::parse(request.body, nullptr, false);
         std::string id = body.is_object() ? text_field(body, "id") : "";
 
-        if (!anteiku::auth::is_json(request) || !is_uuid(id))
+        if (!ansekai::auth::is_json(request) || !is_uuid(id))
         {
             return error_response(400, "invalid_request");
         }
 
-        auto rows = remove ? anteiku::db::thread_connection().query("DELETE FROM incidents WHERE id = $1 RETURNING id", {id})
-                           : anteiku::db::thread_connection().query("UPDATE incidents SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 RETURNING id", {id});
+        auto rows = remove ? ansekai::db::thread_connection().query("DELETE FROM incidents WHERE id = $1 RETURNING id", {id})
+                           : ansekai::db::thread_connection().query("UPDATE incidents SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 RETURNING id", {id});
 
         return rows.empty() ? error_response(404, "incident_not_found") : Response{.body = "{}"};
     }
@@ -323,7 +323,7 @@ namespace
 /**
  * Check the network every minute on the main
  */
-void anteiku::site::run_status(std::stop_token stop, std::chrono::seconds minute)
+void ansekai::site::run_status(std::stop_token stop, std::chrono::seconds minute)
 {
     std::mutex mutex;
     std::condition_variable_any wake;
@@ -333,12 +333,12 @@ void anteiku::site::run_status(std::stop_token stop, std::chrono::seconds minute
     {
         try
         {
-            auto settings = anteiku::site::settings();
+            auto settings = ansekai::site::settings();
 
             if (settings->setup_done && settings->role == "main")
             {
-                check(anteiku::db::thread_connection(), down_for, minute);
-                anteiku::site::count_numbers(anteiku::db::thread_connection());
+                check(ansekai::db::thread_connection(), down_for, minute);
+                ansekai::site::count_numbers(ansekai::db::thread_connection());
 
                 if (!settings->heartbeat_url.empty())
                 {
@@ -360,7 +360,7 @@ void anteiku::site::run_status(std::stop_token stop, std::chrono::seconds minute
 /**
  * Add the routes of the status
  */
-void anteiku::site::add_status_routes(Router &router)
+void ansekai::site::add_status_routes(Router &router)
 {
     router.add("GET", "/api/site/status", [](const Request &request) { return status(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/incidents", [](const Request &request) { return admin_list(request); }, RouteMode::Blocking);

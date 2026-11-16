@@ -1,13 +1,13 @@
-#include "anteiku/storage/storage.hpp"
+#include "ansekai/storage/storage.hpp"
 
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/core/disk.hpp"
-#include "anteiku/players/players.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/core/disk.hpp"
+#include "ansekai/players/players.hpp"
+#include "ansekai/usage/usage.hpp"
 
-#include "kagune/kagune.hpp"
-#include "kakuhou/kakuhou.hpp"
+#include "tsunagi/tsunagi.hpp"
+#include "kura/kura.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
@@ -26,17 +26,17 @@
 /**
  * Usings
  */
-using anteiku::core::thread_loop;
-using anteiku::core::wait_for;
-using anteiku::db::Database;
-using anteiku::db::Row;
-using anteiku::db::Transaction;
-using anteiku::db::Value;
-using anteiku::storage::Commit;
-using anteiku::storage::File;
-using anteiku::storage::FilePage;
-using anteiku::storage::NewFile;
-using anteiku::storage::Settings;
+using ansekai::core::thread_loop;
+using ansekai::core::wait_for;
+using ansekai::db::Database;
+using ansekai::db::Row;
+using ansekai::db::Transaction;
+using ansekai::db::Value;
+using ansekai::storage::Commit;
+using ansekai::storage::File;
+using ansekai::storage::FilePage;
+using ansekai::storage::NewFile;
+using ansekai::storage::Settings;
 using json = nlohmann::json;
 
 /**
@@ -49,13 +49,13 @@ constexpr int kCompactEvery = 120; // Sweeps, a sweep runs every few seconds
 constexpr double kCompactBelow = 0.5; // A segment with less live bytes than this is rewritten
 constexpr std::size_t kMaxContentTypeSize = 127;
 
-#define ANTEIKU_FILE_COLUMNS "id, game_id, COALESCE(owner_id::text, ''), name, content_type, size, etag, access, folder, object, " \
+#define ANSEKAI_FILE_COLUMNS "id, game_id, COALESCE(owner_id::text, ''), name, content_type, size, etag, access, folder, object, " \
                              "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), " \
                              "to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
 namespace
 {
-    std::shared_ptr<kakuhou::Store> opened_store;
+    std::shared_ptr<kura::Store> opened_store;
 
     File file_from(const Row &row)
     {
@@ -64,7 +64,7 @@ namespace
 
     std::string signature_of(Database &database, const File &file, std::string_view expires)
     {
-        std::string key = anteiku::players::token_settings(database, file.game_id).keys.secret;
+        std::string key = ansekai::players::token_settings(database, file.game_id).keys.secret;
         std::string data = file.id + "." + std::string(expires);
         unsigned char out[EVP_MAX_MD_SIZE];
         unsigned int size = 0;
@@ -90,27 +90,27 @@ namespace
 /**
  * Open the store of the files
  */
-void anteiku::storage::open(const std::string &path)
+void ansekai::storage::open(const std::string &path)
 {
-    kagune::Loop loop({.entries = 64});
+    tsunagi::Loop loop({.entries = 64});
 
-    auto store = wait_for<std::shared_ptr<kakuhou::Store>>(loop, [&path, &loop](kakuhou::Callback<std::shared_ptr<kakuhou::Store>> done)
+    auto store = wait_for<std::shared_ptr<kura::Store>>(loop, [&path, &loop](kura::Callback<std::shared_ptr<kura::Store>> done)
     {
-        kakuhou::Store::open(loop, {.path = path}, std::move(done));
+        kura::Store::open(loop, {.path = path}, std::move(done));
     });
 
     if (!store)
     {
-        throw std::runtime_error(std::string("the file store can't open: ") + kakuhou::describe(store.error()));
+        throw std::runtime_error(std::string("the file store can't open: ") + kura::describe(store.error()));
     }
 
     if (!std::ranges::contains((*store)->buckets(), std::string(kBucket)))
     {
-        auto made = wait_for<void>(loop, [&store, &loop](kakuhou::DoneCallback done) { (*store)->create_bucket(loop, kBucket, std::move(done)); });
+        auto made = wait_for<void>(loop, [&store, &loop](kura::DoneCallback done) { (*store)->create_bucket(loop, kBucket, std::move(done)); });
 
         if (!made)
         {
-            throw std::runtime_error(std::string("the file store can't make its bucket: ") + kakuhou::describe(made.error()));
+            throw std::runtime_error(std::string("the file store can't make its bucket: ") + kura::describe(made.error()));
         }
     }
 
@@ -120,7 +120,7 @@ void anteiku::storage::open(const std::string &path)
 /**
  * Get the store of the files
  */
-kakuhou::Store &anteiku::storage::store()
+kura::Store &ansekai::storage::store()
 {
     return *opened_store;
 }
@@ -128,7 +128,7 @@ kakuhou::Store &anteiku::storage::store()
 /**
  * Is the text a known access name
  */
-bool anteiku::storage::known_access(std::string_view access)
+bool ansekai::storage::known_access(std::string_view access)
 {
     return access == "private" || access == "players" || access == "public";
 }
@@ -136,7 +136,7 @@ bool anteiku::storage::known_access(std::string_view access)
 /**
  * Is the text a good file name
  */
-bool anteiku::storage::valid_name(std::string_view name)
+bool ansekai::storage::valid_name(std::string_view name)
 {
     if (name.empty() || name.size() > kMaxNameSize)
     {
@@ -150,7 +150,7 @@ bool anteiku::storage::valid_name(std::string_view name)
 /**
  * Clean a folder path
  */
-std::optional<std::string> anteiku::storage::clean_folder(std::string_view folder)
+std::optional<std::string> ansekai::storage::clean_folder(std::string_view folder)
 {
     while (folder.starts_with('/'))
     {
@@ -195,7 +195,7 @@ std::optional<std::string> anteiku::storage::clean_folder(std::string_view folde
 /**
  * Is the text a good content type
  */
-bool anteiku::storage::valid_content_type(std::string_view type)
+bool ansekai::storage::valid_content_type(std::string_view type)
 {
     std::size_t slash = type.find('/');
 
@@ -211,7 +211,7 @@ bool anteiku::storage::valid_content_type(std::string_view type)
 /**
  * Read the settings of the module
  */
-Settings anteiku::storage::parse_settings(const std::string &text)
+Settings ansekai::storage::parse_settings(const std::string &text)
 {
     Settings settings;
     json value = json::parse(text, nullptr, false);
@@ -247,7 +247,7 @@ Settings anteiku::storage::parse_settings(const std::string &text)
 /**
  * Get the biggest file the game takes
  */
-int64_t anteiku::storage::max_file_size(Database &database, const std::string &game_id, const Settings &settings)
+int64_t ansekai::storage::max_file_size(Database &database, const std::string &game_id, const Settings &settings)
 {
     auto rows = database.query("SELECT u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id});
 
@@ -256,15 +256,15 @@ int64_t anteiku::storage::max_file_size(Database &database, const std::string &g
         return 0;
     }
 
-    return std::min(settings.max_file_size, anteiku::auth::find_plan(*rows.front()[0])->max_file_size);
+    return std::min(settings.max_file_size, ansekai::auth::find_plan(*rows.front()[0])->max_file_size);
 }
 
 /**
  * Get a file
  */
-std::optional<File> anteiku::storage::find_file(Database &database, const std::string &id)
+std::optional<File> ansekai::storage::find_file(Database &database, const std::string &id)
 {
-    auto rows = database.query("SELECT " ANTEIKU_FILE_COLUMNS " FROM storage_files WHERE id = $1", {id});
+    auto rows = database.query("SELECT " ANSEKAI_FILE_COLUMNS " FROM storage_files WHERE id = $1", {id});
 
     if (rows.empty())
     {
@@ -277,11 +277,11 @@ std::optional<File> anteiku::storage::find_file(Database &database, const std::s
 /**
  * Get the files of a game from the newest
  */
-FilePage anteiku::storage::list_files(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::optional<std::string> &folder,
+FilePage ansekai::storage::list_files(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::optional<std::string> &folder,
                                       const std::string &after, int limit)
 {
     // One more row tells if there is a next page
-    auto rows = database.query("SELECT " ANTEIKU_FILE_COLUMNS " FROM storage_files f WHERE game_id = $1 AND ($2::uuid IS NULL OR owner_id = $2::uuid) "
+    auto rows = database.query("SELECT " ANSEKAI_FILE_COLUMNS " FROM storage_files f WHERE game_id = $1 AND ($2::uuid IS NULL OR owner_id = $2::uuid) "
                                "AND ($3::uuid IS NULL OR (created_at, id) < (SELECT created_at, id FROM storage_files WHERE id = $3::uuid)) "
                                "AND ($5::text IS NULL OR folder = $5) "
                                "ORDER BY created_at DESC, id DESC LIMIT $4",
@@ -307,7 +307,7 @@ FilePage anteiku::storage::list_files(Database &database, const std::string &gam
 /**
  * Get the folders right under a folder
  */
-std::vector<anteiku::storage::Folder> anteiku::storage::list_folders(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id,
+std::vector<ansekai::storage::Folder> ansekai::storage::list_folders(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id,
                                                                      const std::string &folder)
 {
     std::string prefix = folder.empty() ? "" : folder + "/";
@@ -334,7 +334,7 @@ std::vector<anteiku::storage::Folder> anteiku::storage::list_folders(Database &d
 /**
  * Make an empty folder
  */
-void anteiku::storage::make_folder(Database &database, const std::string &game_id, const std::string &path)
+void ansekai::storage::make_folder(Database &database, const std::string &game_id, const std::string &path)
 {
     database.query("INSERT INTO storage_folders (game_id, path) VALUES ($1, $2) ON CONFLICT DO NOTHING", {game_id, path});
 }
@@ -342,7 +342,7 @@ void anteiku::storage::make_folder(Database &database, const std::string &game_i
 /**
  * Move a folder and everything inside it
  */
-bool anteiku::storage::move_folder(Database &database, const std::string &game_id, const std::string &from, const std::string &to)
+bool ansekai::storage::move_folder(Database &database, const std::string &game_id, const std::string &from, const std::string &to)
 {
     if (from.empty() || to.empty() || to == from || to.starts_with(from + "/"))
     {
@@ -366,7 +366,7 @@ bool anteiku::storage::move_folder(Database &database, const std::string &game_i
 /**
  * Delete a folder with every file inside it
  */
-int64_t anteiku::storage::delete_folder(Database &database, const std::string &game_id, const std::string &path)
+int64_t ansekai::storage::delete_folder(Database &database, const std::string &game_id, const std::string &path)
 {
     if (path.empty())
     {
@@ -388,14 +388,14 @@ int64_t anteiku::storage::delete_folder(Database &database, const std::string &g
 /**
  * Prepare an upload
  */
-NewFile anteiku::storage::begin_file(Database &database, NewFile file)
+NewFile ansekai::storage::begin_file(Database &database, NewFile file)
 {
     if (file.id.empty())
     {
         file.id = *database.query("SELECT gen_random_uuid()::text").front()[0];
     }
 
-    file.object = file.game_id + "/" + file.id + "/" + anteiku::auth::random_token(8);
+    file.object = file.game_id + "/" + file.id + "/" + ansekai::auth::random_token(8);
 
     // A day is longer than any upload, the commit takes the row away before that
     database.query("INSERT INTO storage_trash (object, due_at) VALUES ($1, now() + interval '1 day')", {file.object});
@@ -406,7 +406,7 @@ NewFile anteiku::storage::begin_file(Database &database, NewFile file)
 /**
  * Make an upload visible
  */
-Commit anteiku::storage::commit_file(Database &database, const NewFile &file, int64_t size, const std::string &etag, const Settings &settings, File &result)
+Commit ansekai::storage::commit_file(Database &database, const NewFile &file, int64_t size, const std::string &etag, const Settings &settings, File &result)
 {
     Transaction transaction(database);
     Value owner = file.owner_id.empty() ? std::nullopt : Value(file.owner_id);
@@ -424,18 +424,18 @@ Commit anteiku::storage::commit_file(Database &database, const NewFile &file, in
         }
     }
 
-    anteiku::db::Rows rows;
+    ansekai::db::Rows rows;
 
     if (file.replace)
     {
         rows = database.query("UPDATE storage_files SET name = COALESCE(NULLIF($3, ''), name), content_type = $4, size = $5, etag = $6, object = $7, updated_at = now() "
-                              "WHERE id = $1 AND game_id = $2 AND ($8::uuid IS NULL OR owner_id = $8::uuid) RETURNING " ANTEIKU_FILE_COLUMNS,
+                              "WHERE id = $1 AND game_id = $2 AND ($8::uuid IS NULL OR owner_id = $8::uuid) RETURNING " ANSEKAI_FILE_COLUMNS,
                               {file.id, file.game_id, file.name, file.content_type, std::to_string(size), etag, file.object, owner});
     }
     else
     {
         rows = database.query("INSERT INTO storage_files (id, game_id, owner_id, name, content_type, size, etag, access, object, folder) "
-                              "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING " ANTEIKU_FILE_COLUMNS,
+                              "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING " ANSEKAI_FILE_COLUMNS,
                               {file.id, file.game_id, owner, file.name, file.content_type, std::to_string(size), etag, file.access, file.object, file.folder});
     }
 
@@ -450,7 +450,7 @@ Commit anteiku::storage::commit_file(Database &database, const NewFile &file, in
     // Files share the cloud saves with everything else of the account
     const auto used = database.query("SELECT u.storage_bytes + u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {file.game_id}).front();
 
-    if (!anteiku::usage::saves_fit(database, *used[2], *used[1], std::stoll(*used[0])))
+    if (!ansekai::usage::saves_fit(database, *used[2], *used[1], std::stoll(*used[0])))
     {
         return Commit::StorageFull;
     }
@@ -464,11 +464,11 @@ Commit anteiku::storage::commit_file(Database &database, const NewFile &file, in
 /**
  * Change the name or the access of a file
  */
-bool anteiku::storage::update_file(Database &database, const std::string &game_id, const std::string &id, const std::optional<std::string> &name,
+bool ansekai::storage::update_file(Database &database, const std::string &game_id, const std::string &id, const std::optional<std::string> &name,
                                    const std::optional<std::string> &access, const std::optional<std::string> &folder, File &result)
 {
     auto rows = database.query("UPDATE storage_files SET name = COALESCE($3, name), access = COALESCE($4, access), folder = COALESCE($5, folder), updated_at = now() "
-                               "WHERE id = $1 AND game_id = $2 RETURNING " ANTEIKU_FILE_COLUMNS,
+                               "WHERE id = $1 AND game_id = $2 RETURNING " ANSEKAI_FILE_COLUMNS,
                                {id, game_id, name ? Value(*name) : std::nullopt, access ? Value(*access) : std::nullopt, folder ? Value(*folder) : std::nullopt});
 
     if (rows.empty())
@@ -484,7 +484,7 @@ bool anteiku::storage::update_file(Database &database, const std::string &game_i
 /**
  * Delete a file
  */
-bool anteiku::storage::delete_file(Database &database, const std::string &game_id, const std::string &id)
+bool ansekai::storage::delete_file(Database &database, const std::string &game_id, const std::string &id)
 {
     return !database.query("DELETE FROM storage_files WHERE id = $1 AND game_id = $2 RETURNING id", {id, game_id}).empty();
 }
@@ -492,7 +492,7 @@ bool anteiku::storage::delete_file(Database &database, const std::string &game_i
 /**
  * Sign a link that reads a file until a time
  */
-std::string anteiku::storage::sign_url(Database &database, const File &file, int64_t seconds)
+std::string ansekai::storage::sign_url(Database &database, const File &file, int64_t seconds)
 {
     std::string expires = std::to_string(unix_now() + std::clamp<int64_t>(seconds, 1, kMaxUrlSeconds));
 
@@ -502,7 +502,7 @@ std::string anteiku::storage::sign_url(Database &database, const File &file, int
 /**
  * Check the signature of a link
  */
-bool anteiku::storage::signature_valid(Database &database, const File &file, std::string_view expires, std::string_view signature)
+bool ansekai::storage::signature_valid(Database &database, const File &file, std::string_view expires, std::string_view signature)
 {
     int64_t until = 0;
     auto [end, error] = std::from_chars(expires.data(), expires.data() + expires.size(), until);
@@ -520,14 +520,14 @@ bool anteiku::storage::signature_valid(Database &database, const File &file, std
 /**
  * Read a small file into memory
  */
-std::optional<std::string> anteiku::storage::read_bytes(const File &file)
+std::optional<std::string> ansekai::storage::read_bytes(const File &file)
 {
     if (file.size > static_cast<int64_t>(kMaxReadSize))
     {
         return std::nullopt;
     }
 
-    kagune::Loop &loop = thread_loop();
+    tsunagi::Loop &loop = thread_loop();
     auto reader = store().get(loop, kBucket, file.object);
 
     if (!reader)
@@ -540,7 +540,7 @@ std::optional<std::string> anteiku::storage::read_bytes(const File &file)
 
     while (filled < bytes.size())
     {
-        auto count = wait_for<std::size_t>(loop, [&](kakuhou::Callback<std::size_t> done)
+        auto count = wait_for<std::size_t>(loop, [&](kura::Callback<std::size_t> done)
         {
             reader->read(std::span<char>(bytes.data() + filled, bytes.size() - filled), std::move(done));
         });
@@ -559,7 +559,7 @@ std::optional<std::string> anteiku::storage::read_bytes(const File &file)
 /**
  * Remove the bytes that are due and shrink the store now and then
  */
-void anteiku::storage::sweep(Database &database)
+void ansekai::storage::sweep(Database &database)
 {
     static int sweeps = 0;
 
@@ -568,17 +568,17 @@ void anteiku::storage::sweep(Database &database)
         return;
     }
 
-    kagune::Loop &loop = thread_loop();
+    tsunagi::Loop &loop = thread_loop();
 
     for (const Row &row : database.query("SELECT object FROM storage_trash WHERE due_at <= now() ORDER BY due_at LIMIT $1", {std::to_string(kSweepBatch)}))
     {
         const std::string &object = *row[0];
-        auto removed = wait_for<void>(loop, [&](kakuhou::DoneCallback done) { store().remove(loop, kBucket, object, std::move(done)); });
+        auto removed = wait_for<void>(loop, [&](kura::DoneCallback done) { store().remove(loop, kBucket, object, std::move(done)); });
 
         // Bytes that never arrived are just as gone
-        if (!removed && removed.error() != kakuhou::Error::NotFound)
+        if (!removed && removed.error() != kura::Error::NotFound)
         {
-            std::cerr << "file sweep failed: " << kakuhou::describe(removed.error()) << std::endl;
+            std::cerr << "file sweep failed: " << kura::describe(removed.error()) << std::endl;
             break;
         }
 
@@ -590,18 +590,18 @@ void anteiku::storage::sweep(Database &database)
         return;
     }
 
-    auto compacted = wait_for<kakuhou::CompactResult>(loop, [&](kakuhou::Callback<kakuhou::CompactResult> done) { store().compact(loop, kCompactBelow, std::move(done)); });
+    auto compacted = wait_for<kura::CompactResult>(loop, [&](kura::Callback<kura::CompactResult> done) { store().compact(loop, kCompactBelow, std::move(done)); });
 
-    if (!compacted && compacted.error() != kakuhou::Error::Busy)
+    if (!compacted && compacted.error() != kura::Error::Busy)
     {
-        std::cerr << "file compaction failed: " << kakuhou::describe(compacted.error()) << std::endl;
+        std::cerr << "file compaction failed: " << kura::describe(compacted.error()) << std::endl;
     }
 }
 
 /**
  * Get a file as the SDK sees it
  */
-json anteiku::storage::file_json(const File &file)
+json ansekai::storage::file_json(const File &file)
 {
     return {{"id", file.id},
             {"name", file.name},
@@ -618,7 +618,7 @@ json anteiku::storage::file_json(const File &file)
 /**
  * Get a folder as the SDK sees it
  */
-json anteiku::storage::folder_json(const Folder &folder)
+json ansekai::storage::folder_json(const Folder &folder)
 {
     return {{"name", folder.name}, {"path", folder.path}, {"files", folder.files}, {"bytes", folder.bytes}};
 }

@@ -374,7 +374,7 @@ class CliKem:
 def kem_link(key, private, public):
     session = open_link(key, {"publicKey": public.hex()})
     secret = private(bytes.fromhex(session["ciphertext"]))
-    derived = HKDF(algorithm=SHA256(), length=32, salt=bytes.fromhex(session["key"]), info=b"anteiku link key").derive(secret)
+    derived = HKDF(algorithm=SHA256(), length=32, salt=bytes.fromhex(session["key"]), info=b"ansekai link key").derive(secret)
 
     return {**session, "key": derived.hex()}
 

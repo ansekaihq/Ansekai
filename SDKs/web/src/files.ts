@@ -1,5 +1,5 @@
 import type { Auth } from "./auth.js";
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import { locate, moveHome, type HttpOptions } from "./http.js";
 
 export type FileAccess = "private" | "players" | "public";
@@ -91,7 +91,7 @@ export class Storage {
     try {
       return ((await this.auth.call("storage.info", { id }, false)) as { file: StoredFile }).file;
     } catch (error) {
-      if (error instanceof AnteikuError && error.code === "file_not_found") {
+      if (error instanceof AnsekaiError && error.code === "file_not_found") {
         return null;
       }
 
@@ -137,7 +137,7 @@ export class Storage {
     headers["Content-Type"] = contentType ?? (typeof body === "string" ? "text/plain; charset=utf-8" : body instanceof Blob && body.type ? body.type : "application/octet-stream");
 
     if (!(await this.auth.token())) {
-      throw new AnteikuError("not_signed_in");
+      throw new AnsekaiError("not_signed_in");
     }
 
     const response = await this.fetch(`/api/storage/upload?${query}`, { method: "POST", headers, body: body as BodyInit, signal: signal ?? null });
@@ -146,7 +146,7 @@ export class Storage {
   }
 
   private async headers(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = { "X-Anteiku-Key": this.http.gameKey };
+    const headers: Record<string, string> = { "X-Ansekai-Key": this.http.gameKey };
     const token = await this.auth.token();
 
     if (token) {
@@ -164,7 +164,7 @@ export class Storage {
     try {
       response = await this.http.fetch(`${this.http.url}${path}`, init);
     } catch (error) {
-      throw new AnteikuError(error instanceof DOMException && error.name === "AbortError" ? "aborted" : "network_error");
+      throw new AnsekaiError(error instanceof DOMException && error.name === "AbortError" ? "aborted" : "network_error");
     }
 
     // The game lives on another server, a body that is a stream can't be sent twice so only a download follows it
@@ -181,7 +181,7 @@ export class Storage {
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as { error?: string; retryAfter?: number } | null;
 
-      throw new AnteikuError(body?.error ?? "server_error", response.status, body?.retryAfter ?? 0);
+      throw new AnsekaiError(body?.error ?? "server_error", response.status, body?.retryAfter ?? 0);
     }
 
     return response;

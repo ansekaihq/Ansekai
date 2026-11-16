@@ -1,6 +1,6 @@
-#include "anteiku/cache/cache.hpp"
+#include "ansekai/cache/cache.hpp"
 
-#include "anteiku/core/disk.hpp"
+#include "ansekai/core/disk.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -21,15 +21,15 @@
 /**
  * Usings
  */
-using anteiku::cache::Entry;
-using anteiku::cache::Key;
-using anteiku::cache::Owner;
-using anteiku::cache::Result;
-using anteiku::cache::Tier;
-using anteiku::cache::Usage;
-using anteiku::cache::Write;
-using anteiku::core::thread_loop;
-using anteiku::core::wait_for;
+using ansekai::cache::Entry;
+using ansekai::cache::Key;
+using ansekai::cache::Owner;
+using ansekai::cache::Result;
+using ansekai::cache::Tier;
+using ansekai::cache::Usage;
+using ansekai::cache::Write;
+using ansekai::core::thread_loop;
+using ansekai::core::wait_for;
 using json = nlohmann::json;
 
 /**
@@ -80,7 +80,7 @@ namespace
     Usage node;
     int64_t budget = 0;
 
-    std::shared_ptr<kakuhou::Store> store;
+    std::shared_ptr<kura::Store> store;
     std::atomic<uint64_t> next_object = 0;
 
     // Writes of one key wait for each other, so a read and the write after it can't lose a change
@@ -157,14 +157,14 @@ namespace
             return;
         }
 
-        kagune::Loop &loop = thread_loop();
+        tsunagi::Loop &loop = thread_loop();
 
         for (const std::string &object : objects)
         {
             // A delete that fails leaves garbage until the next start, the key is already gone
-            if (auto removed = wait_for<void>(loop, [&](kakuhou::DoneCallback done) { store->remove(loop, kBucket, object, std::move(done)); }); !removed)
+            if (auto removed = wait_for<void>(loop, [&](kura::DoneCallback done) { store->remove(loop, kBucket, object, std::move(done)); }); !removed)
             {
-                std::cerr << "cache delete failed: " << kakuhou::describe(removed.error()) << std::endl;
+                std::cerr << "cache delete failed: " << kura::describe(removed.error()) << std::endl;
             }
         }
     }
@@ -301,7 +301,7 @@ namespace
 
     std::optional<std::string> read_object(const std::string &object)
     {
-        kagune::Loop &loop = thread_loop();
+        tsunagi::Loop &loop = thread_loop();
         auto reader = store->get(loop, kBucket, object);
 
         if (!reader)
@@ -314,7 +314,7 @@ namespace
 
         while (filled < bytes.size())
         {
-            auto count = wait_for<std::size_t>(loop, [&](kakuhou::Callback<std::size_t> done)
+            auto count = wait_for<std::size_t>(loop, [&](kura::Callback<std::size_t> done)
             {
                 reader->read(std::span<char>(bytes.data() + filled, bytes.size() - filled), std::move(done));
             });
@@ -375,7 +375,7 @@ namespace
     // Write a value, the stripe of the key is held
     Result store_value(const Owner &owner, const Key &key, const std::string &id, const std::string &value, Tier tier, int64_t expires_at, Entry &entry)
     {
-        int64_t size = static_cast<int64_t>(id.size() + value.size()) + anteiku::cache::kEntryOverhead;
+        int64_t size = static_cast<int64_t>(id.size() + value.size()) + ansekai::cache::kEntryOverhead;
         std::string object;
         std::vector<std::string> objects;
 
@@ -383,15 +383,15 @@ namespace
         {
             object = "o" + std::to_string(next_object++);
 
-            kagune::Loop &loop = thread_loop();
-            auto written = wait_for<kakuhou::ObjectInfo>(loop, [&](kakuhou::Callback<kakuhou::ObjectInfo> done)
+            tsunagi::Loop &loop = thread_loop();
+            auto written = wait_for<kura::ObjectInfo>(loop, [&](kura::Callback<kura::ObjectInfo> done)
             {
                 store->put_bytes(loop, kBucket, object, value, {.content_type = "application/json", .metadata = {}}, std::move(done));
             });
 
             if (!written)
             {
-                std::cerr << "cache write failed: " << kakuhou::describe(written.error()) << std::endl;
+                std::cerr << "cache write failed: " << kura::describe(written.error()) << std::endl;
                 return Result::Failed;
             }
         }
@@ -468,29 +468,29 @@ namespace
 /**
  * Open the store of the disk part
  */
-void anteiku::cache::open(const std::string &path, int64_t memory_budget)
+void ansekai::cache::open(const std::string &path, int64_t memory_budget)
 {
     budget = memory_budget;
 
-    kagune::Loop loop({.entries = 64});
+    tsunagi::Loop loop({.entries = 64});
 
-    auto opened = wait_for<std::shared_ptr<kakuhou::Store>>(loop, [&path, &loop](kakuhou::Callback<std::shared_ptr<kakuhou::Store>> done)
+    auto opened = wait_for<std::shared_ptr<kura::Store>>(loop, [&path, &loop](kura::Callback<std::shared_ptr<kura::Store>> done)
     {
-        kakuhou::Store::open(loop, {.path = path}, std::move(done));
+        kura::Store::open(loop, {.path = path}, std::move(done));
     });
 
     if (!opened)
     {
-        throw std::runtime_error(std::string("the cache store can't open: ") + kakuhou::describe(opened.error()));
+        throw std::runtime_error(std::string("the cache store can't open: ") + kura::describe(opened.error()));
     }
 
     if (!std::ranges::contains((*opened)->buckets(), std::string(kBucket)))
     {
-        auto made = wait_for<void>(loop, [&opened, &loop](kakuhou::DoneCallback done) { (*opened)->create_bucket(loop, kBucket, std::move(done)); });
+        auto made = wait_for<void>(loop, [&opened, &loop](kura::DoneCallback done) { (*opened)->create_bucket(loop, kBucket, std::move(done)); });
 
         if (!made)
         {
-            throw std::runtime_error(std::string("the cache store can't make its bucket: ") + kakuhou::describe(made.error()));
+            throw std::runtime_error(std::string("the cache store can't make its bucket: ") + kura::describe(made.error()));
         }
     }
 
@@ -505,13 +505,13 @@ void anteiku::cache::open(const std::string &path, int64_t memory_budget)
         {
             const std::string &object = page->objects[index].key;
 
-            removing = wait_for<void>(loop, [&](kakuhou::DoneCallback done) { (*opened)->remove(loop, kBucket, object, std::move(done)); }).has_value();
+            removing = wait_for<void>(loop, [&](kura::DoneCallback done) { (*opened)->remove(loop, kBucket, object, std::move(done)); }).has_value();
         }
     }
 
-    if (auto compacted = wait_for<kakuhou::CompactResult>(loop, [&](kakuhou::Callback<kakuhou::CompactResult> done) { (*opened)->compact(loop, kCompactBelow, std::move(done)); }); !compacted)
+    if (auto compacted = wait_for<kura::CompactResult>(loop, [&](kura::Callback<kura::CompactResult> done) { (*opened)->compact(loop, kCompactBelow, std::move(done)); }); !compacted)
     {
-        std::cerr << "cache compaction failed: " << kakuhou::describe(compacted.error()) << std::endl;
+        std::cerr << "cache compaction failed: " << kura::describe(compacted.error()) << std::endl;
     }
 
     store = std::move(*opened);
@@ -520,7 +520,7 @@ void anteiku::cache::open(const std::string &path, int64_t memory_budget)
 /**
  * Is the text a good tier name
  */
-std::optional<Tier> anteiku::cache::tier_named(std::string_view name)
+std::optional<Tier> ansekai::cache::tier_named(std::string_view name)
 {
     if (name == "memory")
     {
@@ -538,7 +538,7 @@ std::optional<Tier> anteiku::cache::tier_named(std::string_view name)
 /**
  * Get the name of a tier
  */
-const char *anteiku::cache::tier_name(Tier tier)
+const char *ansekai::cache::tier_name(Tier tier)
 {
     return tier == Tier::Memory ? "memory" : "disk";
 }
@@ -546,7 +546,7 @@ const char *anteiku::cache::tier_name(Tier tier)
 /**
  * Get a value
  */
-std::optional<Entry> anteiku::cache::get(const Key &key)
+std::optional<Entry> ansekai::cache::get(const Key &key)
 {
     return read(id_of(key));
 }
@@ -554,7 +554,7 @@ std::optional<Entry> anteiku::cache::get(const Key &key)
 /**
  * Write a value
  */
-Result anteiku::cache::set(const Owner &owner, const Key &key, const Write &write, Entry &entry)
+Result ansekai::cache::set(const Owner &owner, const Key &key, const Write &write, Entry &entry)
 {
     std::string id = id_of(key);
     std::lock_guard writing(stripe_of(id));
@@ -583,7 +583,7 @@ Result anteiku::cache::set(const Owner &owner, const Key &key, const Write &writ
 /**
  * Add to a number in one step
  */
-Result anteiku::cache::increment(const Owner &owner, const Key &key, double amount, const Write &write, Entry &entry)
+Result ansekai::cache::increment(const Owner &owner, const Key &key, double amount, const Write &write, Entry &entry)
 {
     std::string id = id_of(key);
     std::lock_guard writing(stripe_of(id));
@@ -627,7 +627,7 @@ Result anteiku::cache::increment(const Owner &owner, const Key &key, double amou
 /**
  * Delete a value
  */
-bool anteiku::cache::remove(const Key &key)
+bool ansekai::cache::remove(const Key &key)
 {
     std::string id = id_of(key);
     std::lock_guard writing(stripe_of(id));
@@ -652,7 +652,7 @@ bool anteiku::cache::remove(const Key &key)
 /**
  * Forget every key of a game
  */
-void anteiku::cache::drop_game(const std::string &game)
+void ansekai::cache::drop_game(const std::string &game)
 {
     std::vector<std::string> objects;
 
@@ -686,7 +686,7 @@ void anteiku::cache::drop_game(const std::string &game)
 /**
  * What a game keeps in the cache
  */
-Usage anteiku::cache::game_usage(const std::string &game)
+Usage ansekai::cache::game_usage(const std::string &game)
 {
     std::lock_guard lock(mutex);
     auto found = games.find(game);
@@ -697,7 +697,7 @@ Usage anteiku::cache::game_usage(const std::string &game)
 /**
  * Drop the oldest keys of a game on disk until it fits
  */
-void anteiku::cache::shrink_game(const std::string &game, int64_t disk_bytes)
+void ansekai::cache::shrink_game(const std::string &game, int64_t disk_bytes)
 {
     std::vector<std::string> objects;
 
@@ -735,7 +735,7 @@ void anteiku::cache::shrink_game(const std::string &game, int64_t disk_bytes)
 /**
  * What an account keeps on disk here
  */
-int64_t anteiku::cache::disk_bytes(const std::string &account)
+int64_t ansekai::cache::disk_bytes(const std::string &account)
 {
     std::lock_guard lock(mutex);
     auto found = accounts.find(account);
@@ -746,7 +746,7 @@ int64_t anteiku::cache::disk_bytes(const std::string &account)
 /**
  * Drop keys of the account on disk until the bytes are free
  */
-bool anteiku::cache::make_room(const std::string &account, int64_t bytes)
+bool ansekai::cache::make_room(const std::string &account, int64_t bytes)
 {
     std::vector<std::string> objects;
     bool done;
@@ -778,14 +778,14 @@ bool anteiku::cache::make_room(const std::string &account, int64_t bytes)
 /**
  * The memory of this server that every cache shares
  */
-Usage anteiku::cache::node_usage()
+Usage ansekai::cache::node_usage()
 {
     std::lock_guard lock(mutex);
 
     return node;
 }
 
-int64_t anteiku::cache::memory_budget()
+int64_t ansekai::cache::memory_budget()
 {
     return budget;
 }
@@ -793,7 +793,7 @@ int64_t anteiku::cache::memory_budget()
 /**
  * Forget keys that ran out
  */
-void anteiku::cache::sweep()
+void ansekai::cache::sweep()
 {
     static int sweeps = 0;
 
@@ -818,12 +818,12 @@ void anteiku::cache::sweep()
 
     if (++sweeps % kCompactEvery == 0)
     {
-        kagune::Loop &loop = thread_loop();
-        auto compacted = wait_for<kakuhou::CompactResult>(loop, [&loop](kakuhou::Callback<kakuhou::CompactResult> done) { store->compact(loop, kCompactBelow, std::move(done)); });
+        tsunagi::Loop &loop = thread_loop();
+        auto compacted = wait_for<kura::CompactResult>(loop, [&loop](kura::Callback<kura::CompactResult> done) { store->compact(loop, kCompactBelow, std::move(done)); });
 
         if (!compacted)
         {
-            std::cerr << "cache compaction failed: " << kakuhou::describe(compacted.error()) << std::endl;
+            std::cerr << "cache compaction failed: " << kura::describe(compacted.error()) << std::endl;
         }
     }
 }

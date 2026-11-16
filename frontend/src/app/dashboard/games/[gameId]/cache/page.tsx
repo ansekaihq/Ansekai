@@ -9,7 +9,7 @@ import { ModuleSettings } from "../module-settings";
 import { CachePanel } from "./cache-panel";
 
 export const metadata: Metadata = {
-  title: "Cache · Anteiku",
+  title: "Cache · Ansekai",
 };
 
 async function Cache({ params }: { params: Promise<{ gameId: string }> }) {

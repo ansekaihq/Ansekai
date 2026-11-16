@@ -1,7 +1,7 @@
-#include "anteiku/mail/mail.hpp"
+#include "ansekai/mail/mail.hpp"
 
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/site/site.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
 
@@ -23,7 +23,7 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
+using ansekai::db::Database;
 using json = nlohmann::json;
 
 /**
@@ -39,7 +39,7 @@ constexpr const char *kKeepSentFor = "30 days";
 namespace
 {
     std::mutex mutex;
-    std::optional<anteiku::core::Config> server; // Only the mail fields count
+    std::optional<ansekai::core::Config> server; // Only the mail fields count
 
     // What a mail says, the subject names it and the card shows the rest
     struct Content
@@ -170,19 +170,19 @@ namespace
 
         content.lines.push_back(hello);
 
-        if (template_name == anteiku::mail::templates::kWelcome)
+        if (template_name == ansekai::mail::templates::kWelcome)
         {
 
             if (tr)
             {
-                content.subject = "Anteiku'ya hoş geldin";
+                content.subject = "Ansekai'ye hoş geldin";
                 content.title = "Hoş geldin!";
                 content.lines.push_back("Hesabın açıldı. İlk oyununu oluştur, SDK sayfasındaki anahtarla birkaç dakikada ilk çağrını yap.");
                 content.button = "Panele git";
             }
             else
             {
-                content.subject = "Welcome to Anteiku";
+                content.subject = "Welcome to Ansekai";
                 content.title = "Welcome aboard!";
                 content.lines.push_back("Your account is open. Create your first game and make your first call with the key on its SDK page in a few minutes.");
                 content.button = "Open the panel";
@@ -190,22 +190,22 @@ namespace
 
             content.link = dashboard;
         }
-        else if (template_name == anteiku::mail::templates::kSignedIn)
+        else if (template_name == ansekai::mail::templates::kSignedIn)
         {
             content.subject = tr ? "Hesabına giriş yapıldı" : "New sign in to your account";
             content.title = tr ? "Yeni bir giriş" : "A new sign in";
-            content.lines.push_back(tr ? "Anteiku hesabına az önce giriş yapıldı." : "Someone just signed in to your Anteiku account.");
+            content.lines.push_back(tr ? "Ansekai hesabına az önce giriş yapıldı." : "Someone just signed in to your Ansekai account.");
             content.facts = {{tr ? "Zaman" : "When", text_of(values, "time") + " UTC"}, {tr ? "Adres" : "Address", text_of(values, "address")}};
             content.note = tr ? "Bu sen değilsen hemen şifreni değiştir ve bu maile cevap yaz." : "If this wasn't you, change your password right away and answer this mail.";
         }
-        else if (template_name == anteiku::mail::templates::kPreRegistered)
+        else if (template_name == ansekai::mail::templates::kPreRegistered)
         {
             content.subject = tr ? "Ön kaydını aldık" : "We got your pre-registration";
             content.title = tr ? "Listedesin" : "You're on the list";
             content.lines.push_back(tr ? "Ön kaydını aldık. Admin onayladığında sana yine yazacağız, sonra seçtiğin şifreyle giriş yapabilirsin."
                                        : "We got your pre-registration. We'll write again once it is approved, then sign in with the password you picked.");
         }
-        else if (template_name == anteiku::mail::templates::kPreApproved)
+        else if (template_name == ansekai::mail::templates::kPreApproved)
         {
             content.subject = tr ? "Ön kaydın onaylandı" : "Your pre-registration was approved";
             content.title = tr ? "İçeridesin!" : "You're in!";
@@ -214,13 +214,13 @@ namespace
             content.button = tr ? "Giriş yap" : "Sign in";
             content.link = login;
         }
-        else if (template_name == anteiku::mail::templates::kPreRejected)
+        else if (template_name == ansekai::mail::templates::kPreRejected)
         {
             content.subject = tr ? "Ön kaydın hakkında" : "About your pre-registration";
             content.title = tr ? "Bu sefer olmadı" : "Not this time";
             content.lines.push_back(tr ? "Üzgünüz, ön kaydın şu an için onaylanmadı." : "We're sorry, your pre-registration wasn't approved for now.");
         }
-        else if (template_name == anteiku::mail::templates::kGameCreated)
+        else if (template_name == ansekai::mail::templates::kGameCreated)
         {
             content.subject = tr ? game + " oluşturuldu" : game + " is ready";
             content.title = game;
@@ -235,7 +235,7 @@ namespace
             content.button = tr ? "Oyunu aç" : "Open the game";
             content.link = dashboard;
         }
-        else if (template_name == anteiku::mail::templates::kGameDeleted)
+        else if (template_name == ansekai::mail::templates::kGameDeleted)
         {
             content.subject = tr ? game + " silindi" : game + " was deleted";
             content.title = game;
@@ -244,7 +244,7 @@ namespace
             content.note = tr ? "O güne kadar oyuncular, kayıtlar ve dosyalar saklanır. Bunu sen yapmadıysan hemen bu maile cevap yaz."
                               : "Players, saves and files are kept until then. If this wasn't you, answer this mail right away.";
         }
-        else if (template_name == anteiku::mail::templates::kSecurityChanged)
+        else if (template_name == ansekai::mail::templates::kSecurityChanged)
         {
             std::string change;
 
@@ -274,7 +274,7 @@ namespace
             content.button = tr ? "Oyunu aç" : "Open the game";
             content.link = dashboard;
         }
-        else if (template_name == anteiku::mail::templates::kPlanChanged)
+        else if (template_name == ansekai::mail::templates::kPlanChanged)
         {
             std::string plan = text_of(values, "plan");
 
@@ -284,7 +284,7 @@ namespace
             content.button = tr ? "Panele git" : "Open the panel";
             content.link = dashboard;
         }
-        else if (template_name == anteiku::mail::templates::kAccountHeld)
+        else if (template_name == ansekai::mail::templates::kAccountHeld)
         {
             bool banned = text_of(values, "status") == "banned";
             std::string until = text_of(values, "until");
@@ -303,7 +303,7 @@ namespace
 
             content.note = tr ? "Bir yanlışlık olduğunu düşünüyorsan bu maile cevap yaz." : "If you think this is a mistake, answer this mail.";
         }
-        else if (template_name == anteiku::mail::templates::kAccountReleased)
+        else if (template_name == ansekai::mail::templates::kAccountReleased)
         {
             content.subject = tr ? "Hesabın yeniden açıldı" : "Your account is open again";
             content.title = tr ? "Tekrar hoş geldin" : "Welcome back";
@@ -361,9 +361,9 @@ namespace
                                                 : "<p style=\"margin:18px 0 0;padding:14px 16px;border-radius:16px;background:rgba(23,21,31,0.035);font-family:" + body_font +
                                                       ";font-size:14px;line-height:1.55;color:#5d5966\">" + escape(content.note) + "</p>";
 
-        std::string mark = !logo ? "" : "<td style=\"vertical-align:middle;padding-right:9px\"><img src=\"cid:logo@anteiku\" width=\"28\" height=\"28\" alt=\"\" style=\"display:block;border:0\"></td>";
+        std::string mark = !logo ? "" : "<td style=\"vertical-align:middle;padding-right:9px\"><img src=\"cid:logo@ansekai\" width=\"28\" height=\"28\" alt=\"\" style=\"display:block;border:0\"></td>";
 
-        std::string footer = tr ? "Bu maili Anteiku hesabınla ilgili olduğu için aldın." : "You get this mail because it is about your Anteiku account.";
+        std::string footer = tr ? "Bu maili Ansekai hesabınla ilgili olduğu için aldın." : "You get this mail because it is about your Ansekai account.";
         std::string host = site.substr(site.find("://") == std::string::npos ? 0 : site.find("://") + 3);
         std::string help = reply_to.empty() ? "" : " &middot; <a href=\"mailto:" + escape(reply_to) + "\" style=\"color:#7a7585;text-decoration:underline\">" + (tr ? "Destek" : "Support") + "</a>";
 
@@ -376,7 +376,7 @@ namespace
                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:540px\">"
                // The name of the site on top, like the header of the site
                "<tr><td style=\"padding:0 6px 16px;border-bottom:1px solid rgba(23,21,31,0.1)\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>" +
-               mark + "<td style=\"vertical-align:middle;font-family:" + display_font + ";font-size:22px;font-weight:600;color:#17151f\">Anteiku</td>"
+               mark + "<td style=\"vertical-align:middle;font-family:" + display_font + ";font-size:22px;font-weight:600;color:#17151f\">Ansekai</td>"
                "</tr></table></td></tr>"
                "<tr><td>"
                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td style=\"padding:22px 6px 8px\">" +
@@ -418,7 +418,7 @@ namespace
 
         if (found == pictures.end())
         {
-            std::ifstream file(std::string(ANTEIKU_SOURCE_DIR "/mail/") + name + ".png", std::ios::binary);
+            std::ifstream file(std::string(ANSEKAI_SOURCE_DIR "/mail/") + name + ".png", std::ios::binary);
 
             found = pictures.emplace(name, std::string(std::istreambuf_iterator<char>(file), {})).first;
         }
@@ -429,12 +429,12 @@ namespace
     std::string attachment(const std::string &boundary, const std::string &name)
     {
         return "--" + boundary + "\r\nContent-Type: image/png; name=\"" + name + ".png\"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <" + name +
-               "@anteiku>\r\nContent-Disposition: inline; filename=\"" + name + ".png\"\r\n\r\n" + wrapped(base64(picture(name)));
+               "@ansekai>\r\nContent-Disposition: inline; filename=\"" + name + ".png\"\r\n\r\n" + wrapped(base64(picture(name)));
     }
 
-    std::string message_of(const anteiku::core::Config &config, const std::string &to, const std::string &template_name, const Content &content, bool tr)
+    std::string message_of(const ansekai::core::Config &config, const std::string &to, const std::string &template_name, const Content &content, bool tr)
     {
-        std::string boundary = "anteiku-" + anteiku::auth::random_token(12);
+        std::string boundary = "ansekai-" + ansekai::auth::random_token(12);
         std::string from = address_of(config.mail_from);
         std::string domain = from.substr(from.find('@') + 1);
         std::time_t now = std::time(nullptr);
@@ -446,12 +446,12 @@ namespace
 
         std::string message = std::string("Date: ") + date + "\r\n" + "From: " + mailbox_header(config.mail_from) + "\r\n" + "To: <" + to + ">\r\n" +
                               (config.mail_reply_to.empty() ? "" : "Reply-To: " + mailbox_header(config.mail_reply_to) + "\r\n") + "Subject: " + header_text(content.subject) +
-                              "\r\n" + "Message-ID: <" + anteiku::auth::random_token(16) + "@" + domain + ">\r\n" + "X-Anteiku-Mail: " + template_name + "\r\n" + "MIME-Version: 1.0\r\n" +
+                              "\r\n" + "Message-ID: <" + ansekai::auth::random_token(16) + "@" + domain + ">\r\n" + "X-Ansekai-Mail: " + template_name + "\r\n" + "MIME-Version: 1.0\r\n" +
                               "Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n\r\n";
 
         message += "--" + boundary + "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + wrapped(base64(plain_of(content)));
         // The HTML and its pictures belong together, a mail app that only reads text skips all of them
-        std::string related = "anteiku-" + anteiku::auth::random_token(12);
+        std::string related = "ansekai-" + ansekai::auth::random_token(12);
         bool logo = !picture("logo").empty();
 
         message += "--" + boundary + "\r\nContent-Type: multipart/related; boundary=\"" + related + "\"\r\n\r\n";
@@ -483,7 +483,7 @@ namespace
     }
 
     // One mail to the server of the config, the error is what curl said
-    std::optional<std::string> deliver(const anteiku::core::Config &config, const std::string &to, const std::string &message)
+    std::optional<std::string> deliver(const ansekai::core::Config &config, const std::string &to, const std::string &message)
     {
         std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
         std::string url = (config.smtp_security == "tls" ? "smtps://" : "smtp://") + config.smtp_host + ":" + std::to_string(config.smtp_port);
@@ -516,16 +516,16 @@ namespace
         return result == CURLE_OK ? std::nullopt : std::optional<std::string>(curl_easy_strerror(result));
     }
 
-    std::optional<anteiku::core::Config> current()
+    std::optional<ansekai::core::Config> current()
     {
         std::scoped_lock lock(mutex);
 
         return server;
     }
 
-    void send_waiting(Database &database, const anteiku::core::Config &config)
+    void send_waiting(Database &database, const ansekai::core::Config &config)
     {
-        auto site = anteiku::site::settings();
+        auto site = ansekai::site::settings();
         std::string address = config.public_url;
 
         for (const auto &row : database.query("SELECT id, to_address, template, language, values::text, attempts FROM mail_outbox "
@@ -560,7 +560,7 @@ namespace
 /**
  * Remember the mail server
  */
-void anteiku::mail::configure(const core::Config &config)
+void ansekai::mail::configure(const core::Config &config)
 {
     std::scoped_lock lock(mutex);
 
@@ -570,7 +570,7 @@ void anteiku::mail::configure(const core::Config &config)
 /**
  * Is a mail server set
  */
-bool anteiku::mail::enabled()
+bool ansekai::mail::enabled()
 {
     auto config = current();
 
@@ -580,7 +580,7 @@ bool anteiku::mail::enabled()
 /**
  * Put a mail in line
  */
-void anteiku::mail::send(Database &database, const std::string &to, const char *template_name, const json &values)
+void ansekai::mail::send(Database &database, const std::string &to, const char *template_name, const json &values)
 {
     if (to.find('@') == std::string::npos)
     {
@@ -597,7 +597,7 @@ void anteiku::mail::send(Database &database, const std::string &to, const char *
     try
     {
         database.query("INSERT INTO mail_outbox (to_address, template, language, values) VALUES ($1, $2, $3, $4::jsonb)",
-                       {to, template_name, anteiku::site::settings()->language, values.dump()});
+                       {to, template_name, ansekai::site::settings()->language, values.dump()});
     }
     catch (const std::exception &error)
     {
@@ -608,7 +608,7 @@ void anteiku::mail::send(Database &database, const std::string &to, const char *
 /**
  * Put a mail in line for an account
  */
-void anteiku::mail::send_to_user(Database &database, const std::string &user_id, const char *template_name, const json &values)
+void ansekai::mail::send_to_user(Database &database, const std::string &user_id, const char *template_name, const json &values)
 {
     auto rows = database.query("SELECT COALESCE(email, ''), display_name FROM users WHERE id::text = $1", {user_id});
 
@@ -630,9 +630,9 @@ void anteiku::mail::send_to_user(Database &database, const std::string &user_id,
 /**
  * The address of the visitor
  */
-std::string anteiku::mail::client_address(const http::Request &request)
+std::string ansekai::mail::client_address(const http::Request &request)
 {
-    std::string_view told = request.header("X-Anteiku-Client");
+    std::string_view told = request.header("X-Ansekai-Client");
     bool local = request.peer.starts_with("127.") || request.peer == "::1" || request.peer.starts_with("::ffff:127.");
 
     return std::string(local && !told.empty() ? told : request.peer);
@@ -641,7 +641,7 @@ std::string anteiku::mail::client_address(const http::Request &request)
 /**
  * Send what waits
  */
-void anteiku::mail::run(std::stop_token stop)
+void ansekai::mail::run(std::stop_token stop)
 {
     std::mutex wait_mutex;
     std::condition_variable_any wake;
@@ -658,7 +658,7 @@ void anteiku::mail::run(std::stop_token stop)
 
         try
         {
-            send_waiting(anteiku::db::thread_connection(), *config);
+            send_waiting(ansekai::db::thread_connection(), *config);
         }
         catch (const std::exception &error)
         {

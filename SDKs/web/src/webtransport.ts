@@ -1,4 +1,4 @@
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import { request, type HttpOptions } from "./http.js";
 import { toAnswer, type Answer, type Call, type LiveEvents, type Transport } from "./transport.js";
 import { packets, WireReader, WireWriter } from "./wire.js";
@@ -12,7 +12,7 @@ export type WebTransportInfo = { port: number; certificateHash: string | null };
 
 export type WebTransportEvents = { packet(bytes: Uint8Array): void; lost(): void };
 
-type Waiting = { resolve: (body: unknown) => void; reject: (error: AnteikuError) => void };
+type Waiting = { resolve: (body: unknown) => void; reject: (error: AnsekaiError) => void };
 
 export type WebTransportPipe = {
   say(type: string, data?: unknown): Promise<unknown>;
@@ -66,12 +66,12 @@ async function connect(url: string, info: WebTransportInfo, timeoutMs: number): 
     await Promise.race([
       transport.ready,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new AnteikuError("timeout")), timeoutMs);
+        timer = setTimeout(() => reject(new AnsekaiError("timeout")), timeoutMs);
       }),
     ]);
   } catch (error) {
     transport.close();
-    throw error instanceof AnteikuError ? error : new AnteikuError("network_error");
+    throw error instanceof AnsekaiError ? error : new AnsekaiError("network_error");
   } finally {
     clearTimeout(timer);
   }
@@ -138,7 +138,7 @@ export async function openWebTransport(url: string, info: WebTransportInfo, even
     open = false;
 
     for (const entry of waiting.values()) {
-      entry.reject(new AnteikuError("network_error"));
+      entry.reject(new AnsekaiError("network_error"));
     }
 
     waiting.clear();
@@ -163,7 +163,7 @@ export async function openWebTransport(url: string, info: WebTransportInfo, even
     waiting.delete(id);
 
     if (status >= 400) {
-      entry?.reject(new AnteikuError(body.error ?? "room_error", status));
+      entry?.reject(new AnsekaiError(body.error ?? "room_error", status));
     } else {
       entry?.resolve(body);
     }
@@ -214,7 +214,7 @@ export async function openWebTransport(url: string, info: WebTransportInfo, even
   return {
     say(type, data) {
       if (!open) {
-        return Promise.reject(new AnteikuError("room_not_found"));
+        return Promise.reject(new AnsekaiError("room_not_found"));
       }
 
       const id = ++nextId;
@@ -272,7 +272,7 @@ class ModuleTransport implements Transport {
 
   send(call: Call): Promise<Answer> {
     if (!this.open) {
-      return Promise.reject(new AnteikuError("network_error"));
+      return Promise.reject(new AnsekaiError("network_error"));
     }
 
     const id = this.nextId++;
@@ -281,7 +281,7 @@ class ModuleTransport implements Transport {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new AnteikuError("timeout"));
+        reject(new AnsekaiError("timeout"));
       }, this.timeoutMs);
 
       this.pending.set(id, { resolve, reject, timer });
@@ -316,7 +316,7 @@ class ModuleTransport implements Transport {
   private failAll() {
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(new AnteikuError("network_error"));
+      entry.reject(new AnsekaiError("network_error"));
     }
 
     this.pending.clear();
@@ -348,7 +348,7 @@ export async function openModules(http: HttpOptions, module: string): Promise<Tr
   const info = await infoOf(http);
 
   if (!info) {
-    throw new AnteikuError("network_error");
+    throw new AnsekaiError("network_error");
   }
 
   const query = new URLSearchParams({ key: http.gameKey, module });

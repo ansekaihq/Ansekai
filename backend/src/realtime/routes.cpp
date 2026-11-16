@@ -1,12 +1,12 @@
-#include "anteiku/realtime/routes.hpp"
+#include "ansekai/realtime/routes.hpp"
 
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/data/data.hpp"
-#include "anteiku/db/database.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/players/routes.hpp"
-#include "anteiku/realtime/realtime.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/data/data.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/players/routes.hpp"
+#include "ansekai/realtime/realtime.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -20,23 +20,23 @@
 /**
  * Usings
  */
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::players::GameAccess;
-using anteiku::players::Player;
-using anteiku::players::SessionState;
-using anteiku::realtime::Access;
-using anteiku::realtime::Change;
-using anteiku::realtime::Channel;
-using anteiku::realtime::Child;
-using anteiku::realtime::HeldChanges;
-using anteiku::realtime::Missed;
-using anteiku::realtime::Node;
-using anteiku::realtime::Rules;
-using anteiku::realtime::Write;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::players::GameAccess;
+using ansekai::players::Player;
+using ansekai::players::SessionState;
+using ansekai::realtime::Access;
+using ansekai::realtime::Change;
+using ansekai::realtime::Channel;
+using ansekai::realtime::Child;
+using ansekai::realtime::HeldChanges;
+using ansekai::realtime::Missed;
+using ansekai::realtime::Node;
+using ansekai::realtime::Rules;
+using ansekai::realtime::Write;
 using json = nlohmann::json;
 
 /**
@@ -136,14 +136,14 @@ namespace
     {
         auto tell = [game_id, rules, sdk_access, change, written]
         {
-            anteiku::usage::meter().add_write(game_id, written);
+            ansekai::usage::meter().add_write(game_id, written);
 
             if (sdk_access)
             {
-                std::string text = anteiku::realtime::change_text(change);
-                int reached = anteiku::realtime::hub().publish(game_id, change.path, anteiku::realtime::reader_of(rules.access_of(change.path)), text);
+                std::string text = ansekai::realtime::change_text(change);
+                int reached = ansekai::realtime::hub().publish(game_id, change.path, ansekai::realtime::reader_of(rules.access_of(change.path)), text);
 
-                anteiku::usage::meter().add_read(game_id, static_cast<int64_t>(text.size()) * reached);
+                ansekai::usage::meter().add_read(game_id, static_cast<int64_t>(text.size()) * reached);
             }
         };
 
@@ -161,7 +161,7 @@ namespace
     {
         auto value = params.find("value");
 
-        if (value == params.end() || !anteiku::data::storable(*value))
+        if (value == params.end() || !ansekai::data::storable(*value))
         {
             return error_response(400, "invalid_value");
         }
@@ -182,7 +182,7 @@ namespace
 
         Node node;
 
-        switch (anteiku::realtime::set_node(anteiku::db::thread_connection(), game_id, path, text, version, node))
+        switch (ansekai::realtime::set_node(ansekai::db::thread_connection(), game_id, path, text, version, node))
         {
         case Write::VersionConflict:
             return error_response(409, "version_conflict");
@@ -208,7 +208,7 @@ namespace
             return error_response(400, "invalid_version");
         }
 
-        auto revision = anteiku::realtime::delete_node(anteiku::db::thread_connection(), game_id, path, version);
+        auto revision = ansekai::realtime::delete_node(ansekai::db::thread_connection(), game_id, path, version);
 
         if (!revision)
         {
@@ -223,7 +223,7 @@ namespace
     // Everything that the player can read at and under a path, one page of it
     json read_page(const std::string &game_id, const Rules &rules, const std::string &prefix, const std::string &after, int limit, bool signed_in)
     {
-        auto nodes = anteiku::realtime::list_nodes(anteiku::db::thread_connection(), game_id, prefix, after, limit + 1);
+        auto nodes = ansekai::realtime::list_nodes(ansekai::db::thread_connection(), game_id, prefix, after, limit + 1);
         bool more = static_cast<int>(nodes.size()) > limit;
 
         if (more)
@@ -250,19 +250,19 @@ namespace
 
     bool valid_prefix(const std::string &prefix)
     {
-        return prefix.empty() || anteiku::realtime::valid_path(prefix);
+        return prefix.empty() || ansekai::realtime::valid_path(prefix);
     }
 
     // The calls of a live connection
     Response live_call(const GameAccess &access, const Rules &rules, std::string_view method, const json &params, bool signed_in, Channel &channel)
     {
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         channel.set_player(signed_in);
 
         if (method == "realtime.ping")
         {
-            return {.body = json{{"revision", anteiku::realtime::current_revision(database, access.game_id)}}.dump()};
+            return {.body = json{{"revision", ansekai::realtime::current_revision(database, access.game_id)}}.dump()};
         }
 
         std::string path = text_field(params, "path");
@@ -285,7 +285,7 @@ namespace
             return error_response(403, "too_many_subscriptions");
         }
 
-        int64_t revision = anteiku::realtime::current_revision(database, access.game_id);
+        int64_t revision = ansekai::realtime::current_revision(database, access.game_id);
         json page = read_page(access.game_id, rules, path, "", kMaxPage, signed_in);
 
         page["revision"] = revision;
@@ -295,7 +295,7 @@ namespace
 
     Response open_call(const GameAccess &access, const Rules &rules, std::string_view method, const json &params, bool signed_in, Response no_player)
     {
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         if (method == "realtime.sync")
         {
@@ -306,14 +306,14 @@ namespace
                 return error_response(400, "invalid_revision");
             }
 
-            Missed missed = anteiku::realtime::missed_changes(database, access.game_id, since->get<int64_t>());
+            Missed missed = ansekai::realtime::missed_changes(database, access.game_id, since->get<int64_t>());
             json changes = json::array();
 
             for (const Change &change : missed.changes)
             {
                 if (can_read(rules.access_of(change.path), signed_in))
                 {
-                    changes.push_back(json::parse(anteiku::realtime::change_text(change)));
+                    changes.push_back(json::parse(ansekai::realtime::change_text(change)));
                 }
             }
 
@@ -343,7 +343,7 @@ namespace
 
         std::string path = text_field(params, "path");
 
-        if (!anteiku::realtime::valid_path(path))
+        if (!ansekai::realtime::valid_path(path))
         {
             return error_response(400, "invalid_path");
         }
@@ -363,7 +363,7 @@ namespace
                 return no_player;
             }
 
-            auto node = anteiku::realtime::get_node(database, access.game_id, path);
+            auto node = ansekai::realtime::get_node(database, access.game_id, path);
 
             if (!node)
             {
@@ -395,24 +395,24 @@ namespace
     {
         json params = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !params.is_object())
+        if (!ansekai::auth::is_json(request) || !params.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto access = anteiku::players::request_access(request, "realtime");
+        auto access = ansekai::players::request_access(request, "realtime");
 
         if (!access)
         {
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = anteiku::players::check_gate(*access, request.peer); stop.status != 0)
+        if (Response stop = ansekai::players::check_gate(*access, request.peer); stop.status != 0)
         {
-            return anteiku::players::name_protocol(std::move(stop), *access);
+            return ansekai::players::name_protocol(std::move(stop), *access);
         }
 
-        return anteiku::players::name_protocol(anteiku::realtime::client_call(*access, method, params, anteiku::players::request_token(request), nullptr), *access);
+        return ansekai::players::name_protocol(ansekai::realtime::client_call(*access, method, params, ansekai::players::request_token(request), nullptr), *access);
     }
 
     // The panel: the owner of the game reaches every path, the rules are for clients
@@ -425,21 +425,21 @@ namespace
 
     std::optional<PanelGame> panel_game(const Request &request, const std::string &game_id)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user || !is_uuid(game_id))
         {
             return std::nullopt;
         }
 
-        auto detail = anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game_id);
+        auto detail = ansekai::games::find_game(ansekai::db::thread_connection(), user->id, game_id);
 
         if (!detail)
         {
             return std::nullopt;
         }
 
-        return PanelGame{game_id, anteiku::realtime::parse_rules(detail->realtime.settings), detail->realtime.sdk_access};
+        return PanelGame{game_id, ansekai::realtime::parse_rules(detail->realtime.settings), detail->realtime.sdk_access};
     }
 
     Response panel_list(const Request &request)
@@ -459,7 +459,7 @@ namespace
 
         json children = json::array();
 
-        for (const Child &child : anteiku::realtime::list_children(anteiku::db::thread_connection(), game->id, prefix))
+        for (const Child &child : ansekai::realtime::list_children(ansekai::db::thread_connection(), game->id, prefix))
         {
             json line = {{"name", child.name}, {"path", prefix.empty() ? child.name : prefix + "/" + child.name}, {"paths", child.paths}};
 
@@ -468,7 +468,7 @@ namespace
         }
 
         // A path can hold a value and more paths at the same time
-        auto own = prefix.empty() ? std::nullopt : anteiku::realtime::get_node(anteiku::db::thread_connection(), game->id, prefix);
+        auto own = prefix.empty() ? std::nullopt : ansekai::realtime::get_node(ansekai::db::thread_connection(), game->id, prefix);
         json page = {{"children", children}};
 
         page["node"] = own ? node_json(*own, game->rules.access_of(prefix)) : json(nullptr);
@@ -480,7 +480,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -493,7 +493,7 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        if (!anteiku::realtime::valid_path(path))
+        if (!ansekai::realtime::valid_path(path))
         {
             return error_response(400, "invalid_path");
         }
@@ -506,7 +506,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -519,16 +519,16 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        if (!anteiku::realtime::valid_path(path))
+        if (!ansekai::realtime::valid_path(path))
         {
             return error_response(400, "invalid_path");
         }
 
-        auto &database = anteiku::db::thread_connection();
-        auto nodes = anteiku::realtime::list_nodes(database, game->id, path, "", kTreePart);
+        auto &database = ansekai::db::thread_connection();
+        auto nodes = ansekai::realtime::list_nodes(database, game->id, path, "", kTreePart);
 
         {
-            anteiku::db::Transaction transaction(database);
+            ansekai::db::Transaction transaction(database);
             HeldChanges changes;
 
             for (const Node &node : nodes)
@@ -547,12 +547,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -562,14 +562,14 @@ namespace
         std::string game = text_field(body, "gameId");
         auto paths = body.find("paths");
 
-        if (!anteiku::realtime::known_access(text_field(body, "defaultAccess")) || paths == body.end() || !paths->is_object() || paths->size() > kMaxRules)
+        if (!ansekai::realtime::known_access(text_field(body, "defaultAccess")) || paths == body.end() || !paths->is_object() || paths->size() > kMaxRules)
         {
             return error_response(400, "invalid_rules");
         }
 
         for (const auto &[path, access] : paths->items())
         {
-            if (!anteiku::realtime::valid_path(path) || !access.is_string() || !anteiku::realtime::known_access(access.get<std::string>()))
+            if (!ansekai::realtime::valid_path(path) || !access.is_string() || !ansekai::realtime::known_access(access.get<std::string>()))
             {
                 return error_response(400, "invalid_rules");
             }
@@ -577,7 +577,7 @@ namespace
 
         json settings = {{"defaultAccess", body["defaultAccess"]}, {"paths", *paths}};
 
-        if (!is_uuid(game) || !anteiku::games::set_module_settings(anteiku::db::thread_connection(), user->id, game, "realtime", settings.dump()))
+        if (!is_uuid(game) || !ansekai::games::set_module_settings(ansekai::db::thread_connection(), user->id, game, "realtime", settings.dump()))
         {
             return error_response(404, "game_not_found");
         }
@@ -619,7 +619,7 @@ void HeldChanges::release()
 /**
  * Run a call of a plugin
  */
-Response anteiku::realtime::server_call(const GameAccess &access, std::string_view method, const json &params)
+Response ansekai::realtime::server_call(const GameAccess &access, std::string_view method, const json &params)
 {
     Rules rules = parse_rules(access.settings);
     std::string path = text_field(params, "path");
@@ -645,7 +645,7 @@ Response anteiku::realtime::server_call(const GameAccess &access, std::string_vi
 
     if (method == "realtime.get")
     {
-        auto node = get_node(anteiku::db::thread_connection(), access.game_id, path);
+        auto node = get_node(ansekai::db::thread_connection(), access.game_id, path);
 
         return node ? Response{.body = json{{"node", node_json(*node, rules.access_of(path))}}.dump()} : error_response(404, "path_not_found");
     }
@@ -656,11 +656,11 @@ Response anteiku::realtime::server_call(const GameAccess &access, std::string_vi
 /**
  * Run a call of a game client
  */
-Response anteiku::realtime::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token, const std::shared_ptr<Channel> &channel)
+Response ansekai::realtime::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token, const std::shared_ptr<Channel> &channel)
 {
     Rules rules = parse_rules(access.settings);
     Player player;
-    SessionState state = token.empty() ? SessionState::Missing : anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player);
+    SessionState state = token.empty() ? SessionState::Missing : ansekai::players::session_player(ansekai::db::thread_connection(), access.game_id, token, player);
     bool signed_in = state == SessionState::Active;
     Response no_player = error_response(401, state == SessionState::Expired ? "token_expired" : "not_signed_in");
 
@@ -676,7 +676,7 @@ Response anteiku::realtime::client_call(const GameAccess &access, std::string_vi
     // Only values that leave are paid, a ping or an error is the cost of the connection
     if (response.status == 200 && (method == "realtime.get" || method == "realtime.list" || method == "realtime.sync" || method == "realtime.subscribe"))
     {
-        anteiku::usage::meter().add_read(access.game_id, static_cast<int64_t>(response.body.size()));
+        ansekai::usage::meter().add_read(access.game_id, static_cast<int64_t>(response.body.size()));
     }
 
     return response;
@@ -685,13 +685,13 @@ Response anteiku::realtime::client_call(const GameAccess &access, std::string_vi
 /**
  * Add the routes of /api/realtime and /api/game/realtime
  */
-void anteiku::realtime::add_routes(Router &router)
+void ansekai::realtime::add_routes(Router &router)
 {
     auto add = [&router](const char *path, const char *method)
     {
         std::string name = method;
 
-        anteiku::players::add_client_route(router, "POST", path, [name](const Request &request) { return http_call(request, name); });
+        ansekai::players::add_client_route(router, "POST", path, [name](const Request &request) { return http_call(request, name); });
     };
 
     add("/api/realtime/get", "realtime.get");

@@ -1,4 +1,4 @@
-#include "anteiku/http/router.hpp"
+#include "ansekai/http/router.hpp"
 
 #include <exception>
 #include <iostream>
@@ -7,12 +7,12 @@
 /**
  * Usings
  */
-using Router = anteiku::http::Router;
-using Route = anteiku::http::Route;
-using RouteMode = anteiku::http::RouteMode;
-using Handler = anteiku::http::Handler;
-using Request = anteiku::http::Request;
-using Response = anteiku::http::Response;
+using Router = ansekai::http::Router;
+using Route = ansekai::http::Route;
+using RouteMode = ansekai::http::RouteMode;
+using Handler = ansekai::http::Handler;
+using Request = ansekai::http::Request;
+using Response = ansekai::http::Response;
 
 /**
  * Add a route
@@ -25,7 +25,7 @@ void Router::add(std::string_view method, std::string_view path, Handler handler
 /**
  * Add a route that streams its body or its answer
  */
-void Router::add_stream(std::string_view method, std::string_view path, anteiku::http::StreamOpen open)
+void Router::add_stream(std::string_view method, std::string_view path, ansekai::http::StreamOpen open)
 {
     routes_.push_back({std::string(method), std::string(path), {}, RouteMode::Stream, std::move(open)});
 }

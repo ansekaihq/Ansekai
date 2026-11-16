@@ -8,7 +8,7 @@ import { PlanPicker } from "./plan-picker";
 import styles from "./plans.module.css";
 
 export const metadata: Metadata = {
-  title: "Plan · Anteiku",
+  title: "Plan · Ansekai",
 };
 
 async function Plans() {

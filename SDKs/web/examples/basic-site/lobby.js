@@ -10,7 +10,7 @@ const page = {
 
 const maxMessages = 30;
 const messages = new Map();
-let anteiku = null;
+let ansekai = null;
 let playerId = null;
 
 function show() {
@@ -29,7 +29,7 @@ function show() {
 
       remove.type = "button";
       remove.setAttribute("aria-label", "Delete message");
-      remove.addEventListener("click", () => busy(remove, () => anteiku.realtime.delete(path)));
+      remove.addEventListener("click", () => busy(remove, () => ansekai.realtime.delete(path)));
       line.append(remove);
     }
 
@@ -50,11 +50,11 @@ function hear(change) {
 }
 
 export function startLobby(client) {
-  anteiku = client;
+  ansekai = client;
   messages.clear();
   show();
 
-  return anteiku.realtime.subscribe("lobby", hear);
+  return ansekai.realtime.subscribe("lobby", hear);
 }
 
 export function setLobbyPlayer(id) {
@@ -76,7 +76,7 @@ page.form.addEventListener("submit", (event) => {
 
     const path = `lobby/${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
 
-    await anteiku.realtime.set(path, { from: heroName(), playerId, text });
+    await ansekai.realtime.set(path, { from: heroName(), playerId, text });
     log(`realtime.set("${path}")`);
     page.form.reset();
   });

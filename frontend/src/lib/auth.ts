@@ -95,7 +95,7 @@ export type GameDetail = Game & {
   sdks: string[];
 };
 
-const backendUrl = process.env.ANTEIKU_BACKEND_URL ?? "http://127.0.0.1:4000";
+const backendUrl = process.env.ANSEKAI_BACKEND_URL ?? "http://127.0.0.1:4000";
 
 // Asks the backend who owns the cookie of this request
 export async function getCurrentUser(): Promise<User | null> {

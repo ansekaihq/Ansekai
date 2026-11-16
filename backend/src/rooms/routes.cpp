@@ -1,18 +1,18 @@
-#include "anteiku/rooms/rooms.hpp"
+#include "ansekai/rooms/rooms.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/data/data.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/logs/logs.hpp"
-#include "anteiku/players/players.hpp"
-#include "anteiku/players/routes.hpp"
-#include "anteiku/plugins/history.hpp"
-#include "anteiku/plugins/vm.hpp"
-#include "anteiku/rooms/matching.hpp"
-#include "anteiku/rooms/network.hpp"
-#include "anteiku/site/site.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/data/data.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/logs/logs.hpp"
+#include "ansekai/players/players.hpp"
+#include "ansekai/players/routes.hpp"
+#include "ansekai/plugins/history.hpp"
+#include "ansekai/plugins/vm.hpp"
+#include "ansekai/rooms/matching.hpp"
+#include "ansekai/rooms/network.hpp"
+#include "ansekai/site/site.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -24,18 +24,18 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::db::Row;
-using anteiku::db::Transaction;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::players::GameAccess;
-using anteiku::players::Player;
-using anteiku::players::SessionState;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::db::Row;
+using ansekai::db::Transaction;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::players::GameAccess;
+using ansekai::players::Player;
+using ansekai::players::SessionState;
 using json = nlohmann::json;
 
 /**
@@ -50,7 +50,7 @@ constexpr int kRecentRooms = 20;
 namespace
 {
     // The room a template is checked with, the code only loads and nothing reaches it
-    class Draft final : public anteiku::plugins::RoomLink
+    class Draft final : public ansekai::plugins::RoomLink
     {
     public:
         std::string room_id() const override
@@ -96,14 +96,14 @@ namespace
             return std::nullopt;
         }
 
-        // The code sees anteiku.history like in a real room
-        anteiku::plugins::history::History *room_history() override
+        // The code sees ansekai.history like in a real room
+        ansekai::plugins::history::History *room_history() override
         {
             return &history_;
         }
 
     private:
-        anteiku::plugins::history::History history_{1};
+        ansekai::plugins::history::History history_{1};
     };
 
     bool is_uuid(std::string_view text)
@@ -133,16 +133,16 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
-    anteiku::auth::Plan plan_of(Database &database, const std::string &game_id)
+    ansekai::auth::Plan plan_of(Database &database, const std::string &game_id)
     {
-        return *anteiku::auth::find_plan(*database.query("SELECT u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front()[0]);
+        return *ansekai::auth::find_plan(*database.query("SELECT u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front()[0]);
     }
 
     std::optional<std::string> panel_game(const Request &request, const std::string &game_id)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
-        if (!user || !is_uuid(game_id) || !anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game_id))
+        if (!user || !is_uuid(game_id) || !ansekai::games::find_game(ansekai::db::thread_connection(), user->id, game_id))
         {
             return std::nullopt;
         }
@@ -150,7 +150,7 @@ namespace
         return game_id;
     }
 
-    json plan_json(const anteiku::auth::Plan &plan)
+    json plan_json(const ansekai::auth::Plan &plan)
     {
         return {{"maxTickRate", plan.max_room_tick_rate}, {"maxRooms", plan.max_rooms}};
     }
@@ -160,9 +160,9 @@ namespace
         return {.status = 400, .body = json{{"error", "code_error"}, {"message", std::move(message)}}.dump()};
     }
 
-#define ANTEIKU_TEMPLATE_COLUMNS                                                                                                                                            \
+#define ANSEKAI_TEMPLATE_COLUMNS                                                                                                                                            \
     "id, name, tick_rate, max_players, empty_close, lifetime, live_version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), mode, delivery, encryption, key_exchange, match_size, match_wait, players_open"
-#define ANTEIKU_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+#define ANSEKAI_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
     json template_json(const Row &row)
     {
@@ -200,15 +200,15 @@ namespace
         int tick_rate = 8;
         int max_players = 16;
         std::optional<int> empty_close;
-        int lifetime = static_cast<int>(anteiku::rooms::kDefaultLifetimeSeconds);
-        anteiku::rooms::Connection connection;
+        int lifetime = static_cast<int>(ansekai::rooms::kDefaultLifetimeSeconds);
+        ansekai::rooms::Connection connection;
         int match_size = 2;
         int match_wait = 10;
         bool players_open = false;
     };
 
     // How players reach the rooms of a template, the same choices as the settings of a module
-    std::optional<Response> read_connection(const json &body, anteiku::rooms::Connection &connection)
+    std::optional<Response> read_connection(const json &body, ansekai::rooms::Connection &connection)
     {
         auto given = body.find("connection");
 
@@ -237,12 +237,12 @@ namespace
             return error_response(400, "invalid_delivery");
         }
 
-        if (!anteiku::games::known_encryption(encryption))
+        if (!ansekai::games::known_encryption(encryption))
         {
             return error_response(400, "invalid_encryption");
         }
 
-        if (!anteiku::games::known_key_exchange(key_exchange))
+        if (!ansekai::games::known_key_exchange(key_exchange))
         {
             return error_response(400, "invalid_key_exchange");
         }
@@ -252,7 +252,7 @@ namespace
         return std::nullopt;
     }
 
-    std::optional<Response> read_settings(const json &body, const anteiku::auth::Plan &plan, Settings &settings)
+    std::optional<Response> read_settings(const json &body, const ansekai::auth::Plan &plan, Settings &settings)
     {
         auto number = [&body](const char *name) -> std::optional<int64_t>
         {
@@ -263,7 +263,7 @@ namespace
 
         if (auto rate = number("tickRate"))
         {
-            if (std::ranges::find(anteiku::rooms::kTickRates, *rate) == anteiku::rooms::kTickRates.end())
+            if (std::ranges::find(ansekai::rooms::kTickRates, *rate) == ansekai::rooms::kTickRates.end())
             {
                 return error_response(400, "invalid_tick_rate");
             }
@@ -278,7 +278,7 @@ namespace
 
         if (auto players = number("maxPlayers"))
         {
-            if (*players < 1 || *players > anteiku::rooms::kMaxPlayers)
+            if (*players < 1 || *players > ansekai::rooms::kMaxPlayers)
             {
                 return error_response(400, "invalid_max_players");
             }
@@ -290,7 +290,7 @@ namespace
         {
             auto seconds = number("emptyClose");
 
-            if (!body["emptyClose"].is_null() && (!seconds || *seconds < 1 || *seconds > anteiku::rooms::kMaxLifetimeSeconds))
+            if (!body["emptyClose"].is_null() && (!seconds || *seconds < 1 || *seconds > ansekai::rooms::kMaxLifetimeSeconds))
             {
                 return error_response(400, "invalid_empty_close");
             }
@@ -300,7 +300,7 @@ namespace
 
         if (auto lifetime = number("lifetime"))
         {
-            if (*lifetime < 10 || *lifetime > anteiku::rooms::kMaxLifetimeSeconds)
+            if (*lifetime < 10 || *lifetime > ansekai::rooms::kMaxLifetimeSeconds)
             {
                 return error_response(400, "invalid_lifetime");
             }
@@ -310,7 +310,7 @@ namespace
 
         if (auto size = number("matchSize"))
         {
-            if (*size < 1 || *size > anteiku::rooms::kMaxPlayers)
+            if (*size < 1 || *size > ansekai::rooms::kMaxPlayers)
             {
                 return error_response(400, "invalid_match_size");
             }
@@ -355,17 +355,17 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         json templates = json::array();
         json open = json::array();
         json recent = json::array();
 
-        for (const Row &row : database.query("SELECT " ANTEIKU_TEMPLATE_COLUMNS " FROM room_templates WHERE game_id = $1 ORDER BY name", {*game}))
+        for (const Row &row : database.query("SELECT " ANSEKAI_TEMPLATE_COLUMNS " FROM room_templates WHERE game_id = $1 ORDER BY name", {*game}))
         {
             templates.push_back(template_json(row));
         }
 
-        constexpr const char *kRoomColumns = "SELECT id, template_name, node, region, tick_rate, players, " ANTEIKU_TIME("created_at") ", " ANTEIKU_TIME("closes_at") ", " ANTEIKU_TIME(
+        constexpr const char *kRoomColumns = "SELECT id, template_name, node, region, tick_rate, players, " ANSEKAI_TIME("created_at") ", " ANSEKAI_TIME("closes_at") ", " ANSEKAI_TIME(
             "closed_at") ", close_reason FROM rooms ";
 
         for (const Row &row : database.query(std::string(kRoomColumns) + "WHERE game_id = $1 AND open ORDER BY created_at DESC", {*game}))
@@ -380,7 +380,7 @@ namespace
 
         json logs = json::array();
 
-        for (json line : anteiku::logs::recent(database, "room", *game))
+        for (json line : ansekai::logs::recent(database, "room", *game))
         {
             line["template"] = line["name"];
             line.erase("name");
@@ -391,11 +391,11 @@ namespace
                              {"open", open},
                              {"recent", recent},
                              {"logs", logs},
-                             {"tickRates", anteiku::rooms::kTickRates},
-                             {"regions", anteiku::rooms::regions_of(database, *game)},
+                             {"tickRates", ansekai::rooms::kTickRates},
+                             {"regions", ansekai::rooms::regions_of(database, *game)},
                              {"plan", plan_json(plan_of(database, *game))},
-                             {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute},
-                             {"dollarsPerMillionTicks", anteiku::usage::kDollarsPerMillionTicks}}
+                             {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute},
+                             {"dollarsPerMillionTicks", ansekai::usage::kDollarsPerMillionTicks}}
                             .dump()};
     }
 
@@ -409,8 +409,8 @@ namespace
             return error_response(404, "template_not_found");
         }
 
-        auto &database = anteiku::db::thread_connection();
-        auto rows = database.query("SELECT " ANTEIKU_TEMPLATE_COLUMNS ", source FROM room_templates WHERE id = $1 AND game_id = $2", {id, *game});
+        auto &database = ansekai::db::thread_connection();
+        auto rows = database.query("SELECT " ANSEKAI_TEMPLATE_COLUMNS ", source FROM room_templates WHERE id = $1 AND game_id = $2", {id, *game});
 
         if (rows.empty())
         {
@@ -422,14 +422,14 @@ namespace
 
         item["source"] = *rows.front()[15];
 
-        for (const Row &row : database.query("SELECT version, " ANTEIKU_TIME("created_at") " FROM room_template_versions WHERE template_id = $1 ORDER BY version DESC", {id}))
+        for (const Row &row : database.query("SELECT version, " ANSEKAI_TIME("created_at") " FROM room_template_versions WHERE template_id = $1 ORDER BY version DESC", {id}))
         {
             versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}});
         }
 
         item["versions"] = versions;
 
-        return {.body = json{{"template", item}, {"tickRates", anteiku::rooms::kTickRates}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
+        return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
     }
 
     struct PanelCall
@@ -443,7 +443,7 @@ namespace
     {
         call.body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !call.body.is_object())
+        if (!ansekai::auth::is_json(request) || !call.body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -464,7 +464,7 @@ namespace
 
         call.item = text_field(call.body, "templateId");
 
-        if (!is_uuid(call.item) || anteiku::db::thread_connection().query("SELECT 1 FROM room_templates WHERE id = $1 AND game_id = $2", {call.item, call.game}).empty())
+        if (!is_uuid(call.item) || ansekai::db::thread_connection().query("SELECT 1 FROM room_templates WHERE id = $1 AND game_id = $2", {call.item, call.game}).empty())
         {
             return error_response(404, "template_not_found");
         }
@@ -484,7 +484,7 @@ namespace
         std::string name = text_field(call.body, "name");
         std::string source = text_field(call.body, "source");
 
-        if (name.size() > kMaxNameSize || !anteiku::data::valid_key(name))
+        if (name.size() > kMaxNameSize || !ansekai::data::valid_key(name))
         {
             return error_response(400, "invalid_name");
         }
@@ -494,7 +494,7 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto plan = plan_of(database, call.game);
         Settings settings;
 
@@ -542,7 +542,7 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         const auto row = database.query("SELECT tick_rate, max_players, empty_close, lifetime, source, mode, delivery, encryption, key_exchange, match_size, match_wait, players_open "
                                         "FROM room_templates WHERE id = $1",
                                         {call.item})
@@ -581,7 +581,7 @@ namespace
     // New rooms take the new code, the open ones finish with the code they started with
     Response put_live(Database &database, const PanelCall &call, const std::string &name, const std::string &source, std::optional<int> version)
     {
-        auto compiled = anteiku::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile(source);
 
         if (!compiled.error.empty())
         {
@@ -589,8 +589,8 @@ namespace
         }
 
         Draft draft;
-        auto access = anteiku::players::find_access_by_id(database, call.game, "plugins");
-        anteiku::plugins::LoopMachine machine(*access, name, compiled.bytecode, &draft);
+        auto access = ansekai::players::find_access_by_id(database, call.game, "plugins");
+        ansekai::plugins::LoopMachine machine(*access, name, compiled.bytecode, &draft);
 
         if (!machine.error().empty())
         {
@@ -623,7 +623,7 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         const auto row = database.query("SELECT name, source FROM room_templates WHERE id = $1", {call.item}).front();
 
         return put_live(database, call, *row[0], *row[1], std::nullopt);
@@ -645,7 +645,7 @@ namespace
             return error_response(400, "invalid_version");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto rows = database.query("SELECT t.name, v.source FROM room_template_versions v JOIN room_templates t ON t.id = v.template_id WHERE v.template_id = $1 AND v.version = $2",
                                    {call.item, std::to_string(version->get<int64_t>())});
 
@@ -667,7 +667,7 @@ namespace
             return *stop;
         }
 
-        anteiku::db::thread_connection().query("DELETE FROM room_templates WHERE id = $1", {call.item});
+        ansekai::db::thread_connection().query("DELETE FROM room_templates WHERE id = $1", {call.item});
 
         return {.body = "{}"};
     }
@@ -690,7 +690,7 @@ namespace
             return *stop;
         }
 
-        anteiku::rooms::Options options;
+        ansekai::rooms::Options options;
         auto lifetime = call.body.find("lifetime");
         auto data = call.body.find("data");
 
@@ -708,7 +708,7 @@ namespace
         {
             options.data = data->dump();
 
-            if (!anteiku::data::storable(*data) || options.data.size() > anteiku::data::kMaxValueSize)
+            if (!ansekai::data::storable(*data) || options.data.size() > ansekai::data::kMaxValueSize)
             {
                 return error_response(400, "invalid_data");
             }
@@ -716,7 +716,7 @@ namespace
 
         options.region = text_field(call.body, "region");
 
-        auto room = anteiku::rooms::open(anteiku::db::thread_connection(), call.game, text_field(call.body, "template"), options);
+        auto room = ansekai::rooms::open(ansekai::db::thread_connection(), call.game, text_field(call.body, "template"), options);
 
         if (!room)
         {
@@ -736,13 +736,13 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto picked = json::parse(*database.query("SELECT array_to_json(room_regions)::text FROM games WHERE id = $1", {*game}).front()[0]);
 
         return {.body = json{{"selected", picked},
-                             {"active", anteiku::rooms::regions_of(database, *game)},
-                             {"available", anteiku::rooms::network::regions(database)},
-                             {"home", anteiku::site::settings()->region},
+                             {"active", ansekai::rooms::regions_of(database, *game)},
+                             {"available", ansekai::rooms::network::regions(database)},
+                             {"home", ansekai::site::settings()->region},
                              {"max", plan_of(database, *game).max_room_regions}}
                             .dump()};
     }
@@ -756,10 +756,10 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto given = call.body.find("regions");
         std::vector<std::string> regions;
-        json known = anteiku::rooms::network::regions(database);
+        json known = ansekai::rooms::network::regions(database);
 
         if (given == call.body.end() || !given->is_array())
         {
@@ -788,7 +788,7 @@ namespace
 
         database.query("UPDATE games SET room_regions = ARRAY(SELECT json_array_elements_text($2::json)) WHERE id = $1", {call.game, json(regions).dump()});
 
-        return {.body = json{{"active", anteiku::rooms::regions_of(database, call.game)}}.dump()};
+        return {.body = json{{"active", ansekai::rooms::regions_of(database, call.game)}}.dump()};
     }
 
     Response panel_close(const Request &request)
@@ -802,7 +802,7 @@ namespace
 
         std::string room = text_field(call.body, "roomId");
 
-        if (!is_uuid(room) || !anteiku::rooms::close(call.game, room, "panel"))
+        if (!is_uuid(room) || !ansekai::rooms::close(call.game, room, "panel"))
         {
             return error_response(404, "room_not_found");
         }
@@ -813,13 +813,13 @@ namespace
     // The newest open room that a player was sent to, by code or by the one who opened it
     Response current_room(const GameAccess &access, const Player &player)
     {
-        auto rows = anteiku::db::thread_connection().query("SELECT r.id FROM room_players p JOIN rooms r ON r.id = p.room_id WHERE p.player_id = $1 AND r.game_id = $2 AND r.open "
+        auto rows = ansekai::db::thread_connection().query("SELECT r.id FROM room_players p JOIN rooms r ON r.id = p.room_id WHERE p.player_id = $1 AND r.game_id = $2 AND r.open "
                                                            "ORDER BY p.added_at DESC LIMIT 5",
                                                            {player.id, access.game_id});
 
         for (const Row &row : rows)
         {
-            if (auto room = anteiku::rooms::describe(access.game_id, *row[0]))
+            if (auto room = ansekai::rooms::describe(access.game_id, *row[0]))
             {
                 return {.body = R"({"room":)" + *room + "}"};
             }
@@ -837,7 +837,7 @@ namespace
             return error_response(404, "room_not_found");
         }
 
-        auto entry = anteiku::rooms::join(access.game_id, room, player.id);
+        auto entry = ansekai::rooms::join(access.game_id, room, player.id);
 
         if (!entry)
         {
@@ -846,7 +846,7 @@ namespace
             return error_response(status, entry.error());
         }
 
-        json described = json::parse(anteiku::rooms::describe(access.game_id, room).value_or("null"));
+        json described = json::parse(ansekai::rooms::describe(access.game_id, room).value_or("null"));
 
         return {.body = json{{"ticket", entry->ticket}, {"url", entry->url}, {"room", described}, {"webtransport", entry->webtransport}}.dump()};
     }
@@ -854,7 +854,7 @@ namespace
     // A player looks for a room: it waits in the line of the template in a region until matching opens one for it
     Response match_room(const GameAccess &access, const Player &player, const json &params)
     {
-        auto region = anteiku::rooms::matching::enter(anteiku::db::thread_connection(), access.game_id, player.id, text_field(params, "template"), text_field(params, "region"));
+        auto region = ansekai::rooms::matching::enter(ansekai::db::thread_connection(), access.game_id, player.id, text_field(params, "template"), text_field(params, "region"));
 
         if (!region)
         {
@@ -870,7 +870,7 @@ namespace
         Response current = current_room(access, player);
         json body = json::parse(current.body);
 
-        body["waiting"] = anteiku::rooms::matching::waiting(access.game_id, player.id);
+        body["waiting"] = ansekai::rooms::matching::waiting(access.game_id, player.id);
 
         return {.body = body.dump()};
     }
@@ -878,7 +878,7 @@ namespace
     // A template can let players open rooms themselves, in any region the game picked
     Response create_room(const GameAccess &access, const Player &player, const json &params)
     {
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         std::string name = text_field(params, "template");
         auto rows = database.query("SELECT players_open FROM room_templates WHERE game_id = $1 AND name = $2", {access.game_id, name});
 
@@ -892,7 +892,7 @@ namespace
             return error_response(403, "players_cant_open");
         }
 
-        anteiku::rooms::Options options;
+        ansekai::rooms::Options options;
         auto data = params.find("data");
 
         options.region = text_field(params, "region");
@@ -901,13 +901,13 @@ namespace
         {
             options.data = data->dump();
 
-            if (!anteiku::data::storable(*data) || options.data.size() > anteiku::data::kMaxValueSize)
+            if (!ansekai::data::storable(*data) || options.data.size() > ansekai::data::kMaxValueSize)
             {
                 return error_response(400, "invalid_data");
             }
         }
 
-        auto room = anteiku::rooms::open(database, access.game_id, name, options);
+        auto room = ansekai::rooms::open(database, access.game_id, name, options);
 
         if (!room)
         {
@@ -917,7 +917,7 @@ namespace
         // The one who opened it finds it like a room code sent it to
         database.query("INSERT INTO room_players (room_id, player_id, invited) VALUES ($1, $2, false) ON CONFLICT DO NOTHING", {*room, player.id});
 
-        return {.status = 201, .body = json{{"room", json::parse(anteiku::rooms::describe(access.game_id, *room).value_or("null"))}}.dump()};
+        return {.status = 201, .body = json{{"room", json::parse(ansekai::rooms::describe(access.game_id, *room).value_or("null"))}}.dump()};
     }
 
     // Open rooms a player can join, of a template or a region when it says so
@@ -927,14 +927,14 @@ namespace
         std::string region = text_field(params, "region");
         json rooms = json::array();
 
-        for (const Row &row : anteiku::db::thread_connection().query(
+        for (const Row &row : ansekai::db::thread_connection().query(
                  "SELECT r.id FROM rooms r LEFT JOIN room_templates t ON t.id = r.template_id WHERE r.game_id = $1 AND r.open AND ($2 = '' OR r.template_name = $2) "
                  "AND ($3 = '' OR r.region = $3) AND r.players < COALESCE(t.max_players, 1000) "
                  "AND (NOT EXISTS (SELECT 1 FROM room_players p WHERE p.room_id = r.id AND p.invited) OR EXISTS (SELECT 1 FROM room_players p WHERE p.room_id = r.id AND p.player_id = $4)) "
                  "ORDER BY r.created_at DESC LIMIT 50",
                  {access.game_id, name, region, player.id}))
         {
-            if (auto room = anteiku::rooms::describe(access.game_id, *row[0]))
+            if (auto room = ansekai::rooms::describe(access.game_id, *row[0]))
             {
                 rooms.push_back(json::parse(*room));
             }
@@ -946,11 +946,11 @@ namespace
     // The regions rooms of the game open in, with a server to ping so the SDK can find the nearest
     Response room_regions(const GameAccess &access)
     {
-        auto &database = anteiku::db::thread_connection();
-        auto allowed = anteiku::rooms::regions_of(database, access.game_id);
+        auto &database = ansekai::db::thread_connection();
+        auto allowed = ansekai::rooms::regions_of(database, access.game_id);
         json regions = json::array();
 
-        for (json region : anteiku::rooms::network::regions(database))
+        for (json region : ansekai::rooms::network::regions(database))
         {
             if (std::ranges::find(allowed, region.value("name", std::string())) != allowed.end() && region.value("healthy", 0) > 0)
             {
@@ -970,30 +970,30 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        auto access = anteiku::players::request_access(request, "plugins");
+        auto access = ansekai::players::request_access(request, "plugins");
 
         if (!access)
         {
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = anteiku::players::check_gate(*access, request.peer); stop.status != 0)
+        if (Response stop = ansekai::players::check_gate(*access, request.peer); stop.status != 0)
         {
-            return anteiku::players::name_protocol(std::move(stop), *access);
+            return ansekai::players::name_protocol(std::move(stop), *access);
         }
 
-        return anteiku::players::name_protocol(anteiku::rooms::client_call(*access, method, params, anteiku::players::request_token(request)), *access);
+        return ansekai::players::name_protocol(ansekai::rooms::client_call(*access, method, params, ansekai::players::request_token(request)), *access);
     }
 } // namespace
 
 /**
  * Run a call of a game client
  */
-Response anteiku::rooms::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
+Response ansekai::rooms::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
 {
     Player player;
 
-    switch (anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player))
+    switch (ansekai::players::session_player(ansekai::db::thread_connection(), access.game_id, token, player))
     {
     case SessionState::Missing:
         return error_response(401, "not_signed_in");
@@ -1020,7 +1020,7 @@ Response anteiku::rooms::client_call(const GameAccess &access, std::string_view 
 
     if (method == "rooms.cancel")
     {
-        return {.body = json{{"waiting", false}, {"was", anteiku::rooms::matching::leave(access.game_id, player.id)}}.dump()};
+        return {.body = json{{"waiting", false}, {"was", ansekai::rooms::matching::leave(access.game_id, player.id)}}.dump()};
     }
 
     if (method == "rooms.create")
@@ -1044,7 +1044,7 @@ Response anteiku::rooms::client_call(const GameAccess &access, std::string_view 
 /**
  * Add the routes of /api/rooms and /api/game/rooms
  */
-void anteiku::rooms::add_routes(Router &router, const core::Config &config, link::SessionTable &sessions)
+void ansekai::rooms::add_routes(Router &router, const core::Config &config, link::SessionTable &sessions)
 {
     watch_sessions(sessions);
 
@@ -1053,14 +1053,14 @@ void anteiku::rooms::add_routes(Router &router, const core::Config &config, link
         router.add("POST", path, handler, RouteMode::Blocking);
     };
 
-    anteiku::players::add_client_route(router, "POST", "/api/rooms/join", [](const Request &request) { return http_call(request, "rooms.join"); });
-    anteiku::players::add_client_route(router, "POST", "/api/rooms/current", [](const Request &request) { return http_call(request, "rooms.current"); });
-    anteiku::players::add_client_route(router, "POST", "/api/rooms/match", [](const Request &request) { return http_call(request, "rooms.match"); });
-    anteiku::players::add_client_route(router, "POST", "/api/rooms/cancel", [](const Request &request) { return http_call(request, "rooms.cancel"); });
-    anteiku::players::add_client_route(router, "POST", "/api/rooms/create", [](const Request &request) { return http_call(request, "rooms.create"); });
-    anteiku::players::add_client_route(router, "POST", "/api/rooms/list", [](const Request &request) { return http_call(request, "rooms.list"); });
-    anteiku::players::add_client_route(router, "POST", "/api/rooms/regions", [](const Request &request) { return http_call(request, "rooms.regions"); });
-    anteiku::players::add_client_route(router, "POST", "/api/rooms/link", [&config](const Request &request) { return open_link(config, request); });
+    ansekai::players::add_client_route(router, "POST", "/api/rooms/join", [](const Request &request) { return http_call(request, "rooms.join"); });
+    ansekai::players::add_client_route(router, "POST", "/api/rooms/current", [](const Request &request) { return http_call(request, "rooms.current"); });
+    ansekai::players::add_client_route(router, "POST", "/api/rooms/match", [](const Request &request) { return http_call(request, "rooms.match"); });
+    ansekai::players::add_client_route(router, "POST", "/api/rooms/cancel", [](const Request &request) { return http_call(request, "rooms.cancel"); });
+    ansekai::players::add_client_route(router, "POST", "/api/rooms/create", [](const Request &request) { return http_call(request, "rooms.create"); });
+    ansekai::players::add_client_route(router, "POST", "/api/rooms/list", [](const Request &request) { return http_call(request, "rooms.list"); });
+    ansekai::players::add_client_route(router, "POST", "/api/rooms/regions", [](const Request &request) { return http_call(request, "rooms.regions"); });
+    ansekai::players::add_client_route(router, "POST", "/api/rooms/link", [&config](const Request &request) { return open_link(config, request); });
 
     router.add("GET", "/api/game/rooms", [](const Request &request) { return panel_list(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/room-template", [](const Request &request) { return panel_detail(request); }, RouteMode::Blocking);
@@ -1075,5 +1075,5 @@ void anteiku::rooms::add_routes(Router &router, const core::Config &config, link
     add("/api/game/rooms/close", panel_close);
     add("/api/game/rooms/regions", panel_save_regions);
 
-    anteiku::rooms::network::add_routes(router);
+    ansekai::rooms::network::add_routes(router);
 }

@@ -1,4 +1,4 @@
-import { AnteikuError } from "/dist/index.js";
+import { AnsekaiError } from "/dist/index.js";
 
 import { busy, element, log, say } from "./ui.js";
 
@@ -18,7 +18,7 @@ const page = {
   visitKeys: document.querySelector("#visit-keys"),
 };
 
-let anteiku = null;
+let ansekai = null;
 let heroVersion = 0; // Version zero means that the key must not exist yet
 
 function showKey(list, entry, onDelete) {
@@ -39,13 +39,13 @@ function showKey(list, entry, onDelete) {
 }
 
 async function removeKey(entry) {
-  await anteiku.data.delete(entry.key);
+  await ansekai.data.delete(entry.key);
   log(`data.delete("${entry.key}")`);
   await loadSave();
 }
 
 export async function loadSave() {
-  const entries = await anteiku.data.list();
+  const entries = await ansekai.data.list();
   const hero = entries.find((entry) => entry.key === "hero");
   const gold = entries.find((entry) => entry.key === "gold");
 
@@ -67,7 +67,7 @@ export function heroName() {
 }
 
 export function startSave(client) {
-  anteiku = client;
+  ansekai = client;
 }
 
 // The rules live in mine.luau on the server, the client only asks
@@ -75,7 +75,7 @@ page.dig.addEventListener("click", () => {
   busy(page.dig, async () => {
     say("");
 
-    const answer = await anteiku.plugins.call("dig");
+    const answer = await ansekai.plugins.call("dig");
 
     page.gold.textContent = answer.gold;
     log(`plugins.call("dig") gave ${answer.gold} gold`);
@@ -88,15 +88,15 @@ function buy(button, item) {
       say("");
 
       try {
-        const answer = await anteiku.plugins.call("buy", { item });
+        const answer = await ansekai.plugins.call("buy", { item });
 
         log(`plugins.call("buy") sold a ${item}`);
         say(`You bought a ${item}.`, "good");
         page.gold.textContent = answer.gold;
         await loadSave();
       } catch (error) {
-        // What the plugin passed to anteiku.fail is the code here
-        if (!(error instanceof AnteikuError) || error.code !== "not_enough_gold") {
+        // What the plugin passed to ansekai.fail is the code here
+        if (!(error instanceof AnsekaiError) || error.code !== "not_enough_gold") {
           throw error;
         }
 
@@ -119,14 +119,14 @@ page.heroForm.addEventListener("submit", (event) => {
 
     try {
       // The version stops a second tab from silently writing over this one
-      const entry = await anteiku.data.set("hero", { name: form.get("name"), level: Number(form.get("level")) }, { version: heroVersion });
+      const entry = await ansekai.data.set("hero", { name: form.get("name"), level: Number(form.get("level")) }, { version: heroVersion });
 
       heroVersion = entry.version;
       log(`data.set("hero") is version ${entry.version} now`);
       say("Hero saved.", "good");
       await loadSave();
     } catch (error) {
-      if (!(error instanceof AnteikuError) || error.code !== "version_conflict") {
+      if (!(error instanceof AnsekaiError) || error.code !== "version_conflict") {
         throw error;
       }
 
@@ -154,7 +154,7 @@ page.keyForm.addEventListener("submit", (event) => {
       return;
     }
 
-    await anteiku.data.set(form.get("key").trim(), value);
+    await ansekai.data.set(form.get("key").trim(), value);
     log(`data.set("${form.get("key").trim()}")`);
     page.keyForm.reset();
     await loadSave();
@@ -171,7 +171,7 @@ page.visitForm.addEventListener("submit", (event) => {
     page.visitKeys.replaceChildren();
 
     // Only public keys answer, private ones look like they aren't there
-    const entries = await anteiku.data.list({ playerId });
+    const entries = await ansekai.data.list({ playerId });
 
     for (const entry of entries) {
       showKey(page.visitKeys, entry);

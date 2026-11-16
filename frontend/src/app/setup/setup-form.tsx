@@ -162,7 +162,7 @@ export function SetupForm() {
                   </span>
                 ))}
               </h1>
-              <p className={styles.later}>Anteiku · Hoş geldin</p>
+              <p className={styles.later}>Ansekai · Hoş geldin</p>
               <button className={`button ${styles.later} ${styles.start}`} type="button" aria-label={words.next} onClick={() => go("language")}>
                 <Arrow to="right" />
               </button>
@@ -248,7 +248,7 @@ export function SetupForm() {
                   spellCheck={false}
                   autoFocus
                   required
-                  placeholder="anteiku-net:…"
+                  placeholder="ansekai-net:…"
                   value={networkKey}
                   onChange={(event) => setNetworkKey(event.target.value)}
                 />

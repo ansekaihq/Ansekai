@@ -40,7 +40,7 @@ export function PreRegistrations({ adminPath, words, language, open }: { adminPa
       // A page that grew keeps what was shown, every page up to it comes again after a decision
       for (let index = 0; index <= upTo; index++) {
         const response = await fetch(`/api/admin/pre-registrations?${new URLSearchParams({ status: wanted, page: String(index) })}`, {
-          headers: { "X-Anteiku-Admin": adminPath },
+          headers: { "X-Ansekai-Admin": adminPath },
           cache: "no-store",
         });
 
@@ -72,7 +72,7 @@ export function PreRegistrations({ adminPath, words, language, open }: { adminPa
     try {
       const response = await fetch("/api/admin/pre-registrations/decide", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
         body: JSON.stringify({ id: request.id, decision }),
       });
 

@@ -57,7 +57,7 @@ const physics2dMembers: Completion[] = [
 ];
 
 const roomsMembers: Completion[] = [
-  call("create", 'create("${template}", { players = { ${} } })', "(template, options?)", "Opens a room from a published template and gives its id. Options: players (only they can join), lifetime in seconds, data (the room reads it as anteiku.room.data), region."),
+  call("create", 'create("${template}", { players = { ${} } })', "(template, options?)", "Opens a room from a published template and gives its id. Options: players (only they can join), lifetime in seconds, data (the room reads it as ansekai.room.data), region."),
   call("add", "add(${room}, ${player})", "(room, player)", "Sends a player to an open room, the player finds it with rooms.current. false when the room isn't open."),
   call("close", "close(${room})", "(room, result?)", "Ends an open room, the result is kept with its record."),
   call("list", "list()", "()", "The open rooms of the game, each with id, template, players and region."),
@@ -148,21 +148,21 @@ const codeBlocks: Completion[] = [
 ];
 
 const pluginBlocks: Completion[] = [
-  snippetCompletion('anteiku.rpc("${name}", function(ctx, params)\n\t${}\nend)', { label: "rpc", detail: "new call", info: "A function that game clients call.", type: "keyword" }),
-  snippetCompletion('anteiku.on("${player.registered}", function(ctx, event)\n\t${}\nend)', { label: "hook", detail: "new event", info: "Runs when something happens.", type: "keyword" }),
-  snippetCompletion('anteiku.every("${name}", ${seconds}, function()\n\t${}\nend)', { label: "job", detail: "new timer", info: "Runs by itself on a timer.", type: "keyword" }),
+  snippetCompletion('ansekai.rpc("${name}", function(ctx, params)\n\t${}\nend)', { label: "rpc", detail: "new call", info: "A function that game clients call.", type: "keyword" }),
+  snippetCompletion('ansekai.on("${player.registered}", function(ctx, event)\n\t${}\nend)', { label: "hook", detail: "new event", info: "Runs when something happens.", type: "keyword" }),
+  snippetCompletion('ansekai.every("${name}", ${seconds}, function()\n\t${}\nend)', { label: "job", detail: "new timer", info: "Runs by itself on a timer.", type: "keyword" }),
 ];
 
 const loopBlocks: Completion[] = [
-  snippetCompletion("anteiku.tick(function(ctx, seconds)\n\t${}\nend)", { label: "tick", detail: "at the tick rate", info: "Runs at the tick rate.", type: "keyword" }),
-  snippetCompletion("anteiku.start(function(ctx)\n\t${}\nend)", { label: "start", detail: "once", info: "Runs once when the loop starts.", type: "keyword" }),
-  snippetCompletion("anteiku.stop(function(ctx)\n\t${}\nend)", { label: "stop", detail: "once", info: "Runs once when the loop stops.", type: "keyword" }),
+  snippetCompletion("ansekai.tick(function(ctx, seconds)\n\t${}\nend)", { label: "tick", detail: "at the tick rate", info: "Runs at the tick rate.", type: "keyword" }),
+  snippetCompletion("ansekai.start(function(ctx)\n\t${}\nend)", { label: "start", detail: "once", info: "Runs once when the loop starts.", type: "keyword" }),
+  snippetCompletion("ansekai.stop(function(ctx)\n\t${}\nend)", { label: "stop", detail: "once", info: "Runs once when the loop stops.", type: "keyword" }),
 ];
 
 const roomBlocks: Completion[] = [
-  snippetCompletion('anteiku.on("join", function(ctx, player)\n\t${}\nend)', { label: "join", detail: "a player came", info: "Runs when a player joins the room.", type: "keyword" }),
-  snippetCompletion('anteiku.on("message", function(ctx, player, message)\n\t${}\nend)', { label: "message", detail: "a player sent", info: "Runs for every message of a player.", type: "keyword" }),
-  snippetCompletion('anteiku.on("leave", function(ctx, player)\n\t${}\nend)', { label: "leave", detail: "a player went", info: "Runs when a player leaves or its connection drops.", type: "keyword" }),
+  snippetCompletion('ansekai.on("join", function(ctx, player)\n\t${}\nend)', { label: "join", detail: "a player came", info: "Runs when a player joins the room.", type: "keyword" }),
+  snippetCompletion('ansekai.on("message", function(ctx, player, message)\n\t${}\nend)', { label: "message", detail: "a player sent", info: "Runs for every message of a player.", type: "keyword" }),
+  snippetCompletion('ansekai.on("leave", function(ctx, player)\n\t${}\nend)', { label: "leave", detail: "a player went", info: "Runs when a player leaves or its connection drops.", type: "keyword" }),
   ...loopBlocks,
 ];
 
@@ -171,7 +171,7 @@ function topLevel(blocks: Completion[]): Completion[] {
 
   return [
     ...all,
-    { label: "anteiku", detail: "API", type: "namespace", boost: 10 },
+    { label: "ansekai", detail: "API", type: "namespace", boost: 10 },
     ...Object.keys(libraries).map((label) => ({ label, detail: "library", type: "namespace" })),
     ...globals.map((label) => ({ label, type: "function" })),
     ...keywords.filter((label) => !all.some((block) => block.label === label)).map((label) => ({ label, type: "keyword" })),
@@ -179,20 +179,20 @@ function topLevel(blocks: Completion[]): Completion[] {
 }
 
 const shared: Record<string, Completion[]> = {
-  "anteiku.data": dataMembers,
-  "anteiku.realtime": realtimeMembers,
-  "anteiku.storage": storageMembers,
-  "anteiku.cache": cacheMembers,
-  "anteiku.physics": physicsMembers,
-  "anteiku.physics2d": physics2dMembers,
-  "anteiku.rooms": roomsMembers,
+  "ansekai.data": dataMembers,
+  "ansekai.realtime": realtimeMembers,
+  "ansekai.storage": storageMembers,
+  "ansekai.cache": cacheMembers,
+  "ansekai.physics": physicsMembers,
+  "ansekai.physics2d": physics2dMembers,
+  "ansekai.rooms": roomsMembers,
   ...Object.fromEntries(Object.entries(libraries).map(([library, names]) => [library, names.map((label) => ({ label, type: "function" }))])),
 };
 
 const kinds = {
-  plugin: { top: topLevel(pluginBlocks), members: { ...shared, anteiku: [...pluginMembers, ...sharedMembers], ctx: pluginContext, event: eventMembers } as Record<string, Completion[]> },
-  loop: { top: topLevel(loopBlocks), members: { ...shared, anteiku: [...loopMembers, ...sharedMembers], ctx: loopContext } as Record<string, Completion[]> },
-  room: { top: topLevel(roomBlocks), members: { ...shared, anteiku: [...loopMembers, ...roomEvents, ...sharedMembers], "anteiku.room": roomMembers, ctx: roomContext } as Record<string, Completion[]> },
+  plugin: { top: topLevel(pluginBlocks), members: { ...shared, ansekai: [...pluginMembers, ...sharedMembers], ctx: pluginContext, event: eventMembers } as Record<string, Completion[]> },
+  loop: { top: topLevel(loopBlocks), members: { ...shared, ansekai: [...loopMembers, ...sharedMembers], ctx: loopContext } as Record<string, Completion[]> },
+  room: { top: topLevel(roomBlocks), members: { ...shared, ansekai: [...loopMembers, ...roomEvents, ...sharedMembers], "ansekai.room": roomMembers, ctx: roomContext } as Record<string, Completion[]> },
 };
 
 // The names that this file made itself, a function parameter counts too
@@ -222,9 +222,9 @@ export function luauCompletions(kind: keyof typeof kinds) {
       return null;
     }
 
-    // Inside the quotes of anteiku.on( only a hook name makes sense
+    // Inside the quotes of ansekai.on( only a hook name makes sense
     const line = context.state.doc.lineAt(context.pos);
-    const hook = /anteiku\.on\(\s*"([\w.]*)$/.exec(line.text.slice(0, context.pos - line.from));
+    const hook = /ansekai\.on\(\s*"([\w.]*)$/.exec(line.text.slice(0, context.pos - line.from));
 
     if (hook && kind !== "room") {
       return { from: context.pos - (hook[1]?.length ?? 0), options: hooks, validFor: /^[\w.]*$/ };

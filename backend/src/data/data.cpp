@@ -1,6 +1,6 @@
-#include "anteiku/data/data.hpp"
+#include "ansekai/data/data.hpp"
 
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <cctype>
 
@@ -11,15 +11,15 @@
 /**
  * Usings
  */
-using anteiku::data::Access;
-using anteiku::data::Entry;
-using anteiku::data::Rules;
-using anteiku::data::Write;
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::db::Row;
-using anteiku::db::Transaction;
-using anteiku::db::Value;
+using ansekai::data::Access;
+using ansekai::data::Entry;
+using ansekai::data::Rules;
+using ansekai::data::Write;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::db::Row;
+using ansekai::db::Transaction;
+using ansekai::db::Value;
 using json = nlohmann::json;
 
 /**
@@ -29,7 +29,7 @@ constexpr std::size_t kMaxKeySize = 128;
 constexpr int kMaxKeysPerPlayer = 100;
 constexpr int kMaxValueDepth = 32;
 
-#define ANTEIKU_ENTRY_COLUMNS "key, value::text, version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+#define ANSEKAI_ENTRY_COLUMNS "key, value::text, version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
 namespace
 {
@@ -82,7 +82,7 @@ Access Rules::access_of(const std::string &key) const
 /**
  * Is the text a good key
  */
-bool anteiku::data::valid_key(std::string_view key)
+bool ansekai::data::valid_key(std::string_view key)
 {
     return !key.empty() && key.size() <= kMaxKeySize && std::ranges::all_of(key, [](unsigned char letter)
     {
@@ -93,7 +93,7 @@ bool anteiku::data::valid_key(std::string_view key)
 /**
  * Can PostgreSQL keep this JSON
  */
-bool anteiku::data::storable(const json &value, int depth)
+bool ansekai::data::storable(const json &value, int depth)
 {
     if (depth > kMaxValueDepth)
     {
@@ -132,7 +132,7 @@ bool anteiku::data::storable(const json &value, int depth)
 /**
  * Is the text a good access name
  */
-bool anteiku::data::known_access(std::string_view name)
+bool ansekai::data::known_access(std::string_view name)
 {
     return name == "private" || name == "public" || name == "server";
 }
@@ -140,7 +140,7 @@ bool anteiku::data::known_access(std::string_view name)
 /**
  * Read the rules from the settings of the module
  */
-Rules anteiku::data::parse_rules(const std::string &settings)
+Rules ansekai::data::parse_rules(const std::string &settings)
 {
     Rules rules;
     json value = json::parse(settings, nullptr, false);
@@ -171,9 +171,9 @@ Rules anteiku::data::parse_rules(const std::string &settings)
 /**
  * Get one value
  */
-std::optional<Entry> anteiku::data::get_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key)
+std::optional<Entry> ansekai::data::get_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key)
 {
-    auto rows = database.query("SELECT " ANTEIKU_ENTRY_COLUMNS " FROM player_data WHERE game_id = $1 AND player_id = $2 AND key = $3",
+    auto rows = database.query("SELECT " ANSEKAI_ENTRY_COLUMNS " FROM player_data WHERE game_id = $1 AND player_id = $2 AND key = $3",
                                {game_id, player_id, key});
 
     if (rows.empty())
@@ -187,9 +187,9 @@ std::optional<Entry> anteiku::data::get_entry(Database &database, const std::str
 /**
  * Get all values of a player
  */
-std::vector<Entry> anteiku::data::list_entries(Database &database, const std::string &game_id, const std::string &player_id)
+std::vector<Entry> ansekai::data::list_entries(Database &database, const std::string &game_id, const std::string &player_id)
 {
-    auto rows = database.query("SELECT " ANTEIKU_ENTRY_COLUMNS " FROM player_data WHERE game_id = $1 AND player_id = $2 ORDER BY key",
+    auto rows = database.query("SELECT " ANSEKAI_ENTRY_COLUMNS " FROM player_data WHERE game_id = $1 AND player_id = $2 ORDER BY key",
                                {game_id, player_id});
 
     std::vector<Entry> entries;
@@ -205,7 +205,7 @@ std::vector<Entry> anteiku::data::list_entries(Database &database, const std::st
 /**
  * Write a value
  */
-Write anteiku::data::set_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
+Write ansekai::data::set_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
                                const std::string &value, std::optional<int64_t> version, Entry &entry)
 {
     Transaction transaction(database);
@@ -216,25 +216,25 @@ Write anteiku::data::set_entry(Database &database, const std::string &game_id, c
     }
 
     int64_t old_size = saved_size(database, game_id, player_id, key);
-    anteiku::db::Rows rows;
+    ansekai::db::Rows rows;
 
     if (!version)
     {
         rows = database.query("INSERT INTO player_data (game_id, player_id, key, value) VALUES ($1, $2, $3, $4::jsonb) "
                               "ON CONFLICT (game_id, player_id, key) DO UPDATE SET value = EXCLUDED.value, "
-                              "version = player_data.version + 1, updated_at = now() RETURNING " ANTEIKU_ENTRY_COLUMNS,
+                              "version = player_data.version + 1, updated_at = now() RETURNING " ANSEKAI_ENTRY_COLUMNS,
                               {game_id, player_id, key, value});
     }
     else if (*version == 0)
     {
         rows = database.query("INSERT INTO player_data (game_id, player_id, key, value) VALUES ($1, $2, $3, $4::jsonb) "
-                              "ON CONFLICT (game_id, player_id, key) DO NOTHING RETURNING " ANTEIKU_ENTRY_COLUMNS,
+                              "ON CONFLICT (game_id, player_id, key) DO NOTHING RETURNING " ANSEKAI_ENTRY_COLUMNS,
                               {game_id, player_id, key, value});
     }
     else
     {
         rows = database.query("UPDATE player_data SET value = $4::jsonb, version = version + 1, updated_at = now() "
-                              "WHERE game_id = $1 AND player_id = $2 AND key = $3 AND version = $5 RETURNING " ANTEIKU_ENTRY_COLUMNS,
+                              "WHERE game_id = $1 AND player_id = $2 AND key = $3 AND version = $5 RETURNING " ANSEKAI_ENTRY_COLUMNS,
                               {game_id, player_id, key, value, std::to_string(*version)});
     }
 
@@ -245,7 +245,7 @@ Write anteiku::data::set_entry(Database &database, const std::string &game_id, c
 
     entry = entry_from(rows.front());
 
-    if (!anteiku::usage::fits_plan(database, game_id, old_size, size_of(entry)))
+    if (!ansekai::usage::fits_plan(database, game_id, old_size, size_of(entry)))
     {
         return Write::StorageFull;
     }
@@ -258,7 +258,7 @@ Write anteiku::data::set_entry(Database &database, const std::string &game_id, c
 /**
  * Delete a value
  */
-bool anteiku::data::delete_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
+bool ansekai::data::delete_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
                                  std::optional<int64_t> version)
 {
     Value expected = version ? Value(std::to_string(*version)) : std::nullopt;
@@ -272,7 +272,7 @@ bool anteiku::data::delete_entry(Database &database, const std::string &game_id,
 /**
  * Add to a number in one step
  */
-Write anteiku::data::increment_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
+Write ansekai::data::increment_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
                                      const std::string &amount, Entry &entry)
 {
     Transaction transaction(database);
@@ -288,7 +288,7 @@ Write anteiku::data::increment_entry(Database &database, const std::string &game
                                "ON CONFLICT (game_id, player_id, key) DO UPDATE "
                                "SET value = to_jsonb((player_data.value #>> '{}')::numeric + $4::numeric), "
                                "version = player_data.version + 1, updated_at = now() "
-                               "WHERE jsonb_typeof(player_data.value) = 'number' RETURNING " ANTEIKU_ENTRY_COLUMNS,
+                               "WHERE jsonb_typeof(player_data.value) = 'number' RETURNING " ANSEKAI_ENTRY_COLUMNS,
                                {game_id, player_id, key, amount});
 
     if (rows.empty())
@@ -298,7 +298,7 @@ Write anteiku::data::increment_entry(Database &database, const std::string &game
 
     entry = entry_from(rows.front());
 
-    if (!anteiku::usage::fits_plan(database, game_id, old_size, size_of(entry)))
+    if (!ansekai::usage::fits_plan(database, game_id, old_size, size_of(entry)))
     {
         return Write::StorageFull;
     }

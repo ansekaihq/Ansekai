@@ -152,7 +152,7 @@ def test_modules():
 
 
 def test_players(owner, game_id):
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     account = {"email": "Hero@Example.com", "password": "a good password"}
 
     def player(path, body, extra=key):
@@ -164,7 +164,7 @@ def test_players(owner, game_id):
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "turn method on")
 
     check(player("register", account, {})[0] == 401, "no key")
-    check(player("register", account, {"X-Anteiku-Key": "wrong"})[0] == 401, "wrong key")
+    check(player("register", account, {"X-Ansekai-Key": "wrong"})[0] == 401, "wrong key")
     check(call("POST", "/api/players/register", account, content_type="text/plain", extra=key)[0] == 400, "player forms of other sites")
     check(player("register", {**account, "email": "bad"})[0] == 400, "bad player email")
     check(player("register", {**account, "password": "short"})[0] == 400, "short player password")
@@ -192,7 +192,7 @@ def test_players(owner, game_id):
 
     check(give_plan(owner, "live") == 200, "room for a second game")
     other_id = json.loads(create_game(owner, "Other Game")[2])["game"]["id"]
-    other_key = {"X-Anteiku-Key": game_detail(owner, other_id)["apiKey"]}
+    other_key = {"X-Ansekai-Key": game_detail(owner, other_id)["apiKey"]}
     check(call("GET", "/api/players/me", extra={**other_key, "Authorization": second["Authorization"]})[0] == 401, "token works in one game")
 
     call("POST", "/api/game/auth-method", {"gameId": other_id, "method": "email_password", "enabled": True}, cookie=owner)
@@ -210,7 +210,7 @@ def test_players(owner, game_id):
 def test_sdk_access():
     owner = new_account("sdk.owner@example.com")
     game_id = json.loads(create_game(owner, "Sdk Game")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     account = {"email": "client@example.com", "password": "a good password"}
 
     check(game_detail(owner, game_id)["modules"]["auth"]["sdkAccess"] is True, "modules start open to the sdk")

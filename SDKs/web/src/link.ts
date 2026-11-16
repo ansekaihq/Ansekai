@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, type CipherGCMTypes } from "node:cryp
 import { createSocket, type Socket as UdpSocket } from "node:dgram";
 import { connect, type Socket as TcpSocket } from "node:net";
 
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import { request, type HttpOptions } from "./http.js";
 import { toAnswer, type Answer, type Call, type LiveEvents, type Transport } from "./transport.js";
 
@@ -48,7 +48,7 @@ class Sealer {
     const cipher = ciphers[session.encryption];
 
     if (!cipher) {
-      throw new AnteikuError("unsupported_encryption");
+      throw new AnsekaiError("unsupported_encryption");
     }
 
     this.id = Buffer.from(session.sessionId, "hex");
@@ -138,7 +138,7 @@ abstract class LinkTransport implements Transport {
 
   private request(data: string | Uint8Array, entry: Omit<Pending, "timer" | "resend">) {
     const id = this.nextId++;
-    const pending: Pending = { ...entry, timer: setTimeout(() => this.settle(id, () => entry.reject(new AnteikuError("timeout"))), this.timeoutMs) };
+    const pending: Pending = { ...entry, timer: setTimeout(() => this.settle(id, () => entry.reject(new AnsekaiError("timeout"))), this.timeoutMs) };
 
     if (this.resends) {
       pending.resend = setInterval(() => this.write(this.sealer.seal(id, data)), resendMs);
@@ -205,7 +205,7 @@ abstract class LinkTransport implements Transport {
 
   close() {
     for (const [id, entry] of this.pending) {
-      this.settle(id, () => entry.reject(new AnteikuError("network_error")));
+      this.settle(id, () => entry.reject(new AnsekaiError("network_error")));
     }
 
     this.shut();

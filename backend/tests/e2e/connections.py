@@ -63,7 +63,7 @@ def test_links():
     owner = new_account("link.owner@example.com")
     check(give_plan(owner, "live") == 200, "plan for link tests")
     game_id = json.loads(create_game(owner, "Link Game")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     account = {"email": "linker@example.com", "password": "a good password"}
 
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for link tests")
@@ -77,7 +77,7 @@ def test_links():
     check(call("POST", "/api/link/session", {}, base=SECURE_BASE)[0] == 401, "link needs a key")
 
     status, headers, _ = call("POST", "/api/players/login", {"email": "ghost@example.com", "password": "a good password"}, extra=key)
-    check(status == 401 and headers["X-Anteiku-Protocol"] == "udp", "http still answers and names the road of the module")
+    check(status == 401 and headers["X-Ansekai-Protocol"] == "udp", "http still answers and names the road of the module")
 
     # UDP
     session = open_link(key)
@@ -244,7 +244,7 @@ def test_links():
     # Back to http, the link still works and points home
     set_auth(owner, game_id)
     status, headers, _ = call("POST", "/api/players/login", account, extra=key)
-    check(status == 200 and "X-Anteiku-Protocol" not in headers, "http is the road again")
+    check(status == 200 and "X-Ansekai-Protocol" not in headers, "http is the road again")
     stream.counter = crossed.counter
     stream.message = crossed.message
     check(stream.call("auth.login", account)["protocol"] == "http", "tcp names http as the road")
@@ -255,7 +255,7 @@ def test_limits():
     stranger = new_account("limit.stranger@example.com")
     check(give_plan(owner, "live") == 200, "plan for limit tests")
     game_id = json.loads(create_game(owner, "Limit Game")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     account = {"email": "limited@example.com", "password": "a good password"}
 
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for limit tests")
@@ -284,7 +284,7 @@ def test_limits():
     check(status == 429 and "rate_limited" in text and headers["Retry-After"] == "2", "the limit stops a good password too")
     check(call("GET", "/api/players/me", extra=key)[0] == 429, "the block covers the module")
 
-    other_key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={json.loads(create_game(owner, 'Other Limit Game')[2])['game']['id']}", cookie=owner)[2])["game"]["apiKey"]}
+    other_key = {"X-Ansekai-Key": json.loads(call("GET", f"/api/game?id={json.loads(create_game(owner, 'Other Limit Game')[2])['game']['id']}", cookie=owner)[2])["game"]["apiKey"]}
     check(call("GET", "/api/players/me", extra=other_key)[0] == 401, "another game doesn't feel it")
     check(call("GET", "/api/auth/me", cookie=owner)[0] == 200, "the panel doesn't feel it")
 
@@ -353,7 +353,7 @@ def test_exclusive_connections():
     check(give_plan(owner, "live") == 200, "plan for connection tests")
     game_id = json.loads(create_game(owner, "Only Game")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
-    key = {"X-Anteiku-Key": game_key}
+    key = {"X-Ansekai-Key": game_key}
     check(game_detail(owner, game_id)["sdks"] == ["web"] and game_detail(owner, game_id)["modules"]["data"]["exclusive"] is False, "a game starts with the Web SDK and open connections")
 
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for connection tests")
@@ -386,7 +386,7 @@ def test_exclusive_connections():
     check(answer["status"] == 403 and answer["body"] == {"error": "wrong_connection", "protocol": "udp", "browser": ["webtransport", "websocket"]} and answer["protocol"] == "udp",
           "tcp is refused and told where to go, and what a browser takes")
     status, headers, _ = call("POST", "/api/data/get", {"key": "x"}, extra=player)
-    check(headers.get("X-Anteiku-Browser") == "webtransport,websocket", f"http names what a browser takes for udp, got {headers.get('X-Anteiku-Browser')}")
+    check(headers.get("X-Ansekai-Browser") == "webtransport,websocket", f"http names what a browser takes for udp, got {headers.get('X-Ansekai-Browser')}")
 
     # What a browser takes for TCP or UDP stays open, both by default
     check(game_detail(owner, game_id)["modules"]["data"]["browser"] == ["webtransport", "websocket"], "a module starts with both for browsers")
@@ -414,7 +414,7 @@ def test_exclusive_connections():
     # Without the Web SDK nothing else is left
     check(sdks([]) == 200 and game_detail(owner, game_id)["sdks"] == [], "turn the Web SDK off")
     status, headers, text = call("POST", "/api/data/get", {"key": "x"}, extra=player)
-    check(status == 403 and json.loads(text)["error"] == "wrong_connection" and headers["X-Anteiku-Protocol"] == "udp", "http is refused too")
+    check(status == 403 and json.loads(text)["error"] == "wrong_connection" and headers["X-Ansekai-Protocol"] == "udp", "http is refused too")
     check(call("GET", "/api/players/me", extra=player)[0] == 200, "a module without the switch keeps http")
     check(UdpLink(open_link(key, {"module": "data"})).call("data.get", {"key": "x"}, token)["status"] == 404, "keys still come over https and udp answers")
     check(call("POST", "/api/game/data/set", {"gameId": game_id, "playerId": session["player"]["id"], "key": "x", "value": 1}, cookie=owner)[0] == 200, "the panel isn't a client")

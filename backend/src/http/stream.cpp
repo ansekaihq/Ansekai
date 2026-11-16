@@ -1,9 +1,9 @@
-#include "anteiku/http/stream.hpp"
+#include "ansekai/http/stream.hpp"
 
 /**
  * Usings
  */
-using anteiku::http::Exchange;
+using ansekai::http::Exchange;
 
 /**
  * Take a piece of the body, a route that takes no body throws it away

@@ -1,0 +1,165 @@
+#pragma once
+
+#include "ansekai/db/database.hpp"
+
+#include <nlohmann/json_fwd.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kura
+{
+    class Store;
+} // namespace kura
+
+namespace ansekai::storage
+{
+    inline constexpr std::string_view kBucket = "files"; // Every game shares it, a key starts with the id of its game
+    inline constexpr std::size_t kMaxNameSize = 255;
+    inline constexpr std::size_t kMaxFolderSize = 512;
+    inline constexpr std::size_t kMaxFolderPart = 100;
+    inline constexpr int kMaxFolderDepth = 16;
+    inline constexpr std::size_t kMaxReadSize = 1024 * 1024; // What server code can read at once, it holds the bytes in memory
+    inline constexpr int64_t kMaxUrlSeconds = 7 * 24 * 60 * 60;
+    inline constexpr int64_t kDefaultUrlSeconds = 60 * 60;
+
+    // What a module of a game allows, the plan has the last word on sizes
+    struct Settings
+    {
+        bool player_uploads = true;
+        int64_t max_file_size = 10 * 1000 * 1000;
+        std::string default_access = "private";
+        int max_files_per_player = 100;
+    };
+
+    struct File
+    {
+        std::string id;
+        std::string game_id;
+        std::string owner_id; // Empty for a file of the panel or of server code
+        std::string name;
+        std::string content_type;
+        int64_t size = 0;
+        std::string etag;
+        std::string access; // private, players or public
+        std::string folder; // Like avatars/2026, empty is the root
+        std::string object; // Key in Kura, never shown to anyone
+        std::string created_at;
+        std::string updated_at;
+    };
+
+    struct FilePage
+    {
+        std::vector<File> files;
+        std::string next; // Pass as after for the next page, empty at the end
+    };
+
+    // A folder right under the one that is open, with what is inside it at any depth
+    struct Folder
+    {
+        std::string name;
+        std::string path;
+        int64_t files = 0;
+        int64_t bytes = 0;
+    };
+
+    // What an upload asks to become
+    struct NewFile
+    {
+        std::string id;
+        std::string game_id;
+        std::string owner_id;
+        std::string name;
+        std::string content_type;
+        std::string access;
+        std::string folder;
+        std::string object;
+        bool replace = false; // The id is already there, its bytes change
+    };
+
+    enum class Commit
+    {
+        Done,
+        NotFound,     // A replace of a file that is gone
+        StorageFull,  // The files of the plan are full
+        TooManyFiles  // The player has as many files as the game allows
+    };
+
+    // Open the store of the files, it runs before the server starts and throws std::runtime_error on failure
+    void open(const std::string &path);
+
+    // Get the store of the files
+    kura::Store &store();
+
+    // Is the text a known access name
+    bool known_access(std::string_view access);
+
+    // Is the text a good file name, it is only shown, the id is what finds a file
+    bool valid_name(std::string_view name);
+
+    // Clean a folder path, slashes at the ends go away, empty means that it can't be used
+    std::optional<std::string> clean_folder(std::string_view folder);
+
+    // Is the text a good content type
+    bool valid_content_type(std::string_view type);
+
+    // Read the settings of the module, values out of range fall back to the defaults
+    Settings parse_settings(const std::string &settings);
+
+    // Get the biggest file the game takes, the smaller of its setting and its plan
+    int64_t max_file_size(db::Database &database, const std::string &game_id, const Settings &settings);
+
+    // Get a file, empty means that there is no such file
+    std::optional<File> find_file(db::Database &database, const std::string &id);
+
+    // Get the files of a game from the newest, an owner limits them to one player and a folder to one folder, without one every folder counts
+    FilePage list_files(db::Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::optional<std::string> &folder,
+                        const std::string &after, int limit);
+
+    // Get the folders right under a folder, with an owner only the ones that hold files of that player
+    std::vector<Folder> list_folders(db::Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::string &folder);
+
+    // Make an empty folder, its parents show up by themselves
+    void make_folder(db::Database &database, const std::string &game_id, const std::string &path);
+
+    // Move a folder and everything inside it, false means that the target is inside the folder itself
+    bool move_folder(db::Database &database, const std::string &game_id, const std::string &from, const std::string &to);
+
+    // Delete a folder with every file inside it, the result is how many files went
+    int64_t delete_folder(db::Database &database, const std::string &game_id, const std::string &path);
+
+    // Prepare an upload, the bytes are garbage until commit_file() unless the server goes down for a day
+    NewFile begin_file(db::Database &database, NewFile file);
+
+    // Make an upload visible, everything happens in one transaction
+    Commit commit_file(db::Database &database, const NewFile &file, int64_t size, const std::string &etag, const Settings &settings, File &result);
+
+    // Change the name, the access or the folder of a file, false means that it isn't there
+    bool update_file(db::Database &database, const std::string &game_id, const std::string &id, const std::optional<std::string> &name,
+                     const std::optional<std::string> &access, const std::optional<std::string> &folder, File &result);
+
+    // Delete a file, its bytes leave with the next sweep, false means that it isn't there
+    bool delete_file(db::Database &database, const std::string &game_id, const std::string &id);
+
+    // Sign a link that reads a file until a time, anyone with the link can read it
+    std::string sign_url(db::Database &database, const File &file, int64_t seconds);
+
+    // Check the signature of a link
+    bool signature_valid(db::Database &database, const File &file, std::string_view expires, std::string_view signature);
+
+    // Read a small file into memory, on any thread, empty means that it failed
+    std::optional<std::string> read_bytes(const File &file);
+
+    // Remove the bytes that are due and shrink the store now and then, it runs on the ticker
+    void sweep(db::Database &database);
+
+    // Get a file as the SDK sees it
+    nlohmann::json file_json(const File &file);
+
+    // Get a folder as the SDK sees it
+    nlohmann::json folder_json(const Folder &folder);
+} // namespace ansekai::storage

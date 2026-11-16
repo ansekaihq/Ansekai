@@ -1,4 +1,4 @@
-import { AnteikuError } from "/dist/index.js";
+import { AnsekaiError } from "/dist/index.js";
 
 import { loadSave } from "./save.js";
 import { busy, log, say } from "./ui.js";
@@ -10,10 +10,10 @@ const page = {
   result: document.querySelector("#run-result"),
 };
 
-let anteiku = null;
+let ansekai = null;
 
 export function startRunner(client) {
-  anteiku = client;
+  ansekai = client;
   page.result.hidden = true;
 }
 
@@ -42,13 +42,13 @@ page.form.addEventListener("submit", (event) => {
     }
 
     try {
-      const result = await anteiku.plugins.call(name, params);
+      const result = await ansekai.plugins.call(name, params);
 
       log(`plugins.call("${name}") finished`);
       show(result === null ? "Finished, the changes are saved." : JSON.stringify(result, null, 2), false);
       await loadSave();
     } catch (error) {
-      if (!(error instanceof AnteikuError)) {
+      if (!(error instanceof AnsekaiError)) {
         throw error;
       }
 

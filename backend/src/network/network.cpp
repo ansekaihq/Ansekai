@@ -1,12 +1,12 @@
-#include "anteiku/network/network.hpp"
+#include "ansekai/network/network.hpp"
 
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/network/gossip.hpp"
-#include "anteiku/network/homes.hpp"
-#include "anteiku/network/peers.hpp"
-#include "anteiku/network/protocol.hpp"
-#include "anteiku/site/site.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/network/gossip.hpp"
+#include "ansekai/network/homes.hpp"
+#include "ansekai/network/peers.hpp"
+#include "ansekai/network/protocol.hpp"
+#include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
 #include <openssl/crypto.h>
@@ -28,27 +28,27 @@
 /**
  * Usings
  */
-using anteiku::core::Config;
-using anteiku::db::Database;
-using anteiku::db::Transaction;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
+using ansekai::core::Config;
+using ansekai::db::Database;
+using ansekai::db::Transaction;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
 using json = nlohmann::json;
 
 /**
  * Constants
  */
-constexpr std::string_view kKeyPrefix = "anteiku-net:"; // anteiku-net:<id>:<secret>
+constexpr std::string_view kKeyPrefix = "ansekai-net:"; // ansekai-net:<id>:<secret>
 constexpr std::size_t kIdBytes = 6;                      // 12 letters of hex
 constexpr std::size_t kSecretBytes = 24;                 // 48 letters of hex
 constexpr std::size_t kGossipKeyBytes = 32;
 constexpr std::size_t kMaxRegion = 40;
 constexpr std::size_t kTicketKeySize = 64; // An Ed25519 public key as hex
 constexpr std::size_t kMemberSecretBytes = 32;
-constexpr std::string_view kCertificatePrefix = "anteiku-member";
+constexpr std::string_view kCertificatePrefix = "ansekai-member";
 constexpr int64_t kMaxProofAge = 60; // Seconds, a proof of a member is good for this long
 constexpr const char *kDefaultRegion = "Default";
 constexpr std::size_t kMaxName = 253;                    // The longest domain
@@ -106,7 +106,7 @@ namespace
     // The build of this server and the formats it reads, both sides of a join check that they share one
     json protocol_json()
     {
-        return {{"software", anteiku::network::protocol::kSoftware}, {"oldest", anteiku::network::protocol::kOldest}, {"newest", anteiku::network::protocol::kNewest}};
+        return {{"software", ansekai::network::protocol::kSoftware}, {"oldest", ansekai::network::protocol::kOldest}, {"newest", ansekai::network::protocol::kNewest}};
     }
 
     // A side that says nothing is from before formats had numbers and reads the first one
@@ -114,14 +114,14 @@ namespace
     {
         if (!body.is_object() || !body.contains("protocol") || !body["protocol"].is_object())
         {
-            return anteiku::network::protocol::readable(1);
+            return ansekai::network::protocol::readable(1);
         }
 
         const json &protocol = body["protocol"];
         int oldest = protocol.contains("oldest") && protocol["oldest"].is_number_integer() ? protocol["oldest"].get<int>() : 1;
         int newest = protocol.contains("newest") && protocol["newest"].is_number_integer() ? protocol["newest"].get<int>() : 1;
 
-        return anteiku::network::protocol::overlaps(oldest, newest);
+        return ansekai::network::protocol::overlaps(oldest, newest);
     }
 
     Response no_shared_format()
@@ -210,7 +210,7 @@ namespace
     std::pair<long, std::string> post_json(const std::string &url, const std::string &body)
     {
         std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-        std::string format = std::string(anteiku::network::protocol::kHeader) + ": " + std::to_string(anteiku::network::protocol::sending());
+        std::string format = std::string(ansekai::network::protocol::kHeader) + ": " + std::to_string(ansekai::network::protocol::sending());
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(curl_slist_append(nullptr, "Content-Type: application/json"), format.c_str()),
                                                                             curl_slist_free_all);
         std::string answer;
@@ -243,12 +243,12 @@ namespace
 
         for (const auto &seed : seeds)
         {
-            auto [status, text] = post_json(anteiku::network::url_of(seed) + "/api/network/join", request);
+            auto [status, text] = post_json(ansekai::network::url_of(seed) + "/api/network/join", request);
             json answer = json::parse(text, nullptr, false);
 
             if (status == 200 && answer.is_object() && answer.value("network", "") == key.id && answer.contains("members") && answer["members"].is_array() &&
                 answer.value("gossipKey", "").size() == kGossipKeyBytes * 2 && answer.value("ticketKey", "").size() == kTicketKeySize &&
-                answer.contains("certificate") && anteiku::network::certified(answer["certificate"], name, "node", region, answer.value("ticketKey", "")) &&
+                answer.contains("certificate") && ansekai::network::certified(answer["certificate"], name, "node", region, answer.value("ticketKey", "")) &&
                 answer.value("memberSecret", "").size() == kMemberSecretBytes * 2)
             {
                 return answer;
@@ -305,7 +305,7 @@ namespace
             const json certificate = member.is_object() && member.contains("certificate") ? member["certificate"] : json();
 
             if (valid_name(member_name) && (role == "main" || role == "node") &&
-                anteiku::network::certified(certificate, member_name, role, member_region, answer["ticketKey"].get<std::string>()))
+                ansekai::network::certified(certificate, member_name, role, member_region, answer["ticketKey"].get<std::string>()))
             {
                 database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate) VALUES ($1, $2, $3::int, $4, $5) "
                                "ON CONFLICT (name) DO UPDATE SET role = $2, gossip_port = $3::int, region = $4, certificate = $5",
@@ -314,7 +314,7 @@ namespace
         }
 
         transaction.commit();
-        anteiku::site::load(database);
+        ansekai::site::load(database);
 
         return true;
     }
@@ -322,7 +322,7 @@ namespace
     // A member admits a new one that shows the key, any member can do it so a seed doesn't have to be the main
     Response join(const Request &request, const Config &config)
     {
-        auto settings = anteiku::site::settings();
+        auto settings = ansekai::site::settings();
 
         if (!settings->setup_done || settings->network_id.empty())
         {
@@ -332,21 +332,21 @@ namespace
         // Only the main signs members, a node passes the join on, so any member still works as a seed
         if (settings->role == "node")
         {
-            auto main = anteiku::db::thread_connection().query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1");
+            auto main = ansekai::db::thread_connection().query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1");
 
             if (main.empty())
             {
                 return error_response(503, "main_unreachable");
             }
 
-            auto [status, text] = post_json(anteiku::network::url_of(*main.front()[0]) + "/api/network/join", std::string(request.body));
+            auto [status, text] = post_json(ansekai::network::url_of(*main.front()[0]) + "/api/network/join", std::string(request.body));
 
             return status == 0 ? error_response(503, "main_unreachable") : Response{.status = static_cast<int>(status), .body = text};
         }
 
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -364,7 +364,7 @@ namespace
             return error_response(400, "invalid_name");
         }
 
-        if (!anteiku::network::allowed_address(name, config))
+        if (!ansekai::network::allowed_address(name, config))
         {
             return error_response(400, "insecure_name");
         }
@@ -375,14 +375,14 @@ namespace
             return no_shared_format();
         }
 
-        std::string region = text_field(body, "region").empty() ? kDefaultRegion : anteiku::network::clean_region(text_field(body, "region"));
+        std::string region = text_field(body, "region").empty() ? kDefaultRegion : ansekai::network::clean_region(text_field(body, "region"));
 
         if (region.empty())
         {
             return error_response(400, "invalid_region");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         if (!database.query("SELECT 1 FROM network_removed WHERE name = $1", {name}).empty())
         {
@@ -390,12 +390,12 @@ namespace
         }
 
         // The member proves who it is to the main with this secret later, like when the key of gossip changes
-        std::string certificate = anteiku::network::certify(settings->ticket_private, name, "node", region);
-        std::string secret = anteiku::auth::random_token(kMemberSecretBytes);
+        std::string certificate = ansekai::network::certify(settings->ticket_private, name, "node", region);
+        std::string secret = ansekai::auth::random_token(kMemberSecretBytes);
 
         // A node that comes back under its old name is the same node, a main can't be taken over by name
         uint16_t gossip_port = port_field(body, "gossipPort");
-        auto rows = name == settings->node_name ? anteiku::db::Rows{}
+        auto rows = name == settings->node_name ? ansekai::db::Rows{}
                                                 : database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret) "
                                                                  "VALUES ($1, 'node', $2::int, $3, $4, $5) "
                                                                  "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', region = $3, certificate = $4, secret = $5, "
@@ -408,7 +408,7 @@ namespace
             return error_response(409, "name_taken");
         }
 
-        anteiku::network::gossip::admit(name, "node", region, gossip_port, certificate);
+        ansekai::network::gossip::admit(name, "node", region, gossip_port, certificate);
 
         // The answer goes only to a server that showed the key, the key of gossip lets it talk to the others
         return {.body = json{{"network", settings->network_id},
@@ -426,11 +426,11 @@ namespace
     {
         json all = json::object();
 
-        for (auto transport : {anteiku::network::peers::Transport::Http, anteiku::network::peers::Transport::Tcp, anteiku::network::peers::Transport::Quic})
+        for (auto transport : {ansekai::network::peers::Transport::Http, ansekai::network::peers::Transport::Tcp, ansekai::network::peers::Transport::Quic})
         {
-            auto counts = anteiku::network::peers::counts(transport);
+            auto counts = ansekai::network::peers::counts(transport);
 
-            all[std::string(anteiku::network::peers::name_of(transport))] = {{"calls", counts.calls}, {"fellBack", counts.fell_back}, {"averageUs", counts.average_us}};
+            all[std::string(ansekai::network::peers::name_of(transport))] = {{"calls", counts.calls}, {"fellBack", counts.fell_back}, {"averageUs", counts.average_us}};
         }
 
         return all;
@@ -439,18 +439,18 @@ namespace
     // The members with what gossip says about them now, and the key that lets a new server in
     Response admin_network(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
-        auto settings = anteiku::site::settings();
-        auto health = anteiku::network::gossip::health();
-        json members = members_json(anteiku::db::thread_connection());
+        auto settings = ansekai::site::settings();
+        auto health = ansekai::network::gossip::health();
+        json members = members_json(ansekai::db::thread_connection());
 
         // This server answers, so it is alive, then what gossip heard now, a member it hasn't heard of yet waits as unknown
         health[settings->node_name] = {"alive", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(),
-                                       std::string(anteiku::network::protocol::kSoftware), anteiku::network::protocol::kOldest, anteiku::network::protocol::kNewest};
+                                       std::string(ansekai::network::protocol::kSoftware), ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest};
 
         for (auto &member : members)
         {
@@ -470,8 +470,8 @@ namespace
                              {"key", key_text(settings->network_id, settings->network_secret)},
                              {"name", settings->node_name},
                              {"region", settings->region},
-                             {"format", anteiku::network::protocol::sending()},
-                             {"newestFormat", anteiku::network::protocol::kNewest},
+                             {"format", ansekai::network::protocol::sending()},
+                             {"newestFormat", ansekai::network::protocol::kNewest},
                              {"transport", settings->peer_transport},
                              {"transports", transports_json()},
                              {"members", members}}
@@ -481,7 +481,7 @@ namespace
     // The main picks how members call each other, the nodes learn it the next time they ask for the key of gossip
     Response admin_transport(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
@@ -489,15 +489,15 @@ namespace
         json body = json::parse(request.body, nullptr, false);
         std::string transport = body.is_object() ? text_field(body, "transport") : "";
 
-        if (!anteiku::auth::is_json(request) || !anteiku::network::peers::transport_from(transport))
+        if (!ansekai::auth::is_json(request) || !ansekai::network::peers::transport_from(transport))
         {
             return error_response(400, "invalid_transport");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         database.query("UPDATE site_settings SET peer_transport = $1", {transport});
-        anteiku::site::load(database);
+        ansekai::site::load(database);
 
         return {.body = json{{"transport", transport}}.dump()};
     }
@@ -506,21 +506,21 @@ namespace
     // A new region only renames the region of this server and of its games, nothing moves
     Response admin_setup(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("public") || !body["public"].is_boolean() || !body.contains("landing") ||
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("public") || !body["public"].is_boolean() || !body.contains("landing") ||
             !body["landing"].is_boolean())
         {
             return error_response(400, "invalid_request");
         }
 
         std::string language = text_field(body, "language");
-        std::string region = anteiku::network::clean_region(text_field(body, "region"));
+        std::string region = ansekai::network::clean_region(text_field(body, "region"));
         std::string name = trim_name(text_field(body, "name"));
 
         if (language != "en" && language != "tr")
@@ -538,8 +538,8 @@ namespace
             return error_response(400, "invalid_name");
         }
 
-        auto settings = anteiku::site::settings();
-        auto &database = anteiku::db::thread_connection();
+        auto settings = ansekai::site::settings();
+        auto &database = ansekai::db::thread_connection();
         Transaction transaction(database);
 
         if (name != settings->node_name)
@@ -558,10 +558,10 @@ namespace
         database.query("UPDATE network_members SET region = $1 WHERE name = $2", {region, name});
         database.query("UPDATE games SET region = $1 WHERE home = $2", {region, name});
         transaction.commit();
-        anteiku::site::load(database);
+        ansekai::site::load(database);
 
         // A new name or region needs a new certificate, gossip carries it with the news
-        anteiku::network::certify_members(database);
+        ansekai::network::certify_members(database);
 
         return {.body = "{}"};
     }
@@ -615,21 +615,21 @@ namespace
             {
                 database.query("INSERT INTO network_removed (name) VALUES ($1) ON CONFLICT DO NOTHING", {name.get<std::string>()});
                 database.query("DELETE FROM network_members WHERE name = $1", {name.get<std::string>()});
-                anteiku::network::gossip::forget(name.get<std::string>());
+                ansekai::network::gossip::forget(name.get<std::string>());
             }
         }
 
         transaction.commit();
-        anteiku::site::load(database);
+        ansekai::site::load(database);
     }
 
     // The main tells a node about a new key at once, a node that was away asks for it itself
     Response node_rekey(const Request &request)
     {
-        auto ticket = anteiku::network::homes::read_ticket(request);
+        auto ticket = ansekai::network::homes::read_ticket(request);
         json body = json::parse(request.body, nullptr, false);
 
-        if (anteiku::site::settings()->role != "node" || !ticket || ticket->user != "-" || ticket->game != "-")
+        if (ansekai::site::settings()->role != "node" || !ticket || ticket->user != "-" || ticket->game != "-")
         {
             return error_response(404, "not_found");
         }
@@ -639,7 +639,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        take_key(anteiku::db::thread_connection(), text_field(body, "gossipKey"), body["removed"]);
+        take_key(ansekai::db::thread_connection(), text_field(body, "gossipKey"), body["removed"]);
 
         return {.body = "{}"};
     }
@@ -647,7 +647,7 @@ namespace
     // A member asks the main for the key of gossip, it proves who it is with the secret it got when it joined
     Response member_key(const Request &request)
     {
-        auto settings = anteiku::site::settings();
+        auto settings = ansekai::site::settings();
         json body = json::parse(request.body, nullptr, false);
 
         if (settings->role != "main" || settings->network_id.empty())
@@ -655,14 +655,14 @@ namespace
             return error_response(404, "not_found");
         }
 
-        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("time") || !body["time"].is_number_integer())
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("time") || !body["time"].is_number_integer())
         {
             return error_response(400, "invalid_request");
         }
 
         std::string name = text_field(body, "name");
         int64_t time = body["time"].get<int64_t>();
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         if (!database.query("SELECT 1 FROM network_removed WHERE name = $1", {name}).empty())
         {
@@ -682,15 +682,15 @@ namespace
     // The admin takes a member out: its name is never admitted again and everyone else gets a new key of gossip
     Response admin_remove(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json body = json::parse(request.body, nullptr, false);
         std::string name = body.is_object() ? text_field(body, "name") : "";
-        auto settings = anteiku::site::settings();
-        auto &database = anteiku::db::thread_connection();
+        auto settings = ansekai::site::settings();
+        auto &database = ansekai::db::thread_connection();
 
         if (name.empty() || name == settings->node_name)
         {
@@ -702,7 +702,7 @@ namespace
             return error_response(404, "member_not_found");
         }
 
-        std::string gossip_key = anteiku::auth::random_token(kGossipKeyBytes);
+        std::string gossip_key = ansekai::auth::random_token(kGossipKeyBytes);
 
         {
             Transaction transaction(database);
@@ -713,15 +713,15 @@ namespace
             transaction.commit();
         }
 
-        anteiku::site::load(database);
-        anteiku::network::gossip::forget(name);
+        ansekai::site::load(database);
+        ansekai::network::gossip::forget(name);
 
         json push = {{"gossipKey", gossip_key}, {"removed", removed_names(database)}};
 
         for (const auto &row : database.query("SELECT name FROM network_members WHERE role = 'node'"))
         {
-            auto answer = anteiku::network::homes::call_member(*row[0], "POST", "/api/network/rekey", push.dump(), "application/json",
-                                                               anteiku::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60)));
+            auto answer = ansekai::network::homes::call_member(*row[0], "POST", "/api/network/rekey", push.dump(), "application/json",
+                                                               ansekai::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60)));
 
             if (!answer || answer->status != 200)
             {
@@ -737,25 +737,25 @@ namespace
     // Members that joined stay, only a new member needs the new key
     Response admin_rotate(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
-        auto &database = anteiku::db::thread_connection();
-        std::string secret = anteiku::auth::random_token(kSecretBytes);
+        auto &database = ansekai::db::thread_connection();
+        std::string secret = ansekai::auth::random_token(kSecretBytes);
 
         database.query("UPDATE site_settings SET network_secret = $1", {secret});
-        anteiku::site::load(database);
+        ansekai::site::load(database);
 
-        return {.body = json{{"key", key_text(anteiku::site::settings()->network_id, secret)}}.dump()};
+        return {.body = json{{"key", key_text(ansekai::site::settings()->network_id, secret)}}.dump()};
     }
 } // namespace
 
 /**
  * The address of a member
  */
-std::string anteiku::network::url_of(const std::string &name)
+std::string ansekai::network::url_of(const std::string &name)
 {
     // A bare name is a domain behind TLS, a test or a machine without a domain writes the whole address
     return name.contains("://") ? name : "https://" + name;
@@ -764,7 +764,7 @@ std::string anteiku::network::url_of(const std::string &name)
 /**
  * A region as people write it, empty means that it can't be one
  */
-std::string anteiku::network::clean_region(const std::string &text)
+std::string ansekai::network::clean_region(const std::string &text)
 {
     std::string region = trim_name(text);
     bool valid = !region.empty() && region.size() <= kMaxRegion &&
@@ -782,18 +782,18 @@ std::string anteiku::network::clean_region(const std::string &text)
 /**
  * A certificate of the main for a member
  */
-std::string anteiku::network::certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region)
+std::string ansekai::network::certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region)
 {
     int64_t issued = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     std::string text = std::string(kCertificatePrefix) + "\n" + name + "\n" + role + "\n" + region + "\n" + std::to_string(issued);
 
-    return json{{"name", name}, {"role", role}, {"region", region}, {"issued", issued}, {"signature", anteiku::auth::sign(private_key, text)}}.dump();
+    return json{{"name", name}, {"role", role}, {"region", region}, {"issued", issued}, {"signature", ansekai::auth::sign(private_key, text)}}.dump();
 }
 
 /**
  * Is it a certificate of the main for exactly this member
  */
-bool anteiku::network::certified(const json &certificate, const std::string &name, const std::string &role, const std::string &region, const std::string &public_key)
+bool ansekai::network::certified(const json &certificate, const std::string &name, const std::string &role, const std::string &region, const std::string &public_key)
 {
     if (!certificate.is_object() || certificate.value("name", "") != name || certificate.value("role", "") != role || certificate.value("region", "") != region ||
         !certificate.contains("issued") || !certificate["issued"].is_number_integer() || public_key.empty())
@@ -803,13 +803,13 @@ bool anteiku::network::certified(const json &certificate, const std::string &nam
 
     std::string text = std::string(kCertificatePrefix) + "\n" + name + "\n" + role + "\n" + region + "\n" + std::to_string(certificate["issued"].get<int64_t>());
 
-    return anteiku::auth::verify_signature(public_key, text, certificate.value("signature", ""));
+    return ansekai::auth::verify_signature(public_key, text, certificate.value("signature", ""));
 }
 
 /**
  * Plain HTTP only when .env allows it
  */
-bool anteiku::network::allowed_address(std::string_view name, const Config &config)
+bool ansekai::network::allowed_address(std::string_view name, const Config &config)
 {
     if (config.insecure_network)
     {
@@ -856,9 +856,9 @@ bool anteiku::network::allowed_address(std::string_view name, const Config &conf
 /**
  * Sign the members of the main that have no certificate for their name, role and region
  */
-void anteiku::network::certify_members(Database &database)
+void ansekai::network::certify_members(Database &database)
 {
-    auto settings = anteiku::site::settings();
+    auto settings = ansekai::site::settings();
 
     for (const auto &row : database.query("SELECT name, role, region, certificate FROM network_members"))
     {
@@ -877,15 +877,15 @@ void anteiku::network::certify_members(Database &database)
         }
     }
 
-    anteiku::site::load(database);
+    ansekai::site::load(database);
 }
 
 /**
  * Ask the main for the key of gossip
  */
-void anteiku::network::refresh_key(Database &database)
+void ansekai::network::refresh_key(Database &database)
 {
-    auto settings = anteiku::site::settings();
+    auto settings = ansekai::site::settings();
 
     if (settings->role != "node" || settings->member_secret.empty())
     {
@@ -934,19 +934,19 @@ void anteiku::network::refresh_key(Database &database)
     // How members call each other comes from the main too
     std::string transport = text_field(answer, "peerTransport");
 
-    if (anteiku::network::peers::transport_from(transport) && transport != anteiku::site::settings()->peer_transport)
+    if (ansekai::network::peers::transport_from(transport) && transport != ansekai::site::settings()->peer_transport)
     {
         database.query("UPDATE site_settings SET peer_transport = $1", {transport});
-        anteiku::site::load(database);
+        ansekai::site::load(database);
     }
 }
 
 /**
  * Give a main from before networks its network, join one from .env
  */
-void anteiku::network::start(Database &database, const Config &config)
+void ansekai::network::start(Database &database, const Config &config)
 {
-    auto settings = anteiku::site::settings();
+    auto settings = ansekai::site::settings();
 
     if (settings->setup_done && settings->role == "main" && settings->network_id.empty())
     {
@@ -954,21 +954,21 @@ void anteiku::network::start(Database &database, const Config &config)
 
         create(database, config, "");
         transaction.commit();
-        anteiku::site::load(database);
-        settings = anteiku::site::settings();
+        ansekai::site::load(database);
+        settings = ansekai::site::settings();
     }
 
     // A network from before gossip gets its key and one from before regions its region, the port of gossip may change between starts
     if (settings->setup_done && !settings->network_id.empty())
     {
-        std::string region = anteiku::network::clean_region(config.region);
+        std::string region = ansekai::network::clean_region(config.region);
 
-        database.query("UPDATE site_settings SET gossip_key = $1 WHERE gossip_key = ''", {anteiku::auth::random_token(kGossipKeyBytes)});
+        database.query("UPDATE site_settings SET gossip_key = $1 WHERE gossip_key = ''", {ansekai::auth::random_token(kGossipKeyBytes)});
 
         // A main from before tickets makes its pair, only it ever signs
         if (settings->role == "main" && settings->ticket_private.empty())
         {
-            auto keys = anteiku::auth::signing_keys();
+            auto keys = ansekai::auth::signing_keys();
 
             database.query("UPDATE site_settings SET ticket_private = $1, ticket_public = $2", {keys.private_key, keys.public_key});
         }
@@ -979,7 +979,7 @@ void anteiku::network::start(Database &database, const Config &config)
 
         // Games from before regions were always here
         database.query("UPDATE games SET home = $1, region = (SELECT region FROM site_settings) WHERE home = ''", {settings->node_name});
-        anteiku::site::load(database);
+        ansekai::site::load(database);
 
         // The main signs every member it already trusts, a network from before certificates gets them here
         if (settings->role == "main")
@@ -1001,7 +1001,7 @@ void anteiku::network::start(Database &database, const Config &config)
 
     if (!key || !valid_name(name))
     {
-        std::cerr << "ANTEIKU_NETWORK_KEY needs a valid key and ANTEIKU_NODE_NAME, this server waits for its setup" << std::endl;
+        std::cerr << "ANSEKAI_NETWORK_KEY needs a valid key and ANSEKAI_NODE_NAME, this server waits for its setup" << std::endl;
         return;
     }
 
@@ -1009,11 +1009,11 @@ void anteiku::network::start(Database &database, const Config &config)
 
     if (!allowed_address(name, config) || !std::ranges::all_of(seeds, [&config](const std::string &seed) { return allowed_address(seed, config); }))
     {
-        std::cerr << "members talk over HTTPS, ANTEIKU_INSECURE_NETWORK=true allows plain HTTP on a machine of a developer" << std::endl;
+        std::cerr << "members talk over HTTPS, ANSEKAI_INSECURE_NETWORK=true allows plain HTTP on a machine of a developer" << std::endl;
         return;
     }
 
-    std::string region = anteiku::network::clean_region(config.region.empty() ? kDefaultRegion : config.region);
+    std::string region = ansekai::network::clean_region(config.region.empty() ? kDefaultRegion : config.region);
     auto answer = join_through(seeds, *key, name, region, config.gossip_port);
 
     if (!answer)
@@ -1029,7 +1029,7 @@ void anteiku::network::start(Database &database, const Config &config)
 /**
  * Make the network of a main
  */
-void anteiku::network::create(Database &database, const Config &config, const std::string &region)
+void ansekai::network::create(Database &database, const Config &config, const std::string &region)
 {
     std::string name = own_name(config);
     std::string chosen = clean_region(region.empty() ? config.region : region);
@@ -1039,11 +1039,11 @@ void anteiku::network::create(Database &database, const Config &config, const st
         chosen = kDefaultRegion;
     }
 
-    auto keys = anteiku::auth::signing_keys();
+    auto keys = ansekai::auth::signing_keys();
 
     database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4, region = $5, ticket_private = $6, ticket_public = $7 "
                    "WHERE network_id = ''",
-                   {anteiku::auth::random_token(kIdBytes), anteiku::auth::random_token(kSecretBytes), name, anteiku::auth::random_token(kGossipKeyBytes), chosen,
+                   {ansekai::auth::random_token(kIdBytes), ansekai::auth::random_token(kSecretBytes), name, ansekai::auth::random_token(kGossipKeyBytes), chosen,
                     keys.private_key, keys.public_key});
     std::string certificate = certify(keys.private_key, name, "main", chosen);
 
@@ -1059,7 +1059,7 @@ void anteiku::network::create(Database &database, const Config &config, const st
 /**
  * The setup of a node
  */
-Response anteiku::network::setup_node(const json &body, const Config &config)
+Response ansekai::network::setup_node(const json &body, const Config &config)
 {
     auto key = parse_key(text_field(body, "key"));
     std::string name = trim_name(text_field(body, "name"));
@@ -1105,7 +1105,7 @@ Response anteiku::network::setup_node(const json &body, const Config &config)
         return answer.error();
     }
 
-    if (!store_join(anteiku::db::thread_connection(), *key, name, region, text_field(body, "language"), *answer))
+    if (!store_join(ansekai::db::thread_connection(), *key, name, region, text_field(body, "language"), *answer))
     {
         return error_response(404, "not_found");
     }
@@ -1116,7 +1116,7 @@ Response anteiku::network::setup_node(const json &body, const Config &config)
 /**
  * Add the routes of /api/network
  */
-void anteiku::network::add_routes(Router &router, const Config &config)
+void ansekai::network::add_routes(Router &router, const Config &config)
 {
     router.add("POST", "/api/network/join", [&config](const Request &request) { return join(request, config); }, RouteMode::Blocking);
     router.add("POST", "/api/network/key", [](const Request &request) { return member_key(request); }, RouteMode::Blocking);

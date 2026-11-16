@@ -11,7 +11,7 @@ import styles from "./dashboard.module.css";
 import { GamesPanel } from "./games-panel";
 
 export const metadata: Metadata = {
-  title: "Games · Anteiku",
+  title: "Games · Ansekai",
 };
 
 async function Overview() {

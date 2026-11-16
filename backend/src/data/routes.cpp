@@ -1,10 +1,10 @@
-#include "anteiku/data/routes.hpp"
+#include "ansekai/data/routes.hpp"
 
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/data/data.hpp"
-#include "anteiku/db/database.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/players/routes.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/data/data.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/players/routes.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -16,18 +16,18 @@
 /**
  * Usings
  */
-using anteiku::data::Access;
-using anteiku::data::Entry;
-using anteiku::data::Rules;
-using anteiku::data::Write;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::players::GameAccess;
-using anteiku::players::Player;
-using anteiku::players::SessionState;
+using ansekai::data::Access;
+using ansekai::data::Entry;
+using ansekai::data::Rules;
+using ansekai::data::Write;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::players::GameAccess;
+using ansekai::players::Player;
+using ansekai::players::SessionState;
 using json = nlohmann::json;
 
 /**
@@ -120,8 +120,8 @@ namespace
     // Reads and writes after the rules, the panel skips these
     Response run_call(const GameAccess &access, const Player &player, std::string_view method, const json &params)
     {
-        Rules rules = anteiku::data::parse_rules(access.settings);
-        auto &database = anteiku::db::thread_connection();
+        Rules rules = ansekai::data::parse_rules(access.settings);
+        auto &database = ansekai::db::thread_connection();
         std::string other = text_field(params, "playerId");
 
         if (!other.empty() && !is_uuid(other))
@@ -136,7 +136,7 @@ namespace
         {
             json entries = json::array();
 
-            for (const Entry &entry : anteiku::data::list_entries(database, access.game_id, owner))
+            for (const Entry &entry : ansekai::data::list_entries(database, access.game_id, owner))
             {
                 if (Access rule = rules.access_of(entry.key); own || rule == Access::Public)
                 {
@@ -149,7 +149,7 @@ namespace
 
         std::string key = text_field(params, "key");
 
-        if (!anteiku::data::valid_key(key))
+        if (!ansekai::data::valid_key(key))
         {
             return error_response(400, "invalid_key_name");
         }
@@ -158,7 +158,7 @@ namespace
 
         if (method == "data.get")
         {
-            auto entry = own || rule == Access::Public ? anteiku::data::get_entry(database, access.game_id, owner, key) : std::nullopt;
+            auto entry = own || rule == Access::Public ? ansekai::data::get_entry(database, access.game_id, owner, key) : std::nullopt;
 
             // A private key of someone else looks the same as a key that isn't there
             if (!entry)
@@ -192,24 +192,24 @@ namespace
         {
             auto value = params.find("value");
 
-            if (value == params.end() || !anteiku::data::storable(*value))
+            if (value == params.end() || !ansekai::data::storable(*value))
             {
                 return error_response(400, "invalid_value");
             }
 
             std::string text = value->dump();
 
-            if (text.size() > anteiku::data::kMaxValueSize)
+            if (text.size() > ansekai::data::kMaxValueSize)
             {
                 return error_response(413, "value_too_large");
             }
 
-            return write_answer(anteiku::data::set_entry(database, access.game_id, owner, key, text, version, entry), entry, rule);
+            return write_answer(ansekai::data::set_entry(database, access.game_id, owner, key, text, version, entry), entry, rule);
         }
 
         if (method == "data.delete")
         {
-            if (!anteiku::data::delete_entry(database, access.game_id, owner, key, version))
+            if (!ansekai::data::delete_entry(database, access.game_id, owner, key, version))
             {
                 return error_response(version ? 409 : 404, version ? "version_conflict" : "key_not_found");
             }
@@ -226,7 +226,7 @@ namespace
                 return error_response(400, "invalid_amount");
             }
 
-            return write_answer(anteiku::data::increment_entry(database, access.game_id, owner, key, amount->dump(), entry), entry, rule);
+            return write_answer(ansekai::data::increment_entry(database, access.game_id, owner, key, amount->dump(), entry), entry, rule);
         }
 
         return error_response(404, "unknown_method");
@@ -236,24 +236,24 @@ namespace
     {
         json params = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !params.is_object())
+        if (!ansekai::auth::is_json(request) || !params.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto access = anteiku::players::request_access(request, "data");
+        auto access = ansekai::players::request_access(request, "data");
 
         if (!access)
         {
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = anteiku::players::check_gate(*access, request.peer); stop.status != 0)
+        if (Response stop = ansekai::players::check_gate(*access, request.peer); stop.status != 0)
         {
-            return anteiku::players::name_protocol(std::move(stop), *access);
+            return ansekai::players::name_protocol(std::move(stop), *access);
         }
 
-        return anteiku::players::name_protocol(anteiku::data::client_call(*access, method, params, anteiku::players::request_token(request)), *access);
+        return ansekai::players::name_protocol(ansekai::data::client_call(*access, method, params, ansekai::players::request_token(request)), *access);
     }
 
     // The panel: the owner of the game sees and changes everything, the rules are for clients
@@ -261,12 +261,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -275,9 +275,9 @@ namespace
 
         std::string game = text_field(body, "gameId");
         std::string player = text_field(body, "playerId");
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
-        auto detail = is_uuid(game) ? anteiku::games::find_game(database, user->id, game) : std::nullopt;
+        auto detail = is_uuid(game) ? ansekai::games::find_game(database, user->id, game) : std::nullopt;
 
         if (!detail)
         {
@@ -289,12 +289,12 @@ namespace
             return error_response(404, "player_not_found");
         }
 
-        return run(game, player, anteiku::data::parse_rules(detail->data.settings), body);
+        return run(game, player, ansekai::data::parse_rules(detail->data.settings), body);
     }
 
     Response panel_list(const Request &request)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -303,8 +303,8 @@ namespace
 
         std::string game = request.query_value("id");
         std::string player = request.query_value("playerId");
-        auto &database = anteiku::db::thread_connection();
-        auto detail = is_uuid(game) ? anteiku::games::find_game(database, user->id, game) : std::nullopt;
+        auto &database = ansekai::db::thread_connection();
+        auto detail = is_uuid(game) ? ansekai::games::find_game(database, user->id, game) : std::nullopt;
 
         if (!detail)
         {
@@ -316,10 +316,10 @@ namespace
             return error_response(404, "player_not_found");
         }
 
-        Rules rules = anteiku::data::parse_rules(detail->data.settings);
+        Rules rules = ansekai::data::parse_rules(detail->data.settings);
         json entries = json::array();
 
-        for (const Entry &entry : anteiku::data::list_entries(database, game, player))
+        for (const Entry &entry : ansekai::data::list_entries(database, game, player))
         {
             entries.push_back(entry_json(entry, rules.access_of(entry.key)));
         }
@@ -335,26 +335,26 @@ namespace
             auto value = body.find("value");
             std::optional<int64_t> version;
 
-            if (!anteiku::data::valid_key(key))
+            if (!ansekai::data::valid_key(key))
             {
                 return error_response(400, "invalid_key_name");
             }
 
-            if (value == body.end() || !anteiku::data::storable(*value) || !read_version(body, version))
+            if (value == body.end() || !ansekai::data::storable(*value) || !read_version(body, version))
             {
                 return error_response(400, "invalid_value");
             }
 
             std::string text = value->dump();
 
-            if (text.size() > anteiku::data::kMaxValueSize)
+            if (text.size() > ansekai::data::kMaxValueSize)
             {
                 return error_response(413, "value_too_large");
             }
 
             Entry entry;
 
-            return write_answer(anteiku::data::set_entry(anteiku::db::thread_connection(), game, player, key, text, version, entry), entry, rules.access_of(key));
+            return write_answer(ansekai::data::set_entry(ansekai::db::thread_connection(), game, player, key, text, version, entry), entry, rules.access_of(key));
         });
     }
 
@@ -362,7 +362,7 @@ namespace
     {
         return panel_call(request, [](const std::string &game, const std::string &player, const Rules &, const json &body)
         {
-            if (!anteiku::data::delete_entry(anteiku::db::thread_connection(), game, player, text_field(body, "key"), std::nullopt))
+            if (!ansekai::data::delete_entry(ansekai::db::thread_connection(), game, player, text_field(body, "key"), std::nullopt))
             {
                 return error_response(404, "key_not_found");
             }
@@ -375,12 +375,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -390,14 +390,14 @@ namespace
         std::string game = text_field(body, "gameId");
         auto keys = body.find("keys");
 
-        if (!anteiku::data::known_access(text_field(body, "defaultAccess")) || keys == body.end() || !keys->is_object() || keys->size() > kMaxRules)
+        if (!ansekai::data::known_access(text_field(body, "defaultAccess")) || keys == body.end() || !keys->is_object() || keys->size() > kMaxRules)
         {
             return error_response(400, "invalid_rules");
         }
 
         for (const auto &[key, access] : keys->items())
         {
-            if (!anteiku::data::valid_key(key) || !access.is_string() || !anteiku::data::known_access(access.get<std::string>()))
+            if (!ansekai::data::valid_key(key) || !access.is_string() || !ansekai::data::known_access(access.get<std::string>()))
             {
                 return error_response(400, "invalid_rules");
             }
@@ -405,7 +405,7 @@ namespace
 
         json settings = {{"defaultAccess", body["defaultAccess"]}, {"keys", *keys}};
 
-        if (!is_uuid(game) || !anteiku::games::set_module_settings(anteiku::db::thread_connection(), user->id, game, "data", settings.dump()))
+        if (!is_uuid(game) || !ansekai::games::set_module_settings(ansekai::db::thread_connection(), user->id, game, "data", settings.dump()))
         {
             return error_response(404, "game_not_found");
         }
@@ -417,11 +417,11 @@ namespace
 /**
  * Run a call of a game client
  */
-Response anteiku::data::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
+Response ansekai::data::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
 {
     Player player;
 
-    switch (anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player))
+    switch (ansekai::players::session_player(ansekai::db::thread_connection(), access.game_id, token, player))
     {
     case SessionState::Missing:
         return error_response(401, "not_signed_in");
@@ -437,13 +437,13 @@ Response anteiku::data::client_call(const GameAccess &access, std::string_view m
 /**
  * Add the routes of /api/data and /api/game/data
  */
-void anteiku::data::add_routes(Router &router)
+void ansekai::data::add_routes(Router &router)
 {
     auto add = [&router](const char *path, const char *method)
     {
         std::string name = method;
 
-        anteiku::players::add_client_route(router, "POST", path, [name](const Request &request) { return http_call(request, name); });
+        ansekai::players::add_client_route(router, "POST", path, [name](const Request &request) { return http_call(request, name); });
     };
 
     add("/api/data/get", "data.get");

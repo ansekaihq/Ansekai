@@ -1,19 +1,19 @@
-#include "anteiku/network/peers.hpp"
+#include "ansekai/network/peers.hpp"
 
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/core/thread_pool.hpp"
-#include "anteiku/http/request.hpp"
-#include "anteiku/http/response.hpp"
-#include "anteiku/http/router.hpp"
-#include "anteiku/http/server.hpp"
-#include "anteiku/link/cipher.hpp"
-#include "anteiku/network/gossip.hpp"
-#include "anteiku/network/network.hpp"
-#include "anteiku/network/quic_client.hpp"
-#include "anteiku/site/site.hpp"
-#include "anteiku/webtransport/server.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/thread_pool.hpp"
+#include "ansekai/http/request.hpp"
+#include "ansekai/http/response.hpp"
+#include "ansekai/http/router.hpp"
+#include "ansekai/http/server.hpp"
+#include "ansekai/link/cipher.hpp"
+#include "ansekai/network/gossip.hpp"
+#include "ansekai/network/network.hpp"
+#include "ansekai/network/quic_client.hpp"
+#include "ansekai/site/site.hpp"
+#include "ansekai/webtransport/server.hpp"
 
-#include "kagune/kagune.hpp"
+#include "tsunagi/tsunagi.hpp"
 
 #include <netdb.h>
 #include <netinet/in.h>
@@ -37,10 +37,10 @@
 /**
  * Usings
  */
-using anteiku::network::peers::Answer;
-using anteiku::network::peers::Counts;
-using anteiku::network::peers::Headers;
-using anteiku::network::peers::Transport;
+using ansekai::network::peers::Answer;
+using ansekai::network::peers::Counts;
+using ansekai::network::peers::Headers;
+using ansekai::network::peers::Transport;
 using Clock = std::chrono::steady_clock;
 
 /**
@@ -119,7 +119,7 @@ namespace
     // What a key of gossip in hex makes for one direction of one connection
     std::string direction_key(std::string_view gossip_key, std::string_view label, std::string_view nonces)
     {
-        std::string hex = anteiku::auth::hmac_sha256_hex(gossip_key, std::string(label) + std::string(nonces));
+        std::string hex = ansekai::auth::hmac_sha256_hex(gossip_key, std::string(label) + std::string(nonces));
         std::string key;
 
         for (std::size_t index = 0; index + 1 < hex.size(); index += 2)
@@ -132,11 +132,11 @@ namespace
 
     std::string nonce_of(uint64_t counter)
     {
-        std::string nonce(anteiku::link::kNonceSize, '\0');
+        std::string nonce(ansekai::link::kNonceSize, '\0');
 
         for (int index = 0; index < 8; index++)
         {
-            nonce[anteiku::link::kNonceSize - 1 - index] = static_cast<char>((counter >> (index * 8)) & 0xff);
+            nonce[ansekai::link::kNonceSize - 1 - index] = static_cast<char>((counter >> (index * 8)) & 0xff);
         }
 
         return nonce;
@@ -149,18 +149,18 @@ namespace
 
     std::string hello_mac(std::string_view key, std::string_view name, int64_t time, std::string_view nonce)
     {
-        return anteiku::auth::hmac_sha256_hex(key, "peer-hello\n" + std::string(name) + "\n" + std::to_string(time) + "\n" + std::string(nonce));
+        return ansekai::auth::hmac_sha256_hex(key, "peer-hello\n" + std::string(name) + "\n" + std::to_string(time) + "\n" + std::string(nonce));
     }
 
     std::string welcome_mac(std::string_view key, std::string_view client_nonce, std::string_view server_nonce)
     {
-        return anteiku::auth::hmac_sha256_hex(key, "peer-welcome\n" + std::string(client_nonce) + std::string(server_nonce));
+        return ansekai::auth::hmac_sha256_hex(key, "peer-welcome\n" + std::string(client_nonce) + std::string(server_nonce));
     }
 
     // Where a member takes calls of members, the host of its name and the port gossip heard from it
     std::optional<std::pair<std::string, uint16_t>> peer_address(const std::string &member)
     {
-        auto health = anteiku::network::gossip::health();
+        auto health = ansekai::network::gossip::health();
         auto found = health.find(member);
 
         if (found == health.end() || found->second.peer == 0 || found->second.status == "dead")
@@ -192,7 +192,7 @@ namespace
     }
 } // namespace
 
-namespace anteiku::network::peers
+namespace ansekai::network::peers
 {
     // A request as it travels between members, the same on TCP and on QUIC
     std::string encode_request(std::string_view method, std::string_view target, const Headers &headers, std::string_view body, std::string_view content_type)
@@ -304,14 +304,14 @@ namespace anteiku::network::peers
 
         return router.handle(request);
     }
-} // namespace anteiku::network::peers
+} // namespace ansekai::network::peers
 
 namespace
 {
-    using anteiku::network::peers::decode_answer;
-    using anteiku::network::peers::encode_answer;
-    using anteiku::network::peers::encode_request;
-    using anteiku::network::peers::run_request;
+    using ansekai::network::peers::decode_answer;
+    using ansekai::network::peers::encode_answer;
+    using ansekai::network::peers::encode_request;
+    using ansekai::network::peers::run_request;
 
     bool write_all(int fd, std::string_view data)
     {
@@ -418,7 +418,7 @@ namespace
 
         bool open()
         {
-            auto settings = anteiku::site::settings();
+            auto settings = ansekai::site::settings();
 
             if (settings->gossip_key.empty())
             {
@@ -437,7 +437,7 @@ namespace
             ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
 
             // The hello proves this server knows the key of gossip, the welcome proves the other one does
-            std::string client_nonce = anteiku::auth::random_token(kNonceSize / 2);
+            std::string client_nonce = ansekai::auth::random_token(kNonceSize / 2);
             int64_t time = now_seconds();
             std::string hello(kMagic);
 
@@ -458,7 +458,7 @@ namespace
 
             std::string server_nonce = welcome.substr(kMagic.size(), kNonceSize);
 
-            if (!anteiku::auth::same_text(welcome.substr(kMagic.size() + kNonceSize), welcome_mac(settings->gossip_key, client_nonce, server_nonce)))
+            if (!ansekai::auth::same_text(welcome.substr(kMagic.size() + kNonceSize), welcome_mac(settings->gossip_key, client_nonce, server_nonce)))
             {
                 close();
                 return false;
@@ -503,7 +503,7 @@ namespace
                 put_u32(plain, id);
                 plain += request;
 
-                std::string sealed = anteiku::link::seal(anteiku::link::Cipher::ChaCha20Poly1305, send_key_, nonce_of(send_counter_++), "", plain);
+                std::string sealed = ansekai::link::seal(ansekai::link::Cipher::ChaCha20Poly1305, send_key_, nonce_of(send_counter_++), "", plain);
                 std::string frame;
 
                 put_u32(frame, static_cast<uint32_t>(sealed.size()));
@@ -584,7 +584,7 @@ namespace
                     break;
                 }
 
-                auto plain = anteiku::link::open(anteiku::link::Cipher::ChaCha20Poly1305, receive_key_, nonce_of(counter++), "", sealed);
+                auto plain = ansekai::link::open(ansekai::link::Cipher::ChaCha20Poly1305, receive_key_, nonce_of(counter++), "", sealed);
                 uint32_t id = 0;
                 std::size_t offset = 0;
 
@@ -629,7 +629,7 @@ namespace
     {
         std::mutex mutex;
         std::map<std::string, std::shared_ptr<TcpLink>> tcp;
-        std::map<std::string, std::shared_ptr<anteiku::network::quic::Client>> quic;
+        std::map<std::string, std::shared_ptr<ansekai::network::quic::Client>> quic;
         std::map<std::string, Clock::time_point> resting;
     };
 
@@ -675,14 +675,14 @@ namespace
         return link;
     }
 
-    std::shared_ptr<anteiku::network::quic::Client> quic_link(const std::string &member, const std::string &host, uint16_t port)
+    std::shared_ptr<ansekai::network::quic::Client> quic_link(const std::string &member, const std::string &host, uint16_t port)
     {
         Links &all = links();
         std::scoped_lock lock(all.mutex);
 
         if (auto resting = all.resting.find(member); resting != all.resting.end() && resting->second > Clock::now())
         {
-            return std::shared_ptr<anteiku::network::quic::Client>();
+            return std::shared_ptr<ansekai::network::quic::Client>();
         }
 
         if (auto found = all.quic.find(member); found != all.quic.end() && found->second->alive())
@@ -691,7 +691,7 @@ namespace
         }
 
         // The certificate is checked like HTTPS checks it, a member over plain HTTP on a machine of a developer has none
-        auto client = std::make_shared<anteiku::network::quic::Client>(host, port, anteiku::network::url_of(member).starts_with("https://"));
+        auto client = std::make_shared<ansekai::network::quic::Client>(host, port, ansekai::network::url_of(member).starts_with("https://"));
 
         all.quic[member] = client;
 
@@ -711,11 +711,11 @@ namespace
     // A connection of another member on the TCP server
     struct Incoming
     {
-        Incoming(kagune::net::tcp::Stream accepted, std::string address) : stream(std::move(accepted)), ip(std::move(address))
+        Incoming(tsunagi::net::tcp::Stream accepted, std::string address) : stream(std::move(accepted)), ip(std::move(address))
         {
         }
 
-        kagune::net::tcp::Stream stream;
+        tsunagi::net::tcp::Stream stream;
         std::string ip;
         std::string pending;
         bool ready = false;
@@ -727,13 +727,13 @@ namespace
 
     struct TcpServer
     {
-        TcpServer(kagune::Loop &given_loop, const anteiku::http::Router &given_router) : loop(given_loop), router(given_router)
+        TcpServer(tsunagi::Loop &given_loop, const ansekai::http::Router &given_router) : loop(given_loop), router(given_router)
         {
         }
 
-        kagune::Loop &loop;
-        const anteiku::http::Router &router;
-        anteiku::core::ThreadPool pool{kServerThreads, kServerQueue};
+        tsunagi::Loop &loop;
+        const ansekai::http::Router &router;
+        ansekai::core::ThreadPool pool{kServerThreads, kServerQueue};
         std::unordered_map<uint64_t, Incoming> connections;
         uint64_t next = 1;
     };
@@ -748,7 +748,7 @@ namespace
         }
 
         Incoming &connection = found->second;
-        std::string sealed = anteiku::link::seal(anteiku::link::Cipher::ChaCha20Poly1305, connection.send_key, nonce_of(connection.send_counter++), "", plain);
+        std::string sealed = ansekai::link::seal(ansekai::link::Cipher::ChaCha20Poly1305, connection.send_key, nonce_of(connection.send_counter++), "", plain);
         std::string frame;
 
         put_u32(frame, static_cast<uint32_t>(sealed.size()));
@@ -768,7 +768,7 @@ namespace
     // The hello of a member: the key of gossip, a recent time and a nonce, then frames that are sealed both ways
     bool take_hello(TcpServer &server, uint64_t id, Incoming &connection)
     {
-        auto settings = anteiku::site::settings();
+        auto settings = ansekai::site::settings();
         std::string_view data = connection.pending;
 
         if (data.size() < kMagic.size() + 1)
@@ -802,12 +802,12 @@ namespace
         std::string client_nonce(data.substr(position, kNonceSize));
         std::string mac(data.substr(position + kNonceSize, kMacSize * 2));
 
-        if (std::abs(now_seconds() - time) > kHandshakeLife || !anteiku::auth::same_text(mac, hello_mac(settings->gossip_key, name, time, client_nonce)))
+        if (std::abs(now_seconds() - time) > kHandshakeLife || !ansekai::auth::same_text(mac, hello_mac(settings->gossip_key, name, time, client_nonce)))
         {
             return false;
         }
 
-        std::string server_nonce = anteiku::auth::random_token(kNonceSize / 2);
+        std::string server_nonce = ansekai::auth::random_token(kNonceSize / 2);
         std::string welcome = std::string(kMagic) + server_nonce + welcome_mac(settings->gossip_key, client_nonce, server_nonce);
 
         connection.receive_key = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce);
@@ -850,7 +850,7 @@ namespace
                 return true;
             }
 
-            auto plain = anteiku::link::open(anteiku::link::Cipher::ChaCha20Poly1305, connection.receive_key, nonce_of(connection.receive_counter++), "",
+            auto plain = ansekai::link::open(ansekai::link::Cipher::ChaCha20Poly1305, connection.receive_key, nonce_of(connection.receive_counter++), "",
                                              std::string_view(connection.pending).substr(position, size));
 
             connection.pending.erase(0, position + size);
@@ -879,7 +879,7 @@ namespace
                 std::string answer;
 
                 put_u32(answer, call);
-                answer += encode_answer(anteiku::http::error_response(503, "busy"));
+                answer += encode_answer(ansekai::http::error_response(503, "busy"));
                 send_frame(server, id, answer);
             }
         }
@@ -889,12 +889,12 @@ namespace
 /**
  * Run a call of a member for the QUIC server
  */
-std::string anteiku::network::peers::answer_request(const http::Router &router, std::string_view request, const std::string &peer)
+std::string ansekai::network::peers::answer_request(const http::Router &router, std::string_view request, const std::string &peer)
 {
     return encode_answer(run_request(router, request, peer));
 }
 
-std::string anteiku::network::peers::busy_answer()
+std::string ansekai::network::peers::busy_answer()
 {
     return encode_answer(http::error_response(503, "busy"));
 }
@@ -902,9 +902,9 @@ std::string anteiku::network::peers::busy_answer()
 /**
  * Take the calls of other members over QUIC
  */
-void anteiku::network::peers::serve_quic(const std::string &address, uint16_t port, const std::string &certificate, const std::string &key, const http::Router &router)
+void ansekai::network::peers::serve_quic(const std::string &address, uint16_t port, const std::string &certificate, const std::string &key, const http::Router &router)
 {
-    anteiku::webtransport::Server server({.address = address, .port = port, .certificate = certificate, .key = key, .rooms = false, .peers = &router});
+    ansekai::webtransport::Server server({.address = address, .port = port, .certificate = certificate, .key = key, .rooms = false, .peers = &router});
 
     std::cout << "members call on quic " << address << ":" << port << std::endl;
     server.run();
@@ -913,7 +913,7 @@ void anteiku::network::peers::serve_quic(const std::string &address, uint16_t po
 /**
  * Names of the transports
  */
-std::string_view anteiku::network::peers::name_of(Transport transport)
+std::string_view ansekai::network::peers::name_of(Transport transport)
 {
     switch (transport)
     {
@@ -928,7 +928,7 @@ std::string_view anteiku::network::peers::name_of(Transport transport)
     return "http";
 }
 
-std::optional<Transport> anteiku::network::peers::transport_from(std::string_view name)
+std::optional<Transport> ansekai::network::peers::transport_from(std::string_view name)
 {
     for (Transport transport : {Transport::Http, Transport::Tcp, Transport::Quic})
     {
@@ -941,17 +941,17 @@ std::optional<Transport> anteiku::network::peers::transport_from(std::string_vie
     return std::nullopt;
 }
 
-Transport anteiku::network::peers::transport()
+Transport ansekai::network::peers::transport()
 {
     return static_cast<Transport>(current_transport.load());
 }
 
-void anteiku::network::peers::set_transport(Transport transport)
+void ansekai::network::peers::set_transport(Transport transport)
 {
     current_transport = static_cast<int>(transport);
 }
 
-Counts anteiku::network::peers::counts(Transport transport)
+Counts ansekai::network::peers::counts(Transport transport)
 {
     const Counter &counter = counters[static_cast<std::size_t>(transport)];
     int64_t calls = counter.calls;
@@ -962,7 +962,7 @@ Counts anteiku::network::peers::counts(Transport transport)
 /**
  * Send a request to a member over the transport of the network
  */
-std::optional<Answer> anteiku::network::peers::call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
+std::optional<Answer> ansekai::network::peers::call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
                                                     std::string_view content_type)
 {
     Transport using_transport = transport();
@@ -1022,13 +1022,13 @@ std::optional<Answer> anteiku::network::peers::call(const std::string &member, s
 /**
  * Take the calls of other members on TCP
  */
-void anteiku::network::peers::serve_tcp(const std::string &address, uint16_t port, const http::Router &router)
+void ansekai::network::peers::serve_tcp(const std::string &address, uint16_t port, const http::Router &router)
 {
-    kagune::Loop loop({.entries = 1024, .buffer_count = 1024, .buffer_size = 16384});
-    auto listener = kagune::net::tcp::Listener::listen(loop, address, port);
+    tsunagi::Loop loop({.entries = 1024, .buffer_count = 1024, .buffer_size = 16384});
+    auto listener = tsunagi::net::tcp::Listener::listen(loop, address, port);
     TcpServer server(loop, router);
 
-    listener.on_accept([&server](kagune::net::tcp::AcceptResult accepted)
+    listener.on_accept([&server](tsunagi::net::tcp::AcceptResult accepted)
     {
         if (!accepted)
         {
@@ -1036,10 +1036,10 @@ void anteiku::network::peers::serve_tcp(const std::string &address, uint16_t por
         }
 
         uint64_t id = server.next++;
-        std::string ip = anteiku::http::peer_address(accepted->fd());
+        std::string ip = ansekai::http::peer_address(accepted->fd());
         auto &connection = server.connections.try_emplace(id, std::move(*accepted), std::move(ip)).first->second;
 
-        connection.stream.on_recv([&server, id](kagune::net::tcp::RecvResult data)
+        connection.stream.on_recv([&server, id](tsunagi::net::tcp::RecvResult data)
         {
             auto found = server.connections.find(id);
 

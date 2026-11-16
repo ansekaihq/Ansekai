@@ -2,7 +2,7 @@ import { Auth } from "./auth.js";
 import { Cache } from "./cache.js";
 import { Data } from "./data.js";
 import { Storage } from "./files.js";
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import { Plugins } from "./plugins.js";
 import { Realtime } from "./realtime.js";
 import { Rooms } from "./rooms.js";
@@ -13,7 +13,7 @@ import { openModules, webTransportAvailable } from "./webtransport.js";
 import { openSocket } from "./websocket.js";
 
 export type ClientOptions = {
-  url: string; // Address of your Anteiku server
+  url: string; // Address of your Ansekai server
   gameKey: string; // From the SDK page of the panel
   storage?: SessionStorage; // localStorage in a browser, memory anywhere else
   timeoutMs?: number;
@@ -22,7 +22,7 @@ export type ClientOptions = {
 
 const defaultTimeoutMs = 10000;
 
-export class Anteiku {
+export class Ansekai {
   readonly auth: Auth;
   readonly data: Data;
   readonly realtime: Realtime;
@@ -34,7 +34,7 @@ export class Anteiku {
 
   constructor(options: ClientOptions) {
     if (!options.url || !options.gameKey) {
-      throw new AnteikuError("invalid_key");
+      throw new AnsekaiError("invalid_key");
     }
 
     const inBrowser = "localStorage" in globalThis;
@@ -120,6 +120,6 @@ export class Anteiku {
   }
 }
 
-export function createClient(options: ClientOptions): Anteiku {
-  return new Anteiku(options);
+export function createClient(options: ClientOptions): Ansekai {
+  return new Ansekai(options);
 }

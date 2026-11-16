@@ -36,22 +36,22 @@ test("the client asks where its game lives and goes there", async () => {
     "https://eu.main.test": { "/api/players/login": login },
   });
   const storage = memoryStorage();
-  const anteiku = createClient({ url: "http://main.test", gameKey: "key", storage, fetch });
+  const ansekai = createClient({ url: "http://main.test", gameKey: "key", storage, fetch });
 
-  assert.deepEqual(await anteiku.auth.login("hero@example.com", "secret pass"), player);
+  assert.deepEqual(await ansekai.auth.login("hero@example.com", "secret pass"), player);
   assert.deepEqual(calls, ["http://main.test/api/network/home", "https://eu.main.test/api/players/login"]);
-  assert.equal(await storage.get("anteiku.home.key"), "https://eu.main.test");
+  assert.equal(await storage.get("ansekai.home.key"), "https://eu.main.test");
 });
 
 test("a remembered home is used without asking", async () => {
   const { fetch, calls } = network({ "https://eu.main.test": { "/api/players/login": login } });
   const storage = memoryStorage();
 
-  await storage.set("anteiku.home.key", "https://eu.main.test");
+  await storage.set("ansekai.home.key", "https://eu.main.test");
 
-  const anteiku = createClient({ url: "http://main.test", gameKey: "key", storage, fetch });
+  const ansekai = createClient({ url: "http://main.test", gameKey: "key", storage, fetch });
 
-  await anteiku.auth.login("hero@example.com", "secret pass");
+  await ansekai.auth.login("hero@example.com", "secret pass");
   assert.deepEqual(calls, ["https://eu.main.test/api/players/login"]);
 });
 
@@ -63,9 +63,9 @@ test("a server that says the game is elsewhere sends the call there once", async
     },
     "https://eu.main.test": { "/api/players/login": login },
   });
-  const anteiku = createClient({ url: "http://main.test", gameKey: "key", storage: memoryStorage(), fetch });
+  const ansekai = createClient({ url: "http://main.test", gameKey: "key", storage: memoryStorage(), fetch });
 
-  await anteiku.auth.login("hero@example.com", "secret pass");
+  await ansekai.auth.login("hero@example.com", "secret pass");
   assert.deepEqual(calls, ["http://main.test/api/network/home", "http://main.test/api/players/login", "https://eu.main.test/api/players/login"]);
 });
 
@@ -76,21 +76,21 @@ test("a remembered home that doesn't answer is asked about again", async () => {
   });
   const storage = memoryStorage();
 
-  await storage.set("anteiku.home.key", "https://gone.main.test");
+  await storage.set("ansekai.home.key", "https://gone.main.test");
 
-  const anteiku = createClient({ url: "http://main.test", gameKey: "key", storage, fetch });
+  const ansekai = createClient({ url: "http://main.test", gameKey: "key", storage, fetch });
 
-  await anteiku.auth.login("hero@example.com", "secret pass");
+  await ansekai.auth.login("hero@example.com", "secret pass");
   assert.deepEqual(calls, ["https://gone.main.test/api/players/login", "http://main.test/api/network/home", "https://tr.main.test/api/players/login"]);
-  assert.equal(await storage.get("anteiku.home.key"), "https://tr.main.test");
+  assert.equal(await storage.get("ansekai.home.key"), "https://tr.main.test");
 });
 
 test("a game of the main stays on the address it was given", async () => {
   const { fetch, calls } = network({
     "http://main.test": { "/api/network/home": { body: { home: "", region: "Default" } }, "/api/players/login": login },
   });
-  const anteiku = createClient({ url: "http://main.test", gameKey: "key", storage: memoryStorage(), fetch });
+  const ansekai = createClient({ url: "http://main.test", gameKey: "key", storage: memoryStorage(), fetch });
 
-  await anteiku.auth.login("hero@example.com", "secret pass");
+  await ansekai.auth.login("hero@example.com", "secret pass");
   assert.deepEqual(calls, ["http://main.test/api/network/home", "http://main.test/api/players/login"]);
 });

@@ -1,6 +1,6 @@
-#include "anteiku/logs/logs.hpp"
+#include "ansekai/logs/logs.hpp"
 
-#include "anteiku/scylla/scylla.hpp"
+#include "ansekai/scylla/scylla.hpp"
 
 #include <chrono>
 #include <format>
@@ -10,8 +10,8 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::logs::Line;
+using ansekai::db::Database;
+using ansekai::logs::Line;
 using json = nlohmann::json;
 
 /**
@@ -50,17 +50,17 @@ namespace
 /**
  * Keep lines
  */
-bool anteiku::logs::write(Database &database, std::string_view source, const std::vector<Line> &lines)
+bool ansekai::logs::write(Database &database, std::string_view source, const std::vector<Line> &lines)
 {
-    if (anteiku::scylla::enabled())
+    if (ansekai::scylla::enabled())
     {
         std::string day = day_of(std::chrono::system_clock::now());
         bool kept = true;
 
         for (const Line &line : lines)
         {
-            kept = anteiku::scylla::query("INSERT INTO game_logs (game, source, day, at, name, failed, message) VALUES (?, ?, ?, now(), ?, ?, ?)",
-                                          {anteiku::scylla::Uuid{line.game_id}, std::string(source), day, line.name, line.failed, line.message})
+            kept = ansekai::scylla::query("INSERT INTO game_logs (game, source, day, at, name, failed, message) VALUES (?, ?, ?, now(), ?, ?, ?)",
+                                          {ansekai::scylla::Uuid{line.game_id}, std::string(source), day, line.name, line.failed, line.message})
                        .has_value() &&
                    kept;
         }
@@ -90,20 +90,20 @@ bool anteiku::logs::write(Database &database, std::string_view source, const std
 /**
  * The newest lines of a game
  */
-json anteiku::logs::recent(Database &database, std::string_view source, const std::string &game_id)
+json ansekai::logs::recent(Database &database, std::string_view source, const std::string &game_id)
 {
     json lines = json::array();
 
-    if (anteiku::scylla::enabled())
+    if (ansekai::scylla::enabled())
     {
         auto now = std::chrono::system_clock::now();
 
         // A day at a time from today, a quiet game is found in a few small reads
         for (int back = 0; back < kDaysBack && static_cast<int>(lines.size()) < kShownLines; back++)
         {
-            auto rows = anteiku::scylla::query(std::format("SELECT name, failed, message, toTimestamp(at) FROM game_logs WHERE game = ? AND source = ? AND day = ? LIMIT {}",
+            auto rows = ansekai::scylla::query(std::format("SELECT name, failed, message, toTimestamp(at) FROM game_logs WHERE game = ? AND source = ? AND day = ? LIMIT {}",
                                                            kShownLines - static_cast<int>(lines.size())),
-                                               {anteiku::scylla::Uuid{game_id}, std::string(source), day_of(now - std::chrono::days(back))});
+                                               {ansekai::scylla::Uuid{game_id}, std::string(source), day_of(now - std::chrono::days(back))});
 
             if (!rows)
             {

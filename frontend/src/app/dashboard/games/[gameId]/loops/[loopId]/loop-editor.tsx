@@ -21,7 +21,7 @@ const rates = [1, 5, 10, 20, 30, 60];
 
 const outcomes: Record<string, string> = {
   done: "Finished",
-  failed: "Stopped with anteiku.fail",
+  failed: "Stopped with ansekai.fail",
   crashed: "Crashed",
   timeout: "Ran out of time",
   memory: "Ran out of memory",

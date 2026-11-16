@@ -1,6 +1,6 @@
-#include "anteiku/plugins/history.hpp"
+#include "ansekai/plugins/history.hpp"
 
-#include "anteiku/plugins/vm.hpp"
+#include "ansekai/plugins/vm.hpp"
 
 #include <lua.h>
 #include <lualib.h>
@@ -12,14 +12,14 @@
 /**
  * Usings
  */
-using anteiku::plugins::RoomLink;
-using anteiku::plugins::history::Hit;
-using anteiku::plugins::history::History;
-using anteiku::plugins::history::Kind;
-using anteiku::plugins::history::Pose;
-using anteiku::plugins::history::Shape;
-using anteiku::plugins::history::Touch;
-using anteiku::plugins::history::Vector;
+using ansekai::plugins::RoomLink;
+using ansekai::plugins::history::Hit;
+using ansekai::plugins::history::History;
+using ansekai::plugins::history::Kind;
+using ansekai::plugins::history::Pose;
+using ansekai::plugins::history::Shape;
+using ansekai::plugins::history::Touch;
+using ansekai::plugins::history::Vector;
 
 /**
  * Constants
@@ -666,7 +666,7 @@ namespace
 
         if (!index)
         {
-            luaL_errorL(state, "a room has %d part names at most", anteiku::plugins::history::kMaxPartNames);
+            luaL_errorL(state, "a room has %d part names at most", ansekai::plugins::history::kMaxPartNames);
         }
 
         Shape result;
@@ -802,12 +802,12 @@ namespace
         RoomLink &room = room_of(state);
         double now = room.room_time();
         double wanted = luaL_checknumber(state, time_index);
-        double rewind = anteiku::plugins::history::kDefaultRewind;
+        double rewind = ansekai::plugins::history::kDefaultRewind;
         Lookup lookup;
 
         if (!std::isfinite(wanted))
         {
-            luaL_errorL(state, "the time must be a number, like one from anteiku.room.time()");
+            luaL_errorL(state, "the time must be a number, like one from ansekai.room.time()");
         }
 
         if (!lua_isnoneornil(state, options))
@@ -818,7 +818,7 @@ namespace
 
             if (!lua_isnil(state, -1))
             {
-                rewind = std::clamp(luaL_checknumber(state, -1), 0.0, anteiku::plugins::history::kKeptSeconds);
+                rewind = std::clamp(luaL_checknumber(state, -1), 0.0, ansekai::plugins::history::kKeptSeconds);
             }
 
             lua_pop(state, 1);
@@ -851,7 +851,7 @@ namespace
             if (lua_isstring(state, -1))
             {
                 std::string player = lua_tostring(state, -1);
-                double delay = anteiku::plugins::history::kDefaultDelay;
+                double delay = ansekai::plugins::history::kDefaultDelay;
 
                 lua_getfield(state, options, "delay");
 
@@ -863,7 +863,7 @@ namespace
                 lua_pop(state, 1);
 
                 // A player sees the others a delay behind and its shot comes half a ping late, the slack covers the jitter
-                rewind = std::min(rewind, room.room_ping(player).value_or(0) + delay + anteiku::plugins::history::kRewindSlack);
+                rewind = std::min(rewind, room.room_ping(player).value_or(0) + delay + ansekai::plugins::history::kRewindSlack);
                 lookup.ignore.push_back(std::move(player));
             }
 
@@ -891,9 +891,9 @@ namespace
                 luaL_errorL(state, "the parts of a body are named, like {head = ..., body = ...}");
             }
 
-            if (shapes.size() >= static_cast<std::size_t>(anteiku::plugins::history::kMaxParts))
+            if (shapes.size() >= static_cast<std::size_t>(ansekai::plugins::history::kMaxParts))
             {
-                luaL_errorL(state, "a body has %d parts at most", anteiku::plugins::history::kMaxParts);
+                luaL_errorL(state, "a body has %d parts at most", ansekai::plugins::history::kMaxParts);
             }
 
             shapes.push_back(read_shape(state, history, lua_tostring(state, -2), lua_gettop(state)));
@@ -905,7 +905,7 @@ namespace
 
         if (!history.record(id, std::move(shapes)))
         {
-            luaL_errorL(state, "the history holds %d bodies at most", anteiku::plugins::history::kMaxBodies);
+            luaL_errorL(state, "the history holds %d bodies at most", ansekai::plugins::history::kMaxBodies);
         }
 
         return 0;
@@ -1024,9 +1024,9 @@ namespace
 } // namespace
 
 /**
- * Push the anteiku.history table
+ * Push the ansekai.history table
  */
-void anteiku::plugins::history::open(lua_State *state, RoomLink &room)
+void ansekai::plugins::history::open(lua_State *state, RoomLink &room)
 {
     const std::pair<const char *, lua_CFunction> functions[] = {{"record", record}, {"forget", forget}, {"raycast", raycast}, {"overlap", overlap},
                                                                 {"at", at},         {"oldest", oldest}, {"newest", newest}};

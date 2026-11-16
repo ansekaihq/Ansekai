@@ -1,9 +1,9 @@
-#include "anteiku/site/site.hpp"
+#include "ansekai/site/site.hpp"
 
-#include "anteiku/auth/accounts.hpp"
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/mail/mail.hpp"
+#include "ansekai/auth/accounts.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/mail/mail.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -13,14 +13,14 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::db::Row;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::db::Row;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
 using json = nlohmann::json;
 
 /**
@@ -65,7 +65,7 @@ namespace
     // Every request from the newest, the admin looks at one state at a time
     Response list(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
@@ -78,7 +78,7 @@ namespace
             status = "pending";
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         json requests = json::array();
 
         for (const Row &row : database.query("SELECT id, email, display_name, google_id IS NOT NULL, status, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), "
@@ -117,12 +117,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
-        if (!anteiku::auth::is_json(request) || !body.is_object() || !is_uuid(text_field(body, "id")))
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !is_uuid(text_field(body, "id")))
         {
             return error_response(400, "invalid_request");
         }
@@ -134,7 +134,7 @@ namespace
             return error_response(400, "invalid_decision");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto rows = database.query("SELECT email, display_name, password_hash, google_id, status FROM pre_registrations WHERE id = $1", {text_field(body, "id")});
 
         if (rows.empty())
@@ -154,7 +154,7 @@ namespace
 
             // The password stays, the admin can still change its mind and let it in later
             database.query("UPDATE pre_registrations SET status = 'rejected', decided_at = now() WHERE id = $1", {text_field(body, "id")});
-            anteiku::mail::send(database, *row[0], anteiku::mail::templates::kPreRejected, {{"name", *row[1]}});
+            ansekai::mail::send(database, *row[0], ansekai::mail::templates::kPreRejected, {{"name", *row[1]}});
 
             return {.body = "{}"};
         }
@@ -166,9 +166,9 @@ namespace
 
         if (row[3])
         {
-            anteiku::auth::User user;
+            ansekai::auth::User user;
 
-            if (anteiku::auth::google_user(database, *row[3], *row[0], *row[1], user) == anteiku::auth::GoogleLogin::EmailTaken)
+            if (ansekai::auth::google_user(database, *row[3], *row[0], *row[1], user) == ansekai::auth::GoogleLogin::EmailTaken)
             {
                 return error_response(409, "email_taken");
             }
@@ -195,7 +195,7 @@ namespace
         }
 
         database.query("UPDATE pre_registrations SET status = 'approved', password_hash = NULL, decided_at = now() WHERE id = $1", {text_field(body, "id")});
-        anteiku::mail::send(database, *row[0], anteiku::mail::templates::kPreApproved, {{"name", *row[1]}});
+        ansekai::mail::send(database, *row[0], ansekai::mail::templates::kPreApproved, {{"name", *row[1]}});
 
         return {.body = "{}"};
     }
@@ -204,7 +204,7 @@ namespace
 /**
  * Leave a request instead of making an account
  */
-Response anteiku::site::pre_register(Database &database, const std::string &email, const std::string &display_name, const std::string &password)
+Response ansekai::site::pre_register(Database &database, const std::string &email, const std::string &display_name, const std::string &password)
 {
     if (!database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
     {
@@ -221,8 +221,8 @@ Response anteiku::site::pre_register(Database &database, const std::string &emai
     // Asking again while it waits only takes the newer name and password, an account that was deleted after approval may ask again
     database.query("INSERT INTO pre_registrations (email, display_name, password_hash) VALUES ($1, $2, $3) "
                    "ON CONFLICT (email) DO UPDATE SET display_name = $2, password_hash = $3, status = 'pending', created_at = now(), decided_at = NULL",
-                   {email, display_name, anteiku::auth::hash_password(password)});
-    anteiku::mail::send(database, email, anteiku::mail::templates::kPreRegistered, {{"name", display_name}});
+                   {email, display_name, ansekai::auth::hash_password(password)});
+    ansekai::mail::send(database, email, ansekai::mail::templates::kPreRegistered, {{"name", display_name}});
 
     return waiting(email);
 }
@@ -230,7 +230,7 @@ Response anteiku::site::pre_register(Database &database, const std::string &emai
 /**
  * Leave a request for someone who came with Google
  */
-std::string anteiku::site::pre_register_google(Database &database, const std::string &google_id, const std::string &email, const std::string &display_name)
+std::string ansekai::site::pre_register_google(Database &database, const std::string &google_id, const std::string &email, const std::string &display_name)
 {
     auto rows = database.query("SELECT status FROM pre_registrations WHERE email = $1 OR google_id = $2", {email, google_id});
 
@@ -242,7 +242,7 @@ std::string anteiku::site::pre_register_google(Database &database, const std::st
     database.query("INSERT INTO pre_registrations (email, display_name, google_id) VALUES ($1, $2, $3) "
                    "ON CONFLICT (email) DO UPDATE SET display_name = $2, google_id = $3, status = 'pending', decided_at = NULL",
                    {email, display_name, google_id});
-    anteiku::mail::send(database, email, anteiku::mail::templates::kPreRegistered, {{"name", display_name}});
+    ansekai::mail::send(database, email, ansekai::mail::templates::kPreRegistered, {{"name", display_name}});
 
     return "pending";
 }
@@ -250,7 +250,7 @@ std::string anteiku::site::pre_register_google(Database &database, const std::st
 /**
  * Where a request stands
  */
-std::string anteiku::site::pre_registration_state(Database &database, const std::string &email, const std::string &password)
+std::string ansekai::site::pre_registration_state(Database &database, const std::string &email, const std::string &password)
 {
     auto rows = database.query("SELECT status, password_hash FROM pre_registrations WHERE email = $1 AND status <> 'approved'", {email});
 
@@ -260,7 +260,7 @@ std::string anteiku::site::pre_registration_state(Database &database, const std:
     }
 
     // Only the one who asked learns about it, a wrong password learns nothing
-    if (!rows.front()[1] || !anteiku::auth::verify_password(password, *rows.front()[1]))
+    if (!rows.front()[1] || !ansekai::auth::verify_password(password, *rows.front()[1]))
     {
         return "";
     }
@@ -271,7 +271,7 @@ std::string anteiku::site::pre_registration_state(Database &database, const std:
 /**
  * Add the routes of the pre-registrations
  */
-void anteiku::site::add_pre_registration_routes(Router &router)
+void ansekai::site::add_pre_registration_routes(Router &router)
 {
     router.add("GET", "/api/admin/pre-registrations", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/pre-registrations/decide", [](const Request &request) { return decide(request); }, RouteMode::Blocking);

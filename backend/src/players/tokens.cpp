@@ -1,4 +1,4 @@
-#include "anteiku/players/tokens.hpp"
+#include "ansekai/players/tokens.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
@@ -19,9 +19,9 @@
 /**
  * Usings
  */
-using anteiku::players::TokenCheck;
-using anteiku::players::TokenClaims;
-using anteiku::players::TokenKeys;
+using ansekai::players::TokenCheck;
+using ansekai::players::TokenClaims;
+using ansekai::players::TokenKeys;
 using json = nlohmann::json;
 
 /**
@@ -30,7 +30,7 @@ using json = nlohmann::json;
 constexpr std::size_t kSecretSize = 32;
 constexpr std::size_t kEdKeySize = 32;
 constexpr std::size_t kEdSignatureSize = 64;
-constexpr const char *kIssuer = "anteiku";
+constexpr const char *kIssuer = "ansekai";
 constexpr std::string_view kPasetoHeader = "v4.public.";
 constexpr std::array<std::string_view, 4> kTypes = {"opaque", "jwt_hs256", "jwt_eddsa", "paseto_v4_public"};
 
@@ -258,7 +258,7 @@ namespace
 /**
  * Make the keys of a game
  */
-TokenKeys anteiku::players::make_token_keys()
+TokenKeys ansekai::players::make_token_keys()
 {
     TokenKeys keys;
 
@@ -291,7 +291,7 @@ TokenKeys anteiku::players::make_token_keys()
 /**
  * Is the text a token type
  */
-bool anteiku::players::known_token_type(std::string_view type)
+bool ansekai::players::known_token_type(std::string_view type)
 {
     return std::ranges::contains(kTypes, type);
 }
@@ -299,7 +299,7 @@ bool anteiku::players::known_token_type(std::string_view type)
 /**
  * Make a signed token
  */
-std::string anteiku::players::issue_token(std::string_view type, const TokenKeys &keys, const TokenClaims &claims)
+std::string ansekai::players::issue_token(std::string_view type, const TokenKeys &keys, const TokenClaims &claims)
 {
     json payload = {{"iss", kIssuer}, {"sub", claims.player_id}, {"aud", claims.game_id}, {"jti", claims.session_id}};
 
@@ -333,7 +333,7 @@ std::string anteiku::players::issue_token(std::string_view type, const TokenKeys
 /**
  * Does the text look like a signed token
  */
-bool anteiku::players::signed_token(std::string_view token)
+bool ansekai::players::signed_token(std::string_view token)
 {
     return token.contains('.');
 }
@@ -341,7 +341,7 @@ bool anteiku::players::signed_token(std::string_view token)
 /**
  * Check a signed token of any type
  */
-TokenCheck anteiku::players::check_token(std::string_view token, const TokenKeys &keys, std::string_view game_id, int64_t now)
+TokenCheck ansekai::players::check_token(std::string_view token, const TokenKeys &keys, std::string_view game_id, int64_t now)
 {
     return token.starts_with(kPasetoHeader) ? check_paseto(token, keys, game_id, now) : check_jwt(token, keys, game_id, now);
 }

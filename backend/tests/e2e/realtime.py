@@ -44,7 +44,7 @@ def test_realtime():
     other_game = json.loads(create_game(owner, "Other Live")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
     other_key = game_detail(owner, other_game)["apiKey"]
-    key = {"X-Anteiku-Key": game_key}
+    key = {"X-Ansekai-Key": game_key}
     check(game_detail(owner, game_id)["modules"]["realtime"]["settings"] == {}, "realtime has its settings")
 
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for live tests")
@@ -69,7 +69,7 @@ def test_realtime():
     check(live("get", {"path": "a b"})[0] == 400, "a path has no spaces")
     check(live("get", {"path": "x" * 257})[0] == 400, "a path has a size")
     check(live("get", {"path": "/".join("x" * 17)})[0] == 400, "a path has a depth")
-    check(call("POST", "/api/realtime/get", {"path": "a"}, extra={"X-Anteiku-Key": "wrong"})[0] == 401, "a wrong key")
+    check(call("POST", "/api/realtime/get", {"path": "a"}, extra={"X-Ansekai-Key": "wrong"})[0] == 401, "a wrong key")
     check(call("POST", "/api/game/realtime/set", {"gameId": game_id, "path": "a", "value": 1}, cookie=stranger)[0] == 404, "the game of someone else")
 
     check(panel("set", {"path": "config/version", "value": "1.0.0"})[0] == 200, "the panel writes")
@@ -243,7 +243,7 @@ def test_realtime():
 
     module = {"gameId": game_id, "module": "realtime", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
     check(call("POST", "/api/game/module", {**module, "mode": "websocket"}, cookie=owner)[0] == 200, "realtime wants a socket")
-    check(call("POST", "/api/realtime/get", {"path": "config/version"}, extra=key)[1]["X-Anteiku-Protocol"] == "websocket", "http names the socket")
+    check(call("POST", "/api/realtime/get", {"path": "config/version"}, extra=key)[1]["X-Ansekai-Protocol"] == "websocket", "http names the socket")
     check("protocol" not in safe.call("realtime.get", {"path": "config/version"}), "a socket is the right road now")
 
     # A client that lost its access stops hearing

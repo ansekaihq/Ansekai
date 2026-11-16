@@ -1,6 +1,6 @@
-#include "anteiku/site/site.hpp"
+#include "ansekai/site/site.hpp"
 
-#include "anteiku/auth/routes.hpp"
+#include "ansekai/auth/routes.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -12,13 +12,13 @@
 /**
  * Usings
  */
-using anteiku::db::DatabaseError;
-using anteiku::db::Row;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
+using ansekai::db::DatabaseError;
+using ansekai::db::Row;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
 using json = nlohmann::json;
 
 /**
@@ -31,8 +31,8 @@ constexpr std::size_t kMaxBody = 120 * 1024; // A long page with tables and code
 constexpr int kMaxDocs = 500;
 constexpr int kStep = 10; // Positions leave room between documents, a new one goes between two without moving the rest
 
-#define ANTEIKU_DOC_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
-#define ANTEIKU_DOC_COLUMNS "id, slug, title, section, position, published, " ANTEIKU_DOC_TIME("updated_at")
+#define ANSEKAI_DOC_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+#define ANSEKAI_DOC_COLUMNS "id, slug, title, section, position, published, " ANSEKAI_DOC_TIME("updated_at")
 
 namespace
 {
@@ -84,7 +84,7 @@ namespace
     {
         json docs = json::array();
 
-        for (const Row &row : anteiku::db::thread_connection().query("SELECT " ANTEIKU_DOC_COLUMNS " FROM docs WHERE published ORDER BY position, title"))
+        for (const Row &row : ansekai::db::thread_connection().query("SELECT " ANSEKAI_DOC_COLUMNS " FROM docs WHERE published ORDER BY position, title"))
         {
             json doc = summary_json(row);
 
@@ -98,7 +98,7 @@ namespace
 
     Response public_page(const Request &request)
     {
-        auto rows = anteiku::db::thread_connection().query("SELECT " ANTEIKU_DOC_COLUMNS ", body FROM docs WHERE slug = $1 AND published", {request.query_value("slug")});
+        auto rows = ansekai::db::thread_connection().query("SELECT " ANSEKAI_DOC_COLUMNS ", body FROM docs WHERE slug = $1 AND published", {request.query_value("slug")});
 
         if (rows.empty())
         {
@@ -116,14 +116,14 @@ namespace
 
     Response admin_list(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json docs = json::array();
 
-        for (const Row &row : anteiku::db::thread_connection().query("SELECT " ANTEIKU_DOC_COLUMNS " FROM docs ORDER BY position, title"))
+        for (const Row &row : ansekai::db::thread_connection().query("SELECT " ANSEKAI_DOC_COLUMNS " FROM docs ORDER BY position, title"))
         {
             docs.push_back(summary_json(row));
         }
@@ -135,12 +135,12 @@ namespace
     {
         std::string id = request.query_value("id");
 
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
-        auto rows = is_uuid(id) ? anteiku::db::thread_connection().query("SELECT " ANTEIKU_DOC_COLUMNS ", body FROM docs WHERE id = $1", {id}) : anteiku::db::Rows{};
+        auto rows = is_uuid(id) ? ansekai::db::thread_connection().query("SELECT " ANSEKAI_DOC_COLUMNS ", body FROM docs WHERE id = $1", {id}) : ansekai::db::Rows{};
 
         if (rows.empty())
         {
@@ -159,17 +159,17 @@ namespace
     {
         body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        if (needs_doc && (!is_uuid(text_field(body, "id")) || anteiku::db::thread_connection().query("SELECT 1 FROM docs WHERE id = $1", {text_field(body, "id")}).empty()))
+        if (needs_doc && (!is_uuid(text_field(body, "id")) || ansekai::db::thread_connection().query("SELECT 1 FROM docs WHERE id = $1", {text_field(body, "id")}).empty()))
         {
             return error_response(404, "doc_not_found");
         }
@@ -216,7 +216,7 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         if (std::stoi(*database.query("SELECT count(*) FROM docs").front()[0]) >= kMaxDocs)
         {
@@ -279,7 +279,7 @@ namespace
 
         try
         {
-            anteiku::db::thread_connection().query("UPDATE docs SET slug = $2, title = $3, section = $4, body = $5, published = $6, updated_at = now() WHERE id = $1",
+            ansekai::db::thread_connection().query("UPDATE docs SET slug = $2, title = $3, section = $4, body = $5, published = $6, updated_at = now() WHERE id = $1",
                                                    {text_field(body, "id"), slug, title, section, text, published->get<bool>() ? "true" : "false"});
         }
         catch (const DatabaseError &error)
@@ -312,8 +312,8 @@ namespace
             return error_response(400, "invalid_direction");
         }
 
-        auto &database = anteiku::db::thread_connection();
-        anteiku::db::Transaction transaction(database);
+        auto &database = ansekai::db::thread_connection();
+        ansekai::db::Transaction transaction(database);
         auto rows = database.query("SELECT id FROM docs ORDER BY position, created_at");
         std::vector<std::string> order;
 
@@ -353,7 +353,7 @@ namespace
             return *stop;
         }
 
-        anteiku::db::thread_connection().query("DELETE FROM docs WHERE id = $1", {text_field(body, "id")});
+        ansekai::db::thread_connection().query("DELETE FROM docs WHERE id = $1", {text_field(body, "id")});
 
         return {.body = "{}"};
     }
@@ -362,7 +362,7 @@ namespace
 /**
  * Add the routes of the docs
  */
-void anteiku::site::add_doc_routes(Router &router)
+void ansekai::site::add_doc_routes(Router &router)
 {
     router.add("GET", "/api/docs", [](const Request &request) { return public_list(request); }, RouteMode::Blocking);
     router.add("GET", "/api/docs/page", [](const Request &request) { return public_page(request); }, RouteMode::Blocking);

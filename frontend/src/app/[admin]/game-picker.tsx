@@ -19,7 +19,7 @@ export function GamePicker({ label, value, words, onChange }: { label: string; v
   useEffect(() => {
     let alive = true;
 
-    fetch("/api/admin/games", { headers: { "X-Anteiku-Admin": adminPath }, cache: "no-store" })
+    fetch("/api/admin/games", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" })
       .then((response) => (response.ok ? (response.json() as Promise<{ games: { id: string; name: string }[] }>) : { games: [] }))
       .then((answer) => alive && setGames(answer.games))
       .catch(() => alive && setGames([]));

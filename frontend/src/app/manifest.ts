@@ -3,8 +3,8 @@ import type { MetadataRoute } from "next";
 // What a phone shows when the panel is added to its home screen
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Anteiku",
-    short_name: "Anteiku",
+    name: "Ansekai",
+    short_name: "Ansekai",
     description: "Backend for multiplayer games",
     start_url: "/dashboard",
     display: "standalone",

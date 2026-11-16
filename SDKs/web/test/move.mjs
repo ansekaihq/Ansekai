@@ -18,32 +18,32 @@ async function setMode(mode) {
   assert.equal(response.status, 200);
 }
 
-const anteiku = createClient({ url, gameKey });
+const ansekai = createClient({ url, gameKey });
 
-await anteiku.auth.register(email, password);
-assert.equal(anteiku.protocol, "http");
-console.log("start", anteiku.protocol);
+await ansekai.auth.register(email, password);
+assert.equal(ansekai.protocol, "http");
+console.log("start", ansekai.protocol);
 
 for (const mode of ["udp", "tcp", "udp", "http"]) {
   await setMode(mode);
-  await anteiku.auth.me();
-  await anteiku.auth.token();
-  assert.equal(anteiku.preferredProtocol, mode);
-  assert.equal((await anteiku.auth.me()).email, email);
-  assert.equal(anteiku.protocol, mode);
-  console.log("moved to", anteiku.protocol);
+  await ansekai.auth.me();
+  await ansekai.auth.token();
+  assert.equal(ansekai.preferredProtocol, mode);
+  assert.equal((await ansekai.auth.me()).email, email);
+  assert.equal(ansekai.protocol, mode);
+  console.log("moved to", ansekai.protocol);
 }
 
 await setMode("udp");
-await anteiku.auth.me();
-await anteiku.auth.me();
-assert.equal(anteiku.protocol, "udp");
-await assert.rejects(anteiku.auth.login(email, "wrong password"), { code: "invalid_credentials" });
-assert.equal((await anteiku.auth.login(email, password)).email, email);
-await anteiku.auth.logout();
-assert.equal(await anteiku.auth.me(), null);
+await ansekai.auth.me();
+await ansekai.auth.me();
+assert.equal(ansekai.protocol, "udp");
+await assert.rejects(ansekai.auth.login(email, "wrong password"), { code: "invalid_credentials" });
+assert.equal((await ansekai.auth.login(email, password)).email, email);
+await ansekai.auth.logout();
+assert.equal(await ansekai.auth.me(), null);
 console.log("errors and logout work on udp");
 
-anteiku.close();
-assert.equal(anteiku.protocol, "http");
+ansekai.close();
+assert.equal(ansekai.protocol, "http");
 console.log("ok");

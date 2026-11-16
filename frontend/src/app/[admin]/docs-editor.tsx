@@ -17,7 +17,7 @@ type Doc = DocSummary & { body: string };
 type View = "write" | "split" | "preview";
 
 // Where the docs site runs, the link of a page opens it there
-const docsUrl = (process.env.NEXT_PUBLIC_TAKATSUKI_URL ?? "http://localhost:3001").replace(/\/+$/, "");
+const docsUrl = (process.env.NEXT_PUBLIC_DOCS_URL ?? "http://localhost:3001").replace(/\/+$/, "");
 
 // The address of a new page follows its title until it is changed by hand
 function slugOf(title: string) {
@@ -69,7 +69,7 @@ export function DocsEditor({ adminPath, words, language }: { adminPath: string; 
   const [asking, setAsking] = useState<"delete" | "leave" | null>(null);
   const [draft, setDraft] = useState({ title: "", slug: "", section: "", typed: false });
   const modal = useRef<HTMLDialogElement>(null);
-  const headers = useMemo(() => ({ "X-Anteiku-Admin": adminPath }), [adminPath]);
+  const headers = useMemo(() => ({ "X-Ansekai-Admin": adminPath }), [adminPath]);
 
   const loadList = useCallback(async () => {
     const response = await fetch("/api/admin/docs", { headers, cache: "no-store" });

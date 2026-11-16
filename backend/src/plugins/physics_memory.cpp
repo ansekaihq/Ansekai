@@ -1,4 +1,4 @@
-#include "anteiku/plugins/physics.hpp"
+#include "ansekai/plugins/physics.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -8,8 +8,8 @@
 /**
  * Usings
  */
-using anteiku::plugins::physics::Host;
-using anteiku::plugins::physics::Paying;
+using ansekai::plugins::physics::Host;
+using ansekai::plugins::physics::Paying;
 
 namespace
 {
@@ -43,7 +43,7 @@ Paying::~Paying()
 /**
  * Get a block for a physics engine
  */
-void *anteiku::plugins::physics::allocate(std::size_t size, std::size_t alignment)
+void *ansekai::plugins::physics::allocate(std::size_t size, std::size_t alignment)
 {
     alignment = std::max<std::size_t>(alignment, alignof(Header));
 
@@ -74,7 +74,7 @@ void *anteiku::plugins::physics::allocate(std::size_t size, std::size_t alignmen
 /**
  * Give a block back
  */
-void anteiku::plugins::physics::release(void *block)
+void ansekai::plugins::physics::release(void *block)
 {
     if (block == nullptr)
     {

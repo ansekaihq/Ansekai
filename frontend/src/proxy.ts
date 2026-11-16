@@ -13,7 +13,7 @@ const adminPages = new Set(["setup", "landing", "docs", "network", "users", "pre
 
 // Decides before any page renders: setup first, then who may see the site at all
 export async function proxy(request: NextRequest) {
-  const site = await fetchSite(request.headers.get("x-anteiku-client"));
+  const site = await fetchSite(request.headers.get("x-ansekai-client"));
   const path = request.nextUrl.pathname;
 
   // A server that isn't set up shows nothing to the internet, this machine goes to the setup
@@ -47,7 +47,7 @@ export async function proxy(request: NextRequest) {
 
   // The admin side has its home and a few pages below it, all behind the same check
   if (parts.length >= 1 && !pages.has(parts[0]) && (parts.length === 1 || (parts.length === 2 && adminPages.has(parts[1])))) {
-    const state = await adminState(parts[0], request.headers.get("cookie") ?? "", request.headers.get("x-anteiku-client"));
+    const state = await adminState(parts[0], request.headers.get("cookie") ?? "", request.headers.get("x-ansekai-client"));
 
     if (!state) {
       return NextResponse.rewrite(new URL(missing, request.url), { status: 404 });

@@ -1,6 +1,6 @@
-#include "anteiku/rooms/matching.hpp"
+#include "ansekai/rooms/matching.hpp"
 
-#include "anteiku/rooms/rooms.hpp"
+#include "ansekai/rooms/rooms.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -13,7 +13,7 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
+using ansekai::db::Database;
 using Clock = std::chrono::steady_clock;
 
 /**
@@ -64,7 +64,7 @@ namespace
 /**
  * Put a player in line
  */
-std::expected<std::string, std::string> anteiku::rooms::matching::enter(Database &database, const std::string &game_id, const std::string &player_id,
+std::expected<std::string, std::string> ansekai::rooms::matching::enter(Database &database, const std::string &game_id, const std::string &player_id,
                                                                         const std::string &template_name, const std::string &region)
 {
     auto rows = database.query("SELECT live_version FROM room_templates WHERE game_id = $1 AND name = $2", {game_id, template_name});
@@ -108,7 +108,7 @@ std::expected<std::string, std::string> anteiku::rooms::matching::enter(Database
 /**
  * Take a player out of line
  */
-bool anteiku::rooms::matching::leave(const std::string &game_id, const std::string &player_id)
+bool ansekai::rooms::matching::leave(const std::string &game_id, const std::string &player_id)
 {
     std::scoped_lock lock(mutex);
     bool was = waiting_players.contains({game_id, player_id});
@@ -121,7 +121,7 @@ bool anteiku::rooms::matching::leave(const std::string &game_id, const std::stri
 /**
  * Is the player in line
  */
-bool anteiku::rooms::matching::waiting(const std::string &game_id, const std::string &player_id)
+bool ansekai::rooms::matching::waiting(const std::string &game_id, const std::string &player_id)
 {
     std::scoped_lock lock(mutex);
 
@@ -131,7 +131,7 @@ bool anteiku::rooms::matching::waiting(const std::string &game_id, const std::st
 /**
  * Open the rooms that are ready
  */
-void anteiku::rooms::matching::run(Database &database)
+void ansekai::rooms::matching::run(Database &database)
 {
     struct Group
     {
@@ -208,7 +208,7 @@ void anteiku::rooms::matching::run(Database &database)
     for (const Group &group : ready)
     {
         auto &[game_id, template_name, region] = group.key;
-        anteiku::rooms::Options options;
+        ansekai::rooms::Options options;
 
         for (const Waiting &entry : group.players)
         {

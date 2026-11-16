@@ -1,4 +1,4 @@
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import type { SessionStorage } from "./storage.js";
 import type { Call, Connection } from "./transport.js";
 
@@ -29,7 +29,7 @@ export class Auth {
   constructor(connection: Connection, gameKey: string, storage: SessionStorage) {
     this.connection = connection;
     this.storage = storage;
-    this.storageKey = `anteiku.${gameKey}.session`;
+    this.storageKey = `ansekai.${gameKey}.session`;
   }
 
   // Create a player and sign them in
@@ -87,7 +87,7 @@ export class Auth {
 
       return answer.player;
     } catch (error) {
-      if (error instanceof AnteikuError && (error.code === "not_signed_in" || error.code === "token_expired")) {
+      if (error instanceof AnsekaiError && (error.code === "not_signed_in" || error.code === "token_expired")) {
         await this.finish();
 
         if (error.code === "not_signed_in") {
@@ -121,13 +121,13 @@ export class Auth {
     const token = await this.token();
 
     if (!token && needsPlayer) {
-      throw new AnteikuError("not_signed_in");
+      throw new AnsekaiError("not_signed_in");
     }
 
     try {
       return await this.connection.send({ method, params, token: token ?? undefined, ...road });
     } catch (error) {
-      if (error instanceof AnteikuError && (error.code === "not_signed_in" || error.code === "token_expired")) {
+      if (error instanceof AnsekaiError && (error.code === "not_signed_in" || error.code === "token_expired")) {
         await this.finish();
       }
 

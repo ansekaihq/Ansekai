@@ -8,7 +8,7 @@ import { plans } from "@/lib/site-data";
 import { CheckoutForm } from "./checkout-form";
 
 export const metadata: Metadata = {
-  title: "Checkout · Anteiku",
+  title: "Checkout · Ansekai",
 };
 
 async function Checkout({ searchParams }: { searchParams: Promise<{ plan?: string }> }) {

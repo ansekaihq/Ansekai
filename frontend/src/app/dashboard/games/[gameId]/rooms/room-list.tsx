@@ -210,7 +210,7 @@ export function RoomList({ gameId }: { gameId: string }) {
         </div>
 
         {open.length === 0 ? (
-          <p className={styles.hint}>{published.length === 0 ? "Publish a template, then open rooms here, from Luau with anteiku.rooms.create or let players join them." : "No room is open now. Luau opens them with anteiku.rooms.create, or open one here."}</p>
+          <p className={styles.hint}>{published.length === 0 ? "Publish a template, then open rooms here, from Luau with ansekai.rooms.create or let players join them." : "No room is open now. Luau opens them with ansekai.rooms.create, or open one here."}</p>
         ) : (
           <ul className={styles.roomList} aria-label="Open rooms">
             {open.map((room) => (
@@ -358,7 +358,7 @@ export function RoomList({ gameId }: { gameId: string }) {
         </div>
 
         {shownLogs.length === 0 ? (
-          <p className={styles.logEmpty}>{onlyErrors ? "No errors, nice." : "Opens, closes, errors and anteiku.log lines of rooms show up here."}</p>
+          <p className={styles.logEmpty}>{onlyErrors ? "No errors, nice." : "Opens, closes, errors and ansekai.log lines of rooms show up here."}</p>
         ) : (
           <ul className={styles.logList}>
             {shownLogs.map((line, index) => (
@@ -440,7 +440,7 @@ export function RoomList({ gameId }: { gameId: string }) {
             value={lifetime}
             onChange={(event) => setLifetime(event.target.value)}
           />
-          <textarea aria-label="Data" rows={3} spellCheck={false} placeholder='Data as JSON, the room reads it as anteiku.room.data: { "map": "docks" }' value={data} onChange={(event) => setData(event.target.value)} />
+          <textarea aria-label="Data" rows={3} spellCheck={false} placeholder='Data as JSON, the room reads it as ansekai.room.data: { "map": "docks" }' value={data} onChange={(event) => setData(event.target.value)} />
 
           {problem && <p className={styles.error}>{problem}</p>}
 

@@ -47,8 +47,8 @@ def test_tokens():
     game_id = json.loads(create_game(owner, "Token Game")[2])["game"]["id"]
     other_id = json.loads(create_game(owner, "Other Token Game")[2])["game"]["id"]
     detail = game_detail(owner, game_id)
-    key = {"X-Anteiku-Key": detail["apiKey"]}
-    other_key = {"X-Anteiku-Key": game_detail(owner, other_id)["apiKey"]}
+    key = {"X-Ansekai-Key": detail["apiKey"]}
+    other_key = {"X-Ansekai-Key": game_detail(owner, other_id)["apiKey"]}
     account = {"email": "tokens@example.com", "password": "a good password"}
     settings = detail["modules"]["auth"]["token"]
 
@@ -119,7 +119,7 @@ def test_tokens():
 
         session = login()
         claims = verify(session["token"])
-        check(claims["sub"] == session["player"]["id"] and claims["aud"] == game_id and claims["iss"] == "anteiku", f"{type} claims")
+        check(claims["sub"] == session["player"]["id"] and claims["aud"] == game_id and claims["iss"] == "ansekai", f"{type} claims")
         check(me(session["token"])[0] == 200, f"{type} works")
         check(me(session["token"], other_key)[0] == 401, f"{type} stays in its game")
 
@@ -182,7 +182,7 @@ def test_guests():
     owner = new_account("guest.owner@example.com")
     game_id = json.loads(create_game(owner, "Guest Game")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
-    key = {"X-Anteiku-Key": game_key}
+    key = {"X-Ansekai-Key": game_key}
 
     def method(name, enabled):
         check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": name, "enabled": enabled}, cookie=owner)[0] == 200, f"{name} {enabled}")
@@ -249,7 +249,7 @@ def test_player_list():
     owner = new_account("list.owner@example.com")
     stranger = new_account("list.stranger@example.com")
     game_id = json.loads(create_game(owner, "List Game")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     path = f"/api/game/players?id={game_id}"
     password = "a good password"
 
@@ -312,7 +312,7 @@ def test_player_actions():
     check(give_plan(owner, "live") == 200, "plan for action tests")
     game_id = json.loads(create_game(owner, "Action Game")[2])["game"]["id"]
     other_id = json.loads(create_game(owner, "Other Action")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     password = "a good password"
     account = {"email": "acted@example.com", "password": password}
 
@@ -362,8 +362,8 @@ def test_player_data():
     check(give_plan(owner, "live") == 200, "plan for data tests")
     game_id = json.loads(create_game(owner, "Data Game")[2])["game"]["id"]
     other_game = json.loads(create_game(owner, "Other Data")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
-    other_key = {"X-Anteiku-Key": game_detail(owner, other_game)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    other_key = {"X-Ansekai-Key": game_detail(owner, other_game)["apiKey"]}
     settings = game_detail(owner, game_id)["modules"]["data"]
     check(settings["sdkAccess"] is True and settings["settings"] == {}, "data starts open and private")
 
@@ -507,8 +507,8 @@ def test_player_data():
     # The same calls over UDP, the connection of data doesn't move auth
     check(call("POST", "/api/game/module", {**module, "mode": "udp", "delivery": "reliable_unordered"}, cookie=owner)[0] == 200, "data on udp")
     status, headers, _ = call("POST", "/api/data/get", {"key": "gold"}, extra=alice)
-    check(status == 200 and headers["X-Anteiku-Protocol"] == "udp", "http names the road of data")
-    check("X-Anteiku-Protocol" not in call("GET", "/api/players/me", extra=alice)[1], "auth keeps its own road")
+    check(status == 200 and headers["X-Ansekai-Protocol"] == "udp", "http names the road of data")
+    check("X-Ansekai-Protocol" not in call("GET", "/api/players/me", extra=alice)[1], "auth keeps its own road")
 
     session = open_link(key, {"module": "data"})
     token = alice["Authorization"].split(" ")[1]

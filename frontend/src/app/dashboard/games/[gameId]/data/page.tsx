@@ -9,7 +9,7 @@ import { DataBrowser } from "./data-browser";
 import { DataSettings } from "./data-settings";
 
 export const metadata: Metadata = {
-  title: "Player Data · Anteiku",
+  title: "Player Data · Ansekai",
 };
 
 async function Data({ params }: { params: Promise<{ gameId: string }> }) {

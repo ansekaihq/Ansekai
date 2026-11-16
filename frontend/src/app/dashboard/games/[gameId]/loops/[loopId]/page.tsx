@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { LoopEditor } from "./loop-editor";
 
 export const metadata: Metadata = {
-  title: "Loop · Anteiku",
+  title: "Loop · Ansekai",
 };
 
 async function Editor({ params }: { params: Promise<{ gameId: string; loopId: string }> }) {

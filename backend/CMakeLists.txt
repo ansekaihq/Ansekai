@@ -1,30 +1,30 @@
 cmake_minimum_required(VERSION 3.25)
-project(anteiku VERSION 0.1.0 LANGUAGES CXX)
+project(ansekai VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Kagune lives next to this repository
-set(KAGUNE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Kagune" CACHE PATH "Path of the Kagune source")
+# Tsunagi lives next to this repository
+set(TSUNAGI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Tsunagi" CACHE PATH "Path of the Tsunagi source")
 
-# Kagune leaves this choice to the project that uses it
+# Tsunagi leaves this choice to the project that uses it
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 
-# Sanitizers must reach this project too, or it can't link with a sanitized Kagune
-option(KAGUNE_SANITIZE "Build with address and undefined behavior sanitizers" OFF)
-if(KAGUNE_SANITIZE)
+# Sanitizers must reach this project too, or it can't link with a sanitized Tsunagi
+option(TSUNAGI_SANITIZE "Build with address and undefined behavior sanitizers" OFF)
+if(TSUNAGI_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_subdirectory(${KAGUNE_DIR} kagune)
+add_subdirectory(${TSUNAGI_DIR} tsunagi)
 
-# Files of the Storage module live in Kakuhou, it sits next to Kagune and uses the same loops
+# Files of the Storage module live in Kura, it sits next to Tsunagi and uses the same loops
 # The sanitizer options above reach it too
-set(KAKUHOU_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Kakuhou" CACHE PATH "Path of the Kakuhou source")
-add_subdirectory(${KAKUHOU_DIR} kakuhou)
+set(KURA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Kura" CACHE PATH "Path of the Kura source")
+add_subdirectory(${KURA_DIR} kura)
 
-file(GLOB_RECURSE ANTEIKU_SOURCES CONFIGURE_DEPENDS src/*.cpp) # Find the all sources
-list(REMOVE_ITEM ANTEIKU_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
+file(GLOB_RECURSE ANSEKAI_SOURCES CONFIGURE_DEPENDS src/*.cpp) # Find the all sources
+list(REMOVE_ITEM ANSEKAI_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3.2 REQUIRED) # Argon2 comes with 3.2
@@ -90,19 +90,19 @@ FetchContent_MakeAvailable(box2d)
 # Box2D keeps every world of the process in one array, 128 by default would be every loop of a busy server
 target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=1024)
 
-add_library(anteiku_core STATIC ${ANTEIKU_SOURCES})
+add_library(ansekai_core STATIC ${ANSEKAI_SOURCES})
 
-target_include_directories(anteiku_core PUBLIC include)
-target_link_libraries(anteiku_core PUBLIC kagune kakuhou Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d)
-target_compile_options(anteiku_core PRIVATE -Wall -Wextra)
-target_compile_definitions(anteiku_core PRIVATE ANTEIKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_definitions(anteiku_core PUBLIC ANTEIKU_VERSION="${PROJECT_VERSION}") # Members tell each other which build they run
+target_include_directories(ansekai_core PUBLIC include)
+target_link_libraries(ansekai_core PUBLIC tsunagi kura Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d)
+target_compile_options(ansekai_core PRIVATE -Wall -Wextra)
+target_compile_definitions(ansekai_core PRIVATE ANSEKAI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(ansekai_core PUBLIC ANSEKAI_VERSION="${PROJECT_VERSION}") # Members tell each other which build they run
 
-add_executable(anteiku src/main.cpp)
+add_executable(ansekai src/main.cpp)
 
-target_link_libraries(anteiku PRIVATE anteiku_core)
-target_compile_options(anteiku PRIVATE -Wall -Wextra)
-target_compile_definitions(anteiku PRIVATE ANTEIKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ansekai PRIVATE ansekai_core)
+target_compile_options(ansekai PRIVATE -Wall -Wextra)
+target_compile_definitions(ansekai PRIVATE ANSEKAI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 enable_testing()
 add_subdirectory(tests)

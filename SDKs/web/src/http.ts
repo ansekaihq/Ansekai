@@ -1,4 +1,4 @@
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import type { SessionStorage } from "./storage.js";
 import type { LiveProtocol, Protocol } from "./transport.js";
 
@@ -12,7 +12,7 @@ export type HttpOptions = {
   located?: Promise<void> | undefined;
 };
 
-const homeKey = (options: HttpOptions) => `anteiku.home.${options.gameKey}`;
+const homeKey = (options: HttpOptions) => `ansekai.home.${options.gameKey}`;
 
 // Every game lives on one server for life, the SDK asks once where and remembers it on the device
 export function locate(options: HttpOptions): Promise<void> {
@@ -26,7 +26,7 @@ export function locate(options: HttpOptions): Promise<void> {
 
     try {
       const response = await options.fetch(`${options.origin}/api/network/home`, {
-        headers: { "X-Anteiku-Key": options.gameKey },
+        headers: { "X-Ansekai-Key": options.gameKey },
         signal: AbortSignal.timeout(options.timeoutMs),
       });
       const body = response.ok ? ((await response.json()) as { home?: string }) : null;
@@ -90,7 +90,7 @@ export async function request<Result>(
 ): Promise<Result> {
   await locate(options);
 
-  const headers: Record<string, string> = { "X-Anteiku-Key": options.gameKey };
+  const headers: Record<string, string> = { "X-Ansekai-Key": options.gameKey };
 
   if (call.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -114,16 +114,16 @@ export async function request<Result>(
       return request(options, path, call, onProtocol, onLane, true);
     }
 
-    throw new AnteikuError(error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network_error");
+    throw new AnsekaiError(error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network_error");
   }
 
-  const protocol = response.headers.get("X-Anteiku-Protocol");
+  const protocol = response.headers.get("X-Ansekai-Protocol");
 
   if (protocol === "websocket" || protocol === "webtransport" || protocol === "tcp" || protocol === "udp") {
-    onProtocol?.(protocol, browserModes(response.headers.get("X-Anteiku-Browser")?.split(",")));
+    onProtocol?.(protocol, browserModes(response.headers.get("X-Ansekai-Browser")?.split(",")));
   }
 
-  const lane = response.headers.get("X-Anteiku-Lane");
+  const lane = response.headers.get("X-Ansekai-Lane");
 
   if (lane) {
     onLane?.(lane);
@@ -139,7 +139,7 @@ export async function request<Result>(
   }
 
   if (!response.ok) {
-    throw new AnteikuError(body?.error ?? "server_error", response.status, body?.retryAfter ?? 0);
+    throw new AnsekaiError(body?.error ?? "server_error", response.status, body?.retryAfter ?? 0);
   }
 
   return body as Result;

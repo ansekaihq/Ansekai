@@ -1,17 +1,17 @@
-#include "anteiku/plugins/routes.hpp"
+#include "ansekai/plugins/routes.hpp"
 
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/core/thread_pool.hpp"
-#include "anteiku/data/data.hpp"
-#include "anteiku/db/database.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/games/routes.hpp"
-#include "anteiku/logs/logs.hpp"
-#include "anteiku/players/routes.hpp"
-#include "anteiku/plugins/vm.hpp"
-#include "anteiku/realtime/routes.hpp"
-#include "anteiku/usage/cpu.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/core/thread_pool.hpp"
+#include "ansekai/data/data.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/games/routes.hpp"
+#include "ansekai/logs/logs.hpp"
+#include "ansekai/players/routes.hpp"
+#include "ansekai/plugins/vm.hpp"
+#include "ansekai/realtime/routes.hpp"
+#include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -27,21 +27,21 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::db::Row;
-using anteiku::db::Transaction;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::players::GameAccess;
-using anteiku::players::Player;
-using anteiku::players::SessionState;
-using anteiku::plugins::Handler;
-using anteiku::plugins::Outcome;
-using anteiku::plugins::RunResult;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::db::Row;
+using ansekai::db::Transaction;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::players::GameAccess;
+using ansekai::players::Player;
+using ansekai::players::SessionState;
+using ansekai::plugins::Handler;
+using ansekai::plugins::Outcome;
+using ansekai::plugins::RunResult;
 using json = nlohmann::json;
 
 /**
@@ -124,7 +124,7 @@ namespace
             return nullptr;
         }
 
-        auto compiled = anteiku::plugins::compile(*rows.front()[0]);
+        auto compiled = ansekai::plugins::compile(*rows.front()[0]);
 
         if (!compiled.error.empty())
         {
@@ -148,7 +148,7 @@ namespace
     // Goes in after the transaction, the logs of a failed run are the ones that matter
     void write_logs(Database &database, const std::string &game_id, const std::string &plugin, const RunResult &result)
     {
-        std::vector<anteiku::logs::Line> lines;
+        std::vector<ansekai::logs::Line> lines;
 
         for (const std::string &line : result.logs)
         {
@@ -162,7 +162,7 @@ namespace
 
         if (!lines.empty())
         {
-            anteiku::logs::write(database, "plugin", lines);
+            ansekai::logs::write(database, "plugin", lines);
         }
     }
 
@@ -170,15 +170,15 @@ namespace
     RunResult execute(const GameAccess &access, const std::string &plugin, const std::string &bytecode, std::string kind, std::string name, json params,
                       std::optional<std::string> player, bool dry)
     {
-        anteiku::usage::cpu::Scope cpu(access.game_id); // Jobs and hooks have no request around them
-        auto &database = anteiku::db::thread_connection();
+        ansekai::usage::cpu::Scope cpu(access.game_id); // Jobs and hooks have no request around them
+        auto &database = ansekai::db::thread_connection();
         RunResult result;
 
         {
             Transaction transaction(database);
-            anteiku::realtime::HeldChanges changes;
+            ansekai::realtime::HeldChanges changes;
 
-            result = anteiku::plugins::run({access, plugin, bytecode, std::move(kind), std::move(name), std::move(params), std::move(player)});
+            result = ansekai::plugins::run({access, plugin, bytecode, std::move(kind), std::move(name), std::move(params), std::move(player)});
 
             if (result.outcome == Outcome::Done && !dry)
             {
@@ -198,7 +198,7 @@ namespace
         if (!dry)
         {
             write_logs(database, access.game_id, plugin, result);
-            anteiku::usage::meter().add_run(access.game_id, result.outcome != Outcome::Done && result.outcome != Outcome::Failed, result.micros, result.cpu_micros, result.byte_seconds);
+            ansekai::usage::meter().add_run(access.game_id, result.outcome != Outcome::Done && result.outcome != Outcome::Failed, result.micros, result.cpu_micros, result.byte_seconds);
         }
 
         return result;
@@ -228,43 +228,43 @@ namespace
     {
         json params = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !params.is_object())
+        if (!ansekai::auth::is_json(request) || !params.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto access = anteiku::players::request_access(request, "plugins");
+        auto access = ansekai::players::request_access(request, "plugins");
 
         if (!access)
         {
             return error_response(401, "invalid_key");
         }
 
-        GameAccess effective = anteiku::plugins::call_access(*access, params);
-        std::string lane = anteiku::plugins::lane_of(effective);
+        GameAccess effective = ansekai::plugins::call_access(*access, params);
+        std::string lane = ansekai::plugins::lane_of(effective);
 
         // The client keeps the calls of a plugin with its own settings on their own road
         auto answer = [&effective, &lane](Response response)
         {
             if (!lane.empty())
             {
-                response.headers.emplace_back("X-Anteiku-Lane", lane);
+                response.headers.emplace_back("X-Ansekai-Lane", lane);
             }
 
-            return anteiku::players::name_protocol(std::move(response), effective);
+            return ansekai::players::name_protocol(std::move(response), effective);
         };
 
-        if (Response stop = anteiku::players::check_gate(effective, request.peer); stop.status != 0)
+        if (Response stop = ansekai::players::check_gate(effective, request.peer); stop.status != 0)
         {
             return answer(std::move(stop));
         }
 
-        return answer(anteiku::plugins::client_call(effective, "plugins.call", params, anteiku::players::request_token(request)));
+        return answer(ansekai::plugins::client_call(effective, "plugins.call", params, ansekai::players::request_token(request)));
     }
 
-    anteiku::core::ThreadPool &background()
+    ansekai::core::ThreadPool &background()
     {
-        static anteiku::core::ThreadPool pool(kBackgroundThreads, kBackgroundQueue);
+        static ansekai::core::ThreadPool pool(kBackgroundThreads, kBackgroundQueue);
 
         return pool;
     }
@@ -276,8 +276,8 @@ namespace
         {
             try
             {
-                auto &database = anteiku::db::thread_connection();
-                auto access = anteiku::players::find_access_by_id(database, game_id, "plugins");
+                auto &database = ansekai::db::thread_connection();
+                auto access = ansekai::players::find_access_by_id(database, game_id, "plugins");
                 auto bytecode = bytecode_of(database, target);
 
                 if (access && bytecode)
@@ -300,9 +300,9 @@ namespace
     // The panel: everything starts with the owner of the game
     std::optional<std::string> panel_game(const Request &request, const std::string &game_id)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
-        if (!user || !is_uuid(game_id) || !anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game_id))
+        if (!user || !is_uuid(game_id) || !ansekai::games::find_game(ansekai::db::thread_connection(), user->id, game_id))
         {
             return std::nullopt;
         }
@@ -331,7 +331,7 @@ namespace
         return plugin;
     }
 
-#define ANTEIKU_PLUGIN_COLUMNS "id, name, enabled, live_version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), own_settings"
+#define ANSEKAI_PLUGIN_COLUMNS "id, name, enabled, live_version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), own_settings"
 
     Response panel_list(const Request &request)
     {
@@ -342,17 +342,17 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         json plugins = json::array();
 
-        for (const Row &row : database.query("SELECT " ANTEIKU_PLUGIN_COLUMNS " FROM plugins WHERE game_id = $1 ORDER BY name", {*game}))
+        for (const Row &row : database.query("SELECT " ANSEKAI_PLUGIN_COLUMNS " FROM plugins WHERE game_id = $1 ORDER BY name", {*game}))
         {
             plugins.push_back(plugin_json(database, row));
         }
 
         json logs = json::array();
 
-        for (json line : anteiku::logs::recent(database, "plugin", *game))
+        for (json line : ansekai::logs::recent(database, "plugin", *game))
         {
             line["plugin"] = line["name"];
             line.erase("name");
@@ -372,8 +372,8 @@ namespace
             return error_response(404, "plugin_not_found");
         }
 
-        auto &database = anteiku::db::thread_connection();
-        auto rows = database.query("SELECT " ANTEIKU_PLUGIN_COLUMNS ", source FROM plugins WHERE id = $1 AND game_id = $2", {plugin_id, *game});
+        auto &database = ansekai::db::thread_connection();
+        auto rows = database.query("SELECT " ANSEKAI_PLUGIN_COLUMNS ", source FROM plugins WHERE id = $1 AND game_id = $2", {plugin_id, *game});
 
         if (rows.empty())
         {
@@ -387,7 +387,7 @@ namespace
 
         // A plugin that follows the module shows the settings of the module, so turning its own on starts from what is there
         plugin["webSdk"] = *database.query("SELECT 'web' = ANY(sdks) FROM games WHERE id = $1", {*game}).front()[0] == "t";
-        plugin["settings"] = anteiku::games::module_json(anteiku::games::find_module(database, *game, plugin["ownSettings"].get<bool>() ? "plugin:" + plugin_id : "plugins"));
+        plugin["settings"] = ansekai::games::module_json(ansekai::games::find_module(database, *game, plugin["ownSettings"].get<bool>() ? "plugin:" + plugin_id : "plugins"));
 
         for (const Row &row : database.query("SELECT version, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM plugin_versions WHERE plugin_id = $1 ORDER BY version DESC", {plugin_id}))
         {
@@ -411,7 +411,7 @@ namespace
     {
         call.body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !call.body.is_object())
+        if (!ansekai::auth::is_json(request) || !call.body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -426,7 +426,7 @@ namespace
         call.game = *game;
         call.plugin = text_field(call.body, "pluginId");
 
-        if (!is_uuid(call.plugin) || anteiku::db::thread_connection().query("SELECT 1 FROM plugins WHERE id = $1 AND game_id = $2", {call.plugin, call.game}).empty())
+        if (!is_uuid(call.plugin) || ansekai::db::thread_connection().query("SELECT 1 FROM plugins WHERE id = $1 AND game_id = $2", {call.plugin, call.game}).empty())
         {
             return error_response(404, "plugin_not_found");
         }
@@ -443,7 +443,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -458,7 +458,7 @@ namespace
         std::string name = text_field(body, "name");
         std::string source = text_field(body, "source");
 
-        if (name.size() > kMaxNameSize || !anteiku::data::valid_key(name))
+        if (name.size() > kMaxNameSize || !ansekai::data::valid_key(name))
         {
             return error_response(400, "invalid_name");
         }
@@ -468,7 +468,7 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         if (std::stoi(*database.query("SELECT count(*) FROM plugins WHERE game_id = $1", {*game}).front()[0]) >= kMaxPlugins)
         {
@@ -508,7 +508,7 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        anteiku::db::thread_connection().query("UPDATE plugins SET source = $1, updated_at = now() WHERE id = $2", {source, call.plugin});
+        ansekai::db::thread_connection().query("UPDATE plugins SET source = $1, updated_at = now() WHERE id = $2", {source, call.plugin});
 
         return {.body = "{}"};
     }
@@ -516,14 +516,14 @@ namespace
     // Put a version live, a rollback and a publish are the same thing from here on
     Response put_live(Database &database, const std::string &game, const std::string &plugin, const std::string &name, const std::string &source, std::optional<int> version)
     {
-        auto compiled = anteiku::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile(source);
 
         if (!compiled.error.empty())
         {
             return code_error(compiled.error);
         }
 
-        auto inspection = anteiku::plugins::inspect(name, compiled.bytecode);
+        auto inspection = ansekai::plugins::inspect(name, compiled.bytecode);
 
         if (!inspection.error.empty())
         {
@@ -557,12 +557,12 @@ namespace
             for (const Handler &handler : inspection.handlers)
             {
                 auto turn = turns.find(handler.name);
-                anteiku::db::Value next = turn == turns.end() || handler.kind != "job" ? std::nullopt : anteiku::db::Value(turn->second);
+                ansekai::db::Value next = turn == turns.end() || handler.kind != "job" ? std::nullopt : ansekai::db::Value(turn->second);
 
                 database.query("INSERT INTO plugin_handlers (plugin_id, game_id, kind, name, public_call, every_seconds, next_run) "
                                "VALUES ($1, $2, $3, $4, $5, $6::int, CASE WHEN $3 = 'job' THEN COALESCE($7::timestamptz, now() + $6::int * interval '1 second') END)",
                                {plugin, game, handler.kind, handler.name, handler.public_call ? "true" : "false",
-                                handler.kind == "job" ? anteiku::db::Value(std::to_string(handler.every_seconds)) : std::nullopt, next});
+                                handler.kind == "job" ? ansekai::db::Value(std::to_string(handler.every_seconds)) : std::nullopt, next});
             }
 
             database.query("UPDATE plugins SET live_version = $1, updated_at = now() WHERE id = $2", {std::to_string(live), plugin});
@@ -590,7 +590,7 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         const auto row = database.query("SELECT name, source FROM plugins WHERE id = $1", {call.plugin}).front();
 
         return put_live(database, call.game, call.plugin, *row[0], *row[1], std::nullopt);
@@ -612,7 +612,7 @@ namespace
             return error_response(400, "invalid_version");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto rows = database.query("SELECT p.name, v.source FROM plugin_versions v JOIN plugins p ON p.id = v.plugin_id WHERE v.plugin_id = $1 AND v.version = $2",
                                    {call.plugin, std::to_string(version->get<int64_t>())});
 
@@ -640,7 +640,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        anteiku::db::thread_connection().query("UPDATE plugins SET enabled = $1 WHERE id = $2", {enabled->get<bool>() ? "true" : "false", call.plugin});
+        ansekai::db::thread_connection().query("UPDATE plugins SET enabled = $1 WHERE id = $2", {enabled->get<bool>() ? "true" : "false", call.plugin});
 
         return {.body = "{}"};
     }
@@ -662,9 +662,9 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         std::string key = "plugin:" + call.plugin;
-        anteiku::db::Transaction transaction(database);
+        ansekai::db::Transaction transaction(database);
 
         database.query("DELETE FROM game_modules WHERE game_id = $1 AND module = $2", {call.game, key});
 
@@ -679,7 +679,7 @@ namespace
         database.query("UPDATE plugins SET own_settings = $1 WHERE id = $2", {own->get<bool>() ? "true" : "false", call.plugin});
         transaction.commit();
 
-        return {.body = json{{"settings", anteiku::games::module_json(anteiku::games::find_module(database, call.game, own->get<bool>() ? key : "plugins"))}}.dump()};
+        return {.body = json{{"settings", ansekai::games::module_json(ansekai::games::find_module(database, call.game, own->get<bool>() ? key : "plugins"))}}.dump()};
     }
 
     Response panel_delete(const Request &request)
@@ -691,7 +691,7 @@ namespace
             return *stop;
         }
 
-        anteiku::db::thread_connection().query("DELETE FROM plugins WHERE id = $1", {call.plugin});
+        ansekai::db::thread_connection().query("DELETE FROM plugins WHERE id = $1", {call.plugin});
 
         return {.body = "{}"};
     }
@@ -706,7 +706,7 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         std::string plugin = *database.query("SELECT name FROM plugins WHERE id = $1", {call.plugin}).front()[0];
         std::string source = text_field(call.body, "source");
         std::string name = text_field(call.body, "name");
@@ -718,14 +718,14 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        auto compiled = anteiku::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile(source);
 
         if (!compiled.error.empty())
         {
             return code_error(compiled.error);
         }
 
-        auto inspection = anteiku::plugins::inspect(plugin, compiled.bytecode);
+        auto inspection = ansekai::plugins::inspect(plugin, compiled.bytecode);
 
         if (!inspection.error.empty())
         {
@@ -737,7 +737,7 @@ namespace
             return error_response(404, "player_not_found");
         }
 
-        auto access = anteiku::players::find_access_by_id(database, call.game, "plugins");
+        auto access = ansekai::players::find_access_by_id(database, call.game, "plugins");
         RunResult result = execute(*access, plugin, compiled.bytecode, kind.empty() ? "rpc" : kind, name, params_of(call.body), player.empty() ? std::nullopt : std::optional(player), true);
 
         const char *outcome = result.outcome == Outcome::Done ? "done" : result.outcome == Outcome::Failed ? "failed" : result.outcome == Outcome::TimedOut ? "timeout" : result.outcome == Outcome::OutOfMemory ? "memory" : "crashed";
@@ -749,9 +749,9 @@ namespace
 /**
  * Get the settings that a call of an rpc follows
  */
-GameAccess anteiku::plugins::call_access(const GameAccess &general, const json &params)
+GameAccess ansekai::plugins::call_access(const GameAccess &general, const json &params)
 {
-    auto &database = anteiku::db::thread_connection();
+    auto &database = ansekai::db::thread_connection();
     auto rows = database.query("SELECT p.id FROM plugin_handlers h JOIN plugins p ON p.id = h.plugin_id "
                                "WHERE h.game_id = $1 AND h.kind = 'rpc' AND h.name = $2 AND p.enabled AND p.own_settings",
                                {general.game_id, text_field(params, "name")});
@@ -761,28 +761,28 @@ GameAccess anteiku::plugins::call_access(const GameAccess &general, const json &
         return general;
     }
 
-    return anteiku::players::find_access_by_id(database, general.game_id, "plugin:" + *rows.front()[0]).value_or(general);
+    return ansekai::players::find_access_by_id(database, general.game_id, "plugin:" + *rows.front()[0]).value_or(general);
 }
 
 /**
  * Tell a client that this call has its own road
  */
-std::string anteiku::plugins::lane_of(const GameAccess &access)
+std::string ansekai::plugins::lane_of(const GameAccess &access)
 {
-    return anteiku::games::plugin_key(access.module) ? access.module : "";
+    return ansekai::games::plugin_key(access.module) ? access.module : "";
 }
 
 /**
  * Run a call of a game client
  */
-Response anteiku::plugins::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
+Response ansekai::plugins::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
 {
     if (method != "plugins.call")
     {
         return error_response(404, "unknown_method");
     }
 
-    auto &database = anteiku::db::thread_connection();
+    auto &database = ansekai::db::thread_connection();
     std::string name = text_field(params, "name");
 
     auto rows = database.query("SELECT p.id, p.name, p.live_version, h.public_call FROM plugin_handlers h JOIN plugins p ON p.id = h.plugin_id "
@@ -802,7 +802,7 @@ Response anteiku::plugins::client_call(const GameAccess &access, std::string_vie
     {
         Player player;
 
-        switch (anteiku::players::session_player(database, access.game_id, token, player))
+        switch (ansekai::players::session_player(database, access.game_id, token, player))
         {
         case SessionState::Missing:
             return error_response(401, "not_signed_in");
@@ -827,9 +827,9 @@ Response anteiku::plugins::client_call(const GameAccess &access, std::string_vie
 /**
  * Tell the plugins of a game about an event
  */
-void anteiku::plugins::fire(const std::string &game_id, const std::string &hook, const std::string &player_id)
+void ansekai::plugins::fire(const std::string &game_id, const std::string &hook, const std::string &player_id)
 {
-    auto rows = anteiku::db::thread_connection().query("SELECT p.id, p.name, p.live_version FROM plugin_handlers h JOIN plugins p ON p.id = h.plugin_id "
+    auto rows = ansekai::db::thread_connection().query("SELECT p.id, p.name, p.live_version FROM plugin_handlers h JOIN plugins p ON p.id = h.plugin_id "
                                                        "WHERE h.game_id = $1 AND h.kind = 'hook' AND h.name = $2 AND p.enabled",
                                                        {game_id, hook});
 
@@ -842,10 +842,10 @@ void anteiku::plugins::fire(const std::string &game_id, const std::string &hook,
 /**
  * Start the jobs whose time came
  */
-void anteiku::plugins::run_due_jobs()
+void ansekai::plugins::run_due_jobs()
 {
     // The turn moves before the run, a server that dies here misses one run instead of paying a reward twice
-    auto rows = anteiku::db::thread_connection().query("UPDATE plugin_handlers h SET next_run = now() + every_seconds * interval '1 second' "
+    auto rows = ansekai::db::thread_connection().query("UPDATE plugin_handlers h SET next_run = now() + every_seconds * interval '1 second' "
                                                        "FROM plugins p WHERE p.id = h.plugin_id AND h.kind = 'job' AND h.next_run <= now() AND p.enabled "
                                                        "RETURNING h.game_id, p.id, p.name, p.live_version, h.name");
 
@@ -858,9 +858,9 @@ void anteiku::plugins::run_due_jobs()
 /**
  * Add the routes of /api/plugins and /api/game/plugins
  */
-void anteiku::plugins::add_routes(Router &router)
+void ansekai::plugins::add_routes(Router &router)
 {
-    anteiku::players::add_client_route(router, "POST", "/api/plugins/call", [](const Request &request) { return http_call(request); });
+    ansekai::players::add_client_route(router, "POST", "/api/plugins/call", [](const Request &request) { return http_call(request); });
 
     auto add = [&router](const char *path, Response (*handler)(const Request &))
     {

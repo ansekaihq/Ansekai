@@ -1,4 +1,4 @@
-#include "anteiku/limits/limits.hpp"
+#include "ansekai/limits/limits.hpp"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -14,12 +14,12 @@
 /**
  * Usings
  */
-using anteiku::limits::Clock;
-using anteiku::limits::Limiter;
-using anteiku::limits::Policy;
-using anteiku::limits::Rule;
-using anteiku::limits::Scope;
-using anteiku::limits::Verdict;
+using ansekai::limits::Clock;
+using ansekai::limits::Limiter;
+using ansekai::limits::Policy;
+using ansekai::limits::Rule;
+using ansekai::limits::Scope;
+using ansekai::limits::Verdict;
 using json = nlohmann::json;
 
 /**
@@ -160,7 +160,7 @@ namespace
 
         for (const json &item : *field)
         {
-            if (!item.is_string() || !anteiku::limits::valid_network(item.get<std::string>()))
+            if (!item.is_string() || !ansekai::limits::valid_network(item.get<std::string>()))
             {
                 return false;
             }
@@ -180,7 +180,7 @@ namespace
 /**
  * Read a policy
  */
-std::optional<Policy> anteiku::limits::parse_policy(const json &value)
+std::optional<Policy> ansekai::limits::parse_policy(const json &value)
 {
     if (!value.is_object())
     {
@@ -227,7 +227,7 @@ std::optional<Policy> anteiku::limits::parse_policy(const json &value)
 /**
  * Is the text a valid network
  */
-bool anteiku::limits::valid_network(std::string_view network)
+bool ansekai::limits::valid_network(std::string_view network)
 {
     return parse_network(network).has_value();
 }
@@ -235,7 +235,7 @@ bool anteiku::limits::valid_network(std::string_view network)
 /**
  * Is the address inside a network
  */
-bool anteiku::limits::network_contains(std::string_view network, std::string_view ip)
+bool ansekai::limits::network_contains(std::string_view network, std::string_view ip)
 {
     auto parsed = parse_network(network);
     auto address = parse_address(ip);
@@ -246,7 +246,7 @@ bool anteiku::limits::network_contains(std::string_view network, std::string_vie
 /**
  * Is the address allowed to reach a module
  */
-bool anteiku::limits::address_allowed(const Policy &policy, std::string_view ip)
+bool ansekai::limits::address_allowed(const Policy &policy, std::string_view ip)
 {
     auto contains = [ip](const std::string &network) { return network_contains(network, ip); };
 

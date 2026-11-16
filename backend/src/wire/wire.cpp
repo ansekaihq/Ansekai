@@ -1,4 +1,4 @@
-#include "anteiku/wire/wire.hpp"
+#include "ansekai/wire/wire.hpp"
 
 #include <bit>
 #include <cmath>
@@ -7,9 +7,9 @@
 /**
  * Usings
  */
-using anteiku::wire::Reader;
-using anteiku::wire::Tag;
-using anteiku::wire::Writer;
+using ansekai::wire::Reader;
+using ansekai::wire::Tag;
+using ansekai::wire::Writer;
 
 /**
  * Constants
@@ -455,7 +455,7 @@ bool Reader::skip(std::string_view &bytes, int depth)
 /**
  * A value in bytes as JSON
  */
-nlohmann::json anteiku::wire::to_json(std::string_view bytes)
+nlohmann::json ansekai::wire::to_json(std::string_view bytes)
 {
     Reader reader(bytes);
     nlohmann::json value;

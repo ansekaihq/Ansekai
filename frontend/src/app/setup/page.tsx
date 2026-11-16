@@ -6,7 +6,7 @@ import styles from "../login/login.module.css";
 import { SetupForm } from "./setup-form";
 
 export const metadata: Metadata = {
-  title: "Setup · Anteiku",
+  title: "Setup · Ansekai",
 };
 
 // The proxy only lets this machine in while the server isn't set up

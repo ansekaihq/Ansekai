@@ -8,7 +8,7 @@ import { dictionaries, type Dictionary } from "@/lib/i18n";
 import { getSite } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Page not found · Anteiku",
+  title: "Page not found · Ansekai",
 };
 
 function Lost({ words }: { words: Dictionary["lost"] }) {

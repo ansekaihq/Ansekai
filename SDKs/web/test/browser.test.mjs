@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { AnteikuError } from "../dist/errors.js";
+import { AnsekaiError } from "../dist/errors.js";
 import { Connection } from "../dist/transport.js";
 
 // A module on TCP or UDP names what a browser takes instead, the connection follows that list in order
@@ -19,7 +19,7 @@ function opener(failing = []) {
     asked.push(protocol);
 
     if (failing.includes(protocol)) {
-      throw new AnteikuError("network_error");
+      throw new AnsekaiError("network_error");
     }
 
     return road(protocol);
@@ -83,7 +83,7 @@ test("node reaches udp itself and ignores the browser list", async () => {
 });
 
 test("a module that only takes udp lets the browser in on its fallback and the call goes again there", async () => {
-  const refused = new AnteikuError("wrong_connection", 403);
+  const refused = new AnsekaiError("wrong_connection", 403);
 
   refused.protocol = "udp";
   refused.browser = ["websocket"];

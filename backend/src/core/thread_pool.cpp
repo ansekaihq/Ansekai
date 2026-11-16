@@ -1,4 +1,4 @@
-#include "anteiku/core/thread_pool.hpp"
+#include "ansekai/core/thread_pool.hpp"
 
 #include <exception>
 #include <iostream>
@@ -7,7 +7,7 @@
 /**
  * Usings
  */
-using ThreadPool = anteiku::core::ThreadPool;
+using ThreadPool = ansekai::core::ThreadPool;
 
 ThreadPool::ThreadPool(unsigned threads, std::size_t queue_limit) : queue_limit_(queue_limit)
 {

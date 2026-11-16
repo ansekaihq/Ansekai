@@ -1,6 +1,6 @@
 # The client protocol
 
-What every SDK speaks to an Anteiku server. The Web SDK and the native SDK follow this page, a change to the protocol changes this page first.
+What every SDK speaks to an Ansekai server. The Web SDK and the native SDK follow this page, a change to the protocol changes this page first.
 
 Version 1. This page covers HTTP, the connection every SDK starts on, the WebSocket, WebTransport, TCP and UDP Self, and rooms over all of them.
 
@@ -29,7 +29,7 @@ Every request carries:
 
 | Header | Value |
 | --- | --- |
-| `X-Anteiku-Key` | The game key from the SDK page of the panel. It names the game, it is not a secret |
+| `X-Ansekai-Key` | The game key from the SDK page of the panel. It names the game, it is not a secret |
 | `Authorization` | `Bearer <token>` once a player is signed in |
 
 ## The answer
@@ -48,9 +48,9 @@ Three headers can come with any answer:
 
 | Header | Meaning |
 | --- | --- |
-| `X-Anteiku-Protocol` | The connection the module wants: `http`, `websocket`, `webtransport`, `tcp` or `udp`. The next calls of that module move there when the SDK can reach it, a call that can't move still works where it is |
-| `X-Anteiku-Browser` | Only with `tcp` or `udp`: what a client that can't open them takes instead, `webtransport`, `websocket` or both with commas, in the order to try them. A browser follows it, a client that reaches TCP and UDP ignores it. With Only this connection these stay open too |
-| `X-Anteiku-Lane` | The call has a road of its own, like a plugin with its own settings. Its next calls take that road and its protocol |
+| `X-Ansekai-Protocol` | The connection the module wants: `http`, `websocket`, `webtransport`, `tcp` or `udp`. The next calls of that module move there when the SDK can reach it, a call that can't move still works where it is |
+| `X-Ansekai-Browser` | Only with `tcp` or `udp`: what a client that can't open them takes instead, `webtransport`, `websocket` or both with commas, in the order to try them. A browser follows it, a client that reaches TCP and UDP ignores it. With Only this connection these stay open too |
+| `X-Ansekai-Lane` | The call has a road of its own, like a plugin with its own settings. Its next calls take that road and its protocol |
 
 ## The session
 
@@ -66,7 +66,7 @@ A network has many servers and every game lives on one of them for life. The SDK
 
 ```
 GET /api/network/home
-X-Anteiku-Key: <game key>
+X-Ansekai-Key: <game key>
 
 { "home": "https://n1.example.com" }
 ```
@@ -154,7 +154,7 @@ In JSON a call is `{ id, type, data }` and its reply is `{ id, reply: { status, 
 | Event | Fields |
 | --- | --- |
 | `room.message` | `data`, what the code sent with send or broadcast |
-| `room.state` | `set`, `removed`, `full`, `time`: what anteiku.room.state changed, a full one replaces everything |
+| `room.state` | `set`, `removed`, `full`, `time`: what ansekai.room.state changed, a full one replaces everything |
 | `room.ping` | `time`, `rtt`: the clock of the room in seconds since 1970 and the last round trip, null at first |
 | `room.closed` | `reason`, `result` |
 | `room.kicked` | |
@@ -191,14 +191,14 @@ POST /api/rooms/link             { "ticket": "<ticket>" }  for a room, with the 
 { "sessionId": "<32 hex>", "key": "<hex>", "encryption": "chacha20_poly1305", "keyExchange": "tls", "mode": "udp", "tcpPort": 4103, "udpPort": 4104 }
 ```
 
-Both need `X-Anteiku-Key`. The link goes to the same host as the call, on `tcpPort` or `udpPort`.
+Both need `X-Ansekai-Key`. The link goes to the same host as the call, on `tcpPort` or `udpPort`.
 
 ### ML-KEM
 
 A module or a template can ask for `ml_kem_512`, `ml_kem_768` or `ml_kem_1024` on top of TLS. The client makes a fresh pair of that level and sends its public key, raw and in hex, as `publicKey` in the same request. The answer then has a `ciphertext` too: the client opens it with its private key, gets a secret of 32 bytes, and the key of the link is
 
 ```
-HKDF-SHA256(key = secret, salt = the key in the answer, info = "anteiku link key"), 32 bytes
+HKDF-SHA256(key = secret, salt = the key in the answer, info = "ansekai link key"), 32 bytes
 ```
 
 so breaking TLS later, or ML-KEM, doesn't open the session alone. A request without a public key, or with one of another level, gets `400 { "error": "invalid_public_key", "keyExchange": "ml_kem_768" }`: a client that didn't know sends it again with the right one. A room names its key exchange in `room.connection.keyExchange` already.

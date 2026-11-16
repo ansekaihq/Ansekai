@@ -1,11 +1,11 @@
-#include "anteiku/cache/routes.hpp"
+#include "ansekai/cache/routes.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/data/data.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/players/routes.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/data/data.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/players/routes.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -19,28 +19,28 @@
 /**
  * Usings
  */
-using anteiku::cache::Entry;
-using anteiku::cache::Key;
-using anteiku::cache::Owner;
-using anteiku::cache::Result;
-using anteiku::cache::Tier;
-using anteiku::cache::Write;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::players::GameAccess;
-using anteiku::players::Player;
-using anteiku::players::SessionState;
+using ansekai::cache::Entry;
+using ansekai::cache::Key;
+using ansekai::cache::Owner;
+using ansekai::cache::Result;
+using ansekai::cache::Tier;
+using ansekai::cache::Write;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::players::GameAccess;
+using ansekai::players::Player;
+using ansekai::players::SessionState;
 using json = nlohmann::json;
 
 namespace
 {
     // The limit a game set for itself on disk, empty when it takes all of its plan
-    std::optional<int64_t> game_disk_limit(anteiku::db::Database &database, const std::string &game_id)
+    std::optional<int64_t> game_disk_limit(ansekai::db::Database &database, const std::string &game_id)
     {
-        json settings = json::parse(anteiku::games::find_module(database, game_id, "cache").settings, nullptr, false);
+        json settings = json::parse(ansekai::games::find_module(database, game_id, "cache").settings, nullptr, false);
         auto limit = settings.is_object() ? settings.find("maxDisk") : settings.end();
 
         if (!settings.is_object() || limit == settings.end() || !limit->is_number_integer())
@@ -82,8 +82,8 @@ namespace
     {
         return {{"key", entry.key},
                 {"value", json::parse(entry.value)},
-                {"tier", anteiku::cache::tier_name(entry.tier)},
-                {"expiresAt", anteiku::cache::expiry_json(entry.expires_at)}};
+                {"tier", ansekai::cache::tier_name(entry.tier)},
+                {"expiresAt", ansekai::cache::expiry_json(entry.expires_at)}};
     }
 
     Response result_answer(Result result, const Entry &entry)
@@ -114,7 +114,7 @@ namespace
 
         if (tier != params.end() && !tier->is_null())
         {
-            auto named = tier->is_string() ? anteiku::cache::tier_named(tier->get<std::string>()) : std::nullopt;
+            auto named = tier->is_string() ? ansekai::cache::tier_named(tier->get<std::string>()) : std::nullopt;
 
             if (!named)
             {
@@ -126,7 +126,7 @@ namespace
 
         if (ttl != params.end() && !ttl->is_null())
         {
-            if (!ttl->is_number_integer() || ttl->get<int64_t>() < 0 || ttl->get<int64_t>() > anteiku::cache::kMaxTtlSeconds)
+            if (!ttl->is_number_integer() || ttl->get<int64_t>() < 0 || ttl->get<int64_t>() > ansekai::cache::kMaxTtlSeconds)
             {
                 return false;
             }
@@ -151,7 +151,7 @@ namespace
     {
         std::string name = text_field(params, "key");
 
-        if (!anteiku::data::valid_key(name))
+        if (!ansekai::data::valid_key(name))
         {
             return error_response(400, "invalid_key_name");
         }
@@ -164,14 +164,14 @@ namespace
 
         if (method == "cache.get")
         {
-            auto entry = anteiku::cache::get(key);
+            auto entry = ansekai::cache::get(key);
 
             if (!entry)
             {
                 return error_response(404, "key_not_found");
             }
 
-            anteiku::usage::meter().add_read(access.game_id, static_cast<int64_t>(entry->value.size()));
+            ansekai::usage::meter().add_read(access.game_id, static_cast<int64_t>(entry->value.size()));
 
             return {.body = json{{"entry", entry_json(*entry)}}.dump()};
         }
@@ -183,7 +183,7 @@ namespace
 
         if (method == "cache.delete")
         {
-            if (!anteiku::cache::remove(key))
+            if (!ansekai::cache::remove(key))
             {
                 return error_response(404, "key_not_found");
             }
@@ -199,27 +199,27 @@ namespace
         }
 
         Entry entry;
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         if (method == "cache.set")
         {
             auto value = params.find("value");
 
-            if (value == params.end() || !anteiku::data::storable(*value))
+            if (value == params.end() || !ansekai::data::storable(*value))
             {
                 return error_response(400, "invalid_value");
             }
 
             write.value = value->dump();
 
-            if (write.value.size() > anteiku::cache::kMaxValueSize)
+            if (write.value.size() > ansekai::cache::kMaxValueSize)
             {
                 return error_response(413, "value_too_large");
             }
 
-            anteiku::usage::meter().add_write(access.game_id, static_cast<int64_t>(write.value.size()));
+            ansekai::usage::meter().add_write(access.game_id, static_cast<int64_t>(write.value.size()));
 
-            return result_answer(anteiku::cache::set(anteiku::cache::owner_of(database, access.game_id, write.tier), key, write, entry), entry);
+            return result_answer(ansekai::cache::set(ansekai::cache::owner_of(database, access.game_id, write.tier), key, write, entry), entry);
         }
 
         if (method == "cache.increment")
@@ -234,7 +234,7 @@ namespace
             double by = amount != params.end() ? amount->get<double>() : 1;
 
             // A key on disk stays there, so the room of the disk is asked for every increment
-            return result_answer(anteiku::cache::increment(anteiku::cache::owner_of(database, access.game_id, Tier::Disk), key, by, write, entry), entry);
+            return result_answer(ansekai::cache::increment(ansekai::cache::owner_of(database, access.game_id, Tier::Disk), key, by, write, entry), entry);
         }
 
         return error_response(404, "unknown_method");
@@ -244,30 +244,30 @@ namespace
     {
         json params = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !params.is_object())
+        if (!ansekai::auth::is_json(request) || !params.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto access = anteiku::players::request_access(request, "cache");
+        auto access = ansekai::players::request_access(request, "cache");
 
         if (!access)
         {
             return error_response(401, "invalid_key");
         }
 
-        if (Response stop = anteiku::players::check_gate(*access, request.peer); stop.status != 0)
+        if (Response stop = ansekai::players::check_gate(*access, request.peer); stop.status != 0)
         {
-            return anteiku::players::name_protocol(std::move(stop), *access);
+            return ansekai::players::name_protocol(std::move(stop), *access);
         }
 
-        return anteiku::players::name_protocol(anteiku::cache::client_call(*access, method, params, anteiku::players::request_token(request)), *access);
+        return ansekai::players::name_protocol(ansekai::cache::client_call(*access, method, params, ansekai::players::request_token(request)), *access);
     }
 
     // The panel sees how much a game keeps, keys come and go too fast to list
     Response panel_usage(const Request &request)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -276,19 +276,19 @@ namespace
 
         std::string game = request.query_value("id");
 
-        if (!is_uuid(game) || !anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game))
+        if (!is_uuid(game) || !ansekai::games::find_game(ansekai::db::thread_connection(), user->id, game))
         {
             return error_response(404, "game_not_found");
         }
 
-        auto plan = anteiku::auth::find_plan(user->plan);
-        auto usage = anteiku::cache::game_usage(game);
-        auto own = game_disk_limit(anteiku::db::thread_connection(), game);
+        auto plan = ansekai::auth::find_plan(user->plan);
+        auto usage = ansekai::cache::game_usage(game);
+        auto own = game_disk_limit(ansekai::db::thread_connection(), game);
 
         return {.body = json{{"memory", usage.memory},
                              {"disk", usage.disk},
                              {"keys", usage.keys},
-                             {"accountDisk", anteiku::cache::disk_bytes(user->id)},
+                             {"accountDisk", ansekai::cache::disk_bytes(user->id)},
                              {"memoryLimit", plan->cache_memory},
                              {"diskLimit", plan->cache_disk},
                              {"gameDiskLimit", own ? std::min(*own, plan->cache_disk) : plan->cache_disk},
@@ -302,12 +302,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -315,14 +315,14 @@ namespace
         }
 
         std::string game = text_field(body, "gameId");
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
-        if (!is_uuid(game) || !anteiku::games::find_game(database, user->id, game))
+        if (!is_uuid(game) || !ansekai::games::find_game(database, user->id, game))
         {
             return error_response(404, "game_not_found");
         }
 
-        auto plan = anteiku::auth::find_plan(user->plan);
+        auto plan = ansekai::auth::find_plan(user->plan);
         auto limit = body.find("maxDisk");
         json settings = json::object();
 
@@ -336,14 +336,14 @@ namespace
             settings["maxDisk"] = limit->get<int64_t>();
         }
 
-        if (!anteiku::games::set_module_settings(database, user->id, game, "cache", settings.dump()))
+        if (!ansekai::games::set_module_settings(database, user->id, game, "cache", settings.dump()))
         {
             return error_response(404, "game_not_found");
         }
 
         if (settings.contains("maxDisk"))
         {
-            anteiku::cache::shrink_game(game, settings["maxDisk"].get<int64_t>());
+            ansekai::cache::shrink_game(game, settings["maxDisk"].get<int64_t>());
         }
 
         return {.body = json{{"maxDisk", settings.contains("maxDisk") ? settings["maxDisk"] : json(nullptr)}}.dump()};
@@ -353,12 +353,12 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
         if (!user)
         {
@@ -367,12 +367,12 @@ namespace
 
         std::string game = text_field(body, "gameId");
 
-        if (!is_uuid(game) || !anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game))
+        if (!is_uuid(game) || !ansekai::games::find_game(ansekai::db::thread_connection(), user->id, game))
         {
             return error_response(404, "game_not_found");
         }
 
-        anteiku::cache::drop_game(game);
+        ansekai::cache::drop_game(game);
 
         return {.body = "{}"};
     }
@@ -381,16 +381,16 @@ namespace
 /**
  * The account of a game and what its plan gives the cache
  */
-Owner anteiku::cache::owner_of(db::Database &database, const std::string &game_id, Tier tier)
+Owner ansekai::cache::owner_of(db::Database &database, const std::string &game_id, Tier tier)
 {
     const auto row = database.query("SELECT u.id, u.plan, u.storage_bytes + u.file_bytes FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front();
-    auto plan = anteiku::auth::find_plan(*row[1]);
+    auto plan = ansekai::auth::find_plan(*row[1]);
     Owner owner = {*row[0], plan->cache_memory, plan->cache_disk, 0};
 
     // Player Data, the Realtime Database and files come first, the cache on disk takes what they leave
     if (tier == Tier::Disk)
     {
-        owner.disk_room = anteiku::usage::account_limit(database, owner.account, *row[1]) - std::stoll(*row[2]);
+        owner.disk_room = ansekai::usage::account_limit(database, owner.account, *row[1]) - std::stoll(*row[2]);
 
         if (auto own = game_disk_limit(database, game_id))
         {
@@ -404,7 +404,7 @@ Owner anteiku::cache::owner_of(db::Database &database, const std::string &game_i
 /**
  * Turn the end of a key into text
  */
-json anteiku::cache::expiry_json(int64_t expires_at)
+json ansekai::cache::expiry_json(int64_t expires_at)
 {
     if (expires_at == 0)
     {
@@ -419,11 +419,11 @@ json anteiku::cache::expiry_json(int64_t expires_at)
 /**
  * Run a call of a game client
  */
-Response anteiku::cache::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
+Response ansekai::cache::client_call(const GameAccess &access, std::string_view method, const json &params, std::string_view token)
 {
     Player player;
 
-    switch (anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player))
+    switch (ansekai::players::session_player(ansekai::db::thread_connection(), access.game_id, token, player))
     {
     case SessionState::Missing:
         return error_response(401, "not_signed_in");
@@ -439,13 +439,13 @@ Response anteiku::cache::client_call(const GameAccess &access, std::string_view 
 /**
  * Add the routes of /api/cache and /api/game/cache
  */
-void anteiku::cache::add_routes(Router &router)
+void ansekai::cache::add_routes(Router &router)
 {
     auto add = [&router](const char *path, const char *method)
     {
         std::string name = method;
 
-        anteiku::players::add_client_route(router, "POST", path, [name](const Request &request) { return http_call(request, name); });
+        ansekai::players::add_client_route(router, "POST", path, [name](const Request &request) { return http_call(request, name); });
     };
 
     add("/api/cache/get", "cache.get");

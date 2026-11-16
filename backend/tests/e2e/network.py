@@ -38,17 +38,17 @@ from wire import *  # noqa: F401,F403
 
 def test_network(admin, path):
     def network(extra=None):
-        status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Anteiku-Admin": path, **(extra or {})})
+        status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path, **(extra or {})})
         return status, json.loads(text) if status == 200 else {}
 
     status, body = network()
     key = body["key"]
-    check(status == 200 and re.fullmatch(r"anteiku-net:[0-9a-f]{12}:[0-9a-f]{48}", key), "the setup made a network")
+    check(status == 200 and re.fullmatch(r"ansekai-net:[0-9a-f]{12}:[0-9a-f]{48}", key), "the setup made a network")
     check([(member["name"], member["role"], member["status"]) for member in body["members"]] == [(MAIN_NAME, "main", "alive")], "the main is its first member")
-    check(network({"X-Anteiku-Admin": "0" * 16})[0] == 404, "the network page is part of the admin side")
+    check(network({"X-Ansekai-Admin": "0" * 16})[0] == 404, "the network page is part of the admin side")
 
     def join(body, base=BASE):
-        status, _, text = call("POST", "/api/network/join", body, extra={"X-Anteiku-Client": "203.0.113.7"}, base=base)
+        status, _, text = call("POST", "/api/network/join", body, extra={"X-Ansekai-Client": "203.0.113.7"}, base=base)
         return status, json.loads(text) if text else {}
 
     check(join({"key": key[:-1] + ("0" if key[-1] != "0" else "1"), "name": "n9.example.com"})[0] == 403, "a wrong key is refused")
@@ -59,14 +59,14 @@ def test_network(admin, path):
     # Servers that share no format are told so instead of joining and never understanding each other
     status, body = join({"key": key, "name": "n7.example.com", "protocol": {"software": "9.0.0", "oldest": 5, "newest": 6}})
     check(status == 426 and body["error"] == "protocol_unsupported" and body["protocol"]["newest"] == 1, "a node of a far newer build can't join")
-    status, _, text = call("POST", "/api/network/join", {"key": key, "name": "n7.example.com"}, extra={"X-Anteiku-Protocol": "9"})
+    status, _, text = call("POST", "/api/network/join", {"key": key, "name": "n7.example.com"}, extra={"X-Ansekai-Protocol": "9"})
     check(status == 426 and json.loads(text)["error"] == "protocol_unsupported", "a call in a format this build doesn't read is refused")
     status, body = network()
     check(body["format"] == 1 and body["newestFormat"] == 1 and body["members"][0]["software"] == "0.1.0" and body["members"][0]["protocol"] == [1, 1],
           "the network page shows the build and the formats of every member")
 
     # The join carries the keys of the network, a server outside a machine of a developer refuses plain HTTP
-    strict, strict_url = start_node(1, ANTEIKU_INSECURE_NETWORK="false")
+    strict, strict_url = start_node(1, ANSEKAI_INSECURE_NETWORK="false")
 
     try:
         status, _, text = call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": "n1.example.com", "language": "en", "region": "Europe"}, base=strict_url)
@@ -85,8 +85,8 @@ def test_network(admin, path):
             return status, json.loads(text) if text else {}
 
         good = {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}
-        check(setup(good, {"X-Anteiku-Client": "203.0.113.7"})[0] == 404, "a node is set up from its own machine too")
-        check(setup({**good, "key": "anteiku-net:x:y"})[1].get("error") == "invalid_key", "a key that can't be one")
+        check(setup(good, {"X-Ansekai-Client": "203.0.113.7"})[0] == 404, "a node is set up from its own machine too")
+        check(setup({**good, "key": "ansekai-net:x:y"})[1].get("error") == "invalid_key", "a key that can't be one")
         check(setup({**good, "seed": "http://127.0.0.1:1"})[1].get("error") == "seed_unreachable", "a seed that doesn't answer")
         check(setup({**good, "region": "<b>"})[1].get("error") == "invalid_region", "a region is a plain name")
         check(setup({**good, "key": key.replace(key[-6:], "000000")})[1].get("error") == "wrong_key", "the seed refuses a wrong key")
@@ -100,12 +100,12 @@ def test_network(admin, path):
         check(json.loads(text) == {"setup": True, "local": True, "public": False, "role": "node"}, "the node tells the frontend that it has no site")
         check(call("GET", "/api/games", base=node_url)[0] == 404, "no panel on a node")
         check(call("POST", "/api/auth/login", {"email": "root", "password": "a good password"}, base=node_url)[0] == 404, "no signing in on a node")
-        check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={"X-Anteiku-Key": "nothing"}, base=node_url)[0] == 401, "games reach a node")
+        check(call("POST", "/api/players/login", {"email": "a@b.co", "password": "a good password"}, extra={"X-Ansekai-Key": "nothing"}, base=node_url)[0] == 401, "games reach a node")
 
         check([member["name"] for member in network()[1]["members"]] == [MAIN_NAME, node_url], "the main knows the node")
 
         status, _, text = call("POST", "/api/admin/setup", {"language": "tr", "public": True, "landing": True, "region": "Default", "name": "http://other.test"},
-                               cookie=admin, extra={"X-Anteiku-Admin": path})
+                               cookie=admin, extra={"X-Ansekai-Admin": path})
         check(status == 409 and json.loads(text)["error"] == "name_locked", "the name of a server stays once others know it")
 
         homes = test_homes(admin, node_url)
@@ -151,7 +151,7 @@ def test_network(admin, path):
         check(json.loads(text)["role"] == "node", "a node stays a node")
 
         # A second node joins from .env through the first one, any member can admit
-        second, second_url = start_node(1, ANTEIKU_NETWORK_KEY=key, ANTEIKU_NETWORK_SEEDS=f"http://127.0.0.1:1, {node_url}", ANTEIKU_NODE_NAME="http://127.0.0.1:4120", ANTEIKU_REGION="Europe")
+        second, second_url = start_node(1, ANSEKAI_NETWORK_KEY=key, ANSEKAI_NETWORK_SEEDS=f"http://127.0.0.1:1, {node_url}", ANSEKAI_NODE_NAME="http://127.0.0.1:4120", ANSEKAI_REGION="Europe")
 
         try:
             _, _, text = call("GET", "/api/site", base=second_url)
@@ -193,12 +193,12 @@ def test_network(admin, path):
 
             # The admin takes the second node out: its name is never admitted again and the rest get a new key of gossip
             old_key = main_sql("SELECT gossip_key FROM site_settings")
-            status, _, text = call("POST", "/api/admin/network/remove", {"name": second_url}, cookie=admin, extra={"X-Anteiku-Admin": path})
+            status, _, text = call("POST", "/api/admin/network/remove", {"name": second_url}, cookie=admin, extra={"X-Ansekai-Admin": path})
             check(status == 200 and json.loads(text) == {"removed": second_url, "games": 0}, "the admin takes a node out")
             new_key = main_sql("SELECT gossip_key FROM site_settings")
             check(new_key != old_key and second_url not in statuses(), "the main has a new key and forgets the node")
             check(node_sql("SELECT gossip_key FROM site_settings") == new_key, "the main hands the new key to the others at once")
-            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url}, extra={"X-Anteiku-Client": "203.0.113.7"})[2])["error"] == "name_removed",
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url}, extra={"X-Ansekai-Client": "203.0.113.7"})[2])["error"] == "name_removed",
                   "a node that was taken out can't come back by joining")
 
             def ask_key(name, secret):
@@ -222,7 +222,7 @@ def test_network(admin, path):
             stop_node(second)
 
         # A new key keeps the members but an old key admits nobody
-        status, _, text = call("POST", "/api/admin/network/rotate", cookie=admin, extra={"X-Anteiku-Admin": path})
+        status, _, text = call("POST", "/api/admin/network/rotate", cookie=admin, extra={"X-Ansekai-Admin": path})
         new_key = json.loads(text)["key"]
         check(status == 200 and new_key != key and new_key.split(":")[1] == key.split(":")[1], "the key rotates and the network stays")
         check(join({"key": key, "name": "n9.example.com"})[0] == 403, "the old key is refused")
@@ -268,10 +268,10 @@ def test_network(admin, path):
 def test_peer_transports(admin, path, node_url, remote_game):
     # Members call each other over TCP unless the main picks QUIC or HTTP, the routes don't see a difference
     def network():
-        return json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Anteiku-Admin": path})[2])
+        return json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])
 
     def pick(transport):
-        status, _, text = call("POST", "/api/admin/network/transport", {"transport": transport}, cookie=admin, extra={"X-Anteiku-Admin": path})
+        status, _, text = call("POST", "/api/admin/network/transport", {"transport": transport}, cookie=admin, extra={"X-Ansekai-Admin": path})
         return status, json.loads(text)
 
     body = network()
@@ -297,7 +297,7 @@ def test_room_network(node_url):
     owner = new_account("rooms.net@example.com")
     check(give_plan(owner, "live") == 200, "plan for rooms on the network")
     game_id = json.loads(create_game(owner, "Net Rooms")[2])["game"]["id"]
-    key = {"X-Anteiku-Key": game_detail(owner, game_id)["apiKey"]}
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for rooms on the network")
     node_port = int(node_url.rsplit(":", 1)[1])
 
@@ -358,19 +358,19 @@ def test_room_network(node_url):
         check(False, f"no {name}")
 
     status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "far", "matchSize": 2, "matchWait": 30, "playersOpen": True, "source": """
-anteiku.start(function(ctx)
-  anteiku.realtime.set("net/started", { id = anteiku.room.id, map = anteiku.room.data.map })
+ansekai.start(function(ctx)
+  ansekai.realtime.set("net/started", { id = ansekai.room.id, map = ansekai.room.data.map })
 end)
 
-anteiku.on("join", function(ctx, player)
-  local visits = anteiku.data.increment(player, "visits", 1)
-  anteiku.room.broadcast({ joined = player, visits = visits })
+ansekai.on("join", function(ctx, player)
+  local visits = ansekai.data.increment(player, "visits", 1)
+  ansekai.room.broadcast({ joined = player, visits = visits })
 end)
 
-anteiku.on("message", function(ctx, player, message)
-  local ok = pcall(anteiku.data.get, player, "bad key!")
-  anteiku.cache.set("last", message)
-  anteiku.room.send(player, { echo = message, badKeyFailed = not ok, cached = anteiku.cache.get("last") })
+ansekai.on("message", function(ctx, player, message)
+  local ok = pcall(ansekai.data.get, player, "bad key!")
+  ansekai.cache.set("last", message)
+  ansekai.room.send(player, { echo = message, badKeyFailed = not ok, cached = ansekai.cache.get("last") })
 end)
 """}, cookie=owner)
     template = json.loads(text)["id"]
@@ -435,8 +435,8 @@ end)
 
     # Code opens rooms in other regions too
     plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "net_matcher", "source": """
-anteiku.rpc("far_room", function(ctx)
-  return { room = anteiku.rooms.create("far", { region = "Europe", players = { ctx.player } }) }
+ansekai.rpc("far_room", function(ctx)
+  return { room = ansekai.rooms.create("far", { region = "Europe", players = { ctx.player } }) }
 end)
 """}, cookie=owner)[2])["id"]
     check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "a plugin that opens rooms")
@@ -490,16 +490,16 @@ def test_homes(admin, node_url):
     check(call("GET", f"/api/game?id={remote}", cookie=new_account("other.owner@example.com"))[0] == 404, "another account can't reach it")
 
     # Players go to the home, the main tells a client that comes to it where that is
-    key = {"X-Anteiku-Key": detail["apiKey"]}
+    key = {"X-Ansekai-Key": detail["apiKey"]}
     account = {"email": "far@example.com", "password": "a good password"}
     status, _, text = call("POST", "/api/players/register", account, extra=key)
     check(status == 421 and json.loads(text) == {"error": "wrong_home", "home": node_url}, "the main sends a player to the home")
     check(call("POST", "/api/players/register", account, extra=key, base=node_url)[0] == 201, "the home takes the player")
     check(json.loads(call("GET", "/api/network/home", extra=key)[2]) == {"home": node_url, "region": "Europe"}, "the main tells the SDK the home")
     check(json.loads(call("GET", "/api/network/home", extra=key, base=node_url)[2])["home"] == node_url, "so does the home")
-    local_key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={local}", cookie=admin)[2])["game"]["apiKey"]}
+    local_key = {"X-Ansekai-Key": json.loads(call("GET", f"/api/game?id={local}", cookie=admin)[2])["game"]["apiKey"]}
     check(json.loads(call("GET", "/api/network/home", extra=local_key)[2])["home"] == "", "a game of the main stays where the SDK asked")
-    check(call("GET", "/api/network/home", extra={"X-Anteiku-Key": "nothing"})[0] == 404, "an unknown key")
+    check(call("GET", "/api/network/home", extra={"X-Ansekai-Key": "nothing"})[0] == 404, "an unknown key")
     status, headers, _ = call("GET", f"/api/storage/file?id=x&key={detail['apiKey']}")
     check(status in (302, 303, 307) and headers["Location"] == f"{node_url}/api/storage/file?id=x&key={detail['apiKey']}", "a link to a file goes to the home")
 
@@ -533,7 +533,7 @@ def test_quotas(admin, node_url, homes):
     remote, local = homes["remote"], homes["local"]
     user = json.loads(call("GET", "/api/auth/me", cookie=admin)[2])["user"]["id"]
     limit = 500 * 1000 * 1000 * 1000  # Cloud saves of the live plan
-    key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={remote}", cookie=admin)[2])["game"]["apiKey"]}
+    key = {"X-Ansekai-Key": json.loads(call("GET", f"/api/game?id={remote}", cookie=admin)[2])["game"]["apiKey"]}
     token = json.loads(call("POST", "/api/players/login", {"email": "far@example.com", "password": "a good password"}, extra=key, base=node_url)[2])["token"]
     player = {**key, "Authorization": f"Bearer {token}"}
 
@@ -669,7 +669,7 @@ def test_delete_games(admin, node_url):
         game = json.loads(text)["game"]
         detail = json.loads(call("GET", f"/api/game?id={game['id']}", cookie=admin)[2])["game"]
         call("POST", "/api/game/auth-method", {"gameId": game["id"], "method": "email_password", "enabled": True}, cookie=admin)
-        return game["id"], {"X-Anteiku-Key": detail["apiKey"]}
+        return game["id"], {"X-Ansekai-Key": detail["apiKey"]}
 
     def wait_until(condition, name, seconds=25):
         deadline = time.time() + seconds
@@ -723,33 +723,33 @@ def test_holds(admin, path, node, node_url):
     check(give_plan(held, "live") == 200, "a plan for the account that will be held")
     status, _, text = call("POST", "/api/games", {"name": "Held Game", "region": "Europe"}, cookie=held)
     game = json.loads(text)["game"]["id"]
-    key = {"X-Anteiku-Key": json.loads(call("GET", f"/api/game?id={game}", cookie=held)[2])["game"]["apiKey"]}
+    key = {"X-Ansekai-Key": json.loads(call("GET", f"/api/game?id={game}", cookie=held)[2])["game"]["apiKey"]}
     check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=held)[0] == 200, "its game takes players")
     account = {"email": "player.of.held@example.com", "password": "a good password"}
     check(call("POST", "/api/players/register", account, extra=key, base=node_url)[0] == 201, "a player on the home of the game")
     user = json.loads(call("GET", "/api/auth/me", cookie=held)[2])["user"]["id"]
     admin_id = json.loads(call("GET", "/api/auth/me", cookie=admin)[2])["user"]["id"]
 
-    listing = json.loads(call("GET", "/api/admin/users", cookie=admin, extra={"X-Anteiku-Admin": path})[2])
+    listing = json.loads(call("GET", "/api/admin/users", cookie=admin, extra={"X-Ansekai-Admin": path})[2])
     check(listing["stats"]["accounts"] >= 2 and listing["stats"]["games"] >= 1 and listing["stats"]["held"] == 0, f"the admin list counts every account, got {listing['stats']}")
 
     def hold(target, status, days=None, reason=""):
         status_code, _, text = call("POST", "/api/admin/users/hold", {"userId": target, "status": status, "days": days, "reason": reason}, cookie=admin,
-                                    extra={"X-Anteiku-Admin": path})
+                                    extra={"X-Ansekai-Admin": path})
         return status_code, json.loads(text)
 
     def player_login():
         status_code, _, text = call("POST", "/api/players/login", account, extra=key, base=node_url)
         return status_code, json.loads(text)
 
-    status, _, text = call("GET", "/api/admin/users?search=held.owner", cookie=admin, extra={"X-Anteiku-Admin": path})
+    status, _, text = call("GET", "/api/admin/users?search=held.owner", cookie=admin, extra={"X-Ansekai-Admin": path})
     listed = json.loads(text)
     check(status == 200 and listed["total"] == 1 and listed["users"][0]["games"] == 1 and listed["users"][0]["status"] == "active", "the admin sees the account and its games")
-    check(call("GET", "/api/admin/users", cookie=held, extra={"X-Anteiku-Admin": path})[0] == 404, "only the admin sees the accounts")
+    check(call("GET", "/api/admin/users", cookie=held, extra={"X-Ansekai-Admin": path})[0] == 404, "only the admin sees the accounts")
     check(hold(admin_id, "banned")[1].get("error") == "cannot_hold_admin", "the admin can't hold itself out")
 
     # A client that is connected when the hold comes loses its connection, not only the next one
-    connected = Socket(key["X-Anteiku-Key"], port=int(node_url.rsplit(":", 1)[1]))
+    connected = Socket(key["X-Ansekai-Key"], port=int(node_url.rsplit(":", 1)[1]))
     check(connected.status == 101, "a client of the game is connected")
 
     # Suspended: the games stop everywhere, the panel looks but changes nothing
@@ -795,7 +795,7 @@ def test_holds(admin, path, node, node_url):
 
     # A home that is down when the plan or the hold changes gets them when it is back, the main remembers what it missed
     stop_node(node)
-    status, _, _ = call("POST", "/api/admin/users/plan", {"userId": user, "plan": "studio"}, cookie=admin, extra={"X-Anteiku-Admin": path})
+    status, _, _ = call("POST", "/api/admin/users/plan", {"userId": user, "plan": "studio"}, cookie=admin, extra={"X-Ansekai-Admin": path})
     check(status == 200, "a new plan from the admin while the home is down")
     check(hold(user, "suspended", 7)[0] == 200, "and a hold")
     node, _ = start_node_again(node, 0)
@@ -809,13 +809,13 @@ def test_holds(admin, path, node, node_url):
     check(hold(user, "active")[0] == 200 and player_login()[0] == 200, "lifting reaches it at once")
 
     # The observation page shows the network, the games and the accounts as the main sees them
-    status, _, text = call("GET", "/api/admin/observe", cookie=admin, extra={"X-Anteiku-Admin": path})
+    status, _, text = call("GET", "/api/admin/observe", cookie=admin, extra={"X-Ansekai-Admin": path})
     seen = json.loads(text)
     home = next(member for member in seen["members"] if member["name"] == node_url)
     check(status == 200 and seen["server"]["software"] == "0.1.0" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
           "the observation page shows this server and ScyllaDB")
     check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, f"and every member with the calls of the main to it, got {home}")
     check(seen["games"]["purged"] >= 1 and seen["accounts"]["total"] >= 3, "and the games and accounts")
-    check(call("GET", "/api/admin/observe", cookie=held, extra={"X-Anteiku-Admin": path})[0] == 404, "only for the admin")
+    check(call("GET", "/api/admin/observe", cookie=held, extra={"X-Ansekai-Admin": path})[0] == 404, "only for the admin")
 
     return node

@@ -8,14 +8,14 @@ import time
 from harness import *  # noqa: F401,F403
 
 # Built with: cmake -S SDKs/native -B SDKs/native/build -G Ninja && ninja -C SDKs/native/build
-BUILT = os.environ.get("ANTEIKU_E2E_NATIVE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../SDKs/native/build"))
+BUILT = os.environ.get("ANSEKAI_E2E_NATIVE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../SDKs/native/build"))
 
 
 def program(name):
-    path = os.path.join(BUILT, f"anteiku_{name}")
+    path = os.path.join(BUILT, f"ansekai_{name}")
 
     if not os.path.exists(path):
-        print(f"skipped the native SDK: anteiku_{name} isn't built")
+        print(f"skipped the native SDK: ansekai_{name} isn't built")
         return None
 
     return path
@@ -41,7 +41,7 @@ def test_native_sdk():
     module = {"gameId": game_id, "module": "data", "mode": "websocket", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
     check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, "data on a socket")
 
-    certificate = server_environment["ANTEIKU_TLS_CERT"]
+    certificate = server_environment["ANSEKAI_TLS_CERT"]
 
     def run(url, email, *extra):
         with tempfile.TemporaryDirectory() as folder:
@@ -75,24 +75,24 @@ def test_native_rooms():
         return status, json.loads(text) if text else {}
 
     source = """
-anteiku.on("join", function(ctx, player)
-  anteiku.room.state.set("players/" .. player, { hp = 100, at = vector.create(1, 2, 3) })
+ansekai.on("join", function(ctx, player)
+  ansekai.room.state.set("players/" .. player, { hp = 100, at = vector.create(1, 2, 3) })
 end)
 
-anteiku.on("message", function(ctx, player, message)
+ansekai.on("message", function(ctx, player, message)
   if message.hit then
     local key = "players/" .. player
-    local me = anteiku.room.state.get(key)
+    local me = ansekai.room.state.get(key)
     me.hp -= message.hit
-    anteiku.room.state.set(key, me)
+    ansekai.room.state.set(key, me)
   end
 
   if message.at then
-    anteiku.room.send(player, { echo = message.at })
+    ansekai.room.send(player, { echo = message.at })
   end
 
   if message.done then
-    anteiku.room.close({ over = true })
+    ansekai.room.close({ over = true })
   end
 end)
 """
@@ -113,7 +113,7 @@ end)
         check(panel("templates/publish", {"templateId": created["id"]})[0] == 200, f"publish {name}")
         check(panel("templates/save", {"templateId": created["id"], "playersOpen": True})[0] == 200, f"players open {name}")
 
-    certificate = server_environment["ANTEIKU_TLS_CERT"]
+    certificate = server_environment["ANSEKAI_TLS_CERT"]
     secure = f"https://localhost:{TLS_PORT}"
 
     # TCP and UDP take their keys over TLS, the same rooms over plain HTTP stay on the WebSocket
@@ -155,7 +155,7 @@ def test_native_links():
 
     for index, (mode, encryption, exchange, expected) in enumerate(runs):
         modules(mode, encryption, exchange)
-        done = subprocess.run([links, f"https://localhost:{TLS_PORT}", game_key, f"native.link{index}@example.com", "a good password", server_environment["ANTEIKU_TLS_CERT"], expected],
+        done = subprocess.run([links, f"https://localhost:{TLS_PORT}", game_key, f"native.link{index}@example.com", "a good password", server_environment["ANSEKAI_TLS_CERT"], expected],
                               capture_output=True, text=True, timeout=120)
         output = (done.stdout + done.stderr).strip()
         check(done.returncode == 0 and output.endswith("ok"), f"modules over {mode} with {encryption}: {output}")
@@ -198,7 +198,7 @@ def test_native_reconnect(admin, path):
 
     def hold(status):
         return call("POST", "/api/admin/users/hold", {"userId": user_id, "status": status, "days": 1 if status != "active" else None, "reason": "a test of the cut"},
-                    cookie=admin, extra={"X-Anteiku-Admin": path})[0]
+                    cookie=admin, extra={"X-Ansekai-Admin": path})[0]
 
     check(write("before") == 200, "a value to hear")
 

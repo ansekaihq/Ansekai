@@ -8,7 +8,7 @@ import styles from "../game.module.css";
 import { RoomList } from "./room-list";
 
 export const metadata: Metadata = {
-  title: "Rooms · Anteiku",
+  title: "Rooms · Ansekai",
 };
 
 async function Rooms({ params }: { params: Promise<{ gameId: string }> }) {

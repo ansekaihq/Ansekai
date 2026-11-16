@@ -8,7 +8,7 @@ import { busy, log, say, sayError } from "./ui.js";
 import { startWorld } from "./world.js";
 
 // Auth and the connection, the other modules live in their own files
-const settingsKey = "anteiku.example";
+const settingsKey = "ansekai.example";
 const modules = ["auth", "data", "realtime", "storage"];
 const statusMs = 1000;
 
@@ -35,7 +35,7 @@ const page = {
   roads: Object.fromEntries(modules.map((module) => [module, document.querySelector(`#road-${module}`)])),
 };
 
-let anteiku = null;
+let ansekai = null;
 let stops = [];
 let registering = false;
 
@@ -69,7 +69,7 @@ function showPlayer(player) {
   page.email.textContent = player.guest ? "Guest" : player.email;
   page.upgradeForm.hidden = !player.guest;
   page.id.textContent = player.id;
-  page.expires.textContent = anteiku.auth.expiresAt?.toLocaleString() ?? "Never";
+  page.expires.textContent = ansekai.auth.expiresAt?.toLocaleString() ?? "Never";
 
   loadSave().catch(sayError);
   loadStorage().catch(sayError);
@@ -78,8 +78,8 @@ function showPlayer(player) {
 // Every module has its own road, this shows what the SDK did by itself
 function showRoads() {
   for (const module of modules) {
-    const now = anteiku.protocolOf(module);
-    const wanted = anteiku.preferredProtocolOf(module);
+    const now = ansekai.protocolOf(module);
+    const wanted = ansekai.preferredProtocolOf(module);
 
     page.roads[module].textContent = now === wanted || wanted === "http" ? now : `${now} (wants ${wanted})`;
   }
@@ -88,22 +88,22 @@ function showRoads() {
 function disconnect() {
   stops.forEach((stop) => stop());
   stops = [];
-  anteiku?.close();
-  anteiku = null;
+  ansekai?.close();
+  ansekai = null;
 }
 
 function connect(settings) {
   disconnect();
 
-  anteiku = createClient(settings);
+  ansekai = createClient(settings);
 
-  startSave(anteiku);
-  startRunner(anteiku);
-  startStorage(anteiku);
+  startSave(ansekai);
+  startRunner(ansekai);
+  startStorage(ansekai);
 
   const timer = setInterval(showRoads, statusMs);
 
-  stops = [anteiku.auth.onChange(showPlayer), startWorld(anteiku), startLobby(anteiku), () => clearInterval(timer)];
+  stops = [ansekai.auth.onChange(showPlayer), startWorld(ansekai), startLobby(ansekai), () => clearInterval(timer)];
 
   showConnected(true);
   log(`Connected to ${settings.url}`);
@@ -133,7 +133,7 @@ page.authForm.addEventListener("submit", (event) => {
   busy(page.authSubmit, async () => {
     say("");
 
-    await (registering ? anteiku.auth.register(email, password) : anteiku.auth.login(email, password));
+    await (registering ? ansekai.auth.register(email, password) : ansekai.auth.login(email, password));
 
     log(registering ? "auth.register()" : "auth.login()");
     page.authForm.reset();
@@ -145,7 +145,7 @@ page.guest.addEventListener("click", () => {
   busy(page.guest, async () => {
     say("");
 
-    await anteiku.auth.guest();
+    await ansekai.auth.guest();
 
     log("auth.guest()");
     say("Welcome, guest!", "good");
@@ -161,7 +161,7 @@ page.upgradeForm.addEventListener("submit", (event) => {
   busy(page.upgradeSubmit, async () => {
     say("");
 
-    await anteiku.auth.upgrade(form.get("email"), form.get("password"));
+    await ansekai.auth.upgrade(form.get("email"), form.get("password"));
 
     log("auth.upgrade()");
     page.upgradeForm.reset();
@@ -173,7 +173,7 @@ page.check.addEventListener("click", () => {
   busy(page.check, async () => {
     say("");
 
-    const player = await anteiku.auth.me();
+    const player = await ansekai.auth.me();
 
     log("auth.me()");
 
@@ -187,7 +187,7 @@ page.logout.addEventListener("click", () => {
   busy(page.logout, async () => {
     say("Signing out...");
 
-    await anteiku.auth.logout();
+    await ansekai.auth.logout();
 
     log("auth.logout()");
     say("Signed out.");

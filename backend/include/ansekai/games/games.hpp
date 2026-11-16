@@ -1,0 +1,55 @@
+#pragma once
+
+#include "ansekai/db/database.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+// A game is stopped when it was deleted or its account is held, a hold whose time passed counts as active
+// The arguments are the names of the games and users tables in the query
+#define ANSEKAI_GAME_STOPPED(game, user)                                                                                                  \
+    "(" game ".deleted_at IS NOT NULL OR (" user ".status <> 'active' AND (" user ".status_until IS NULL OR " user ".status_until > now())))"
+
+namespace ansekai::games
+{
+    struct Game
+    {
+        std::string id;
+        std::string name;
+        std::string created_at; // ISO 8601 in UTC
+        std::string home;       // The member that holds it, for life
+        std::string region;
+        std::string state;      // Pending until the home of a game on another server wrote it too
+    };
+
+    // Result of creating a game
+    enum class CreateGame
+    {
+        Done,
+        NameTaken,
+        LimitReached
+    };
+
+    // Result of moving an account to another plan
+    enum class ChangePlan
+    {
+        Done,
+        TooManyGames, // The account has more games than the new plan allows
+        TooMuchData   // The saved values are bigger than the new plan allows
+    };
+
+    // Get the games of an account, the newest one first
+    std::vector<Game> list_games(db::Database &database, const std::string &owner_id);
+
+    // Create a game if the plan of the account has room for it
+    CreateGame create_game(db::Database &database, const std::string &owner_id, const std::string &name,
+                           Game &game);
+
+    // Delete what a game kept: players, saves, realtime values, files, plugins and loops
+    // The record of the game and its usage stay for the bills, files go to the trash of Storage
+    void purge_game(db::Database &database, const std::string &game_id);
+
+    // Move an account to a plan, the plan must exist
+    ChangePlan change_plan(db::Database &database, const std::string &owner_id, std::string_view plan_id);
+} // namespace ansekai::games

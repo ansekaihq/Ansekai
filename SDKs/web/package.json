@@ -1,7 +1,7 @@
 {
-  "name": "@anteiku/web",
+  "name": "@ansekai/web",
   "version": "0.1.0",
-  "description": "Anteiku SDK for browsers and Node",
+  "description": "Ansekai SDK for browsers and Node",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

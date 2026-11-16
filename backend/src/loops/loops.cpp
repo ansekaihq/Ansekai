@@ -1,18 +1,18 @@
-#include "anteiku/loops/loops.hpp"
+#include "ansekai/loops/loops.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/core/thread_pool.hpp"
-#include "anteiku/data/data.hpp"
-#include "anteiku/games/games.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/logs/logs.hpp"
-#include "anteiku/players/players.hpp"
-#include "anteiku/plugins/vm.hpp"
-#include "anteiku/realtime/routes.hpp"
-#include "anteiku/rooms/rooms.hpp"
-#include "anteiku/usage/cpu.hpp"
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/core/thread_pool.hpp"
+#include "ansekai/data/data.hpp"
+#include "ansekai/games/games.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/logs/logs.hpp"
+#include "ansekai/players/players.hpp"
+#include "ansekai/plugins/vm.hpp"
+#include "ansekai/realtime/routes.hpp"
+#include "ansekai/rooms/rooms.hpp"
+#include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -36,19 +36,19 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::db::DatabaseError;
-using anteiku::db::Row;
-using anteiku::db::Transaction;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::plugins::LoopMachine;
-using anteiku::plugins::Outcome;
-using anteiku::plugins::Tick;
-using anteiku::plugins::TickResult;
+using ansekai::db::Database;
+using ansekai::db::DatabaseError;
+using ansekai::db::Row;
+using ansekai::db::Transaction;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::plugins::LoopMachine;
+using ansekai::plugins::Outcome;
+using ansekai::plugins::Tick;
+using ansekai::plugins::TickResult;
 using Clock = std::chrono::steady_clock;
 using json = nlohmann::json;
 
@@ -112,7 +112,7 @@ namespace
         int64_t last_ticks = 0;
     };
 
-    using LogLine = anteiku::logs::Line;
+    using LogLine = ansekai::logs::Line;
 
     // Keeps the time of every running loop, the real work happens on the threads of the pool
     class Host
@@ -125,7 +125,7 @@ namespace
         void set_rate(const std::string &id, int rate);
         std::shared_ptr<Instance> find(const std::string &id);
         void meter_memory();
-        anteiku::loops::Live live(const std::string &game_id);
+        ansekai::loops::Live live(const std::string &game_id);
         void log(const Instance &instance, bool failed, std::string message);
         std::vector<LogLine> take_logs();
         void put_back_logs(std::vector<LogLine> lines);
@@ -149,7 +149,7 @@ namespace
         std::mutex log_mutex_;
         std::vector<LogLine> logs_;
 
-        anteiku::core::ThreadPool pool_;
+        ansekai::core::ThreadPool pool_;
         std::jthread timer_;
     };
 
@@ -217,7 +217,7 @@ namespace
 
         if (from != 0 && now > from)
         {
-            anteiku::usage::meter().add_loop_memory(instance.game_id, static_cast<int64_t>(instance.memory.load()) * (now - from) / 1000);
+            ansekai::usage::meter().add_loop_memory(instance.game_id, static_cast<int64_t>(instance.memory.load()) * (now - from) / 1000);
         }
     }
 
@@ -362,9 +362,9 @@ namespace
         budget.ticks += tick ? 1 : 0;
     }
 
-    anteiku::loops::Live Host::live(const std::string &game_id)
+    ansekai::loops::Live Host::live(const std::string &game_id)
     {
-        anteiku::loops::Live result;
+        ansekai::loops::Live result;
 
         {
             std::scoped_lock lock(mutex_);
@@ -398,7 +398,7 @@ namespace
 
         try
         {
-            anteiku::db::thread_connection().query("UPDATE loops SET running = false, last_error = $1 WHERE id = $2", {reason, instance->id});
+            ansekai::db::thread_connection().query("UPDATE loops SET running = false, last_error = $1 WHERE id = $2", {reason, instance->id});
         }
         catch (const std::exception &error)
         {
@@ -422,9 +422,9 @@ namespace
     // One step is one transaction, but only a step that reaches data pays for it
     void Host::step(const std::shared_ptr<Instance> &instance, const std::string &phase, double seconds)
     {
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         std::optional<Transaction> transaction;
-        std::optional<anteiku::realtime::HeldChanges> changes;
+        std::optional<ansekai::realtime::HeldChanges> changes;
 
         Tick tick;
 
@@ -462,7 +462,7 @@ namespace
         bool crashed = result.outcome != Outcome::Done && result.outcome != Outcome::Failed;
 
         spend(*instance, result.micros, phase == "tick");
-        anteiku::usage::meter().add_tick(instance->game_id, crashed, result.micros, result.cpu_micros);
+        ansekai::usage::meter().add_tick(instance->game_id, crashed, result.micros, result.cpu_micros);
 
         instance->memory = instance->machine->memory();
 
@@ -513,14 +513,14 @@ namespace
 
     void Host::work(const std::shared_ptr<Instance> &instance)
     {
-        anteiku::usage::cpu::Scope cpu(instance->game_id);
+        ansekai::usage::cpu::Scope cpu(instance->game_id);
 
         try
         {
             if (!instance->started)
             {
-                auto &database = anteiku::db::thread_connection();
-                auto access = anteiku::players::find_access_by_id(database, instance->game_id, "plugins");
+                auto &database = ansekai::db::thread_connection();
+                auto access = ansekai::players::find_access_by_id(database, instance->game_id, "plugins");
 
                 instance->started = true;
 
@@ -609,12 +609,12 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
-    anteiku::auth::Plan plan_of(Database &database, const std::string &game_id)
+    ansekai::auth::Plan plan_of(Database &database, const std::string &game_id)
     {
-        return *anteiku::auth::find_plan(*database.query("SELECT u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front()[0]);
+        return *ansekai::auth::find_plan(*database.query("SELECT u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front()[0]);
     }
 
-    int compiled_limit(int rate, const anteiku::auth::Plan &plan)
+    int compiled_limit(int rate, const ansekai::auth::Plan &plan)
     {
         return std::clamp(rate, 1, std::min(plan.max_tick_rate, kMaxTickRate));
     }
@@ -642,7 +642,7 @@ namespace
             return nullptr;
         }
 
-        auto compiled = anteiku::plugins::compile(*rows.front()[0]);
+        auto compiled = ansekai::plugins::compile(*rows.front()[0]);
 
         if (!compiled.error.empty())
         {
@@ -692,9 +692,9 @@ namespace
 
     std::optional<std::string> panel_game(const Request &request, const std::string &game_id)
     {
-        auto user = anteiku::auth::request_user(request);
+        auto user = ansekai::auth::request_user(request);
 
-        if (!user || !is_uuid(game_id) || !anteiku::games::find_game(anteiku::db::thread_connection(), user->id, game_id))
+        if (!user || !is_uuid(game_id) || !ansekai::games::find_game(ansekai::db::thread_connection(), user->id, game_id))
         {
             return std::nullopt;
         }
@@ -720,7 +720,7 @@ namespace
                 {"memory", instance->memory.load()}};
     }
 
-#define ANTEIKU_LOOP_COLUMNS "id, name, tick_rate, running, live_version, last_error, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+#define ANSEKAI_LOOP_COLUMNS "id, name, tick_rate, running, live_version, last_error, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
     json loop_json(const Row &row)
     {
@@ -733,7 +733,7 @@ namespace
         return loop;
     }
 
-    json plan_json(const anteiku::auth::Plan &plan)
+    json plan_json(const ansekai::auth::Plan &plan)
     {
         return {{"maxLoops", plan.max_loops}, {"maxTickRate", plan.max_tick_rate}, {"budgetMs", plan.loop_budget_ms}};
     }
@@ -747,24 +747,24 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         json loops = json::array();
 
-        for (const Row &row : database.query("SELECT " ANTEIKU_LOOP_COLUMNS " FROM loops WHERE game_id = $1 ORDER BY name", {*game}))
+        for (const Row &row : database.query("SELECT " ANSEKAI_LOOP_COLUMNS " FROM loops WHERE game_id = $1 ORDER BY name", {*game}))
         {
             loops.push_back(loop_json(row));
         }
 
         json logs = json::array();
 
-        for (json line : anteiku::logs::recent(database, "loop", *game))
+        for (json line : ansekai::logs::recent(database, "loop", *game))
         {
             line["loop"] = line["name"];
             line.erase("name");
             logs.push_back(std::move(line));
         }
 
-        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}.dump()};
+        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
     }
 
     Response panel_detail(const Request &request)
@@ -777,8 +777,8 @@ namespace
             return error_response(404, "loop_not_found");
         }
 
-        auto &database = anteiku::db::thread_connection();
-        auto rows = database.query("SELECT " ANTEIKU_LOOP_COLUMNS ", source FROM loops WHERE id = $1 AND game_id = $2", {id, *game});
+        auto &database = ansekai::db::thread_connection();
+        auto rows = database.query("SELECT " ANSEKAI_LOOP_COLUMNS ", source FROM loops WHERE id = $1 AND game_id = $2", {id, *game});
 
         if (rows.empty())
         {
@@ -797,7 +797,7 @@ namespace
 
         loop["versions"] = versions;
 
-        return {.body = json{{"loop", loop}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", anteiku::usage::kDollarsPerMegabyteMinute}}.dump()};
+        return {.body = json{{"loop", loop}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
     }
 
     struct PanelCall
@@ -811,7 +811,7 @@ namespace
     {
         call.body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !call.body.is_object())
+        if (!ansekai::auth::is_json(request) || !call.body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -826,7 +826,7 @@ namespace
         call.game = *game;
         call.loop = text_field(call.body, "loopId");
 
-        if (!is_uuid(call.loop) || anteiku::db::thread_connection().query("SELECT 1 FROM loops WHERE id = $1 AND game_id = $2", {call.loop, call.game}).empty())
+        if (!is_uuid(call.loop) || ansekai::db::thread_connection().query("SELECT 1 FROM loops WHERE id = $1 AND game_id = $2", {call.loop, call.game}).empty())
         {
             return error_response(404, "loop_not_found");
         }
@@ -842,7 +842,7 @@ namespace
     // A good loop loads, offers a tick and doesn't reach data at the top
     std::optional<Response> check_code(const std::string &game, const std::string &name, const std::string &bytecode)
     {
-        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game, "plugins");
+        auto access = ansekai::players::find_access_by_id(ansekai::db::thread_connection(), game, "plugins");
         LoopMachine machine(*access, name, bytecode);
 
         if (!machine.error().empty())
@@ -857,7 +857,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -873,7 +873,7 @@ namespace
         std::string source = text_field(body, "source");
         auto rate = body.find("tickRate");
 
-        if (name.size() > kMaxNameSize || !anteiku::data::valid_key(name))
+        if (name.size() > kMaxNameSize || !ansekai::data::valid_key(name))
         {
             return error_response(400, "invalid_name");
         }
@@ -883,7 +883,7 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto plan = plan_of(database, *game);
         int tick_rate = rate != body.end() && rate->is_number_integer() ? static_cast<int>(rate->get<int64_t>()) : 1;
 
@@ -930,7 +930,7 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        anteiku::db::thread_connection().query("UPDATE loops SET source = $1, updated_at = now() WHERE id = $2", {source, call.loop});
+        ansekai::db::thread_connection().query("UPDATE loops SET source = $1, updated_at = now() WHERE id = $2", {source, call.loop});
 
         return {.body = "{}"};
     }
@@ -938,7 +938,7 @@ namespace
     // A running loop moves to the new code at once, its old state goes with the old code
     Response put_live(Database &database, const PanelCall &call, const std::string &name, const std::string &source, std::optional<int> version)
     {
-        auto compiled = anteiku::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile(source);
 
         if (!compiled.error.empty())
         {
@@ -984,7 +984,7 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         const auto row = database.query("SELECT name, source FROM loops WHERE id = $1", {call.loop}).front();
 
         return put_live(database, call, *row[0], *row[1], std::nullopt);
@@ -1006,7 +1006,7 @@ namespace
             return error_response(400, "invalid_version");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto rows = database.query("SELECT l.name, v.source FROM loop_versions v JOIN loops l ON l.id = v.loop_id WHERE v.loop_id = $1 AND v.version = $2", {call.loop, std::to_string(version->get<int64_t>())});
 
         if (rows.empty())
@@ -1026,7 +1026,7 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         auto plan = plan_of(database, call.game);
         const auto row = database.query("SELECT running, live_version, tick_rate FROM loops WHERE id = $1", {call.loop}).front();
 
@@ -1065,7 +1065,7 @@ namespace
             return *stop;
         }
 
-        anteiku::db::thread_connection().query("UPDATE loops SET running = false WHERE id = $1", {call.loop});
+        ansekai::db::thread_connection().query("UPDATE loops SET running = false WHERE id = $1", {call.loop});
         host().stop(call.loop);
 
         return {.body = "{}"};
@@ -1081,7 +1081,7 @@ namespace
         }
 
         auto rate = call.body.find("tickRate");
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         if (rate == call.body.end() || !rate->is_number_integer() || rate->get<int64_t>() < 1 || rate->get<int64_t>() > kMaxTickRate)
         {
@@ -1111,7 +1111,7 @@ namespace
         }
 
         host().stop(call.loop);
-        anteiku::db::thread_connection().query("DELETE FROM loops WHERE id = $1", {call.loop});
+        ansekai::db::thread_connection().query("DELETE FROM loops WHERE id = $1", {call.loop});
 
         return {.body = "{}"};
     }
@@ -1126,7 +1126,7 @@ namespace
             return *stop;
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         std::string name = *database.query("SELECT name FROM loops WHERE id = $1", {call.loop}).front()[0];
         std::string source = text_field(call.body, "source");
 
@@ -1135,14 +1135,14 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        auto compiled = anteiku::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile(source);
 
         if (!compiled.error.empty())
         {
             return code_error(compiled.error);
         }
 
-        auto access = anteiku::players::find_access_by_id(database, call.game, "plugins");
+        auto access = ansekai::players::find_access_by_id(database, call.game, "plugins");
         LoopMachine machine(*access, name, compiled.bytecode);
 
         if (!machine.error().empty())
@@ -1151,7 +1151,7 @@ namespace
         }
 
         Transaction transaction(database);
-        anteiku::realtime::HeldChanges changes;
+        ansekai::realtime::HeldChanges changes;
         json logs = json::array();
         int64_t micros = 0;
         std::string outcome = "done";
@@ -1190,7 +1190,7 @@ namespace
 /**
  * Add the routes of /api/game/loops
  */
-void anteiku::loops::add_routes(Router &router)
+void ansekai::loops::add_routes(Router &router)
 {
     auto add = [&router](const char *path, Response (*handler)(const Request &))
     {
@@ -1214,11 +1214,11 @@ void anteiku::loops::add_routes(Router &router)
 /**
  * Start the loops that were running when the server stopped
  */
-void anteiku::loops::resume(Database &database)
+void ansekai::loops::resume(Database &database)
 {
     // A game that was deleted or whose account is held stays quiet
     for (const Row &row : database.query("SELECT l.id FROM loops l JOIN games g ON g.id = l.game_id JOIN users u ON u.id = g.owner_id "
-                                         "WHERE l.running AND l.live_version IS NOT NULL AND NOT " ANTEIKU_GAME_STOPPED("g", "u")))
+                                         "WHERE l.running AND l.live_version IS NOT NULL AND NOT " ANSEKAI_GAME_STOPPED("g", "u")))
     {
         launch(database, *row[0]);
     }
@@ -1227,9 +1227,9 @@ void anteiku::loops::resume(Database &database)
 /**
  * Stop what a plan doesn't allow anymore
  */
-void anteiku::loops::apply_plan(const std::string &owner_id)
+void ansekai::loops::apply_plan(const std::string &owner_id)
 {
-    auto &database = anteiku::db::thread_connection();
+    auto &database = ansekai::db::thread_connection();
 
     for (const Row &game : database.query("SELECT id FROM games WHERE owner_id = $1", {owner_id}))
     {
@@ -1262,12 +1262,12 @@ void anteiku::loops::apply_plan(const std::string &owner_id)
 /**
  * Stop every running loop of a game
  */
-void anteiku::loops::stop_game(const std::string &game_id)
+void ansekai::loops::stop_game(const std::string &game_id)
 {
     // Rooms run code like loops, a stopped game ends them too
-    anteiku::rooms::stop_game(game_id);
+    ansekai::rooms::stop_game(game_id);
 
-    for (const Row &row : anteiku::db::thread_connection().query("UPDATE loops SET running = false, last_error = 'the game is stopped' WHERE game_id = $1 AND running RETURNING id",
+    for (const Row &row : ansekai::db::thread_connection().query("UPDATE loops SET running = false, last_error = 'the game is stopped' WHERE game_id = $1 AND running RETURNING id",
                                                                  {game_id}))
     {
         host().stop(*row[0]);
@@ -1277,9 +1277,9 @@ void anteiku::loops::stop_game(const std::string &game_id)
 /**
  * Stop every running loop of an account
  */
-void anteiku::loops::stop_games_of(const std::string &owner_id)
+void ansekai::loops::stop_games_of(const std::string &owner_id)
 {
-    for (const Row &row : anteiku::db::thread_connection().query("SELECT id FROM games WHERE owner_id = $1", {owner_id}))
+    for (const Row &row : ansekai::db::thread_connection().query("SELECT id FROM games WHERE owner_id = $1", {owner_id}))
     {
         stop_game(*row[0]);
     }
@@ -1288,7 +1288,7 @@ void anteiku::loops::stop_games_of(const std::string &owner_id)
 /**
  * Get what the loops of a game do now
  */
-anteiku::loops::Live anteiku::loops::live(const std::string &game_id)
+ansekai::loops::Live ansekai::loops::live(const std::string &game_id)
 {
     return host().live(game_id);
 }
@@ -1296,7 +1296,7 @@ anteiku::loops::Live anteiku::loops::live(const std::string &game_id)
 /**
  * Count the memory that running loops held since the last time
  */
-void anteiku::loops::meter_memory()
+void ansekai::loops::meter_memory()
 {
     host().meter_memory();
 }
@@ -1304,7 +1304,7 @@ void anteiku::loops::meter_memory()
 /**
  * Write the waiting log lines
  */
-void anteiku::loops::flush_logs(Database &database)
+void ansekai::loops::flush_logs(Database &database)
 {
     auto lines = host().take_logs();
 
@@ -1317,7 +1317,7 @@ void anteiku::loops::flush_logs(Database &database)
 
     try
     {
-        kept = anteiku::logs::write(database, "loop", lines);
+        kept = ansekai::logs::write(database, "loop", lines);
     }
     catch (const std::exception &)
     {

@@ -1,4 +1,4 @@
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import { browserModes, request, type HttpOptions } from "./http.js";
 
 export type Protocol = "http" | "websocket" | "webtransport" | "tcp" | "udp";
@@ -42,7 +42,7 @@ export function toAnswer(text: string): Answer {
   const browser = browserModes(answer.browser);
 
   if (answer.status >= 400) {
-    const error = new AnteikuError(answer.body.error ?? "server_error", answer.status, answer.body.retryAfter ?? 0);
+    const error = new AnsekaiError(answer.body.error ?? "server_error", answer.status, answer.body.retryAfter ?? 0);
 
     if (answer.protocol) {
       error.protocol = answer.protocol;
@@ -101,7 +101,7 @@ export function httpTransport(options: HttpOptions): Transport {
       const route = routes[call.method];
 
       if (!route) {
-        throw new AnteikuError("unknown_method");
+        throw new AnsekaiError("unknown_method");
       }
 
       let protocol: Protocol | undefined;
@@ -124,15 +124,15 @@ export function httpTransport(options: HttpOptions): Transport {
 
         return { body, ...(protocol ? { protocol } : {}), ...(browser ? { browser } : {}), ...(lane ? { lane } : {}) };
       } catch (error) {
-        if (error instanceof AnteikuError && protocol) {
+        if (error instanceof AnsekaiError && protocol) {
           error.protocol = protocol;
         }
 
-        if (error instanceof AnteikuError && browser) {
+        if (error instanceof AnsekaiError && browser) {
           error.browser = browser;
         }
 
-        if (error instanceof AnteikuError && lane) {
+        if (error instanceof AnsekaiError && lane) {
           error.lane = lane;
         }
 
@@ -202,7 +202,7 @@ export class Connection {
       return answer.body;
     } catch (error) {
       // A wrong password or a missing path still comes from a server that knows the road
-      if (error instanceof AnteikuError && error.status !== 0) {
+      if (error instanceof AnsekaiError && error.status !== 0) {
         const target = error.lane ?? module;
         const wanted = error.protocol ?? used;
         const road = this.lane(target);
@@ -240,7 +240,7 @@ export class Connection {
     const wanted = roads.length > 0 ? roads : this.reachable.includes("websocket") ? (["websocket"] as LiveProtocol[]) : [];
 
     if (wanted.length === 0) {
-      throw new AnteikuError("live_connection_needed");
+      throw new AnsekaiError("live_connection_needed");
     }
 
     this.replace(lane, await this.openFirst(wanted, module));
@@ -287,7 +287,7 @@ export class Connection {
 
   // The first road that opens, one that fails gives its place to the next
   private async openFirst(roads: LiveProtocol[], module: string): Promise<Transport> {
-    let failure: unknown = new AnteikuError("network_error");
+    let failure: unknown = new AnsekaiError("network_error");
 
     for (const road of roads) {
       if (!this.reachable.includes(road)) {

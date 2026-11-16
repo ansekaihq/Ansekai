@@ -25,7 +25,7 @@ export function browserStorage(): SessionStorage {
 
   try {
     const storage = globalThis.localStorage;
-    const probe = "anteiku.probe";
+    const probe = "ansekai.probe";
 
     storage.setItem(probe, "1");
     storage.removeItem(probe);

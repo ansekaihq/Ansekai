@@ -1,5 +1,5 @@
 import type { Auth } from "./auth.js";
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 
 export type CacheTier = "memory" | "disk";
 
@@ -29,7 +29,7 @@ export class Cache {
     try {
       return await this.entry<Value>("cache.get", { key, ...options });
     } catch (error) {
-      if (error instanceof AnteikuError && error.code === "key_not_found") {
+      if (error instanceof AnsekaiError && error.code === "key_not_found") {
         return null;
       }
 
@@ -49,7 +49,7 @@ export class Cache {
 
       return true;
     } catch (error) {
-      if (error instanceof AnteikuError && error.code === "key_exists") {
+      if (error instanceof AnsekaiError && error.code === "key_exists") {
         return false;
       }
 
@@ -64,7 +64,7 @@ export class Cache {
 
       return true;
     } catch (error) {
-      if (error instanceof AnteikuError && error.code === "key_not_found") {
+      if (error instanceof AnsekaiError && error.code === "key_not_found") {
         return false;
       }
 

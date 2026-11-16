@@ -1,4 +1,4 @@
-#include "anteiku/link/cipher.hpp"
+#include "ansekai/link/cipher.hpp"
 
 #include <openssl/evp.h>
 
@@ -9,7 +9,7 @@
 /**
  * Usings
  */
-using anteiku::link::Cipher;
+using ansekai::link::Cipher;
 
 namespace
 {
@@ -79,7 +79,7 @@ namespace
 /**
  * Get the cipher of a setting
  */
-Cipher anteiku::link::cipher_from(std::string_view name)
+Cipher ansekai::link::cipher_from(std::string_view name)
 {
     if (name == "aes_256_gcm")
     {
@@ -107,7 +107,7 @@ Cipher anteiku::link::cipher_from(std::string_view name)
 /**
  * Encrypt the text
  */
-std::string anteiku::link::seal(Cipher cipher, std::string_view key, std::string_view nonce, std::string_view header, std::string_view plain)
+std::string ansekai::link::seal(Cipher cipher, std::string_view key, std::string_view nonce, std::string_view header, std::string_view plain)
 {
     ContextPointer context(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
     std::string sealed(plain.size() + kTagSize, '\0');
@@ -130,7 +130,7 @@ std::string anteiku::link::seal(Cipher cipher, std::string_view key, std::string
 /**
  * Check the tag and decrypt
  */
-std::optional<std::string> anteiku::link::open(Cipher cipher, std::string_view key, std::string_view nonce, std::string_view header, std::string_view sealed)
+std::optional<std::string> ansekai::link::open(Cipher cipher, std::string_view key, std::string_view nonce, std::string_view header, std::string_view sealed)
 {
     if (sealed.size() < kTagSize)
     {

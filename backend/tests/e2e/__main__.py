@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Runs the real server against a test database, a fake Google and a fake mail server.
 
-Usage: python3 tests/e2e path/to/anteiku [suite or test ...]
+Usage: python3 tests/e2e path/to/ansekai [suite or test ...]
 
 Without names every test runs in order. A name is a suite like rooms or a test like test_webtransport (or webtransport),
 the tests it needs run before it. E2E_ONLY=test_x picks one like a name does.
 
 Usage of the network lives in ScyllaDB, the tests use the container of a developer:
-    docker run -d --name anteiku-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+    docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
 
-The native SDK runs when SDKs/native/build/anteiku_smoke is built. WebTransport needs aioquic and is skipped without it, a real browser runs too with ANTEIKU_E2E_CHROMIUM and playwright-core in NODE_PATH.
+The native SDK runs when SDKs/native/build/ansekai_smoke is built. WebTransport needs aioquic and is skipped without it, a real browser runs too with ANSEKAI_E2E_CHROMIUM and playwright-core in NODE_PATH.
 """
 import http.server
 import os
@@ -158,22 +158,22 @@ def main():
     environment = {
         **os.environ,
         "DATABASE_URL": f"postgresql://postgres@localhost:5432/{DATABASE}",
-        "ANTEIKU_PORT": str(PORT),
-        "ANTEIKU_PUBLIC_URL": PUBLIC,
-        "ANTEIKU_NODE_NAME": MAIN_NAME,
+        "ANSEKAI_PORT": str(PORT),
+        "ANSEKAI_PUBLIC_URL": PUBLIC,
+        "ANSEKAI_NODE_NAME": MAIN_NAME,
         "GOOGLE_CLIENT_ID": CLIENT_ID,
         "GOOGLE_CLIENT_SECRET": "test-secret",
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
-        "ANTEIKU_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
+        "ANSEKAI_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
         # Mails go to the server of the tests, never to the real one a developer put in .env
-        "ANTEIKU_SMTP_HOST": "127.0.0.1",
-        "ANTEIKU_SMTP_PORT": str(SMTP_PORT),
-        "ANTEIKU_SMTP_SECURITY": "none",
-        "ANTEIKU_SMTP_USERNAME": "",
-        "ANTEIKU_SMTP_PASSWORD": "",
-        "ANTEIKU_MAIL_FROM": "Anteiku <no-reply@anteiku.test>",
-        "ANTEIKU_MAIL_REPLY_TO": "support@anteiku.test",
-        "ANTEIKU_STATUS_MINUTE": "1",  # The status counts every second, the tests can't wait for minutes
+        "ANSEKAI_SMTP_HOST": "127.0.0.1",
+        "ANSEKAI_SMTP_PORT": str(SMTP_PORT),
+        "ANSEKAI_SMTP_SECURITY": "none",
+        "ANSEKAI_SMTP_USERNAME": "",
+        "ANSEKAI_SMTP_PASSWORD": "",
+        "ANSEKAI_MAIL_FROM": "Ansekai <no-reply@ansekai.test>",
+        "ANSEKAI_MAIL_REPLY_TO": "support@ansekai.test",
+        "ANSEKAI_STATUS_MINUTE": "1",  # The status counts every second, the tests can't wait for minutes
     }
 
     certificate = tempfile.TemporaryDirectory()
@@ -182,24 +182,24 @@ def main():
                    check=True, stderr=subprocess.DEVNULL)
 
     environment.update({
-        "ANTEIKU_TLS_CERT": f"{certificate.name}/cert.pem",
-        "ANTEIKU_TLS_KEY": f"{certificate.name}/key.pem",
-        "ANTEIKU_TLS_PORT": str(TLS_PORT),
-        "ANTEIKU_TCP_PORT": str(TCP_PORT),
-        "ANTEIKU_UDP_PORT": str(UDP_PORT),
-        "ANTEIKU_GOSSIP_PORT": str(GOSSIP_PORT),
-        "ANTEIKU_PEER_PORT": str(PEER_PORT),
-        "ANTEIKU_INSECURE_NETWORK": "true",  # Every server of the tests is plain HTTP on this machine
-        "ANTEIKU_SCYLLA_HOSTS": "127.0.0.1" if WITH_SCYLLA else "",
-        "ANTEIKU_SCYLLA_PORT": str(SCYLLA_PORT),
-        "ANTEIKU_SCYLLA_KEYSPACE": SCYLLA_KEYSPACE,
+        "ANSEKAI_TLS_CERT": f"{certificate.name}/cert.pem",
+        "ANSEKAI_TLS_KEY": f"{certificate.name}/key.pem",
+        "ANSEKAI_TLS_PORT": str(TLS_PORT),
+        "ANSEKAI_TCP_PORT": str(TCP_PORT),
+        "ANSEKAI_UDP_PORT": str(UDP_PORT),
+        "ANSEKAI_GOSSIP_PORT": str(GOSSIP_PORT),
+        "ANSEKAI_PEER_PORT": str(PEER_PORT),
+        "ANSEKAI_INSECURE_NETWORK": "true",  # Every server of the tests is plain HTTP on this machine
+        "ANSEKAI_SCYLLA_HOSTS": "127.0.0.1" if WITH_SCYLLA else "",
+        "ANSEKAI_SCYLLA_PORT": str(SCYLLA_PORT),
+        "ANSEKAI_SCYLLA_KEYSPACE": SCYLLA_KEYSPACE,
     })
 
     files = tempfile.TemporaryDirectory()
-    environment["ANTEIKU_STORAGE_PATH"] = files.name
+    environment["ANSEKAI_STORAGE_PATH"] = files.name
     cache_files = tempfile.TemporaryDirectory()
-    environment["ANTEIKU_CACHE_PATH"] = cache_files.name
-    environment["ANTEIKU_CACHE_MEMORY"] = "3"  # Megabytes, small enough to fill
+    environment["ANSEKAI_CACHE_PATH"] = cache_files.name
+    environment["ANSEKAI_CACHE_MEMORY"] = "3"  # Megabytes, small enough to fill
 
     server_environment.update(environment)
     server = subprocess.Popen([sys.argv[1]], env=environment)

@@ -1,6 +1,6 @@
-#include "anteiku/link/kem.hpp"
+#include "ansekai/link/kem.hpp"
 
-#include "anteiku/link/cipher.hpp"
+#include "ansekai/link/cipher.hpp"
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
@@ -14,12 +14,12 @@
 /**
  * Usings
  */
-using anteiku::link::Encapsulation;
+using ansekai::link::Encapsulation;
 
 /**
  * Constants
  */
-constexpr std::string_view kKeyLabel = "anteiku link key";
+constexpr std::string_view kKeyLabel = "ansekai link key";
 
 namespace
 {
@@ -32,7 +32,7 @@ namespace
 /**
  * Make a secret for the holder of a public key
  */
-std::optional<Encapsulation> anteiku::link::encapsulate(std::string_view algorithm, std::string_view public_key)
+std::optional<Encapsulation> ansekai::link::encapsulate(std::string_view algorithm, std::string_view public_key)
 {
     std::string name(algorithm);
 
@@ -69,7 +69,7 @@ std::optional<Encapsulation> anteiku::link::encapsulate(std::string_view algorit
 /**
  * Join a secret with the key that came over TLS
  */
-std::string anteiku::link::derive_key(std::string_view secret, std::string_view tls_key)
+std::string ansekai::link::derive_key(std::string_view secret, std::string_view tls_key)
 {
     std::unique_ptr<EVP_KDF, decltype(&EVP_KDF_free)> kdf(EVP_KDF_fetch(nullptr, "HKDF", nullptr), EVP_KDF_free);
     std::unique_ptr<EVP_KDF_CTX, decltype(&EVP_KDF_CTX_free)> context(EVP_KDF_CTX_new(kdf.get()), EVP_KDF_CTX_free);

@@ -8,7 +8,7 @@ import styles from "../game.module.css";
 import { LoopList } from "./loop-list";
 
 export const metadata: Metadata = {
-  title: "Loops · Anteiku",
+  title: "Loops · Ansekai",
 };
 
 async function Loops({ params }: { params: Promise<{ gameId: string }> }) {

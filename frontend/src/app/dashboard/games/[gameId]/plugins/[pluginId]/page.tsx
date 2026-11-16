@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { PluginEditor } from "./plugin-editor";
 
 export const metadata: Metadata = {
-  title: "Plugin · Anteiku",
+  title: "Plugin · Ansekai",
 };
 
 async function Editor({ params }: { params: Promise<{ gameId: string; pluginId: string }> }) {

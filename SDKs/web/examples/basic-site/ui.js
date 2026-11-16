@@ -1,4 +1,4 @@
-import { AnteikuError } from "/dist/index.js";
+import { AnsekaiError } from "/dist/index.js";
 
 const message = document.querySelector("#message");
 const activity = document.querySelector("#activity");
@@ -20,7 +20,7 @@ export function say(text, tone = "") {
 
 // The SDK writes a message for people, a wait from the rate limit is added here
 export function sayError(error) {
-  if (!(error instanceof AnteikuError)) {
+  if (!(error instanceof AnsekaiError)) {
     say("Something went wrong.", "bad");
     return;
   }

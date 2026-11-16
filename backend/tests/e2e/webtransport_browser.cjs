@@ -27,9 +27,9 @@ const dist = path.join(__dirname, "..", "..", "..", "SDKs", "web", "dist");
   const seen = await page.evaluate(
     async ({ url, gameKey, email, roomId }) => {
       const { createClient } = await import("/sdk/index.js");
-      const anteiku = createClient({ url, gameKey });
-      const player = await anteiku.auth.login(email, "a good password");
-      const room = await anteiku.rooms.join(roomId);
+      const ansekai = createClient({ url, gameKey });
+      const player = await ansekai.auth.login(email, "a good password");
+      const room = await ansekai.rooms.join(roomId);
       const key = `players/${player.id}`;
       const until = (check) =>
         new Promise((resolve, reject) => {
@@ -47,12 +47,12 @@ const dist = path.join(__dirname, "..", "..", "..", "SDKs", "web", "dist");
       const ping = await until(() => room.ping);
 
       // The Realtime Database asked for WebTransport, the first call over HTTP hears it and the next ones move
-      await anteiku.realtime.get("nothing/here");
-      await until(() => anteiku.protocolOf("realtime") === "webtransport");
+      await ansekai.realtime.get("nothing/here");
+      await until(() => ansekai.protocolOf("realtime") === "webtransport");
 
-      const node = await anteiku.realtime.get("nothing/here");
+      const node = await ansekai.realtime.get("nothing/here");
 
-      return { protocol: room.protocol, modules: anteiku.protocolOf("realtime"), node, secure: isSecureContext, first, hit, ping, clock: room.serverTime() - Date.now() / 1000 };
+      return { protocol: room.protocol, modules: ansekai.protocolOf("realtime"), node, secure: isSecureContext, first, hit, ping, clock: room.serverTime() - Date.now() / 1000 };
     },
     { url, gameKey, email, roomId },
   );

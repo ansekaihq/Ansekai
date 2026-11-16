@@ -1,5 +1,5 @@
 import type { Auth } from "./auth.js";
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 
 export type DataAccess = "private" | "public" | "server";
 
@@ -27,7 +27,7 @@ export class Data {
     try {
       return await this.entry<Value>("data.get", { key, ...options });
     } catch (error) {
-      if (error instanceof AnteikuError && error.code === "key_not_found") {
+      if (error instanceof AnsekaiError && error.code === "key_not_found") {
         return null;
       }
 

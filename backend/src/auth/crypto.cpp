@@ -1,4 +1,4 @@
-#include "anteiku/auth/crypto.hpp"
+#include "ansekai/auth/crypto.hpp"
 
 #include <openssl/core_names.h>
 #include <openssl/crypto.h>
@@ -132,7 +132,7 @@ namespace
 /**
  * Get random bytes as hex text
  */
-std::string anteiku::auth::random_token(std::size_t bytes)
+std::string ansekai::auth::random_token(std::size_t bytes)
 {
     std::vector<unsigned char> data(bytes);
 
@@ -147,7 +147,7 @@ std::string anteiku::auth::random_token(std::size_t bytes)
 /**
  * Get the SHA-256 of the text
  */
-std::string anteiku::auth::sha256_hex(std::string_view text)
+std::string ansekai::auth::sha256_hex(std::string_view text)
 {
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int size = 0;
@@ -163,7 +163,7 @@ std::string anteiku::auth::sha256_hex(std::string_view text)
 /**
  * Sign a text with a key
  */
-std::string anteiku::auth::hmac_sha256_hex(std::string_view key, std::string_view text)
+std::string ansekai::auth::hmac_sha256_hex(std::string_view key, std::string_view text)
 {
     unsigned char digest[EVP_MAX_MD_SIZE];
     std::size_t size = 0;
@@ -180,7 +180,7 @@ std::string anteiku::auth::hmac_sha256_hex(std::string_view key, std::string_vie
 /**
  * Compare without telling where
  */
-bool anteiku::auth::same_text(std::string_view first, std::string_view second)
+bool ansekai::auth::same_text(std::string_view first, std::string_view second)
 {
     return first.size() == second.size() && CRYPTO_memcmp(first.data(), second.data(), first.size()) == 0;
 }
@@ -188,7 +188,7 @@ bool anteiku::auth::same_text(std::string_view first, std::string_view second)
 /**
  * Hash a password
  */
-std::string anteiku::auth::hash_password(std::string_view password)
+std::string ansekai::auth::hash_password(std::string_view password)
 {
     std::vector<unsigned char> salt(kSaltSize);
 
@@ -207,7 +207,7 @@ std::string anteiku::auth::hash_password(std::string_view password)
 /**
  * Check a password against a hash
  */
-bool anteiku::auth::verify_password(std::string_view password, const std::string &hash)
+bool ansekai::auth::verify_password(std::string_view password, const std::string &hash)
 {
     std::istringstream stream(hash);
     std::string name, memory, iterations, lanes, salt_text, hash_text;
@@ -235,7 +235,7 @@ bool anteiku::auth::verify_password(std::string_view password, const std::string
 /**
  * Spend the time of a password check
  */
-void anteiku::auth::waste_password_check(std::string_view password)
+void ansekai::auth::waste_password_check(std::string_view password)
 {
     static const std::string hash = hash_password("placeholder");
 
@@ -245,7 +245,7 @@ void anteiku::auth::waste_password_check(std::string_view password)
 /**
  * Make a new Ed25519 pair
  */
-anteiku::auth::SigningKeys anteiku::auth::signing_keys()
+ansekai::auth::SigningKeys ansekai::auth::signing_keys()
 {
     KeyPointer pair(EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519"), EVP_PKEY_free);
     unsigned char private_key[kEdKeySize];
@@ -265,7 +265,7 @@ anteiku::auth::SigningKeys anteiku::auth::signing_keys()
 /**
  * Sign the data
  */
-std::string anteiku::auth::sign(std::string_view private_key, std::string_view data)
+std::string ansekai::auth::sign(std::string_view private_key, std::string_view data)
 {
     auto raw = from_hex(private_key);
     KeyPointer key(raw ? EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(raw->data()), raw->size()) : nullptr,
@@ -286,7 +286,7 @@ std::string anteiku::auth::sign(std::string_view private_key, std::string_view d
 /**
  * Check a signature
  */
-bool anteiku::auth::verify_signature(std::string_view public_key, std::string_view data, std::string_view signature)
+bool ansekai::auth::verify_signature(std::string_view public_key, std::string_view data, std::string_view signature)
 {
     auto raw = from_hex(public_key);
     auto bytes = from_hex(signature);

@@ -1,24 +1,24 @@
 # Physics
 
-Loops and plugins have [Jolt Physics](https://github.com/jrouwe/JoltPhysics) as `anteiku.physics`. A loop keeps a world at its top and steps it in the tick, so the world lives as long as the loop. A plugin can simulate a few seconds inside one run and answer with the result.
+Loops and plugins have [Jolt Physics](https://github.com/jrouwe/JoltPhysics) as `ansekai.physics`. A loop keeps a world at its top and steps it in the tick, so the world lives as long as the loop. A plugin can simulate a few seconds inside one run and answer with the result.
 
 ```lua
-local world = anteiku.physics.world({ maxBodies = 256 })
+local world = ansekai.physics.world({ maxBodies = 256 })
 
 local ground = world:addBox({ size = vector.create(50, 1, 50), position = vector.create(0, -0.5, 0), motion = "static" })
 local ball = world:addSphere({ radius = 0.5, position = vector.create(0, 5, 0), restitution = 0.4 })
 local goal = world:addBox({ size = vector.create(4, 2, 1), position = vector.create(0, 1, 20), motion = "static", sensor = true })
 
-anteiku.tick(function(ctx, seconds)
+ansekai.tick(function(ctx, seconds)
   world:step(seconds)
 
   for _, pair in world:contacts() do
     if pair.a == goal or pair.b == goal then
-      anteiku.realtime.set("match/goal", true)
+      ansekai.realtime.set("match/goal", true)
     end
   end
 
-  anteiku.realtime.set("match/ball", { x = ball:position().x, y = ball:position().y, z = ball:position().z })
+  ansekai.realtime.set("match/ball", { x = ball:position().x, y = ball:position().y, z = ball:position().z })
 end)
 ```
 
@@ -28,7 +28,7 @@ Vectors are the vectors of Luau (`vector.create(x, y, z)`). A table with `x`, `y
 
 | Call | Does |
 | --- | --- |
-| `anteiku.physics.world({ gravity, maxBodies })` | A new world, gravity is `(0, -9.81, 0)` and room is for 1024 bodies by default, 4096 at most |
+| `ansekai.physics.world({ gravity, maxBodies })` | A new world, gravity is `(0, -9.81, 0)` and room is for 1024 bodies by default, 4096 at most |
 | `world:addBox({ size, ... })` | A box, `size` is the whole box, 1 meter on every side by default |
 | `world:addSphere({ radius, ... })` | A sphere, half a meter by default |
 | `world:addCapsule({ radius, height, ... })` | A capsule standing up, `height` is its straight part |
@@ -60,15 +60,15 @@ Two handles of the same body are equal with `==`, even when they came from diffe
 
 ## 2D
 
-Box2D 3.1 is there as `anteiku.physics2d` for platformers, top down games and anything flat. It works like the 3D world, with these differences:
+Box2D 3.1 is there as `ansekai.physics2d` for platformers, top down games and anything flat. It works like the 3D world, with these differences:
 
 ```lua
-local world = anteiku.physics2d.world({ gravity = vector.create(0, -9.81, 0) })
+local world = ansekai.physics2d.world({ gravity = vector.create(0, -9.81, 0) })
 
 world:addBox({ size = { 40, 1 }, position = { 0, -0.5 }, motion = "static" })
 local hero = world:addCapsule({ radius = 0.4, length = 1, position = { 0, 3 }, fixedRotation = true })
 
-anteiku.tick(function(ctx, seconds)
+ansekai.tick(function(ctx, seconds)
   world:step(seconds)
 end)
 ```

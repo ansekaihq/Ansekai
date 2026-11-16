@@ -1,6 +1,6 @@
-#include "anteiku/realtime/realtime.hpp"
+#include "ansekai/realtime/realtime.hpp"
 
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -10,18 +10,18 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::db::Row;
-using anteiku::db::Transaction;
-using anteiku::db::Value;
-using anteiku::realtime::Access;
-using anteiku::realtime::Change;
-using anteiku::realtime::Child;
-using anteiku::realtime::Missed;
-using anteiku::realtime::Node;
-using anteiku::realtime::Reader;
-using anteiku::realtime::Rules;
-using anteiku::realtime::Write;
+using ansekai::db::Database;
+using ansekai::db::Row;
+using ansekai::db::Transaction;
+using ansekai::db::Value;
+using ansekai::realtime::Access;
+using ansekai::realtime::Change;
+using ansekai::realtime::Child;
+using ansekai::realtime::Missed;
+using ansekai::realtime::Node;
+using ansekai::realtime::Reader;
+using ansekai::realtime::Rules;
+using ansekai::realtime::Write;
 using json = nlohmann::json;
 
 /**
@@ -34,7 +34,7 @@ constexpr int kKeptChanges = 1000;
 constexpr int kMaxMissed = 200;
 constexpr int kMaxChildren = 200;
 
-#define ANTEIKU_NODE_COLUMNS "path, value::text, version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+#define ANSEKAI_NODE_COLUMNS "path, value::text, version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
 namespace
 {
@@ -92,7 +92,7 @@ Access Rules::access_of(std::string_view path) const
 /**
  * Is the text a good path
  */
-bool anteiku::realtime::valid_path(std::string_view path)
+bool ansekai::realtime::valid_path(std::string_view path)
 {
     if (path.empty() || path.size() > kMaxPathSize || path.front() == '/' || path.back() == '/' || path.contains("//"))
     {
@@ -108,7 +108,7 @@ bool anteiku::realtime::valid_path(std::string_view path)
 /**
  * Is the text a good access name
  */
-bool anteiku::realtime::known_access(std::string_view name)
+bool ansekai::realtime::known_access(std::string_view name)
 {
     return name == "public" || name == "players" || name == "shared" || name == "server";
 }
@@ -116,7 +116,7 @@ bool anteiku::realtime::known_access(std::string_view name)
 /**
  * Read the rules from the settings of the module
  */
-Rules anteiku::realtime::parse_rules(const std::string &settings)
+Rules ansekai::realtime::parse_rules(const std::string &settings)
 {
     Rules rules;
     json value = json::parse(settings, nullptr, false);
@@ -147,7 +147,7 @@ Rules anteiku::realtime::parse_rules(const std::string &settings)
 /**
  * Get who hears the changes of a path
  */
-Reader anteiku::realtime::reader_of(Access access)
+Reader ansekai::realtime::reader_of(Access access)
 {
     return access == Access::Public ? Reader::Anyone : access == Access::Server ? Reader::Nobody : Reader::Players;
 }
@@ -155,7 +155,7 @@ Reader anteiku::realtime::reader_of(Access access)
 /**
  * Get the text that goes to listeners
  */
-std::string anteiku::realtime::change_text(const Change &change)
+std::string ansekai::realtime::change_text(const Change &change)
 {
     json text = {{"event", "realtime"}, {"path", change.path}, {"revision", change.revision}, {"deleted", !change.value}};
 
@@ -167,9 +167,9 @@ std::string anteiku::realtime::change_text(const Change &change)
 /**
  * Get one value
  */
-std::optional<Node> anteiku::realtime::get_node(Database &database, const std::string &game_id, const std::string &path)
+std::optional<Node> ansekai::realtime::get_node(Database &database, const std::string &game_id, const std::string &path)
 {
-    auto rows = database.query("SELECT " ANTEIKU_NODE_COLUMNS " FROM realtime_nodes WHERE game_id = $1 AND path = $2", {game_id, path});
+    auto rows = database.query("SELECT " ANSEKAI_NODE_COLUMNS " FROM realtime_nodes WHERE game_id = $1 AND path = $2", {game_id, path});
 
     if (rows.empty())
     {
@@ -182,13 +182,13 @@ std::optional<Node> anteiku::realtime::get_node(Database &database, const std::s
 /**
  * Get the values at and under a path in order
  */
-std::vector<Node> anteiku::realtime::list_nodes(Database &database, const std::string &game_id, const std::string &prefix, const std::string &after, int limit)
+std::vector<Node> ansekai::realtime::list_nodes(Database &database, const std::string &game_id, const std::string &prefix, const std::string &after, int limit)
 {
     // Slash comes right before the digit zero, so this range is exactly what starts with the path and a slash
     std::string low = prefix.empty() ? "" : prefix + "/";
     std::string high = prefix.empty() ? "~" : prefix + "0";
 
-    auto rows = database.query("SELECT " ANTEIKU_NODE_COLUMNS " FROM realtime_nodes "
+    auto rows = database.query("SELECT " ANSEKAI_NODE_COLUMNS " FROM realtime_nodes "
                                "WHERE game_id = $1 AND (path = $2 OR (path >= $3 AND path < $4)) AND path > $5 ORDER BY path LIMIT $6",
                                {game_id, prefix, low, high, after, std::to_string(limit)});
 
@@ -205,7 +205,7 @@ std::vector<Node> anteiku::realtime::list_nodes(Database &database, const std::s
 /**
  * Get the next level under a path for the panel
  */
-std::vector<Child> anteiku::realtime::list_children(Database &database, const std::string &game_id, const std::string &prefix)
+std::vector<Child> ansekai::realtime::list_children(Database &database, const std::string &game_id, const std::string &prefix)
 {
     std::string low = prefix.empty() ? "" : prefix + "/";
     std::string high = prefix.empty() ? "~" : prefix + "0";
@@ -228,7 +228,7 @@ std::vector<Child> anteiku::realtime::list_children(Database &database, const st
 /**
  * Write a value
  */
-Write anteiku::realtime::set_node(Database &database, const std::string &game_id, const std::string &path, const std::string &value, std::optional<int64_t> version, Node &node)
+Write ansekai::realtime::set_node(Database &database, const std::string &game_id, const std::string &path, const std::string &value, std::optional<int64_t> version, Node &node)
 {
     Transaction transaction(database);
     int64_t nodes = 0;
@@ -251,13 +251,13 @@ Write anteiku::realtime::set_node(Database &database, const std::string &game_id
 
     node = node_from(database.query("INSERT INTO realtime_nodes (game_id, path, value, version) VALUES ($1, $2, $3::jsonb, $4) "
                                     "ON CONFLICT (game_id, path) DO UPDATE SET value = EXCLUDED.value, version = EXCLUDED.version, updated_at = now() "
-                                    "RETURNING " ANTEIKU_NODE_COLUMNS,
+                                    "RETURNING " ANSEKAI_NODE_COLUMNS,
                                     {game_id, path, value, std::to_string(revision)})
                          .front());
 
     int64_t old_size = current.empty() ? 0 : std::stoll(*current.front()[1]);
 
-    if (!anteiku::usage::fits_plan(database, game_id, old_size, static_cast<int64_t>(node.path.size() + node.value.size())))
+    if (!ansekai::usage::fits_plan(database, game_id, old_size, static_cast<int64_t>(node.path.size() + node.value.size())))
     {
         return Write::StorageFull;
     }
@@ -270,7 +270,7 @@ Write anteiku::realtime::set_node(Database &database, const std::string &game_id
 /**
  * Delete a value
  */
-std::optional<int64_t> anteiku::realtime::delete_node(Database &database, const std::string &game_id, const std::string &path, std::optional<int64_t> version)
+std::optional<int64_t> ansekai::realtime::delete_node(Database &database, const std::string &game_id, const std::string &path, std::optional<int64_t> version)
 {
     Transaction transaction(database);
     int64_t nodes = 0;
@@ -294,7 +294,7 @@ std::optional<int64_t> anteiku::realtime::delete_node(Database &database, const 
 /**
  * Get the revision of a game
  */
-int64_t anteiku::realtime::current_revision(Database &database, const std::string &game_id)
+int64_t ansekai::realtime::current_revision(Database &database, const std::string &game_id)
 {
     auto rows = database.query("SELECT revision FROM realtime_games WHERE game_id = $1", {game_id});
 
@@ -304,7 +304,7 @@ int64_t anteiku::realtime::current_revision(Database &database, const std::strin
 /**
  * Get the changes after a revision
  */
-Missed anteiku::realtime::missed_changes(Database &database, const std::string &game_id, int64_t since)
+Missed ansekai::realtime::missed_changes(Database &database, const std::string &game_id, int64_t since)
 {
     Missed missed;
 

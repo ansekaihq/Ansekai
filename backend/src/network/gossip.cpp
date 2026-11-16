@@ -1,11 +1,11 @@
-#include "anteiku/network/gossip.hpp"
+#include "ansekai/network/gossip.hpp"
 
-#include "anteiku/db/database.hpp"
-#include "anteiku/network/network.hpp"
-#include "anteiku/network/protocol.hpp"
-#include "anteiku/site/site.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/network/network.hpp"
+#include "ansekai/network/protocol.hpp"
+#include "ansekai/site/site.hpp"
 
-#include "kagune/kagune.hpp"
+#include "tsunagi/tsunagi.hpp"
 
 #include <netdb.h>
 #include <nlohmann/json.hpp>
@@ -34,10 +34,10 @@
 /**
  * Usings
  */
-using anteiku::core::Config;
-using anteiku::network::gossip::Health;
-using kagune::net::Address;
-using kagune::net::udp::UdpSocket;
+using ansekai::core::Config;
+using ansekai::network::gossip::Health;
+using tsunagi::net::Address;
+using tsunagi::net::udp::UdpSocket;
 using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
@@ -175,9 +175,9 @@ namespace
 
     struct State
     {
-        kagune::Loop &loop;
+        tsunagi::Loop &loop;
         UdpSocket &socket;
-        kagune::Timer &indirect;
+        tsunagi::Timer &indirect;
         Worker &worker;
         bool v6;
         bool ready = false;
@@ -209,7 +209,7 @@ namespace
     };
 
     std::mutex shared_mutex;
-    kagune::Loop *active_loop = nullptr;
+    tsunagi::Loop *active_loop = nullptr;
     State *active_state = nullptr;
     std::map<std::string, Health> published;
 
@@ -297,8 +297,8 @@ namespace
 
     Update self_update(const State &state, uint16_t port)
     {
-        return {state.name,        state.role, state.region, port, Status::Alive, state.incarnation, state.certificate, std::string(anteiku::network::protocol::kSoftware),
-                anteiku::network::protocol::kOldest, anteiku::network::protocol::kNewest, state.peer};
+        return {state.name,        state.role, state.region, port, Status::Alive, state.incarnation, state.certificate, std::string(ansekai::network::protocol::kSoftware),
+                ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest, state.peer};
     }
 
     // The host part of a name like n1.example.com, http://10.0.0.5:4000 or https://[::1]:4000
@@ -352,7 +352,7 @@ namespace
     // The newest format this server and every member it hears from read, a member that never said reads only the first one
     int format_of(const State &state)
     {
-        int format = anteiku::network::protocol::kNewest;
+        int format = ansekai::network::protocol::kNewest;
 
         for (const auto &[name, member] : state.members)
         {
@@ -362,7 +362,7 @@ namespace
             }
         }
 
-        return std::max(format, anteiku::network::protocol::kOldest);
+        return std::max(format, ansekai::network::protocol::kOldest);
     }
 
     // Every packet tells who sent it and its own state first, news fills the rest of the room
@@ -418,7 +418,7 @@ namespace
         std::string body = message.dump();
         auto packet = std::make_shared<std::string>(format + mac(state, format + body, state.key) + body);
 
-        state.socket.send_to(*packet, to, [packet](kagune::net::udp::SendResult) {});
+        state.socket.send_to(*packet, to, [packet](tsunagi::net::udp::SendResult) {});
     }
 
     // The whole list, split into packets that fit
@@ -459,8 +459,8 @@ namespace
             health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest, member.peer};
         }
 
-        health[state.name] = {"alive", now_ms(), std::string(anteiku::network::protocol::kSoftware), anteiku::network::protocol::kOldest,
-                              anteiku::network::protocol::kNewest, state.peer};
+        health[state.name] = {"alive", now_ms(), std::string(ansekai::network::protocol::kSoftware), ansekai::network::protocol::kOldest,
+                              ansekai::network::protocol::kNewest, state.peer};
 
         std::scoped_lock lock(shared_mutex);
 
@@ -472,7 +472,7 @@ namespace
         state.worker.push([update]
         {
             // A member taken out while this waited stays out
-            anteiku::db::thread_connection().query("INSERT INTO network_members (name, role, gossip_port, status, region, certificate) "
+            ansekai::db::thread_connection().query("INSERT INTO network_members (name, role, gossip_port, status, region, certificate) "
                                                    "SELECT $1, $2, $3::int, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM network_removed WHERE name = $1) "
                                                    "ON CONFLICT (name) DO UPDATE SET role = $2, status = $4, last_seen = now(), "
                                                    "region = CASE WHEN $5 = '' THEN network_members.region ELSE $5 END, "
@@ -522,7 +522,7 @@ namespace
 
     bool certified(const State &state, const Update &update)
     {
-        return anteiku::network::certified(json::parse(update.certificate, nullptr, false), update.name, update.role, update.region, state.public_key);
+        return ansekai::network::certified(json::parse(update.certificate, nullptr, false), update.name, update.role, update.region, state.public_key);
     }
 
     // Take a fact if it is newer than what we know, then pass it on
@@ -652,7 +652,7 @@ namespace
     // The members this server remembers, then the whole list traded with each of them
     void start(State &state, uint16_t port)
     {
-        auto settings = anteiku::site::settings();
+        auto settings = ansekai::site::settings();
 
         if (!settings->setup_done || settings->network_id.empty() || settings->gossip_key.empty() || settings->node_name.empty())
         {
@@ -671,7 +671,7 @@ namespace
 
         state.worker.push([&state, port, name = state.name, v6 = state.v6]
         {
-            auto &database = anteiku::db::thread_connection();
+            auto &database = ansekai::db::thread_connection();
             auto rows = database.query("SELECT name, role, gossip_port, status, region, certificate FROM network_members WHERE name <> $1", {name});
             std::vector<std::pair<Update, std::optional<Address>>> remembered;
             std::set<std::string> removed;
@@ -787,7 +787,7 @@ namespace
 
         // The admin renamed the region of this server, a higher incarnation makes everyone take the news
         // A new name only happens while there is nobody to tell
-        auto settings = anteiku::site::settings();
+        auto settings = ansekai::site::settings();
 
         if (settings->region != state.region || settings->node_name != state.name || settings->certificate != state.certificate)
         {
@@ -874,7 +874,7 @@ namespace
         publish(state);
     }
 
-    void receive(State &state, uint16_t port, const kagune::net::udp::Datagram &packet)
+    void receive(State &state, uint16_t port, const tsunagi::net::udp::Datagram &packet)
     {
         std::string_view data = packet.data.data();
 
@@ -886,7 +886,7 @@ namespace
         // A format this build doesn't read is left alone, the sender waits for this server to catch up and sends an older one
         auto format = static_cast<unsigned char>(data[0]);
 
-        if (!anteiku::network::protocol::readable(format))
+        if (!ansekai::network::protocol::readable(format))
         {
             return;
         }
@@ -989,20 +989,20 @@ namespace
 /**
  * Watch the members on the current thread
  */
-void anteiku::network::gossip::run(const Config &config)
+void ansekai::network::gossip::run(const Config &config)
 {
-    kagune::Loop loop({.entries = kEntries, .buffer_count = kBufferCount, .buffer_size = kBufferSize});
+    tsunagi::Loop loop({.entries = kEntries, .buffer_count = kBufferCount, .buffer_size = kBufferSize});
     auto socket = UdpSocket::bind(loop, config.gossip_address, config.gossip_port);
-    kagune::Timer indirect(loop);
-    kagune::Timer probes(loop);
-    kagune::Timer syncs(loop);
+    tsunagi::Timer indirect(loop);
+    tsunagi::Timer probes(loop);
+    tsunagi::Timer syncs(loop);
     Worker worker;
     State state{.loop = loop, .socket = socket, .indirect = indirect, .worker = worker, .v6 = config.gossip_address.contains(':')};
 
     state.peer = config.peer_port;
     uint16_t port = config.gossip_port;
 
-    socket.on_recv([&state, port](kagune::net::udp::RecvResult packet)
+    socket.on_recv([&state, port](tsunagi::net::udp::RecvResult packet)
     {
         if (packet)
         {
@@ -1048,7 +1048,7 @@ void anteiku::network::gossip::run(const Config &config)
 /**
  * A member admitted over HTTP
  */
-void anteiku::network::gossip::admit(const std::string &name, const std::string &role, const std::string &region, uint16_t port, const std::string &certificate)
+void ansekai::network::gossip::admit(const std::string &name, const std::string &role, const std::string &region, uint16_t port, const std::string &certificate)
 {
     std::scoped_lock lock(shared_mutex);
 
@@ -1076,7 +1076,7 @@ void anteiku::network::gossip::admit(const std::string &name, const std::string 
 /**
  * Stop hearing a member the main took out
  */
-void anteiku::network::gossip::forget(const std::string &name)
+void ansekai::network::gossip::forget(const std::string &name)
 {
     std::scoped_lock lock(shared_mutex);
 
@@ -1100,7 +1100,7 @@ void anteiku::network::gossip::forget(const std::string &name)
 /**
  * The health of every member
  */
-std::map<std::string, Health> anteiku::network::gossip::health()
+std::map<std::string, Health> ansekai::network::gossip::health()
 {
     std::scoped_lock lock(shared_mutex);
 

@@ -10,7 +10,7 @@ A small online open world in 3D: everyone near you shares the same isles, walks 
 
 ## Run it
 
-1. Start Anteiku and create a game in the panel.
+1. Start Ansekai and create a game in the panel.
 2. In **Auth**, add the **Guest** method, and **Email and password** if players should keep an account.
 3. In **Player Data**, add `shell`, `crystal` and `spot` as **Server** rules on the Keys tab, so only the isle can change them.
 4. In **Rooms**, create a template called `isles`, paste `isles.luau` and publish it. Then:

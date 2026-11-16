@@ -1,4 +1,4 @@
-#include "anteiku/http/response.hpp"
+#include "ansekai/http/response.hpp"
 
 #include <format>
 #include <utility>
@@ -6,7 +6,7 @@
 /**
  * Get the reason text of a status
  */
-std::string_view anteiku::http::status_text(int status)
+std::string_view ansekai::http::status_text(int status)
 {
     switch (status)
     {
@@ -42,7 +42,7 @@ std::string_view anteiku::http::status_text(int status)
 /**
  * Make a response with a JSON error
  */
-anteiku::http::Response anteiku::http::error_response(int status, std::string_view code)
+ansekai::http::Response ansekai::http::error_response(int status, std::string_view code)
 {
     return {.status = status, .body = std::format(R"({{"error":"{}"}})", code)};
 }
@@ -50,7 +50,7 @@ anteiku::http::Response anteiku::http::error_response(int status, std::string_vi
 /**
  * Make a redirect
  */
-anteiku::http::Response anteiku::http::redirect_response(std::string location)
+ansekai::http::Response ansekai::http::redirect_response(std::string location)
 {
     return {.status = 302, .headers = {{"Location", std::move(location)}}};
 }
@@ -58,7 +58,7 @@ anteiku::http::Response anteiku::http::redirect_response(std::string location)
 /**
  * Get the text of the status line and the headers
  */
-std::string anteiku::http::response_head(const Response &response, bool keep_alive)
+std::string ansekai::http::response_head(const Response &response, bool keep_alive)
 {
     std::string head = std::format("HTTP/1.1 {} {}\r\n"
                                    "Content-Type: {}\r\n"

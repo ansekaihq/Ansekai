@@ -17,7 +17,7 @@ export type Site = {
   docsUrl?: string; // The docs of this site, empty hides the link of the landing
 };
 
-export const backendUrl = process.env.ANTEIKU_BACKEND_URL ?? "http://127.0.0.1:4000";
+export const backendUrl = process.env.ANSEKAI_BACKEND_URL ?? "http://127.0.0.1:4000";
 
 // A backend that can't be reached keeps the site closed, a private site must never open because its server is down
 export const fallbackSite: Site = { setup: true, local: false, language: "en", public: false, landing: false, signIn: false, signUp: false, content: {}, role: "main" };
@@ -26,7 +26,7 @@ export const fallbackSite: Site = { setup: true, local: false, language: "en", p
 export async function fetchSite(client: string | null): Promise<Site> {
   try {
     const response = await fetch(`${backendUrl}/api/site`, {
-      headers: client ? { "x-anteiku-client": client } : {},
+      headers: client ? { "x-ansekai-client": client } : {},
       cache: "no-store",
     });
 
@@ -47,7 +47,7 @@ export async function fetchSite(client: string | null): Promise<Site> {
 export async function adminState(path: string, cookie: string, client: string | null): Promise<AdminState | null> {
   try {
     const response = await fetch(`${backendUrl}/api/admin/state`, {
-      headers: { cookie, "x-anteiku-admin": path, ...(client ? { "x-anteiku-client": client } : {}) },
+      headers: { cookie, "x-ansekai-admin": path, ...(client ? { "x-ansekai-client": client } : {}) },
       cache: "no-store",
     });
 
@@ -94,7 +94,7 @@ export type NetworkState = {
 export async function adminNetwork(path: string, cookie: string, client: string | null): Promise<NetworkState | null> {
   try {
     const response = await fetch(`${backendUrl}/api/admin/network`, {
-      headers: { cookie, "x-anteiku-admin": path, ...(client ? { "x-anteiku-client": client } : {}) },
+      headers: { cookie, "x-ansekai-admin": path, ...(client ? { "x-ansekai-client": client } : {}) },
       cache: "no-store",
     });
 

@@ -1,11 +1,11 @@
-#include "anteiku/core/disk.hpp"
+#include "ansekai/core/disk.hpp"
 
 /**
  * Get the loop of this thread
  */
-kagune::Loop &anteiku::core::thread_loop()
+tsunagi::Loop &ansekai::core::thread_loop()
 {
-    thread_local kagune::Loop loop({.entries = 64});
+    thread_local tsunagi::Loop loop({.entries = 64});
 
     return loop;
 }

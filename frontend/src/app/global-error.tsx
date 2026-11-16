@@ -15,7 +15,7 @@ export default function GlobalError({ retry }: { error: unknown; retry: () => vo
   return (
     <html lang="en">
       <body>
-        <title>Something went wrong · Anteiku</title>
+        <title>Something went wrong · Ansekai</title>
 
         <LostPage
           code="Oops"

@@ -9,7 +9,7 @@ import styles from "../game.module.css";
 import { RoomRegions } from "./room-regions";
 
 export const metadata: Metadata = {
-  title: "Settings · Anteiku",
+  title: "Settings · Ansekai",
 };
 
 function createdOn(date: string) {

@@ -1,9 +1,9 @@
-#include "anteiku/usage/usage.hpp"
+#include "ansekai/usage/usage.hpp"
 
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/cache/cache.hpp"
-#include "anteiku/scylla/scylla.hpp"
-#include "anteiku/site/site.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/cache/cache.hpp"
+#include "ansekai/scylla/scylla.hpp"
+#include "ansekai/site/site.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -16,9 +16,9 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::scylla::Uuid;
-using anteiku::usage::AccountBytes;
+using ansekai::db::Database;
+using ansekai::scylla::Uuid;
+using ansekai::usage::AccountBytes;
 using Clock = std::chrono::steady_clock;
 
 /**
@@ -50,7 +50,7 @@ namespace
         auto rows = database.query("SELECT storage_bytes, file_bytes FROM users WHERE id = $1", {user_id});
 
         // The cache on disk is part of the cloud saves
-        return rows.empty() ? AccountBytes{0, 0} : AccountBytes{std::stoll(*rows.front()[0]) + anteiku::cache::disk_bytes(user_id), std::stoll(*rows.front()[1])};
+        return rows.empty() ? AccountBytes{0, 0} : AccountBytes{std::stoll(*rows.front()[0]) + ansekai::cache::disk_bytes(user_id), std::stoll(*rows.front()[1])};
     }
 
     // Write the row of this server for every account that changed, the whole number every time
@@ -62,7 +62,7 @@ namespace
                                               "WHERE EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND (g.home = '' OR g.home = $1))",
                                               {self}))
         {
-            AccountBytes bytes = {std::stoll(*row[1]) + anteiku::cache::disk_bytes(*row[0]), std::stoll(*row[2])};
+            AccountBytes bytes = {std::stoll(*row[1]) + ansekai::cache::disk_bytes(*row[0]), std::stoll(*row[2])};
             auto last = written.find(*row[0]);
 
             here[*row[0]] = bytes;
@@ -72,7 +72,7 @@ namespace
                 continue;
             }
 
-            if (anteiku::scylla::query("INSERT INTO account_usage (account, node, storage_bytes, file_bytes, updated_at) VALUES (?, ?, ?, ?, toTimestamp(now()))",
+            if (ansekai::scylla::query("INSERT INTO account_usage (account, node, storage_bytes, file_bytes, updated_at) VALUES (?, ?, ?, ?, toTimestamp(now()))",
                                        {Uuid{*row[0]}, self, bytes.storage, bytes.files}))
             {
                 written[*row[0]] = bytes;
@@ -99,7 +99,7 @@ namespace
         {
             std::size_t end = std::min(accounts.size(), start + kAccountsPerQuery);
             std::string marks;
-            std::vector<anteiku::scylla::Value> values;
+            std::vector<ansekai::scylla::Value> values;
 
             for (std::size_t index = start; index < end; index++)
             {
@@ -107,7 +107,7 @@ namespace
                 values.push_back(Uuid{accounts[index]});
             }
 
-            auto rows = anteiku::scylla::query("SELECT account, node, storage_bytes, file_bytes FROM account_usage WHERE account IN (" + marks + ")", values);
+            auto rows = ansekai::scylla::query("SELECT account, node, storage_bytes, file_bytes FROM account_usage WHERE account IN (" + marks + ")", values);
 
             if (!rows)
             {
@@ -176,14 +176,14 @@ namespace
                  "WHERE p.month >= (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date "
                  "GROUP BY g.owner_id, p.month"))
         {
-            anteiku::scylla::query("INSERT INTO monthly_compute (account, month, node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds, updated_at) "
+            ansekai::scylla::query("INSERT INTO monthly_compute (account, month, node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds, updated_at) "
                                    "VALUES (?, ?, ?, ?, ?, ?, ?, toTimestamp(now()))",
                                    {Uuid{*row[0]}, *row[1], self, std::stoll(*row[2]), std::stoll(*row[3]), std::stoll(*row[4]), std::stoll(*row[5])});
         }
 
         for (const auto &row : rows)
         {
-            anteiku::scylla::query("INSERT INTO monthly_usage (account, month, node, runs, read_bytes, write_bytes, download_bytes, upload_bytes, loop_byte_seconds, updated_at) "
+            ansekai::scylla::query("INSERT INTO monthly_usage (account, month, node, runs, read_bytes, write_bytes, download_bytes, upload_bytes, loop_byte_seconds, updated_at) "
                                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, toTimestamp(now()))",
                                    {Uuid{*row[0]}, *row[1], self, std::stoll(*row[2]), std::stoll(*row[3]), std::stoll(*row[4]), std::stoll(*row[5]),
                                     std::stoll(*row[6]), std::stoll(*row[7])});
@@ -194,9 +194,9 @@ namespace
 /**
  * The cloud saves an account may keep on this server
  */
-int64_t anteiku::usage::account_limit(Database &, const std::string &user_id, std::string_view plan_id)
+int64_t ansekai::usage::account_limit(Database &, const std::string &user_id, std::string_view plan_id)
 {
-    const auto plan = *anteiku::auth::find_plan(plan_id);
+    const auto plan = *ansekai::auth::find_plan(plan_id);
     std::scoped_lock lock(mutex);
     auto found = elsewhere.find(user_id);
 
@@ -222,18 +222,18 @@ int64_t anteiku::usage::account_limit(Database &, const std::string &user_id, st
 /**
  * Do the saves of an account fit its cloud saves
  */
-bool anteiku::usage::saves_fit(Database &database, const std::string &user_id, std::string_view plan, int64_t saves)
+bool ansekai::usage::saves_fit(Database &database, const std::string &user_id, std::string_view plan, int64_t saves)
 {
     int64_t limit = account_limit(database, user_id, plan);
-    int64_t over = saves + anteiku::cache::disk_bytes(user_id) - limit;
+    int64_t over = saves + ansekai::cache::disk_bytes(user_id) - limit;
 
-    return over <= 0 || (saves <= limit && anteiku::cache::make_room(user_id, over));
+    return over <= 0 || (saves <= limit && ansekai::cache::make_room(user_id, over));
 }
 
 /**
  * What an account keeps everywhere
  */
-AccountBytes anteiku::usage::account_totals(Database &database, const std::string &user_id)
+AccountBytes ansekai::usage::account_totals(Database &database, const std::string &user_id)
 {
     AccountBytes here = local_bytes(database, user_id);
     std::optional<AccountBytes> others;
@@ -249,14 +249,14 @@ AccountBytes anteiku::usage::account_totals(Database &database, const std::strin
     }
 
     // An account this server doesn't follow, like one with no game here, is asked about now
-    if (!others && anteiku::scylla::connected())
+    if (!others && ansekai::scylla::connected())
     {
-        std::string self = anteiku::site::settings()->node_name;
-        auto rows = anteiku::scylla::query("SELECT node, storage_bytes, file_bytes FROM account_usage WHERE account = ?", {Uuid{user_id}});
+        std::string self = ansekai::site::settings()->node_name;
+        auto rows = ansekai::scylla::query("SELECT node, storage_bytes, file_bytes FROM account_usage WHERE account = ?", {Uuid{user_id}});
 
         others = AccountBytes{0, 0};
 
-        for (const auto &row : rows.value_or(anteiku::scylla::Rows{}))
+        for (const auto &row : rows.value_or(ansekai::scylla::Rows{}))
         {
             if (*row[0] != self)
             {
@@ -272,7 +272,7 @@ AccountBytes anteiku::usage::account_totals(Database &database, const std::strin
 /**
  * When a round of sharing last went through
  */
-int64_t anteiku::usage::last_shared()
+int64_t ansekai::usage::last_shared()
 {
     return shared_at;
 }
@@ -280,7 +280,7 @@ int64_t anteiku::usage::last_shared()
 /**
  * Tell and learn, until the stop
  */
-void anteiku::usage::share(std::stop_token stop)
+void ansekai::usage::share(std::stop_token stop)
 {
     std::mutex wait_mutex;
     std::condition_variable_any wake;
@@ -292,12 +292,12 @@ void anteiku::usage::share(std::stop_token stop)
     {
         try
         {
-            std::string self = anteiku::site::settings()->node_name;
+            std::string self = ansekai::site::settings()->node_name;
 
             // A server outside a network has nobody to tell, the plan is its limit
-            if (anteiku::scylla::connected() && !self.empty())
+            if (ansekai::scylla::connected() && !self.empty())
             {
-                auto &database = anteiku::db::thread_connection();
+                auto &database = ansekai::db::thread_connection();
                 bool everything = Clock::now() - rewritten >= kRewritePeriod;
                 auto here = tell(database, self, written, everything);
 

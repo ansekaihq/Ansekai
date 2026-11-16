@@ -49,7 +49,7 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
   const [problem, setProblem] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const response = await fetch("/api/admin/incidents", { headers: { "X-Anteiku-Admin": adminPath }, cache: "no-store" });
+    const response = await fetch("/api/admin/incidents", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" });
 
     if (!response.ok) {
       throw new Error(`Loading failed with ${response.status}`);
@@ -71,7 +71,7 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
     try {
       const response = await fetch(`/api/admin/incidents/${path}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Anteiku-Admin": adminPath },
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
         body: JSON.stringify(body),
       });
 

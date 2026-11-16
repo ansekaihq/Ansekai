@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { TemplateEditor } from "./template-editor";
 
 export const metadata: Metadata = {
-  title: "Room template · Anteiku",
+  title: "Room template · Ansekai",
 };
 
 async function Editor({ params }: { params: Promise<{ gameId: string; templateId: string }> }) {

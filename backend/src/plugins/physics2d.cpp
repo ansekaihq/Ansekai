@@ -1,4 +1,4 @@
-#include "anteiku/plugins/physics.hpp"
+#include "ansekai/plugins/physics.hpp"
 
 #include <box2d/box2d.h>
 
@@ -17,8 +17,8 @@
 /**
  * Usings
  */
-using anteiku::plugins::physics::Host;
-using anteiku::plugins::physics::Paying;
+using ansekai::plugins::physics::Host;
+using ansekai::plugins::physics::Paying;
 
 /**
  * Constants
@@ -75,14 +75,14 @@ namespace
 
     void *allocate_block(unsigned int size, int alignment)
     {
-        return anteiku::plugins::physics::allocate(size, static_cast<std::size_t>(alignment));
+        return ansekai::plugins::physics::allocate(size, static_cast<std::size_t>(alignment));
     }
 
     void start_box2d()
     {
         static std::once_flag once;
 
-        std::call_once(once, [] { b2SetAllocator(allocate_block, anteiku::plugins::physics::release); });
+        std::call_once(once, [] { b2SetAllocator(allocate_block, ansekai::plugins::physics::release); });
     }
 
     Host &host_of(lua_State *state)
@@ -320,12 +320,12 @@ namespace
 
         check_room(state, host);
 
-        if (host.worlds >= anteiku::plugins::physics::kMaxWorlds)
+        if (host.worlds >= ansekai::plugins::physics::kMaxWorlds)
         {
-            luaL_errorL(state, "a machine has at most %d worlds", anteiku::plugins::physics::kMaxWorlds);
+            luaL_errorL(state, "a machine has at most %d worlds", ansekai::plugins::physics::kMaxWorlds);
         }
 
-        int bodies = static_cast<int>(number_option(state, 1, "maxBodies", anteiku::plugins::physics::kDefaultBodies, 1, anteiku::plugins::physics::kMaxBodies));
+        int bodies = static_cast<int>(number_option(state, 1, "maxBodies", ansekai::plugins::physics::kDefaultBodies, 1, ansekai::plugins::physics::kMaxBodies));
         b2WorldDef definition = b2DefaultWorldDef();
 
         definition.gravity = vector_option(state, 1, "gravity", {0, -9.81f});
@@ -451,7 +451,7 @@ namespace
             luaL_errorL(state, "seconds must be more than zero");
         }
 
-        b2World_Step(world->id, static_cast<float>(std::min(seconds, anteiku::plugins::physics::kMaxStepSeconds)), kSubSteps);
+        b2World_Step(world->id, static_cast<float>(std::min(seconds, ansekai::plugins::physics::kMaxStepSeconds)), kSubSteps);
 
         // The events only last until the next step and a removed body would take its shapes along, so they are read now
         world->last_contacts.clear();
@@ -746,9 +746,9 @@ namespace
 } // namespace
 
 /**
- * Push the anteiku.physics2d table
+ * Push the ansekai.physics2d table
  */
-void anteiku::plugins::physics::open_2d(lua_State *state, Host &host)
+void ansekai::plugins::physics::open_2d(lua_State *state, Host &host)
 {
     start_box2d();
 

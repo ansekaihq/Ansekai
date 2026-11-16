@@ -1,8 +1,8 @@
-#include "anteiku/http/server.hpp"
+#include "ansekai/http/server.hpp"
 
-#include "anteiku/http/websocket.hpp"
+#include "ansekai/http/websocket.hpp"
 
-#include "kagune/kagune.hpp"
+#include "tsunagi/tsunagi.hpp"
 
 #include <sys/socket.h>
 
@@ -21,32 +21,32 @@
 /**
  * Usings
  */
-using Server = anteiku::http::Server;
-using ServerOptions = anteiku::http::ServerOptions;
-using Router = anteiku::http::Router;
-using RouteMode = anteiku::http::RouteMode;
-using Request = anteiku::http::Request;
-using Response = anteiku::http::Response;
-using ParseStatus = anteiku::http::ParseStatus;
-using Sockets = anteiku::http::Sockets;
-using Exchange = anteiku::http::Exchange;
-using Frame = anteiku::http::Frame;
-using FrameStatus = anteiku::http::FrameStatus;
-using Opcode = anteiku::http::Opcode;
-using ThreadPool = anteiku::core::ThreadPool;
+using Server = ansekai::http::Server;
+using ServerOptions = ansekai::http::ServerOptions;
+using Router = ansekai::http::Router;
+using RouteMode = ansekai::http::RouteMode;
+using Request = ansekai::http::Request;
+using Response = ansekai::http::Response;
+using ParseStatus = ansekai::http::ParseStatus;
+using Sockets = ansekai::http::Sockets;
+using Exchange = ansekai::http::Exchange;
+using Frame = ansekai::http::Frame;
+using FrameStatus = ansekai::http::FrameStatus;
+using Opcode = ansekai::http::Opcode;
+using ThreadPool = ansekai::core::ThreadPool;
 
-using kagune::net::tcp::AcceptResult;
-using kagune::net::tcp::Listener;
-using kagune::net::tcp::RecvResult;
-using kagune::net::tcp::Stream;
-using kagune::net::tcp::WriteResult;
+using tsunagi::net::tcp::AcceptResult;
+using tsunagi::net::tcp::Listener;
+using tsunagi::net::tcp::RecvResult;
+using tsunagi::net::tcp::Stream;
+using tsunagi::net::tcp::WriteResult;
 
 /**
  * Constants
  */
 constexpr unsigned kEntries = 256;
 constexpr unsigned kMaxWorkers = 16;
-constexpr std::size_t kMaxPending = 2 * anteiku::http::kMaxLargeRequestSize; // Bytes that wait while a request runs
+constexpr std::size_t kMaxPending = 2 * ansekai::http::kMaxLargeRequestSize; // Bytes that wait while a request runs
 constexpr std::size_t kMaxStreamPending = 16 * 1024 * 1024; // Body bytes that wait for the disk, a faster client loses the connection
 constexpr std::size_t kStreamPiece = 1024 * 1024;            // Most bytes that go to an exchange at once
 constexpr std::size_t kStreamHighWater = 1024 * 1024;        // An answer waits for the peer above this
@@ -63,14 +63,14 @@ namespace
     {
         Stream stream;
         std::string peer;
-        std::unique_ptr<anteiku::tls::Session> tls = nullptr; // Empty on the plain port
+        std::unique_ptr<ansekai::tls::Session> tls = nullptr; // Empty on the plain port
         std::string pending = {};
         bool closing = false; // The last response is going out, more bytes mean nothing
         bool busy = false;    // A blocking request runs, responses must keep the order of requests
         std::string game_id = {}; // Filled in when this became a WebSocket
         std::string message = {}; // Frames of a message that isn't whole yet
         bool binary = false;      // The message came in binary frames
-        std::shared_ptr<anteiku::realtime::Channel> channel = nullptr; // Only a WebSocket has one
+        std::shared_ptr<ansekai::realtime::Channel> channel = nullptr; // Only a WebSocket has one
         std::shared_ptr<Exchange> exchange = nullptr; // A streaming request runs
         uint64_t body_left = 0;    // Bytes of its body that didn't go to it yet
         uint64_t answer_left = 0;  // Bytes of its answer that didn't go out yet
@@ -83,7 +83,7 @@ namespace
     // Everything of a network thread, ids are never reused so a late answer can't reach a new connection
     struct Worker
     {
-        kagune::Loop &loop;
+        tsunagi::Loop &loop;
         const Router &router;
         ThreadPool &blocking;
         const Sockets &sockets;
@@ -110,7 +110,7 @@ namespace
             return false;
         }
 
-        // Kagune copies with memcpy, which must not get the empty view of a response without a body
+        // Tsunagi copies with memcpy, which must not get the empty view of a response without a body
         if (!first.empty())
         {
             buffer->append(first);
@@ -149,7 +149,7 @@ namespace
     void respond(Worker &worker, uint64_t id, const Response &response, bool keep_alive)
     {
         Connection &connection = worker.connections.at(id);
-        std::string head = anteiku::http::response_head(response, keep_alive);
+        std::string head = ansekai::http::response_head(response, keep_alive);
 
         if (connection.tls)
         {
@@ -201,7 +201,7 @@ namespace
         bool accepted = worker.blocking.submit([&worker, id, copy, secure, peer = connection.peer]
         {
             Request request;
-            anteiku::http::parse_request(*copy, request);
+            ansekai::http::parse_request(*copy, request);
             request.secure = secure;
             request.peer = peer;
 
@@ -230,7 +230,7 @@ namespace
         if (!accepted)
         {
             connection.busy = false;
-            respond(worker, id, anteiku::http::error_response(503, "busy"), false);
+            respond(worker, id, ansekai::http::error_response(503, "busy"), false);
         }
     }
 
@@ -363,7 +363,7 @@ namespace
         connection.answer_left = *response.length;
         connection.answering = true;
 
-        if (!send_bytes(worker, id, anteiku::http::response_head(response, keep_alive)))
+        if (!send_bytes(worker, id, ansekai::http::response_head(response, keep_alive)))
         {
             return;
         }
@@ -436,7 +436,7 @@ namespace
     }
 
     // Ask the route on the thread pool, the body waits in the pending bytes meanwhile
-    void open_stream(Worker &worker, uint64_t id, const anteiku::http::Route &route, std::string_view head, uint64_t body_size)
+    void open_stream(Worker &worker, uint64_t id, const ansekai::http::Route &route, std::string_view head, uint64_t body_size)
     {
         Connection &connection = worker.connections.at(id);
         auto copy = std::make_shared<std::string>(head);
@@ -448,12 +448,12 @@ namespace
         {
             Request request;
             uint64_t size = 0;
-            anteiku::http::parse_head(*copy, request, size);
+            ansekai::http::parse_head(*copy, request, size);
             request.secure = secure;
             request.peer = peer;
 
             bool keep_alive = request.keep_alive();
-            std::expected<std::shared_ptr<Exchange>, Response> opened = std::unexpected(anteiku::http::error_response(500, "internal_error"));
+            std::expected<std::shared_ptr<Exchange>, Response> opened = std::unexpected(ansekai::http::error_response(500, "internal_error"));
 
             try
             {
@@ -491,7 +491,7 @@ namespace
 
                     connection.draining = true;
 
-                    if (send_bytes(worker, id, anteiku::http::response_head(refusal, false)) && send_bytes(worker, id, refusal.body))
+                    if (send_bytes(worker, id, ansekai::http::response_head(refusal, false)) && send_bytes(worker, id, refusal.body))
                     {
                         drain_body(worker, id);
                     }
@@ -528,7 +528,7 @@ namespace
         {
             connection.busy = false;
             connection.body_left = 0;
-            respond(worker, id, anteiku::http::error_response(503, "busy"), false);
+            respond(worker, id, ansekai::http::error_response(503, "busy"), false);
         }
     }
 
@@ -548,7 +548,7 @@ namespace
             return;
         }
 
-        send_bytes(worker, id, anteiku::http::make_frame(opcode, text));
+        send_bytes(worker, id, ansekai::http::make_frame(opcode, text));
     }
 
     bool wants_socket(const Request &request)
@@ -567,13 +567,13 @@ namespace
         bool accepted = worker.blocking.submit([&worker, id, copy, secure = connection.tls != nullptr, peer = connection.peer]
         {
             Request request;
-            anteiku::http::parse_request(*copy, request);
+            ansekai::http::parse_request(*copy, request);
             request.secure = secure;
             request.peer = peer;
 
             auto game_id = std::make_shared<std::string>();
-            auto refused = std::make_shared<Response>(request.header("Sec-WebSocket-Version") == kSocketVersion ? worker.sockets.accept(request, *game_id) : anteiku::http::error_response(400, "bad_request"));
-            auto answer = std::make_shared<std::string>(anteiku::http::socket_accept_key(request.header("Sec-WebSocket-Key")));
+            auto refused = std::make_shared<Response>(request.header("Sec-WebSocket-Version") == kSocketVersion ? worker.sockets.accept(request, *game_id) : ansekai::http::error_response(400, "bad_request"));
+            auto answer = std::make_shared<std::string>(ansekai::http::socket_accept_key(request.header("Sec-WebSocket-Key")));
 
             worker.loop.post([&worker, id, game_id, refused, answer]
             {
@@ -595,7 +595,7 @@ namespace
                 }
 
                 connection.game_id = *game_id;
-                connection.channel = anteiku::realtime::hub().channel(*game_id, [&worker, id](const std::string &text, bool binary)
+                connection.channel = ansekai::realtime::hub().channel(*game_id, [&worker, id](const std::string &text, bool binary)
                 {
                     worker.loop.post([&worker, id, text, binary] { send_socket(worker, id, binary ? Opcode::Binary : Opcode::Text, text); });
                 });
@@ -610,7 +610,7 @@ namespace
         if (!accepted)
         {
             connection.busy = false;
-            respond(worker, id, anteiku::http::error_response(503, "busy"), false);
+            respond(worker, id, ansekai::http::error_response(503, "busy"), false);
         }
     }
 
@@ -659,7 +659,7 @@ namespace
     {
         Connection &connection = worker.connections.at(id);
 
-        if (!send_bytes(worker, id, anteiku::http::make_frame(Opcode::Close, "")))
+        if (!send_bytes(worker, id, ansekai::http::make_frame(Opcode::Close, "")))
         {
             return;
         }
@@ -680,7 +680,7 @@ namespace
         while (done < connection.pending.size() && !connection.busy)
         {
             Frame frame;
-            FrameStatus status = anteiku::http::read_frame(std::string_view(connection.pending).substr(done), frame);
+            FrameStatus status = ansekai::http::read_frame(std::string_view(connection.pending).substr(done), frame);
 
             if (status == FrameStatus::Incomplete)
             {
@@ -721,7 +721,7 @@ namespace
             // Only messages and their continuation frames are left, a message can't start inside another one
             bool first = frame.opcode == Opcode::Text || frame.opcode == Opcode::Binary;
 
-            if (first != connection.message.empty() || connection.message.size() + frame.payload.size() > anteiku::http::kMaxSocketMessage)
+            if (first != connection.message.empty() || connection.message.size() + frame.payload.size() > ansekai::http::kMaxSocketMessage)
             {
                 worker.connections.erase(id);
                 return;
@@ -766,7 +766,7 @@ namespace
 
             Request request;
             uint64_t body_size = 0;
-            auto head = anteiku::http::parse_head(data, request, body_size);
+            auto head = ansekai::http::parse_head(data, request, body_size);
 
             // A streaming route takes its body in pieces, so the size limit of the others doesn't stop it
             if (head.status == ParseStatus::Done)
@@ -787,7 +787,7 @@ namespace
                 }
             }
 
-            auto result = anteiku::http::parse_request(data, request);
+            auto result = ansekai::http::parse_request(data, request);
 
             if (result.status == ParseStatus::Incomplete)
             {
@@ -799,7 +799,7 @@ namespace
                 int status = result.status == ParseStatus::TooLarge ? 431 : result.status == ParseStatus::Unsupported ? 501 : 400;
 
                 // The rest of the bytes can't be trusted after this
-                respond(worker, id, anteiku::http::error_response(status, "bad_request"), false);
+                respond(worker, id, ansekai::http::error_response(status, "bad_request"), false);
                 return;
             }
 
@@ -854,7 +854,7 @@ namespace
 /**
  * Get the address of the other side of a socket
  */
-std::string anteiku::http::peer_address(int fd)
+std::string ansekai::http::peer_address(int fd)
 {
     sockaddr_storage address{};
     socklen_t size = sizeof(address);
@@ -864,7 +864,7 @@ std::string anteiku::http::peer_address(int fd)
         return "";
     }
 
-    return kagune::net::Address(reinterpret_cast<const sockaddr *>(&address), size).ip();
+    return tsunagi::net::Address(reinterpret_cast<const sockaddr *>(&address), size).ip();
 }
 
 Server::Server(ServerOptions options)
@@ -872,7 +872,7 @@ Server::Server(ServerOptions options)
 {
     if (!options_.tls_certificate.empty())
     {
-        tls_ = std::make_unique<anteiku::tls::Context>(options_.tls_certificate, options_.tls_key);
+        tls_ = std::make_unique<ansekai::tls::Context>(options_.tls_certificate, options_.tls_key);
     }
 }
 
@@ -927,11 +927,11 @@ void Server::run()
  */
 void Server::work()
 {
-    kagune::Loop loop({.entries = kEntries});
+    tsunagi::Loop loop({.entries = kEntries});
 
     Worker worker{loop, router_, blocking_, sockets_, {}};
 
-    auto accept = [&worker](AcceptResult accepted, const anteiku::tls::Context *tls)
+    auto accept = [&worker](AcceptResult accepted, const ansekai::tls::Context *tls)
     {
         if (!accepted)
         {
@@ -940,12 +940,12 @@ void Server::work()
         }
 
         uint64_t id = worker.next_id++;
-        std::string peer = anteiku::http::peer_address(accepted->fd());
+        std::string peer = ansekai::http::peer_address(accepted->fd());
         auto &connection = worker.connections.emplace(id, Connection{std::move(*accepted), std::move(peer)}).first->second;
 
         if (tls != nullptr)
         {
-            connection.tls = std::make_unique<anteiku::tls::Session>(*tls);
+            connection.tls = std::make_unique<ansekai::tls::Session>(*tls);
         }
 
         connection.stream.on_recv([&worker, id](RecvResult data)
@@ -1006,7 +1006,7 @@ void Server::work()
         });
     };
 
-    auto listener = Listener::listen(loop, options_.address, options_.port, {.port_mode = kagune::PortMode::Shared});
+    auto listener = Listener::listen(loop, options_.address, options_.port, {.port_mode = tsunagi::PortMode::Shared});
 
     listener.on_accept([&accept](AcceptResult accepted) { accept(std::move(accepted), nullptr); });
 
@@ -1014,12 +1014,12 @@ void Server::work()
 
     if (tls_)
     {
-        secure_listener = Listener::listen(loop, options_.tls_address, options_.tls_port, {.port_mode = kagune::PortMode::Shared});
+        secure_listener = Listener::listen(loop, options_.tls_address, options_.tls_port, {.port_mode = tsunagi::PortMode::Shared});
         secure_listener->on_accept([&accept, this](AcceptResult accepted) { accept(std::move(accepted), tls_.get()); });
     }
 
     // Every few seconds the WebSockets of games that stopped close, their clients come back and are refused
-    kagune::Timer sweep(loop);
+    tsunagi::Timer sweep(loop);
 
     if (worker.sockets.closed)
     {

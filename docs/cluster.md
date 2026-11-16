@@ -1,6 +1,6 @@
-# Running Anteiku on many servers
+# Running Ansekai on many servers
 
-One Anteiku server can run everything. When one machine is not enough, servers join into a **network**. This page is the plan for that network and the reasons behind each choice.
+One Ansekai server can run everything. When one machine is not enough, servers join into a **network**. This page is the plan for that network and the reasons behind each choice.
 
 ## The rules in one place
 
@@ -26,19 +26,19 @@ A single server is simply a main with no other members, which is how every insta
 3. A new server is set up as a **node**: in the setup page, or with `.env` for automation:
 
 ```
-ANTEIKU_NETWORK_KEY=anteiku-net:<id>:<secret>
-ANTEIKU_NETWORK_SEEDS=example.com,n1.example.com
-ANTEIKU_NODE_NAME=n3.example.com
+ANSEKAI_NETWORK_KEY=ansekai-net:<id>:<secret>
+ANSEKAI_NETWORK_SEEDS=example.com,n1.example.com
+ANSEKAI_NODE_NAME=n3.example.com
 ```
 
 4. The node calls one of the seeds and shows the key. A seed that is a node passes the join on to the main, **only the main admits**. The main signs a **certificate** for the new member (its name, role, region and the time) with the key only it has, gives it a secret to prove who it is later, and answers with the list of members. The node keeps only members whose certificate is right.
 
-Members talk over HTTPS: the join carries the keys of the network. A name or a seed with `http://` is refused unless `ANTEIKU_INSECURE_NETWORK=true`, which is only for a machine of a developer.
+Members talk over HTTPS: the join carries the keys of the network. A name or a seed with `http://` is refused unless `ANSEKAI_INSECURE_NETWORK=true`, which is only for a machine of a developer.
 
 
 A node joins **once in its life**. After a restart it tries the members it remembers, one that answers is enough, and it learns everything that changed while it was down. Seeds are only the first door, they don't have to stay alive. A node that was off for so long that every address it knows is gone falls back to the seeds of `.env`.
 
-**A member is named by its own subdomain for good** (`eu-1.example.com`). A new IP or a new machine only changes where the name points in DNS, nothing of the network notices. An IP, plain HTTP or a name without a dot is refused unless `ANTEIKU_INSECURE_NETWORK=true`, which is only for a machine of a developer. One `*.example.com` certificate covers every node.
+**A member is named by its own subdomain for good** (`eu-1.example.com`). A new IP or a new machine only changes where the name points in DNS, nothing of the network notices. An IP, plain HTTP or a name without a dot is refused unless `ANSEKAI_INSECURE_NETWORK=true`, which is only for a machine of a developer. One `*.example.com` certificate covers every node.
 
 ## Knowing each other: gossip
 
@@ -47,7 +47,7 @@ Every second each server pings one random member over UDP and gets an answer. Wh
 - `n4 joined`, `n2 is suspect`, `n2 is gone`
 - `n1 holds games X, Y, Z, version 7`
 
-Each announcement carries a version from its owner, a newer one replaces an older one. The traffic per server stays the same whatever the size of the network, and news reaches everyone in a few seconds. This is the SWIM design that Consul and Cassandra use, built on the UDP of Kagune.
+Each announcement carries a version from its owner, a newer one replaces an older one. The traffic per server stays the same whatever the size of the network, and news reaches everyone in a few seconds. This is the SWIM design that Consul and Cassandra use, built on the UDP of Tsunagi.
 
 How it runs now:
 
@@ -56,11 +56,11 @@ How it runs now:
 - Every 30 seconds a member trades the whole list with another one, news that a lost packet dropped comes back this way. A restarted member trades it with every member it remembers.
 - Every packet is signed with the **gossip key** of the network and carries its time, a packet from outside or an old copy is dropped. The gossip key comes with the join, rotating the key that admits members doesn't touch it.
 - The address of a member comes from its packets, DNS is only asked for a member nobody heard from yet.
-- The UDP port of gossip (`ANTEIKU_GOSSIP_PORT`, 4004) must be open between members.
+- The UDP port of gossip (`ANSEKAI_GOSSIP_PORT`, 4004) must be open between members.
 
 ## Regions
 
-Every server has a **region**, a name like `Europe` or `Türkiye`. The setup asks for it, a node that joins from `.env` takes `ANTEIKU_REGION`. A region can have many servers.
+Every server has a **region**, a name like `Europe` or `Türkiye`. The setup asks for it, a node that joins from `.env` takes `ANSEKAI_REGION`. A region can have many servers.
 
 A new game picks a region in the panel. The main gives it to the healthy server of that region with the fewest games and writes that server as its **home**. The game never moves: its region and its home stay for life, there is no route that changes them. A game made without a region opens in the region of the main.
 
@@ -99,8 +99,8 @@ Games don't notice any of this, they never depended on the main.
 | Main database | Node database |
 | --- | --- |
 | Developer accounts, sessions, Google identities, holds | Players, player sessions, token keys |
-| Plans and billing | Player Data, Realtime Database, Cache (memory and its own Kakuhou folder, gone after a restart) |
-| Games: id, name, owner, key, region, home node, deleted | Files of Storage (Kakuhou), plugins, loops |
+| Plans and billing | Player Data, Realtime Database, Cache (memory and its own Kura folder, gone after a restart) |
+| Games: id, name, owner, key, region, home node, deleted | Files of Storage (Kura), plugins, loops |
 | Site settings, landing page, network members | Module settings, usage counters, a copy of the account without its password |
 
 In short: the main knows **account → games** and **game → home**, the home keeps **everything of the game**. The main has a row for every game, also for games on other servers, but only to know its owner, key, region and home; what the game does lives on its home.
@@ -115,8 +115,8 @@ The main database is copied to the standby by **PostgreSQL streaming replication
 
 The cache lives on the home of the game, like everything else of it, and nothing of it survives a restart. Keep what matters in Player Data. The game picks one of two tiers for every key:
 
-- **Memory** is the fastest. Every plan keeps a part of the memory of the server for the account (Solo 1 MB, Studio 32 MB, Live 256 MB) and `ANTEIKU_CACHE_MEMORY` is what all caches of the server share, 256 MB by default. An account above its part borrows what is free; when the server needs it back, the oldest borrowed keys of any account go first. A key inside the part of its plan is never taken. When the parts of every account together are more than the server has, a write can be refused with `cache_full`.
-- **Disk** keeps more, through Kakuhou on io_uring in its own folder (`ANTEIKU_CACHE_PATH`, `backend/cache` by default), emptied at every start. It is part of the cloud saves: Solo 50 MB, Studio 500 MB, Live 5 GB at most, and never more than the saves have free. When Player Data or the Realtime Database need the room, the oldest disk keys of the account make it. Inside what the plan allows, every game can set a smaller limit of its own on the Cache page (`POST /api/game/cache/settings` with `maxDisk` in bytes, null for the whole plan): a full game drops its own oldest keys on disk, and a smaller limit drops them at once. Every write gets a new object, so a late delete can't hit a newer value.
+- **Memory** is the fastest. Every plan keeps a part of the memory of the server for the account (Solo 1 MB, Studio 32 MB, Live 256 MB) and `ANSEKAI_CACHE_MEMORY` is what all caches of the server share, 256 MB by default. An account above its part borrows what is free; when the server needs it back, the oldest borrowed keys of any account go first. A key inside the part of its plan is never taken. When the parts of every account together are more than the server has, a write can be refused with `cache_full`.
+- **Disk** keeps more, through Kura on io_uring in its own folder (`ANSEKAI_CACHE_PATH`, `backend/cache` by default), emptied at every start. It is part of the cloud saves: Solo 50 MB, Studio 500 MB, Live 5 GB at most, and never more than the saves have free. When Player Data or the Realtime Database need the room, the oldest disk keys of the account make it. Inside what the plan allows, every game can set a smaller limit of its own on the Cache page (`POST /api/game/cache/settings` with `maxDisk` in bytes, null for the whole plan): a full game drops its own oldest keys on disk, and a smaller limit drops them at once. Every write gets a new object, so a late delete can't hit a newer value.
 
 There is no mmap: a page that isn't in memory stops the thread until the disk answers, and the loops of the server must not wait. A key can have an end (`ttl`, 30 days at most). A key belongs to its player, or to the whole game; only server code writes keys of the whole game and players only read them. A deleted game loses its cache at once.
 
@@ -135,7 +135,7 @@ When the home is down the panel shows *"This node has a problem, we are working 
 Usage of the whole network lives in **ScyllaDB**, every server is a client of the same cluster and every region a datacenter of it with 3 copies.
 
 - **One limit for everything kept.** The cloud saves of a plan (Solo 1 GB, Studio 50 GB, Live 500 GB) hold Player Data, the Realtime Database, files and the cache on disk together, files have no room of their own. Only the size of one file has its own limit (50 MB, 1 GB, 5 GB). Saves come before the cache: when a save or a file needs room, the oldest disk keys of the cache go.
-- **No limits for anyone.** Anteiku is open source, a server of its own owner needs no prices. The setup and the Site tab of the admin side have a switch that gives every account the unlimited plan: no game limit, no wall for saves, the most loops and ticks, no plans to buy and no bill in the panel. The main decides it and sends `unlimited` as the plan of every account to the homes, a node never decides it by itself. Turned off, every account is back on the plan it had.
+- **No limits for anyone.** Ansekai is open source, a server of its own owner needs no prices. The setup and the Site tab of the admin side have a switch that gives every account the unlimited plan: no game limit, no wall for saves, the most loops and ticks, no plans to buy and no bill in the panel. The main decides it and sends `unlimited` as the plan of every account to the homes, a node never decides it by itself. Turned off, every account is back on the plan it had.
 - **Buying a plan.** A plan that costs more never changes with a click: the panel opens a payment page and `POST /api/plan` answers `402 payment_required`. The payment page lives only in the frontend until a payment provider is connected, nothing typed in it leaves the browser. A cheaper plan changes at once when the games fit. The admin gives any plan from the Users tab without paying.
 - **What use costs.** Above the plan an account pays for what its games do:
   - Loops: memory held over time ($0.00005 for a MB held a minute), the time the CPU really ran ($0.00002 for a CPU second) and ticks ($0.05 for a million).
@@ -149,7 +149,7 @@ Usage of the whole network lives in **ScyllaDB**, every server is a client of th
 - **Months for the bill** are rows of `(account, month), node` in the same way, written every 30 seconds for this month and the last one, so a server that was away tells its month when it is back.
 - **Logs of plugins and loops** live in ScyllaDB too, one partition for a day of a game, and go away by themselves after 30 days.
 
-A server without `ANTEIKU_SCYLLA_HOSTS` keeps usage and logs for itself, which is all a single server needs.
+A server without `ANSEKAI_SCYLLA_HOSTS` keeps usage and logs for itself, which is all a single server needs.
 
 The first version had the main ask every node over HTTP and hand out shares of each plan. It is gone: it made the main special and needed care to never hand out too much.
 
@@ -202,7 +202,7 @@ Match rooms will run close to the players in any region and keep nothing:
 Servers are never updated at the same moment, for a while a network runs two builds. What servers **send each other** has a format with a number: gossip packets, calls between servers, tickets and certificates. What each server keeps for itself, its PostgreSQL, changes with migrations and is no concern of the others.
 
 - Every build reads a range of formats (`kOldest` to `kNewest` in `network/protocol.hpp`) and tells it in gossip together with its version, the network page shows both.
-- A server **sends in the newest format that every member reads**. A gossip packet carries its format in its first byte, signed with the rest, a call between servers in `X-Anteiku-Protocol`.
+- A server **sends in the newest format that every member reads**. A gossip packet carries its format in its first byte, signed with the rest, a call between servers in `X-Ansekai-Protocol`.
 - A packet in a format a build doesn't read is left alone, a call gets `426 protocol_unsupported`. A node that shares no format with the main can't join, it learns why.
 
 A change of a format takes **two releases**:

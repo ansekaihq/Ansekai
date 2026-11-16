@@ -1,5 +1,5 @@
 import type { Auth } from "./auth.js";
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import { locate, request, type HttpOptions } from "./http.js";
 import type { Transport } from "./transport.js";
 import { openWebTransport, webTransportAvailable, type WebTransportInfo } from "./webtransport.js";
@@ -34,7 +34,7 @@ export type RoomFormat = "binary" | "json";
 
 type Events<Message> = {
   message: (message: Message) => void; // What the code of the room sent with send or broadcast
-  state: (change: StateChange) => void; // The code wrote anteiku.room.state, room.state has it already
+  state: (change: StateChange) => void; // The code wrote ansekai.room.state, room.state has it already
   closed: (closed: RoomClosed) => void; // The room ended, the socket is closed
   kicked: () => void; // The code sent this player out, it can join again
   lost: () => void; // The connection dropped without the room ending
@@ -74,7 +74,7 @@ function localSeconds(): number {
   return (performance.timeOrigin + performance.now()) / 1000;
 }
 
-type Waiting = { resolve: (body: unknown) => void; reject: (error: AnteikuError) => void };
+type Waiting = { resolve: (body: unknown) => void; reject: (error: AnsekaiError) => void };
 
 function socketPipe(socket: WebSocket, events: PipeEvents): Pipe {
   const waiting = new Map<number, Waiting>();
@@ -93,7 +93,7 @@ function socketPipe(socket: WebSocket, events: PipeEvents): Pipe {
     waiting.delete(message.id);
 
     if (message.reply.status >= 400) {
-      entry?.reject(new AnteikuError(message.reply.body.error ?? "room_error", message.reply.status));
+      entry?.reject(new AnsekaiError(message.reply.body.error ?? "room_error", message.reply.status));
     } else {
       entry?.resolve(message.reply.body);
     }
@@ -101,7 +101,7 @@ function socketPipe(socket: WebSocket, events: PipeEvents): Pipe {
 
   socket.addEventListener("close", () => {
     for (const entry of waiting.values()) {
-      entry.reject(new AnteikuError("network_error"));
+      entry.reject(new AnsekaiError("network_error"));
     }
 
     waiting.clear();
@@ -113,7 +113,7 @@ function socketPipe(socket: WebSocket, events: PipeEvents): Pipe {
     format: "json",
     say(type, data) {
       if (socket.readyState !== WebSocket.OPEN) {
-        return Promise.reject(new AnteikuError("room_not_found"));
+        return Promise.reject(new AnsekaiError("room_not_found"));
       }
 
       const id = ++nextId;
@@ -142,7 +142,7 @@ function readReply(bytes: Uint8Array): { id: number; status: number; body: { err
 
 function settle(entry: Waiting | undefined, reply: { status: number; body: { error?: string } }) {
   if (reply.status >= 400) {
-    entry?.reject(new AnteikuError(reply.body.error ?? "room_error", reply.status));
+    entry?.reject(new AnsekaiError(reply.body.error ?? "room_error", reply.status));
   } else {
     entry?.resolve(reply.body);
   }
@@ -176,7 +176,7 @@ function binarySocketPipe(socket: WebSocket, events: PipeEvents): Pipe {
 
   socket.addEventListener("close", () => {
     for (const entry of waiting.values()) {
-      entry.reject(new AnteikuError("network_error"));
+      entry.reject(new AnsekaiError("network_error"));
     }
 
     waiting.clear();
@@ -194,7 +194,7 @@ function binarySocketPipe(socket: WebSocket, events: PipeEvents): Pipe {
     format: "binary",
     say(type, data) {
       if (socket.readyState !== WebSocket.OPEN) {
-        return Promise.reject(new AnteikuError("room_not_found"));
+        return Promise.reject(new AnsekaiError("room_not_found"));
       }
 
       const id = ++nextId;
@@ -264,7 +264,7 @@ export class Room<Message = unknown> {
   private rtt: number | null = null;
   private readonly names = new Map<number, string>(); // Keys of the state by their number, the binary format sends a key once
   private stateSeq = 0; // The newest change of the state here, a datagram that comes late is older
-  // What the code wrote with anteiku.room.state, changes come by themselves
+  // What the code wrote with ansekai.room.state, changes come by themselves
   readonly state = new Map<string, unknown>();
 
   constructor(info: RoomInfo) {
@@ -284,7 +284,7 @@ export class Room<Message = unknown> {
     return this.pipe?.format ?? "json";
   }
 
-  // The clock of the room in seconds since 1970, the same as anteiku.room.time() in its code, learned from its pings
+  // The clock of the room in seconds since 1970, the same as ansekai.room.time() in its code, learned from its pings
   serverTime(): number {
     return localSeconds() + (this.offset ?? 0);
   }
@@ -306,7 +306,7 @@ export class Room<Message = unknown> {
     return () => this.listeners[name].delete(listener);
   }
 
-  // Send anything JSON can hold to the code of the room, it hears it in anteiku.on("message")
+  // Send anything JSON can hold to the code of the room, it hears it in ansekai.on("message")
   // In the binary format a Vector3 goes too, the code gets it as a table with x, y and z
   async send(message: unknown): Promise<void> {
     await this.say("message", message);
@@ -349,7 +349,7 @@ export class Room<Message = unknown> {
 
   private say(type: string, data?: unknown): Promise<unknown> {
     if (this.ended || !this.pipe) {
-      return Promise.reject(new AnteikuError("room_not_found"));
+      return Promise.reject(new AnsekaiError("room_not_found"));
     }
 
     return this.pipe.say(type, data);
@@ -513,7 +513,7 @@ export class Rooms {
 
           options.signal?.addEventListener("abort", () => {
             clearTimeout(timer);
-            reject(new AnteikuError("aborted"));
+            reject(new AnsekaiError("aborted"));
           }, { once: true });
         });
 
@@ -611,7 +611,7 @@ export class Rooms {
 
       await new Promise<void>((resolve, reject) => {
         socket.addEventListener("open", () => resolve(), { once: true });
-        socket.addEventListener("error", () => reject(new AnteikuError("network_error")), { once: true });
+        socket.addEventListener("error", () => reject(new AnsekaiError("network_error")), { once: true });
       });
 
       return format === "binary" ? binarySocketPipe(socket, events) : socketPipe(socket, events);
@@ -691,7 +691,7 @@ export class Rooms {
     const token = await this.auth.token();
 
     if (!token) {
-      throw new AnteikuError("not_signed_in");
+      throw new AnsekaiError("not_signed_in");
     }
 
     return token;

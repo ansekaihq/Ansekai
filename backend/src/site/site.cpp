@@ -1,15 +1,15 @@
-#include "anteiku/site/site.hpp"
+#include "ansekai/site/site.hpp"
 
-#include "anteiku/auth/accounts.hpp"
-#include "anteiku/auth/plans.hpp"
-#include "anteiku/auth/crypto.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/loops/loops.hpp"
-#include "anteiku/network/homes.hpp"
-#include "anteiku/network/network.hpp"
-#include "anteiku/network/peers.hpp"
-#include "anteiku/network/protocol.hpp"
-#include "anteiku/rooms/network.hpp"
+#include "ansekai/auth/accounts.hpp"
+#include "ansekai/auth/plans.hpp"
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/loops/loops.hpp"
+#include "ansekai/network/homes.hpp"
+#include "ansekai/network/network.hpp"
+#include "ansekai/network/peers.hpp"
+#include "ansekai/network/protocol.hpp"
+#include "ansekai/rooms/network.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
@@ -23,21 +23,21 @@
 /**
  * Usings
  */
-using anteiku::core::Config;
-using anteiku::db::Transaction;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::site::Settings;
+using ansekai::core::Config;
+using ansekai::db::Transaction;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::site::Settings;
 using json = nlohmann::json;
 
 /**
  * Constants
  */
-constexpr std::string_view kClientHeader = "X-Anteiku-Client"; // The frontend puts the address of its own client here
-constexpr std::string_view kAdminHeader = "X-Anteiku-Admin";   // The admin side sends its path, a guess of the routes alone gets nowhere
+constexpr std::string_view kClientHeader = "X-Ansekai-Client"; // The frontend puts the address of its own client here
+constexpr std::string_view kAdminHeader = "X-Ansekai-Admin";   // The admin side sends its path, a guess of the routes alone gets nowhere
 constexpr std::size_t kMinUsername = 3;
 constexpr std::size_t kMaxUsername = 32;
 constexpr std::size_t kMinPassword = 8;
@@ -97,14 +97,14 @@ namespace
     // A visitor pings the probe of each region itself, an empty probe is this server
     Response regions(const Request &)
     {
-        return {.body = json{{"regions", anteiku::rooms::network::regions(anteiku::db::thread_connection())}}.dump()};
+        return {.body = json{{"regions", ansekai::rooms::network::regions(ansekai::db::thread_connection())}}.dump()};
     }
 
     // The frontend asks this for every visitor, one it must turn away only learns that much
     Response site_info(const Request &request)
     {
-        auto settings = anteiku::site::settings();
-        bool local = anteiku::site::is_local(request);
+        auto settings = ansekai::site::settings();
+        bool local = ansekai::site::is_local(request);
 
         // A node has no site at all, the frontend on it only needs to know that much
         if (settings->setup_done && settings->role == "node")
@@ -124,13 +124,13 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
 
         // The gate already sent everyone else away, this only stands in case it ever doesn't
-        if (anteiku::site::settings()->setup_done || !anteiku::site::is_local(request))
+        if (ansekai::site::settings()->setup_done || !ansekai::site::is_local(request))
         {
             return error_response(404, "not_found");
         }
@@ -139,10 +139,10 @@ namespace
 
         if (role == "node")
         {
-            return known_language(text_field(body, "language")) ? anteiku::network::setup_node(body, config) : error_response(400, "invalid_request");
+            return known_language(text_field(body, "language")) ? ansekai::network::setup_node(body, config) : error_response(400, "invalid_request");
         }
 
-        if (role != "main" || (body.contains("region") && anteiku::network::clean_region(text_field(body, "region")).empty()))
+        if (role != "main" || (body.contains("region") && ansekai::network::clean_region(text_field(body, "region")).empty()))
         {
             return error_response(400, body.contains("region") ? "invalid_region" : "invalid_request");
         }
@@ -170,43 +170,43 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
         Transaction transaction(database);
 
         // Two windows of the setup can't both win
         auto rows = database.query("UPDATE site_settings SET setup_done = true, language = $1, public = $2, landing = $3, admin_path = $4, unlimited = $5 "
                                    "WHERE setup_done = false RETURNING id",
                                    {language, is_public->get<bool>() ? "true" : "false", landing->get<bool>() ? "true" : "false",
-                                    anteiku::auth::random_token(kAdminPathBytes), unlimited != body.end() && unlimited->get<bool>() ? "true" : "false"});
+                                    ansekai::auth::random_token(kAdminPathBytes), unlimited != body.end() && unlimited->get<bool>() ? "true" : "false"});
 
         if (rows.empty())
         {
             return error_response(404, "not_found");
         }
 
-        auto admin = anteiku::auth::create_admin(database, username, password);
+        auto admin = ansekai::auth::create_admin(database, username, password);
 
         if (!admin)
         {
             return error_response(409, "username_taken");
         }
 
-        anteiku::network::create(database, config, text_field(body, "region"));
+        ansekai::network::create(database, config, text_field(body, "region"));
         transaction.commit();
-        anteiku::site::load(database);
+        ansekai::site::load(database);
 
-        return anteiku::auth::signed_in(config, *admin, 201);
+        return ansekai::auth::signed_in(config, *admin, 201);
     }
 
     Response admin_state(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
-        auto settings = anteiku::site::settings();
-        json body = settings_json(*settings, anteiku::site::is_local(request));
+        auto settings = ansekai::site::settings();
+        json body = settings_json(*settings, ansekai::site::is_local(request));
 
         body["adminPath"] = settings->admin_path;
         body["region"] = settings->region;
@@ -214,7 +214,7 @@ namespace
         body["heartbeatUrl"] = settings->heartbeat_url;
 
         // The others know this server by its name, so it only changes while there are no others
-        body["nameLocked"] = !anteiku::db::thread_connection().query("SELECT 1 FROM network_members WHERE name <> $1 LIMIT 1", {settings->node_name}).empty();
+        body["nameLocked"] = !ansekai::db::thread_connection().query("SELECT 1 FROM network_members WHERE name <> $1 LIMIT 1", {settings->node_name}).empty();
 
         return {.body = body.dump()};
     }
@@ -247,14 +247,14 @@ namespace
 
     Response admin_settings(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -271,7 +271,7 @@ namespace
         }
 
         // Left out keeps what there is
-        bool was_unlimited = anteiku::site::settings()->unlimited;
+        bool was_unlimited = ansekai::site::settings()->unlimited;
         auto unlimited = body.find("unlimited");
 
         if (!known_language(language) || (unlimited != body.end() && !unlimited->is_boolean()))
@@ -287,11 +287,11 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        bool waitlist = pre_registration != body.end() ? pre_registration->get<bool>() : anteiku::site::settings()->pre_registration;
+        bool waitlist = pre_registration != body.end() ? pre_registration->get<bool>() : ansekai::site::settings()->pre_registration;
 
         // The docs and the heartbeat are pages on the web or nothing, left out keeps what there is
-        auto docs_url = web_address(body, "docsUrl", anteiku::site::settings()->docs_url);
-        auto heartbeat_url = web_address(body, "heartbeatUrl", anteiku::site::settings()->heartbeat_url);
+        auto docs_url = web_address(body, "docsUrl", ansekai::site::settings()->docs_url);
+        auto heartbeat_url = web_address(body, "heartbeatUrl", ansekai::site::settings()->heartbeat_url);
 
         if (!docs_url)
         {
@@ -304,20 +304,20 @@ namespace
         }
 
         auto flag = [&body](const char *name) { return std::string(body[name].get<bool>() ? "true" : "false"); };
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         database.query("UPDATE site_settings SET language = $1, public = $2, landing = $3, sign_in = $4, sign_up = $5, unlimited = $6, pre_registration = $7, docs_url = $8, "
                        "heartbeat_url = $9",
                        {language, flag("public"), flag("landing"), flag("signIn"), flag("signUp"), everyone ? "true" : "false", waitlist ? "true" : "false", *docs_url,
                         *heartbeat_url});
-        anteiku::site::load(database);
+        ansekai::site::load(database);
 
         if (everyone != was_unlimited)
         {
             // Every account has another plan now: the loops here follow it, the homes hear it from the jobs that deliver accounts
             for (const auto &row : database.query("UPDATE users SET account_revision = account_revision + 1 RETURNING id::text"))
             {
-                anteiku::loops::apply_plan(*row[0]);
+                ansekai::loops::apply_plan(*row[0]);
             }
         }
 
@@ -326,14 +326,14 @@ namespace
 
     Response admin_content(const Request &request)
     {
-        if (!anteiku::site::admin_of(request))
+        if (!ansekai::site::admin_of(request))
         {
             return error_response(404, "not_found");
         }
 
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object() || !body.contains("content") || !body["content"].is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("content") || !body["content"].is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -345,10 +345,10 @@ namespace
             return error_response(413, "content_too_large");
         }
 
-        auto &database = anteiku::db::thread_connection();
+        auto &database = ansekai::db::thread_connection();
 
         database.query("UPDATE site_settings SET content = $1::jsonb", {content});
-        anteiku::site::load(database);
+        ansekai::site::load(database);
 
         return {.body = "{}"};
     }
@@ -357,7 +357,7 @@ namespace
 /**
  * Read the settings from the database
  */
-void anteiku::site::load(db::Database &database)
+void ansekai::site::load(db::Database &database)
 {
     auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration, "
                                "peer_transport, docs_url, heartbeat_url FROM site_settings");
@@ -377,10 +377,10 @@ void anteiku::site::load(db::Database &database)
     loaded->docs_url = *row[21];
     loaded->heartbeat_url = *row[22];
 
-    anteiku::network::peers::set_transport(anteiku::network::peers::transport_from(loaded->peer_transport).value_or(anteiku::network::peers::Transport::Http));
+    ansekai::network::peers::set_transport(ansekai::network::peers::transport_from(loaded->peer_transport).value_or(ansekai::network::peers::Transport::Http));
 
     // Only the main decides it, a node learns the plan of every account from the main
-    anteiku::auth::set_everyone_unlimited(loaded->unlimited && loaded->role == "main");
+    ansekai::auth::set_everyone_unlimited(loaded->unlimited && loaded->role == "main");
 
     std::scoped_lock lock(mutex);
 
@@ -390,9 +390,9 @@ void anteiku::site::load(db::Database &database)
 /**
  * The admin that knows the path of the admin side, everyone else sees a missing page
  */
-std::optional<anteiku::auth::User> anteiku::site::admin_of(const Request &request)
+std::optional<ansekai::auth::User> ansekai::site::admin_of(const Request &request)
 {
-    auto settings = anteiku::site::settings();
+    auto settings = ansekai::site::settings();
     std::string_view path = request.header(kAdminHeader);
 
     if (!settings->setup_done || settings->admin_path.empty() || path.size() != settings->admin_path.size() ||
@@ -401,7 +401,7 @@ std::optional<anteiku::auth::User> anteiku::site::admin_of(const Request &reques
         return std::nullopt;
     }
 
-    auto user = anteiku::auth::request_user(request);
+    auto user = ansekai::auth::request_user(request);
 
     return user && user->is_admin ? user : std::nullopt;
 }
@@ -409,7 +409,7 @@ std::optional<anteiku::auth::User> anteiku::site::admin_of(const Request &reques
 /**
  * Get the settings that are in memory
  */
-std::shared_ptr<const Settings> anteiku::site::settings()
+std::shared_ptr<const Settings> ansekai::site::settings()
 {
     std::scoped_lock lock(mutex);
 
@@ -419,7 +419,7 @@ std::shared_ptr<const Settings> anteiku::site::settings()
 /**
  * Did the request come from this machine
  */
-bool anteiku::site::is_local(const Request &request)
+bool ansekai::site::is_local(const Request &request)
 {
     // The header only counts when the frontend on this machine sent it, the frontend always overwrites it
     if (!loopback(request.peer))
@@ -435,18 +435,18 @@ bool anteiku::site::is_local(const Request &request)
 /**
  * Answer a request that this server doesn't show to its sender
  */
-std::optional<Response> anteiku::site::gate(const Request &request)
+std::optional<Response> ansekai::site::gate(const Request &request)
 {
     auto current = settings();
     bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
     bool network = request.path.starts_with("/api/network/");
 
     // A call between servers in a format this build doesn't read gets a clear answer, not a guess at what it meant
-    if ((network || !request.header("X-Anteiku-Ticket").empty()) && !anteiku::network::protocol::readable(anteiku::network::protocol::of(request)))
+    if ((network || !request.header("X-Ansekai-Ticket").empty()) && !ansekai::network::protocol::readable(ansekai::network::protocol::of(request)))
     {
-        return anteiku::http::Response{.status = 426,
+        return ansekai::http::Response{.status = 426,
                                        .body = json{{"error", "protocol_unsupported"},
-                                                    {"protocol", {{"oldest", anteiku::network::protocol::kOldest}, {"newest", anteiku::network::protocol::kNewest}}}}
+                                                    {"protocol", {{"oldest", ansekai::network::protocol::kOldest}, {"newest", ansekai::network::protocol::kNewest}}}}
                                                    .dump()};
     }
 
@@ -454,9 +454,9 @@ std::optional<Response> anteiku::site::gate(const Request &request)
     // Only the panel of the main reaches the routes of games here, with a ticket it signed
     if (current->setup_done && current->role == "node")
     {
-        auto ticket = anteiku::network::homes::read_ticket(request);
+        auto ticket = ansekai::network::homes::read_ticket(request);
         bool panel = (request.path == "/api/game" || request.path.starts_with("/api/game/")) && ticket &&
-                     ticket->game == anteiku::network::homes::request_game(request);
+                     ticket->game == ansekai::network::homes::request_game(request);
 
         return game || network || panel || request.path == "/api/site" ? std::nullopt : std::optional(error_response(404, "not_found"));
     }
@@ -464,7 +464,7 @@ std::optional<Response> anteiku::site::gate(const Request &request)
     // A game client that came to the main for a game on another server learns where to go
     if (game)
     {
-        if (auto misdirected = anteiku::network::homes::misdirected(request))
+        if (auto misdirected = ansekai::network::homes::misdirected(request))
         {
             return misdirected;
         }
@@ -493,7 +493,7 @@ std::optional<Response> anteiku::site::gate(const Request &request)
 /**
  * Add the routes of /api/site, /api/setup and /api/admin
  */
-void anteiku::site::add_routes(Router &router, const Config &config)
+void ansekai::site::add_routes(Router &router, const Config &config)
 {
     router.add("GET", "/api/site", [](const Request &request) { return site_info(request); });
     router.add("GET", "/api/site/regions", [](const Request &request) { return regions(request); }, RouteMode::Blocking);

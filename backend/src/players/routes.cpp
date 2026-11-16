@@ -1,22 +1,22 @@
-#include "anteiku/players/routes.hpp"
+#include "ansekai/players/routes.hpp"
 
-#include "anteiku/auth/accounts.hpp"
-#include "anteiku/auth/routes.hpp"
-#include "anteiku/cache/routes.hpp"
-#include "anteiku/data/routes.hpp"
-#include "anteiku/db/database.hpp"
-#include "anteiku/games/modules.hpp"
-#include "anteiku/limits/limits.hpp"
-#include "anteiku/link/cipher.hpp"
-#include "anteiku/link/kem.hpp"
-#include "anteiku/players/players.hpp"
-#include "anteiku/players/stopped.hpp"
-#include "anteiku/plugins/routes.hpp"
-#include "anteiku/realtime/routes.hpp"
-#include "anteiku/rooms/rooms.hpp"
-#include "anteiku/storage/routes.hpp"
-#include "anteiku/usage/cpu.hpp"
-#include "anteiku/webtransport/server.hpp"
+#include "ansekai/auth/accounts.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/cache/routes.hpp"
+#include "ansekai/data/routes.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/games/modules.hpp"
+#include "ansekai/limits/limits.hpp"
+#include "ansekai/link/cipher.hpp"
+#include "ansekai/link/kem.hpp"
+#include "ansekai/players/players.hpp"
+#include "ansekai/players/stopped.hpp"
+#include "ansekai/plugins/routes.hpp"
+#include "ansekai/realtime/routes.hpp"
+#include "ansekai/rooms/rooms.hpp"
+#include "ansekai/storage/routes.hpp"
+#include "ansekai/usage/cpu.hpp"
+#include "ansekai/webtransport/server.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -33,15 +33,15 @@
 /**
  * Usings
  */
-using anteiku::core::Config;
-using anteiku::http::error_response;
-using anteiku::http::Request;
-using anteiku::http::Response;
-using anteiku::http::RouteMode;
-using anteiku::http::Router;
-using anteiku::link::SessionTable;
-using anteiku::players::GameAccess;
-using anteiku::players::Player;
+using ansekai::core::Config;
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using ansekai::link::SessionTable;
+using ansekai::players::GameAccess;
+using ansekai::players::Player;
 using json = nlohmann::json;
 
 /**
@@ -112,17 +112,17 @@ namespace
 
     std::optional<GameAccess> access_of(const Request &request, const std::string &module = "auth")
     {
-        std::string_view key = request.header("X-Anteiku-Key");
+        std::string_view key = request.header("X-Ansekai-Key");
 
-        return key.empty() ? std::nullopt : anteiku::players::find_access(anteiku::db::thread_connection(), key, module);
+        return key.empty() ? std::nullopt : ansekai::players::find_access(ansekai::db::thread_connection(), key, module);
     }
 
     // A connection for one plugin only opens while that plugin keeps its own settings, otherwise the module decides
     std::optional<GameAccess> own_road(std::optional<GameAccess> access, const std::string &module)
     {
-        if (access && anteiku::games::plugin_key(module) && !anteiku::games::module_in_game(anteiku::db::thread_connection(), access->game_id, module))
+        if (access && ansekai::games::plugin_key(module) && !ansekai::games::module_in_game(ansekai::db::thread_connection(), access->game_id, module))
         {
-            return anteiku::players::find_access_by_id(anteiku::db::thread_connection(), access->game_id, "plugins");
+            return ansekai::players::find_access_by_id(ansekai::db::thread_connection(), access->game_id, "plugins");
         }
 
         return access;
@@ -138,7 +138,7 @@ namespace
 
     Response signed_in(const Player &player, int status)
     {
-        auto session = anteiku::players::create_session(anteiku::db::thread_connection(), player);
+        auto session = ansekai::players::create_session(ansekai::db::thread_connection(), player);
 
         return {.status = status, .body = json{{"player", player_json(player)}, {"token", session.token}, {"expiresAt", session.expires_at ? json(*session.expires_at) : json(nullptr)}}.dump()};
     }
@@ -150,7 +150,7 @@ namespace
             return error_response(403, "method_disabled");
         }
 
-        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
+        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
         std::string password = text_field(body, "password");
 
         if (email.empty())
@@ -163,14 +163,14 @@ namespace
             return error_response(400, "invalid_password");
         }
 
-        auto player = anteiku::players::create_player(anteiku::db::thread_connection(), access.game_id, email, password);
+        auto player = ansekai::players::create_player(ansekai::db::thread_connection(), access.game_id, email, password);
 
         if (!player)
         {
             return error_response(409, "email_taken");
         }
 
-        anteiku::plugins::fire(access.game_id, "player.registered", player->id);
+        ansekai::plugins::fire(access.game_id, "player.registered", player->id);
 
         return signed_in(*player, 201);
     }
@@ -182,7 +182,7 @@ namespace
             return error_response(403, "method_disabled");
         }
 
-        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
+        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
         std::string password = text_field(body, "password");
 
         // A long password would only make the hash slower
@@ -191,14 +191,14 @@ namespace
             return error_response(401, "invalid_credentials");
         }
 
-        auto player = anteiku::players::verify_player(anteiku::db::thread_connection(), access.game_id, email, password);
+        auto player = ansekai::players::verify_player(ansekai::db::thread_connection(), access.game_id, email, password);
 
         if (!player)
         {
             return error_response(401, "invalid_credentials");
         }
 
-        anteiku::plugins::fire(access.game_id, "player.signed_in", player->id);
+        ansekai::plugins::fire(access.game_id, "player.signed_in", player->id);
 
         return signed_in(*player, 200);
     }
@@ -211,9 +211,9 @@ namespace
             return error_response(403, "method_disabled");
         }
 
-        Player player = anteiku::players::create_guest(anteiku::db::thread_connection(), access.game_id);
+        Player player = ansekai::players::create_guest(ansekai::db::thread_connection(), access.game_id);
 
-        anteiku::plugins::fire(access.game_id, "player.registered", player.id);
+        ansekai::plugins::fire(access.game_id, "player.registered", player.id);
 
         return signed_in(player, 201);
     }
@@ -228,17 +228,17 @@ namespace
 
         Player player;
 
-        switch (anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player))
+        switch (ansekai::players::session_player(ansekai::db::thread_connection(), access.game_id, token, player))
         {
-        case anteiku::players::SessionState::Missing:
+        case ansekai::players::SessionState::Missing:
             return error_response(401, "not_signed_in");
-        case anteiku::players::SessionState::Expired:
+        case ansekai::players::SessionState::Expired:
             return error_response(401, "token_expired");
-        case anteiku::players::SessionState::Active:
+        case ansekai::players::SessionState::Active:
             break;
         }
 
-        std::string email = anteiku::auth::normalize_email(text_field(body, "email"));
+        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
         std::string password = text_field(body, "password");
 
         if (email.empty())
@@ -251,13 +251,13 @@ namespace
             return error_response(400, "invalid_password");
         }
 
-        switch (anteiku::players::upgrade_guest(anteiku::db::thread_connection(), access.game_id, player.id, email, password, player))
+        switch (ansekai::players::upgrade_guest(ansekai::db::thread_connection(), access.game_id, player.id, email, password, player))
         {
-        case anteiku::players::Upgrade::EmailTaken:
+        case ansekai::players::Upgrade::EmailTaken:
             return error_response(409, "email_taken");
-        case anteiku::players::Upgrade::NotGuest:
+        case ansekai::players::Upgrade::NotGuest:
             return error_response(409, "not_a_guest");
-        case anteiku::players::Upgrade::Done:
+        case ansekai::players::Upgrade::Done:
             break;
         }
 
@@ -269,13 +269,13 @@ namespace
     {
         Player player;
 
-        switch (anteiku::players::session_player(anteiku::db::thread_connection(), access.game_id, token, player))
+        switch (ansekai::players::session_player(ansekai::db::thread_connection(), access.game_id, token, player))
         {
-        case anteiku::players::SessionState::Missing:
+        case ansekai::players::SessionState::Missing:
             return error_response(401, "not_signed_in");
-        case anteiku::players::SessionState::Expired:
+        case ansekai::players::SessionState::Expired:
             return error_response(401, "token_expired");
-        case anteiku::players::SessionState::Active:
+        case ansekai::players::SessionState::Active:
             break;
         }
 
@@ -284,7 +284,7 @@ namespace
 
     Response logout(const GameAccess &access, std::string_view token)
     {
-        anteiku::players::delete_session(anteiku::db::thread_connection(), access.game_id, token);
+        ansekai::players::delete_session(ansekai::db::thread_connection(), access.game_id, token);
 
         return {.body = "{}"};
     }
@@ -293,7 +293,7 @@ namespace
     Response with_cors(Response response)
     {
         response.headers.emplace_back("Access-Control-Allow-Origin", "*");
-        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Anteiku-Protocol, X-Anteiku-Browser, X-Anteiku-Lane, ETag, Content-Range, Content-Disposition, Accept-Ranges");
+        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Ansekai-Protocol, X-Ansekai-Browser, X-Ansekai-Lane, ETag, Content-Range, Content-Disposition, Accept-Ranges");
 
         return response;
     }
@@ -302,7 +302,7 @@ namespace
     {
         return with_cors({.status = 204,
                           .headers = {{"Access-Control-Allow-Methods", "GET, POST, OPTIONS"},
-                                      {"Access-Control-Allow-Headers", "Content-Type, Authorization, X-Anteiku-Key, Range, If-None-Match"},
+                                      {"Access-Control-Allow-Headers", "Content-Type, Authorization, X-Ansekai-Key, Range, If-None-Match"},
                                       {"Access-Control-Max-Age", "86400"}}});
     }
 
@@ -329,12 +329,12 @@ namespace
     {
         if (access.mode != "http")
         {
-            response.headers.emplace_back("X-Anteiku-Protocol", access.mode);
+            response.headers.emplace_back("X-Ansekai-Protocol", access.mode);
         }
 
         if (over_link(access))
         {
-            response.headers.emplace_back("X-Anteiku-Browser", browser_list(access));
+            response.headers.emplace_back("X-Ansekai-Browser", browser_list(access));
         }
 
         return response;
@@ -350,7 +350,7 @@ namespace
 
     Response refused(const GameAccess &access, std::string_view ip, std::string_view transport)
     {
-        static anteiku::limits::Limiter limiter;
+        static ansekai::limits::Limiter limiter;
 
         // Deleted, or its account is held by the admin
         if (access.stopped)
@@ -380,8 +380,8 @@ namespace
             return response;
         }
 
-        auto policy = anteiku::limits::parse_policy(json::parse(access.limits));
-        auto verdict = limiter.check(access.game_id + "|" + access.module, policy.value_or(anteiku::limits::Policy{}), ip);
+        auto policy = ansekai::limits::parse_policy(json::parse(access.limits));
+        auto verdict = limiter.check(access.game_id + "|" + access.module, policy.value_or(ansekai::limits::Policy{}), ip);
 
         if (verdict.status == 0)
         {
@@ -404,7 +404,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!anteiku::auth::is_json(request) || !body.is_object())
+        if (!ansekai::auth::is_json(request) || !body.is_object())
         {
             return error_response(400, "invalid_request");
         }
@@ -447,7 +447,7 @@ namespace
         json wanted = json::parse(request.body, nullptr, false);
         std::string module = wanted.is_object() ? wanted.value("module", "auth") : "auth";
 
-        if (!anteiku::games::known_module(module) && !anteiku::games::plugin_key(module))
+        if (!ansekai::games::known_module(module) && !ansekai::games::plugin_key(module))
         {
             return error_response(400, "invalid_module");
         }
@@ -464,21 +464,21 @@ namespace
             return stop;
         }
 
-        return anteiku::players::link_session(config, sessions, request, *access, access->game_id);
+        return ansekai::players::link_session(config, sessions, request, *access, access->game_id);
     }
 } // namespace
 
 /**
  * Hand out a key for TCP or UDP, the session belongs to the game or to a room of it
  */
-Response anteiku::players::link_session(const Config &config, SessionTable &sessions, const Request &request, const GameAccess &access, const std::string &session_game)
+Response ansekai::players::link_session(const Config &config, SessionTable &sessions, const Request &request, const GameAccess &access, const std::string &session_game)
 {
     if (!request.secure && !config.insecure_link)
     {
         return error_response(403, "tls_required");
     }
 
-    std::optional<anteiku::link::Encapsulation> encapsulation;
+    std::optional<ansekai::link::Encapsulation> encapsulation;
 
     if (access.key_exchange != "tls")
     {
@@ -487,7 +487,7 @@ Response anteiku::players::link_session(const Config &config, SessionTable &sess
 
         if (public_key)
         {
-            encapsulation = anteiku::link::encapsulate(algorithm_of(access.key_exchange), *public_key);
+            encapsulation = ansekai::link::encapsulate(algorithm_of(access.key_exchange), *public_key);
         }
 
         // The answer names the key exchange, a client learns which public key to send without trying them all
@@ -497,7 +497,7 @@ Response anteiku::players::link_session(const Config &config, SessionTable &sess
         }
     }
 
-    auto session = sessions.create(session_game, anteiku::link::cipher_from(access.encryption), access.delivery == "reliable");
+    auto session = sessions.create(session_game, ansekai::link::cipher_from(access.encryption), access.delivery == "reliable");
 
     if (!session)
     {
@@ -517,7 +517,7 @@ Response anteiku::players::link_session(const Config &config, SessionTable &sess
         answer["ciphertext"] = to_hex(encapsulation->ciphertext);
 
         // Nothing can use the session yet, its id only leaves with this answer
-        session->key = anteiku::link::derive_key(encapsulation->secret, session->key);
+        session->key = ansekai::link::derive_key(encapsulation->secret, session->key);
     }
 
     return {.status = 201, .body = answer.dump()};
@@ -526,12 +526,12 @@ Response anteiku::players::link_session(const Config &config, SessionTable &sess
 /**
  * Add a route for game clients
  */
-void anteiku::players::add_client_route(Router &router, const char *method, const char *path, anteiku::http::Handler handler)
+void ansekai::players::add_client_route(Router &router, const char *method, const char *path, ansekai::http::Handler handler)
 {
     // The game is learned from the key of the request, the time until then counts for it too
     router.add(method, path, [handler = std::move(handler)](const Request &request)
     {
-        anteiku::usage::cpu::Scope cpu;
+        ansekai::usage::cpu::Scope cpu;
 
         return with_cors(handler(request));
     }, RouteMode::Blocking);
@@ -541,7 +541,7 @@ void anteiku::players::add_client_route(Router &router, const char *method, cons
 /**
  * Add the headers that let browser games on other addresses read a response
  */
-Response anteiku::players::client_cors(Response response)
+Response ansekai::players::client_cors(Response response)
 {
     return with_cors(std::move(response));
 }
@@ -549,7 +549,7 @@ Response anteiku::players::client_cors(Response response)
 /**
  * Answer the preflight of a route for game clients
  */
-void anteiku::players::add_client_preflight(Router &router, const char *path)
+void ansekai::players::add_client_preflight(Router &router, const char *path)
 {
     router.add("OPTIONS", path, preflight);
 }
@@ -557,7 +557,7 @@ void anteiku::players::add_client_preflight(Router &router, const char *path)
 /**
  * Get what the key of a request says about a module of its game
  */
-std::optional<GameAccess> anteiku::players::request_access(const Request &request, const std::string &module)
+std::optional<GameAccess> ansekai::players::request_access(const Request &request, const std::string &module)
 {
     return access_of(request, module);
 }
@@ -565,7 +565,7 @@ std::optional<GameAccess> anteiku::players::request_access(const Request &reques
 /**
  * Get the token of a request
  */
-std::string_view anteiku::players::request_token(const Request &request)
+std::string_view ansekai::players::request_token(const Request &request)
 {
     return bearer_token(request);
 }
@@ -573,7 +573,7 @@ std::string_view anteiku::players::request_token(const Request &request)
 /**
  * Ask if a client can reach a module
  */
-Response anteiku::players::check_gate(const GameAccess &access, std::string_view ip, std::string_view transport)
+Response ansekai::players::check_gate(const GameAccess &access, std::string_view ip, std::string_view transport)
 {
     return refused(access, ip, transport);
 }
@@ -581,7 +581,7 @@ Response anteiku::players::check_gate(const GameAccess &access, std::string_view
 /**
  * Tell a client on another connection where the module wants it
  */
-Response anteiku::players::name_protocol(Response response, const GameAccess &access)
+Response ansekai::players::name_protocol(Response response, const GameAccess &access)
 {
     return with_protocol(std::move(response), access);
 }
@@ -589,13 +589,13 @@ Response anteiku::players::name_protocol(Response response, const GameAccess &ac
 /**
  * Add the routes of /api/players and /api/link
  */
-void anteiku::players::add_routes(Router &router, const Config &config, SessionTable &sessions)
+void ansekai::players::add_routes(Router &router, const Config &config, SessionTable &sessions)
 {
-    anteiku::players::watch_sessions(sessions);
+    ansekai::players::watch_sessions(sessions);
 
-    auto add = [&router](const char *method, const char *path, anteiku::http::Handler handler)
+    auto add = [&router](const char *method, const char *path, ansekai::http::Handler handler)
     {
-        anteiku::players::add_client_route(router, method, path, std::move(handler));
+        ansekai::players::add_client_route(router, method, path, std::move(handler));
     };
 
     add("POST", "/api/players/register", [](const Request &request) { return http_call(request, register_player); });
@@ -610,16 +610,16 @@ void anteiku::players::add_routes(Router &router, const Config &config, SessionT
     add("POST", "/api/link/session", [&config, &sessions](const Request &request) { return open_link(config, sessions, request); });
 
     // Where a browser reaches the modules over WebTransport, null when this server has none
-    router.add("GET", "/api/link/webtransport", [](const Request &) { return Response{.body = json{{"webtransport", anteiku::webtransport::info()}}.dump()}; });
+    router.add("GET", "/api/link/webtransport", [](const Request &) { return Response{.body = json{{"webtransport", ansekai::webtransport::info()}}.dump()}; });
 }
 
 /**
  * Answer a message that came from the link server
  */
-std::string anteiku::players::link_call(const std::string &game_id, std::string_view transport, std::string_view ip,
-                                        const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message)
+std::string ansekai::players::link_call(const std::string &game_id, std::string_view transport, std::string_view ip,
+                                        const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message)
 {
-    anteiku::usage::cpu::Scope cpu(game_id);
+    ansekai::usage::cpu::Scope cpu(game_id);
     std::string protocol;
     std::vector<std::string> browser;
     std::string lane;
@@ -648,7 +648,7 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
     };
 
     // A game that stopped while this connection was open answers nothing more
-    if (anteiku::players::clients_stopped(game_id))
+    if (ansekai::players::clients_stopped(game_id))
     {
         return reply(error_response(403, "game_stopped"));
     }
@@ -670,7 +670,7 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         bool storage_call = module == "storage";
         bool cache_call = module == "cache";
         bool rooms_call = module == "rooms"; // Rooms run code, the key of plugins lets a client reach them
-        auto access = anteiku::players::find_access_by_id(anteiku::db::thread_connection(), game_id,
+        auto access = ansekai::players::find_access_by_id(ansekai::db::thread_connection(), game_id,
                                                           rooms_call ? "plugins" : data_call || realtime_call || plugin_call || storage_call || cache_call ? module : "auth");
 
         if (!access)
@@ -683,8 +683,8 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
         {
             auto params = body.find("params");
 
-            access = anteiku::plugins::call_access(*access, params != body.end() && params->is_object() ? *params : json::object());
-            lane = anteiku::plugins::lane_of(*access);
+            access = ansekai::plugins::call_access(*access, params != body.end() && params->is_object() ? *params : json::object());
+            lane = ansekai::plugins::lane_of(*access);
         }
 
         // A browser on what it takes for TCP or UDP is on the right road already, it still hears the wish for a client that can do better
@@ -715,32 +715,32 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
 
         if (data_call)
         {
-            return reply(anteiku::data::client_call(*access, method, values, token));
+            return reply(ansekai::data::client_call(*access, method, values, token));
         }
 
         if (realtime_call)
         {
-            return reply(anteiku::realtime::client_call(*access, method, values, token, channel));
+            return reply(ansekai::realtime::client_call(*access, method, values, token, channel));
         }
 
         if (plugin_call)
         {
-            return reply(anteiku::plugins::client_call(*access, method, values, token));
+            return reply(ansekai::plugins::client_call(*access, method, values, token));
         }
 
         if (storage_call)
         {
-            return reply(anteiku::storage::client_call(*access, method, values, token));
+            return reply(ansekai::storage::client_call(*access, method, values, token));
         }
 
         if (cache_call)
         {
-            return reply(anteiku::cache::client_call(*access, method, values, token));
+            return reply(ansekai::cache::client_call(*access, method, values, token));
         }
 
         if (rooms_call)
         {
-            return reply(anteiku::rooms::client_call(*access, method, values, token));
+            return reply(ansekai::rooms::client_call(*access, method, values, token));
         }
 
         if (method == "auth.register")
@@ -786,9 +786,9 @@ std::string anteiku::players::link_call(const std::string &game_id, std::string_
 /**
  * Answer an upgrade to a WebSocket
  */
-Response anteiku::players::socket_accept(const Request &request, std::string &game_id)
+Response ansekai::players::socket_accept(const Request &request, std::string &game_id)
 {
-    anteiku::usage::cpu::Scope cpu;
+    ansekai::usage::cpu::Scope cpu;
 
     // A browser can't add headers to a WebSocket, the key comes in the address
     std::string module = request.query_value("module");
@@ -799,12 +799,12 @@ Response anteiku::players::socket_accept(const Request &request, std::string &ga
         module = "realtime";
     }
 
-    if (!anteiku::games::known_module(module) && !anteiku::games::plugin_key(module))
+    if (!ansekai::games::known_module(module) && !ansekai::games::plugin_key(module))
     {
         return error_response(400, "invalid_module");
     }
 
-    auto access = own_road(anteiku::players::find_access(anteiku::db::thread_connection(), key, module), module);
+    auto access = own_road(ansekai::players::find_access(ansekai::db::thread_connection(), key, module), module);
 
     if (!access)
     {
@@ -824,11 +824,11 @@ Response anteiku::players::socket_accept(const Request &request, std::string &ga
 /**
  * Answer a message that came from a WebSocket
  */
-std::string anteiku::players::socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<anteiku::realtime::Channel> &channel, std::string_view message,
+std::string ansekai::players::socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message,
                                             std::string_view transport)
 {
     json body = json::parse(message, nullptr, false);
     json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
 
-    return R"({"id":)" + id.dump() + R"(,"reply":)" + anteiku::players::link_call(game_id, transport, ip, channel, message) + "}";
+    return R"({"id":)" + id.dump() + R"(,"reply":)" + ansekai::players::link_call(game_id, transport, ip, channel, message) + "}";
 }

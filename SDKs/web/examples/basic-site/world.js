@@ -14,7 +14,7 @@ const page = {
 };
 
 const events = new Map();
-let anteiku = null;
+let ansekai = null;
 
 function showEvents() {
   page.events.replaceChildren();
@@ -59,11 +59,11 @@ function hearEvent(change) {
 
 // Public paths need no player, this runs before anyone signs in
 export function startWorld(client) {
-  anteiku = client;
+  ansekai = client;
   events.clear();
   showEvents();
 
-  const stops = [anteiku.realtime.subscribe("config", hearConfig), anteiku.realtime.subscribe("events", hearEvent)];
+  const stops = [ansekai.realtime.subscribe("config", hearConfig), ansekai.realtime.subscribe("events", hearEvent)];
 
   return () => stops.forEach((stop) => stop());
 }
@@ -73,7 +73,7 @@ page.read.addEventListener("click", () => {
     say("");
 
     // One read without listening, null means that the path has no value
-    const node = await anteiku.realtime.get("config/version");
+    const node = await ansekai.realtime.get("config/version");
 
     log(`realtime.get("config/version") gave ${node ? JSON.stringify(node.value) : "nothing"}`);
   });
@@ -88,7 +88,7 @@ page.all.addEventListener("click", () => {
 
     // A big game comes in pages, next says where the following page starts
     do {
-      const page = await anteiku.realtime.list("", { after, limit: 50 });
+      const page = await ansekai.realtime.list("", { after, limit: 50 });
 
       count += page.entries.length;
       after = page.next ?? undefined;

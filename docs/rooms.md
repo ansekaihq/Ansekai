@@ -24,34 +24,34 @@ Publishing keeps a version, new rooms take the live version and open rooms finis
 ```lua
 local scores = {}
 
-anteiku.on("join", function(ctx, player)
+ansekai.on("join", function(ctx, player)
   scores[player] = 0
-  anteiku.room.broadcast({ joined = player, map = anteiku.room.data.map })
+  ansekai.room.broadcast({ joined = player, map = ansekai.room.data.map })
 end)
 
-anteiku.on("message", function(ctx, player, message)
+ansekai.on("message", function(ctx, player, message)
   if message.kind == "score" then
     scores[player] += 1
-    anteiku.room.send(player, { score = scores[player] })
+    ansekai.room.send(player, { score = scores[player] })
   end
 
   if scores[player] >= 10 then
-    anteiku.room.close({ winner = player })
+    ansekai.room.close({ winner = player })
   end
 end)
 
-anteiku.tick(function(ctx, seconds)
+ansekai.tick(function(ctx, seconds)
 end)
 ```
 
 | Call | Does |
 | --- | --- |
-| `anteiku.room.id`, `anteiku.room.data` | The id of the room and what it was opened with |
-| `anteiku.room.players()` | The players in the room now |
-| `anteiku.room.send(player, message)` | Sends a table to one player |
-| `anteiku.room.broadcast(message)` | Sends a table to every player |
-| `anteiku.room.kick(player)` | Sends a player out, it can join again |
-| `anteiku.room.close(result)` | Ends the room after this step, `stop` runs and the result is kept |
+| `ansekai.room.id`, `ansekai.room.data` | The id of the room and what it was opened with |
+| `ansekai.room.players()` | The players in the room now |
+| `ansekai.room.send(player, message)` | Sends a table to one player |
+| `ansekai.room.broadcast(message)` | Sends a table to every player |
+| `ansekai.room.kick(player)` | Sends a player out, it can join again |
+| `ansekai.room.close(result)` | Ends the room after this step, `stop` runs and the result is kept |
 
 `ctx.room` is the id of the room, `ctx.tick` and `ctx.rate` are like in a loop. A room reaches Player Data, the Realtime Database, the Cache and Storage like any other code.
 
@@ -60,8 +60,8 @@ end)
 Plugins, loops and rooms open rooms and send players to them:
 
 ```lua
-anteiku.rpc("play", function(ctx)
-  local room = anteiku.rooms.create("arena", { players = { ctx.player }, lifetime = 600, data = { map = "docks" } })
+ansekai.rpc("play", function(ctx)
+  local room = ansekai.rooms.create("arena", { players = { ctx.player }, lifetime = 600, data = { map = "docks" } })
 
   return { room = room }
 end)
@@ -69,10 +69,10 @@ end)
 
 | Call | Does |
 | --- | --- |
-| `anteiku.rooms.create(template, options)` | Opens a room and gives its id. Options: `players` (only they can join), `lifetime` in seconds, `data`, `region` (one the game picked, the first one without it) |
-| `anteiku.rooms.add(room, player)` | Sends one more player to an open room |
-| `anteiku.rooms.close(room, result)` | Ends an open room |
-| `anteiku.rooms.list()` | The open rooms of the game |
+| `ansekai.rooms.create(template, options)` | Opens a room and gives its id. Options: `players` (only they can join), `lifetime` in seconds, `data`, `region` (one the game picked, the first one without it) |
+| `ansekai.rooms.add(room, player)` | Sends one more player to an open room |
+| `ansekai.rooms.close(room, result)` | Ends an open room |
+| `ansekai.rooms.list()` | The open rooms of the game |
 
 A room opened without players lets every player of the game in. The panel opens rooms from a template too and closes them by hand. A template with "Players can open rooms" lets the SDK open them with `rooms.create(template, { region })`, others find them with `rooms.list`.
 
@@ -90,15 +90,15 @@ A room in another region runs on a server of that region, the one with the fewes
 ## Matching
 
 ```ts
-const info = await anteiku.rooms.match("duel"); // Waits in the closest region of the game
-const room = await anteiku.rooms.join(info.id);
+const info = await ansekai.rooms.match("duel"); // Waits in the closest region of the game
+const room = await ansekai.rooms.join(info.id);
 ```
 
-Players wait in a line for each template and region on the home of the game. A room opens for them when the line has as many players as the template says, or with whoever waits when the first of them waited long enough. The SDK times a ping to a server of each region of the game and waits in the fastest, `{ region }` picks one. A game that wants its own matching still writes it in Luau with `anteiku.rooms.create` and `anteiku.rooms.add`.
+Players wait in a line for each template and region on the home of the game. A room opens for them when the line has as many players as the template says, or with whoever waits when the first of them waited long enough. The SDK times a ping to a server of each region of the game and waits in the fastest, `{ region }` picks one. A game that wants its own matching still writes it in Luau with `ansekai.rooms.create` and `ansekai.rooms.add`.
 
 ## Ending
 
-A room ends when its code calls `anteiku.room.close`, when it stayed empty for the seconds of its template, when its lifetime is up, from the panel, or with `anteiku.rooms.close`. Its players hear `room.closed` with the reason and the result, the record keeps both.
+A room ends when its code calls `ansekai.room.close`, when it stayed empty for the seconds of its template, when its lifetime is up, from the panel, or with `ansekai.rooms.close`. Its players hear `room.closed` with the reason and the result, the record keeps both.
 
 ## Clients
 

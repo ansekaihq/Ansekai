@@ -1,5 +1,5 @@
 import type { Auth } from "./auth.js";
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import type { Connection, LiveListener } from "./transport.js";
 
 export type RealtimeAccess = "public" | "players" | "shared" | "server";
@@ -73,7 +73,7 @@ export class Realtime {
 
       return answer.node;
     } catch (error) {
-      if (error instanceof AnteikuError && error.code === "path_not_found") {
+      if (error instanceof AnsekaiError && error.code === "path_not_found") {
         return null;
       }
 
@@ -169,7 +169,7 @@ export class Realtime {
       }
     } catch (error) {
       // A refusal comes from a server that works, only silence means that the road is gone
-      if (error instanceof AnteikuError && (error.code === "timeout" || error.code === "network_error")) {
+      if (error instanceof AnsekaiError && (error.code === "timeout" || error.code === "network_error")) {
         this.connection.drop(module);
       }
     }

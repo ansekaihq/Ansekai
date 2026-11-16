@@ -3,7 +3,7 @@
 import { createClient, Vector3 } from "../../../SDKs/web/dist/index.js";
 
 const [url, gameKey, email, roomId, format] = process.argv.slice(2);
-const anteiku = createClient({ url, gameKey });
+const ansekai = createClient({ url, gameKey });
 
 function until(check, what) {
   return new Promise((resolve, reject) => {
@@ -24,8 +24,8 @@ function until(check, what) {
   });
 }
 
-const player = await anteiku.auth.login(email, "a good password");
-const room = await anteiku.rooms.join(roomId, { format });
+const player = await ansekai.auth.login(email, "a good password");
+const room = await ansekai.rooms.join(roomId, { format });
 const key = `players/${player.id}`;
 const messages = [];
 

@@ -1,6 +1,6 @@
-#include "anteiku/network/protocol.hpp"
+#include "ansekai/network/protocol.hpp"
 
-#include "anteiku/network/gossip.hpp"
+#include "ansekai/network/gossip.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -8,11 +8,11 @@
 /**
  * The format to send in
  */
-int anteiku::network::protocol::sending()
+int ansekai::network::protocol::sending()
 {
     int format = kNewest;
 
-    for (const auto &[name, health] : anteiku::network::gossip::health())
+    for (const auto &[name, health] : ansekai::network::gossip::health())
     {
         if (health.status != "dead")
         {
@@ -26,7 +26,7 @@ int anteiku::network::protocol::sending()
 /**
  * The format of a call between servers
  */
-int anteiku::network::protocol::of(const http::Request &request)
+int ansekai::network::protocol::of(const http::Request &request)
 {
     std::string_view text = request.header(kHeader);
     int format = 1;

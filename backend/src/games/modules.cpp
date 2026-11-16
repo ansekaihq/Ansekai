@@ -1,6 +1,6 @@
-#include "anteiku/games/modules.hpp"
+#include "ansekai/games/modules.hpp"
 
-#include "anteiku/players/players.hpp"
+#include "ansekai/players/players.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -11,9 +11,9 @@
 /**
  * Usings
  */
-using anteiku::db::Database;
-using anteiku::games::GameDetail;
-using anteiku::games::ModuleConfig;
+using ansekai::db::Database;
+using ansekai::games::GameDetail;
+using ansekai::games::ModuleConfig;
 
 /**
  * Constants
@@ -91,7 +91,7 @@ namespace
 /**
  * Check a module against the list of modules
  */
-bool anteiku::games::known_module(std::string_view module)
+bool ansekai::games::known_module(std::string_view module)
 {
     return std::ranges::contains(kModules, module);
 }
@@ -99,7 +99,7 @@ bool anteiku::games::known_module(std::string_view module)
 /**
  * Check a connection mode
  */
-bool anteiku::games::known_mode(std::string_view mode)
+bool ansekai::games::known_mode(std::string_view mode)
 {
     return std::ranges::contains(kModes, mode);
 }
@@ -107,7 +107,7 @@ bool anteiku::games::known_mode(std::string_view mode)
 /**
  * Check an encryption method
  */
-bool anteiku::games::known_encryption(std::string_view encryption)
+bool ansekai::games::known_encryption(std::string_view encryption)
 {
     return std::ranges::contains(kEncryptions, encryption);
 }
@@ -115,7 +115,7 @@ bool anteiku::games::known_encryption(std::string_view encryption)
 /**
  * Check a key exchange
  */
-bool anteiku::games::known_key_exchange(std::string_view key_exchange)
+bool ansekai::games::known_key_exchange(std::string_view key_exchange)
 {
     return std::ranges::contains(kKeyExchanges, key_exchange);
 }
@@ -123,7 +123,7 @@ bool anteiku::games::known_key_exchange(std::string_view key_exchange)
 /**
  * Read what browsers take for TCP or UDP
  */
-std::vector<std::string> anteiku::games::browser_modes_of(const std::vector<std::string> &modes)
+std::vector<std::string> ansekai::games::browser_modes_of(const std::vector<std::string> &modes)
 {
     bool webtransport = std::ranges::contains(modes, "webtransport");
     bool websocket = std::ranges::contains(modes, "websocket");
@@ -153,7 +153,7 @@ std::vector<std::string> anteiku::games::browser_modes_of(const std::vector<std:
 /**
  * Check a delivery guarantee that a module can ask for
  */
-bool anteiku::games::allowed_delivery(std::string_view module, std::string_view delivery)
+bool ansekai::games::allowed_delivery(std::string_view module, std::string_view delivery)
 {
     return (known_module(module) || plugin_key(module)) && std::ranges::contains(kSafeDeliveries, delivery);
 }
@@ -161,7 +161,7 @@ bool anteiku::games::allowed_delivery(std::string_view module, std::string_view 
 /**
  * Is this the key of the own settings of a plugin
  */
-bool anteiku::games::plugin_key(std::string_view module)
+bool ansekai::games::plugin_key(std::string_view module)
 {
     constexpr std::string_view prefix = "plugin:";
 
@@ -188,7 +188,7 @@ bool anteiku::games::plugin_key(std::string_view module)
 /**
  * Does the game have this module
  */
-bool anteiku::games::module_in_game(Database &database, const std::string &game_id, const std::string &module)
+bool ansekai::games::module_in_game(Database &database, const std::string &game_id, const std::string &module)
 {
     if (known_module(module))
     {
@@ -201,7 +201,7 @@ bool anteiku::games::module_in_game(Database &database, const std::string &game_
 /**
  * Get the settings of a module
  */
-ModuleConfig anteiku::games::find_module(Database &database, const std::string &game_id, const std::string &module)
+ModuleConfig ansekai::games::find_module(Database &database, const std::string &game_id, const std::string &module)
 {
     return module_config(database, game_id, module);
 }
@@ -209,7 +209,7 @@ ModuleConfig anteiku::games::find_module(Database &database, const std::string &
 /**
  * Check a sign in method of the auth module
  */
-bool anteiku::games::known_auth_method(std::string_view method)
+bool ansekai::games::known_auth_method(std::string_view method)
 {
     return std::ranges::contains(kAuthMethods, method);
 }
@@ -217,7 +217,7 @@ bool anteiku::games::known_auth_method(std::string_view method)
 /**
  * Get a game of an account
  */
-std::optional<GameDetail> anteiku::games::find_game(Database &database, const std::string &owner_id, const std::string &game_id)
+std::optional<GameDetail> ansekai::games::find_game(Database &database, const std::string &owner_id, const std::string &game_id)
 {
     auto rows = database.query("SELECT g.id, g.name, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
                                "COALESCE(a.enabled, false), array_to_string(g.sdks, ','), COALESCE(guest.enabled, false) "
@@ -233,7 +233,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
     }
 
     const auto &row = rows.front();
-    auto tokens = anteiku::players::token_settings(database, game_id);
+    auto tokens = ansekai::players::token_settings(database, game_id);
 
     std::string public_key;
 
@@ -249,7 +249,7 @@ std::optional<GameDetail> anteiku::games::find_game(Database &database, const st
 /**
  * Set the settings of a module
  */
-bool anteiku::games::set_module(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
+bool ansekai::games::set_module(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
                                 const std::string &mode, const std::string &delivery, const std::string &encryption, const std::string &key_exchange, bool sdk_access,
                                 std::optional<int> exclusive_in, const std::vector<std::string> &browser_modes)
 {
@@ -266,8 +266,8 @@ bool anteiku::games::set_module(Database &database, const std::string &owner_id,
                    "exclusive_from = CASE WHEN $8::int IS NULL THEN game_modules.exclusive_from ELSE EXCLUDED.exclusive_from END, "
                    "browser_modes = COALESCE($9::text[], game_modules.browser_modes)",
                    {game_id, module, mode, delivery, encryption, key_exchange, sdk_access ? "true" : "false",
-                    exclusive_in ? anteiku::db::Value(std::to_string(*exclusive_in)) : std::nullopt,
-                    browser_modes.empty() ? std::nullopt : anteiku::db::Value(array_of(browser_modes))});
+                    exclusive_in ? ansekai::db::Value(std::to_string(*exclusive_in)) : std::nullopt,
+                    browser_modes.empty() ? std::nullopt : ansekai::db::Value(array_of(browser_modes))});
 
     return true;
 }
@@ -275,7 +275,7 @@ bool anteiku::games::set_module(Database &database, const std::string &owner_id,
 /**
  * Set the rate limit rules and IP lists of a module
  */
-bool anteiku::games::set_module_limits(Database &database, const std::string &owner_id, const std::string &game_id,
+bool ansekai::games::set_module_limits(Database &database, const std::string &owner_id, const std::string &game_id,
                                        const std::string &module, const std::string &limits)
 {
     if (!owns_game(database, owner_id, game_id))
@@ -293,7 +293,7 @@ bool anteiku::games::set_module_limits(Database &database, const std::string &ow
 /**
  * Is this an SDK that a game can turn on
  */
-bool anteiku::games::known_sdk(std::string_view sdk)
+bool ansekai::games::known_sdk(std::string_view sdk)
 {
     return std::ranges::contains(kSdks, sdk);
 }
@@ -301,7 +301,7 @@ bool anteiku::games::known_sdk(std::string_view sdk)
 /**
  * Set the SDKs of a game
  */
-bool anteiku::games::set_sdks(Database &database, const std::string &owner_id, const std::string &game_id, const std::vector<std::string> &sdks)
+bool ansekai::games::set_sdks(Database &database, const std::string &owner_id, const std::string &game_id, const std::vector<std::string> &sdks)
 {
     return !database.query("UPDATE games SET sdks = $1::text[] WHERE id = $2 AND owner_id = $3 AND deleted_at IS NULL RETURNING id", {array_of(sdks), game_id, owner_id}).empty();
 }
@@ -309,7 +309,7 @@ bool anteiku::games::set_sdks(Database &database, const std::string &owner_id, c
 /**
  * Set what only this module has
  */
-bool anteiku::games::set_module_settings(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
+bool ansekai::games::set_module_settings(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
                                          const std::string &settings)
 {
     if (!owns_game(database, owner_id, game_id))
@@ -327,14 +327,14 @@ bool anteiku::games::set_module_settings(Database &database, const std::string &
 /**
  * Set how the tokens of a game work
  */
-bool anteiku::games::set_token_settings(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &type, int days)
+bool ansekai::games::set_token_settings(Database &database, const std::string &owner_id, const std::string &game_id, const std::string &type, int days)
 {
     if (!owns_game(database, owner_id, game_id))
     {
         return false;
     }
 
-    anteiku::players::set_token_settings(database, game_id, type, days);
+    ansekai::players::set_token_settings(database, game_id, type, days);
 
     return true;
 }
@@ -342,7 +342,7 @@ bool anteiku::games::set_token_settings(Database &database, const std::string &o
 /**
  * Turn a sign in method on or off
  */
-bool anteiku::games::set_auth_method(Database &database, const std::string &owner_id, const std::string &game_id,
+bool ansekai::games::set_auth_method(Database &database, const std::string &owner_id, const std::string &game_id,
                                      const std::string &method, bool enabled)
 {
     if (!owns_game(database, owner_id, game_id))

@@ -1,0 +1,114 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace ansekai::cache
+{
+    inline constexpr std::size_t kMaxValueSize = 12 * 1024; // A request has 16 KB, like Player Data
+    inline constexpr int64_t kMaxTtlSeconds = 30 * 24 * 60 * 60;
+    inline constexpr int64_t kEntryOverhead = 96; // What the bookkeeping of one key costs, it counts too
+
+    // Where a value lives, the game picks it for every key
+    enum class Tier
+    {
+        Memory, // Fast and small, the plan keeps a part of the memory of the server for the account
+        Disk    // Larger and a little slower, it counts against the cloud saves
+    };
+
+    // A key belongs to one player, or to the whole game when the player is empty
+    struct Key
+    {
+        std::string game;
+        std::string player;
+        std::string name;
+    };
+
+    struct Entry
+    {
+        std::string key;
+        std::string value; // JSON
+        Tier tier = Tier::Memory;
+        int64_t expires_at = 0; // Milliseconds since 1970, 0 when it never runs out
+    };
+
+    // The account a write counts for and what its plan allows
+    struct Owner
+    {
+        std::string account;
+        int64_t memory = 0;     // The part of memory that is always there
+        int64_t disk = 0;       // The cloud saves that the cache may take
+        int64_t disk_room = 0;  // What the cloud saves of the account have free now, its cache on disk not counted
+        int64_t game_disk = -1; // What the game allows itself on disk inside the plan, -1 is all of the plan
+    };
+
+    struct Write
+    {
+        std::string value; // JSON
+        Tier tier = Tier::Memory;
+        int64_t ttl_seconds = 0; // 0 never runs out
+        bool only_new = false;   // Nothing happens when the key is there
+    };
+
+    enum class Result
+    {
+        Done,
+        Exists,     // Only a new key was asked for
+        NotANumber,
+        Full,       // Not even after dropping old keys
+        Failed      // The disk didn't take it
+    };
+
+    struct Usage
+    {
+        int64_t memory = 0;
+        int64_t disk = 0;
+        int64_t keys = 0;
+    };
+
+    // Open the store of the disk part, it starts empty every time, and set the memory of this server for every cache
+    void open(const std::string &path, int64_t memory_budget);
+
+    // Is the text a good tier name
+    std::optional<Tier> tier_named(std::string_view name);
+
+    // Get the name of a tier
+    const char *tier_name(Tier tier);
+
+    // Get a value, empty means that it isn't there or ran out
+    std::optional<Entry> get(const Key &key);
+
+    // Write a value, an old key on the other tier moves
+    Result set(const Owner &owner, const Key &key, const Write &write, Entry &entry);
+
+    // Add to a number in one step, a missing key starts from zero and is made on the tier of the write
+    Result increment(const Owner &owner, const Key &key, double amount, const Write &write, Entry &entry);
+
+    // Delete a value, false means that it wasn't there
+    bool remove(const Key &key);
+
+    // Forget every key of a game, for a game that stopped or was deleted
+    void drop_game(const std::string &game);
+
+    // What a game keeps in the cache
+    Usage game_usage(const std::string &game);
+
+    // Drop the oldest keys of a game on disk until it keeps at most these bytes there, for a smaller limit of its own
+    void shrink_game(const std::string &game, int64_t disk_bytes);
+
+    // What an account keeps on disk here, it is part of its cloud saves
+    int64_t disk_bytes(const std::string &account);
+
+    // Drop keys of the account on disk, the oldest first, until the bytes are free, cloud saves come before the cache
+    // False when the cache of the account had less than that
+    bool make_room(const std::string &account, int64_t bytes);
+
+    // The memory of this server that every cache shares, and what is used of it
+    Usage node_usage();
+    int64_t memory_budget();
+
+    // Forget keys that ran out and shrink the disk store now and then, the ticker calls it
+    void sweep();
+} // namespace ansekai::cache

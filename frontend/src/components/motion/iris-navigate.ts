@@ -1,4 +1,4 @@
-export const irisEvent = "anteiku:iris";
+export const irisEvent = "ansekai:iris";
 
 export type IrisRequest = {
   href: string;

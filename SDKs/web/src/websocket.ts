@@ -1,4 +1,4 @@
-import { AnteikuError } from "./errors.js";
+import { AnsekaiError } from "./errors.js";
 import type { HttpOptions } from "./http.js";
 import { toAnswer, type Answer, type Call, type LiveEvents, type Transport } from "./transport.js";
 
@@ -36,7 +36,7 @@ class SocketTransport implements Transport {
 
   send(call: Call): Promise<Answer> {
     if (this.socket.readyState !== this.socket.OPEN) {
-      return Promise.reject(new AnteikuError("network_error"));
+      return Promise.reject(new AnsekaiError("network_error"));
     }
 
     const id = this.nextId++;
@@ -44,7 +44,7 @@ class SocketTransport implements Transport {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new AnteikuError("timeout"));
+        reject(new AnsekaiError("timeout"));
       }, this.timeoutMs);
 
       this.pending.set(id, { resolve, reject, timer });
@@ -79,7 +79,7 @@ class SocketTransport implements Transport {
   private failAll() {
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(new AnteikuError("network_error"));
+      entry.reject(new AnsekaiError("network_error"));
     }
 
     this.pending.clear();
@@ -100,12 +100,12 @@ export function openSocket(http: HttpOptions, module: string): Promise<Transport
 
     const timer = setTimeout(() => {
       socket.close();
-      reject(new AnteikuError("timeout"));
+      reject(new AnsekaiError("timeout"));
     }, http.timeoutMs);
 
     const failed = () => {
       clearTimeout(timer);
-      reject(new AnteikuError("network_error"));
+      reject(new AnsekaiError("network_error"));
     };
 
     socket.addEventListener("error", failed, { once: true });
