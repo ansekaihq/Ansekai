@@ -147,6 +147,25 @@ def test_kumi():
     plain = detail(plugin)
     check(plain["graph"] is None and plain["source"] == compiled["source"], "the code stays after the graph is gone")
 
+    # Code to Kumi: code written by hand is drawn, saved as a graph and runs the same
+    written = """
+ansekai.rpc("double", function(ctx, params)
+  local n = params.n or 0
+  if n > 1000 then
+    ansekai.fail("too_big")
+  end
+  return n * 2
+end, { public = true })
+"""
+    drawn = subprocess.run(["node", COMPILER], input=json.dumps({"code": written, "kind": "plugin"}), capture_output=True, text=True, timeout=60)
+    drawn = json.loads(drawn.stdout)
+    check("graph" in drawn and drawn["problems"] == [], f"code written by hand is drawn, got {drawn}")
+    status, body = panel("plugins/create", {"name": "drawn", "source": drawn["source"], "graph": drawn["graph"]})
+    check(status == 201 and panel("plugins/publish", {"pluginId": body["id"]})[0] == 200, f"the drawn code publishes, got {status} {body}")
+    check(rpc("double", {"n": 21}) == (200, {"result": 42}) and rpc("double", {"n": 5000}) == (422, {"error": "too_big"}), "the drawn code runs like the written one")
+    refused = json.loads(subprocess.run(["node", COMPILER], input=json.dumps({"code": "while true do end", "kind": "plugin"}), capture_output=True, text=True, timeout=60).stdout)
+    check(refused.get("line") == 1 and "while" in refused.get("error", ""), f"code Kumi can't draw says where, got {refused}")
+
     # Physics drawn in Kumi: the ball falls on the box and rests on it
     fall = kumi(FALL, "plugin")
     check(fall["problems"] == [], f"the physics graph has nothing to fix, got {fall['problems']}")

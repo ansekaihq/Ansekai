@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { compile } from "@/lib/kumi/compile";
 import { emptyGraph, type Graph, type KumiKind } from "@/lib/kumi/graph";
+import { importCode } from "@/lib/kumi/import";
 import { defaultValues, nodeDef } from "@/lib/kumi/nodes";
 
 import { CodeArea } from "./code-area";
@@ -33,7 +34,8 @@ function firstGraph(kind: KumiKind): Graph {
 // The code of a plugin, a loop or a room: written by hand, or drawn in Kumi which writes it
 export function ScriptArea({ start, graph, kind, error, onChange, onSave }: ScriptAreaProps) {
   const [mode, setMode] = useState<{ graph: Graph | null; code: string }>({ graph, code: start });
-  const [asking, setAsking] = useState<"kumi" | "code" | null>(null);
+  const [asking, setAsking] = useState<"empty" | "code" | null>(null);
+  const [refused, setRefused] = useState(""); // Why Kumi couldn't draw the code
   const [leaving, setLeaving] = useState(false);
   const latest = useRef({ code: start, graph });
   const timer = useRef<number | undefined>(undefined);
@@ -66,7 +68,27 @@ export function ScriptArea({ start, graph, kind, error, onChange, onSave }: Scri
     );
   }
 
+  // The code is drawn as it is, a new piece of code starts from its event and code Kumi can't draw asks before it is replaced
   function toKumi() {
+    const code = latest.current.code;
+
+    if (!code.trim()) {
+      swap({ graph: firstGraph(kind), code });
+      return;
+    }
+
+    const imported = importCode(code, kind);
+
+    if ("graph" in imported) {
+      swap({ graph: imported.graph, code });
+      return;
+    }
+
+    setRefused(imported.error);
+    setAsking("empty");
+  }
+
+  function startEmpty() {
     swap({ graph: firstGraph(kind), code: latest.current.code });
   }
 
@@ -82,7 +104,7 @@ export function ScriptArea({ start, graph, kind, error, onChange, onSave }: Scri
         <button type="button" role="tab" aria-selected={!mode.graph} onClick={() => mode.graph && setAsking("code")}>
           Code
         </button>
-        <button type="button" role="tab" aria-selected={!!mode.graph} onClick={() => !mode.graph && (latest.current.code.trim() ? setAsking("kumi") : toKumi())}>
+        <button type="button" role="tab" aria-selected={!!mode.graph} onClick={() => !mode.graph && toKumi()}>
           Kumi
         </button>
       </div>
@@ -95,20 +117,21 @@ export function ScriptArea({ start, graph, kind, error, onChange, onSave }: Scri
         )}
       </div>
 
-      {asking === "kumi" && (
+      {asking === "empty" && (
         <ConfirmDialog
-          title="Draw this in Kumi?"
-          text="Kumi starts from an empty graph and writes the code from now on. The code in the editor is replaced when you save."
-          action="Start a graph"
+          title="Kumi can't draw this code"
+          subject={refused}
+          text="Change that line and try again, or start from an empty graph: Kumi writes the code from then on and the code in the editor is replaced when you save."
+          action="Start an empty graph"
           onClose={() => setAsking(null)}
-          onConfirm={toKumi}
+          onConfirm={startEmpty}
         />
       )}
 
       {asking === "code" && (
         <ConfirmDialog
           title="Turn the graph into code?"
-          text="The Luau Kumi wrote stays in the editor and you write it by hand from now on. The graph is gone once you save, Kumi can't read code back."
+          text="The Luau Kumi wrote stays in the editor and you write it by hand from now on. Kumi can draw it again later, as long as the code uses what Kumi has nodes for."
           action="Turn into code"
           onClose={() => setAsking(null)}
           onConfirm={toCode}
