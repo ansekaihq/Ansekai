@@ -170,6 +170,38 @@ def test_native_links():
     check(done.returncode == 0 and output.endswith("ok"), f"a udp module that can't open takes what it names for browsers: {output}")
 
 
+def test_native_faults():
+    """A network that fails in ways a test can't wait for: a name that never resolves and ports that refuse, made by a library of the tests."""
+    faults = os.path.join(BUILT, "libansekai_netfault.so")
+    dns = program("dns")
+    links = program("links")
+
+    if not dns or not links or not os.path.exists(faults):
+        print("skipped the faults of the native SDK: they need its Linux build")
+        return
+
+    # A lookup that hangs ends with a timeout of the call, it never holds a thread of the client
+    done = subprocess.run([dns, f"http://server.slow:{PORT}", "any key"], capture_output=True, text=True, timeout=60, env={**os.environ, "LD_PRELOAD": faults})
+    output = (done.stdout + done.stderr).strip()
+    check(done.returncode == 0 and output.endswith("ok"), f"a name that never resolves times out: {output}")
+
+    owner = new_account("native.faults@example.com")
+    game_id, game_key = native_game(owner, "Native Faults")
+    check(call("POST", "/api/game/realtime/rules", {"gameId": game_id, "defaultAccess": "public", "paths": {"rooms": "shared"}}, cookie=owner)[0] == 200, "shared rooms")
+    blocked = {**os.environ, "LD_PRELOAD": faults, "ANSEKAI_TEST_BLOCKED_PORTS": f"{TCP_PORT},{UDP_PORT}"}
+
+    # The network refuses TCP and UDP Self, the client takes the browser modes of the module in their order
+    for index, (browser, expected) in enumerate(((["webtransport", "websocket"], "webtransport"), (["websocket"], "websocket"))):
+        for module in ("data", "realtime"):
+            body = {"gameId": game_id, "module": module, "mode": "udp", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls", "exclusive": True, "browser": browser}
+            check(call("POST", "/api/game/module", body, cookie=owner)[0] == 200, f"{module} only on udp, {browser} for browsers")
+
+        done = subprocess.run([links, f"https://localhost:{TLS_PORT}", game_key, f"native.fault{index}@example.com", "a good password", server_environment["ANSEKAI_TLS_CERT"], expected],
+                              capture_output=True, text=True, timeout=120, env=blocked)
+        output = (done.stdout + done.stderr).strip()
+        check(done.returncode == 0 and output.endswith("ok"), f"udp is refused and {browser} stand in, {expected} first: {output}")
+
+
 def test_native_siv():
     siv = program("siv")
 
