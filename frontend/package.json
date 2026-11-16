@@ -6,7 +6,8 @@
     "dev": "node server.mjs --dev",
     "build": "next build",
     "start": "NODE_ENV=production node server.mjs",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test src/lib/kumi/*.test.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -16,6 +17,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
+    "@xyflow/react": "^12.12.1",
     "box2d3-wasm": "^6.0.0",
     "codemirror": "^6.0.2",
     "jolt-physics": "^1.1.1",

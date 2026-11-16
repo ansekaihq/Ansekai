@@ -7,12 +7,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Arrow } from "@/components/ui/arrow";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { timeAgo } from "@/lib/format";
+import { readGraph, type Graph } from "@/lib/kumi/graph";
 
-import { CodeArea } from "../../code-area";
+import { ScriptArea } from "../../script-area";
 import styles from "../../game.module.css";
 import { LoopState, megabytes, monthlyCost, type LoopPlan, type LoopSummary } from "../loop-state";
 
-type Loop = LoopSummary & { source: string; versions: { version: number; createdAt: string }[] };
+type Loop = LoopSummary & { source: string; graph: unknown; versions: { version: number; createdAt: string }[] };
 
 type TestResult = { outcome: string; message: string; logs: string[]; micros: number; memory: number };
 
@@ -46,6 +47,8 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
   const [asking, setAsking] = useState(false); // A delete asks first
   const [result, setResult] = useState<TestResult | null>(null);
   const text = useRef("");
+  const drawn = useRef<Graph | null>(null);
+  const [startGraph, setStartGraph] = useState<Graph | null>(null);
 
   const post = useCallback(
     async (path: string, body: object) => {
@@ -89,6 +92,8 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
         .then((loaded) => {
           if (loaded) {
             text.current = loaded.source;
+            drawn.current = readGraph(loaded.graph);
+            setStartGraph(drawn.current);
             setStart(loaded.source);
           }
         })
@@ -105,7 +110,7 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
   }, [load]);
 
   const save = useCallback(async () => {
-    const { response } = await post("save", { source: text.current });
+    const { response } = await post("save", { source: text.current, graph: drawn.current });
 
     if (response.ok) {
       setChanged(false);
@@ -221,11 +226,14 @@ export function LoopEditor({ gameId, loopId }: { gameId: string; loopId: string 
           </button>
         </div>
 
-        <CodeArea
+        <ScriptArea
           start={start}
+          graph={startGraph}
           kind="loop"
-          onChange={(value) => {
+          error={problem}
+          onChange={(value, graph) => {
             text.current = value;
+            drawn.current = graph;
             setChanged(true);
           }}
           onSave={saveNow}

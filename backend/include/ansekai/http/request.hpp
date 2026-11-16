@@ -13,8 +13,8 @@ namespace ansekai::http
     // Most bytes of a request, bigger ones are refused
     inline constexpr std::size_t kMaxRequestSize = 16 * 1024;
 
-    // The code of a plugin is the only thing that needs more, only the routes under this path take it
-    inline constexpr std::size_t kMaxLargeRequestSize = 128 * 1024;
+    // Server code and its Kumi graph need more, only the routes under these paths take it: 64 KB of code and 512 KB of graph fit
+    inline constexpr std::size_t kMaxLargeRequestSize = 640 * 1024;
     // Routes that take code or long text, a POST to them reaches the bigger limit
     inline constexpr std::array<std::string_view, 5> kLargeRequestPaths = {
         "/api/game/plugins",

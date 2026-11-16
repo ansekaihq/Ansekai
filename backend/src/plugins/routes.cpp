@@ -6,6 +6,7 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/games/routes.hpp"
+#include "ansekai/kumi/graph.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/plugins/vm.hpp"
@@ -373,7 +374,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto rows = database.query("SELECT " ANSEKAI_PLUGIN_COLUMNS ", source FROM plugins WHERE id = $1 AND game_id = $2", {plugin_id, *game});
+        auto rows = database.query("SELECT " ANSEKAI_PLUGIN_COLUMNS ", source, graph::text FROM plugins WHERE id = $1 AND game_id = $2", {plugin_id, *game});
 
         if (rows.empty())
         {
@@ -384,14 +385,15 @@ namespace
         json versions = json::array();
 
         plugin["source"] = *rows.front()[6];
+        plugin["graph"] = ansekai::kumi::graph_json(rows.front()[7]);
 
         // A plugin that follows the module shows the settings of the module, so turning its own on starts from what is there
         plugin["webSdk"] = *database.query("SELECT 'web' = ANY(sdks) FROM games WHERE id = $1", {*game}).front()[0] == "t";
         plugin["settings"] = ansekai::games::module_json(ansekai::games::find_module(database, *game, plugin["ownSettings"].get<bool>() ? "plugin:" + plugin_id : "plugins"));
 
-        for (const Row &row : database.query("SELECT version, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM plugin_versions WHERE plugin_id = $1 ORDER BY version DESC", {plugin_id}))
+        for (const Row &row : database.query("SELECT version, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), graph IS NOT NULL FROM plugin_versions WHERE plugin_id = $1 ORDER BY version DESC", {plugin_id}))
         {
-            versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}});
+            versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}, {"kumi", *row[2] == "t"}});
         }
 
         plugin["versions"] = versions;
@@ -468,6 +470,13 @@ namespace
             return error_response(413, "source_too_large");
         }
 
+        auto graph = ansekai::kumi::read_graph(body);
+
+        if (!graph.valid)
+        {
+            return error_response(400, "invalid_graph");
+        }
+
         auto &database = ansekai::db::thread_connection();
 
         if (std::stoi(*database.query("SELECT count(*) FROM plugins WHERE game_id = $1", {*game}).front()[0]) >= kMaxPlugins)
@@ -477,7 +486,7 @@ namespace
 
         try
         {
-            auto rows = database.query("INSERT INTO plugins (game_id, name, source) VALUES ($1, $2, $3) RETURNING id", {*game, name, source});
+            auto rows = database.query("INSERT INTO plugins (game_id, name, source, graph) VALUES ($1, $2, $3, $4::jsonb) RETURNING id", {*game, name, source, graph.text});
 
             return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
         }
@@ -508,7 +517,16 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        ansekai::db::thread_connection().query("UPDATE plugins SET source = $1, updated_at = now() WHERE id = $2", {source, call.plugin});
+        auto graph = ansekai::kumi::read_graph(call.body);
+
+        if (!graph.valid)
+        {
+            return error_response(400, "invalid_graph");
+        }
+
+        // A save without a graph keeps the one there, so an old panel can't turn a Kumi plugin into code by accident
+        ansekai::db::thread_connection().query("UPDATE plugins SET source = $1, graph = CASE WHEN $3 THEN $4::jsonb ELSE graph END, updated_at = now() WHERE id = $2",
+                                               {source, call.plugin, graph.present ? "true" : "false", graph.text});
 
         return {.body = "{}"};
     }
@@ -540,7 +558,7 @@ namespace
             {
                 live = std::stoi(*database.query("SELECT COALESCE(max(version), 0) + 1 FROM plugin_versions WHERE plugin_id = $1", {plugin}).front()[0]);
 
-                database.query("INSERT INTO plugin_versions (plugin_id, version, source) VALUES ($1, $2, $3)", {plugin, std::to_string(live), source});
+                database.query("INSERT INTO plugin_versions (plugin_id, version, source, graph) VALUES ($1, $2, $3, (SELECT graph FROM plugins WHERE id = $1))", {plugin, std::to_string(live), source});
                 database.query("DELETE FROM plugin_versions WHERE plugin_id = $1 AND version <= $2", {plugin, std::to_string(live - kKeptVersions)});
             }
 

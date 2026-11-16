@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/kumi/graph.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/games/games.hpp"
@@ -778,7 +779,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto rows = database.query("SELECT " ANSEKAI_LOOP_COLUMNS ", source FROM loops WHERE id = $1 AND game_id = $2", {id, *game});
+        auto rows = database.query("SELECT " ANSEKAI_LOOP_COLUMNS ", source, graph::text FROM loops WHERE id = $1 AND game_id = $2", {id, *game});
 
         if (rows.empty())
         {
@@ -789,10 +790,11 @@ namespace
         json versions = json::array();
 
         loop["source"] = *rows.front()[7];
+        loop["graph"] = ansekai::kumi::graph_json(rows.front()[8]);
 
-        for (const Row &row : database.query("SELECT version, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM loop_versions WHERE loop_id = $1 ORDER BY version DESC", {id}))
+        for (const Row &row : database.query("SELECT version, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), graph IS NOT NULL FROM loop_versions WHERE loop_id = $1 ORDER BY version DESC", {id}))
         {
-            versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}});
+            versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}, {"kumi", *row[2] == "t"}});
         }
 
         loop["versions"] = versions;
@@ -883,6 +885,13 @@ namespace
             return error_response(413, "source_too_large");
         }
 
+        auto graph = ansekai::kumi::read_graph(body);
+
+        if (!graph.valid)
+        {
+            return error_response(400, "invalid_graph");
+        }
+
         auto &database = ansekai::db::thread_connection();
         auto plan = plan_of(database, *game);
         int tick_rate = rate != body.end() && rate->is_number_integer() ? static_cast<int>(rate->get<int64_t>()) : 1;
@@ -899,7 +908,8 @@ namespace
 
         try
         {
-            auto rows = database.query("INSERT INTO loops (game_id, name, tick_rate, source) VALUES ($1, $2, $3, $4) RETURNING id", {*game, name, std::to_string(tick_rate), source});
+            auto rows = database.query("INSERT INTO loops (game_id, name, tick_rate, source, graph) VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id",
+                                       {*game, name, std::to_string(tick_rate), source, graph.text});
 
             return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
         }
@@ -930,7 +940,16 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        ansekai::db::thread_connection().query("UPDATE loops SET source = $1, updated_at = now() WHERE id = $2", {source, call.loop});
+        auto graph = ansekai::kumi::read_graph(call.body);
+
+        if (!graph.valid)
+        {
+            return error_response(400, "invalid_graph");
+        }
+
+        // A save without a graph keeps the one there
+        ansekai::db::thread_connection().query("UPDATE loops SET source = $1, graph = CASE WHEN $3 THEN $4::jsonb ELSE graph END, updated_at = now() WHERE id = $2",
+                                               {source, call.loop, graph.present ? "true" : "false", graph.text});
 
         return {.body = "{}"};
     }
@@ -959,7 +978,7 @@ namespace
             {
                 live = std::stoi(*database.query("SELECT COALESCE(max(version), 0) + 1 FROM loop_versions WHERE loop_id = $1", {call.loop}).front()[0]);
 
-                database.query("INSERT INTO loop_versions (loop_id, version, source) VALUES ($1, $2, $3)", {call.loop, std::to_string(live), source});
+                database.query("INSERT INTO loop_versions (loop_id, version, source, graph) VALUES ($1, $2, $3, (SELECT graph FROM loops WHERE id = $1))", {call.loop, std::to_string(live), source});
                 database.query("DELETE FROM loop_versions WHERE loop_id = $1 AND version <= $2", {call.loop, std::to_string(live - kKeptVersions)});
             }
 

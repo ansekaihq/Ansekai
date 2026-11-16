@@ -8,8 +8,9 @@ import { Arrow } from "@/components/ui/arrow";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { ModuleConfig } from "@/lib/auth";
 import { playerName, timeAgo } from "@/lib/format";
+import { readGraph, type Graph } from "@/lib/kumi/graph";
 
-import { CodeArea } from "../../code-area";
+import { ScriptArea } from "../../script-area";
 import styles from "../../game.module.css";
 import { OwnSettings } from "./own-settings";
 
@@ -20,6 +21,7 @@ type Plugin = {
   enabled: boolean;
   liveVersion: number | null;
   source: string;
+  graph: unknown; // The Kumi graph, null for code written by hand
   handlers: Handler[];
   versions: { version: number; createdAt: string }[];
   ownSettings: boolean;
@@ -64,6 +66,8 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
   const [result, setResult] = useState<TestResult | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
   const text = useRef("");
+  const drawn = useRef<Graph | null>(null);
+  const [startGraph, setStartGraph] = useState<Graph | null>(null);
 
   const post = useCallback(
     async (path: string, body: object) => {
@@ -106,6 +110,8 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
         const body = (await response.json()) as { plugin: Plugin };
 
         text.current = body.plugin.source;
+        drawn.current = readGraph(body.plugin.graph);
+        setStartGraph(drawn.current);
         setPlugin(body.plugin);
         setStart(body.plugin.source);
       })
@@ -125,7 +131,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
   }, [gameId, pluginId, router]);
 
   const save = useCallback(async () => {
-    const { response } = await post("save", { source: text.current });
+    const { response } = await post("save", { source: text.current, graph: drawn.current });
 
     if (response.ok) {
       setChanged(false);
@@ -265,11 +271,14 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
           </button>
         </div>
 
-        <CodeArea
+        <ScriptArea
           start={start}
+          graph={startGraph}
           kind="plugin"
-          onChange={(value) => {
+          error={problem}
+          onChange={(value, graph) => {
             text.current = value;
+            drawn.current = graph;
             setChanged(true);
           }}
           onSave={saveNow}

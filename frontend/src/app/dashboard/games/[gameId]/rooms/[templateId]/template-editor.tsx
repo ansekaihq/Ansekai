@@ -7,13 +7,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Arrow } from "@/components/ui/arrow";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { timeAgo } from "@/lib/format";
+import { readGraph, type Graph } from "@/lib/kumi/graph";
 
-import { CodeArea } from "../../code-area";
+import { ScriptArea } from "../../script-area";
 import styles from "../../game.module.css";
 import { duration, type RoomPlan, type RoomTemplate } from "../room-state";
 import { ConnectionSettings, modeLabels } from "./connection-settings";
 
-type Template = RoomTemplate & { source: string; versions: { version: number; createdAt: string }[] };
+type Template = RoomTemplate & { source: string; graph: unknown; versions: { version: number; createdAt: string }[] };
 
 // What the side panel edits, it is saved with the code
 type Settings = { tickRate: number; maxPlayers: number; lifetimeMinutes: number; emptyClose: number | null; matchSize: number; matchWait: number; playersOpen: boolean };
@@ -55,6 +56,8 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
   const [changed, setChanged] = useState(false);
   const [asking, setAsking] = useState(false); // A delete asks first
   const text = useRef("");
+  const drawn = useRef<Graph | null>(null);
+  const [startGraph, setStartGraph] = useState<Graph | null>(null);
   const current = useRef<Settings | null>(null);
 
   const post = useCallback(
@@ -93,6 +96,8 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
         .then((loaded) => {
           if (loaded) {
             text.current = loaded.source;
+            drawn.current = readGraph(loaded.graph);
+            setStartGraph(drawn.current);
             current.current = settingsOf(loaded);
             setSettings(current.current);
             setStart(loaded.source);
@@ -123,6 +128,7 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
 
     const { response, answer } = await post("templates/save", {
       source: text.current,
+      graph: drawn.current,
       tickRate: values.tickRate,
       maxPlayers: values.maxPlayers,
       lifetime: Math.round(values.lifetimeMinutes * 60),
@@ -255,11 +261,14 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
           </button>
         </div>
 
-        <CodeArea
+        <ScriptArea
           start={start}
+          graph={startGraph}
           kind="room"
-          onChange={(value) => {
+          error={problem}
+          onChange={(value, graph) => {
             text.current = value;
+            drawn.current = graph;
             setChanged(true);
           }}
           onSave={saveNow}

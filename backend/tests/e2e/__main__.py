@@ -23,6 +23,7 @@ import time
 import accounts
 import connections
 import games
+import kumi
 import native
 import network
 import players
@@ -83,6 +84,7 @@ PLAN = [
     Step(storage, storage.test_storage),
     Step(storage, storage.test_cache),
     Step(server_code, server_code.test_plugin_settings),
+    Step(kumi, kumi.test_kumi),
     Step(website, website.test_site, gives="admin"),
     Step(website, website.test_docs, needs="admin"),
     Step(website, website.test_pre_registration, needs="admin"),

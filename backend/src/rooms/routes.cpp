@@ -4,6 +4,7 @@
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/games/modules.hpp"
+#include "ansekai/kumi/graph.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
@@ -410,7 +411,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto rows = database.query("SELECT " ANSEKAI_TEMPLATE_COLUMNS ", source FROM room_templates WHERE id = $1 AND game_id = $2", {id, *game});
+        auto rows = database.query("SELECT " ANSEKAI_TEMPLATE_COLUMNS ", source, graph::text FROM room_templates WHERE id = $1 AND game_id = $2", {id, *game});
 
         if (rows.empty())
         {
@@ -421,10 +422,11 @@ namespace
         json versions = json::array();
 
         item["source"] = *rows.front()[15];
+        item["graph"] = ansekai::kumi::graph_json(rows.front()[16]);
 
-        for (const Row &row : database.query("SELECT version, " ANSEKAI_TIME("created_at") " FROM room_template_versions WHERE template_id = $1 ORDER BY version DESC", {id}))
+        for (const Row &row : database.query("SELECT version, " ANSEKAI_TIME("created_at") ", graph IS NOT NULL FROM room_template_versions WHERE template_id = $1 ORDER BY version DESC", {id}))
         {
-            versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}});
+            versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}, {"kumi", *row[2] == "t"}});
         }
 
         item["versions"] = versions;
@@ -494,6 +496,13 @@ namespace
             return error_response(413, "source_too_large");
         }
 
+        auto graph = ansekai::kumi::read_graph(call.body);
+
+        if (!graph.valid)
+        {
+            return error_response(400, "invalid_graph");
+        }
+
         auto &database = ansekai::db::thread_connection();
         auto plan = plan_of(database, call.game);
         Settings settings;
@@ -514,10 +523,10 @@ namespace
         {
             const auto &connection = settings.connection;
             auto rows = database.query("INSERT INTO room_templates (game_id, name, tick_rate, max_players, empty_close, lifetime, source, mode, delivery, encryption, key_exchange, "
-                                       "match_size, match_wait, players_open) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id",
+                                       "match_size, match_wait, players_open, graph) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb) RETURNING id",
                                        {call.game, name, std::to_string(settings.tick_rate), std::to_string(settings.max_players), optional_text(settings.empty_close),
                                         std::to_string(settings.lifetime), source, connection.mode, connection.delivery, connection.encryption, connection.key_exchange,
-                                        std::to_string(settings.match_size), std::to_string(settings.match_wait), settings.players_open ? "true" : "false"});
+                                        std::to_string(settings.match_size), std::to_string(settings.match_wait), settings.players_open ? "true" : "false", graph.text});
 
             return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
         }
@@ -567,13 +576,21 @@ namespace
             return error_response(413, "source_too_large");
         }
 
+        auto graph = ansekai::kumi::read_graph(call.body);
+
+        if (!graph.valid)
+        {
+            return error_response(400, "invalid_graph");
+        }
+
         const auto &connection = settings.connection;
 
+        // A save without a graph keeps the one there, like one without code keeps the code
         database.query("UPDATE room_templates SET tick_rate = $2, max_players = $3, empty_close = $4, lifetime = $5, source = $6, mode = $7, delivery = $8, encryption = $9, "
-                       "key_exchange = $10, match_size = $11, match_wait = $12, players_open = $13, updated_at = now() WHERE id = $1",
+                       "key_exchange = $10, match_size = $11, match_wait = $12, players_open = $13, graph = CASE WHEN $14 THEN $15::jsonb ELSE graph END, updated_at = now() WHERE id = $1",
                        {call.item, std::to_string(settings.tick_rate), std::to_string(settings.max_players), optional_text(settings.empty_close), std::to_string(settings.lifetime), text,
                         connection.mode, connection.delivery, connection.encryption, connection.key_exchange, std::to_string(settings.match_size), std::to_string(settings.match_wait),
-                        settings.players_open ? "true" : "false"});
+                        settings.players_open ? "true" : "false", graph.present ? "true" : "false", graph.text});
 
         return {.body = "{}"};
     }
@@ -604,7 +621,8 @@ namespace
         {
             live = std::stoi(*database.query("SELECT COALESCE(max(version), 0) + 1 FROM room_template_versions WHERE template_id = $1", {call.item}).front()[0]);
 
-            database.query("INSERT INTO room_template_versions (template_id, version, source) VALUES ($1, $2, $3)", {call.item, std::to_string(live), source});
+            database.query("INSERT INTO room_template_versions (template_id, version, source, graph) VALUES ($1, $2, $3, (SELECT graph FROM room_templates WHERE id = $1))",
+                           {call.item, std::to_string(live), source});
             database.query("DELETE FROM room_template_versions WHERE template_id = $1 AND version <= $2", {call.item, std::to_string(live - kKeptVersions)});
         }
 

@@ -27,7 +27,7 @@ using json = nlohmann::json;
 constexpr std::size_t kMaxTitle = 120;
 constexpr std::size_t kMaxSection = 60;
 constexpr std::size_t kMaxSlug = 80;
-constexpr std::size_t kMaxBody = 120 * 1024; // A long page with tables and code still fits, the request around it has 128 KB
+constexpr std::size_t kMaxBody = 120 * 1024; // A long page with tables and code still fits
 constexpr int kMaxDocs = 500;
 constexpr int kStep = 10; // Positions leave room between documents, a new one goes between two without moving the rest
 

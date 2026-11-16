@@ -1,0 +1,337 @@
+/* Kumi sits where the code editor sits, on the same dark console */
+
+.kumi {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 13rem minmax(0, 1fr) 17rem;
+  min-height: 0;
+  color: #ece9f5;
+}
+
+.palette,
+.panel {
+  overflow-y: auto;
+  padding: 0.8rem;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.palette {
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.panel {
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.search {
+  width: 100%;
+  margin-bottom: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.07);
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.palette section {
+  display: grid;
+  gap: 0.2rem;
+  margin-bottom: 0.8rem;
+}
+
+.palette h3,
+.panelPart h3 {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin: 0 0 0.35rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.palette button {
+  padding: 0.38rem 0.65rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: transparent;
+  color: #d8d4e6;
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: left;
+  cursor: grab;
+}
+
+.palette button:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.canvas :global(.react-flow) {
+  --xy-background-color: transparent;
+  --xy-controls-button-background-color: #262333;
+  --xy-controls-button-background-color-hover: #322e42;
+  --xy-controls-button-color: #ece9f5;
+  --xy-controls-button-border-color: rgba(255, 255, 255, 0.08);
+}
+
+.canvas :global(.react-flow__controls) {
+  overflow: hidden;
+  border-radius: 0.8rem;
+  box-shadow: none;
+}
+
+.empty {
+  position: absolute;
+  display: grid;
+  gap: 0.7rem;
+  justify-items: center;
+  color: #a9a4b8;
+  text-align: center;
+  inset: 40% 1rem auto;
+  pointer-events: none;
+}
+
+.empty button {
+  padding: 0.55rem 1rem;
+  border: 0;
+  border-radius: 999px;
+  background: #5b4bff;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* A node: a colored head, its settings, then its inputs on the left and outputs on the right */
+
+.node {
+  min-width: 11rem;
+  max-width: 17rem;
+  overflow: visible;
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  background: #262333;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+  font-size: 0.8rem;
+}
+
+.pure {
+  background: #221f2e;
+}
+
+.selected {
+  border-color: #9d92ff;
+}
+
+.wrong {
+  border-color: #ff7a8a;
+}
+
+.node header {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.85rem 0.85rem 0 0;
+  color: #17151f;
+  font-weight: 700;
+}
+
+.bolt {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #17151f;
+}
+
+.fields {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.5rem 0.75rem 0.1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.15rem;
+  color: #a9a4b8;
+  font-size: 0.74rem;
+}
+
+.field input,
+.field select,
+.inline,
+.variable input,
+.variable select {
+  min-width: 0;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.5rem;
+  background: #17151f;
+  color: #ece9f5;
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.check {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.pins {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.6rem;
+  justify-content: space-between;
+  padding: 0.45rem 0 0.55rem;
+}
+
+.pin {
+  position: relative;
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  min-height: 1.55rem;
+  padding: 0 0.75rem;
+  color: #d8d4e6;
+}
+
+.outputs .pin {
+  justify-content: flex-end;
+}
+
+.inline {
+  width: 5.5rem;
+}
+
+.inline[type="checkbox"] {
+  width: auto;
+}
+
+.dataHandle {
+  width: 0.7rem !important;
+  height: 0.7rem !important;
+  border: 2px solid #262333 !important;
+}
+
+.execHandle {
+  width: 0.8rem !important;
+  height: 0.8rem !important;
+  border: 0 !important;
+  border-radius: 0.15rem !important;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.node footer {
+  padding: 0.35rem 0.75rem;
+  border-radius: 0 0 0.85rem 0.85rem;
+  background: rgba(255, 122, 138, 0.16);
+  color: #ffb3bf;
+  font-size: 0.74rem;
+}
+
+/* The side panel: variables, what is wrong and the code Kumi wrote */
+
+.panelPart {
+  margin-bottom: 1.1rem;
+}
+
+.panelPart small {
+  color: #ff9aa8;
+}
+
+.variable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.6rem 3.6rem 1.4rem;
+  gap: 0.3rem;
+  margin-bottom: 0.35rem;
+}
+
+.variable button,
+.toggle {
+  border: 0;
+  background: transparent;
+  color: #a9a4b8;
+  font: inherit;
+  cursor: pointer;
+}
+
+.toggle {
+  margin-left: auto;
+  font-size: 0.74rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.add {
+  width: 100%;
+  padding: 0.45rem;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  border-radius: 0.75rem;
+  background: transparent;
+  color: #d8d4e6;
+  font: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.fine {
+  color: #8ed6a8;
+  font-size: 0.84rem;
+}
+
+.problems {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0;
+  list-style: none;
+}
+
+.problems button {
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: rgba(255, 122, 138, 0.12);
+  color: #ffb3bf;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problems button:disabled {
+  cursor: default;
+}
+
+.code {
+  max-height: 22rem;
+  overflow: auto;
+  padding: 0.6rem;
+  border-radius: 0.75rem;
+  background: #17151f;
+  color: #c9c4d8;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+@media (max-width: 1100px) {
+  .kumi {
+    grid-template-columns: 11rem minmax(0, 1fr);
+  }
+
+  .panel {
+    display: none;
+  }
+}

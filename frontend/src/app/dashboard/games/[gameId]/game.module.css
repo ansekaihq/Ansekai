@@ -1584,6 +1584,33 @@ a.pluginCard:hover {
   opacity: 0.55;
 }
 
+/* Code or Kumi, above the editor */
+.scriptModes {
+  display: flex;
+  gap: 0.2rem;
+  align-self: flex-start;
+  margin: 0.55rem 0 0.35rem 1rem;
+  padding: 0.2rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.scriptModes button {
+  padding: 0.3rem 0.85rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #a9a4b8;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.scriptModes button[aria-selected="true"] {
+  background: #5b4bff;
+  color: #fff;
+}
+
 .codeError {
   padding: 0.6rem 1.2rem;
   background: rgba(226, 75, 100, 0.16);
