@@ -318,6 +318,19 @@ namespace
         return Range{first, last - first + 1};
     }
 
+    // A value for the query of a request, every byte but the plain ones as %XX
+    std::string url_encode(const std::string &text)
+    {
+        std::string encoded;
+
+        for (unsigned char letter : text)
+        {
+            encoded += std::isalnum(letter) || std::string_view("-._~").find(static_cast<char>(letter)) != std::string_view::npos ? std::string(1, static_cast<char>(letter)) : std::format("%{:02X}", letter);
+        }
+
+        return encoded;
+    }
+
     // RFC 5987 lets a header carry a name in any language
     std::string disposition(const std::string &name)
     {
@@ -556,7 +569,41 @@ namespace
         std::optional<Player> player; // A signed in player of a game client
         bool panel = false;
         bool metered = false; // Only the traffic of game clients costs money
+        std::optional<GameAccess> access = std::nullopt; // Of a game client, its answers say where the module wants it
     };
+
+    // The answer of an upload or a download tells a client where the module wants its bytes, like every other call does
+    class Hinted : public Exchange
+    {
+    public:
+        Hinted(std::shared_ptr<Exchange> inner, GameAccess access) : inner_(std::move(inner)), access_(std::move(access))
+        {
+        }
+
+        void write(std::string bytes, std::function<void(bool)> done) override
+        {
+            inner_->write(std::move(bytes), std::move(done));
+        }
+
+        void finish(std::function<void(Response)> answer) override
+        {
+            inner_->finish([answer = std::move(answer), access = access_](Response response) { answer(ansekai::players::with_protocol(std::move(response), access)); });
+        }
+
+        void read(std::function<void(std::string_view)> piece) override
+        {
+            inner_->read(std::move(piece));
+        }
+
+    private:
+        std::shared_ptr<Exchange> inner_;
+        GameAccess access_;
+    };
+
+    std::shared_ptr<Exchange> hinted(std::shared_ptr<Exchange> exchange, const std::optional<GameAccess> &access)
+    {
+        return access ? std::make_shared<Hinted>(std::move(exchange), *access) : exchange;
+    }
 
     // A game client sends its key, the panel sends its cookie and the id of the game
     std::expected<Caller, Response> caller_of(const Request &request, const std::string &panel_game)
@@ -574,13 +621,13 @@ namespace
                 return std::unexpected(error_response(401, "invalid_key"));
             }
 
-            // Bytes only move over HTTP, so the connection that the module wants doesn't matter here
+            // HTTP stays open for the bytes whatever the module wants, a signed link or a first file of a client come this way
             if (Response stop = ansekai::players::check_gate(*access, request.peer, ""); stop.status != 0)
             {
                 return std::unexpected(stop);
             }
 
-            Caller caller{access->game_id, ansekai::storage::parse_settings(access->settings), std::nullopt, false, true};
+            Caller caller{access->game_id, ansekai::storage::parse_settings(access->settings), std::nullopt, false, true, *access};
 
             if (auto failed = session_of(access->game_id, ansekai::players::request_token(request), caller.player))
             {
@@ -740,7 +787,7 @@ namespace
             return refuse(error_response(403, "storage_full"));
         }
 
-        return std::make_shared<Upload>(context, ansekai::storage::begin_file(database, std::move(file)), caller->settings, caller->metered);
+        return hinted(std::make_shared<Upload>(context, ansekai::storage::begin_file(database, std::move(file)), caller->settings, caller->metered), caller->access);
     }
 
     std::expected<std::shared_ptr<Exchange>, Response> open_download(const Request &request, uint64_t, StreamContext context)
@@ -760,6 +807,7 @@ namespace
 
         std::string signature = request.query_value("signature");
         bool metered = true;
+        std::optional<GameAccess> access;
 
         // A signed link is enough on its own, an img tag can't send headers
         if (signature.empty() || !ansekai::storage::signature_valid(database, *file, request.query_value("expires"), signature))
@@ -782,6 +830,7 @@ namespace
             }
 
             metered = caller->metered;
+            access = caller->access;
         }
 
         if (std::string_view tag = request.header("If-None-Match"); !tag.empty() && tag == "\"" + file->etag + "\"")
@@ -797,7 +846,7 @@ namespace
             return refuse({.status = 416, .body = R"({"error":"invalid_range"})", .headers = {{"Content-Range", std::format("bytes */{}", file->size)}}});
         }
 
-        return std::make_shared<Download>(context, std::move(*file), range, metered);
+        return hinted(std::make_shared<Download>(context, std::move(*file), range, metered), access);
     }
 
     // The panel: the owner of the game reaches every file
@@ -1096,6 +1145,122 @@ Response ansekai::storage::server_call(const GameAccess &access, std::string_vie
     }
 
     return error_response(404, "unknown_method");
+}
+
+/**
+ * A file over a WebSocket or a stream of WebTransport
+ */
+std::expected<std::shared_ptr<Exchange>, Response> ansekai::storage::open_tunnel(std::string_view head, const std::string &peer, bool secure, StreamContext context,
+                                                                                uint64_t &body_size)
+{
+    json value = json::parse(head, nullptr, false);
+
+    if (!value.is_object())
+    {
+        return std::unexpected(error_response(400, "bad_request"));
+    }
+
+    auto text = [&value](const char *name)
+    {
+        auto found = value.find(name);
+
+        return found != value.end() && found->is_string() ? found->get<std::string>() : std::string();
+    };
+    auto number = [&value](const char *name) -> std::optional<uint64_t>
+    {
+        auto found = value.find(name);
+
+        return found != value.end() && found->is_number_unsigned() ? std::optional<uint64_t>(found->get<uint64_t>()) : std::nullopt;
+    };
+
+    // The same request HTTP would bring, so the same checks, limits and counts hold
+    std::string method = text("method");
+    std::string query;
+    auto add = [&query](std::string_view name, const std::string &field)
+    {
+        query += (query.empty() ? "?" : "&") + std::string(name) + "=" + url_encode(field);
+    };
+    std::string lines;
+
+    // A value that breaks a line could add a header of its own
+    for (const char *field : {"key", "token", "contentType"})
+    {
+        if (text(field).find_first_of("\r\n") != std::string::npos)
+        {
+            return std::unexpected(error_response(400, "bad_request"));
+        }
+    }
+
+    if (method == "upload")
+    {
+        auto size = number("size");
+
+        if (!size)
+        {
+            return std::unexpected(error_response(400, "invalid_size"));
+        }
+
+        for (const char *field : {"name", "access", "folder", "id"})
+        {
+            if (!text(field).empty() || std::string_view(field) == "name")
+            {
+                add(field, text(field));
+            }
+        }
+
+        body_size = *size;
+        lines = "POST /api/storage/upload" + query + " HTTP/1.1\r\nContent-Length: " + std::to_string(*size) + "\r\n";
+
+        if (!text("contentType").empty())
+        {
+            lines += "Content-Type: " + text("contentType") + "\r\n";
+        }
+    }
+    else if (method == "download")
+    {
+        add("id", text("id"));
+        body_size = 0;
+        lines = "GET /api/storage/file" + query + " HTTP/1.1\r\n";
+
+        auto offset = number("offset").value_or(0);
+        auto length = number("length").value_or(0);
+
+        if (offset > 0 || length > 0)
+        {
+            lines += "Range: bytes=" + std::to_string(offset) + "-" + (length > 0 ? std::to_string(offset + length - 1) : "") + "\r\n";
+        }
+    }
+    else
+    {
+        return std::unexpected(error_response(400, "unknown_method"));
+    }
+
+    lines += "Host: tunnel\r\nX-Ansekai-Key: " + text("key") + "\r\n";
+
+    if (!text("token").empty())
+    {
+        lines += "Authorization: Bearer " + text("token") + "\r\n";
+    }
+
+    lines += "\r\n";
+
+    Request request;
+    uint64_t declared = 0;
+
+    if (ansekai::http::parse_head(lines, request, declared).status != ansekai::http::ParseStatus::Done)
+    {
+        return std::unexpected(error_response(400, "bad_request"));
+    }
+
+    request.peer = peer;
+    request.secure = secure;
+
+    if (auto stop = ansekai::site::gate(request))
+    {
+        return std::unexpected(*stop);
+    }
+
+    return method == "upload" ? open_upload(request, body_size, context) : open_download(request, 0, context);
 }
 
 /**

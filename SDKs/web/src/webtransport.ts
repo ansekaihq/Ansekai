@@ -1,6 +1,6 @@
 import { AnsekaiError } from "./errors.js";
 import { request, type HttpOptions } from "./http.js";
-import { toAnswer, type Answer, type Call, type LiveEvents, type Transport } from "./transport.js";
+import { pieces, toAnswer, type Answer, type Call, type FileHead, type FileMove, type FileReply, type LiveEvents, type Transport } from "./transport.js";
 import { packets, WireReader, WireWriter } from "./wire.js";
 
 // WebTransport for rooms in a browser: one stream for what must arrive, datagrams for the state and the pings
@@ -287,6 +287,103 @@ class ModuleTransport implements Transport {
       this.pending.set(id, { resolve, reject, timer });
       void this.writer.write(concat(quicVarint(text.length), text)).catch(() => this.close());
     });
+  }
+
+  // A file takes a stream of its own in the same session: a zero byte, its head, then its bytes, flow control of QUIC keeps the pace
+  async file(head: FileHead, body: Blob | null, move: FileMove): Promise<FileReply> {
+    if (!this.open) {
+      throw new AnsekaiError("network_error");
+    }
+
+    const stream = await this.session.createBidirectionalStream();
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+    const text = textEncoder.encode(JSON.stringify(head));
+    const aborted = () => {
+      void writer.abort().catch(() => {});
+      void reader.cancel().catch(() => {});
+    };
+
+    move.signal?.addEventListener("abort", aborted, { once: true });
+
+    try {
+      await writer.write(concat(Uint8Array.of(0), concat(quicVarint(text.length), text)));
+
+      if (body) {
+        let sent = 0;
+
+        for await (const piece of pieces(body, 64 * 1024)) {
+          await writer.write(piece);
+          sent += piece.length;
+          move.onProgress?.(sent, body.size);
+        }
+      }
+
+      await writer.close();
+
+      // The answer is a head framed like a packet, then the bytes of a download until the end of the stream
+      let pending = new Uint8Array(0);
+      let reply: (Omit<FileReply, "bytes"> & { length?: number }) | null = null;
+      const received: Uint8Array[] = [];
+      let got = 0;
+
+      for (;;) {
+        const { value, done } = await reader.read();
+
+        if (value) {
+          if (reply) {
+            received.push(value);
+            got += value.length;
+            move.onProgress?.(got, reply.length ?? 0);
+          } else {
+            pending = concat(pending, value);
+
+            const size = pending.length > 0 ? 1 << (pending[0]! >> 6) : 1;
+
+            if (pending.length >= size) {
+              let length = pending[0]! & 0x3f;
+
+              for (let index = 1; index < size; index++) {
+                length = length * 256 + pending[index]!;
+              }
+
+              if (pending.length >= size + length) {
+                reply = JSON.parse(textDecoder.decode(pending.slice(size, size + length))) as Omit<FileReply, "bytes"> & { length?: number };
+                pending = pending.slice(size + length);
+                received.push(pending);
+                got = pending.length;
+              }
+            }
+          }
+        }
+
+        if (done) {
+          break;
+        }
+      }
+
+      if (move.signal?.aborted) {
+        throw new AnsekaiError("aborted");
+      }
+
+      if (!reply || got < (reply.length ?? 0)) {
+        throw new AnsekaiError("network_error");
+      }
+
+      const bytes = new Uint8Array(got);
+      let at = 0;
+
+      for (const piece of received) {
+        bytes.set(piece, at);
+        at += piece.length;
+      }
+
+      return { status: reply.status, headers: reply.headers ?? {}, body: reply.body, bytes };
+    } catch (error) {
+      throw move.signal?.aborted ? new AnsekaiError("aborted") : error instanceof AnsekaiError ? error : new AnsekaiError("network_error");
+    } finally {
+      move.signal?.removeEventListener("abort", aborted);
+    }
   }
 
   private take(text: string) {

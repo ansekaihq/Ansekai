@@ -85,6 +85,7 @@ PLAN = [
     Step(rooms, rooms.test_webtransport),
     Step(connections, connections.test_exclusive_connections),
     Step(storage, storage.test_storage),
+    Step(storage, storage.test_file_tunnels),
     Step(storage, storage.test_cache),
     Step(server_code, server_code.test_plugin_settings),
     Step(kumi, kumi.test_kumi),

@@ -125,7 +125,8 @@ int main()
                                                                                           : ansekai::players::socket_message(game_id, ip, channel, message);
                             },
                             [](const std::string &game_id)
-                            { return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::socket_closed(game_id) : ansekai::players::clients_stopped(game_id); }});
+                            { return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::socket_closed(game_id) : ansekai::players::clients_stopped(game_id); },
+                            ansekai::storage::open_tunnel});
 
         ansekai::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
                                    sessions, [](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message)
@@ -155,7 +156,8 @@ int main()
             try
             {
                 webtransport = std::make_unique<ansekai::webtransport::Server>(
-                    ansekai::webtransport::Options{.address = config.address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key});
+                    ansekai::webtransport::Options{.address = config.address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key,
+                                                   .files = ansekai::storage::open_tunnel});
                 std::cout << "webtransport on udp " << config.address << ":" << config.webtransport_port << std::endl;
             }
             catch (const std::exception &error)

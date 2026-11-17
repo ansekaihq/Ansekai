@@ -28,10 +28,21 @@ export type LiveEvents = {
   lost(): void;
 };
 
+// The head of a file on a road of its own: an upload with its size, or a download with a range
+export type FileHead =
+  | { method: "upload"; key: string; token?: string | undefined; size: number; name?: string; access?: string; folder?: string; id?: string; contentType?: string }
+  | { method: "download"; key: string; token?: string | undefined; id: string; offset?: number; length?: number };
+
+// What the server says about the file, and the bytes of a download
+export type FileReply = { status: number; headers: Record<string, string>; body: unknown; bytes: Uint8Array };
+
+export type FileMove = { signal?: AbortSignal | undefined; onProgress?: ((done: number, total: number) => void) | undefined };
+
 export type Transport = {
   readonly protocol: Protocol;
   send(call: Call): Promise<Answer>;
   close(): void;
+  file?(head: FileHead, body: Blob | null, move: FileMove): Promise<FileReply>; // WebSocket and WebTransport, every file on a road of its own
   listen?(events: LiveEvents | null): void; // Only a connection that can hear changes has this
   sendBytes?(data: Uint8Array): Promise<Uint8Array>; // Only TCP and UDP, for rooms that talk in the binary format
 };
@@ -224,6 +235,19 @@ export class Connection {
     }
   }
 
+  // The connection a module uses now, once a move that runs is over
+  async transportOf(module: string): Promise<Transport> {
+    const lane = this.lane(module);
+
+    await lane.moving;
+    return lane.active;
+  }
+
+  // An answer that came another way, like the bytes of a file over HTTP, still says where the module wants to be
+  hint(module: string, protocol: Protocol, browser?: LiveProtocol[]) {
+    this.follow(this.lane(module), module, protocol, browser);
+  }
+
   // Put a module on a connection that hears changes, it stays there until release
   async live(module: string, listener: LiveListener): Promise<void> {
     const lane = this.lane(module);
@@ -371,4 +395,22 @@ export class Connection {
       this.replace(lane, this.http);
     }
   }
+}
+
+// The bytes of a file in pieces, read from a Blob a piece at a time so a big one never sits whole in memory
+export async function* pieces(body: Blob, size: number): AsyncGenerator<Uint8Array<ArrayBuffer>> {
+  for (let start = 0; start < body.size; start += size) {
+    yield new Uint8Array(await body.slice(start, start + size).arrayBuffer());
+  }
+}
+
+// What the server said about a file, an error throws like every other answer
+export function fileError(reply: { status: number; body: unknown }): AnsekaiError | null {
+  if (reply.status < 400) {
+    return null;
+  }
+
+  const body = (reply.body ?? {}) as { error?: string; retryAfter?: number };
+
+  return new AnsekaiError(body.error ?? "server_error", reply.status, body.retryAfter ?? 0);
 }

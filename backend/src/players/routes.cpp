@@ -324,21 +324,6 @@ namespace
         return list;
     }
 
-    // Every connection reaches every module, a client on another one hears where the module wants it
-    Response with_protocol(Response response, const GameAccess &access)
-    {
-        if (access.mode != "http")
-        {
-            response.headers.emplace_back("X-Ansekai-Protocol", access.mode);
-        }
-
-        if (over_link(access))
-        {
-            response.headers.emplace_back("X-Ansekai-Browser", browser_list(access));
-        }
-
-        return response;
-    }
 
     // Asked before anything costly, a flood must not reach the password hash
     // The Web SDK starts every client on HTTP, so a game that ships it can't close HTTP, and browsers keep what they take for TCP or UDP
@@ -831,4 +816,22 @@ std::string ansekai::players::socket_message(const std::string &game_id, std::st
     json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
 
     return R"({"id":)" + id.dump() + R"(,"reply":)" + ansekai::players::link_call(game_id, transport, ip, channel, message) + "}";
+}
+
+/**
+ * Tell a client on another connection where the module wants it
+ */
+Response ansekai::players::with_protocol(Response response, const GameAccess &access)
+{
+    if (access.mode != "http")
+    {
+        response.headers.emplace_back("X-Ansekai-Protocol", access.mode);
+    }
+
+    if (over_link(access))
+    {
+        response.headers.emplace_back("X-Ansekai-Browser", browser_list(access));
+    }
+
+    return response;
 }

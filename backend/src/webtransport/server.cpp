@@ -53,6 +53,8 @@ constexpr std::size_t kMaxPacket = 1452;         // Bytes of one UDP packet this
 constexpr std::size_t kMaxDatagram = 1100;       // A packet of a room above this goes on the stream, a datagram has to fit one packet
 constexpr std::size_t kMaxStreamBuffer = 1 << 20; // Bytes that wait on one stream, a player that doesn't read is dropped
 constexpr std::size_t kMaxRoomPacket = 64 * 1024;
+constexpr std::size_t kMaxFileHead = 16 * 1024;     // The head of a file on a stream of its own, like a message of the WebSocket
+constexpr std::size_t kFileAhead = 512 * 1024;      // Bytes of a download that wait for their acks, the next piece waits above this
 constexpr uint64_t kMaxSessions = 4;
 constexpr uint64_t kStreamWindow = 1 << 20;
 constexpr uint64_t kConnectionWindow = 4 << 20;
@@ -150,34 +152,86 @@ namespace
     }
 
     // Bytes given to a stream of QUIC, they stay until the other side acks them
+    // QUIC keeps pointers to what it sent and sends it again from there when a packet is lost, so bytes it has never move:
+    // they sit in chunks that stay where they are, only the last chunk grows and only while QUIC has nothing of it
     struct Outgoing
     {
-        std::string data;
-        uint64_t base = 0;       // The stream offset of data[0]
-        std::size_t written = 0; // Bytes handed to QUIC
+        std::deque<std::string> chunks;
+        uint64_t base = 0;    // The stream offset of the first byte of the first chunk
+        uint64_t size = 0;    // Bytes in the chunks
+        uint64_t written = 0; // Bytes handed to QUIC, counted from base
         bool blocked = false;
         bool fin = false;
         bool fin_written = false;
 
-        bool waiting() const
+        void append(std::string_view bytes)
         {
-            return written < data.size() || (fin && !fin_written);
-        }
-
-        void acked(uint64_t offset, uint64_t length)
-        {
-            uint64_t end = offset + length;
-
-            if (end <= base)
+            if (bytes.empty())
             {
                 return;
             }
 
-            std::size_t drop = static_cast<std::size_t>(std::min<uint64_t>(end - base, written));
+            if (!chunks.empty() && written <= size - chunks.back().size())
+            {
+                chunks.back().append(bytes);
+            }
+            else
+            {
+                chunks.emplace_back(bytes);
+            }
 
-            data.erase(0, drop);
-            base += drop;
-            written -= drop;
+            size += bytes.size();
+        }
+
+        // Bytes that didn't go to QUIC yet
+        uint64_t unsent() const
+        {
+            return size - written;
+        }
+
+        bool waiting() const
+        {
+            return written < size || (fin && !fin_written);
+        }
+
+        // The next bytes for QUIC, from one chunk
+        std::string_view next() const
+        {
+            uint64_t skip = written;
+
+            for (const std::string &chunk : chunks)
+            {
+                if (skip < chunk.size())
+                {
+                    return std::string_view(chunk).substr(skip);
+                }
+
+                skip -= chunk.size();
+            }
+
+            return {};
+        }
+
+        void wrote(std::size_t count)
+        {
+            written += count;
+            fin_written = fin && written == size;
+        }
+
+        // QUIC acks from the start of the stream on, a chunk goes once all of it was acked
+        void acked(uint64_t offset, uint64_t length)
+        {
+            uint64_t end = offset + length;
+
+            while (!chunks.empty() && base + chunks.front().size() <= end && chunks.front().size() <= written)
+            {
+                uint64_t gone = chunks.front().size();
+
+                base += gone;
+                size -= gone;
+                written -= gone;
+                chunks.pop_front();
+            }
         }
     };
 } // namespace
@@ -215,9 +269,19 @@ namespace ansekai::webtransport
 
         Kind kind = Kind::Unknown;
         std::string head;    // Bytes until the kind is known
-        std::string in;      // Packets of a room that aren't whole yet
+        std::string in;      // Packets of a room that aren't whole yet, or the head and bytes of a file
         int64_t session = -1;
         Outgoing out;        // Only streams this server writes itself
+
+        // A file on a stream of its own: a zero byte, its head and its bytes, its flow control waits for the disk
+        bool file = false;
+        bool file_head = false; // The head came, what follows is bytes
+        bool feeding = false;   // A call of the exchange didn't answer yet
+        bool answering = false; // The head of the answer went out, the bytes of a download follow
+        bool skip = false;      // The exchange wants no more bytes, they are thrown away
+        uint64_t body_left = 0;
+        uint64_t answer_left = 0;
+        std::shared_ptr<ansekai::http::Exchange> exchange;
     };
 
     struct Connection
@@ -341,13 +405,13 @@ namespace
 
         Stream &stream = connection.streams[session.data_stream];
 
-        if (stream.out.data.size() - stream.out.written + framed.size() > kMaxStreamBuffer)
+        if (stream.out.unsent() + framed.size() > kMaxStreamBuffer)
         {
             connection.closing = true;
             return;
         }
 
-        stream.out.data += framed;
+        stream.out.append(framed);
     }
 
     void end_session(Connection &connection, int64_t connect_stream)
@@ -402,12 +466,319 @@ namespace
         return found != connection.sessions.end() ? &found->second : nullptr;
     }
 
+    // The stream of a file in a connection that may be gone by the time an exchange answers
+    Stream *file_stream(ServerState &state, uint64_t connection_id, int64_t stream_id, Connection **connection)
+    {
+        auto found = state.by_id.find(connection_id);
+
+        if (found == state.by_id.end())
+        {
+            return nullptr;
+        }
+
+        auto stream = found->second->streams.find(stream_id);
+
+        if (stream == found->second->streams.end() || !stream->second.file)
+        {
+            return nullptr;
+        }
+
+        *connection = found->second;
+        return &stream->second;
+    }
+
+    void pump_file(Connection &connection, int64_t stream_id);
+
+    // The answer of the exchange: its head framed like a packet, then the bytes of a download, then the end of the stream
+    void file_answer(Connection &connection, int64_t stream_id, const ansekai::http::Response &response)
+    {
+        Stream &stream = connection.streams[stream_id];
+        json headers = json::object();
+
+        for (const auto &[name, value] : response.headers)
+        {
+            if (name == "ETag" || name == "Content-Range")
+            {
+                headers[name] = value;
+            }
+        }
+
+        if (!response.content_type.empty())
+        {
+            headers["Content-Type"] = response.content_type;
+        }
+
+        json body = response.body.empty() ? json() : json::parse(response.body, nullptr, false);
+        json head = {{"status", response.status}, {"headers", headers}, {"body", body.is_discarded() ? json() : body}};
+
+        if (response.length)
+        {
+            head["length"] = *response.length;
+        }
+
+        std::string text = head.dump();
+
+        std::string framed;
+
+        put_varint(framed, text.size());
+        framed += text;
+        stream.out.append(framed);
+        stream.feeding = false;
+
+        if (response.length && *response.length > 0)
+        {
+            stream.answer_left = *response.length;
+            stream.answering = true;
+            pump_file(connection, stream_id);
+        }
+        else
+        {
+            stream.exchange.reset();
+            stream.out.fin = true;
+        }
+
+        flush(connection);
+    }
+
+    // Bytes to the exchange as their room comes back to the player, then its answer, then the bytes of a download as the player acks them
+    void pump_file(Connection &connection, int64_t stream_id)
+    {
+        Stream &stream = connection.streams[stream_id];
+        ServerState &state = *connection.server;
+        uint64_t connection_id = connection.id;
+
+        if (!stream.exchange || stream.feeding)
+        {
+            return;
+        }
+
+        if (stream.answering)
+        {
+            if (stream.answer_left == 0)
+            {
+                stream.answering = false;
+                stream.exchange.reset();
+                stream.out.fin = true;
+                return;
+            }
+
+            if (stream.out.size > kFileAhead)
+            {
+                return;
+            }
+
+            stream.feeding = true;
+            stream.exchange->read([&state, connection_id, stream_id](std::string_view piece)
+            {
+                Connection *connection = nullptr;
+                Stream *stream = file_stream(state, connection_id, stream_id, &connection);
+
+                if (stream == nullptr)
+                {
+                    return;
+                }
+
+                // A shorter answer than its head said can only end with a reset of the stream
+                if (piece.empty() || piece.size() > stream->answer_left)
+                {
+                    ngtcp2_conn_shutdown_stream(connection->conn, 0, stream_id, NGHTTP3_H3_INTERNAL_ERROR);
+                    stream->exchange.reset();
+                    flush(*connection);
+                    return;
+                }
+
+                stream->feeding = false;
+                stream->answer_left -= piece.size();
+                stream->out.append(piece);
+                pump_file(*connection, stream_id);
+                flush(*connection);
+            });
+
+            return;
+        }
+
+        if (!stream.in.empty() && !stream.skip)
+        {
+            std::string piece = std::move(stream.in);
+
+            stream.in.clear();
+            stream.feeding = true;
+            stream.exchange->write(piece, [&state, connection_id, stream_id, size = piece.size()](bool more)
+            {
+                Connection *connection = nullptr;
+                Stream *stream = file_stream(state, connection_id, stream_id, &connection);
+
+                if (stream == nullptr)
+                {
+                    return;
+                }
+
+                stream->feeding = false;
+                ngtcp2_conn_extend_max_stream_offset(connection->conn, stream_id, size);
+
+                // The rest of the bytes can't be taken, they are thrown away and the answer says why
+                if (!more)
+                {
+                    stream->skip = true;
+                    ngtcp2_conn_extend_max_stream_offset(connection->conn, stream_id, stream->in.size());
+                    stream->in.clear();
+                }
+
+                pump_file(*connection, stream_id);
+                flush(*connection);
+            });
+
+            return;
+        }
+
+        if (stream.body_left > 0 && !stream.skip)
+        {
+            return;
+        }
+
+        stream.feeding = true;
+        stream.exchange->finish([&state, connection_id, stream_id](ansekai::http::Response response)
+        {
+            Connection *connection = nullptr;
+
+            if (file_stream(state, connection_id, stream_id, &connection) != nullptr)
+            {
+                file_answer(*connection, stream_id, response);
+            }
+        });
+    }
+
+    // The head names the file, the route opens it on the pool while the first bytes wait
+    void open_file(Connection &connection, int64_t stream_id, Stream &stream, std::string head)
+    {
+        ServerState &state = *connection.server;
+        uint64_t connection_id = connection.id;
+
+        stream.feeding = true;
+
+        bool accepted = state.pool->submit([&state, connection_id, stream_id, head = std::move(head), ip = connection.peer_ip]
+        {
+            uint64_t size = 0;
+            std::expected<std::shared_ptr<ansekai::http::Exchange>, ansekai::http::Response> opened = std::unexpected(ansekai::http::error_response(500, "internal_error"));
+
+            try
+            {
+                opened = state.options.files(head, ip, true, {*state.loop, *state.pool}, size);
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "file stream failed: " << error.what() << std::endl;
+            }
+
+            state.loop->post([&state, connection_id, stream_id, size, opened = std::move(opened)]() mutable
+            {
+                Connection *connection = nullptr;
+                Stream *stream = file_stream(state, connection_id, stream_id, &connection);
+
+                if (stream == nullptr)
+                {
+                    return;
+                }
+
+                stream->feeding = false;
+
+                if (!opened)
+                {
+                    // The bytes that came or come are thrown away, the answer says why
+                    stream->skip = true;
+                    ngtcp2_conn_extend_max_stream_offset(connection->conn, stream_id, stream->in.size());
+                    stream->in.clear();
+                    file_answer(*connection, stream_id, opened.error());
+                    return;
+                }
+
+                if (stream->in.size() > size)
+                {
+                    connection->closing = true;
+                    flush(*connection);
+                    return;
+                }
+
+                stream->exchange = std::move(*opened);
+                stream->body_left = size - stream->in.size();
+                pump_file(*connection, stream_id);
+                flush(*connection);
+            });
+        });
+
+        if (!accepted)
+        {
+            stream.feeding = false;
+            stream.skip = true;
+            file_answer(connection, stream_id, ansekai::http::error_response(503, "busy"));
+        }
+    }
+
+    void take_file_data(Connection &connection, int64_t stream_id, Stream &stream, std::string_view data)
+    {
+        stream.file = true;
+
+        if (stream.skip)
+        {
+            return;
+        }
+
+        if (!stream.file_head)
+        {
+            stream.in += data;
+
+            std::size_t position = 1;
+            uint64_t size = 0;
+
+            if (stream.in.size() > kMaxFileHead + 16)
+            {
+                connection.closing = true;
+                return;
+            }
+
+            if (!take_varint(stream.in, position, size) || stream.in.size() - position < size)
+            {
+                return;
+            }
+
+            std::string head = stream.in.substr(position, size);
+
+            stream.in.erase(0, position + size);
+            stream.file_head = true;
+
+            // What came with the head was given back to flow control already, only bytes after this wait for the disk
+            open_file(connection, stream_id, stream, std::move(head));
+            return;
+        }
+
+        if (stream.exchange && data.size() > stream.body_left)
+        {
+            connection.closing = true;
+            return;
+        }
+
+        if (stream.exchange)
+        {
+            stream.body_left -= data.size();
+        }
+
+        stream.in += data;
+        pump_file(connection, stream_id);
+    }
+
     void take_webtransport_data(Connection &connection, int64_t stream_id, Stream &stream, std::string_view data)
     {
         Session *session = session_of(connection, stream.session);
 
         if (session == nullptr)
         {
+            return;
+        }
+
+        // A stream that starts with a zero byte carries one file, no packet of a session is empty
+        if (stream.file || (session->module && connection.server->options.files && stream_id != session->data_stream && stream.in.empty() && (stream_id & 0x3) == 0 && !data.empty() && data.front() == 0))
+        {
+            take_file_data(connection, stream_id, stream, data);
             return;
         }
 
@@ -418,7 +789,7 @@ namespace
 
             for (std::string &waiting : session->waiting)
             {
-                stream.out.data += waiting;
+                stream.out.append(waiting);
             }
 
             session->waiting.clear();
@@ -536,7 +907,12 @@ namespace
             return 0;
         }
 
-        ngtcp2_conn_extend_max_stream_offset(connection.conn, stream_id, size);
+        // The bytes of an upload give their room back only when the disk took them, so a fast player waits instead of filling the memory
+        if (!stream.file || stream.skip || !stream.file_head)
+        {
+            ngtcp2_conn_extend_max_stream_offset(connection.conn, stream_id, size);
+        }
+
         ngtcp2_conn_extend_max_offset(connection.conn, size);
 
         if (stream.kind == Stream::Kind::WebTransport)
@@ -897,7 +1273,7 @@ namespace
 
         connection.control_stream = control;
         connection.streams[control].kind = Stream::Kind::Ignored;
-        connection.streams[control].out.data = control_bytes();
+        connection.streams[control].out.append(control_bytes());
 
         nghttp3_conn_set_max_client_streams_bidi(connection.h3, ngtcp2_conn_get_streams_bidi_left(connection.conn));
 
@@ -945,7 +1321,7 @@ namespace
                 Stream &stream = found->second->streams[stream_id];
 
                 stream.kind = Stream::Kind::Peer;
-                stream.out.data += answer;
+                stream.out.append(answer);
                 stream.out.fin = true;
                 flush(*found->second);
             });
@@ -953,7 +1329,7 @@ namespace
 
         if (!accepted)
         {
-            stream.out.data = ansekai::network::peers::busy_answer();
+            stream.out.append(ansekai::network::peers::busy_answer());
             stream.out.fin = true;
         }
 
@@ -995,6 +1371,21 @@ namespace
         if (found != connection.streams.end() && found->second.kind != Stream::Kind::Http && found->second.kind != Stream::Kind::Unknown)
         {
             found->second.out.acked(offset, length);
+
+            // A download goes on as the player takes its bytes
+            if (found->second.file && found->second.answering)
+            {
+                connection.server->loop->post([server = connection.server, id = connection.id, stream_id]
+                {
+                    Connection *connection = nullptr;
+
+                    if (file_stream(*server, id, stream_id, &connection) != nullptr)
+                    {
+                        pump_file(*connection, stream_id);
+                    }
+                });
+            }
+
             return 0;
         }
 
@@ -1259,9 +1650,11 @@ namespace
                     {
                         stream_id = id;
                         own = true;
-                        vecs[0] = {reinterpret_cast<uint8_t *>(stream.out.data.data() + stream.out.written), stream.out.data.size() - stream.out.written};
+                        std::string_view bytes = stream.out.next();
+
+                        vecs[0] = {reinterpret_cast<uint8_t *>(const_cast<char *>(bytes.data())), bytes.size()};
                         count = 1;
-                        fin = stream.out.fin ? 1 : 0;
+                        fin = stream.out.fin && stream.out.written + bytes.size() == stream.out.size ? 1 : 0;
                         break;
                     }
                 }
@@ -1325,8 +1718,7 @@ namespace
                         {
                             Stream &stream = connection.streams[stream_id];
 
-                            stream.out.written += static_cast<std::size_t>(accepted);
-                            stream.out.fin_written = stream.out.fin && stream.out.written == stream.out.data.size();
+                            stream.out.wrote(static_cast<std::size_t>(accepted));
                         }
                         else if (connection.h3 != nullptr)
                         {
@@ -1347,8 +1739,7 @@ namespace
                 {
                     Stream &stream = connection.streams[stream_id];
 
-                    stream.out.written += static_cast<std::size_t>(accepted);
-                    stream.out.fin_written = stream.out.fin && stream.out.written == stream.out.data.size();
+                    stream.out.wrote(static_cast<std::size_t>(accepted));
                 }
                 else if (connection.h3 != nullptr)
                 {

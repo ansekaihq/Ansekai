@@ -264,12 +264,21 @@ def test_native_files():
     status, _, body = call("POST", "/api/storage/list", {}, extra={"X-Ansekai-Key": game_key})
     check(status == 403 and json.loads(body).get("error") == "wrong_connection", f"storage.list over http is refused: {status} {body}")
 
-    for url, email, ca in ((BASE, "native.files.http@example.com", "-"), (f"https://localhost:{TLS_PORT}", "native.files.tls@example.com", certificate)):
+    secure = f"https://localhost:{TLS_PORT}"
+    check(give_plan(owner, "live") == 200, "plan for WebTransport")
+
+    # Over HTTP, then on a WebSocket of their own, then on streams of WebTransport, storage asks for each in turn
+    for mode, url, email, ca in (("http", BASE, "native.files.http@example.com", "-"), ("http", secure, "native.files.tls@example.com", certificate),
+                                 ("websocket", BASE, "native.files.ws@example.com", "-"), ("websocket", secure, "native.files.wss@example.com", certificate),
+                                 ("webtransport", secure, "native.files.wt@example.com", certificate)):
+        module["mode"] = mode
+        check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, f"storage takes {mode}")
+
         with tempfile.TemporaryDirectory() as folder:
-            done = subprocess.run([files, url, game_key, email, "a good password", ca, folder], capture_output=True, text=True, timeout=180)
+            done = subprocess.run([files, url, game_key, email, "a good password", ca, folder, mode], capture_output=True, text=True, timeout=180)
             output = (done.stdout + done.stderr).strip()
 
-        check(done.returncode == 0 and output.endswith("ok"), f"files over {url.split(':')[0]}: {output}")
+        check(done.returncode == 0 and output.endswith("ok"), f"files over {mode} at {url.split(':')[0]}: {output}")
 
     # The docs have a page for the native SDK, the introduction points at it
     status, _, text = call("GET", "/api/docs/page?slug=native-sdk")

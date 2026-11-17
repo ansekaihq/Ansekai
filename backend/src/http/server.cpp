@@ -4,6 +4,8 @@
 
 #include "tsunagi/tsunagi.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <sys/socket.h>
 
 #include <algorithm>
@@ -34,6 +36,7 @@ using Frame = ansekai::http::Frame;
 using FrameStatus = ansekai::http::FrameStatus;
 using Opcode = ansekai::http::Opcode;
 using ThreadPool = ansekai::core::ThreadPool;
+using json = nlohmann::json;
 
 using tsunagi::net::tcp::AcceptResult;
 using tsunagi::net::tcp::Listener;
@@ -53,6 +56,7 @@ constexpr std::size_t kStreamHighWater = 1024 * 1024;        // An answer waits 
 constexpr std::size_t kStreamLowWater = 256 * 1024;
 constexpr uint64_t kMaxDiscard = 256 * 1024 * 1024; // A refused body is read to the end up to this, proxies break on a connection that closes under them
 constexpr std::string_view kSocketPath = "/api/socket";
+constexpr std::string_view kFileSocketPath = "/api/socket/file"; // One file on a WebSocket of its own, beside the one of the calls
 constexpr std::string_view kSocketVersion = "13";
 constexpr std::chrono::seconds kSocketSweep(2);
 
@@ -78,6 +82,11 @@ namespace
         bool answering = false;    // The head of its answer went out
         bool stream_keep_alive = false;
         bool draining = false;     // A refused body is thrown away, the connection closes after it
+        bool file_socket = false;  // A WebSocket that carries one file, its exchange gets the bytes of binary messages
+        bool file_head = false;    // Its head came, what follows is bytes
+        bool file_skip = false;    // The exchange wants no more bytes, the rest is thrown away until its answer
+        bool file_answered = false; // The answer went out while bytes still come, they are read to the bin so the client hears it
+        std::string file_in = {};  // Bytes of binary messages that didn't go to the exchange yet
     };
 
     // Everything of a network thread, ids are never reused so a late answer can't reach a new connection
@@ -671,6 +680,360 @@ namespace
         });
     }
 
+    bool wants_file_socket(const Request &request)
+    {
+        return request.method == "GET" && request.path == kFileSocketPath && !request.header("Sec-WebSocket-Key").empty();
+    }
+
+    void serve_file_socket(Worker &worker, uint64_t id);
+
+    // The answer of the exchange: a text message with its status, its headers and a short body, then the long body in binary messages
+    void file_answer(Worker &worker, uint64_t id, Response response)
+    {
+        Connection &connection = worker.connections.at(id);
+        json headers = json::object();
+
+        for (const auto &[name, value] : response.headers)
+        {
+            if (name == "ETag" || name == "Content-Range")
+            {
+                headers[name] = value;
+            }
+        }
+
+        if (!response.content_type.empty())
+        {
+            headers["Content-Type"] = response.content_type;
+        }
+
+        json body = response.body.empty() ? json() : json::parse(response.body, nullptr, false);
+        json head = {{"status", response.status}, {"headers", headers}, {"body", body.is_discarded() ? json() : body}};
+
+        if (response.length)
+        {
+            head["length"] = *response.length;
+        }
+
+        connection.feeding = false;
+        send_socket(worker, id, Opcode::Text, head.dump());
+
+        if (!worker.connections.contains(id))
+        {
+            return;
+        }
+
+        if (!response.length || *response.length == 0)
+        {
+            connection.exchange.reset();
+
+            // Closing under a client that still sends would reset the connection before it read the answer
+            if (connection.body_left > 0)
+            {
+                connection.file_answered = true;
+                connection.file_skip = true;
+                connection.file_in.clear();
+                return;
+            }
+
+            close_socket(worker, id);
+            return;
+        }
+
+        connection.answer_left = *response.length;
+        connection.answering = true;
+        worker.loop.next_tick([&worker, id] { serve_file_socket(worker, id); });
+    }
+
+    // The bytes of a download go out in binary messages, the next one waits whenever the peer reads slower
+    void pull_file(Worker &worker, uint64_t id)
+    {
+        auto found = worker.connections.find(id);
+
+        if (found == worker.connections.end() || !found->second.answering || found->second.feeding)
+        {
+            return;
+        }
+
+        Connection &connection = found->second;
+
+        if (connection.answer_left == 0)
+        {
+            connection.answering = false;
+            connection.exchange.reset();
+            close_socket(worker, id);
+            return;
+        }
+
+        if (!connection.stream.writable())
+        {
+            return;
+        }
+
+        connection.feeding = true;
+        connection.exchange->read([&worker, id](std::string_view piece)
+        {
+            auto found = worker.connections.find(id);
+
+            if (found == worker.connections.end())
+            {
+                return;
+            }
+
+            Connection &connection = found->second;
+
+            if (piece.empty() || piece.size() > connection.answer_left)
+            {
+                worker.connections.erase(id);
+                return;
+            }
+
+            connection.feeding = false;
+            connection.answer_left -= piece.size();
+            send_socket(worker, id, Opcode::Binary, piece);
+
+            if (worker.connections.contains(id))
+            {
+                worker.loop.next_tick([&worker, id] { pull_file(worker, id); });
+            }
+        });
+    }
+
+    // Give the bytes that came to the exchange, then ask for its answer
+    void pump_file(Worker &worker, uint64_t id)
+    {
+        Connection &connection = worker.connections.at(id);
+
+        if (!connection.exchange || connection.feeding || connection.answering)
+        {
+            return;
+        }
+
+        if (!connection.file_in.empty() && !connection.file_skip)
+        {
+            std::size_t take = std::min(connection.file_in.size(), kStreamPiece);
+            std::string piece = connection.file_in.substr(0, take);
+
+            connection.file_in.erase(0, take);
+            connection.feeding = true;
+            connection.exchange->write(std::move(piece), [&worker, id](bool more)
+            {
+                auto found = worker.connections.find(id);
+
+                if (found == worker.connections.end())
+                {
+                    return;
+                }
+
+                found->second.feeding = false;
+
+                // The rest of the bytes can't be taken, the answer says why
+                if (!more)
+                {
+                    found->second.file_skip = true;
+                    found->second.file_in.clear();
+                }
+
+                pump_file(worker, id);
+            });
+
+            return;
+        }
+
+        if (connection.body_left > 0 && !connection.file_skip)
+        {
+            return;
+        }
+
+        connection.feeding = true;
+        connection.exchange->finish([&worker, id](Response response)
+        {
+            if (worker.connections.contains(id))
+            {
+                file_answer(worker, id, std::move(response));
+            }
+        });
+    }
+
+    // The head names the file, the route opens it on the thread pool while the first bytes wait
+    void open_file(Worker &worker, uint64_t id, std::string head)
+    {
+        Connection &connection = worker.connections.at(id);
+
+        connection.busy = true;
+        connection.file_head = true;
+
+        bool accepted = worker.blocking.submit([&worker, id, head = std::move(head), secure = connection.tls != nullptr, peer = connection.peer]
+        {
+            uint64_t size = 0;
+            std::expected<std::shared_ptr<Exchange>, Response> opened = std::unexpected(ansekai::http::error_response(500, "internal_error"));
+
+            try
+            {
+                opened = worker.sockets.file(head, peer, secure, {worker.loop, worker.blocking}, size);
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "file socket failed: " << error.what() << std::endl;
+            }
+
+            auto result = std::make_shared<decltype(opened)>(std::move(opened));
+
+            worker.loop.post([&worker, id, result, size]
+            {
+                auto found = worker.connections.find(id);
+
+                if (found == worker.connections.end())
+                {
+                    return;
+                }
+
+                Connection &connection = found->second;
+
+                connection.busy = false;
+
+                if (!*result)
+                {
+                    connection.body_left = size;
+                    connection.feeding = true; // Nothing more goes to an exchange, the answer closes the socket
+                    file_answer(worker, id, result->error());
+
+                    if (worker.connections.contains(id) && worker.connections.at(id).file_answered)
+                    {
+                        serve_file_socket(worker, id);
+                    }
+
+                    return;
+                }
+
+                connection.exchange = std::move(**result);
+                connection.body_left = size;
+                connection.stream.set_write_limits(kStreamHighWater, kStreamLowWater);
+                connection.stream.on_drain([&worker, id] { pull_file(worker, id); });
+                serve_file_socket(worker, id);
+            });
+        });
+
+        if (!accepted)
+        {
+            connection.busy = false;
+            connection.feeding = true;
+            file_answer(worker, id, ansekai::http::error_response(503, "busy"));
+        }
+    }
+
+    // The frames of a file socket: a text message for the head, then binary messages with the bytes of an upload
+    void serve_file_socket(Worker &worker, uint64_t id)
+    {
+        Connection &connection = worker.connections.at(id);
+        std::size_t done = 0;
+
+        while (done < connection.pending.size() && !connection.busy)
+        {
+            Frame frame;
+            FrameStatus status = ansekai::http::read_frame(std::string_view(connection.pending).substr(done), frame);
+
+            if (status == FrameStatus::Incomplete)
+            {
+                break;
+            }
+
+            if (status == FrameStatus::Invalid)
+            {
+                worker.connections.erase(id);
+                return;
+            }
+
+            done += frame.consumed;
+
+            if (frame.opcode == Opcode::Close)
+            {
+                close_socket(worker, id);
+                return;
+            }
+
+            if (frame.opcode == Opcode::Ping || frame.opcode == Opcode::Pong)
+            {
+                if (frame.opcode == Opcode::Ping)
+                {
+                    send_socket(worker, id, Opcode::Pong, frame.payload);
+                }
+
+                if (!worker.connections.contains(id))
+                {
+                    return;
+                }
+
+                continue;
+            }
+
+            bool first = frame.opcode == Opcode::Text || frame.opcode == Opcode::Binary;
+
+            if (first)
+            {
+                connection.binary = frame.opcode == Opcode::Binary;
+            }
+
+            // The head is one text message, then only bytes of the upload, never more than it said
+            if (!connection.file_head)
+            {
+                if (connection.binary || (first != connection.message.empty()) || connection.message.size() + frame.payload.size() > ansekai::http::kMaxSocketMessage)
+                {
+                    worker.connections.erase(id);
+                    return;
+                }
+
+                connection.message += frame.payload;
+
+                if (frame.last)
+                {
+                    open_file(worker, id, std::exchange(connection.message, {}));
+
+                    if (!worker.connections.contains(id))
+                    {
+                        return;
+                    }
+                }
+
+                continue;
+            }
+
+            if (!connection.binary || frame.payload.size() > connection.body_left)
+            {
+                worker.connections.erase(id);
+                return;
+            }
+
+            connection.body_left -= frame.payload.size();
+
+            if (!connection.file_skip)
+            {
+                connection.file_in += frame.payload;
+            }
+        }
+
+        connection.pending.erase(0, done);
+
+        if (connection.file_answered)
+        {
+            if (connection.body_left == 0)
+            {
+                close_socket(worker, id);
+            }
+
+            return;
+        }
+
+        if (connection.exchange)
+        {
+            pump_file(worker, id);
+
+            if (worker.connections.contains(id))
+            {
+                pull_file(worker, id);
+            }
+        }
+    }
+
     // Take the frames in the pending bytes, a message stops the line until it is done
     void serve_socket(Worker &worker, uint64_t id)
     {
@@ -760,6 +1123,12 @@ namespace
             return;
         }
 
+        if (connection.file_socket)
+        {
+            serve_file_socket(worker, id);
+            return;
+        }
+
         while (done < connection.pending.size() && !connection.busy)
         {
             std::string_view data = std::string_view(connection.pending).substr(done);
@@ -800,6 +1169,28 @@ namespace
 
                 // The rest of the bytes can't be trusted after this
                 respond(worker, id, ansekai::http::error_response(status, "bad_request"), false);
+                return;
+            }
+
+            // A file socket is checked with its head, the upgrade needs nothing
+            if (worker.sockets.file && wants_file_socket(request))
+            {
+                if (request.header("Sec-WebSocket-Version") != kSocketVersion)
+                {
+                    respond(worker, id, ansekai::http::error_response(400, "bad_request"), false);
+                    return;
+                }
+
+                done += result.consumed;
+                connection.pending.erase(0, done);
+                connection.file_socket = true;
+
+                if (send_bytes(worker, id, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+                                               ansekai::http::socket_accept_key(request.header("Sec-WebSocket-Key")) + "\r\n\r\n"))
+                {
+                    serve_file_socket(worker, id);
+                }
+
                 return;
             }
 
@@ -991,7 +1382,14 @@ void Server::work()
                 return;
             }
 
-            if (connection.exchange)
+            if (connection.file_socket)
+            {
+                if (!connection.busy)
+                {
+                    serve_file_socket(worker, id);
+                }
+            }
+            else if (connection.exchange)
             {
                 pump_stream(worker, id);
             }

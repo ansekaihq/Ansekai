@@ -2,11 +2,13 @@
 
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/http/router.hpp"
+#include "ansekai/http/stream.hpp"
 #include "ansekai/realtime/hub.hpp"
 #include "ansekai/tls/tls.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <string>
@@ -40,6 +42,11 @@ namespace ansekai::http
 
         // Should the WebSockets of a game close now, like when it was deleted, the workers look every few seconds
         std::function<bool(const std::string &game_id)> closed = nullptr;
+
+        // A file on a WebSocket of its own at /api/socket/file, its first message is the head, then the bytes go like the body of HTTP
+        // It runs on the thread pool, body_size is set to the bytes of an upload, a response means no
+        std::function<std::expected<std::shared_ptr<Exchange>, Response>(std::string_view head, const std::string &peer, bool secure, StreamContext context, uint64_t &body_size)>
+            file = nullptr;
     };
 
     // Get the address of the other side of a socket, empty if the system doesn't know

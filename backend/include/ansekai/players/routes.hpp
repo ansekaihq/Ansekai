@@ -25,6 +25,9 @@ namespace ansekai::players
     // Add the headers that let browser games on other addresses read a response
     http::Response client_cors(http::Response response);
 
+    // Every connection reaches every module, a client on another one hears where the module wants it
+    http::Response with_protocol(http::Response response, const GameAccess &access);
+
     // Answer the preflight of a route for game clients, a streaming route adds its own answer this way
     void add_client_preflight(http::Router &router, const char *path);
 

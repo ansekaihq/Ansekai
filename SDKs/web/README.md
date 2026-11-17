@@ -90,7 +90,7 @@ image.src = ansekai.storage.publicUrl(file.id);
 | `storage.url(id, { expiresIn })` | A link that works without a key for `expiresIn` seconds, one hour by default and a week at most |
 | `storage.publicUrl(id)` | The link of a `public` file, it never expires |
 
-Access is `private` for only its player, `players` for every signed in player and `public` for anyone with the game key. The bytes always move over HTTP, the other calls follow the connection of the module. Uploads and downloads have no timeout, pass `{ signal }` to stop one.
+Access is `private` for only its player, `players` for every signed in player and `public` for anyone with the game key. The bytes follow the connection of the storage module like its other calls: on a WebSocket every file takes a WebSocket of its own, on WebTransport a stream of its own in the session, so a big file never holds the calls up. On HTTP, TCP and UDP the bytes go over HTTP, and the first file of a new client goes there too, its answer moves the next ones. A road that breaks hands the file to HTTP. Uploads and downloads have no timeout, pass `{ signal }` to stop one.
 
 ## Cache
 

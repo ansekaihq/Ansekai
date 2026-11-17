@@ -1,8 +1,12 @@
 #pragma once
 
+#include "ansekai/http/stream.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <expected>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -27,6 +31,11 @@ namespace ansekai::webtransport
         std::string key;
         bool rooms = true;                       // WebTransport for players
         const http::Router *peers = nullptr;     // Calls of members, they go to this router like ones over HTTP
+
+        // A file on a stream of its own in a session of the modules, its head then its bytes like the body of HTTP, it runs on the thread pool
+        std::function<std::expected<std::shared_ptr<http::Exchange>, http::Response>(std::string_view head, const std::string &peer, bool secure, http::StreamContext context,
+                                                                                   uint64_t &body_size)>
+            files = nullptr;
     };
 
     class Server

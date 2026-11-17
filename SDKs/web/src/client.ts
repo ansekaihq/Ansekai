@@ -89,7 +89,7 @@ export class Ansekai {
     this.data = new Data(this.auth);
     this.realtime = new Realtime(this.connection, this.auth);
     this.plugins = new Plugins(this.auth);
-    this.storage = new Storage(http, this.auth);
+    this.storage = new Storage(http, this.auth, this.connection);
     this.cache = new Cache(this.auth);
     this.rooms = new Rooms(http, this.auth);
   }

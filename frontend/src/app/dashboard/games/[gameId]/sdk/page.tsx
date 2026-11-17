@@ -112,7 +112,7 @@ int main(void)
       <section className={styles.card}>
         <h2>Native SDK</h2>
         <p className={styles.hint}>
-          For games in C and C++, and any engine that can call C. It lives in SDKs/native and builds with CMake for Windows, macOS, Linux, Android and iOS. It reaches every connection a module can take: HTTP, WebSocket, WebTransport, TCP and UDP, and its TLS keeps the key safe from a quantum computer too. The bytes of files always go over HTTPS, every other call follows its module.
+          For games in C and C++, and any engine that can call C. It lives in SDKs/native and builds with CMake for Windows, macOS, Linux, Android and iOS. It reaches every connection a module can take: HTTP, WebSocket, WebTransport, TCP and UDP, and its TLS keeps the key safe from a quantum computer too. Every call follows its module, the bytes of files too: a WebSocket of their own or a stream of WebTransport.
         </p>
         <pre className={styles.snippet}>
           <code>{native}</code>

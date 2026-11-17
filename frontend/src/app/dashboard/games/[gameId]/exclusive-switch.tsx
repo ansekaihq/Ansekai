@@ -81,8 +81,8 @@ export function ExclusiveSwitch({ gameId, module, config, webSdk, onSaved }: Exc
     ? ` ${(config.browser ?? []).map((mode) => (mode === "webtransport" ? "WebTransport" : "WebSocket")).join(" and ")} stay open for browsers.`
     : "";
 
-  // Uploads and downloads move bytes over HTTP whatever the module takes, only its other calls follow the lock
-  const bytes = module === "storage" && config.mode !== "http" ? " Uploads and downloads still go over HTTPS." : "";
+  // Files follow a WebSocket or WebTransport, on TCP and UDP their bytes stay on HTTPS, which the lock never closes for them
+  const bytes = module === "storage" && (config.mode === "tcp" || config.mode === "udp") ? " The bytes of files still go over HTTPS." : "";
 
   if (config.exclusive) {
     text = (config.mode !== "http" && webSdk ? `On: only ${name} answers, and HTTP too because the Web SDK is on. Turn the Web SDK off on the SDK page to close HTTP.` : `On: only ${name} answers, every other connection is refused.`) + browsers + bytes;

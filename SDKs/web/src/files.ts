@@ -1,6 +1,7 @@
 import type { Auth } from "./auth.js";
 import { AnsekaiError } from "./errors.js";
-import { locate, moveHome, type HttpOptions } from "./http.js";
+import { browserModes, locate, moveHome, type HttpOptions } from "./http.js";
+import { fileError, type Connection, type FileHead, type FileReply, type Protocol } from "./transport.js";
 
 export type FileAccess = "private" | "players" | "public";
 
@@ -36,14 +37,16 @@ type UploadOptions = { name: string; contentType?: string; access?: FileAccess; 
 type ReplaceOptions = { name?: string; contentType?: string };
 type Transfer = { signal?: AbortSignal }; // Bytes take as long as they take, only a signal stops them
 
-// Bytes only move over HTTP, every other call takes the connection that the module wants
+// Every call takes the connection that the module wants, the bytes too: a WebSocket of their own or a stream of WebTransport, HTTP otherwise
 export class Storage {
   private readonly http: HttpOptions;
   private readonly auth: Auth;
+  private readonly connection: Connection;
 
-  constructor(http: HttpOptions, auth: Auth) {
+  constructor(http: HttpOptions, auth: Auth, connection: Connection) {
     this.http = http;
     this.auth = auth;
+    this.connection = connection;
   }
 
   // Save bytes as a new file of the signed in player, keep the id of the answer to reach it again
@@ -58,18 +61,24 @@ export class Storage {
       query.set("folder", options.folder);
     }
 
-    return this.send(query, body, options.contentType, options.signal);
+    return this.send(query, body, options.contentType, options.signal, { name: options.name, access: options.access, folder: options.folder });
   }
 
   // Put new bytes under the same id, links and saved ids keep working
   replace(id: string, body: FileBody, options: ReplaceOptions & Transfer = {}): Promise<StoredFile> {
     const query = new URLSearchParams({ id, name: options.name ?? "" });
 
-    return this.send(query, body, options.contentType, options.signal);
+    return this.send(query, body, options.contentType, options.signal, { id, name: options.name ?? "" });
   }
 
   // Read the bytes of a file, range reads a part of it
   async download(id: string, options: Transfer & { range?: { offset: number; length: number } } = {}): Promise<Uint8Array> {
+    const reply = await this.overRoad({ method: "download", key: this.http.gameKey, token: (await this.auth.token()) ?? undefined, id, ...(options.range ?? {}) }, null, options.signal);
+
+    if (reply) {
+      return reply.bytes;
+    }
+
     const headers = await this.headers();
 
     if (options.range) {
@@ -131,13 +140,60 @@ export class Storage {
     return `${this.http.url}/api/storage/file?${new URLSearchParams({ id, key: this.http.gameKey })}`;
   }
 
-  private async send(query: URLSearchParams, body: FileBody, contentType: string | undefined, signal: AbortSignal | undefined): Promise<StoredFile> {
+  // A file on the road of the module when it has one for files, null means that HTTP takes it
+  // A road that breaks gives the file to HTTP, an answer of the server stands
+  private async overRoad(head: FileHead, body: Blob | null, signal: AbortSignal | undefined): Promise<FileReply | null> {
+    const road = await this.connection.transportOf("storage");
+
+    if (!road.file) {
+      return null;
+    }
+
+    let reply: FileReply;
+
+    try {
+      reply = await road.file(head, body, { signal });
+    } catch (error) {
+      if (error instanceof AnsekaiError && (error.code === "aborted" || error.status !== 0)) {
+        throw error;
+      }
+
+      return null;
+    }
+
+    const failed = fileError(reply);
+
+    if (failed) {
+      throw failed;
+    }
+
+    return reply;
+  }
+
+  private async send(query: URLSearchParams, body: FileBody, contentType: string | undefined, signal: AbortSignal | undefined, fields: Record<string, string | undefined>): Promise<StoredFile> {
     const headers = await this.headers();
 
     headers["Content-Type"] = contentType ?? (typeof body === "string" ? "text/plain; charset=utf-8" : body instanceof Blob && body.type ? body.type : "application/octet-stream");
 
-    if (!(await this.auth.token())) {
+    const token = await this.auth.token();
+
+    if (!token) {
       throw new AnsekaiError("not_signed_in");
+    }
+
+    const blob = body instanceof Blob ? body : new Blob([body as BlobPart]);
+    const head: FileHead = { method: "upload", key: this.http.gameKey, token, size: blob.size, contentType: headers["Content-Type"] };
+
+    for (const [name, value] of Object.entries(fields)) {
+      if (value !== undefined) {
+        (head as Record<string, unknown>)[name] = value;
+      }
+    }
+
+    const reply = await this.overRoad(head, blob, signal);
+
+    if (reply) {
+      return (reply.body as { file: StoredFile }).file;
     }
 
     const response = await this.fetch(`/api/storage/upload?${query}`, { method: "POST", headers, body: body as BodyInit, signal: signal ?? null });
@@ -165,6 +221,13 @@ export class Storage {
       response = await this.http.fetch(`${this.http.url}${path}`, init);
     } catch (error) {
       throw new AnsekaiError(error instanceof DOMException && error.name === "AbortError" ? "aborted" : "network_error");
+    }
+
+    // The bytes went over HTTP, the answer still says where the module wants them next time
+    const protocol = response.headers.get("X-Ansekai-Protocol");
+
+    if (protocol) {
+      this.connection.hint("storage", protocol as Protocol, browserModes(response.headers.get("X-Ansekai-Browser")?.split(",")));
     }
 
     // The game lives on another server, a body that is a stream can't be sent twice so only a download follows it

@@ -269,6 +269,186 @@ end)
     check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == sql(f"SELECT COALESCE(sum(size), 0) FROM storage_files WHERE game_id = '{game_id}'"), "the files and their room go with the player")
 
 
+def test_file_tunnels():
+    """The bytes of files on a WebSocket of their own and on a stream of WebTransport, with the same checks as over HTTP."""
+    owner = new_account("tunnel.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for WebTransport")
+    game_id = json.loads(create_game(owner, "File Tunnels")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for tunnels")
+    settings = {"gameId": game_id, "playerUploads": True, "maxFileSize": 8000000, "defaultAccess": "private", "maxFilesPerPlayer": 100}
+    check(call("POST", "/api/game/storage/settings", settings, cookie=owner)[0] == 200, "players upload")
+    token = json.loads(call("POST", "/api/players/register", {"email": "tunnel.player@example.com", "password": "a good password"}, extra={"X-Ansekai-Key": game_key})[2])["token"]
+    data = os.urandom(3 * 1024 * 1024 + 5)
+
+    class FileSocket(Socket):
+        """A WebSocket of its own for one file."""
+
+        def __init__(self, port=None, wrap=False):
+            self.socket = socket.create_connection(("127.0.0.1", port or PORT), timeout=10)
+
+            if wrap:
+                context = ssl.create_default_context()
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+                self.socket = context.wrap_socket(self.socket)
+
+            self.buffer = b""
+            self.socket.sendall((f"GET /api/socket/file HTTP/1.1\r\nHost: game\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                 f"Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+
+            while b"\r\n\r\n" not in self.buffer:
+                self.buffer += self.socket.recv(4096)
+
+            head, _, self.buffer = self.buffer.partition(b"\r\n\r\n")
+            self.status = int(head.split(b" ")[1])
+
+        def move(self, head, body=b""):
+            self.socket.sendall(self.frame(1, json.dumps(head).encode()))
+
+            for start in range(0, len(body), 16384):
+                self.socket.sendall(self.frame(2, body[start:start + 16384]))
+
+            answer = self.read_text()
+            received = b""
+
+            while len(received) < answer.get("length", 0):
+                opcode, payload = self.read_frame()
+                check(opcode == 2, f"the bytes come in binary messages, got {opcode}")
+                received += payload
+
+            return answer, received
+
+    def over_socket(head, body=b"", wrap=False):
+        connection = FileSocket(TLS_PORT if wrap else None, wrap)
+        check(connection.status == 101, f"a file socket opens, got {connection.status}")
+        return connection.move(head, body)
+
+    upload = {"method": "upload", "key": game_key, "token": token, "size": len(data), "name": "level.bin", "folder": "levels", "contentType": "application/octet-stream"}
+    answer, _ = over_socket(upload, data)
+    check(answer["status"] == 201 and answer["body"]["file"]["size"] == len(data) and answer["body"]["file"]["folder"] == "levels", f"an upload on a websocket, got {answer}")
+    file_id = answer["body"]["file"]["id"]
+
+    answer, received = over_socket({"method": "download", "key": game_key, "token": token, "id": file_id}, wrap=True)
+    check(answer["status"] == 200 and received == data and answer["headers"]["Content-Type"] == "application/octet-stream", "a download on a websocket over tls")
+    answer, received = over_socket({"method": "download", "key": game_key, "token": token, "id": file_id, "offset": 10, "length": 5})
+    check(answer["status"] == 206 and received == data[10:15] and answer["headers"]["Content-Range"].startswith("bytes 10-14/"), f"a part, got {answer}")
+
+    answer, _ = over_socket({**upload, "token": ""}, b"x" * 10)
+    check(answer["status"] == 401 and answer["body"]["error"] == "not_signed_in", f"an upload needs a player, got {answer}")
+    answer, _ = over_socket({**upload, "size": 9000000}, b"")
+    check(answer["status"] == 413 and answer["body"]["error"] == "file_too_large", f"the size is checked before the bytes, got {answer}")
+    answer, _ = over_socket({"method": "download", "key": game_key, "token": token, "id": "00000000-0000-0000-0000-000000000000"})
+    check(answer["status"] == 404 and answer["body"]["error"] == "file_not_found", "a file that isn't there")
+    check(over_socket({"method": "delete", "key": game_key})[0]["body"]["error"] == "unknown_method", "only uploads and downloads")
+
+    # A head that breaks a line can't add a header, more bytes than the head said close the socket
+    check(over_socket({**upload, "contentType": "text/plain\r\nX-Evil: 1", "size": 1}, b"x")[0]["status"] == 400, "a head can't add headers")
+    connection = FileSocket()
+    connection.socket.sendall(connection.frame(1, json.dumps({**upload, "size": 4}).encode()) + connection.frame(2, b"too many bytes"))
+    connection.socket.settimeout(5)
+
+    try:
+        while connection.read_frame()[0] != 8:
+            pass
+
+        closed = True
+    except (ConnectionError, OSError):
+        closed = True
+
+    check(closed, "more bytes than the head said close the socket")
+
+    # The Web SDK follows storage to the WebSocket, its bytes go there too
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk_files.mjs")
+    built = os.path.join(os.path.dirname(script), "..", "..", "..", "SDKs", "web", "dist", "index.js")
+    module = {"gameId": game_id, "module": "storage", "mode": "websocket", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+    check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, "storage on a websocket")
+
+    if shutil.which("node") and os.path.exists(built):
+        run = subprocess.run(["node", script, BASE, game_key, "tunnel.sdk@example.com"], capture_output=True, text=True, timeout=120)
+        check(run.returncode == 0 and run.stdout.strip().endswith("ok"), f"the Web SDK moves files on the WebSocket, got {(run.stdout + run.stderr)[-1500:]}")
+    else:
+        print("skipped files of the Web SDK: no node or no SDKs/web/dist")
+
+    check("a WebSocket of its own" in call("GET", "/api/docs/page?slug=web-sdk")[2] and "a stream of its own" in call("GET", "/api/docs/page?slug=native-sdk")[2],
+          "the docs say where the bytes go")
+
+    # The same over a stream of WebTransport in a session of the modules, each file on a stream of its own beside the calls
+    try:
+        import asyncio
+        from aioquic.asyncio import connect
+        from aioquic.asyncio.protocol import QuicConnectionProtocol
+        from aioquic.h3.connection import H3_ALPN, H3Connection
+        from aioquic.h3.events import HeadersReceived, WebTransportStreamDataReceived
+        from aioquic.quic.configuration import QuicConfiguration
+    except ImportError:
+        print("skipped files over WebTransport: no aioquic")
+        return
+
+    class Client(QuicConnectionProtocol):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.h3 = H3Connection(self._quic, enable_webtransport=True)
+            self.status = asyncio.get_event_loop().create_future()
+            self.streams = {}
+            self.ended = {}
+
+        def quic_event_received(self, event):
+            for item in self.h3.handle_event(event):
+                if isinstance(item, HeadersReceived) and not self.status.done():
+                    self.status.set_result(dict(item.headers).get(b":status"))
+                elif isinstance(item, WebTransportStreamDataReceived):
+                    self.streams[item.stream_id] = self.streams.get(item.stream_id, b"") + item.data
+
+                    if item.stream_ended and item.stream_id in self.ended and not self.ended[item.stream_id].done():
+                        self.ended[item.stream_id].set_result(True)
+
+        async def move(self, head, body=b""):
+            stream = self.h3.create_webtransport_stream(self.session)
+            text = json.dumps(head).encode()
+
+            self.ended[stream] = asyncio.get_event_loop().create_future()
+            self._quic.send_stream_data(stream, b"\x00" + wire_quic_varint_bytes(len(text)) + text)
+            self.transmit()
+
+            for start in range(0, len(body), 65536):
+                self._quic.send_stream_data(stream, body[start:start + 65536])
+                self.transmit()
+                await asyncio.sleep(0)
+
+            self._quic.send_stream_data(stream, b"", end_stream=True)
+            self.transmit()
+            await asyncio.wait_for(self.ended[stream], 30)
+
+            got = self.streams.get(stream, b"")
+            size, index = wire_quic_varint(got, 0)
+            return json.loads(got[index:index + size]), got[index + size:]
+
+    async def play():
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN, verify_mode=ssl.CERT_NONE, max_datagram_frame_size=65536)
+
+        async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client) as client:
+            client.session = client._quic.get_next_available_stream_id()
+            client.h3.send_headers(client.session, [(b":method", b"CONNECT"), (b":protocol", b"webtransport"), (b":scheme", b"https"),
+                                                    (b":authority", f"127.0.0.1:{TLS_PORT}".encode()), (b":path", f"/api/webtransport?key={game_key}&module=storage".encode())])
+            client.transmit()
+            check(await asyncio.wait_for(client.status, 5) == b"200", "a session of the modules")
+
+            answer, _ = await client.move({**upload, "name": "quic.bin"}, data)
+            check(answer["status"] == 201 and answer["body"]["file"]["size"] == len(data), f"an upload on a stream, got {answer}")
+            answer, received = await client.move({"method": "download", "key": game_key, "token": token, "id": answer["body"]["file"]["id"]})
+            first = next((index for index in range(len(data)) if index >= len(received) or received[index] != data[index]), -1)
+            check(answer["status"] == 200 and answer["length"] == len(data) and received == data, f"a download on a stream, got {answer} and {len(received)} bytes, first difference at {first}")
+            answer, received = await client.move({"method": "download", "key": game_key, "token": token, "id": file_id, "offset": 3, "length": 4})
+            check(answer["status"] == 206 and received == data[3:7], "a part on a stream")
+            answer, _ = await client.move({**upload, "size": 9000000}, b"y" * 70000)
+            check(answer["status"] == 413, f"a file too big on a stream, its bytes are thrown away, got {answer}")
+            answer, _ = await client.move({**upload, "name": "after.bin", "size": 3}, b"abc")
+            check(answer["status"] == 201, "the session goes on after a refusal")
+
+    asyncio.run(play())
+
+
 def test_cache():
     owner = new_account("cache.owner@example.com")
     check(give_plan(owner, "live") == 200, "plan for cache tests")
