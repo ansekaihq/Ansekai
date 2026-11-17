@@ -1,6 +1,6 @@
 .preview {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 1rem;
   margin-top: 2.5rem;
 }
@@ -124,5 +124,11 @@
 @media (prefers-reduced-motion: reduce) {
   .flow {
     animation: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .preview {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
