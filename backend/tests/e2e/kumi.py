@@ -125,6 +125,12 @@ def test_kumi():
         status, _, text = call("POST", "/api/plugins/call", {"name": name, "params": params}, extra=key)
         return status, json.loads(text) if text else {}
 
+    # The docs have a page for Kumi, and the page of Luau points at it
+    status, _, text = call("GET", "/api/docs/page?slug=kumi")
+    page = json.loads(text) if status == 200 else {}
+    check(status == 200 and "Code → Kumi" in json.dumps(page, ensure_ascii=False), f"the docs explain Kumi, got {status}")
+    check("(kumi)" in call("GET", "/api/docs/page?slug=luau")[2], "the page of Luau points at Kumi")
+
     compiled = kumi(SUM, "plugin")
     check(compiled["problems"] == [], f"the graph has nothing to fix, got {compiled['problems']}")
 

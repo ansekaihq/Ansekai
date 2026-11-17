@@ -1,0 +1,114 @@
+.preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+
+.canvas,
+.code {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0.7rem;
+  margin: 0;
+  padding: 1.1rem 1.2rem 1.2rem;
+  border-radius: 1.6rem;
+  background: var(--card);
+}
+
+.canvas figcaption,
+.code figcaption {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.canvas svg {
+  width: 100%;
+  height: auto;
+  border-radius: 1.1rem;
+  background: var(--page);
+}
+
+.card {
+  filter: drop-shadow(0 6px 14px rgba(23, 21, 31, 0.07));
+}
+
+.title {
+  fill: var(--ink);
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.label {
+  fill: var(--ink-soft);
+  font-family: var(--body);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.symbol {
+  font-family: var(--body);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* What runs next moves along the white wires, slowly */
+.flow {
+  stroke-dasharray: 7 6;
+  animation: flow 1.4s linear infinite;
+}
+
+@keyframes flow {
+  to {
+    stroke-dashoffset: -26;
+  }
+}
+
+.code pre {
+  overflow: auto;
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border-radius: 1.1rem;
+  background: var(--page);
+  color: var(--ink);
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.82rem;
+  line-height: 1.65;
+}
+
+.line {
+  white-space: pre;
+}
+
+.keyword {
+  color: #5b4bff;
+}
+
+.string {
+  color: #2f9d68;
+}
+
+.number {
+  color: #d9822b;
+}
+
+.comment {
+  color: #a8a3b3;
+  font-style: italic;
+}
+
+@media (max-width: 960px) {
+  .preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow {
+    animation: none;
+  }
+}

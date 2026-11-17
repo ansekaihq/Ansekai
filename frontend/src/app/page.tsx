@@ -11,6 +11,7 @@ import { CodeTabs } from "@/components/site/code-tabs";
 import { ConnectionLanes } from "@/components/site/connection-lanes";
 import { Faq } from "@/components/site/faq";
 import { GameMarquee } from "@/components/site/game-marquee";
+import { KumiPreview } from "@/components/site/kumi-preview";
 import { Gauge } from "@/components/site/gauge";
 import { SaveSlots } from "@/components/site/save-slots";
 import { LaunchChart } from "@/components/site/launch-chart";
@@ -260,6 +261,30 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
                   <Reveal delay={index * 60}>
                     <b>{fact.title}</b>
                     <p>{fact.text}</p>
+                  </Reveal>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {c.kumi.visible && (
+          <section id="kumi" className={styles.section}>
+            <Reveal className={styles.lead}>
+              <h2 className={styles.title}>{c.kumi.title}</h2>
+              <p>{c.kumi.text}</p>
+            </Reveal>
+
+            <Reveal>
+              <KumiPreview graphLabel={c.kumi.graph} codeLabel={c.kumi.code} />
+            </Reveal>
+
+            <ul className={styles.physicsFacts}>
+              {c.kumi.points.map((point, index) => (
+                <li key={index}>
+                  <Reveal delay={index * 60}>
+                    <b>{point.title}</b>
+                    <p>{point.text}</p>
                   </Reveal>
                 </li>
               ))}

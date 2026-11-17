@@ -382,6 +382,7 @@ const english = {
     sections: {
       seo: "Search and sharing",
       physics: "Physics",
+      kumi: "Kumi",
       nav: "Top bar",
       hero: "Hero",
       stats: "Numbers",
@@ -800,6 +801,7 @@ const turkish: Dictionary = {
     sections: {
       seo: "Arama ve paylaşım",
       physics: "Fizik",
+      kumi: "Kumi",
       nav: "Üst çubuk",
       hero: "Giriş",
       stats: "Rakamlar",

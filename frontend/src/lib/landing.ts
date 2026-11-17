@@ -40,6 +40,8 @@ export type LandingContent = {
     facts: Item<"title" | "text">[];
     live: string;
   };
+  // Kumi: server code drawn as nodes, the picture shows a real graph and the Luau Kumi writes from it
+  kumi: { visible: boolean; title: string; text: string; points: Item<"title" | "text">[]; graph: string; code: string };
   connections: {
     visible: boolean;
     title: string;
@@ -191,6 +193,19 @@ const english: LandingContent = {
       { title: "Any x86-64 server", text: "SSE4.2 and nothing newer, so it runs on the machines of the last decade." },
     ],
     live: "The two scenes above are Jolt and Box2D built for WebAssembly, running in your browser right now.",
+  },
+  kumi: {
+    visible: true,
+    title: "Draw server code with Kumi",
+    text: "Plugins, loops and rooms can be drawn as nodes and wires. Kumi writes readable Luau from the graph, so the server runs the same code a programmer would, and you can switch to code and back.",
+    points: [
+      { title: "Every node is real", text: "The nodes are the API of the server: player data, realtime, files, cache, rooms, and Jolt and Box2D physics." },
+      { title: "Wires that only fit", text: "A wire goes where its type fits. Let it go on empty space and Kumi lists the nodes that take it." },
+      { title: "Code and graph, both ways", text: "Turn a graph into code to finish it by hand, or draw code you wrote. Kumi names the line it can't draw." },
+      { title: "Mistakes on the node", text: "A missing value shows on its node, and an error of the server points at the node that wrote that line." },
+    ],
+    graph: "The graph",
+    code: "The Luau Kumi writes",
   },
   connections: {
     visible: true,
@@ -402,6 +417,19 @@ const turkish: LandingContent = {
     ],
     live: "Yukarıdaki iki sahne, WebAssembly için derlenmiş Jolt ve Box2D; şu an senin tarayıcında çalışıyor.",
   },
+  kumi: {
+    visible: true,
+    title: "Sunucu kodunu Kumi ile çiz",
+    text: "Eklentiler, döngüler ve odalar düğümler ve kablolarla çizilebilir. Kumi graftan okunur bir Luau yazar; sunucu bir programcının yazacağı kodun aynısını çalıştırır, sen de istediğin an koda geçip geri dönebilirsin.",
+    points: [
+      { title: "Her düğüm gerçek", text: "Düğümler sunucunun API'si: oyuncu verisi, realtime, dosyalar, önbellek, odalar ve Jolt ile Box2D fiziği." },
+      { title: "Sadece uyan kablolar", text: "Bir kablo yalnızca tipinin uyduğu yere gider. Boşluğa bırakırsan Kumi onu alabilecek düğümleri listeler." },
+      { title: "Kod ve graf, iki yönlü", text: "Grafı koda çevirip elle bitir, ya da yazdığın kodu çiz. Kumi çizemediği satırı söyler." },
+      { title: "Hata düğümün üstünde", text: "Eksik bir değer kendi düğümünde görünür, sunucunun bir hatası da o satırı yazan düğümü gösterir." },
+    ],
+    graph: "Graf",
+    code: "Kumi'nin yazdığı Luau",
+  },
   connections: {
     visible: true,
     title: "Her modül için yolu sen seç",
@@ -515,7 +543,7 @@ const turkish: LandingContent = {
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "marquee", "world", "games", "features", "rooms", "physics", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
