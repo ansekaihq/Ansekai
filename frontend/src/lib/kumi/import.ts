@@ -1,6 +1,7 @@
 import type { Graph, GraphEdge, GraphNode, KumiKind, PinType, Value, Variable } from "./graph.ts";
 import { LuauError, parse, type Expr, type Stmt } from "./luau.ts";
 import { fits } from "./compile.ts";
+import { tidy } from "./layout.ts";
 import { defaultValues, hooks, nodeDef, nodeDefs, type NodeDef, type Pin } from "./nodes.ts";
 
 // Code back into a graph: every node of the catalog says what code it writes, a piece of code becomes the node whose code it matches
@@ -266,7 +267,8 @@ class Builder {
 
 export function importCode(source: string, kind: KumiKind): Imported {
   try {
-    return { graph: new Importer(kind).run(parse(source)) };
+    // The importer only knows the order of things, the layout of the editor lines them up
+    return { graph: tidy(new Importer(kind).run(parse(source))) };
   } catch (error) {
     if (error instanceof LuauError) {
       return { error: error.message, line: error.line };

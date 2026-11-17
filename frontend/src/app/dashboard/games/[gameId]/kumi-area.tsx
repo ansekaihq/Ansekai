@@ -27,6 +27,7 @@ import { Check } from "@/components/ui/check";
 import { Select } from "@/components/ui/select";
 import { compile, fits, nodeOfError, pinsOf, type Compiled } from "@/lib/kumi/compile";
 import type { Graph, KumiKind, PinType, Value, Variable } from "@/lib/kumi/graph";
+import { tidy } from "@/lib/kumi/layout";
 import { defaultValues, hooks, nodeDef, nodeDefs, type Category, type Field, type NodeDef, type Pin } from "@/lib/kumi/nodes";
 
 import styles from "./kumi.module.css";
@@ -630,6 +631,15 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
     setDropped(null);
   }
 
+  // Lines the graph up with the sizes the nodes really have on the canvas, then shows all of it
+  function arrange() {
+    const sized = new Map(nodes.map((node) => [node.id, { width: node.measured?.width ?? 230, height: node.measured?.height ?? 120 }]));
+    const placed = new Map(tidy(graph, (id) => sized.get(id) ?? { width: 230, height: 120 }).nodes.map((node) => [node.id, { x: node.x, y: node.y }]));
+
+    setNodes((current) => current.map((node) => ({ ...node, position: placed.get(node.id) ?? node.position })));
+    window.requestAnimationFrame(() => void flow.fitView({ duration: 400, maxZoom: 1 }));
+  }
+
   function drop(event: DragEvent) {
     const def = nodeDef.get(event.dataTransfer.getData("application/kumi"));
 
@@ -684,6 +694,10 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
             <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} color="#d9d3c7" />
             <Controls showInteractive={false} />
           </ReactFlow>
+
+          <button className={styles.arrange} type="button" title="Line the nodes up in rows" disabled={nodes.length < 2} onClick={arrange}>
+            Tidy
+          </button>
 
           {dropped && <DropMenu dropped={dropped} kind={kind} onChoose={chooseDropped} onClose={() => setDropped(null)} />}
 

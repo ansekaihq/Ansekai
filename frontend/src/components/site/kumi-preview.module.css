@@ -1,15 +1,15 @@
 .preview {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   margin-top: 2.5rem;
 }
 
 .canvas,
-.code,
-.live {
+.code {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: start;
   gap: 0.7rem;
   margin: 0;
   padding: 1.1rem 1.2rem 1.2rem;
@@ -18,8 +18,7 @@
 }
 
 .canvas figcaption,
-.code figcaption,
-.live figcaption {
+.code figcaption {
   color: var(--ink-soft);
   font-size: 0.78rem;
   font-weight: 600;
@@ -34,9 +33,15 @@
   background: var(--page);
 }
 
-/* The room itself, as wide as both cards above it */
+/* The room itself, a thin strip under its graph */
 .live {
-  grid-column: 1 / -1;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.live span {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
 }
 
 .stage {
@@ -83,6 +88,7 @@
 }
 
 .code pre {
+  max-height: 24rem;
   overflow: auto;
   margin: 0;
   padding: 1rem 1.1rem;
@@ -113,12 +119,6 @@
 .comment {
   color: #a8a3b3;
   font-style: italic;
-}
-
-@media (max-width: 960px) {
-  .preview {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

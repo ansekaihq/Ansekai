@@ -9,26 +9,26 @@ import styles from "./kumi-preview.module.css";
 
 type Ball = { x: number; y: number; vx: number; vy: number; r: number; color: string };
 
-const width = 590;
-const height = 150;
-const floor = height - 14;
-const gravity = 900;
+const width = 916;
+const height = 84;
+const floor = height - 10;
+const gravity = 700;
 const bounce = 0.72;
 const colors = ["#5b4bff", "#ff6b81", "#3fb67a", "#f2994a", "#3b8fd8", "#d65b97", "#8a63e8"];
 
 function drop(): Ball[] {
   return colors.map((color, index) => ({
-    x: 60 + index * 72 + Math.random() * 30,
-    y: -20 - Math.random() * 120,
+    x: 80 + index * 118 + Math.random() * 40,
+    y: -10 - Math.random() * 70,
     vx: (Math.random() - 0.5) * 160,
     vy: 0,
-    r: 9 + Math.random() * 7,
+    r: 6 + Math.random() * 4,
     color,
   }));
 }
 
 function resting(): Ball[] {
-  return colors.map((color, index) => ({ x: 70 + index * 72, y: floor - 11, vx: 0, vy: 0, r: 11, color }));
+  return colors.map((color, index) => ({ x: 100 + index * 118, y: floor - 8, vx: 0, vy: 0, r: 8, color }));
 }
 
 function step(balls: Ball[], seconds: number) {
@@ -143,10 +143,10 @@ export function KumiBounce({ label }: { label: string }) {
 
   return (
     <svg ref={host} className={styles.stage} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
-      <line x1="8" x2={width - 8} y1={floor} y2={floor} stroke="#d9d3c7" strokeWidth="3" strokeLinecap="round" />
+      <line x1="8" x2={width - 8} y1={floor} y2={floor} stroke="#d9d3c7" strokeWidth="2.5" strokeLinecap="round" />
       {balls.map((ball, index) => (
         <g key={index}>
-          <ellipse cx={ball.x} cy={floor + 3} rx={ball.r * Math.max(0.35, 1 - (floor - ball.y) / 220)} ry="2.5" fill="rgba(23, 21, 31, 0.08)" />
+          <ellipse cx={ball.x} cy={floor + 3} rx={ball.r * Math.max(0.35, 1 - (floor - ball.y) / 120)} ry="2" fill="rgba(23, 21, 31, 0.08)" />
           <circle cx={ball.x} cy={ball.y} r={ball.r} fill={ball.color} />
           <circle cx={ball.x - ball.r * 0.35} cy={ball.y - ball.r * 0.35} r={ball.r * 0.28} fill="rgba(255, 255, 255, 0.45)" />
         </g>

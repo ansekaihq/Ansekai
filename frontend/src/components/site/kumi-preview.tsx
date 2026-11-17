@@ -18,7 +18,7 @@ const body = "#e08cc0";
 const gold = "#d9a400";
 const physics = "#ef7d3c";
 
-// The tick of a room of Box2D: step the world, then tell the players where the ball is
+// The tick of a room of Box2D, laid out like Tidy in the editor: what runs in a row, the values it reads in lanes on its left
 const cards: Card[] = [
   {
     id: "tick",
@@ -26,20 +26,21 @@ const cards: Card[] = [
     dot: "#ff6b81",
     x: 16,
     y: 20,
-    width: 150,
+    width: 128,
     inputs: [],
     outputs: [
       { id: "next", label: "", color: ink },
       { id: "seconds", label: "Seconds", color: blue },
     ],
   },
+  { id: "getWorld", title: "Get world", dot: "#f2994a", x: 170, y: 130, width: 118, inputs: [], outputs: [{ id: "value", label: "", color: world }] },
   {
     id: "step",
     title: "Step",
     dot: physics,
-    x: 220,
+    x: 314,
     y: 20,
-    width: 150,
+    width: 140,
     inputs: [
       { id: "run", label: "", color: ink },
       { id: "world", label: "World", color: world },
@@ -47,31 +48,30 @@ const cards: Card[] = [
     ],
     outputs: [{ id: "next", label: "", color: ink }],
   },
+  { id: "getBall", title: "Get ball", dot: "#f2994a", x: 480, y: 130, width: 108, inputs: [], outputs: [{ id: "value", label: "", color: body }] },
+  {
+    id: "at",
+    title: "Position",
+    dot: physics,
+    x: 614,
+    y: 130,
+    width: 120,
+    inputs: [{ id: "body", label: "Body", color: body }],
+    outputs: [{ id: "value", label: "", color: gold }],
+  },
   {
     id: "state",
     title: "Set state",
     dot: "#3b7cff",
-    x: 424,
+    x: 760,
     y: 20,
-    width: 150,
+    width: 140,
     inputs: [
       { id: "run", label: "", color: ink },
       { id: "key", label: "Key  ball", color: pink },
       { id: "value", label: "Value", color: grey },
     ],
     outputs: [{ id: "next", label: "", color: ink }],
-  },
-  { id: "getWorld", title: "Get world", dot: "#f2994a", x: 40, y: 168, width: 130, inputs: [], outputs: [{ id: "value", label: "", color: world }] },
-  { id: "getBall", title: "Get ball", dot: "#f2994a", x: 168, y: 196, width: 120, inputs: [], outputs: [{ id: "value", label: "", color: body }] },
-  {
-    id: "at",
-    title: "Position",
-    dot: physics,
-    x: 322,
-    y: 168,
-    width: 130,
-    inputs: [{ id: "body", label: "Body", color: body }],
-    outputs: [{ id: "value", label: "", color: gold }],
   },
 ];
 
@@ -173,13 +173,13 @@ export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: 
       <figure className={styles.canvas}>
         <figcaption>{graphLabel}</figcaption>
 
-        <svg viewBox="0 0 590 270" role="img" aria-label={graphLabel}>
+        <svg viewBox="0 0 916 220" role="img" aria-label={graphLabel}>
           <defs>
             <pattern id="kumi-dots" width="18" height="18" patternUnits="userSpaceOnUse">
               <circle cx="2" cy="2" r="1.1" fill="#d9d3c7" />
             </pattern>
           </defs>
-          <rect width="590" height="270" fill="url(#kumi-dots)" />
+          <rect width="916" height="220" fill="url(#kumi-dots)" />
 
           {wires.map(([from, out, to, input], index) => {
             const start = pinAt(byId.get(from)!, out, "out");
@@ -255,6 +255,10 @@ export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: 
             </g>
           ))}
         </svg>
+        <div className={styles.live}>
+          <span>{liveLabel}</span>
+          <KumiBounce label={liveLabel} />
+        </div>
       </figure>
 
       <figure className={styles.code}>
@@ -262,11 +266,6 @@ export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: 
         <pre>
           <code>{highlight(source)}</code>
         </pre>
-      </figure>
-
-      <figure className={styles.live}>
-        <figcaption>{liveLabel}</figcaption>
-        <KumiBounce label={liveLabel} />
       </figure>
     </div>
   );
