@@ -329,6 +329,15 @@ def test_file_tunnels():
     check(answer["status"] == 201 and answer["body"]["file"]["size"] == len(data) and answer["body"]["file"]["folder"] == "levels", f"an upload on a websocket, got {answer}")
     file_id = answer["body"]["file"]["id"]
 
+    # A client that sends every byte at once, before the head was even checked, waits like an upload over HTTP and isn't dropped
+    rush = os.urandom(4 * 1024 * 1024)
+    connection = FileSocket()
+    frames = connection.frame(1, json.dumps({**upload, "size": len(rush), "name": "rush.bin"}).encode())
+    frames += b"".join(connection.frame(2, rush[start:start + 16384]) for start in range(0, len(rush), 16384))
+    connection.socket.sendall(frames)
+    answer = connection.read_text()
+    check(answer["status"] == 201 and answer["body"]["file"]["size"] == len(rush), f"every byte at once, got {answer}")
+
     answer, received = over_socket({"method": "download", "key": game_key, "token": token, "id": file_id}, wrap=True)
     check(answer["status"] == 200 and received == data and answer["headers"]["Content-Type"] == "application/octet-stream", "a download on a websocket over tls")
     answer, received = over_socket({"method": "download", "key": game_key, "token": token, "id": file_id, "offset": 10, "length": 5})

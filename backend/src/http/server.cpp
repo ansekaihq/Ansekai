@@ -1376,7 +1376,8 @@ void Server::work()
                 connection.pending += data->data();
             }
 
-            if (connection.pending.size() > (connection.body_left > 0 ? kMaxStreamPending : kMaxPending))
+            // The bytes of a file come while its head is checked, they wait like the body of an upload over HTTP
+            if (connection.pending.size() > (connection.body_left > 0 || connection.file_socket ? kMaxStreamPending : kMaxPending))
             {
                 worker.connections.erase(id);
                 return;
