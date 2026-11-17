@@ -202,6 +202,44 @@ def test_native_faults():
         check(done.returncode == 0 and output.endswith("ok"), f"udp is refused and {browser} stand in, {expected} first: {output}")
 
 
+def test_native_tls():
+    """The TLS of the SDK offers X25519MLKEM768 first, takes X25519 where a server lacks it and TLS 1.2 where a server is old."""
+    tool = os.path.join(BUILT, "ansekai_tls_group")
+
+    if not os.path.exists(tool):
+        print("skipped the TLS of the native SDK: ansekai_tls_group isn't built")
+        return
+
+    certificate = server_environment["ANSEKAI_TLS_CERT"]
+    key = server_environment["ANSEKAI_TLS_KEY"]
+
+    def group(*args):
+        done = subprocess.run([tool, *args], capture_output=True, text=True, timeout=30)
+        return (done.stdout + done.stderr).strip()
+
+    # Servers of openssl that take only some groups or only an old version, the second connection is the one TLS 1.2 opens again
+    for options, expected in ((["-tls1_3", "-groups", "X25519MLKEM768"], "X25519MLKEM768"), (["-tls1_3", "-groups", "X25519"], "x25519"), (["-tls1_2"], "TLS 1.2")):
+        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "2", "-accept", "4611", "-cert", certificate, "-key", key, *options],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        try:
+            time.sleep(0.6)
+            got = group("tls", "localhost", "4611", certificate)
+            check(got == expected, f"a server with {' '.join(options)} agrees on {expected}, got {got}")
+        finally:
+            server.kill()
+            server.wait()
+
+    check(group("tls", "localhost", str(TLS_PORT), "-").startswith("FAILED certificate_error"), "a certificate nobody vouches for is still refused")
+
+    # The server of Ansekai takes the hybrid on HTTPS and on the QUIC of WebTransport
+    owner = new_account("native.tls@example.org")
+    game_id, game_key = native_game(owner, "Native TLS")
+    check(group("tls", "localhost", str(TLS_PORT), certificate) == "X25519MLKEM768", "HTTPS of the server agrees on X25519MLKEM768")
+    got = group("quic", "localhost", str(TLS_PORT), certificate, f"/api/webtransport?key={game_key}&module=data")
+    check(got == "X25519MLKEM768", f"WebTransport of the server agrees on X25519MLKEM768, got {got}")
+
+
 def test_native_siv():
     siv = program("siv")
 
