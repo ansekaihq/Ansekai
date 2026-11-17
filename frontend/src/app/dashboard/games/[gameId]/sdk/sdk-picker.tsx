@@ -11,23 +11,39 @@ const engines = [
   { id: "godot", label: "Godot", text: "GDScript and C#." },
 ];
 
+const kinds = [
+  {
+    id: "web",
+    label: "Web SDK",
+    on: "On: HTTP stays open in every module, because the Web SDK starts there. A module set to Only this connection still takes HTTP.",
+    off: "Off: a module set to Only this connection refuses HTTP too, nothing but its own connection answers.",
+  },
+  {
+    id: "native",
+    label: "Native SDK",
+    on: "On: C and C++ games on Windows, macOS, Linux, Android and iOS. It follows the connection of each module from its first answer, so it keeps nothing else open.",
+    off: "Off: turn it on when your game ships the native SDK, it changes no setting of a module.",
+  },
+];
+
 // Which SDKs ship with the game, the Web SDK starts every client on HTTP so it keeps HTTP open everywhere
 export function SdkPicker({ gameId, sdks }: { gameId: string; sdks: string[] }) {
   const router = useRouter();
-  const [web, setWeb] = useState(sdks.includes("web"));
+  const [chosen, setChosen] = useState(sdks);
   const [failed, setFailed] = useState(false);
 
-  async function toggle() {
-    const next = !web;
+  async function toggle(id: string) {
+    const before = chosen;
+    const next = chosen.includes(id) ? chosen.filter((sdk) => sdk !== id) : [...chosen, id];
 
-    setWeb(next);
+    setChosen(next);
     setFailed(false);
 
     try {
       const response = await fetch("/api/game/sdks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gameId, sdks: next ? ["web"] : [] }),
+        body: JSON.stringify({ gameId, sdks: next }),
       });
 
       if (!response.ok) {
@@ -36,7 +52,7 @@ export function SdkPicker({ gameId, sdks }: { gameId: string; sdks: string[] }) 
 
       router.refresh();
     } catch {
-      setWeb(!next);
+      setChosen(before);
       setFailed(true);
     }
   }
@@ -47,20 +63,22 @@ export function SdkPicker({ gameId, sdks }: { gameId: string; sdks: string[] }) 
       <p className={styles.hint}>The SDKs that your game ships with.</p>
 
       <ul className={styles.sdkList}>
-        <li className={styles.row}>
-          <span>
-            <b>Web SDK</b>
-            <small>
-              {web
-                ? "On: HTTP stays open in every module, because the Web SDK starts there. A module set to Only this connection still takes HTTP."
-                : "Off: a module set to Only this connection refuses HTTP too, nothing but its own connection answers."}
-            </small>
-          </span>
+        {kinds.map((kind) => {
+          const on = chosen.includes(kind.id);
 
-          <button className={styles.toggle} type="button" role="switch" aria-checked={web} aria-label="Web SDK" onClick={() => void toggle()}>
-            <i />
-          </button>
-        </li>
+          return (
+            <li key={kind.id} className={styles.row}>
+              <span>
+                <b>{kind.label}</b>
+                <small>{on ? kind.on : kind.off}</small>
+              </span>
+
+              <button className={styles.toggle} type="button" role="switch" aria-checked={on} aria-label={kind.label} onClick={() => void toggle(kind.id)}>
+                <i />
+              </button>
+            </li>
+          );
+        })}
 
         {engines.map((engine) => (
           <li key={engine.id} className={`${styles.row} ${styles.sdkSoon}`}>

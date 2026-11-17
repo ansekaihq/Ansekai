@@ -50,6 +50,37 @@ const answer = await ansekai.plugins.call("buySword");
 const avatar = await ansekai.storage.upload(file, { name: "avatar.png", access: "public" });
 await ansekai.data.set("avatar", avatar.id);`;
 
+  const native = `#include <ansekai/ansekai.h>
+#include <stdio.h>
+
+static void done(void *user, const ansekai_result *result)
+{
+    if (result->error) {
+        printf("failed: %s\\n", result->error);
+    }
+}
+
+int main(void)
+{
+    ansekai_options options;
+    ansekai_options_init(&options);
+    options.url = "https://your-server";
+    options.game_key = "${game.apiKey}";
+    options.storage_path = "ansekai.json"; // The session stays here between runs
+
+    ansekai_client *client = ansekai_create(&options);
+
+    ${game.authMethods.guest ? "ansekai_guest(client, done, NULL);" : 'ansekai_login(client, "player@example.com", "a good password", done, NULL);'}
+    ansekai_call(client, "data.set", "{\\"key\\":\\"hero\\",\\"value\\":{\\"level\\":3}}", done, NULL);
+    ansekai_upload_file(client, "saves/slot1.bin", "{\\"folder\\":\\"saves\\"}", done, NULL);
+
+    while (playing()) {
+        ansekai_poll(client); // The callbacks run here, on the thread of the game
+    }
+
+    ansekai_destroy(client);
+}`;
+
   const link = `curl -X POST https://$ANSEKAI_HOST:4443/api/link/session \\
   -H "Content-Type: application/json" \\
   -H "X-Ansekai-Key: ${game.apiKey}" \\
@@ -79,11 +110,21 @@ await ansekai.data.set("avatar", avatar.id);`;
       </section>
 
       <section className={styles.card}>
+        <h2>Native SDK</h2>
+        <p className={styles.hint}>
+          For games in C and C++, and any engine that can call C. It lives in SDKs/native and builds with CMake for Windows, macOS, Linux, Android and iOS. It reaches every connection a module can take: HTTP, WebSocket, WebTransport, TCP and UDP, and its TLS keeps the key safe from a quantum computer too. The bytes of files always go over HTTPS, every other call follows its module.
+        </p>
+        <pre className={styles.snippet}>
+          <code>{native}</code>
+        </pre>
+      </section>
+
+      <section className={styles.card}>
         <h2>{overTls ? "Any other game" : "Open a session"}</h2>
         <p className={styles.hint}>
           {overTls
-            ? "Engine SDKs aren't out yet, any game can call the API over HTTP."
-            : `Engine SDKs aren't out yet. This call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.${quantum ? " Open the ciphertext with your private key and join it to the key with HKDF-SHA256." : ""}`}
+            ? "Unity, Unreal and Godot plugins aren't out yet, the native SDK works inside them through C, and any game can call the API over HTTP."
+            : `Unity, Unreal and Godot plugins aren't out yet, the native SDK works inside them through C. Without it, this call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.${quantum ? " Open the ciphertext with your private key and join it to the key with HKDF-SHA256." : ""}`}
         </p>
         <pre className={styles.snippet}>
           <code>{overTls ? login : link}</code>

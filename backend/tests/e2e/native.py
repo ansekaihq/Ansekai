@@ -240,6 +240,43 @@ def test_native_tls():
     check(got == "X25519MLKEM768", f"WebTransport of the server agrees on X25519MLKEM768, got {got}")
 
 
+def test_native_files():
+    """Files of storage through the C API: bytes go over HTTP even when storage takes only a WebSocket and the game ships no Web SDK."""
+    files = program("files")
+
+    if not files:
+        return
+
+    owner = new_account("native.files@example.org")
+    game_id, game_key = native_game(owner, "Native Files")
+    certificate = server_environment["ANSEKAI_TLS_CERT"]
+
+    check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["native"]}, cookie=owner)[0] == 200, "the game ships only the native sdk")
+    check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["unity"]}, cookie=owner)[0] == 400, "an sdk that doesn't exist yet can't be turned on")
+    check(game_detail(owner, game_id)["sdks"] == ["native"], "the sdks of the game")
+
+    settings = {"gameId": game_id, "playerUploads": True, "maxFileSize": 10000000, "defaultAccess": "private", "maxFilesPerPlayer": 100}
+    check(call("POST", "/api/game/storage/settings", settings, cookie=owner)[0] == 200, "players upload")
+    module = {"gameId": game_id, "module": "storage", "mode": "websocket", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls", "exclusive": True}
+    check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, "storage takes only a websocket")
+
+    # Without the Web SDK an only connection refuses the other calls of storage over HTTP
+    status, _, body = call("POST", "/api/storage/list", {}, extra={"X-Ansekai-Key": game_key})
+    check(status == 403 and json.loads(body).get("error") == "wrong_connection", f"storage.list over http is refused: {status} {body}")
+
+    for url, email, ca in ((BASE, "native.files.http@example.com", "-"), (f"https://localhost:{TLS_PORT}", "native.files.tls@example.com", certificate)):
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([files, url, game_key, email, "a good password", ca, folder], capture_output=True, text=True, timeout=180)
+            output = (done.stdout + done.stderr).strip()
+
+        check(done.returncode == 0 and output.endswith("ok"), f"files over {url.split(':')[0]}: {output}")
+
+    # The docs have a page for the native SDK, the introduction points at it
+    status, _, text = call("GET", "/api/docs/page?slug=native-sdk")
+    check(status == 200 and "ansekai_upload_file" in text and "X25519MLKEM768" in text, f"the docs explain the native sdk, got {status}")
+    check("(native-sdk)" in call("GET", "/api/docs/page?slug=introduction")[2], "the introduction points at the native sdk")
+
+
 def test_native_siv():
     siv = program("siv")
 
