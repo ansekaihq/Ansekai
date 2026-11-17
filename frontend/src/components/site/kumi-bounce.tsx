@@ -10,8 +10,7 @@ import styles from "./kumi-preview.module.css";
 type Ball = { x: number; y: number; vx: number; vy: number; r: number; color: string };
 
 const width = 916;
-const height = 84;
-const floor = height - 10;
+const shortest = 84; // The room grows with its card, never below this
 const gravity = 700;
 const bounce = 0.72;
 const colors = ["#5b4bff", "#ff6b81", "#3fb67a", "#f2994a", "#3b8fd8", "#d65b97", "#8a63e8"];
@@ -27,11 +26,11 @@ function drop(): Ball[] {
   }));
 }
 
-function resting(): Ball[] {
+function resting(floor: number): Ball[] {
   return colors.map((color, index) => ({ x: 100 + index * 118, y: floor - 8, vx: 0, vy: 0, r: 8, color }));
 }
 
-function step(balls: Ball[], seconds: number) {
+function step(balls: Ball[], seconds: number, floor: number) {
   for (const ball of balls) {
     ball.vy += gravity * seconds;
     ball.x += ball.vx * seconds;
@@ -84,7 +83,31 @@ function step(balls: Ball[], seconds: number) {
 
 export function KumiBounce({ label }: { label: string }) {
   const host = useRef<SVGSVGElement>(null);
-  const [balls, setBalls] = useState<Ball[]>(resting);
+  const [height, setHeight] = useState(shortest);
+  const floor = useRef(shortest - 10);
+  const [balls, setBalls] = useState<Ball[]>(() => resting(shortest - 10));
+
+  // The room is as tall as the card leaves it, in the units of its width
+  useEffect(() => {
+    const element = host.current?.parentElement;
+
+    if (!element) {
+      return;
+    }
+
+    const watcher = new ResizeObserver(() => {
+      const box = element.getBoundingClientRect();
+      const next = Math.max(shortest, Math.round((width * box.height) / Math.max(box.width, 1)));
+
+      floor.current = next - 10;
+      setHeight(next);
+      setBalls((current) => current.map((ball) => ({ ...ball, y: Math.min(ball.y, next - 10 - ball.r) })));
+    });
+
+    watcher.observe(element);
+
+    return () => watcher.disconnect();
+  }, []);
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !host.current) {
@@ -104,7 +127,7 @@ export function KumiBounce({ label }: { label: string }) {
 
       // Fixed steps like a room at 120 ticks, so the bounces look the same on every screen
       for (let left = seconds; left > 0; left -= 1 / 120) {
-        step(world, Math.min(left, 1 / 120));
+        step(world, Math.min(left, 1 / 120), floor.current);
       }
 
       const moving = world.some((ball) => Math.abs(ball.vy) > 25 || Math.abs(ball.vx) > 12);
@@ -143,10 +166,10 @@ export function KumiBounce({ label }: { label: string }) {
 
   return (
     <svg ref={host} className={styles.stage} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
-      <line x1="8" x2={width - 8} y1={floor} y2={floor} stroke="#d9d3c7" strokeWidth="2.5" strokeLinecap="round" />
+      <line x1="8" x2={width - 8} y1={height - 10} y2={height - 10} stroke="#d9d3c7" strokeWidth="2.5" strokeLinecap="round" />
       {balls.map((ball, index) => (
         <g key={index}>
-          <ellipse cx={ball.x} cy={floor + 3} rx={ball.r * Math.max(0.35, 1 - (floor - ball.y) / 120)} ry="2" fill="rgba(23, 21, 31, 0.08)" />
+          <ellipse cx={ball.x} cy={height - 7} rx={ball.r * Math.max(0.35, 1 - (height - 10 - ball.y) / 160)} ry="2" fill="rgba(23, 21, 31, 0.08)" />
           <circle cx={ball.x} cy={ball.y} r={ball.r} fill={ball.color} />
           <circle cx={ball.x - ball.r * 0.35} cy={ball.y - ball.r * 0.35} r={ball.r * 0.28} fill="rgba(255, 255, 255, 0.45)" />
         </g>

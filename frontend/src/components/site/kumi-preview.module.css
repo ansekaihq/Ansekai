@@ -7,9 +7,8 @@
 
 .canvas,
 .code {
-  display: grid;
-  grid-template-rows: auto auto;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   gap: 0.7rem;
   margin: 0;
   padding: 1.1rem 1.2rem 1.2rem;
@@ -26,17 +25,25 @@
   text-transform: uppercase;
 }
 
-.canvas svg {
+.canvas > svg {
   width: 100%;
   height: auto;
   border-radius: 1.1rem;
   background: var(--page);
 }
 
-/* The room itself, a thin strip under its graph */
+/* The room itself under its graph, it takes the height the card has left */
 .live {
-  display: grid;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   gap: 0.35rem;
+  min-height: 0;
+}
+
+.live > div {
+  flex: 1;
+  min-height: 3.5rem;
 }
 
 .live span {
@@ -45,8 +52,9 @@
 }
 
 .stage {
+  display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   border-radius: 1.1rem;
   background: linear-gradient(180deg, #f6f3ee 0%, #efe9f9 100%);
 }
