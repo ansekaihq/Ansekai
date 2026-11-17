@@ -257,9 +257,7 @@ export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: 
         </svg>
         <div className={styles.live}>
           <span>{liveLabel}</span>
-          <div>
-            <KumiBounce label={liveLabel} />
-          </div>
+          <KumiBounce label={liveLabel} />
         </div>
       </figure>
 

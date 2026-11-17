@@ -32,18 +32,10 @@
   background: var(--page);
 }
 
-/* The room itself under its graph, it takes the height the card has left */
+/* The room itself, a thin strip under its graph */
 .live {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
+  display: grid;
   gap: 0.35rem;
-  min-height: 0;
-}
-
-.live > div {
-  flex: 1;
-  min-height: 3.5rem;
 }
 
 .live span {
@@ -54,7 +46,7 @@
 .stage {
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
   border-radius: 1.1rem;
   background: linear-gradient(180deg, #f6f3ee 0%, #efe9f9 100%);
 }
@@ -95,8 +87,14 @@
   }
 }
 
+/* The code card is as tall as the graph beside it, the rest of the code scrolls inside it */
+.code {
+  contain: size;
+}
+
 .code pre {
-  max-height: 24rem;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   margin: 0;
   padding: 1rem 1.1rem;
@@ -138,5 +136,14 @@
 @media (max-width: 960px) {
   .preview {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Under the graph nothing sets its height, the code shows a part and scrolls */
+  .code {
+    contain: none;
+  }
+
+  .code pre {
+    max-height: 22rem;
   }
 }
