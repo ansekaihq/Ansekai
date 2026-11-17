@@ -86,6 +86,7 @@ export async function request<Result>(
   call: RequestOptions,
   onProtocol?: (protocol: Protocol, browser: LiveProtocol[] | undefined) => void,
   onLane?: (lane: string) => void,
+  onFiles?: (road: string) => void,
   retried = false,
 ): Promise<Result> {
   await locate(options);
@@ -111,7 +112,7 @@ export async function request<Result>(
     });
   } catch (error) {
     if (!retried && (await forgetHome(options))) {
-      return request(options, path, call, onProtocol, onLane, true);
+      return request(options, path, call, onProtocol, onLane, onFiles, true);
     }
 
     throw new AnsekaiError(error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network_error");
@@ -129,13 +130,20 @@ export async function request<Result>(
     onLane?.(lane);
   }
 
+  // A call of storage says where the bytes of its files go
+  const files = response.headers.get("X-Ansekai-Files");
+
+  if (files) {
+    onFiles?.(files);
+  }
+
   const body = (await response.json().catch(() => null)) as { error?: string; retryAfter?: number; home?: string } | null;
 
   // The game lives on another server, the call goes there once
   if (response.status === 421 && body?.home && !retried) {
     await moveHome(options, body.home);
 
-    return request(options, path, call, onProtocol, onLane, true);
+    return request(options, path, call, onProtocol, onLane, onFiles, true);
   }
 
   if (!response.ok) {

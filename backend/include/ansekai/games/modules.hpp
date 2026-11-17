@@ -60,6 +60,9 @@ namespace ansekai::games
     // Check a connection mode
     bool known_mode(std::string_view mode);
 
+    // Files stream, so storage takes no TCP or UDP: their packets carry calls, and its bytes would need another road anyway
+    bool allowed_mode(std::string_view module, std::string_view mode);
+
     // Check a delivery guarantee that a module can ask for
     bool allowed_delivery(std::string_view module, std::string_view delivery);
 

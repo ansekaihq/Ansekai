@@ -23,6 +23,9 @@ namespace ansekai::storage
     std::expected<std::shared_ptr<http::Exchange>, http::Response> open_tunnel(std::string_view head, const std::string &peer, bool secure, http::StreamContext context,
                                                                              uint64_t &body_size);
 
+    // Where the bytes of files of a game client go, from the settings and the connection of its module
+    std::string file_road(const players::GameAccess &access);
+
     // Run a call of a game client, a public file answers without a player
     http::Response client_call(const players::GameAccess &access, std::string_view method, const nlohmann::json &params, std::string_view token);
 

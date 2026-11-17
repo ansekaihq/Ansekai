@@ -132,7 +132,7 @@ export function openSocket(http: HttpOptions, module: string): Promise<Transport
 }
 
 // One file on a WebSocket of its own: the head as text, the bytes of an upload in binary messages, then the answer and the bytes of a download
-function moveFile(http: HttpOptions, head: FileHead, body: Blob | null, move: FileMove): Promise<FileReply> {
+export function moveFile(http: HttpOptions, head: FileHead, body: Blob | null, move: FileMove): Promise<FileReply> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(`${http.url.replace(/^http/, "ws")}/api/socket/file`);
     const received: Uint8Array[] = [];

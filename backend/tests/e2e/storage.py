@@ -358,15 +358,45 @@ def test_file_tunnels():
 
     check(closed, "more bytes than the head said close the socket")
 
+    # Where the bytes go: auto follows the connection of storage, TCP takes WebSockets and UDP WebTransport, the panel can name any road
+    def files_road(mode, road=None):
+        module = {"gameId": game_id, "module": "storage", "mode": mode, "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+        check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, f"storage on {mode}")
+        check(call("POST", "/api/game/storage/settings", {**settings, **({"fileRoad": road} if road else {})}, cookie=owner)[0] == 200, f"files on {road or 'auto'}")
+        _, headers, _ = call("POST", "/api/storage/list", {}, extra={"X-Ansekai-Key": game_key, "Authorization": f"Bearer {token}"})
+        reply = FileSocketCall(game_key, token)
+        return headers.get("X-Ansekai-Files"), reply
+
+    def FileSocketCall(key, player):
+        connection = Socket(key, module="storage")
+        answer = connection.call("storage.list", {}, player)
+        connection.socket.close()
+        return answer.get("files")
+
+    for mode, road, expected in (("http", None, "http"), ("websocket", None, "websocket"), ("webtransport", None, "webtransport"), ("websocket", "http", "http"),
+                                 ("http", "webtransport", "webtransport")):
+        got = files_road(mode, road)
+        check(got == (expected, expected), f"storage on {mode} with {road or 'auto'} sends files on {expected}, got {got}")
+
+    check(call("POST", "/api/game/storage/settings", {**settings, "fileRoad": "udp"}, cookie=owner)[0] == 400, "files can't take a road that doesn't stream")
+
+    # Storage streams, so it takes no TCP or UDP, every other module still does
+    for mode in ("tcp", "udp"):
+        module = {"gameId": game_id, "module": "storage", "mode": mode, "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+        check(call("POST", "/api/game/module", module, cookie=owner)[0] == 400, f"storage refuses {mode}")
+        check(call("POST", "/api/game/module", {**module, "module": "data"}, cookie=owner)[0] == 200, f"data still takes {mode}")
+
     # The Web SDK follows storage to the WebSocket, its bytes go there too
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk_files.mjs")
     built = os.path.join(os.path.dirname(script), "..", "..", "..", "SDKs", "web", "dist", "index.js")
-    module = {"gameId": game_id, "module": "storage", "mode": "websocket", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
-    check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, "storage on a websocket")
-
     if shutil.which("node") and os.path.exists(built):
-        run = subprocess.run(["node", script, BASE, game_key, "tunnel.sdk@example.com"], capture_output=True, text=True, timeout=120)
-        check(run.returncode == 0 and run.stdout.strip().endswith("ok"), f"the Web SDK moves files on the WebSocket, got {(run.stdout + run.stderr)[-1500:]}")
+        # Storage on a WebSocket, then storage on HTTP with its files sent to WebSockets by the panel: the calls stay where they are, the bytes move
+        for mode, road, email in (("websocket", None, "tunnel.sdk@example.com"), ("http", "websocket", "tunnel.sdk.road@example.com")):
+            files_road(mode, road)
+            run = subprocess.run(["node", script, BASE, game_key, email, mode], capture_output=True, text=True, timeout=120)
+            check(run.returncode == 0 and run.stdout.strip().endswith("ok"), f"the Web SDK moves files on the WebSocket with storage on {mode}, got {(run.stdout + run.stderr)[-1500:]}")
+
+        files_road("websocket")
     else:
         print("skipped files of the Web SDK: no node or no SDKs/web/dist")
 

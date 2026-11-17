@@ -34,6 +34,7 @@ namespace ansekai::storage
         int64_t max_file_size = 10 * 1000 * 1000;
         std::string default_access = "private";
         int max_files_per_player = 100;
+        std::string file_road = "auto"; // Where the bytes go: auto follows the connection of the module, or http, websocket, webtransport
     };
 
     struct File
@@ -109,6 +110,10 @@ namespace ansekai::storage
 
     // Read the settings of the module, values out of range fall back to the defaults
     Settings parse_settings(const std::string &settings);
+
+    // Where the bytes of files go: auto takes the connection of storage, which is HTTP, a WebSocket or WebTransport
+    bool known_file_road(std::string_view road);
+    std::string file_road(const Settings &settings, std::string_view mode);
 
     // Get the biggest file the game takes, the smaller of its setting and its plan
     int64_t max_file_size(db::Database &database, const std::string &game_id, const Settings &settings);

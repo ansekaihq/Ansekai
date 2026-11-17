@@ -293,7 +293,7 @@ namespace
     Response with_cors(Response response)
     {
         response.headers.emplace_back("Access-Control-Allow-Origin", "*");
-        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Ansekai-Protocol, X-Ansekai-Browser, X-Ansekai-Lane, ETag, Content-Range, Content-Disposition, Accept-Ranges");
+        response.headers.emplace_back("Access-Control-Expose-Headers", "Retry-After, X-Ansekai-Protocol, X-Ansekai-Browser, X-Ansekai-Lane, X-Ansekai-Files, ETag, Content-Range, Content-Disposition, Accept-Ranges");
 
         return response;
     }
@@ -324,6 +324,22 @@ namespace
         return list;
     }
 
+
+    // Every connection reaches every module, a client on another one hears where the module wants it
+        Response with_protocol(Response response, const GameAccess &access)
+    {
+        if (access.mode != "http")
+        {
+            response.headers.emplace_back("X-Ansekai-Protocol", access.mode);
+        }
+
+        if (over_link(access))
+        {
+            response.headers.emplace_back("X-Ansekai-Browser", browser_list(access));
+        }
+
+        return response;
+    }
 
     // Asked before anything costly, a flood must not reach the password hash
     // The Web SDK starts every client on HTTP, so a game that ships it can't close HTTP, and browsers keep what they take for TCP or UDP
@@ -608,8 +624,9 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
     std::string protocol;
     std::vector<std::string> browser;
     std::string lane;
+    std::string files; // Where the bytes of files go, said with every call of storage
 
-    auto reply = [&protocol, &browser, &lane](const Response &response)
+    auto reply = [&protocol, &browser, &lane, &files](const Response &response)
     {
         json answer = {{"status", response.status}, {"body", json::parse(response.body)}};
 
@@ -627,6 +644,11 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
         if (!lane.empty())
         {
             answer["lane"] = lane;
+        }
+
+        if (!files.empty())
+        {
+            answer["files"] = files;
         }
 
         return answer.dump();
@@ -715,6 +737,7 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
 
         if (storage_call)
         {
+            files = ansekai::storage::file_road(*access);
             return reply(ansekai::storage::client_call(*access, method, values, token));
         }
 
@@ -816,22 +839,4 @@ std::string ansekai::players::socket_message(const std::string &game_id, std::st
     json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
 
     return R"({"id":)" + id.dump() + R"(,"reply":)" + ansekai::players::link_call(game_id, transport, ip, channel, message) + "}";
-}
-
-/**
- * Tell a client on another connection where the module wants it
- */
-Response ansekai::players::with_protocol(Response response, const GameAccess &access)
-{
-    if (access.mode != "http")
-    {
-        response.headers.emplace_back("X-Ansekai-Protocol", access.mode);
-    }
-
-    if (over_link(access))
-    {
-        response.headers.emplace_back("X-Ansekai-Browser", browser_list(access));
-    }
-
-    return response;
 }

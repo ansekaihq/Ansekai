@@ -236,12 +236,33 @@ Settings ansekai::storage::parse_settings(const std::string &text)
         settings.default_access = field->get<std::string>();
     }
 
+    if (auto field = value.find("fileRoad"); field != value.end() && field->is_string() && known_file_road(field->get<std::string>()))
+    {
+        settings.file_road = field->get<std::string>();
+    }
+
     if (auto field = value.find("maxFilesPerPlayer"); field != value.end() && field->is_number_integer() && field->get<int64_t>() >= 1 && field->get<int64_t>() <= kMaxFilesPerPlayer)
     {
         settings.max_files_per_player = field->get<int>();
     }
 
     return settings;
+}
+
+/**
+ * Know a road of files
+ */
+bool ansekai::storage::known_file_road(std::string_view road)
+{
+    return road == "auto" || road == "http" || road == "websocket" || road == "webtransport";
+}
+
+/**
+ * Where the bytes of files go
+ */
+std::string ansekai::storage::file_road(const Settings &settings, std::string_view mode)
+{
+    return settings.file_road != "auto" ? settings.file_road : std::string(mode);
 }
 
 /**

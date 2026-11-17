@@ -116,6 +116,7 @@ export class Ansekai {
   // Close the connections that stay open, Node can then leave
   close() {
     this.realtime.close();
+    this.storage.close();
     this.connection.close();
   }
 }

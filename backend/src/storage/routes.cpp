@@ -56,6 +56,13 @@ constexpr int64_t kMaxSettingFileSize = 5ll * 1000 * 1000 * 1000;
 
 namespace
 {
+    // An answer to a game client says where its module wants it and where the bytes of its files go
+    Response named(Response response, const GameAccess &access)
+    {
+        response.headers.emplace_back("X-Ansekai-Files", ansekai::storage::file_road(access));
+        return ansekai::players::name_protocol(std::move(response), access);
+    }
+
     struct Range
     {
         uint64_t offset = 0;
@@ -247,10 +254,10 @@ namespace
 
         if (Response stop = ansekai::players::check_gate(*access, request.peer); stop.status != 0)
         {
-            return ansekai::players::name_protocol(std::move(stop), *access);
+            return named(std::move(stop), *access);
         }
 
-        return ansekai::players::name_protocol(ansekai::storage::client_call(*access, method, params, ansekai::players::request_token(request)), *access);
+        return named(ansekai::storage::client_call(*access, method, params, ansekai::players::request_token(request)), *access);
     }
 
     std::optional<Range> parse_range(std::string_view header, uint64_t size, bool &invalid)
@@ -587,7 +594,7 @@ namespace
 
         void finish(std::function<void(Response)> answer) override
         {
-            inner_->finish([answer = std::move(answer), access = access_](Response response) { answer(ansekai::players::with_protocol(std::move(response), access)); });
+            inner_->finish([answer = std::move(answer), access = access_](Response response) { answer(named(std::move(response), access)); });
         }
 
         void read(std::function<void(std::string_view)> piece) override
@@ -977,15 +984,16 @@ namespace
         auto size = body.find("maxFileSize");
         auto count = body.find("maxFilesPerPlayer");
         std::string access = text_field(body, "defaultAccess");
+        std::string road = body.contains("fileRoad") ? text_field(body, "fileRoad") : "auto";
 
-        if (uploads == body.end() || !uploads->is_boolean() || size == body.end() || !size->is_number_integer() || size->get<int64_t>() < 1000 ||
+        if (!ansekai::storage::known_file_road(road) || uploads == body.end() || !uploads->is_boolean() || size == body.end() || !size->is_number_integer() || size->get<int64_t>() < 1000 ||
             size->get<int64_t>() > kMaxSettingFileSize || count == body.end() || !count->is_number_integer() || count->get<int64_t>() < 1 ||
             count->get<int64_t>() > 10000 || !ansekai::storage::known_access(access))
         {
             return error_response(400, "invalid_settings");
         }
 
-        json settings = {{"playerUploads", *uploads}, {"maxFileSize", *size}, {"defaultAccess", access}, {"maxFilesPerPlayer", *count}};
+        json settings = {{"playerUploads", *uploads}, {"maxFileSize", *size}, {"defaultAccess", access}, {"maxFilesPerPlayer", *count}, {"fileRoad", road}};
         std::string game = text_field(body, "gameId");
 
         if (!is_uuid(game) || !ansekai::games::set_module_settings(ansekai::db::thread_connection(), user->id, game, "storage", settings.dump()))
@@ -1345,4 +1353,12 @@ void ansekai::storage::add_routes(Router &router)
     router.add("POST", "/api/game/storage/url", [](const Request &request)
                { return panel_change(request, [](const auto &, const File &file, const json &body)
                                      { return url_json(file, body); }); }, RouteMode::Blocking);
+}
+
+/**
+ * Where the bytes of files of a game client go
+ */
+std::string ansekai::storage::file_road(const GameAccess &access)
+{
+    return file_road(parse_settings(access.settings), access.mode);
 }

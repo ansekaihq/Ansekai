@@ -329,7 +329,7 @@ namespace
             return error_response(400, "invalid_module");
         }
 
-        if (!ansekai::games::known_mode(mode))
+        if (!ansekai::games::allowed_mode(module, mode))
         {
             return error_response(400, "invalid_mode");
         }

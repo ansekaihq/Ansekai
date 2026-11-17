@@ -8,11 +8,12 @@ export const moduleGroups = [
 ] as const;
 
 // The menu of a game, every new module adds a line here
-export const gameModules: { id: string; label: string; path: string; group: (typeof moduleGroups)[number]["id"]; deliveries: ModuleDelivery[] }[] = [
+// A module that streams, like the bytes of files, takes no TCP or UDP
+export const gameModules: { id: string; label: string; path: string; group: (typeof moduleGroups)[number]["id"]; deliveries: ModuleDelivery[]; streams?: boolean }[] = [
   { id: "auth", label: "Authentication", path: "/auth", group: "auth", deliveries: ["reliable", "reliable_unordered"] },
   { id: "data", label: "Player Data", path: "/data", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
   { id: "realtime", label: "Realtime Database", path: "/realtime", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
-  { id: "storage", label: "Files", path: "/storage", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "storage", label: "Files", path: "/storage", group: "storage", deliveries: ["reliable", "reliable_unordered"], streams: true },
   { id: "cache", label: "Cache", path: "/cache", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
   { id: "plugins", label: "Plugins", path: "/plugins", group: "server", deliveries: ["reliable", "reliable_unordered"] },
   { id: "loops", label: "Loops", path: "/loops", group: "server", deliveries: [] },

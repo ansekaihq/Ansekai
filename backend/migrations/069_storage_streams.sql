@@ -1,0 +1,6 @@
+-- Storage takes no TCP or UDP: its files stream, a game on them moves to the road a file would take anyway
+UPDATE game_modules SET mode = CASE mode WHEN 'tcp' THEN 'websocket' ELSE 'webtransport' END WHERE module = 'storage' AND mode IN ('tcp', 'udp');
+
+UPDATE docs SET body = replace(body, $old$On HTTP, TCP and UDP the bytes go over HTTP, and the first file of a new client goes there too, its answer moves the next ones. A road that breaks hands the file to HTTP.$old$, $new$On HTTP they go over HTTP, and so does the first file of a new client, its answer moves the next ones. The Files tab of the panel can send them on another road than the calls. Storage takes no TCP or UDP. A road that breaks hands the file to HTTP.$new$) WHERE slug = 'web-sdk';
+
+UPDATE docs SET body = replace(body, $old$On HTTP, TCP and UDP the bytes go over HTTPS, and so does the first file before a call of storage named the road, its answer moves the next ones.$old$, $new$On HTTP the bytes go over HTTPS, and so does the first file before a call of storage named the road, its answer moves the next ones. The Files tab of the panel can send them on another road than the calls, WebTransport then takes a session of its own for files. Storage takes no TCP or UDP.$new$) WHERE slug = 'native-sdk';

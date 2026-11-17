@@ -41,6 +41,7 @@ export function ModuleSettings({ gameId, module, config, webSdk, extra }: Module
   const allowed = gameModules.find((item) => item.id === module)?.deliveries ?? [];
   const overTls = selected.mode === "http" || selected.mode === "websocket" || selected.mode === "webtransport";
   const overLink = selected.mode === "tcp" || selected.mode === "udp";
+  const streams = gameModules.find((item) => item.id === module)?.streams ?? false;
   const browser = selected.browser ?? ["webtransport", "websocket"];
 
   // One of them stays on, with both a browser tries WebTransport first
@@ -143,7 +144,7 @@ export function ModuleSettings({ gameId, module, config, webSdk, extra }: Module
             <p className={styles.hint}>Where this module wants its clients.</p>
 
             <div className={`${styles.choices} ${styles.modeChoices}`} role="radiogroup" aria-label="Connection">
-              {modes.map((item) => (
+              {modes.filter((item) => !streams || (item.id !== "tcp" && item.id !== "udp")).map((item) => (
                 <button key={item.id} type="button" role="radio" aria-checked={item.id === selected.mode} onClick={() => item.id !== selected.mode && save({ mode: item.id })}>
                   <b>{item.label}</b>
                   <small>{item.text}</small>

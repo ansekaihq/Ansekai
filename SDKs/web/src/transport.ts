@@ -18,7 +18,15 @@ export type Answer = {
   protocol?: Protocol; // The connection that the module wants, set when this one is the wrong one
   browser?: LiveProtocol[]; // What a browser takes when that is TCP or UDP, in the order it tries them
   lane?: string; // The call has a road of its own, set by the server
+  files?: FileRoad; // Where the bytes of files go, said by every call of storage
 };
+
+// The road of the bytes of files: the server picks it from the connection of storage, the panel can name another
+export type FileRoad = "http" | "websocket" | "webtransport";
+
+function fileRoad(value: unknown): FileRoad | undefined {
+  return value === "http" || value === "websocket" || value === "webtransport" ? value : undefined;
+}
 
 
 // What a connection that stays open tells its owner
@@ -49,7 +57,8 @@ export type Transport = {
 
 // What the server answers on a connection that stays open
 export function toAnswer(text: string): Answer {
-  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Protocol; browser?: unknown; lane?: string };
+  const answer = JSON.parse(text) as { status: number; body: { error?: string; retryAfter?: number }; protocol?: Protocol; browser?: unknown; lane?: string; files?: unknown };
+  const files = fileRoad(answer.files);
   const browser = browserModes(answer.browser);
 
   if (answer.status >= 400) {
@@ -70,7 +79,7 @@ export function toAnswer(text: string): Answer {
     throw error;
   }
 
-  return { body: answer.body, ...(answer.protocol ? { protocol: answer.protocol } : {}), ...(browser ? { browser } : {}), ...(answer.lane ? { lane: answer.lane } : {}) };
+  return { body: answer.body, ...(answer.protocol ? { protocol: answer.protocol } : {}), ...(browser ? { browser } : {}), ...(answer.lane ? { lane: answer.lane } : {}), ...(files ? { files } : {}) };
 }
 
 type Route = { path: string; verb: "GET" | "POST" };
@@ -118,6 +127,7 @@ export function httpTransport(options: HttpOptions): Transport {
       let protocol: Protocol | undefined;
       let browser: LiveProtocol[] | undefined;
       let lane: string | undefined;
+      let files: FileRoad | undefined;
 
       try {
         const body = await request<unknown>(
@@ -131,9 +141,12 @@ export function httpTransport(options: HttpOptions): Transport {
           (value) => {
             lane = value;
           },
+          (value) => {
+            files = fileRoad(value);
+          },
         );
 
-        return { body, ...(protocol ? { protocol } : {}), ...(browser ? { browser } : {}), ...(lane ? { lane } : {}) };
+        return { body, ...(protocol ? { protocol } : {}), ...(browser ? { browser } : {}), ...(lane ? { lane } : {}), ...(files ? { files } : {}) };
       } catch (error) {
         if (error instanceof AnsekaiError && protocol) {
           error.protocol = protocol;
@@ -176,6 +189,7 @@ export class Connection {
   private readonly open: Opener;
   private readonly reachable: readonly LiveProtocol[];
   private readonly lanes = new Map<string, Lane>();
+  private readonly fileRoads = new Map<string, FileRoad>();
 
   // A browser only reaches WebSocket, the other wishes stay wishes
   constructor(http: Transport, open: Opener, reachable: readonly LiveProtocol[]) {
@@ -205,6 +219,10 @@ export class Connection {
 
     try {
       const answer = await lane.active.send(call);
+
+      if (answer.files) {
+        this.fileRoads.set(module, answer.files);
+      }
 
       // The road that the server named is the one whose wish this answer carries
       call.onLane?.(answer.lane ?? null);
@@ -246,6 +264,19 @@ export class Connection {
   // An answer that came another way, like the bytes of a file over HTTP, still says where the module wants to be
   hint(module: string, protocol: Protocol, browser?: LiveProtocol[]) {
     this.follow(this.lane(module), module, protocol, browser);
+  }
+
+  // Where the bytes of the files of a module go, unknown until a call of it answered
+  fileRoadOf(module: string): FileRoad | undefined {
+    return this.fileRoads.get(module);
+  }
+
+  setFileRoad(module: string, road: string | null) {
+    const known = fileRoad(road);
+
+    if (known) {
+      this.fileRoads.set(module, known);
+    }
   }
 
   // Put a module on a connection that hears changes, it stays there until release

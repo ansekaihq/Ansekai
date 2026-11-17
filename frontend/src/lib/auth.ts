@@ -81,11 +81,15 @@ export type RealtimeSettings = {
 
 export type StorageAccess = "private" | "players" | "public";
 
+// The road of the bytes of files, auto picks it from the connection of storage
+export type FileRoad = "auto" | "http" | "websocket" | "webtransport";
+
 export type StorageSettings = {
   playerUploads?: boolean;
   maxFileSize?: number;
   defaultAccess?: StorageAccess;
   maxFilesPerPlayer?: number;
+  fileRoad?: FileRoad; // Where the bytes of files go, auto follows the connection of the module
 };
 
 export type GameDetail = Game & {

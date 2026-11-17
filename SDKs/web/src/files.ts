@@ -1,7 +1,9 @@
 import type { Auth } from "./auth.js";
 import { AnsekaiError } from "./errors.js";
 import { browserModes, locate, moveHome, type HttpOptions } from "./http.js";
-import { fileError, type Connection, type FileHead, type FileReply, type Protocol } from "./transport.js";
+import { fileError, type Connection, type FileHead, type FileReply, type Protocol, type Transport } from "./transport.js";
+import { openModules, webTransportAvailable } from "./webtransport.js";
+import { moveFile } from "./websocket.js";
 
 export type FileAccess = "private" | "players" | "public";
 
@@ -42,6 +44,8 @@ export class Storage {
   private readonly http: HttpOptions;
   private readonly auth: Auth;
   private readonly connection: Connection;
+  private files: Promise<Transport> | null = null;
+  private noWebTransport = false; // The network let no QUIC through, files take the WebSocket from then on
 
   constructor(http: HttpOptions, auth: Auth, connection: Connection) {
     this.http = http;
@@ -140,34 +144,69 @@ export class Storage {
     return `${this.http.url}/api/storage/file?${new URLSearchParams({ id, key: this.http.gameKey })}`;
   }
 
-  // A file on the road of the module when it has one for files, null means that HTTP takes it
-  // A road that breaks gives the file to HTTP, an answer of the server stands
+  // A file on the road the server named for files, null means that HTTP takes it
+  // WebTransport has the WebSocket behind it, a road that breaks gives the file to the next one, an answer of the server stands
   private async overRoad(head: FileHead, body: Blob | null, signal: AbortSignal | undefined): Promise<FileReply | null> {
-    const road = await this.connection.transportOf("storage");
+    const lane = await this.connection.transportOf("storage");
+    const road = this.connection.fileRoadOf("storage") ?? (lane.file ? lane.protocol : "http");
+    const tries: (() => Promise<FileReply>)[] = [];
 
-    if (!road.file) {
-      return null;
+    if (road === "webtransport" && lane.protocol === "webtransport" && lane.file) {
+      tries.push(() => lane.file!(head, body, { signal }));
+    } else if (road === "webtransport" && webTransportAvailable() && !this.noWebTransport) {
+      tries.push(async () => (await this.session()).file!(head, body, { signal }));
     }
 
-    let reply: FileReply;
+    if ((road === "webtransport" || road === "websocket") && "WebSocket" in globalThis) {
+      tries.push(() => moveFile(this.http, head, body, { signal }));
+    }
 
-    try {
-      reply = await road.file(head, body, { signal });
-    } catch (error) {
-      if (error instanceof AnsekaiError && (error.code === "aborted" || error.status !== 0)) {
-        throw error;
+    for (const attempt of tries) {
+      let reply: FileReply;
+
+      try {
+        reply = await attempt();
+      } catch (error) {
+        if (error instanceof AnsekaiError && (error.code === "aborted" || error.status !== 0)) {
+          throw error;
+        }
+
+        continue;
       }
 
-      return null;
+      const failed = fileError(reply);
+
+      if (failed) {
+        throw failed;
+      }
+
+      return reply;
     }
 
-    const failed = fileError(reply);
+    return null;
+  }
 
-    if (failed) {
-      throw failed;
-    }
+  // A session of WebTransport for files alone, when storage is on another connection, one that broke is opened again next time
+  private session(): Promise<Transport> {
+    this.files ??= openModules(this.http, "storage").then(
+      (transport) => {
+        transport.listen?.({ push: () => {}, lost: () => (this.files = null) });
+        return transport;
+      },
+      (error: unknown) => {
+        this.files = null;
+        this.noWebTransport = true;
+        throw error;
+      },
+    );
 
-    return reply;
+    return this.files;
+  }
+
+  // Close the session of files
+  close() {
+    void this.files?.then((transport) => transport.close()).catch(() => {});
+    this.files = null;
   }
 
   private async send(query: URLSearchParams, body: FileBody, contentType: string | undefined, signal: AbortSignal | undefined, fields: Record<string, string | undefined>): Promise<StoredFile> {
@@ -223,7 +262,9 @@ export class Storage {
       throw new AnsekaiError(error instanceof DOMException && error.name === "AbortError" ? "aborted" : "network_error");
     }
 
-    // The bytes went over HTTP, the answer still says where the module wants them next time
+    // The bytes went over HTTP, the answer still says where the module and its files want to be next time
+    this.connection.setFileRoad("storage", response.headers.get("X-Ansekai-Files"));
+
     const protocol = response.headers.get("X-Ansekai-Protocol");
 
     if (protocol) {

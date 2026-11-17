@@ -1,11 +1,11 @@
 // The Web SDK moves files on the road of the storage module, run by storage.py against a real server
-// node sdk_files.mjs <url> <game key> <email>
+// node sdk_files.mjs <url> <game key> <email> <protocol of storage>
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 
 import { createClient, memoryStorage } from "../../../SDKs/web/dist/index.js";
 
-const [url, gameKey, email] = process.argv.slice(2);
+const [url, gameKey, email, lane = "websocket"] = process.argv.slice(2);
 const overHttp = [];
 
 // Every request that goes over HTTP is written down, the bytes of a file on a road of their own never show up here
@@ -18,16 +18,16 @@ const ansekai = createClient({ url, gameKey, storage: memoryStorage(), fetch });
 
 await ansekai.auth.register(email, "a good password");
 
-// The first upload goes over HTTP, its answer names the WebSocket and the next ones go there
+// The first upload goes over HTTP, its answer names the road of files and the next ones go there
 const small = await ansekai.storage.upload("hello", { name: "first.txt" });
 
 assert.ok(overHttp.includes("/api/storage/upload"), "the first upload goes over HTTP");
 
-for (let round = 0; round < 50 && ansekai.protocolOf("storage") !== "websocket"; round++) {
+for (let round = 0; round < 50 && ansekai.protocolOf("storage") !== lane; round++) {
   await new Promise((wait) => setTimeout(wait, 50));
 }
 
-assert.equal(ansekai.protocolOf("storage"), "websocket", "storage moved to the WebSocket");
+assert.equal(ansekai.protocolOf("storage"), lane, `storage is on ${lane}`);
 overHttp.length = 0;
 
 const data = crypto.randomBytes(3 * 1024 * 1024 + 7);

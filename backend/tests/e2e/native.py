@@ -268,11 +268,14 @@ def test_native_files():
     check(give_plan(owner, "live") == 200, "plan for WebTransport")
 
     # Over HTTP, then on a WebSocket of their own, then on streams of WebTransport, storage asks for each in turn
-    for mode, url, email, ca in (("http", BASE, "native.files.http@example.com", "-"), ("http", secure, "native.files.tls@example.com", certificate),
-                                 ("websocket", BASE, "native.files.ws@example.com", "-"), ("websocket", secure, "native.files.wss@example.com", certificate),
-                                 ("webtransport", secure, "native.files.wt@example.com", certificate)):
+    # The panel can send files on another road than the calls: WebTransport then takes a session of its own for files
+    for mode, road, url, email, ca in (("http", None, BASE, "native.files.http@example.com", "-"), ("http", None, secure, "native.files.tls@example.com", certificate),
+                                       ("websocket", None, BASE, "native.files.ws@example.com", "-"), ("websocket", None, secure, "native.files.wss@example.com", certificate),
+                                       ("webtransport", None, secure, "native.files.wt@example.com", certificate), ("http", "webtransport", secure, "native.files.own@example.com", certificate),
+                                       ("http", "websocket", BASE, "native.files.road@example.com", "-"), ("websocket", "http", BASE, "native.files.back@example.com", "-")):
         module["mode"] = mode
         check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, f"storage takes {mode}")
+        check(call("POST", "/api/game/storage/settings", {**settings, **({"fileRoad": road} if road else {})}, cookie=owner)[0] == 200, f"files on {road or 'auto'}")
 
         with tempfile.TemporaryDirectory() as folder:
             done = subprocess.run([files, url, game_key, email, "a good password", ca, folder, mode], capture_output=True, text=True, timeout=180)

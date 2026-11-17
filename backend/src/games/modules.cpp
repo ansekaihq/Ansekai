@@ -106,6 +106,14 @@ bool ansekai::games::known_mode(std::string_view mode)
 }
 
 /**
+ * Check a connection for a module
+ */
+bool ansekai::games::allowed_mode(std::string_view module, std::string_view mode)
+{
+    return known_mode(mode) && (module != "storage" || (mode != "tcp" && mode != "udp"));
+}
+
+/**
  * Check an encryption method
  */
 bool ansekai::games::known_encryption(std::string_view encryption)
