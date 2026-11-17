@@ -1,90 +1,128 @@
 import { compile } from "@/lib/kumi/compile";
 import type { Graph } from "@/lib/kumi/graph";
 
+import { KumiBounce } from "./kumi-bounce";
 import styles from "./kumi-preview.module.css";
 
 // A real graph drawn the way the editor draws it, and beside it the Luau the compiler of Kumi writes from that same graph
 
 type PinLook = { id: string; label: string; color: string };
-type Card = { id: string; title: string; dot: string; x: number; y: number; width: number; inputs: PinLook[]; outputs: PinLook[]; symbol?: string; event?: boolean };
+type Card = { id: string; title: string; dot: string; x: number; y: number; width: number; inputs: PinLook[]; outputs: PinLook[]; symbol?: string };
 
 const ink = "#3a3644";
-const pink = "#d65b97";
-const violet = "#8a63e8";
-const grey = "#a8a3b3";
 const blue = "#3b8fd8";
+const pink = "#d65b97";
+const grey = "#a8a3b3";
+const world = "#c45f9e";
+const body = "#e08cc0";
+const gold = "#d9a400";
+const physics = "#ef7d3c";
 
+// The tick of a room of Box2D: step the world, then tell the players where the ball is
 const cards: Card[] = [
   {
-    id: "call",
-    title: "On call",
+    id: "tick",
+    title: "On tick",
     dot: "#ff6b81",
     x: 16,
-    y: 24,
+    y: 20,
     width: 150,
-    event: true,
     inputs: [],
     outputs: [
       { id: "next", label: "", color: ink },
-      { id: "player", label: "Player", color: pink },
-      { id: "params", label: "Params", color: violet },
+      { id: "seconds", label: "Seconds", color: blue },
     ],
   },
   {
-    id: "get",
-    title: "Get data",
-    dot: "#1fb5a8",
-    x: 214,
-    y: 24,
-    width: 156,
+    id: "step",
+    title: "Step",
+    dot: physics,
+    x: 220,
+    y: 20,
+    width: 150,
     inputs: [
       { id: "run", label: "", color: ink },
-      { id: "player", label: "Player", color: pink },
-      { id: "key", label: "Key  coins", color: pink },
+      { id: "world", label: "World", color: world },
+      { id: "seconds", label: "Seconds", color: blue },
     ],
-    outputs: [
-      { id: "next", label: "", color: ink },
-      { id: "result", label: "Value", color: grey },
-    ],
+    outputs: [{ id: "next", label: "", color: ink }],
   },
-  { id: "add", title: "Add", dot: blue, x: 250, y: 196, width: 120, symbol: "+", inputs: [{ id: "a", label: "A", color: blue }, { id: "b", label: "B  5", color: blue }], outputs: [{ id: "result", label: "", color: blue }] },
   {
-    id: "set",
-    title: "Set data",
-    dot: "#1fb5a8",
-    x: 418,
-    y: 24,
-    width: 156,
+    id: "state",
+    title: "Set state",
+    dot: "#3b7cff",
+    x: 424,
+    y: 20,
+    width: 150,
     inputs: [
       { id: "run", label: "", color: ink },
-      { id: "player", label: "Player", color: pink },
-      { id: "key", label: "Key  coins", color: pink },
+      { id: "key", label: "Key  ball", color: pink },
       { id: "value", label: "Value", color: grey },
     ],
     outputs: [{ id: "next", label: "", color: ink }],
   },
+  { id: "getWorld", title: "Get world", dot: "#f2994a", x: 40, y: 168, width: 130, inputs: [], outputs: [{ id: "value", label: "", color: world }] },
+  { id: "getBall", title: "Get ball", dot: "#f2994a", x: 168, y: 196, width: 120, inputs: [], outputs: [{ id: "value", label: "", color: body }] },
+  {
+    id: "at",
+    title: "Position",
+    dot: physics,
+    x: 322,
+    y: 168,
+    width: 130,
+    inputs: [{ id: "body", label: "Body", color: body }],
+    outputs: [{ id: "value", label: "", color: gold }],
+  },
 ];
 
 const wires: [string, string, string, string][] = [
-  ["call", "next", "get", "run"],
-  ["get", "next", "set", "run"],
-  ["call", "player", "get", "player"],
-  ["call", "player", "set", "player"],
-  ["get", "result", "add", "a"],
-  ["add", "result", "set", "value"],
+  ["tick", "next", "step", "run"],
+  ["step", "next", "state", "run"],
+  ["tick", "seconds", "step", "seconds"],
+  ["getWorld", "value", "step", "world"],
+  ["getBall", "value", "at", "body"],
+  ["at", "value", "state", "value"],
 ];
 
-// The same graph for the compiler, so the code beside the picture is exactly what Kumi writes
+// The whole room for the compiler: On start makes the world, the floor and the ball, On tick is the part in the picture
 const graph: Graph = {
   version: 1,
   nodes: [
-    { id: "call", type: "rpc", x: 0, y: 0, values: { name: "addCoins" } },
-    { id: "get", type: "data.get", x: 1, y: 0, values: { key: "coins" } },
-    { id: "add", type: "add", x: 1, y: 1, values: { b: 5 } },
-    { id: "set", type: "data.set", x: 2, y: 0, values: { key: "coins" } },
+    { id: "start", type: "start", x: 0, y: 0 },
+    { id: "make", type: "physics2d.world", x: 1, y: 0 },
+    { id: "keepWorld", type: "setVariable", x: 2, y: 0, values: { variable: "world" } },
+    { id: "floorSize", type: "vector", x: 2, y: 1, values: { x: 20, y: 1, z: 0 } },
+    { id: "floorAt", type: "vector", x: 2, y: 2, values: { x: 0, y: -0.5, z: 0 } },
+    { id: "floor", type: "physics2d.addBox", x: 3, y: 0, values: { motion: "static" } },
+    { id: "ballAt", type: "vector", x: 3, y: 1, values: { x: 0, y: 6, z: 0 } },
+    { id: "add", type: "physics2d.addCircle", x: 4, y: 0, values: { radius: 0.5 } },
+    { id: "keepBall", type: "setVariable", x: 5, y: 0, values: { variable: "ball" } },
+    { id: "tick", type: "tick", x: 0, y: 10 },
+    { id: "getWorld", type: "getVariable", x: 0, y: 11, values: { variable: "world" } },
+    { id: "step", type: "physics2d.step", x: 1, y: 10 },
+    { id: "getBall", type: "getVariable", x: 1, y: 11, values: { variable: "ball" } },
+    { id: "at", type: "physics2d.position", x: 2, y: 11 },
+    { id: "state", type: "room.state.set", x: 2, y: 10, values: { key: "ball" } },
   ],
-  edges: wires.map(([from, out, to, input], index) => ({ id: `w${index}`, from, out, to, in: input })),
-  variables: [],
+  edges: [
+    ["start", "next", "make", "run"],
+    ["make", "next", "keepWorld", "run"],
+    ["keepWorld", "next", "floor", "run"],
+    ["floor", "next", "add", "run"],
+    ["add", "next", "keepBall", "run"],
+    ["make", "world", "keepWorld", "value"],
+    ["make", "world", "floor", "world"],
+    ["make", "world", "add", "world"],
+    ["floorSize", "value", "floor", "size"],
+    ["floorAt", "value", "floor", "position"],
+    ["ballAt", "value", "add", "position"],
+    ["add", "body", "keepBall", "value"],
+    ...wires,
+  ].map(([from, out, to, input], index) => ({ id: `w${index}`, from: from!, out: out!, to: to!, in: input! })),
+  variables: [
+    { id: "world", name: "world", type: "world2d", initial: null },
+    { id: "ball", name: "ball", type: "body2d", initial: null },
+  ],
 };
 
 const headHeight = 34;
@@ -126,8 +164,8 @@ function highlight(source: string) {
   });
 }
 
-export function KumiPreview({ graphLabel, codeLabel }: { graphLabel: string; codeLabel: string }) {
-  const source = compile(graph, "plugin").source.replace(/^--.*\n/, "").trim();
+export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: string; codeLabel: string; liveLabel: string }) {
+  const source = compile(graph, "room").source.replace(/^--.*\n/, "").trim();
   const byId = new Map(cards.map((card) => [card.id, card]));
 
   return (
@@ -135,13 +173,13 @@ export function KumiPreview({ graphLabel, codeLabel }: { graphLabel: string; cod
       <figure className={styles.canvas}>
         <figcaption>{graphLabel}</figcaption>
 
-        <svg viewBox="0 0 590 280" role="img" aria-label={graphLabel}>
+        <svg viewBox="0 0 590 270" role="img" aria-label={graphLabel}>
           <defs>
             <pattern id="kumi-dots" width="18" height="18" patternUnits="userSpaceOnUse">
               <circle cx="2" cy="2" r="1.1" fill="#d9d3c7" />
             </pattern>
           </defs>
-          <rect width="590" height="280" fill="url(#kumi-dots)" />
+          <rect width="590" height="270" fill="url(#kumi-dots)" />
 
           {wires.map(([from, out, to, input], index) => {
             const start = pinAt(byId.get(from)!, out, "out");
@@ -177,7 +215,6 @@ export function KumiPreview({ graphLabel, codeLabel }: { graphLabel: string; cod
                 </>
               ) : (
                 <>
-                  {card.event && <rect x={card.x} y={card.y} width={card.width} height={headHeight} rx="15" fill={`${card.dot}1a`} />}
                   <circle cx={card.x + 16} cy={card.y + 17} r="4.5" fill={card.dot} />
                   <text x={card.x + 28} y={card.y + 22} className={styles.title}>
                     {card.title}
@@ -225,6 +262,11 @@ export function KumiPreview({ graphLabel, codeLabel }: { graphLabel: string; cod
         <pre>
           <code>{highlight(source)}</code>
         </pre>
+      </figure>
+
+      <figure className={styles.live}>
+        <figcaption>{liveLabel}</figcaption>
+        <KumiBounce label={liveLabel} />
       </figure>
     </div>
   );

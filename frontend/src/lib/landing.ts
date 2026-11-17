@@ -41,7 +41,7 @@ export type LandingContent = {
     live: string;
   };
   // Kumi: server code drawn as nodes, the picture shows a real graph and the Luau Kumi writes from it
-  kumi: { visible: boolean; title: string; text: string; points: Item<"title" | "text">[]; graph: string; code: string };
+  kumi: { visible: boolean; title: string; text: string; points: Item<"title" | "text">[]; graph: string; code: string; live: string };
   connections: {
     visible: boolean;
     title: string;
@@ -204,8 +204,9 @@ const english: LandingContent = {
       { title: "Code and graph, both ways", text: "Turn a graph into code to finish it by hand, or draw code you wrote. Kumi names the line it can't draw." },
       { title: "Mistakes on the node", text: "A missing value shows on its node, and an error of the server points at the node that wrote that line." },
     ],
-    graph: "The graph",
-    code: "The Luau Kumi writes",
+    graph: "On tick of a room of Box2D",
+    code: "The whole room in the Luau Kumi writes",
+    live: "The room, live: every tick steps the world and the players get where the balls are",
   },
   connections: {
     visible: true,
@@ -427,8 +428,9 @@ const turkish: LandingContent = {
       { title: "Kod ve graf, iki yönlü", text: "Grafı koda çevirip elle bitir, ya da yazdığın kodu çiz. Kumi çizemediği satırı söyler." },
       { title: "Hata düğümün üstünde", text: "Eksik bir değer kendi düğümünde görünür, sunucunun bir hatası da o satırı yazan düğümü gösterir." },
     ],
-    graph: "Graf",
-    code: "Kumi'nin yazdığı Luau",
+    graph: "Box2D'li bir odanın On tick'i",
+    code: "Kumi'nin yazdığı Luau, odanın tamamı",
+    live: "Oda canlı: her tick dünya ilerler, oyuncular topların nerede olduğunu alır",
   },
   connections: {
     visible: true,

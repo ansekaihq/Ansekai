@@ -276,7 +276,7 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
             </Reveal>
 
             <Reveal>
-              <KumiPreview graphLabel={c.kumi.graph} codeLabel={c.kumi.code} />
+              <KumiPreview graphLabel={c.kumi.graph} codeLabel={c.kumi.code} liveLabel={c.kumi.live} />
             </Reveal>
 
             <ul className={styles.physicsFacts}>

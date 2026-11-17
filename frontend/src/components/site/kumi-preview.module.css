@@ -6,7 +6,8 @@
 }
 
 .canvas,
-.code {
+.code,
+.live {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 0.7rem;
@@ -17,7 +18,8 @@
 }
 
 .canvas figcaption,
-.code figcaption {
+.code figcaption,
+.live figcaption {
   color: var(--ink-soft);
   font-size: 0.78rem;
   font-weight: 600;
@@ -30,6 +32,18 @@
   height: auto;
   border-radius: 1.1rem;
   background: var(--page);
+}
+
+/* The room itself, as wide as both cards above it */
+.live {
+  grid-column: 1 / -1;
+}
+
+.stage {
+  width: 100%;
+  height: auto;
+  border-radius: 1.1rem;
+  background: linear-gradient(180deg, #f6f3ee 0%, #efe9f9 100%);
 }
 
 .card {

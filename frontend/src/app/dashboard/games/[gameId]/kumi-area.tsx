@@ -248,10 +248,9 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
 
   return (
     <div className={`${look} ${def.shape === "pure" ? styles.pure : ""}`} title={def.info}>
-      <header style={def.shape === "event" ? { background: `${categoryColors[def.category]}1a` } : undefined}>
+      <header>
         <i className={styles.dot} style={{ background: categoryColors[def.category] }} aria-hidden="true" />
         <b>{def.type === "getVariable" || def.type === "setVariable" ? `${def.title} ${shared.variables.find((variable) => variable.id === values.variable)?.name ?? ""}` : def.title}</b>
-        {def.shape === "event" && <small>event</small>}
       </header>
 
       {fields.length > 0 && (
