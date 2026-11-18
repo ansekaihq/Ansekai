@@ -75,6 +75,7 @@ PLAN = [
     Step(native, native.test_native_faults),
     Step(native, native.test_native_tls),
     Step(native, native.test_native_files),
+    Step(native, native.test_native_timeline),
     Step(players, players.test_player_data),
     Step(realtime, realtime.test_realtime),
     Step(usage, usage.test_usage),

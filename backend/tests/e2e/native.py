@@ -232,10 +232,25 @@ def test_native_tls():
 
     check(group("tls", "localhost", str(TLS_PORT), "-").startswith("FAILED certificate_error"), "a certificate nobody vouches for is still refused")
 
+    # A second connection comes back with the ticket of the first, without the certificate and still with the hybrid, a server without tickets gets a whole handshake
+    for options, expected in ((["-tls1_3", "-groups", "X25519MLKEM768"], "X25519MLKEM768 resumed"), (["-tls1_3", "-groups", "X25519MLKEM768", "-num_tickets", "0"], "X25519MLKEM768 full")):
+        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "2", "-accept", "4611", "-cert", certificate, "-key", key, *options],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        try:
+            time.sleep(0.6)
+            got = group("tls", "localhost", "4611", certificate, "twice")
+            check(got == expected, f"a server with {' '.join(options)} gives {expected}, got {got}")
+        finally:
+            server.kill()
+            server.wait()
+
     # The server of Ansekai takes the hybrid on HTTPS and on the QUIC of WebTransport
     owner = new_account("native.tls@example.org")
     game_id, game_key = native_game(owner, "Native TLS")
     check(group("tls", "localhost", str(TLS_PORT), certificate) == "X25519MLKEM768", "HTTPS of the server agrees on X25519MLKEM768")
+    got = group("tls", "localhost", str(TLS_PORT), certificate, "twice")
+    check(got == "X25519MLKEM768 resumed", f"HTTPS of the server takes the client back with its ticket, got {got}")
     got = group("quic", "localhost", str(TLS_PORT), certificate, f"/api/webtransport?key={game_key}&module=data")
     check(got == "X25519MLKEM768", f"WebTransport of the server agrees on X25519MLKEM768, got {got}")
 
@@ -287,6 +302,18 @@ def test_native_files():
     status, _, text = call("GET", "/api/docs/page?slug=native-sdk")
     check(status == 200 and "ansekai_upload_file" in text and "X25519MLKEM768" in text, f"the docs explain the native sdk, got {status}")
     check("(native-sdk)" in call("GET", "/api/docs/page?slug=introduction")[2], "the introduction points at the native sdk")
+    check("ansekai_timeline_sample" in text and "ansekai_on_assigned" in text and "path.part.etag" in call("GET", "/api/docs/page?slug=native-sdk")[2], "the docs name the timeline, assigned rooms and downloads that go on")
+
+
+def test_native_timeline():
+    """The timeline of the C API blends snapshots of a room, angles the short way."""
+    timeline = program("timeline")
+
+    if not timeline:
+        return
+
+    done = subprocess.run([timeline], capture_output=True, text=True, timeout=30)
+    check(done.returncode == 0 and done.stdout.strip() == "ok", f"the timeline, got {(done.stdout + done.stderr).strip()}")
 
 
 def test_native_siv():
