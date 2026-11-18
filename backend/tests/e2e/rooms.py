@@ -586,6 +586,50 @@ end)
     check(usage is not None, "usage still reads")
 
 
+def test_fps_example():
+    """The FPS of the examples of the Web SDK: its arena and its profile are Kumi graphs, two players in Node walk, shoot and die."""
+    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "SDKs", "web", "examples", "fps")
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk_fps.mjs")
+    built = os.path.join(example, "..", "..", "dist", "index.js")
+
+    if not shutil.which("node") or not os.path.exists(built):
+        print("skipped the FPS example: no node or no SDKs/web/dist")
+        return
+
+    def read(name):
+        with open(os.path.join(example, name)) as file:
+            return file.read()
+
+    owner = new_account("fps.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for the arena")
+    game_id = json.loads(create_game(owner, "Ridgeline Arena")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests play")
+    check(panel("data/rules", {"defaultAccess": "private", "keys": {"kills": "server", "deaths": "server", "wins": "server"}})[0] == 200, "only the arena counts")
+
+    status, template = panel("rooms/templates/create", {"name": "arena", "source": read("arena.luau"), "graph": json.loads(read("arena.kumi.json")), "tickRate": 32, "maxPlayers": 12,
+                                                        "emptyClose": 60, "lifetime": 3600, "playersOpen": True})
+    check(status == 201, f"the arena is a template, got {status} {template}")
+    status, published = panel("rooms/templates/publish", {"templateId": template["id"]})
+    check(status == 200, f"publish the arena, got {status} {published}")
+
+    status, plugin = panel("plugins/create", {"name": "profile", "source": read("profile.luau"), "graph": json.loads(read("profile.kumi.json"))})
+    check(status == 201, f"the profile is a plugin, got {status} {plugin}")
+    check(panel("plugins/publish", {"pluginId": plugin["id"]})[0] == 200, "publish the profile")
+
+    page = call("GET", "/api/docs/page?slug=kumi")[2]
+    check("(lag-compensation)" in page and "Get damage" in page, "the page of Kumi names lag compensation and the variables of a branch")
+
+    run = subprocess.run(["node", script, BASE, game_key], capture_output=True, text=True, timeout=120)
+    logs = json.loads(call("GET", f"/api/game/rooms?id={game_id}", cookie=owner)[2]).get("logs", [])
+    check(run.returncode == 0 and run.stdout.strip().endswith("ok"), f"two players play the arena, got {(run.stdout + run.stderr)[-1500:]}, logs of the arena {logs[-5:]}")
+
+
 def test_webtransport():
     try:
         import asyncio

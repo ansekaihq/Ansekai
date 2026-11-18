@@ -19,7 +19,8 @@
     "build": "tsc",
     "test": "tsc && node --test \"test/*.test.mjs\"",
     "example": "tsc && node examples/basic-site/serve.mjs",
-    "isles": "tsc && node examples/open-world/serve.mjs"
+    "isles": "tsc && node examples/open-world/serve.mjs",
+    "fps": "tsc && node examples/fps/serve.mjs"
   },
   "engines": {
     "node": ">=20"

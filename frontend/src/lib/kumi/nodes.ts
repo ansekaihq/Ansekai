@@ -528,6 +528,18 @@ const room: NodeDef[] = [
   api("room.state.get", "Get state", "This room", ["room"], "A key of the state every player sees.", "ansekai.room.state.get", [key], result("any", "Value")),
   api("room.state.set", "Set state", "This room", ["room"], "Changes a key of the state, players get only what changed.", "ansekai.room.state.set", [key, pin("value", "Value", "any")], []),
   api("room.state.delete", "Delete state", "This room", ["room"], "Removes a key of the state.", "ansekai.room.state.delete", [key], []),
+  api("history.record", "Record shapes", "This room", ["room"], "Keeps the hit shapes of a body for this tick, a table of parts like { head = { sphere = at, radius = 0.25 } }.", "ansekai.history.record", [pin("id", "Id", "string"), pin("parts", "Parts", "table")], []),
+  api("history.forget", "Forget shapes", "This room", ["room"], "Takes a body out of the hit shapes, like a player who died or left.", "ansekai.history.forget", [pin("id", "Id", "string")], []),
+  api(
+    "history.raycast",
+    "Raycast back",
+    "This room",
+    ["room"],
+    "The nearest hit shape on a ray at the moment a player saw, nil when none. The hit has id, part, point, normal and distance.",
+    "ansekai.history.raycast",
+    [pin("at", "At", "number"), pin("origin", "Origin", "vector"), pin("direction", "Direction", "vector"), pin("distance", "Distance", "number"), pin("options", "Options", "table", true)],
+    result("table", "Hit"),
+  ),
 ];
 
 export const nodeDefs: NodeDef[] = [...events, ...flow, ...variables, ...values, ...math, ...logic, ...texts, ...tables, ...physics, ...services, ...room].map((def) =>

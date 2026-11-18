@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ridgeline Arena</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+    </script>
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div id="view"></div>
+
+    <section id="front">
+      <div class="card">
+        <p class="eyebrow">An Ansekai example</p>
+        <h1>Ridgeline Arena</h1>
+        <p class="lead">A small online shooter. The room checks every shot against the moment you saw, a wall stops it, a head shot ends it.</p>
+
+        <form id="connect">
+          <label>
+            <span>Server</span>
+            <input id="url" autocomplete="off" spellcheck="false" required />
+          </label>
+          <label>
+            <span>Game key</span>
+            <input id="key" autocomplete="off" spellcheck="false" required />
+          </label>
+          <label>
+            <span>Name</span>
+            <input id="name" maxlength="16" placeholder="Player" autocomplete="nickname" />
+          </label>
+          <button id="play" type="submit">Play</button>
+        </form>
+
+        <p id="record" class="record"></p>
+        <p id="message" class="message" role="alert"></p>
+
+        <ul class="keys">
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</li>
+          <li><kbd>Space</kbd> jump</li>
+          <li><kbd>Click</kbd> shoot</li>
+          <li><kbd>Tab</kbd> scores</li>
+          <li><kbd>Esc</kbd> then <kbd>Esc</kbd> leave</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="hud" hidden>
+      <div id="crosshair"></div>
+      <div id="marker" hidden></div>
+      <p id="hint">Click to aim</p>
+      <p id="banner" hidden></p>
+      <ul id="feed"></ul>
+
+      <div class="status">
+        <div class="health">
+          <span id="hp">100</span>
+          <div class="bar"><div id="hp-bar"></div></div>
+        </div>
+        <span class="score">K / D <b id="score">0 / 0</b></span>
+        <span id="ping" class="ping"></span>
+      </div>
+
+      <div id="board" hidden>
+        <table>
+          <thead>
+            <tr><th>Player</th><th>Kills</th><th>Deaths</th><th></th></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </body>
+</html>
