@@ -13,6 +13,11 @@
   box-sizing: border-box;
 }
 
+/* A hidden part stays hidden even when a rule below gives it a display */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
