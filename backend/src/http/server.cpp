@@ -52,6 +52,8 @@ constexpr unsigned kMaxWorkers = 16;
 constexpr std::size_t kMaxPending = 2 * ansekai::http::kMaxLargeRequestSize; // Bytes that wait while a request runs
 constexpr std::size_t kMaxStreamPending = 16 * 1024 * 1024; // Body bytes that wait for the disk, a faster client loses the connection
 constexpr std::size_t kStreamPiece = 1024 * 1024;            // Most bytes that go to an exchange at once
+constexpr std::size_t kStreamPause = 2 * 1024 * 1024;        // Body bytes that wait for the disk above this stop the reading, TCP slows the peer down
+constexpr std::size_t kStreamResume = 512 * 1024;            // and below this the reading goes on
 constexpr std::size_t kStreamHighWater = 1024 * 1024;        // An answer waits for the peer above this
 constexpr std::size_t kStreamLowWater = 256 * 1024;
 constexpr uint64_t kMaxDiscard = 256 * 1024 * 1024; // A refused body is read to the end up to this, proxies break on a connection that closes under them
@@ -154,6 +156,30 @@ namespace
         return send_raw(worker, id, connection.tls->output());
     }
 
+    // A body faster than the disk waits in the kernel: the reading stops above a limit and goes on once the exchange took most of it
+    void pace(Worker &worker, uint64_t id)
+    {
+        auto found = worker.connections.find(id);
+
+        if (found == worker.connections.end() || found->second.closing)
+        {
+            return;
+        }
+
+        Connection &connection = found->second;
+        std::size_t waiting = connection.pending.size() + connection.file_in.size();
+        bool streaming = connection.exchange || connection.file_socket || connection.body_left > 0 || connection.draining;
+
+        if (!connection.stream.recv_paused() && streaming && waiting > kStreamPause)
+        {
+            connection.stream.pause_recv();
+        }
+        else if (connection.stream.recv_paused() && (waiting < kStreamResume || !streaming))
+        {
+            connection.stream.resume_recv();
+        }
+    }
+
     // Send the response and close the connection if it is the last one
     void respond(Worker &worker, uint64_t id, const Response &response, bool keep_alive)
     {
@@ -252,6 +278,7 @@ namespace
         connection.busy = false;
         connection.feeding = false;
         connection.answering = false;
+        pace(worker, id);
 
         if (!keep_alive)
         {
@@ -290,7 +317,10 @@ namespace
         {
             connection.draining = false;
             end_stream(worker, id, false);
+            return;
         }
+
+        pace(worker, id);
     }
 
     // Send the answer of an exchange in pieces, it waits whenever the peer reads slower
@@ -424,6 +454,7 @@ namespace
                 }
 
                 pump_stream(worker, id);
+                pace(worker, id);
             });
 
             return;
@@ -834,6 +865,14 @@ namespace
                 }
 
                 pump_file(worker, id);
+
+                // Frames that waited behind the paused reading can be taken now
+                if (worker.connections.contains(id) && !worker.connections.at(id).busy)
+                {
+                    serve_file_socket(worker, id);
+                }
+
+                pace(worker, id);
             });
 
             return;
@@ -1012,6 +1051,7 @@ namespace
         }
 
         connection.pending.erase(0, done);
+        pace(worker, id);
 
         if (connection.file_answered)
         {
@@ -1377,11 +1417,14 @@ void Server::work()
             }
 
             // The bytes of a file come while its head is checked, they wait like the body of an upload over HTTP
+            // A body stops the reading long before this, only what was on its way when it stopped can still come
             if (connection.pending.size() > (connection.body_left > 0 || connection.file_socket ? kMaxStreamPending : kMaxPending))
             {
                 worker.connections.erase(id);
                 return;
             }
+
+            pace(worker, id);
 
             if (connection.file_socket)
             {

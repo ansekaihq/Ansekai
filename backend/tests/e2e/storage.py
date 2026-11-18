@@ -338,6 +338,16 @@ def test_file_tunnels():
     answer = connection.read_text()
     check(answer["status"] == 201 and answer["body"]["file"]["size"] == len(rush), f"every byte at once, got {answer}")
 
+    # Far more than the server holds for a connection, faster than the disk: the reading stops and TCP slows the client down, nothing is dropped
+    check(call("POST", "/api/game/storage/settings", {**settings, "maxFileSize": 200000000}, cookie=owner)[0] == 200, "room for a big file")
+    flood = os.urandom(1024 * 1024) * 64
+    connection = FileSocket()
+    head = connection.frame(1, json.dumps({**upload, "size": len(flood), "name": "flood.bin"}).encode())
+    connection.socket.sendall(head + b"".join(connection.frame(2, flood[start:start + 16384]) for start in range(0, len(flood), 16384)))
+    answer = connection.read_text()
+    check(answer["status"] == 201 and answer["body"]["file"]["size"] == len(flood), f"a flood of 64 MB, got {answer}")
+    check(call("POST", "/api/game/storage/settings", settings, cookie=owner)[0] == 200, "the size back")
+
     answer, received = over_socket({"method": "download", "key": game_key, "token": token, "id": file_id}, wrap=True)
     check(answer["status"] == 200 and received == data and answer["headers"]["Content-Type"] == "application/octet-stream", "a download on a websocket over tls")
     answer, received = over_socket({"method": "download", "key": game_key, "token": token, "id": file_id, "offset": 10, "length": 5})
