@@ -265,6 +265,8 @@ namespace
         }
         case LUA_TTABLE:
             return read_table(state, index, depth);
+        case LUA_TVECTOR:
+            throw ApiError("a vector can't be saved or sent as JSON, give it as a table of x, y and z");
         default:
             throw ApiError("functions and threads can't be saved");
         }

@@ -42,8 +42,10 @@ test("a call with a branch, a loop and values of values lines up", () => {
   checkTidy(
     drawn(
       `
+local coins = 0
+
 ansekai.rpc("addCoins", function(ctx, params)
-  local coins = ansekai.data.get(ctx.player, "coins") or 0
+  coins = ansekai.data.get(ctx.player, "coins") or 0
   if params.amount > 100 then
     ansekai.fail("too_many")
   else

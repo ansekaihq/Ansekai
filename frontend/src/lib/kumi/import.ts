@@ -15,7 +15,9 @@ type Val = { node: string; pin: string; type: PinType } | { literal: Value; type
 
 type Cursor = { node: string; pin: string } | null;
 
-type Scope = { names: Map<string, Val | "declared">; parent: Scope | null };
+// A branch runs only sometimes: the side of an if, the body of a loop
+// A name that changed in a branch is "changed" outside of it, the value it has there depends on whether the branch ran
+type Scope = { names: Map<string, Val | "declared" | "changed">; parent: Scope | null; branch?: boolean };
 
 type EventContext = { event: GraphNode; def: NodeDef; renames: Map<string, string> };
 
@@ -281,6 +283,7 @@ export function importCode(source: string, kind: KumiKind): Imported {
 class Importer {
   private readonly build = new Builder();
   private readonly variables = new Map<string, Variable>();
+  private readonly tables = new Map<string, boolean>(); // A table a local was made from, by its node, and whether something read it yet
   private event: EventContext | null = null;
   private row = 0;
 
@@ -431,7 +434,7 @@ class Importer {
     return node;
   }
 
-  private lookup(scope: Scope, name: string): Val | "declared" | undefined {
+  private lookup(scope: Scope, name: string): Val | "declared" | "changed" | undefined {
     for (let item: Scope | null = scope; item; item = item.parent) {
       if (item.names.has(name)) {
         return item.names.get(name);
@@ -441,12 +444,23 @@ class Importer {
     return undefined;
   }
 
+  // A wire carries one value: a local that changes inside an if or a loop keeps the new value only in there, reading it after them is refused
   private rebind(scope: Scope, name: string, value: Val): boolean {
+    let crossed = false;
+
     for (let item: Scope | null = scope; item; item = item.parent) {
       if (item.names.has(name)) {
-        item.names.set(name, value);
+        if (crossed) {
+          scope.names.set(name, value);
+          item.names.set(name, "changed");
+        } else {
+          item.names.set(name, value);
+        }
+
         return true;
       }
+
+      crossed = crossed || item.branch === true;
     }
 
     return false;
@@ -507,7 +521,7 @@ class Importer {
 
     const known = this.lookup(scope, expr.name);
 
-    if (known && known !== "declared") {
+    if (known && known !== "declared" && known !== "changed") {
       return known.type;
     }
 
@@ -556,6 +570,19 @@ class Importer {
 
       if (known === "declared") {
         throw new LuauError(line, `${expr.name} is read before it gets a value`);
+      }
+
+      if (known === "changed") {
+        throw new LuauError(line, `${expr.name} got a new value inside an if or a loop, Kumi can't carry it out of there: make ${expr.name} a variable with local at the top`);
+      }
+
+      // A table on a wire is made again at every place it goes, a list that grows in one place would be empty in the next
+      if (known && "node" in known && this.tables.has(known.node)) {
+        if (this.tables.get(known.node)) {
+          throw new LuauError(line, `${expr.name} is a table that goes to more than one place, Kumi would make a new one for each: make ${expr.name} a variable with local at the top`);
+        }
+
+        this.tables.set(known.node, true);
       }
 
       if (known) {
@@ -672,7 +699,13 @@ class Importer {
         statement.names.forEach((name, index) => {
           const value = statement.values[index];
 
-          scope.names.set(name, value ? this.value(value, scope, holder, 0, line, near()) : "declared");
+          const made = value ? this.value(value, scope, holder, 0, line, near()) : "declared";
+
+          if (value?.k === "table" && made !== "declared" && "node" in made) {
+            this.tables.set(made.node, false);
+          }
+
+          scope.names.set(name, made);
         });
 
         return holder.at;
@@ -766,14 +799,14 @@ class Importer {
         const branch = this.append("branch", before.at, line);
 
         this.feed(condition, branch, { id: "condition", label: "Condition", type: "boolean" }, 0, 0);
-        this.block(statement.yes, { node: branch.id, pin: "true" }, { names: new Map(), parent: scope }, lane);
+        this.block(statement.yes, { node: branch.id, pin: "true" }, { names: new Map(), parent: scope, branch: true }, lane);
 
         if (statement.no) {
           this.lanes++;
 
           const lowered = { node: branch.id, pin: "false" };
 
-          this.block(statement.no, lowered, { names: new Map(), parent: scope }, lane + 1);
+          this.block(statement.no, lowered, { names: new Map(), parent: scope, branch: true }, lane + 1);
           this.shiftDown(branch.id, "false");
         }
 
@@ -792,7 +825,7 @@ class Importer {
 
         parts.forEach((value, index) => value && this.feed(value, node, inputs[index + 1]!, 0, index));
 
-        const inner: Scope = { names: new Map([[statement.name, { node: node.id, pin: "index", type: "number" }]]), parent: scope };
+        const inner: Scope = { names: new Map([[statement.name, { node: node.id, pin: "index", type: "number" }]]), parent: scope, branch: true };
 
         this.block(statement.body, { node: node.id, pin: "body" }, inner, lane);
         this.lanes++;
@@ -814,7 +847,7 @@ class Importer {
 
         this.feed(items, node, { id: "table", label: "Table", type: "table" }, 0, 0);
 
-        const inner: Scope = { names: new Map(), parent: scope };
+        const inner: Scope = { names: new Map(), parent: scope, branch: true };
         const [key, value] = statement.names;
 
         if (key) {

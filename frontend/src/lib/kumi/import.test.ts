@@ -51,8 +51,10 @@ function drawn(source: string, kind: KumiKind) {
 test("a call written by hand with locals, an if and a loop", () => {
   const { graph, source } = drawn(
     `
+local coins = 0
+
 ansekai.rpc("addCoins", function(ctx, params)
-  local coins = ansekai.data.get(ctx.player, "coins") or 0
+  coins = ansekai.data.get(ctx.player, "coins") or 0
 
   if params.amount > 100 then
     ansekai.fail("too_many")
@@ -78,6 +80,7 @@ end, { public = false })
   assert.match(source, /ansekai\.fail\("too_many"\)/);
   assert.match(source, /for index = 1, 3 do/);
   assert.match(source, /ansekai\.data\.set\(ctx\.player, "coins"/);
+  assert.match(source, /coins = \(coins \+ index\d*\)/, "the loop adds every index to the variable");
 });
 
 test("names of the function are its own, the event knows them", () => {
@@ -135,8 +138,10 @@ ansekai.tick(function(ctx, seconds) end)
 test("code Kumi wrote comes back as the same code", () => {
   const first = drawn(
     `
+local total = 0
+
 ansekai.rpc("sum", function(ctx, params)
-  local total = 0
+  total = 0
   for index = 1, params.n do
     total = total + index
   end
@@ -161,6 +166,10 @@ test("what Kumi can't draw names its line", () => {
     ['local x = 1\nprint("hi")', 2, /events like/],
     ['ansekai.rpc("a", function()\n  local list = { 1, 2 }\nend)', 2, /names as keys/],
     ['local world = ansekai.physics.world()\nansekai.rpc("a", function() end)', 1, /every call/],
+    // A wire carries one value: a local that changes inside an if, or a table that goes to two places, needs a variable
+    ['ansekai.rpc("a", function(ctx, params)\n  local damage = 34\n  if params.head then\n    damage = 100\n  end\n  return damage\nend)', 6, /damage got a new value inside an if/],
+    ['ansekai.rpc("a", function(ctx, params)\n  local total = 0\n  for i = 1, 3 do\n    total = total + i\n  end\n  return total\nend)', 6, /total got a new value inside an if or a loop/],
+    ['ansekai.rpc("a", function(ctx, params)\n  local list = {}\n  table.insert(list, 1)\n  return list\nend)', 4, /list is a table that goes to more than one place/],
   ];
 
   for (const [source, line, message] of cases) {
@@ -170,4 +179,47 @@ test("what Kumi can't draw names its line", () => {
     assert.equal(imported.line, line, `${imported.error} for ${source}`);
     assert.match(imported.error, message);
   }
+});
+
+test("a value that changes in an if goes through a variable of the graph and keeps working", () => {
+  const { source } = drawn(
+    `
+local damage = 0
+
+ansekai.rpc("a", function(ctx, params)
+  damage = 34
+  if params.head then
+    damage = 100
+  end
+  return damage
+end)
+`,
+    "plugin",
+  );
+
+  assert.match(source, /damage = 100/);
+});
+
+test("a room checks a shot against the shapes of the moment the player saw", () => {
+  const { graph } = drawn(
+    `
+ansekai.tick(function(ctx, seconds)
+  for id, p in pairs(ansekai.room.players()) do
+    ansekai.history.record(p, { head = { sphere = vector.create(0, 1.6, 0), radius = 0.25 } })
+  end
+end)
+
+ansekai.on("message", function(ctx, player, message)
+  local hit = ansekai.history.raycast(message.at, vector.create(0, 1.6, 0), vector.create(0, 0, 1), 100, { player = player })
+  if hit ~= nil then
+    ansekai.history.forget(hit.id)
+  end
+end)
+`,
+    "room",
+  );
+
+  const types = graph.nodes.map((node) => node.type);
+
+  assert.ok(types.includes("history.record") && types.includes("history.raycast") && types.includes("history.forget"), `the nodes of lag compensation, got ${types}`);
 });
