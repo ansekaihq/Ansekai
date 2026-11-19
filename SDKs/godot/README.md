@@ -81,6 +81,22 @@ func _process(delta):
 		enemy_node.rotation.y = now[3]
 ```
 
+## The demo: Cube Party
+
+`demo` is a small game for many players: every player is a cube in one arena, the room drops glowing gems and the first cube on one gets the point. Others move smoothly on a timeline, names float over the cubes, a board shows who leads.
+
+| File | What it shows |
+| --- | --- |
+| `main.gd` | Signing in as a guest, finding an arena with room with `rooms.list` or opening one with `rooms.create`, `join`, the state of the room on timelines, moves with `input` twenty times a second, picks as messages |
+| `cubes.kumi.json`, `cubes.luau` | The room template drawn in Kumi: moves checked against the speed of a cube, gems the room places, the first cube on a gem gets it, and the gems of a player in Player Data |
+
+1. In the panel, turn on **Guest** in **Auth** of the game.
+2. In **Rooms**, create a template called `cubes`, paste `cubes.luau` and switch the editor to **Kumi**, it draws the graph. Set the tick rate to 16, turn on **Players can open rooms** and **Close when it stays empty**, then publish it.
+3. Optionally add `gems` as a **Server** key in **Player Data**, so only the room counts gems.
+4. Build the plugin, open `demo` in Godot, select the Main node and put the game key of your game in it, then run. Open it twice, or on two machines, and both cubes are in the same arena.
+
+WASD moves, Space jumps, a click turns the mouse into the camera and Esc frees it.
+
 ## Build
 
 The plugin is built with CMake, godot-cpp and the native SDK come by themselves. On a Mac with Xcode:
@@ -90,7 +106,7 @@ brew install cmake ninja
 ./build-macos.sh
 ```
 
-That puts `libansekai.macos.template_debug.universal.dylib` and the release one in `demo/addons/ansekai/bin`. Open `demo` in Godot, put the game key in the Main node and run it. On Linux:
+That puts `libansekai.macos.template_debug.universal.dylib` and the release one in `demo/addons/ansekai/bin`. On Linux:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release

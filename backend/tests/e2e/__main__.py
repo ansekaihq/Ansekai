@@ -86,6 +86,7 @@ PLAN = [
     Step(rooms, rooms.test_rooms),
     Step(rooms, rooms.test_webtransport),
     Step(rooms, rooms.test_fps_example),
+    Step(rooms, rooms.test_cubes_example),
     Step(connections, connections.test_exclusive_connections),
     Step(storage, storage.test_storage),
     Step(storage, storage.test_file_tunnels),

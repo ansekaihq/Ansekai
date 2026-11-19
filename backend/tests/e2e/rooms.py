@@ -630,6 +630,32 @@ def test_fps_example():
     check(run.returncode == 0 and run.stdout.strip().endswith("ok"), f"two players play the arena, got {(run.stdout + run.stderr)[-1500:]}, logs of the arena {logs[-5:]}")
 
 
+def test_cubes_example():
+    """Cube Party, the room of the Godot demo: a Kumi graph where the first cube on a gem gets the point."""
+    demo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "SDKs", "godot", "demo")
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk_cubes.mjs")
+
+    if not shutil.which("node") or not os.path.exists(os.path.join(demo, "..", "..", "web", "dist", "index.js")):
+        print("skipped Cube Party: no node or no SDKs/web/dist")
+        return
+
+    owner = new_account("cubes.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for 16 ticks")
+    game_id = json.loads(create_game(owner, "Cube Party")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests play")
+
+    with open(os.path.join(demo, "cubes.luau")) as code, open(os.path.join(demo, "cubes.kumi.json")) as graph:
+        body = {"gameId": game_id, "name": "cubes", "source": code.read(), "graph": json.load(graph), "tickRate": 16, "maxPlayers": 16, "emptyClose": 60, "playersOpen": True}
+
+    status, _, text = call("POST", "/api/game/rooms/templates/create", body, cookie=owner)
+    check(status == 201, f"Cube Party is a template, got {status} {text}")
+    check(call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": json.loads(text)["id"]}, cookie=owner)[0] == 200, "publish it")
+
+    run = subprocess.run(["node", script, BASE, game_key], capture_output=True, text=True, timeout=120)
+    check(run.returncode == 0 and run.stdout.strip().endswith("ok"), f"two cubes play, got {(run.stdout + run.stderr)[-1500:]}")
+
+
 def test_webtransport():
     try:
         import asyncio
