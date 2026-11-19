@@ -318,6 +318,42 @@ def test_native_timeline():
     check(done.returncode == 0 and done.stdout.strip() == "ok", f"the timeline, got {(done.stdout + done.stderr).strip()}")
 
 
+def test_godot():
+    """The plugin for Godot in a real Godot without a screen: a guest, data with a Vector3, realtime, files, a cancel and a room with its state."""
+    godot = os.environ.get("ANSEKAI_E2E_GODOT")
+    demo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "SDKs", "godot", "demo")
+
+    if not godot or not os.path.exists(godot) or not os.listdir(os.path.join(demo, "addons", "ansekai", "bin")):
+        print("skipped Godot: ANSEKAI_E2E_GODOT names no Godot or the plugin isn't built")
+        return
+
+    owner = new_account("godot.owner@example.com")
+    game_id, game_key = native_game(owner, "Godot Game")
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests for Godot")
+    check(call("POST", "/api/game/realtime/rules", {"gameId": game_id, "defaultAccess": "public", "paths": {"godot": "shared"}}, cookie=owner)[0] == 200, "realtime for Godot")
+    check(call("POST", "/api/game/storage/settings", {"gameId": game_id, "playerUploads": True, "maxFileSize": 10000000, "defaultAccess": "private", "maxFilesPerPlayer": 100},
+               cookie=owner)[0] == 200, "files for Godot")
+
+    source = """
+ansekai.on("join", function(ctx, player)
+  ansekai.room.state.set("players/" .. player, { at = vector.create(1, 2, 3) })
+end)
+
+ansekai.on("message", function(ctx, player, message)
+end)
+"""
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "godot_room", "source": source, "matchSize": 1}, cookie=owner)
+    check(status == 201, f"a room for Godot, got {status} {text}")
+    check(call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": json.loads(text)["id"]}, cookie=owner)[0] == 200, "publish it")
+
+    # The first run imports the project, that is when Godot finds the plugin
+    subprocess.run([godot, "--headless", "--path", demo, "--import"], capture_output=True, text=True, timeout=300)
+    done = subprocess.run([godot, "--headless", "--path", demo, "--script", "res://test/e2e.gd", "--", BASE, game_key, "godot_room"], capture_output=True, text=True, timeout=180)
+    output = (done.stdout + done.stderr).strip()
+
+    check(done.returncode == 0 and "\nok" in "\n" + done.stdout, f"Godot plays, got {output[-2000:]}")
+
+
 def test_native_siv():
     siv = program("siv")
 

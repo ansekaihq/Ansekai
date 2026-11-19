@@ -1,0 +1,7 @@
+/* Only the entry Godot calls leaves the plugin, the Mbed TLS inside never meets the one Godot has */
+{
+    global:
+        ansekai_library_init;
+    local:
+        *;
+};

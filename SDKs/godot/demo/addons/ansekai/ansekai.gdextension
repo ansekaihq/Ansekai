@@ -1,0 +1,20 @@
+[configuration]
+
+entry_symbol = "ansekai_library_init"
+compatibility_minimum = "4.5"
+reloadable = false
+
+[libraries]
+
+macos.debug = "res://addons/ansekai/bin/libansekai.macos.template_debug.universal.dylib"
+macos.release = "res://addons/ansekai/bin/libansekai.macos.template_release.universal.dylib"
+windows.debug.x86_64 = "res://addons/ansekai/bin/libansekai.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/ansekai/bin/libansekai.windows.template_release.x86_64.dll"
+linux.debug.x86_64 = "res://addons/ansekai/bin/libansekai.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://addons/ansekai/bin/libansekai.linux.template_release.x86_64.so"
+linux.debug.arm64 = "res://addons/ansekai/bin/libansekai.linux.template_debug.arm64.so"
+linux.release.arm64 = "res://addons/ansekai/bin/libansekai.linux.template_release.arm64.so"
+android.debug.arm64 = "res://addons/ansekai/bin/libansekai.android.template_debug.arm64.so"
+android.release.arm64 = "res://addons/ansekai/bin/libansekai.android.template_release.arm64.so"
+ios.debug = "res://addons/ansekai/bin/libansekai.ios.template_debug.arm64.dylib"
+ios.release = "res://addons/ansekai/bin/libansekai.ios.template_release.arm64.dylib"

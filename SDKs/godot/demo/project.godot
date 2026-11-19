@@ -1,0 +1,9 @@
+; The demo of the Ansekai plugin, open this folder in Godot 4.5 or newer
+
+config_version=5
+
+[application]
+
+config/name="Ansekai Demo"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.5")
