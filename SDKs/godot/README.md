@@ -16,14 +16,14 @@ func _ready():
 		return
 
 	await ansekai.request("data.set", {"key": "spot", "value": Vector3(1, 2, 3)}).done
-	var spot = (await ansekai.request("data.get", {"key": "spot"}).done).body.value   # a Vector3
+	var spot = (await ansekai.request("data.get", {"key": "spot"}).done).body.entry.value   # a Vector3
 ```
 
 Add an **AnsekaiClient** node to a scene, or to a scene that is an autoload so every scene reaches it. It runs the callbacks of the SDK in its `_process`, so every signal and every `await` comes on the main thread. The session stays in `user://ansekai.json` and comes back on the next run.
 
 ## Calls
 
-A result is a Dictionary: `ok`, `error` (empty when it worked), `status`, `retry_after` and `body`, the answer of the server. Whole numbers come back as ints, a `{"$v": [x, y, z]}` of the server as a `Vector3`.
+A result is a Dictionary: `ok`, `error` (empty when it worked), `status`, `retry_after` and `body`, the answer of the server as the docs of each module show it, like `{"entry": {"key", "value", ...}}` for `data.get`. Whole numbers come back as ints, a `{"$v": [x, y, z]}` of the server as a `Vector3`.
 
 | Method | Does |
 | --- | --- |
@@ -31,7 +31,7 @@ A result is a Dictionary: `ok`, `error` (empty when it worked), `status`, `retry
 | `player()` | The signed in player without asking the server, `null` when nobody is |
 | `request(method, params)` | Any method of a module: `data.get`, `realtime.set`, `plugins.call`, `cache.increment`, `storage.list` and every other one |
 | `subscribe(path)` | An `AnsekaiSubscription`, its signal `changed(path, value, deleted, revision)` gives what is there and every change, `stop()` ends it |
-| `find_match(template, region = "")` | Waits in line, the body has the `room` matching opened |
+| `find_match(template, region = "")` | Waits in line, the body is the room matching opened, join it by its `id` |
 | `join(room_id, binary = true)` | An `AnsekaiRoom` |
 | `listen_assigned()` | The signal `assigned(room)` when code of the game sends this player to a room |
 | `upload(bytes, options)`, `upload_file(path, options)` | A file of the player, options are `name`, `access`, `folder`, `contentType`, or `id` to replace one |
@@ -42,7 +42,8 @@ A result is a Dictionary: `ok`, `error` (empty when it worked), `status`, `retry
 ## Rooms
 
 ```gdscript
-var room := ansekai.join(info.room.id)
+var matched = await ansekai.find_match("duel").done
+var room := ansekai.join(matched.body.id)
 
 room.joined.connect(func(info, players): print("in the room"))
 room.state_changed.connect(func(change): print(change.set))

@@ -49,7 +49,7 @@ func run(template: String) -> void:
 	await ansekai.request("data.set", {"key": "spot", "value": {"at": Vector3(1.5, 2, -3), "count": 3}}).done
 	var spot = await ansekai.request("data.get", {"key": "spot"}).done
 
-	if not spot.ok or spot.body.value.at != Vector3(1.5, 2, -3) or typeof(spot.body.value.count) != TYPE_INT:
+	if not spot.ok or spot.body.entry.value.at != Vector3(1.5, 2, -3) or typeof(spot.body.entry.value.count) != TYPE_INT:
 		return fail("a vector in data", spot)
 
 	var missing = await ansekai.request("data.get", {"key": "nothing"}).done
@@ -108,7 +108,7 @@ func run(template: String) -> void:
 	if not matched.ok:
 		return fail("match", matched)
 
-	var room := ansekai.join(matched.body.room.id)
+	var room := ansekai.join(matched.body.id)
 	var joined := [false]
 	var states := []
 	room.joined.connect(func(info, players): joined[0] = true)
