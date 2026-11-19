@@ -97,6 +97,8 @@ func _process(delta):
 
 WASD moves, Space jumps, a click turns the mouse into the camera and Esc frees it.
 
+Two windows on one machine share `user://`, so they would be the same guest. A window started with `--profile=2` keeps its session in a file of its own and is another player. In Godot, **Debug → Customize Run Instances**: turn on **Enable Multiple Instances**, set 2, and give the second one the launch arguments `-- --profile=2`.
+
 ## Build
 
 The plugin is built with CMake, godot-cpp and the native SDK come by themselves. On a Mac with Xcode:

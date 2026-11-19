@@ -51,9 +51,24 @@ func _ready() -> void:
 	ansekai.url = url
 	ansekai.game_key = game_key
 
+	# Every window keeps its session in a file of its own, so two windows of one machine are two players: run one with --profile=2
+	var profile := profile_name()
+
+	if not profile.is_empty():
+		ansekai.storage_path = "user://ansekai-%s.json" % profile
+
 	if game_key.is_empty():
 		status.text = "Put the game key of your game in the game_key of the Main node."
 		play_button.disabled = true
+
+
+# The name after --profile= on the command line, Godot gives it with the launch arguments of a run instance
+func profile_name() -> String:
+	for argument in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+		if argument.begins_with("--profile="):
+			return argument.substr(10).validate_filename()
+
+	return ""
 
 
 # The arena
