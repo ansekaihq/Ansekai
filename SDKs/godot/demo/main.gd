@@ -13,6 +13,7 @@ const SPEED := 6.0 # The room lets 8 m a second through
 const JUMP := 7.5
 const GRAVITY := 22.0
 const SEND_EVERY := 0.05 # Twenty moves a second
+const SETTINGS := "user://cube-party.cfg" # The server, the key and the name typed last, every window of the machine shares them
 
 var ansekai: AnsekaiClient
 var room: AnsekaiRoom
@@ -30,7 +31,9 @@ var since_send := 0.0
 var clock := 0.0
 
 var camera: Camera3D
-var front: PanelContainer
+var front: CenterContainer
+var url_edit: LineEdit
+var key_edit: LineEdit
 var name_edit: LineEdit
 var play_button: Button
 var status: Label
@@ -48,18 +51,19 @@ func _ready() -> void:
 
 	ansekai = AnsekaiClient.new()
 	add_child(ansekai)
-	ansekai.url = url
-	ansekai.game_key = game_key
+
+	# What the Main node says wins, then what was typed last time
+	var saved := ConfigFile.new()
+	saved.load(SETTINGS)
+	url_edit.text = saved.get_value("play", "url", url) if url == "http://127.0.0.1:4000" else url
+	key_edit.text = game_key if not game_key.is_empty() else saved.get_value("play", "key", "")
+	name_edit.text = saved.get_value("play", "name", "")
 
 	# Every window keeps its session in a file of its own, so two windows of one machine are two players: run one with --profile=2
 	var profile := profile_name()
 
 	if not profile.is_empty():
 		ansekai.storage_path = "user://ansekai-%s.json" % profile
-
-	if game_key.is_empty():
-		status.text = "Put the game key of your game in the game_key of the Main node."
-		play_button.disabled = true
 
 
 # The name after --profile= on the command line, Godot gives it with the launch arguments of a run instance
@@ -160,6 +164,7 @@ func build_world() -> void:
 
 	camera = Camera3D.new()
 	camera.fov = 65
+	camera.position = Vector3(0, 14, 26)
 	add_child(camera)
 
 	cube = make_cube(Color.WHITE, "You")
@@ -229,16 +234,19 @@ func build_ui() -> void:
 	panel_style.set_corner_radius_all(18)
 	panel_style.set_content_margin_all(24)
 
-	front = PanelContainer.new()
-	front.add_theme_stylebox_override("panel", panel_style)
-	front.set_anchors_preset(Control.PRESET_CENTER)
-	front.custom_minimum_size = Vector2(380, 0)
-	front.position = Vector2(-190, -150)
+	front = CenterContainer.new()
+	front.set_anchors_preset(Control.PRESET_FULL_RECT)
+	front.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(front)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", panel_style)
+	card.custom_minimum_size = Vector2(400, 0)
+	front.add_child(card)
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 12)
-	front.add_child(column)
+	card.add_child(column)
 
 	var title := Label.new()
 	title.text = "Cube Party"
@@ -250,6 +258,15 @@ func build_ui() -> void:
 	lead.autowrap_mode = TextServer.AUTOWRAP_WORD
 	lead.add_theme_color_override("font_color", Color("b8c2d8"))
 	column.add_child(lead)
+
+	url_edit = LineEdit.new()
+	url_edit.placeholder_text = "Server, like http://127.0.0.1:4000"
+	column.add_child(url_edit)
+
+	key_edit = LineEdit.new()
+	key_edit.placeholder_text = "Game key from the SDK page of the panel"
+	key_edit.secret = true
+	column.add_child(key_edit)
 
 	name_edit = LineEdit.new()
 	name_edit.placeholder_text = "Your name"
@@ -337,6 +354,19 @@ func toast(text: String, color := Color.WHITE) -> void:
 # Joining
 
 func play() -> void:
+	if key_edit.text.strip_edges().is_empty():
+		status.text = "Put the game key of your game, it is on the SDK page of the panel."
+		return
+
+	var saved := ConfigFile.new()
+	saved.set_value("play", "url", url_edit.text.strip_edges())
+	saved.set_value("play", "key", key_edit.text.strip_edges())
+	saved.set_value("play", "name", name_edit.text.strip_edges())
+	saved.save(SETTINGS)
+
+	# The client is made with the first call, so the fields count until then
+	ansekai.url = url_edit.text.strip_edges()
+	ansekai.game_key = key_edit.text.strip_edges()
 	play_button.disabled = true
 	status.text = "Connecting..."
 
@@ -344,13 +374,15 @@ func play() -> void:
 	var known = (await ansekai.me().done)
 
 	if not known.ok:
-		return stop("Can't reach the server: %s" % known.error)
+		stop("Can't reach the server: %s" % known.error)
+		return
 
 	if known.body.player == null:
 		var signed = await ansekai.guest().done
 
 		if not signed.ok:
-			return stop("Guest failed: %s. Turn on Guest in Auth of the game." % signed.error)
+			stop("Guest failed: %s. Turn on Guest in Auth of the game." % signed.error)
+			return
 
 	me = ansekai.player().id
 
@@ -368,7 +400,8 @@ func play() -> void:
 		var made = await ansekai.request("rooms.create", {"template": TEMPLATE}).done
 
 		if not made.ok:
-			return stop("No arena: %s. Add the cubes template, README says how." % made.error)
+			stop("No arena: %s. Add the cubes template, README says how." % made.error)
+			return
 
 		room_id = made.body.room.id
 
@@ -378,11 +411,16 @@ func play() -> void:
 	room.failed.connect(func(error): stop("Joining failed: %s" % error))
 	room.closed.connect(func(reason, result): stop("The arena closed: %s" % reason))
 	room.lost.connect(func(): stop("The connection dropped."))
-	room.joined.connect(func(info, players):
-		room.send({"kind": "hello", "name": name_edit.text.strip_edges() if not name_edit.text.strip_edges().is_empty() else "Cube"})
-		front.visible = false
-		hud.visible = true
-		status.text = "")
+	room.joined.connect(on_joined)
+
+
+func on_joined(_info, _players) -> void:
+	var chosen := name_edit.text.strip_edges()
+
+	room.send({"kind": "hello", "name": chosen if not chosen.is_empty() else "Cube"})
+	front.visible = false
+	hud.visible = true
+	status.text = ""
 
 
 func stop(why: String) -> void:
