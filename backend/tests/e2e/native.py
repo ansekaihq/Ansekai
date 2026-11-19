@@ -253,6 +253,8 @@ def test_native_tls():
     check(got == "X25519MLKEM768 resumed", f"HTTPS of the server takes the client back with its ticket, got {got}")
     got = group("quic", "localhost", str(TLS_PORT), certificate, f"/api/webtransport?key={game_key}&module=data")
     check(got == "X25519MLKEM768", f"WebTransport of the server agrees on X25519MLKEM768, got {got}")
+    got = group("quic", "localhost", str(TLS_PORT), certificate, f"/api/webtransport?key={game_key}&module=data", "twice")
+    check(got == "X25519MLKEM768 resumed", f"WebTransport of the server takes the client back with its ticket, got {got}")
 
 
 def test_native_files():
