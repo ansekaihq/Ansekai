@@ -19,7 +19,12 @@ func _initialize() -> void:
 	ansekai.url = args[0]
 	ansekai.game_key = args[1]
 	ansekai.storage_path = ""
+	ansekai.threads = 2
 	root.add_child(ansekai)
+
+	if AnsekaiClient.version().is_empty() or ansekai.threads != 2:
+		fail("settings", [AnsekaiClient.version(), ansekai.threads])
+		return
 	run(args[2])
 
 

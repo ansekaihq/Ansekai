@@ -19,7 +19,7 @@ func _ready():
 	var spot = (await ansekai.request("data.get", {"key": "spot"}).done).body.entry.value   # a Vector3
 ```
 
-Add an **AnsekaiClient** node to a scene, or to a scene that is an autoload so every scene reaches it. It runs the callbacks of the SDK in its `_process`, so every signal and every `await` comes on the main thread. The session stays in `user://ansekai.json` and comes back on the next run.
+Add an **AnsekaiClient** node to a scene, or to a scene that is an autoload so every scene reaches it. Its settings are `url`, `game_key`, `storage_path`, `timeout_ms`, `threads` (calls that can wait on the network at once, 3), `ca_pem` and `insecure_tls`, they count until the first call makes the client. `AnsekaiClient.version()` is the version of the native SDK inside. It runs the callbacks of the SDK in its `_process`, so every signal and every `await` comes on the main thread. The session stays in `user://ansekai.json` and comes back on the next run.
 
 ## Calls
 

@@ -110,6 +110,7 @@ ansekai_client *AnsekaiClient::native()
     options.timeout_ms = static_cast<int>(timeout_ms_);
     options.ca_pem = pem.empty() ? nullptr : pem.c_str();
     options.insecure_tls = insecure_tls_ ? 1 : 0;
+    options.threads = static_cast<int>(threads_);
 
     client_ = ansekai_create(&options);
     failed_ = client_ == nullptr;
@@ -258,6 +259,21 @@ void AnsekaiClient::set_insecure_tls(bool insecure)
 bool AnsekaiClient::get_insecure_tls() const
 {
     return insecure_tls_;
+}
+
+void AnsekaiClient::set_threads(int64_t threads)
+{
+    threads_ = threads > 0 ? threads : 3;
+}
+
+int64_t AnsekaiClient::get_threads() const
+{
+    return threads_;
+}
+
+String AnsekaiClient::version()
+{
+    return String::utf8(ansekai_version());
 }
 
 /**
@@ -485,6 +501,9 @@ void AnsekaiClient::_bind_methods()
     ClassDB::bind_method(D_METHOD("get_ca_pem"), &AnsekaiClient::get_ca_pem);
     ClassDB::bind_method(D_METHOD("set_insecure_tls", "insecure"), &AnsekaiClient::set_insecure_tls);
     ClassDB::bind_method(D_METHOD("get_insecure_tls"), &AnsekaiClient::get_insecure_tls);
+    ClassDB::bind_method(D_METHOD("set_threads", "threads"), &AnsekaiClient::set_threads);
+    ClassDB::bind_method(D_METHOD("get_threads"), &AnsekaiClient::get_threads);
+    ClassDB::bind_static_method("AnsekaiClient", D_METHOD("version"), &AnsekaiClient::version);
 
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "url"), "set_url", "get_url");
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "game_key"), "set_game_key", "get_game_key");
@@ -492,6 +511,7 @@ void AnsekaiClient::_bind_methods()
     ADD_PROPERTY(PropertyInfo(Variant::INT, "timeout_ms"), "set_timeout_ms", "get_timeout_ms");
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "ca_pem", godot::PROPERTY_HINT_MULTILINE_TEXT), "set_ca_pem", "get_ca_pem");
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "insecure_tls"), "set_insecure_tls", "get_insecure_tls");
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "threads", godot::PROPERTY_HINT_RANGE, "1,32"), "set_threads", "get_threads");
 
     ClassDB::bind_method(D_METHOD("register", "email", "password"), &AnsekaiClient::register_player);
     ClassDB::bind_method(D_METHOD("login", "email", "password"), &AnsekaiClient::login);

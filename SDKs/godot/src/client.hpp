@@ -50,6 +50,11 @@ public:
     godot::String get_ca_pem() const;
     void set_insecure_tls(bool insecure);
     bool get_insecure_tls() const;
+    void set_threads(int64_t threads);
+    int64_t get_threads() const;
+
+    // The version of the native SDK inside the plugin, like "0.1.0"
+    static godot::String version();
 
     // Auth, the session stays on the device
     godot::Ref<AnsekaiRequest> register_player(const godot::String &email, const godot::String &password);
@@ -107,6 +112,7 @@ private:
     int64_t timeout_ms_ = 10000;
     godot::String ca_pem_;
     bool insecure_tls_ = false;
+    int64_t threads_ = 3; // Calls that can wait on the network at once
     bool failed_ = false; // The settings couldn't make a client, every call fails until they change
 
     std::set<Pending *> pending_;
