@@ -53,6 +53,7 @@ jobs:
           - { name: Windows x86_64, os: windows-2025, platform: windows-x86_64, flags: "-A x64" }
           - { name: macOS, os: macos-15, platform: macos, flags: '-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0' }
           - { name: Android arm64, os: ubuntu-24.04, platform: android-arm64, flags: android }
+          - { name: iOS arm64, os: macos-15, platform: ios-arm64, flags: "-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0" }
     steps:
       - uses: actions/checkout@v4
 
@@ -70,6 +71,14 @@ jobs:
             eval cmake -S SDKs/godot -B "build/$target" -DCMAKE_BUILD_TYPE=Release -DGODOTCPP_TARGET=$target $flags
             cmake --build "build/$target" --config Release --parallel 4
           done
+
+          # An iOS app carries its libraries as frameworks, Godot takes an xcframework and signs it when it exports the game
+          if [[ "${{ matrix.platform }}" == ios-arm64 ]]; then
+            for library in SDKs/godot/demo/addons/ansekai/bin/libansekai.ios.*.dylib; do
+              xcodebuild -create-xcframework -library "$library" -output "${library%.dylib}.xcframework"
+              rm "$library"
+            done
+          fi
 
           ls -la SDKs/godot/demo/addons/ansekai/bin
 

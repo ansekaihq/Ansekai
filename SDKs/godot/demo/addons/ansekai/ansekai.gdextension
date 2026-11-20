@@ -16,5 +16,5 @@ linux.debug.arm64 = "res://addons/ansekai/bin/libansekai.linux.template_debug.ar
 linux.release.arm64 = "res://addons/ansekai/bin/libansekai.linux.template_release.arm64.so"
 android.debug.arm64 = "res://addons/ansekai/bin/libansekai.android.template_debug.arm64.so"
 android.release.arm64 = "res://addons/ansekai/bin/libansekai.android.template_release.arm64.so"
-ios.debug = "res://addons/ansekai/bin/libansekai.ios.template_debug.arm64.dylib"
-ios.release = "res://addons/ansekai/bin/libansekai.ios.template_release.arm64.dylib"
+ios.debug = "res://addons/ansekai/bin/libansekai.ios.template_debug.arm64.xcframework"
+ios.release = "res://addons/ansekai/bin/libansekai.ios.template_release.arm64.xcframework"
