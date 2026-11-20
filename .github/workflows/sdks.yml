@@ -14,6 +14,7 @@ jobs:
   native:
     name: Native SDK, ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -25,11 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Four files at a time, make without a number starts every file at once and the runner runs out of processes
       - name: Build
         shell: bash
         run: |
           cmake -S SDKs/native -B build/native -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Windows' && '-A x64' || '' }} ${{ runner.os == 'macOS' && '-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"' || '' }}
-          cmake --build build/native --config Release --parallel
+          cmake --build build/native --config Release --parallel 4
 
       # The timeline needs no server, the end to end tests of the backend run the rest against a real one
       - name: Test the timeline
@@ -41,6 +43,7 @@ jobs:
   godot:
     name: Godot plugin, ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +68,7 @@ jobs:
 
           for target in template_debug template_release; do
             eval cmake -S SDKs/godot -B "build/$target" -DCMAKE_BUILD_TYPE=Release -DGODOTCPP_TARGET=$target $flags
-            cmake --build "build/$target" --config Release --parallel
+            cmake --build "build/$target" --config Release --parallel 4
           done
 
           ls -la SDKs/godot/demo/addons/ansekai/bin

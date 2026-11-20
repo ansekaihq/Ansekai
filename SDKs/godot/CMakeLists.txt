@@ -5,6 +5,9 @@ project(ansekai_godot LANGUAGES C CXX)
 
 include(FetchContent)
 
+# godot-cpp picks the C runtime of Visual Studio, the parts that ask for an old CMake (Mbed TLS) take the same one
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+
 # 4.5 is the newest API godot-cpp has a release of, an extension built on it runs in 4.5 and every Godot after it
 FetchContent_Declare(
     godot_cpp
