@@ -92,9 +92,9 @@ if ! command -v "clang++-$CLANG" >/dev/null; then
         curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/llvm.gpg
         echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$CLANG main" >/etc/apt/sources.list.d/llvm.list
         apt-get update -q
-        apt-get install -y -q "clang-$CLANG" "lld-$CLANG"
+        apt-get install -y -q "clang-$CLANG"
     else
-        apt-get install -y -q clang lld
+        apt-get install -y -q clang
         CLANG=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
         [[ $CLANG -ge 19 ]] || fail "clang 19 or newer is needed for C++23, this is $CLANG"
     fi
@@ -214,7 +214,7 @@ EOF
 
 say "Server"
 cmake -S "$SRC/Ansekai/backend" -B "$SRC/Ansekai/backend/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_C_COMPILER="clang-$CLANG" -DCMAKE_CXX_COMPILER="clang++-$CLANG" -DCMAKE_LINKER_TYPE=LLD -DCMAKE_BUILD_RPATH="$DEPS/lib"
+    -DCMAKE_C_COMPILER="clang-$CLANG" -DCMAKE_CXX_COMPILER="clang++-$CLANG" -DCMAKE_BUILD_RPATH="$DEPS/lib"
 cmake --build "$SRC/Ansekai/backend/build" --target ansekai
 
 # Next.js reads its settings while it builds, NEXT_PUBLIC ones end up in the pages
