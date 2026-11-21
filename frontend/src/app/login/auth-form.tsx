@@ -11,6 +11,10 @@ import type { Dictionary } from "@/lib/i18n";
 import styles from "./login.module.css";
 
 type Mode = "signin" | "signup";
+type Step = "form" | "code" | "forgot" | "reset"; // A sign in and a sign up wait for a code, a new password asks for the email first
+
+// What the auth routes answer, a step that mailed a code gives the ticket that goes with it
+type Answer = { error?: string; code?: { ticket: string; email: string } } | null;
 
 export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictionary["login"]; signUpOpen: boolean; preRegistration: boolean }) {
   const redirectError = useSearchParams().get("error");
@@ -27,47 +31,131 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
     redirectError && !waitingFromGoogle ? (words.errors[redirectError] ?? words.fallback) : null,
   );
   const [waitingFor, setWaitingFor] = useState<string | null>(null); // The email of a pre-registration that just went in
+  const [step, setStep] = useState<Step>("form");
+  const [ticket, setTicket] = useState("");
+  const [codeFor, setCodeFor] = useState(""); // The email the code went to
+  const [code, setCode] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
 
   const signingUp = mode === "signup";
+  const firstPath = signingUp ? "/api/auth/register" : "/api/auth/login";
 
   function changeMode(next: Mode) {
     setMode(next);
     setError(null);
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function changeStep(next: Step) {
+    setStep(next);
+    setError(null);
+    setNotice(null);
+    setCode("");
+  }
+
+  // Send a step and go where its answer leads, the error stays on the card
+  async function send(path: string, body: object, codeStep: Step = "code") {
     setPending(true);
     setError(null);
+    setNotice(null);
 
     try {
-      const response = await fetch(signingUp ? "/api/auth/register" : "/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, displayName }),
-      });
+      const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const answer = (await response.json().catch(() => null)) as Answer;
+
+      if (answer?.code) {
+        setTicket(answer.code.ticket);
+        setCodeFor(answer.code.email);
+        setStep(codeStep);
+        setPending(false);
+        return true;
+      }
 
       // With pre-registration on a sign up only leaves a request, there is no session to go on with
       if (response.status === 202) {
-        setWaitingFor(email);
+        setWaitingFor(codeFor || email);
         setPassword("");
+        changeStep("form");
         setPending(false);
-        return;
+        return true;
       }
 
       if (response.ok) {
         irisNavigate("/dashboard");
-        return;
+        return true;
       }
 
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      setError((body?.error && words.errors[body.error]) || words.fallback);
+      setError((answer?.error && words.errors[answer.error]) || words.fallback);
     } catch {
       setError(words.offline);
     }
 
     setPending(false);
+    return false;
   }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCode("");
+    void send(firstPath, { email, password, displayName });
+  }
+
+  function submitCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (step === "reset") {
+      void send("/api/auth/reset", { ticket, code, password }, "reset");
+    } else {
+      void send(`${firstPath}/code`, { ticket, code });
+    }
+  }
+
+  function submitForgot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPassword("");
+    void send("/api/auth/forgot", { email }, "reset");
+  }
+
+  // The first step again, a new code with a new ticket
+  async function sendAgain() {
+    const sent = step === "reset" ? await send("/api/auth/forgot", { email }, "reset") : await send(firstPath, { email, password, displayName });
+
+    if (sent) {
+      setCode("");
+      setNotice(words.codeSentAgain);
+    }
+  }
+
+  function passwordField(fresh: boolean) {
+    return (
+      <label className={styles.field}>
+        <span>{words.password}</span>
+        <span className={styles.password}>
+          <input
+            type={showPassword ? "text" : "password"}
+            name="password"
+            autoComplete={fresh ? "new-password" : "current-password"}
+            required
+            minLength={fresh ? 8 : undefined}
+            maxLength={128}
+            placeholder={fresh ? words.newPassword : words.yourPassword}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            onFocus={() => setTypingPassword(true)}
+            onBlur={() => setTypingPassword(false)}
+          />
+          <button type="button" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>
+            {showPassword ? words.hide : words.show}
+          </button>
+        </span>
+      </label>
+    );
+  }
+
+  const errorLine = (
+    <p key={error} className={styles.error} role="alert">
+      {error}
+    </p>
+  );
 
   return (
     <div className={styles.wrap}>
@@ -102,6 +190,70 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
             {words.preBack}
           </button>
         </div>
+      ) : step === "forgot" ? (
+        <form className={styles.form} onSubmit={submitForgot}>
+          <h1 className={styles.title}>{words.forgotTitle}</h1>
+          <p className={styles.hint}>{words.forgotText}</p>
+
+          <label className={styles.field}>
+            <span>{words.email}</span>
+            <input type="email" name="email" autoComplete="email" required placeholder="you@studio.com" value={email} onChange={(event) => setEmail(event.target.value)} />
+          </label>
+
+          {errorLine}
+
+          <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
+            {pending ? words.wait : words.forgotSend}
+          </button>
+          <button className={styles.link} type="button" onClick={() => changeStep("form")}>
+            {words.back}
+          </button>
+        </form>
+      ) : step === "code" || step === "reset" ? (
+        <form className={styles.form} onSubmit={submitCode}>
+          <h1 className={styles.title}>{step === "reset" ? words.forgotTitle : words.codeTitle}</h1>
+          <p className={styles.hint}>{(step === "reset" ? words.resetText : words.codeText).replace("{email}", codeFor)}</p>
+
+          {notice && (
+            <p className={styles.notice} role="status">
+              {notice}
+            </p>
+          )}
+
+          <label className={styles.field}>
+            <span>{words.code}</span>
+            <input
+              className={styles.code}
+              type="text"
+              name="code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9 ]{6,7}"
+              maxLength={7}
+              required
+              autoFocus
+              placeholder="123 456"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+            />
+          </label>
+
+          {step === "reset" && passwordField(true)}
+
+          {errorLine}
+
+          <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
+            {pending ? words.wait : step === "reset" ? words.resetSend : words.codeSend}
+          </button>
+          <div className={styles.links}>
+            <button className={styles.link} type="button" disabled={pending} onClick={() => void sendAgain()}>
+              {words.codeAgain}
+            </button>
+            <button className={styles.link} type="button" onClick={() => changeStep(step === "reset" ? "forgot" : "form")}>
+              {words.back}
+            </button>
+          </div>
+        </form>
       ) : (
       <>
       <h1 className={styles.title}>{signingUp ? (preRegistration ? words.preTitle : words.joinTitle) : words.backTitle}</h1>
@@ -169,35 +321,15 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
           />
         </label>
 
-        <label className={styles.field}>
-          <span>{words.password}</span>
-          <span className={styles.password}>
-            <input
-              type={showPassword ? "text" : "password"}
-              name="password"
-              autoComplete={signingUp ? "new-password" : "current-password"}
-              required
-              minLength={signingUp ? 8 : undefined}
-              maxLength={128}
-              placeholder={signingUp ? words.newPassword : words.yourPassword}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              onFocus={() => setTypingPassword(true)}
-              onBlur={() => setTypingPassword(false)}
-            />
-            <button
-              type="button"
-              aria-pressed={showPassword}
-              onClick={() => setShowPassword((shown) => !shown)}
-            >
-              {showPassword ? words.hide : words.show}
-            </button>
-          </span>
-        </label>
+        {passwordField(signingUp)}
 
-        <p key={error} className={styles.error} role="alert">
-          {error}
-        </p>
+        {!signingUp && (
+          <button className={`${styles.link} ${styles.forgot}`} type="button" onClick={() => changeStep("forgot")}>
+            {words.forgot}
+          </button>
+        )}
+
+        {errorLine}
 
         <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
           {pending ? words.wait : signingUp ? (preRegistration ? words.preSend : words.create) : words.signIn}

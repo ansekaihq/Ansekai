@@ -199,6 +199,47 @@
   width: 100%;
 }
 
+/* The steps of a code: a wide field for six digits and quiet buttons under the main one */
+.code {
+  font-size: 1.35rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.link {
+  padding: 0.2rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.link:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.forgot {
+  align-self: flex-end;
+  margin-top: -0.4rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tabs button,
   .google,
