@@ -44,6 +44,22 @@ done
 
 [[ $EUID -eq 0 ]] || fail "run as root"
 [[ -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed"
+
+# Run from a clone somewhere else, like a home folder: the code goes to SRC first, the services can't read a home folder
+here=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+
+if [[ "$here" != "$SRC" ]]; then
+    command -v rsync >/dev/null || { apt-get update -q && apt-get install -y -q rsync; }
+    mkdir -p "$SRC"
+
+    for repository in Ansekai Tsunagi Kura Docs; do
+        [[ -d "$here/$repository" ]] || continue
+        echo "copying $here/$repository to $SRC"
+        rsync -a --delete --exclude=.git/ --exclude=build/ --exclude=node_modules/ --exclude=.next/ --exclude=.env --exclude=.env.local \
+            --exclude=automation/ --exclude=build.sh --exclude=/Ansekai/SDKs/ --exclude=/Ansekai/backend/storage/ --exclude=/Ansekai/backend/cache/ \
+            --exclude=tsconfig.tsbuildinfo "$here/$repository" "$SRC/"
+    done
+fi
 [[ -d "$SRC/Ansekai" && -d "$SRC/Tsunagi" && -d "$SRC/Kura" ]] || fail "$SRC needs Ansekai, Tsunagi and Kura, push.sh copies them"
 [[ -z "$docs" || -d "$SRC/Docs" ]] || fail "--docs needs $SRC/Docs"
 
