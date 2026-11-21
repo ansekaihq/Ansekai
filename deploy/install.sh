@@ -2,7 +2,7 @@
 # Sets up Ansekai on a server or updates it, run as root after push.sh copied the code to /opt/ansekai/src
 # Every step can run again: what is there stays, the settings in /etc/ansekai keep what was edited by hand
 #
-#   install.sh --domain play.example.com --email admin@example.com [--docs docs.example.com] [--region Europe] [--no-firewall]
+#   install.sh --domain play.example.com --email admin@example.com [--docs docs.example.com] [--region Europe] [--no-firewall] [--take-ports]
 
 set -euo pipefail
 
@@ -27,9 +27,81 @@ email=""
 docs=""
 region="Europe"
 firewall=true
+take_ports=false               # Stop a web server that holds 80 and 443, only when asked
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# The program that listens on a TCP port as "name pid", empty when none does
+port_owner() {
+    ss -Hltnp "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*",pid=[0-9]*' | head -1 | sed 's/users:(("\([^"]*\)",pid=\([0-9]*\)/\1 \2/'
+}
+
+# Caddy needs 80 and 443 for the site and its certificate, another web server there is told with a way out instead of a failed start
+check_ports() {
+    local port owner name pid service
+    local -a lines=() services=() unknown=()
+
+    for port in 80 443; do
+        owner=$(port_owner "$port")
+        [[ -n "$owner" ]] || continue
+        name=${owner% *}
+        pid=${owner#* }
+        [[ "$name" != caddy ]] || continue
+
+        case "$name" in
+            nginx) service=nginx ;;
+            apache2 | httpd) service=apache2 ;;
+            lighttpd) service=lighttpd ;;
+            *) service="" ;;
+        esac
+
+        lines+=("  port $port: $name (pid $pid)${service:+, the service $service}")
+
+        if [[ -n "$service" ]]; then
+            [[ " ${services[*]} " == *" $service "* ]] || services+=("$service")
+        else
+            unknown+=("$name")
+        fi
+    done
+
+    [[ ${#lines[@]} -gt 0 ]] || return 0
+
+    if $take_ports && [[ ${#unknown[@]} -eq 0 ]]; then
+        for service in "${services[@]}"; do
+            echo "stopping $service, --take-ports gave 80 and 443 to Caddy"
+            systemctl disable --now "$service"
+        done
+
+        return 0
+    fi
+
+    printf '\n\033[33mPorts 80 and 443 are taken.\033[0m Caddy needs them: the site, the panel and the API are on 443, and Let'"'"'s Encrypt checks the domain on 80.\n'
+    printf '%s\n' "${lines[@]}"
+
+    for service in "${services[@]}"; do
+        if [[ "$service" == nginx && -d /etc/nginx/sites-enabled ]]; then
+            echo
+            echo "Sites nginx serves now: $(ls /etc/nginx/sites-enabled | tr '\n' ' ')"
+            echo "Only \"default\" there is the page nginx comes with, nothing of yours."
+        fi
+    done
+
+    echo
+    if [[ ${#services[@]} -gt 0 ]]; then
+        echo "If nothing else on this server needs ${services[*]}, stop it and run this again:"
+        echo "  systemctl disable --now ${services[*]}"
+        echo "or run this again with --take-ports, which does that for you."
+        echo
+        echo "If ${services[*]} serves other sites, they can't share 80 and 443 with Caddy. Move them behind Caddy, or keep this server for Ansekai alone."
+    fi
+
+    if [[ ${#unknown[@]} -gt 0 ]]; then
+        echo "${unknown[*]} isn't a web server this script knows, it stays as it is. Stop it or move it to other ports, then run this again."
+    fi
+
+    exit 1
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -38,6 +110,7 @@ while [[ $# -gt 0 ]]; do
         --docs) docs="$2"; shift 2 ;;
         --region) region="$2"; shift 2 ;;
         --no-firewall) firewall=false; shift ;;
+        --take-ports) take_ports=true; shift ;;
         *) fail "unknown option $1" ;;
     esac
 done
@@ -65,6 +138,9 @@ if [[ "$here" != "$SRC" ]]; then
 fi
 [[ -d "$SRC/Ansekai" && -d "$SRC/Tsunagi" && -d "$SRC/Kura" ]] || fail "$SRC needs Ansekai, Tsunagi and Kura, push.sh copies them"
 [[ -z "$docs" || -d "$SRC/Docs" ]] || fail "--docs needs the docs next to Ansekai, as Docs or Ansekai-Docs"
+
+# The ports before anything is built, a taken one would only show after the long builds
+check_ports
 
 # The machine
 . /etc/os-release
@@ -266,8 +342,15 @@ say "Caddy"
     fi
 } >/etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+check_ports
 systemctl enable caddy
-systemctl reload-or-restart caddy
+
+if ! systemctl reload-or-restart caddy; then
+    echo
+    echo "Caddy didn't start, its last lines:"
+    journalctl -u caddy --no-pager -n 15 -o cat
+    fail "the lines above say why, fix that and run this again: the builds are done and go fast now"
+fi
 
 if $firewall; then
     say "Firewall"

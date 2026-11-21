@@ -20,6 +20,8 @@ Ansekai/deploy/push.sh root@203.0.113.10 --domain play.example.com --email you@e
 
 `push.sh` copies the code over SSH, without builds, secrets and files of players, and runs `install.sh` on the server. The first run takes a while, it builds three libraries, the server and the panel. Leave out `--docs` for no docs, add `--no-firewall` to keep the firewall as it is.
 
+Caddy needs ports 80 and 443. When nginx, Apache or another program holds them, `install.sh` stops before it builds anything and says what holds them and how to free them. `--take-ports` stops nginx, Apache or lighttpd there for you, only do that when they serve nothing else.
+
 Then put the mail server in `/etc/ansekai/ansekai.env` on the server and restart:
 
 ```sh

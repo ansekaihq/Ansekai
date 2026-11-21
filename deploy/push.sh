@@ -2,7 +2,7 @@
 # Copies the code of this machine to a server and runs install.sh there, the first time and for every update
 # The server needs no access to the repositories, only SSH as root
 #
-#   deploy/push.sh root@203.0.113.10 --domain play.example.com --email admin@example.com [--docs docs.example.com] [--region Europe] [--no-firewall]
+#   deploy/push.sh root@203.0.113.10 --domain play.example.com --email admin@example.com [--docs docs.example.com] [--region Europe] [--no-firewall] [--take-ports]
 
 set -euo pipefail
 
