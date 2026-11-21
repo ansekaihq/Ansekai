@@ -315,11 +315,11 @@ def test_pre_registration(admin, path):
         return call("POST", "/api/admin/settings", {**body, **values}, cookie=admin, extra=head)[0]
 
     def register(email, password="a good password", name="Waiting One"):
-        status, headers, text = call("POST", "/api/auth/register", {"email": email, "password": password, "displayName": name})
+        status, headers, text = sign_up({"email": email, "password": password, "displayName": name})
         return status, json.loads(text) if text else {}, headers
 
     def login(email, password="a good password"):
-        status, _, text = call("POST", "/api/auth/login", {"email": email, "password": password})
+        status, _, text = sign_in({"email": email, "password": password})
         return status, json.loads(text) if text else {}
 
     def requests(status="pending"):

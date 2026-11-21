@@ -52,6 +52,7 @@ class Step:
 PLAN = [
     Step(accounts, accounts.test_accounts),
     Step(accounts, accounts.test_mails),
+    Step(accounts, accounts.test_codes),
     Step(accounts, accounts.test_sql_injection),
     Step(accounts, accounts.test_google),
     Step(accounts, accounts.test_order),

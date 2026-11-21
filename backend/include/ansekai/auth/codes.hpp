@@ -1,0 +1,50 @@
+#pragma once
+
+#include "ansekai/db/database.hpp"
+
+#include <optional>
+#include <string>
+
+// Codes that go to an email: every sign in, every sign up and a new password wait for one
+// The browser holds a ticket and the inbox holds the code, only both together open the step
+namespace ansekai::auth
+{
+    // What a code is for, a code of one never opens another
+    namespace codes
+    {
+        inline constexpr const char *kSignIn = "sign_in";
+        inline constexpr const char *kSignUp = "sign_up";
+        inline constexpr const char *kReset = "reset";
+    } // namespace codes
+
+    // What waits for a code, a sign up keeps its name and the hash of its password here until the code comes
+    struct CodeTicket
+    {
+        std::string email;
+        std::string user_id; // Empty for a sign up
+        std::string display_name;
+        std::string password_hash;
+    };
+
+    enum class CodeCheck
+    {
+        Done,
+        Wrong, // The ticket may try again
+        Gone   // Unknown, expired, used or tried too often
+    };
+
+    struct CodeResult
+    {
+        CodeCheck check = CodeCheck::Gone;
+        CodeTicket ticket;
+    };
+
+    // Mail a new code and get the ticket for it, empty when the email got too many codes lately
+    std::optional<std::string> send_code(db::Database &database, const char *purpose, const CodeTicket &ticket);
+
+    // Check a code against its ticket, a right one is used up
+    CodeResult check_code(db::Database &database, const char *purpose, const std::string &ticket, const std::string &code);
+
+    // A ticket that looks like a real one, where telling that an email has no account would give it away
+    std::string fake_ticket();
+} // namespace ansekai::auth

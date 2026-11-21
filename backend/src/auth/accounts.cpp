@@ -58,11 +58,20 @@ std::string ansekai::auth::normalize_email(std::string_view email)
 std::optional<User> ansekai::auth::create_user(Database &database, const std::string &email,
                                                const std::string &display_name, const std::string &password)
 {
+    return create_user_hashed(database, email, display_name, hash_password(password));
+}
+
+/**
+ * Create an account with a password that is already hashed
+ */
+std::optional<User> ansekai::auth::create_user_hashed(Database &database, const std::string &email, const std::string &display_name,
+                                                      const std::string &password_hash)
+{
     try
     {
         auto rows = database.query("INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) "
                                    "RETURNING id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANSEKAI_HOLD(""),
-                                   {email, display_name, hash_password(password)});
+                                   {email, display_name, password_hash});
 
         return user_from(rows.front());
     }
@@ -98,6 +107,17 @@ std::optional<User> ansekai::auth::verify_login(Database &database, const std::s
     }
 
     return user_from(rows.front());
+}
+
+/**
+ * Find an account by its id
+ */
+std::optional<User> ansekai::auth::find_user(Database &database, const std::string &user_id)
+{
+    auto rows = database.query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANSEKAI_HOLD("") " FROM users WHERE id::text = $1",
+                               {user_id});
+
+    return rows.empty() ? std::nullopt : std::optional<User>(user_from(rows.front()));
 }
 
 /**

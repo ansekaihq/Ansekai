@@ -780,7 +780,7 @@ def test_holds(admin, path, node, node_url):
     # Banned for good: no sign in, no session, the games stop
     check(hold(user, "banned", None, "cheating")[1]["user"]["statusUntil"] is None, "ban for good")
     check(call("GET", "/api/auth/me", cookie=held)[0] == 401, "a banned account is signed out")
-    status, _, text = call("POST", "/api/auth/login", {"email": "held.owner@example.com", "password": "a good password"})
+    status, _, text = sign_in({"email": "held.owner@example.com", "password": "a good password"})
     check(status == 403 and json.loads(text)["error"] == "account_banned", "and can't sign in")
     check(player_login()[1].get("error") == "game_stopped", "its games stop")
 
@@ -789,7 +789,7 @@ def test_holds(admin, path, node, node_url):
         run(f"UPDATE users SET status_until = now() - interval '1 minute' WHERE id = '{user}'")
 
     check(player_login()[0] == 200, "a hold that ran out starts the games again")
-    status, headers, _ = call("POST", "/api/auth/login", {"email": "held.owner@example.com", "password": "a good password"})
+    status, headers, _ = sign_in({"email": "held.owner@example.com", "password": "a good password"})
     check(status == 200, "and lets the account in")
     held = session_cookie(headers)
 

@@ -34,6 +34,13 @@ namespace ansekai::auth
     std::optional<User> create_user(db::Database &database, const std::string &email, const std::string &display_name,
                                     const std::string &password);
 
+    // The same with a password hashed before, a sign up keeps only the hash while its code is on the way
+    std::optional<User> create_user_hashed(db::Database &database, const std::string &email, const std::string &display_name,
+                                           const std::string &password_hash);
+
+    // Find an account by its id, empty when there is none
+    std::optional<User> find_user(db::Database &database, const std::string &user_id);
+
     // Check a password, the name is an email or the username of the admin, empty means that it or the password is wrong
     std::optional<User> verify_login(db::Database &database, const std::string &name, const std::string &password);
 

@@ -39,7 +39,7 @@ from wire import *  # noqa: F401,F403
 def test_mails():
     # Mails to an account: the sign up, every sign in, games and changes of how players sign in
     address = "mail.owner@example.com"
-    status, headers, _ = call("POST", "/api/auth/register", {"email": address, "password": "a good password", "displayName": "Mira"})
+    status, headers, _ = sign_up({"email": address, "password": "a good password", "displayName": "Mira"})
     owner = session_cookie(headers)
     check(status == 201, "an account for mails")
     welcome = mail_to(address, "welcome")
@@ -53,7 +53,7 @@ def test_mails():
           "the pictures travel inside the mail")
 
     # The frontend tells the address of its visitor, this machine before the setup
-    call("POST", "/api/auth/login", {"email": address, "password": "a good password"}, extra={"X-Ansekai-Client": "127.0.0.9"})
+    sign_in({"email": address, "password": "a good password"}, extra={"X-Ansekai-Client": "127.0.0.9"})
     signed = mail_to(address, "signed_in")
     check(signed is not None and "127.0.0.9" in mail_text(signed), f"a sign in is told with the address the frontend saw, got {signed and mail_text(signed)}")
     check(call("POST", "/api/auth/login", {"email": address, "password": "wrong password"})[0] == 401, "a wrong password")
@@ -80,7 +80,7 @@ def test_accounts():
     email = "player@example.com"
     password = "a good password"
 
-    status, headers, text = call("POST", "/api/auth/register", {"email": "Player@Example.com", "password": password, "displayName": "Player"})
+    status, headers, text = sign_up({"email": "Player@Example.com", "password": password, "displayName": "Player"})
     check(status == 201, "register")
     check(json.loads(text)["user"]["email"] == email, "email is normalized")
     check("HttpOnly" in headers["Set-Cookie"] and "SameSite=Lax" in headers["Set-Cookie"], "cookie flags")
@@ -102,7 +102,7 @@ def test_accounts():
     missing = call("POST", "/api/auth/login", {"email": "nobody@example.com", "password": password})
     check(wrong[0] == 401 and missing[0] == 401 and wrong[2] == missing[2], "login errors look the same")
 
-    status, headers, _ = call("POST", "/api/auth/login", {"email": email, "password": password})
+    status, headers, _ = sign_in({"email": email, "password": password})
     check(status == 200, "login")
     second = session_cookie(headers)
     check(second != cookie, "every login has its own session")
@@ -111,6 +111,62 @@ def test_accounts():
     check(status == 200 and "Max-Age=0" in headers["Set-Cookie"], "logout")
     check(call("GET", "/api/auth/me", cookie=second)[0] == 401, "session is closed")
     check(call("GET", "/api/auth/me", cookie=cookie)[0] == 200, "other session stays")
+
+
+def test_codes():
+    # Every sign in, every sign up and a new password wait for a code that went to the email
+    email = "codes@example.com"
+    password = "a good password"
+
+    def first(path, body, kind):
+        before = len(code_mails(email, kind))
+        status, headers, text = call("POST", path, body)
+        check(status == 202 and "Set-Cookie" not in headers, f"{path} waits for a code, got {status} {text}")
+        return json.loads(text)["code"]["ticket"], new_code(email, kind, before)
+
+    # Nothing is made before the code, a wrong one is told, the right one opens the account once
+    ticket, code = first("/api/auth/register", {"email": email, "password": password, "displayName": "Kai"}, "sign_up_code")
+    check(sql_count(f"SELECT count(*) FROM users WHERE email = '{email}'") == "0", "no account before the code")
+    check(sql_count("SELECT count(*) FROM email_codes WHERE code_hash LIKE '%" + code + "%'") == "0", "the code itself isn't kept")
+    wrong = "000000" if code != "000000" else "111111"
+    check(call("POST", "/api/auth/register/code", {"ticket": ticket, "code": wrong})[2] == '{"error":"wrong_code"}', "a wrong code")
+    check(call("POST", "/api/auth/login/code", {"ticket": ticket, "code": code})[0] == 410, "a sign up code doesn't sign in")
+    status, headers, text = call("POST", "/api/auth/register/code", {"ticket": ticket, "code": code[:3] + " " + code[3:]})
+    check(status == 201 and json.loads(text)["user"]["displayName"] == "Kai" and session_cookie(headers), f"the code opens the account, got {status} {text}")
+    check(call("POST", "/api/auth/register/code", {"ticket": ticket, "code": code})[0] == 410, "a code works once")
+    check(mail_to(email, "welcome") is not None, "and the welcome comes after it")
+    check(json.loads(call("POST", "/api/auth/register", {"email": email, "password": password})[2])["error"] == "email_taken", "a taken email gets no code")
+
+    # A sign in: the right password only sends the code, five wrong codes end the ticket
+    check(call("POST", "/api/auth/login", {"email": email, "password": "wrong password"})[0] == 401, "a wrong password sends nothing")
+    ticket, code = first("/api/auth/login", {"email": email, "password": password}, "sign_in_code")
+    check(code_mails(email, "sign_in_code")[-1]["subject"] == "Your sign in code", "the mail of a sign in code")
+    check(all(call("POST", "/api/auth/login/code", {"ticket": ticket, "code": wrong})[0] == 401 for _ in range(5)), "five wrong codes")
+    check(call("POST", "/api/auth/login/code", {"ticket": ticket, "code": code})[0] == 410, "then even the right one is gone")
+    check(call("POST", "/api/auth/login/code", {"ticket": "nothing", "code": code})[0] == 410, "a made up ticket")
+    ticket, code = first("/api/auth/login", {"email": email, "password": password}, "sign_in_code")
+    status, headers, _ = call("POST", "/api/auth/login/code", {"ticket": ticket, "code": code})
+    first_session = session_cookie(headers)
+    check(status == 200 and call("GET", "/api/auth/me", cookie=first_session)[0] == 200, "the code signs in")
+    main_sql(f"UPDATE email_codes SET expires_at = now() WHERE email = '{email}'")
+
+    # A new password: an unknown email gets the same answer, the code changes the password and closes every session
+    status, _, text = call("POST", "/api/auth/forgot", {"email": "nobody.here@example.com"})
+    check(status == 202 and len(json.loads(text)["code"]["ticket"]) == 64, "an unknown email can't be told apart")
+    ticket, code = first("/api/auth/forgot", {"email": email}, "reset_code")
+    check(call("POST", "/api/auth/reset", {"ticket": ticket, "code": code, "password": "short"})[0] == 400, "a short password keeps the code")
+    status, headers, _ = call("POST", "/api/auth/reset", {"ticket": ticket, "code": code, "password": "a new password"})
+    check(status == 200 and session_cookie(headers), "the code sets the new password and signs in")
+    check(call("GET", "/api/auth/me", cookie=first_session)[0] == 401, "the old sessions are closed")
+    check(mail_to(email, "password_changed") is not None, "the change is told")
+    check(call("POST", "/api/auth/login", {"email": email, "password": password})[0] == 401, "the old password is gone")
+    check(sign_in({"email": email, "password": "a new password"})[0] == 200, "the new one signs in")
+
+    # An inbox doesn't fill up, five codes in a while and no more
+    main_sql(f"DELETE FROM email_codes WHERE email = '{email}'")
+    check(all(call("POST", "/api/auth/login", {"email": email, "password": "a new password"})[0] == 202 for _ in range(5)), "five codes")
+    check(call("POST", "/api/auth/login", {"email": email, "password": "a new password"})[2] == '{"error":"too_many_codes"}', "the sixth waits")
+    main_sql(f"DELETE FROM email_codes WHERE email = '{email}'")
 
 
 def test_cors():
@@ -184,7 +240,7 @@ def test_google():
     google_claims.update(good)
 
     # A Google account must not join a password account that nobody proved to own
-    call("POST", "/api/auth/register", {"email": "owner@example.com", "password": "a good password"})
+    sign_up({"email": "owner@example.com", "password": "a good password"})
     google_claims.update(sub="g-2", email="owner@example.com")
     status, headers, _ = google_callback(state)
     check("error=email_taken" in headers["Location"] and not session_cookie(headers), "email taken")
@@ -208,4 +264,4 @@ def test_order():
 
     bodies = re.findall(rb"\r\n\r\n(\{.*?\}\}?)(?=HTTP|$)", data)
     check(len(bodies) == 4, "four responses")
-    check(b"user" in bodies[0] and b"Hello" in bodies[1] and b"user" in bodies[2] and b"Hello" in bodies[3], "responses keep the order")
+    check(b"ticket" in bodies[0] and b"Hello" in bodies[1] and b"ticket" in bodies[2] and b"Hello" in bodies[3], "responses keep the order")

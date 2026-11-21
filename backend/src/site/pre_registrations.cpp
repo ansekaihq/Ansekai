@@ -204,7 +204,7 @@ namespace
 /**
  * Leave a request instead of making an account
  */
-Response ansekai::site::pre_register(Database &database, const std::string &email, const std::string &display_name, const std::string &password)
+Response ansekai::site::pre_register(Database &database, const std::string &email, const std::string &display_name, const std::string &password_hash)
 {
     if (!database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
     {
@@ -221,7 +221,7 @@ Response ansekai::site::pre_register(Database &database, const std::string &emai
     // Asking again while it waits only takes the newer name and password, an account that was deleted after approval may ask again
     database.query("INSERT INTO pre_registrations (email, display_name, password_hash) VALUES ($1, $2, $3) "
                    "ON CONFLICT (email) DO UPDATE SET display_name = $2, password_hash = $3, status = 'pending', created_at = now(), decided_at = NULL",
-                   {email, display_name, ansekai::auth::hash_password(password)});
+                   {email, display_name, password_hash});
     ansekai::mail::send(database, email, ansekai::mail::templates::kPreRegistered, {{"name", display_name}});
 
     return waiting(email);

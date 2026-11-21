@@ -60,8 +60,8 @@ namespace ansekai::site
     // Add the routes of /api/site, /api/setup and /api/admin, the config must live as long as the router
     void add_routes(http::Router &router, const core::Config &config);
 
-    // With pre-registration on, a sign up leaves a request for the admin, the answer tells it so
-    http::Response pre_register(db::Database &database, const std::string &email, const std::string &display_name, const std::string &password);
+    // With pre-registration on, a sign up whose email was checked leaves a request for the admin, the answer tells it so
+    http::Response pre_register(db::Database &database, const std::string &email, const std::string &display_name, const std::string &password_hash);
 
     // The same for someone who came with Google, the result is the state of its request: pending or rejected
     std::string pre_register_google(db::Database &database, const std::string &google_id, const std::string &email, const std::string &display_name);

@@ -39,7 +39,7 @@ from wire import *  # noqa: F401,F403
 def test_tls():
     check(call("GET", "/api/hello", base=SECURE_BASE)[0] == 200, "https works")
 
-    status, headers, _ = call("POST", "/api/auth/register", {"email": "tls@example.com", "password": "a good password"}, base=SECURE_BASE)
+    status, headers, _ = sign_up({"email": "tls@example.com", "password": "a good password"}, base=SECURE_BASE)
     check(status == 201, "blocking route over https")
     cookie = session_cookie(headers)
     check(call("GET", "/api/auth/me", cookie=cookie, base=SECURE_BASE)[0] == 200, "session over https")

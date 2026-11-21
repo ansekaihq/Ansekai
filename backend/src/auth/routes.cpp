@@ -1,6 +1,7 @@
 #include "ansekai/auth/routes.hpp"
 
 #include "ansekai/auth/accounts.hpp"
+#include "ansekai/auth/codes.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/google.hpp"
 #include "ansekai/mail/mail.hpp"
@@ -13,12 +14,15 @@
 
 #include <chrono>
 #include <format>
+#include <optional>
 #include <string>
 
 /**
  * Usings
  */
+using ansekai::auth::CodeCheck;
 using ansekai::auth::User;
+namespace codes = ansekai::auth::codes;
 using ansekai::core::Config;
 using ansekai::http::error_response;
 using ansekai::http::redirect_response;
@@ -88,6 +92,17 @@ namespace
                             {{"name", user.display_name}, {"time", std::format("{:%Y-%m-%d %H:%M}", now)}, {"address", ansekai::mail::client_address(request)}});
     }
 
+    // The step waits for the code that went to the email, the browser keeps the ticket for it
+    Response code_sent(const std::string &ticket, const std::string &email)
+    {
+        return {.status = 202, .body = json{{"code", {{"ticket", ticket}, {"email", email}}}}.dump()};
+    }
+
+    Response code_failed(CodeCheck check)
+    {
+        return check == CodeCheck::Wrong ? error_response(401, "wrong_code") : error_response(410, "code_expired");
+    }
+
     Response register_user(const Config &config, const Request &request)
     {
         if (!config.login_enabled)
@@ -131,20 +146,63 @@ namespace
             name = email.substr(0, email.find('@'));
         }
 
+        auto &database = ansekai::db::thread_connection();
+
+        // A taken email is told before a code goes to it, the sign up couldn't finish anyway
+        if (!database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
+        {
+            return error_response(409, "email_taken");
+        }
+
+        // Nothing is made until the code shows that the email is the one of who signs up
+        auto ticket = ansekai::auth::send_code(database, codes::kSignUp, {email, "", name, ansekai::auth::hash_password(password)});
+
+        return ticket ? code_sent(*ticket, email) : error_response(429, "too_many_codes");
+    }
+
+    Response register_code(const Config &config, const Request &request)
+    {
+        if (!config.login_enabled)
+        {
+            return error_response(403, "login_disabled");
+        }
+
+        if (!ansekai::site::settings()->sign_up)
+        {
+            return error_response(403, "signup_disabled");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        auto result = ansekai::auth::check_code(database, codes::kSignUp, text_field(body, "ticket"), text_field(body, "code"));
+
+        if (result.check != CodeCheck::Done)
+        {
+            return code_failed(result.check);
+        }
+
+        const auto &waiting = result.ticket;
+
         // With pre-registration on the admin lets every new account in by hand
         if (ansekai::site::settings()->pre_registration)
         {
-            return ansekai::site::pre_register(ansekai::db::thread_connection(), email, name, password);
+            return ansekai::site::pre_register(database, waiting.email, waiting.display_name, waiting.password_hash);
         }
 
-        auto user = ansekai::auth::create_user(ansekai::db::thread_connection(), email, name, password);
+        auto user = ansekai::auth::create_user_hashed(database, waiting.email, waiting.display_name, waiting.password_hash);
 
         if (!user)
         {
             return error_response(409, "email_taken");
         }
 
-        ansekai::mail::send(ansekai::db::thread_connection(), user->email, ansekai::mail::templates::kWelcome, {{"name", user->display_name}});
+        ansekai::mail::send(database, user->email, ansekai::mail::templates::kWelcome, {{"name", user->display_name}});
 
         return ansekai::auth::signed_in(config, *user, 201);
     }
@@ -190,7 +248,140 @@ namespace
             return error_response(403, "login_disabled");
         }
 
+        // The admin signs in with a name and has no email to send a code to
+        if (user->email.empty())
+        {
+            return ansekai::auth::signed_in(config, *user, 200);
+        }
+
+        // The password is right, the code in the inbox finishes the sign in
+        auto ticket = ansekai::auth::send_code(ansekai::db::thread_connection(), codes::kSignIn, {user->email, user->id, user->display_name, ""});
+
+        return ticket ? code_sent(*ticket, user->email) : error_response(429, "too_many_codes");
+    }
+
+    Response login_code(const Config &config, const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        auto result = ansekai::auth::check_code(database, codes::kSignIn, text_field(body, "ticket"), text_field(body, "code"));
+
+        if (result.check != CodeCheck::Done)
+        {
+            return code_failed(result.check);
+        }
+
+        auto user = ansekai::auth::find_user(database, result.ticket.user_id);
+
+        if (!user)
+        {
+            return error_response(410, "code_expired");
+        }
+
+        // The account may have been held or sign in closed while the code was on the way
+        if (user->hold == "banned")
+        {
+            return banned(*user);
+        }
+
+        if (!user->is_admin && (!config.login_enabled || !ansekai::site::settings()->sign_in))
+        {
+            return error_response(403, "login_disabled");
+        }
+
         tell_sign_in(*user, request);
+
+        return ansekai::auth::signed_in(config, *user, 200);
+    }
+
+    Response forgot(const Config &config, const Request &request)
+    {
+        if (!config.login_enabled || !ansekai::site::settings()->sign_in)
+        {
+            return error_response(403, "login_disabled");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
+
+        if (email.empty())
+        {
+            return error_response(400, "invalid_email");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        auto rows = database.query("SELECT id, display_name FROM users WHERE email = $1", {email});
+        std::optional<std::string> ticket;
+
+        if (!rows.empty())
+        {
+            ticket = ansekai::auth::send_code(database, codes::kReset, {email, *rows.front()[0], *rows.front()[1], ""});
+        }
+
+        // An email without an account gets the same answer, nobody learns here who has one
+        return code_sent(ticket ? *ticket : ansekai::auth::fake_ticket(), email);
+    }
+
+    Response reset_password(const Config &config, const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        // A password that can't be used never takes the code
+        std::string password = text_field(body, "password");
+
+        if (password.size() < kMinPasswordSize || password.size() > kMaxPasswordSize)
+        {
+            return error_response(400, "invalid_password");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        auto result = ansekai::auth::check_code(database, codes::kReset, text_field(body, "ticket"), text_field(body, "code"));
+
+        if (result.check != CodeCheck::Done)
+        {
+            return code_failed(result.check);
+        }
+
+        // Whoever had the old password is out of every session
+        const std::string &id = result.ticket.user_id;
+
+        database.query("UPDATE users SET password_hash = $2 WHERE id::text = $1", {id, ansekai::auth::hash_password(password)});
+        database.query("DELETE FROM sessions WHERE user_id::text = $1", {id});
+        ansekai::mail::send_to_user(database, id, ansekai::mail::templates::kPasswordChanged);
+
+        auto user = ansekai::auth::find_user(database, id);
+
+        if (!user)
+        {
+            return error_response(410, "code_expired");
+        }
+
+        if (user->hold == "banned")
+        {
+            return banned(*user);
+        }
+
+        if (!user->is_admin && (!config.login_enabled || !ansekai::site::settings()->sign_in))
+        {
+            return error_response(403, "login_disabled");
+        }
 
         return ansekai::auth::signed_in(config, *user, 200);
     }
@@ -377,7 +568,11 @@ std::optional<User> ansekai::auth::request_user(const Request &request)
 void ansekai::auth::add_routes(Router &router, const Config &config)
 {
     router.add("POST", "/api/auth/register", [&config](const Request &request) { return register_user(config, request); }, RouteMode::Blocking);
+    router.add("POST", "/api/auth/register/code", [&config](const Request &request) { return register_code(config, request); }, RouteMode::Blocking);
     router.add("POST", "/api/auth/login", [&config](const Request &request) { return login(config, request); }, RouteMode::Blocking);
+    router.add("POST", "/api/auth/login/code", [&config](const Request &request) { return login_code(config, request); }, RouteMode::Blocking);
+    router.add("POST", "/api/auth/forgot", [&config](const Request &request) { return forgot(config, request); }, RouteMode::Blocking);
+    router.add("POST", "/api/auth/reset", [&config](const Request &request) { return reset_password(config, request); }, RouteMode::Blocking);
     router.add("POST", "/api/auth/logout", [&config](const Request &request) { return logout(config, request); }, RouteMode::Blocking);
     router.add("GET", "/api/auth/me", [](const Request &request) { return me(request); }, RouteMode::Blocking);
     router.add("GET", "/api/auth/google", [&config](const Request &) { return google_start(config); });

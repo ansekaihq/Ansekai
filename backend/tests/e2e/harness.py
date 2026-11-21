@@ -271,8 +271,50 @@ def wait_for_server(port=PORT):
     check(False, "server starts")
 
 
+def code_mails(address, kind):
+    with mails_lock:
+        return [mail for mail in mails if address in mail["to"] and mail["kind"] == kind]
+
+
+def new_code(address, kind, before, seconds=10):
+    # The code of a mail that came after the step, older codes of the same address don't count
+    ending = time.time() + seconds
+
+    while time.time() < ending:
+        found = code_mails(address, kind)
+
+        if len(found) > before:
+            return re.search(r"(\d{3} \d{3})", mail_text(found[-1])).group(1).replace(" ", "")
+
+        time.sleep(0.1)
+
+    check(False, f"a {kind} reaches {address}")
+
+
+def with_code(path, body, kind, extra=None, base=BASE):
+    """A step that mails a code and the step that takes it, the way the panel goes through them."""
+    address = str(body.get("email", "")).lower()
+    before = len(code_mails(address, kind))
+    status, headers, text = call("POST", path, body, extra=extra, base=base)
+
+    if status != 202 or "code" not in json.loads(text or "{}"):
+        return status, headers, text
+
+    ticket = json.loads(text)["code"]["ticket"]
+
+    return call("POST", path + "/code", {"ticket": ticket, "code": new_code(address, kind, before)}, extra=extra, base=base)
+
+
+def sign_up(body, extra=None, base=BASE):
+    return with_code("/api/auth/register", body, "sign_up_code", extra, base)
+
+
+def sign_in(body, extra=None, base=BASE):
+    return with_code("/api/auth/login", body, "sign_in_code", extra, base)
+
+
 def new_account(email):
-    status, headers, text = call("POST", "/api/auth/register", {"email": email, "password": "a good password"})
+    status, headers, text = sign_up({"email": email, "password": "a good password"})
     check(status == 201, f"register for games, got {status} {text}")
 
     return session_cookie(headers)

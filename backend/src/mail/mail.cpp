@@ -198,6 +198,48 @@ namespace
             content.facts = {{tr ? "Zaman" : "When", text_of(values, "time") + " UTC"}, {tr ? "Adres" : "Address", text_of(values, "address")}};
             content.note = tr ? "Bu sen değilsen hemen şifreni değiştir ve bu maile cevap yaz." : "If this wasn't you, change your password right away and answer this mail.";
         }
+        else if (template_name == ansekai::mail::templates::kSignInCode || template_name == ansekai::mail::templates::kSignUpCode ||
+                 template_name == ansekai::mail::templates::kResetCode)
+        {
+            std::string minutes = std::to_string(values.value("minutes", 10));
+
+            if (template_name == ansekai::mail::templates::kSignInCode)
+            {
+                content.subject = tr ? "Giriş kodun" : "Your sign in code";
+                content.title = tr ? "Giriş kodun" : "Your sign in code";
+                content.lines.push_back(tr ? "Ansekai'ye girmek için bu kodu yaz." : "Type this code to sign in to Ansekai.");
+                content.note = tr ? "Kod " + minutes + " dakika geçerli. Giriş yapmaya çalışan sen değilsen şifren başkasının elinde olabilir, hemen değiştir."
+                                  : "The code works for " + minutes + " minutes. If you aren't signing in, someone may have your password, change it right away.";
+            }
+            else if (template_name == ansekai::mail::templates::kSignUpCode)
+            {
+                content.subject = tr ? "E-postanı doğrula" : "Check your email";
+                content.title = tr ? "E-postanı doğrula" : "Check your email";
+                content.lines.push_back(tr ? "Hesabını açmak için bu kodu yaz." : "Type this code to open your account.");
+                content.note = tr ? "Kod " + minutes + " dakika geçerli. Kaydı sen başlatmadıysan bu maili görmezden gel."
+                                  : "The code works for " + minutes + " minutes. If you didn't sign up, ignore this mail.";
+            }
+            else
+            {
+                content.subject = tr ? "Şifre sıfırlama kodun" : "Your password reset code";
+                content.title = tr ? "Yeni şifre" : "A new password";
+                content.lines.push_back(tr ? "Yeni şifreni belirlemek için bu kodu yaz." : "Type this code to set a new password.");
+                content.note = tr ? "Kod " + minutes + " dakika geçerli. Şifre sıfırlamayı sen istemediysen bu maili görmezden gel, şifren değişmez."
+                                  : "The code works for " + minutes + " minutes. If you didn't ask for a new password, ignore this mail and nothing changes.";
+            }
+
+            content.facts = {{tr ? "Kod" : "Code", text_of(values, "code")}};
+        }
+        else if (template_name == ansekai::mail::templates::kPasswordChanged)
+        {
+            content.subject = tr ? "Şifren değişti" : "Your password changed";
+            content.title = tr ? "Şifren değişti" : "Your password changed";
+            content.lines.push_back(tr ? "Hesabının şifresi e-postana giden kodla değiştirildi, açık oturumların kapatıldı."
+                                       : "The password of your account was changed with a code sent to your email, every open session was closed.");
+            content.note = tr ? "Bunu sen yapmadıysan hemen bu maile cevap yaz." : "If this wasn't you, answer this mail right away.";
+            content.button = tr ? "Giriş yap" : "Sign in";
+            content.link = login;
+        }
         else if (template_name == ansekai::mail::templates::kPreRegistered)
         {
             content.subject = tr ? "Ön kaydını aldık" : "We got your pre-registration";
