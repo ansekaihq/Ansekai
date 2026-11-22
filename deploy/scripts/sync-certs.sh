@@ -9,7 +9,7 @@ domain=$(cat "$ETC/domain")
 store=/var/lib/caddy/.local/share/caddy/certificates
 
 # Let's Encrypt or ZeroSSL, whichever Caddy got it from, the newest one counts
-cert=$(find "$store" -type f -name "$domain.crt" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+cert=$(find "$store" -type f -name "$domain.crt" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2- || true)
 
 if [[ -z "$cert" ]]; then
     echo "Caddy has no certificate for $domain yet" >&2

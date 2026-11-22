@@ -55,7 +55,8 @@ fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 port_owner() {
     local flags=-Hltnp
     [[ ${2:-tcp} != udp ]] || flags=-Hlunp
-    ss "$flags" "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*",pid=[0-9]*' | head -1 | sed 's/users:(("\([^"]*\)",pid=\([0-9]*\)/\1 \2/'
+    # A free port finds nothing, which must not stop the script
+    ss "$flags" "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*",pid=[0-9]*' | head -1 | sed 's/users:(("\([^"]*\)",pid=\([0-9]*\)/\1 \2/' || true
 }
 
 # The ports of Ansekai itself, one another program holds is told with the option that moves it
@@ -74,7 +75,7 @@ check_own_ports() {
         pid=${owner#* }
 
         # A run before this one left its services there, they restart on the new build
-        unit=$(ps -o unit= -p "$pid" 2>/dev/null | tr -d ' ')
+        unit=$(ps -o unit= -p "$pid" 2>/dev/null | tr -d ' ' || true)
         [[ "$unit" != ansekai-* ]] || continue
 
         lines+=("  $port/$proto, the $label: $name (pid $pid${unit:+, $unit}). Another port: $option <port>")
@@ -465,7 +466,7 @@ if $firewall; then
     apt-get install -y -q ufw
 
     # SSH first, a firewall that shuts out the session that turns it on is the worst way to lose a server
-    ssh_ports=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }')
+    ssh_ports=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }' || true)
 
     for port in ${ssh_ports:-22}; do
         ufw allow "$port/tcp"
