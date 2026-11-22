@@ -1,0 +1,6 @@
+[Unit]
+Description=Give the certificate of Caddy to the game ports of Ansekai
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ansekai-sync-certs

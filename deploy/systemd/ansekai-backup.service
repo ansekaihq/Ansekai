@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the database of Ansekai
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ansekai-backup

@@ -1,0 +1,22 @@
+[Unit]
+Description=Ansekai Docs
+After=network-online.target ansekai-backend.service
+Wants=network-online.target
+
+[Service]
+User=ansekai
+Group=ansekai
+WorkingDirectory=/opt/ansekai/src/Docs
+EnvironmentFile=/etc/ansekai/docs.env
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+ExecStart=/opt/ansekai/node/bin/node server.mjs
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/ansekai/src/Docs/.next
+
+[Install]
+WantedBy=multi-user.target

@@ -57,7 +57,11 @@ Both ask for the **region** of the server. Creating a game in the panel offers e
 
 Members ping each other over UDP (`ANSEKAI_GOSSIP_PORT`, 4004 by default, open it between the machines) and the Network page shows which ones are healthy. A node can also join at start without the setup page, see `ANSEKAI_NETWORK_KEY` in `backend/.env.example`. [docs/cluster.md](docs/cluster.md) is the plan of the whole network.
 
-The frontend starts through `server.mjs` (`npm run dev` and `npm start` already do), it tells the backend the real address of every visitor. Running `next dev` or `next start` directly skips it and every visitor looks local. Behind nginx or another proxy on the same machine set `ANSEKAI_TRUST_PROXY=true`, then the address that the proxy appends to `X-Forwarded-For` counts.
+The frontend starts through `server.mjs` (`npm run dev` and `npm start` already do), it tells the backend the real address of every visitor. Running `next dev` or `next start` directly skips it and every visitor looks local. Behind nginx or another proxy on the same machine set `ANSEKAI_TRUST_PROXY=true`, then the address that the proxy appends to `X-Forwarded-For` counts. A proxy that sends `/api` straight to the backend must set `X-Ansekai-Client` to the address of the visitor, like `deploy/Caddyfile.template` does.
+
+## On a server
+
+[deploy/README.md](deploy/README.md) sets up one server with Caddy, PostgreSQL and systemd from a single command.
 
 ## Test
 

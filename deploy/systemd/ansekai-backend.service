@@ -1,0 +1,25 @@
+[Unit]
+Description=Ansekai server
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+User=ansekai
+Group=ansekai
+EnvironmentFile=/etc/ansekai/ansekai.env
+# The game ports and WebTransport need the certificate, ansekai-sync-certs writes this file once Caddy has one
+EnvironmentFile=-/etc/ansekai/tls.env
+ExecStart=/opt/ansekai/src/Ansekai/backend/build/ansekai
+Restart=always
+RestartSec=2
+# Every player is a socket, every room and loop a thread
+LimitNOFILE=1048576
+TasksMax=infinity
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ansekai
+
+[Install]
+WantedBy=multi-user.target
