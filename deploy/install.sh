@@ -339,24 +339,26 @@ say "PostgreSQL"
 systemctl enable --now postgresql
 
 if [[ ! -f "$ETC/ansekai.env" ]]; then
-    password=$(openssl rand -hex 24)
-
-    if runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'ansekai'" | grep -q 1; then
-        runuser -u postgres -- psql -qc "ALTER ROLE ansekai PASSWORD '$password'"
-    else
-        runuser -u postgres -- psql -qc "CREATE ROLE ansekai LOGIN PASSWORD '$password'"
-    fi
-
-    runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ansekai'" | grep -q 1 || runuser -u postgres -- createdb -O ansekai ansekai
-
     # Written once, the mail server and Google go in here by hand and stay
     umask 027
-    sed -e "s|@DOMAIN@|$domain|g" -e "s|@REGION@|$region|g" -e "s|@PASSWORD@|$password|g" "$DEPLOY/ansekai.env.template" >"$ETC/ansekai.env"
+    sed -e "s|@DOMAIN@|$domain|g" -e "s|@REGION@|$region|g" -e "s|@PASSWORD@|$(openssl rand -hex 24)|g" "$DEPLOY/ansekai.env.template" >"$ETC/ansekai.env"
     umask 022
     chown root:ansekai "$ETC/ansekai.env"
     chmod 640 "$ETC/ansekai.env"
     echo "wrote $ETC/ansekai.env, put the mail server in it"
 fi
+
+# The role takes the password of the file on every run, an ansekai role from before or a database put back from a backup can't keep the server out
+password=$(sed -n 's|^DATABASE_URL=postgresql://ansekai:\([^@]*\)@.*|\1|p' "$ETC/ansekai.env")
+[[ -n "$password" ]] || fail "DATABASE_URL in $ETC/ansekai.env isn't postgresql://ansekai:<password>@..., install.sh only looks after its own role"
+
+if runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'ansekai'" | grep -q 1; then
+    runuser -u postgres -- psql -qc "ALTER ROLE ansekai LOGIN PASSWORD '$password'"
+else
+    runuser -u postgres -- psql -qc "CREATE ROLE ansekai LOGIN PASSWORD '$password'"
+fi
+
+runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ansekai'" | grep -q 1 || runuser -u postgres -- createdb -O ansekai ansekai
 
 # The address and the ports follow the options, everything else in the file stays as it was written
 set_env() {
