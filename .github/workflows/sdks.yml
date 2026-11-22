@@ -68,8 +68,9 @@ jobs:
           fi
 
           # Make finds the SDK of the iPhone only by its path, the name iphoneos means something to Xcode alone
+          # The processor names the library, godot-cpp leaves it empty for iOS and Godot looks for arm64
           if [[ "$flags" == ios ]]; then
-            flags="-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_OSX_SYSROOT=$(xcrun --sdk iphoneos --show-sdk-path)"
+            flags="-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_OSX_SYSROOT=$(xcrun --sdk iphoneos --show-sdk-path)"
           fi
 
           for target in template_debug template_release; do
