@@ -19,21 +19,34 @@ for repository in Ansekai Tsunagi Kura; do
 done
 
 repositories=(Ansekai Tsunagi Kura)
-[[ "$*" != *--docs* ]] || repositories+=(Docs)
+
+# A clone of the docs from GitHub is named Ansekai-Docs, the server keeps it as Docs either way
+if [[ "$*" == *--docs* ]]; then
+    if [[ -d "$root/Docs" ]]; then
+        repositories+=(Docs)
+    elif [[ -d "$root/Ansekai-Docs" ]]; then
+        repositories+=(Ansekai-Docs:Docs)
+    else
+        echo "--docs needs the docs next to Ansekai, as Docs or Ansekai-Docs" >&2
+        exit 1
+    fi
+fi
 
 # What a machine builds or keeps for itself stays here: builds, packages, secrets and files of players
 excludes=(
     --exclude=.git/ --exclude=build/ --exclude=node_modules/ --exclude=.next/
     --exclude=.env --exclude=.env.local --exclude=automation/ --exclude=build.sh
-    --exclude=/Ansekai/SDKs/ --exclude=/Ansekai/backend/storage/ --exclude=/Ansekai/backend/cache/
+    --exclude=/SDKs/ --exclude=/backend/storage/ --exclude=/backend/cache/
     --exclude=tsconfig.tsbuildinfo
 )
 
 ssh "$server" mkdir -p /opt/ansekai/src
 
 for repository in "${repositories[@]}"; do
-    echo "== $repository"
-    rsync -az --delete "${excludes[@]}" "$root/$repository" "$server:/opt/ansekai/src/"
+    from=${repository%%:*}
+    to=${repository##*:}
+    echo "== $from"
+    rsync -az --delete "${excludes[@]}" "$root/$from/" "$server:/opt/ansekai/src/$to/"
 done
 
 # The options go through the shell of the server, a region like "North America" stays one word

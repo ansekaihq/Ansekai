@@ -52,16 +52,19 @@ if [[ "$here" != "$SRC" ]]; then
     command -v rsync >/dev/null || { apt-get update -q && apt-get install -y -q rsync; }
     mkdir -p "$SRC"
 
-    for repository in Ansekai Tsunagi Kura Docs; do
-        [[ -d "$here/$repository" ]] || continue
-        echo "copying $here/$repository to $SRC"
+    # A clone of the docs from GitHub is named Ansekai-Docs, here it is Docs either way
+    for repository in Ansekai Tsunagi Kura Docs:Docs Ansekai-Docs:Docs; do
+        from=${repository%%:*}
+        to=${repository##*:}
+        [[ -d "$here/$from" ]] || continue
+        echo "copying $here/$from to $SRC/$to"
         rsync -a --delete --exclude=.git/ --exclude=build/ --exclude=node_modules/ --exclude=.next/ --exclude=.env --exclude=.env.local \
-            --exclude=automation/ --exclude=build.sh --exclude=/Ansekai/SDKs/ --exclude=/Ansekai/backend/storage/ --exclude=/Ansekai/backend/cache/ \
-            --exclude=tsconfig.tsbuildinfo "$here/$repository" "$SRC/"
+            --exclude=automation/ --exclude=build.sh --exclude=/SDKs/ --exclude=/backend/storage/ --exclude=/backend/cache/ \
+            --exclude=tsconfig.tsbuildinfo "$here/$from/" "$SRC/$to/"
     done
 fi
 [[ -d "$SRC/Ansekai" && -d "$SRC/Tsunagi" && -d "$SRC/Kura" ]] || fail "$SRC needs Ansekai, Tsunagi and Kura, push.sh copies them"
-[[ -z "$docs" || -d "$SRC/Docs" ]] || fail "--docs needs $SRC/Docs"
+[[ -z "$docs" || -d "$SRC/Docs" ]] || fail "--docs needs the docs next to Ansekai, as Docs or Ansekai-Docs"
 
 # The machine
 . /etc/os-release
