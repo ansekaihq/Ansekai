@@ -213,8 +213,9 @@ ANSEKAI_SITE_URL=https://$domain
 EOF
 
 say "Server"
+# The linker is named, a build folder of an earlier run would keep the one it named
 cmake -S "$SRC/Ansekai/backend" -B "$SRC/Ansekai/backend/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_C_COMPILER="clang-$CLANG" -DCMAKE_CXX_COMPILER="clang++-$CLANG" -DCMAKE_BUILD_RPATH="$DEPS/lib"
+    -DCMAKE_C_COMPILER="clang-$CLANG" -DCMAKE_CXX_COMPILER="clang++-$CLANG" -DCMAKE_LINKER_TYPE=SYSTEM -DCMAKE_BUILD_RPATH="$DEPS/lib"
 cmake --build "$SRC/Ansekai/backend/build" --target ansekai
 
 # Next.js reads its settings while it builds, NEXT_PUBLIC ones end up in the pages
