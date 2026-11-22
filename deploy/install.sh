@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Sets up Ansekai on a server or updates it, run as root after push.sh copied the code to /opt/ansekai/src
 # Every step can run again: what is there stays, the settings in /etc/ansekai keep what was edited by hand
+# A run without options takes the ones of the run before, an update is install.sh alone
 #
-#   install.sh --domain play.example.com --email admin@example.com [--docs docs.example.com] [--region Europe] [--no-firewall] [--take-ports]
+#   install.sh --domain play.example.com --email admin@example.com [--docs docs.example.com | --no-docs] [--region Europe]
+#              [--panel-port 3000] [--docs-port 3001] [--server-port 4000] [--tls-port 4443] [--tcp-port 4001] [--udp-port 4002]
+#              [--no-firewall] [--take-ports]
 
 set -euo pipefail
 
@@ -11,6 +14,7 @@ DEPS=/opt/ansekai/deps         # Libraries built here, the ones of the distribut
 NODE=/opt/ansekai/node
 DATA=/var/lib/ansekai
 ETC=/etc/ansekai
+CONF="$ETC/install.conf"       # The options of the last run
 DEPLOY="$SRC/Ansekai/deploy"
 
 CLANG=21                       # From apt.llvm.org, the code is C++23
@@ -27,14 +31,63 @@ email=""
 docs=""
 region="Europe"
 firewall=true
-take_ports=false               # Stop a web server that holds 80 and 443, only when asked
+panel_port=3000                # The site and the panel, behind Caddy
+docs_port=3001                 # Ansekai Docs, behind Caddy
+server_port=4000               # The server, Caddy sends /api to it
+tls_port=4443                  # Game clients: HTTPS on TCP, WebTransport on UDP, open to everyone
+tcp_port=4001
+udp_port=4002
+
+# shellcheck source=/dev/null
+[[ ! -f "$CONF" ]] || . "$CONF"
+
+take_ports=false               # Stop a web server that holds 80 and 443, only when asked, never remembered
+
+# The game ports of the last run, the firewall closes them when they move
+old_tls_port=$tls_port
+old_tcp_port=$tcp_port
+old_udp_port=$udp_port
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-# The program that listens on a TCP port as "name pid", empty when none does
+# The program that listens on a port as "name pid", empty when none does, TCP unless udp is given
 port_owner() {
-    ss -Hltnp "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*",pid=[0-9]*' | head -1 | sed 's/users:(("\([^"]*\)",pid=\([0-9]*\)/\1 \2/'
+    local flags=-Hltnp
+    [[ ${2:-tcp} != udp ]] || flags=-Hlunp
+    ss "$flags" "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*",pid=[0-9]*' | head -1 | sed 's/users:(("\([^"]*\)",pid=\([0-9]*\)/\1 \2/'
+}
+
+# The ports of Ansekai itself, one another program holds is told with the option that moves it
+check_own_ports() {
+    local entry label port proto option owner name pid unit
+    local -a lines=()
+
+    for entry in "panel:$panel_port:tcp:--panel-port" "docs:$docs_port:tcp:--docs-port" "server:$server_port:tcp:--server-port" \
+        "game HTTPS:$tls_port:tcp:--tls-port" "WebTransport:$tls_port:udp:--tls-port" "game TCP:$tcp_port:tcp:--tcp-port" "game UDP:$udp_port:udp:--udp-port"; do
+        IFS=: read -r label port proto option <<<"$entry"
+        [[ "$label" != docs || -n "$docs" ]] || continue
+
+        owner=$(port_owner "$port" "$proto")
+        [[ -n "$owner" ]] || continue
+        name=${owner% *}
+        pid=${owner#* }
+
+        # A run before this one left its services there, they restart on the new build
+        unit=$(ps -o unit= -p "$pid" 2>/dev/null | tr -d ' ')
+        [[ "$unit" != ansekai-* ]] || continue
+
+        lines+=("  $port/$proto, the $label: $name (pid $pid${unit:+, $unit}). Another port: $option <port>")
+    done
+
+    [[ ${#lines[@]} -gt 0 ]] || return 0
+
+    printf '\n\033[33mPorts of Ansekai are taken by other programs.\033[0m\n'
+    printf '%s\n' "${lines[@]}"
+    echo
+    echo "Stop those programs, or give Ansekai other ports with the options above and run this again."
+    echo "The ports are remembered, the next runs need no options."
+    exit 1
 }
 
 # Caddy needs 80 and 443 for the site and its certificate, another web server there is told with a way out instead of a failed start
@@ -108,7 +161,14 @@ while [[ $# -gt 0 ]]; do
         --domain) domain="$2"; shift 2 ;;
         --email) email="$2"; shift 2 ;;
         --docs) docs="$2"; shift 2 ;;
+        --no-docs) docs=""; shift ;;
         --region) region="$2"; shift 2 ;;
+        --panel-port) panel_port="$2"; shift 2 ;;
+        --docs-port) docs_port="$2"; shift 2 ;;
+        --server-port) server_port="$2"; shift 2 ;;
+        --tls-port) tls_port="$2"; shift 2 ;;
+        --tcp-port) tcp_port="$2"; shift 2 ;;
+        --udp-port) udp_port="$2"; shift 2 ;;
         --no-firewall) firewall=false; shift ;;
         --take-ports) take_ports=true; shift ;;
         *) fail "unknown option $1" ;;
@@ -116,7 +176,32 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ $EUID -eq 0 ]] || fail "run as root"
-[[ -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed"
+[[ -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed the first time"
+
+for port in "$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port" "$udp_port"; do
+    [[ "$port" =~ ^[0-9]+$ ]] && ((port >= 1 && port <= 65535)) || fail "$port isn't a port"
+    [[ "$port" != 80 && "$port" != 443 ]] || fail "80 and 443 are for Caddy, pick another port"
+done
+
+# TCP ports of their own, UDP may share the number of a TCP port
+[[ $(printf '%s\n' "$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port" | sort -u | wc -l) -eq 5 ]] || fail "the panel, the docs, the server, --tls-port and --tcp-port need a TCP port each"
+[[ "$udp_port" != "$tls_port" ]] || fail "--udp-port and --tls-port can't share a number, WebTransport is on UDP of the TLS port"
+
+mkdir -p "$ETC"
+cat >"$CONF" <<EOF
+# The options of the last run of install.sh, the next run without options takes them
+domain=$domain
+email=$email
+docs=$docs
+region=$(printf '%q' "$region")
+firewall=$firewall
+panel_port=$panel_port
+docs_port=$docs_port
+server_port=$server_port
+tls_port=$tls_port
+tcp_port=$tcp_port
+udp_port=$udp_port
+EOF
 
 # Run from a clone somewhere else, like a home folder: the code goes to SRC first, the services can't read a home folder
 here=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
@@ -141,6 +226,7 @@ fi
 
 # The ports before anything is built, a taken one would only show after the long builds
 check_ports
+check_own_ports
 
 # The machine
 . /etc/os-release
@@ -271,19 +357,35 @@ if [[ ! -f "$ETC/ansekai.env" ]]; then
     echo "wrote $ETC/ansekai.env, put the mail server in it"
 fi
 
+# The address and the ports follow the options, everything else in the file stays as it was written
+set_env() {
+    if grep -q "^$1=" "$ETC/ansekai.env"; then
+        sed -i "s|^$1=.*|$1=$2|" "$ETC/ansekai.env"
+    else
+        echo "$1=$2" >>"$ETC/ansekai.env"
+    fi
+}
+
+set_env ANSEKAI_PUBLIC_URL "https://$domain"
+set_env ANSEKAI_NODE_NAME "$domain"
+set_env ANSEKAI_PORT "$server_port"
+set_env ANSEKAI_TLS_PORT "$tls_port"
+set_env ANSEKAI_TCP_PORT "$tcp_port"
+set_env ANSEKAI_UDP_PORT "$udp_port"
+
 # The panel and the docs only know addresses, they are written again every time
 docs_url=${docs:+https://$docs}
 cat >"$ETC/panel.env" <<EOF
-PORT=3000
+PORT=$panel_port
 HOSTNAME=127.0.0.1
-ANSEKAI_BACKEND_URL=http://127.0.0.1:4000
+ANSEKAI_BACKEND_URL=http://127.0.0.1:$server_port
 ANSEKAI_TRUST_PROXY=true
 NEXT_PUBLIC_DOCS_URL=$docs_url
 EOF
 cat >"$ETC/docs.env" <<EOF
-PORT=3001
+PORT=$docs_port
 HOSTNAME=127.0.0.1
-ANSEKAI_BACKEND_URL=http://127.0.0.1:4000
+ANSEKAI_BACKEND_URL=http://127.0.0.1:$server_port
 ANSEKAI_TRUST_PROXY=true
 ANSEKAI_SITE_URL=https://$domain
 EOF
@@ -331,14 +433,20 @@ done
 
 systemctl daemon-reload
 systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer
-[[ -z "$docs" ]] || systemctl enable ansekai-docs
+
+# --no-docs after a run with docs stops them
+if [[ -n "$docs" ]]; then
+    systemctl enable ansekai-docs
+else
+    systemctl disable --now ansekai-docs 2>/dev/null || true
+fi
 
 say "Caddy"
 {
-    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" "$DEPLOY/Caddyfile.template"
+    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" "$DEPLOY/Caddyfile.template"
 
     if [[ -n "$docs" ]]; then
-        sed -e "s|@DOCS@|$docs|g" "$DEPLOY/Caddyfile.docs.template"
+        sed -e "s|@DOCS@|$docs|g" -e "s|@DOCS_PORT@|$docs_port|g" "$DEPLOY/Caddyfile.docs.template"
     fi
 } >/etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
@@ -363,13 +471,18 @@ if $firewall; then
         ufw allow "$port/tcp"
     done
 
-    ufw allow 80/tcp       # Caddy, certificates and the redirect to HTTPS
-    ufw allow 443/tcp      # The site, the panel and the API
-    ufw allow 443/udp      # HTTP/3 of Caddy
-    ufw allow 4443/tcp     # HTTPS of game clients, it hands out the keys of TCP and UDP
-    ufw allow 4443/udp     # WebTransport
-    ufw allow 4001/tcp     # Game clients on TCP
-    ufw allow 4002/udp     # Game clients on UDP
+    # Game ports that moved since the last run are closed again
+    [[ "$old_tls_port" == "$tls_port" ]] || { ufw delete allow "$old_tls_port/tcp" || true; ufw delete allow "$old_tls_port/udp" || true; }
+    [[ "$old_tcp_port" == "$tcp_port" ]] || ufw delete allow "$old_tcp_port/tcp" || true
+    [[ "$old_udp_port" == "$udp_port" ]] || ufw delete allow "$old_udp_port/udp" || true
+
+    ufw allow 80/tcp              # Caddy, certificates and the redirect to HTTPS
+    ufw allow 443/tcp             # The site, the panel and the API
+    ufw allow 443/udp             # HTTP/3 of Caddy
+    ufw allow "$tls_port/tcp"     # HTTPS of game clients, it hands out the keys of TCP and UDP
+    ufw allow "$tls_port/udp"     # WebTransport
+    ufw allow "$tcp_port/tcp"     # Game clients on TCP
+    ufw allow "$udp_port/udp"     # Game clients on UDP
     ufw --force enable
 fi
 
@@ -393,8 +506,11 @@ The site: https://$domain${docs:+
 The docs: https://$docs}
 
 Until the setup is done the site only answers this machine. From your computer:
-  ssh -L 3000:127.0.0.1:3000 root@<this server>
-then open http://localhost:3000, pick Main and keep the address of the admin side it shows.
+  ssh -L $panel_port:127.0.0.1:$panel_port root@<this server>
+then open http://localhost:$panel_port, pick Main and keep the address of the admin side it shows.
+
+Game clients reach HTTPS and WebTransport on $tls_port, TCP on $tcp_port and UDP on $udp_port.
+An update is: $0
 
 Signing in sends a code by mail: put the mail server in $ETC/ansekai.env, then
   systemctl restart ansekai-backend

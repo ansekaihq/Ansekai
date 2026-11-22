@@ -38,9 +38,30 @@ ssh -L 3000:127.0.0.1:3000 root@203.0.113.10
 
 Open `http://localhost:3000`, pick **Main**, and keep the address of the admin side it shows at the end. For a closed demo turn on **Pre-registration** in **Site** afterwards, then every new account waits for you.
 
+## Ports
+
+| Option | Default | |
+| --- | --- | --- |
+| `--panel-port` | 3000 | The site and the panel, only Caddy reaches it |
+| `--docs-port` | 3001 | Ansekai Docs, only Caddy reaches it |
+| `--server-port` | 4000 | The server, Caddy sends `/api` to it |
+| `--tls-port` | 4443 | Game clients: HTTPS on TCP and WebTransport on UDP, open to everyone |
+| `--tcp-port` | 4001 | Game clients on TCP |
+| `--udp-port` | 4002 | Game clients on UDP |
+
+A port another program holds stops the run before it builds anything, with the option that moves it. The firewall follows the game ports and closes the old ones when they move.
+
 ## Updates
 
-The same command again. It copies what changed, builds again and restarts. `/etc/ansekai/ansekai.env` keeps what you wrote in it.
+`install.sh` remembers its options in `/etc/ansekai/install.conf`, a run without options takes them. From your computer the same `push.sh` command again, on the server `install.sh` alone. It copies what changed, builds again and restarts. An option given again replaces the remembered one, `--no-docs` takes the docs away. `/etc/ansekai/ansekai.env` keeps what you wrote in it, only the address of the site and the ports follow the options.
+
+## Taking it off
+
+```sh
+/opt/ansekai/src/Ansekai/deploy/uninstall.sh
+```
+
+It stops and removes the services, stops Caddy when its file is the one `install.sh` wrote, closes the game ports of the firewall and deletes `/opt/ansekai`. The database, `/var/lib/ansekai` and `/etc/ansekai` stay, `install.sh` sets everything up again on them. `--purge` deletes those too, after you type the domain. Packages of the distribution stay, and so do 80 and 443 in the firewall for another web server.
 
 ## What is where
 

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Takes Ansekai off this server: its services, the site of Caddy, the game ports of the firewall and /opt/ansekai
+# The database, files of players, backups and settings stay, install.sh brings everything back on them
+# --purge deletes those too, after asking
+#
+#   uninstall.sh [--purge] [--yes]
+
+set -euo pipefail
+
+ETC=/etc/ansekai
+DATA=/var/lib/ansekai
+purge=false
+yes=false
+
+say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --purge) purge=true; shift ;;
+        --yes) yes=true; shift ;;
+        *) fail "unknown option $1" ;;
+    esac
+done
+
+[[ $EUID -eq 0 ]] || fail "run as root"
+
+# The ports and the domain of the last install
+domain=""
+tls_port=4443
+tcp_port=4001
+udp_port=4002
+# shellcheck source=/dev/null
+[[ ! -f "$ETC/install.conf" ]] || . "$ETC/install.conf"
+
+if $purge && ! $yes; then
+    printf '\n\033[31mThis deletes for good:\033[0m\n'
+    echo "  the database ansekai: every account, game, player and save"
+    echo "  $DATA: files of players and the backups of the database"
+    echo "  $ETC: the settings, with the mail server and the password of the database"
+    echo
+    read -r -p "Type the domain${domain:+ ($domain)} to go on: " answer
+    [[ -n "$answer" && "$answer" == "${domain:-delete}" ]] || fail "nothing was deleted"
+fi
+
+say "Services"
+for unit in ansekai-backend.service ansekai-panel.service ansekai-docs.service ansekai-certs.timer ansekai-backup.timer ansekai-certs.service ansekai-backup.service; do
+    systemctl disable --now "$unit" 2>/dev/null || true
+    rm -f "/etc/systemd/system/$unit"
+done
+
+systemctl daemon-reload
+rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup
+
+say "Caddy"
+# Only the file install.sh wrote, Caddy of other sites stays as it is
+if grep -q "Written by install.sh" /etc/caddy/Caddyfile 2>/dev/null; then
+    printf '# Ansekai was removed from this server, sites of Caddy go here\n' >/etc/caddy/Caddyfile
+    systemctl disable --now caddy 2>/dev/null || true
+    echo "Caddy is stopped, 80 and 443 are free for another web server"
+else
+    echo "the Caddyfile isn't the one of install.sh, it stays"
+fi
+
+say "Firewall"
+# 80 and 443 stay open, another web server on this machine likely needs them, and so does SSH
+if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+    for rule in "$tls_port/tcp" "$tls_port/udp" "$tcp_port/tcp" "$udp_port/udp"; do
+        ufw delete allow "$rule" >/dev/null 2>&1 && echo "closed $rule" || true
+    done
+fi
+
+say "Program"
+rm -rf /opt/ansekai
+rm -f /etc/apt/sources.list.d/llvm.list /usr/share/keyrings/llvm.gpg
+echo "removed /opt/ansekai: the code, the libraries and Node.js"
+
+if $purge; then
+    say "Data"
+    if command -v psql >/dev/null; then
+        runuser -u postgres -- dropdb --if-exists ansekai
+        runuser -u postgres -- dropuser --if-exists ansekai
+    fi
+
+    rm -rf "$DATA" "$ETC"
+    userdel ansekai 2>/dev/null || true
+    echo "the database, $DATA and $ETC are gone"
+else
+    say "Kept"
+    echo "  the database ansekai"
+    echo "  $DATA: files of players and backups"
+    echo "  $ETC: settings"
+    echo "install.sh sets Ansekai up again on them, $0 --purge deletes them"
+fi
+
+cat <<'MESSAGE'
+
+Packages of the distribution stay: PostgreSQL, Caddy and clang. Take them off with apt-get purge if nothing else uses them.
+MESSAGE

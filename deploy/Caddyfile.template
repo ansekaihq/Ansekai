@@ -9,13 +9,13 @@
 	# The API goes straight to the server: the panel can't carry a WebSocket, a file streams without a stop in between
 	# The server sees every request from this machine, the header names the real visitor, a header the visitor sent is replaced
 	handle /api/* {
-		reverse_proxy 127.0.0.1:4000 {
+		reverse_proxy 127.0.0.1:@SERVER_PORT@ {
 			header_up X-Ansekai-Client {remote_host}
 			flush_interval -1
 		}
 	}
 
 	handle {
-		reverse_proxy 127.0.0.1:3000
+		reverse_proxy 127.0.0.1:@PANEL_PORT@
 	}
 }

@@ -2,11 +2,12 @@
 # Copies the code of this machine to a server and runs install.sh there, the first time and for every update
 # The server needs no access to the repositories, only SSH as root
 #
-#   deploy/push.sh root@203.0.113.10 --domain play.example.com --email admin@example.com [--docs docs.example.com] [--region Europe] [--no-firewall] [--take-ports]
+#   deploy/push.sh root@203.0.113.10 --domain play.example.com --email admin@example.com [the other options of install.sh]
+#   deploy/push.sh root@203.0.113.10    an update, install.sh takes the options of the run before
 
 set -euo pipefail
 
-[[ $# -ge 1 ]] || { sed -n '2,6p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,7p' "$0"; exit 2; }
 
 server=$1
 shift
@@ -20,16 +21,15 @@ done
 
 repositories=(Ansekai Tsunagi Kura)
 
+# The docs go along whenever they are here, install.sh knows from its options whether to run them
 # A clone of the docs from GitHub is named Ansekai-Docs, the server keeps it as Docs either way
-if [[ "$*" == *--docs* ]]; then
-    if [[ -d "$root/Docs" ]]; then
-        repositories+=(Docs)
-    elif [[ -d "$root/Ansekai-Docs" ]]; then
-        repositories+=(Ansekai-Docs:Docs)
-    else
-        echo "--docs needs the docs next to Ansekai, as Docs or Ansekai-Docs" >&2
-        exit 1
-    fi
+if [[ -d "$root/Docs" ]]; then
+    repositories+=(Docs)
+elif [[ -d "$root/Ansekai-Docs" ]]; then
+    repositories+=(Ansekai-Docs:Docs)
+elif [[ "$*" == *--docs* ]]; then
+    echo "--docs needs the docs next to Ansekai, as Docs or Ansekai-Docs" >&2
+    exit 1
 fi
 
 # What a machine builds or keeps for itself stays here: builds, packages, secrets and files of players
