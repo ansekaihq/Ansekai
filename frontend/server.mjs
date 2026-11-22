@@ -28,7 +28,9 @@ function clientOf(request) {
   return socket;
 }
 
-const app = next({ dev, hostname, port });
+// Behind Caddy a production server takes the host of each request, given hostname and port it thinks the site is 127.0.0.1
+// and fetches its own rewrites and redirects from there as if another site, which fails with EPROTO over https
+const app = next(dev ? { dev, hostname, port } : { dev });
 const handle = app.getRequestHandler();
 
 await app.prepare();
