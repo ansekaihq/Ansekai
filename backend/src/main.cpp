@@ -149,6 +149,7 @@ int main()
         });
 
         // Rooms in browsers over WebTransport, on UDP with the certificate of TLS
+        // It listens where the other ports of game clients do, the address of the server itself can stay on this machine behind a proxy
         std::unique_ptr<ansekai::webtransport::Server> webtransport;
 
         if (!config.tls_certificate.empty() && config.webtransport_port != 0)
@@ -156,9 +157,9 @@ int main()
             try
             {
                 webtransport = std::make_unique<ansekai::webtransport::Server>(
-                    ansekai::webtransport::Options{.address = config.address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key,
+                    ansekai::webtransport::Options{.address = config.link_address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key,
                                                    .files = ansekai::storage::open_tunnel});
-                std::cout << "webtransport on udp " << config.address << ":" << config.webtransport_port << std::endl;
+                std::cout << "webtransport on udp " << config.link_address << ":" << config.webtransport_port << std::endl;
             }
             catch (const std::exception &error)
             {
