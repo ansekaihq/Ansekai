@@ -69,8 +69,9 @@ jobs:
 
           # Make finds the SDK of the iPhone only by its path, the name iphoneos means something to Xcode alone
           # The processor names the library, godot-cpp leaves it empty for iOS and Godot looks for arm64
+          # iOS 13 is the first with std::filesystem, which the files of the native SDK use
           if [[ "$flags" == ios ]]; then
-            flags="-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_OSX_SYSROOT=$(xcrun --sdk iphoneos --show-sdk-path)"
+            flags="-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DCMAKE_OSX_SYSROOT=$(xcrun --sdk iphoneos --show-sdk-path)"
           fi
 
           for target in template_debug template_release; do
