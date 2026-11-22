@@ -304,6 +304,17 @@ def test_limits():
     set_limits(owner, game_id, allow=["127.0.0.0/8"], block=["127.0.0.1"])
     check(call("POST", "/api/players/login", account, extra=key)[0] == 403, "block list wins")
 
+    # Behind a proxy on this machine every player comes from here, the address the proxy names counts
+    # Before the setup only this machine is let in, so the named players are other addresses of it
+    behind = {**key, "X-Ansekai-Client": "127.0.0.5"}
+    other = {**key, "X-Ansekai-Client": "127.0.0.6"}
+    set_limits(owner, game_id, allow=["127.0.0.5"])
+    check(call("POST", "/api/players/login", account, extra=behind)[0] == 200, "the proxy names an allowed player")
+    check(call("POST", "/api/players/login", account, extra=other)[0] == 403, "and one that isn't")
+    set_limits(owner, game_id, rules=[rule("ip", 60, 2, 2)])
+    check([call("POST", "/api/players/login", account, extra=behind)[0] for _ in range(3)] == [200, 200, 429], "a player behind the proxy has its own limit")
+    check(call("POST", "/api/players/login", account, extra=other)[0] == 200, "the next one isn't stopped by it")
+
     # The same rules on UDP, two client addresses show the scopes
     set_limits(owner, game_id)
     set_auth(owner, game_id, mode="udp", delivery="reliable_unordered")

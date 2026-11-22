@@ -52,6 +52,10 @@ namespace ansekai::http
     // Get the address of the other side of a socket, empty if the system doesn't know
     std::string peer_address(int fd);
 
+    // Who sent a request: the panel or a proxy on this machine names its visitor in X-Ansekai-Client, anyone else is the address of its connection
+    // Limits and lists of addresses then see players behind the proxy one by one, not all of them as this machine
+    std::string visitor(const std::string &peer, const Request &request);
+
     // HTTP server on Tsunagi, every worker has its own loop
     class Server
     {

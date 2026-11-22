@@ -238,7 +238,7 @@ namespace
             Request request;
             ansekai::http::parse_request(*copy, request);
             request.secure = secure;
-            request.peer = peer;
+            request.peer = ansekai::http::visitor(peer, request);
 
             auto response = std::make_shared<Response>(worker.router.handle(request));
             bool keep_alive = request.keep_alive();
@@ -490,7 +490,7 @@ namespace
             uint64_t size = 0;
             ansekai::http::parse_head(*copy, request, size);
             request.secure = secure;
-            request.peer = peer;
+            request.peer = ansekai::http::visitor(peer, request);
 
             bool keep_alive = request.keep_alive();
             std::expected<std::shared_ptr<Exchange>, Response> opened = std::unexpected(ansekai::http::error_response(500, "internal_error"));
@@ -609,13 +609,14 @@ namespace
             Request request;
             ansekai::http::parse_request(*copy, request);
             request.secure = secure;
-            request.peer = peer;
+            request.peer = ansekai::http::visitor(peer, request);
 
             auto game_id = std::make_shared<std::string>();
             auto refused = std::make_shared<Response>(request.header("Sec-WebSocket-Version") == kSocketVersion ? worker.sockets.accept(request, *game_id) : ansekai::http::error_response(400, "bad_request"));
             auto answer = std::make_shared<std::string>(ansekai::http::socket_accept_key(request.header("Sec-WebSocket-Key")));
+            auto visitor = std::make_shared<std::string>(request.peer);
 
-            worker.loop.post([&worker, id, game_id, refused, answer]
+            worker.loop.post([&worker, id, game_id, refused, answer, visitor]
             {
                 auto found = worker.connections.find(id);
 
@@ -634,6 +635,8 @@ namespace
                     return;
                 }
 
+                // Every message of the socket comes from who opened it
+                connection.peer = *visitor;
                 connection.game_id = *game_id;
                 connection.channel = ansekai::realtime::hub().channel(*game_id, [&worker, id](const std::string &text, bool binary)
                 {
@@ -1224,6 +1227,7 @@ namespace
                 done += result.consumed;
                 connection.pending.erase(0, done);
                 connection.file_socket = true;
+                connection.peer = ansekai::http::visitor(connection.peer, request);
 
                 if (send_bytes(worker, id, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
                                                ansekai::http::socket_accept_key(request.header("Sec-WebSocket-Key")) + "\r\n\r\n"))
@@ -1265,7 +1269,7 @@ namespace
             bool keep_alive = request.keep_alive();
 
             request.secure = connection.tls != nullptr;
-            request.peer = connection.peer;
+            request.peer = ansekai::http::visitor(connection.peer, request);
 
             respond(worker, id, worker.router.handle(request), keep_alive);
 
@@ -1281,6 +1285,17 @@ namespace
         connection.pending.erase(0, done);
     }
 } // namespace
+
+/**
+ * Who sent a request
+ */
+std::string ansekai::http::visitor(const std::string &peer, const Request &request)
+{
+    bool local = peer.starts_with("127.") || peer == "::1" || peer.starts_with("::ffff:127.");
+    std::string_view told = request.header("X-Ansekai-Client");
+
+    return local && !told.empty() ? std::string(told) : peer;
+}
 
 /**
  * Get the address of the other side of a socket
