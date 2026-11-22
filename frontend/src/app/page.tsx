@@ -21,7 +21,7 @@ import { Physics3d } from "@/components/site/physics-3d";
 import { RewindShot } from "@/components/site/rewind-shot";
 import { ServerBrowser } from "@/components/site/server-browser";
 import { StartLink } from "@/components/site/start-link";
-import { StatStrip } from "@/components/site/stat-strip";
+import { FactStrip, StatStrip } from "@/components/site/stat-strip";
 import { Stories } from "@/components/site/stories";
 import { ModelStage } from "@/components/world/model-stage";
 import { ScrollWorld } from "@/components/world/scroll-world";
@@ -67,6 +67,7 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
         )}
 
         {c.stats.visible && <StatStrip labels={c.stats} language={language} />}
+        {c.highlights.visible && c.highlights.items.length > 0 && <FactStrip items={c.highlights.items} />}
         {c.marquee.visible && c.marquee.games.length > 0 && <GameMarquee label={c.marquee.label} games={c.marquee.games} />}
 
         {c.world.visible && <ScrollWorld stops={c.world.steps} />}

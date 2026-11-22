@@ -11,6 +11,7 @@ export type LandingContent = {
   nav: { visible: boolean; games: string; features: string; rooms: string; panel: string; engine: string; developers: string; docs: string; pricing: string; faq: string; start: string; open: string };
   hero: { visible: boolean; title: string };
   stats: { visible: boolean; online: string; matches: string; games: string; uptime: string }; // The numbers come from the server, these are their words
+  highlights: { visible: boolean; items: Item<"value" | "label">[] }; // Numbers of the engine itself, they say nothing about how busy the server is
   marquee: { visible: boolean; label: string; games: Item<"name" | "genre">[] };
   world: { visible: boolean; steps: Item<"title" | "text">[] };
   games: { visible: boolean; title: string; cards: Item<"title" | "text">[] };
@@ -104,11 +105,20 @@ const english: LandingContent = {
   nav: { visible: true, games: "Games", features: "Features", rooms: "Rooms", panel: "Panel", engine: "Engine", developers: "Developers", docs: "Docs", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
   hero: { visible: true, title: "One backend for every kind of world" },
   stats: {
-    visible: true,
+    visible: false, // Live numbers of a new server would look empty, the admin turns them on when there is traffic to show
     online: "Players online right now",
     matches: "Matches in the last 24 hours",
     games: "Games live on Ansekai",
     uptime: "Uptime over 90 days",
+  },
+  highlights: {
+    visible: true,
+    items: [
+      { value: "128", label: "Ticks a second in a fast room" },
+      { value: "1 s", label: "Of hit boxes every shot can rewind" },
+      { value: "5", label: "Ways to connect, from HTTP to UDP" },
+      { value: "ML-KEM", label: "Post-quantum keys in every TLS" },
+    ],
   },
   marquee: {
     visible: true,
@@ -328,11 +338,20 @@ const turkish: LandingContent = {
   nav: { visible: true, games: "Oyunlar", features: "Özellikler", rooms: "Odalar", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", docs: "Dokümanlar", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
   hero: { visible: true, title: "Her türden dünya için tek bir backend" },
   stats: {
-    visible: true,
+    visible: false,
     online: "Şu an çevrim içi oyuncu",
     matches: "Son 24 saatte oynanan maç",
     games: "Ansekai'de yayında oyun",
     uptime: "Son 90 günde çalışma süresi",
+  },
+  highlights: {
+    visible: true,
+    items: [
+      { value: "128", label: "Hızlı bir odada saniyedeki tick" },
+      { value: "1 sn", label: "Her atışın geri sarabildiği vuruş kutusu" },
+      { value: "5", label: "Bağlantı yolu, HTTP'den UDP'ye" },
+      { value: "ML-KEM", label: "Her TLS'te kuantuma dayanıklı anahtar" },
+    ],
   },
   marquee: {
     visible: true,
@@ -545,7 +564,7 @@ const turkish: LandingContent = {
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
