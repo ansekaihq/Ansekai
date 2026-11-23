@@ -6,6 +6,7 @@ import { getGame } from "@/lib/auth";
 
 import { DeleteGame } from "../delete-game";
 import styles from "../game.module.css";
+import { DeployKeys } from "./deploy-keys";
 import { RoomRegions } from "./room-regions";
 
 export const metadata: Metadata = {
@@ -51,6 +52,7 @@ async function Settings({ params }: { params: Promise<{ gameId: string }> }) {
       </section>
 
       <RoomRegions gameId={game.id} />
+      <DeployKeys gameId={game.id} />
       <DeleteGame gameId={game.id} name={game.name} />
     </>
   );

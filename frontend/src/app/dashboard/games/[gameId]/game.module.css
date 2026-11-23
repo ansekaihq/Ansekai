@@ -3609,3 +3609,70 @@ p.ownSettings {
   border-color: var(--brand);
   outline: none;
 }
+
+/* Deploy keys: a row each with its scopes to switch, the key itself shows once in the window that made it */
+.deployList {
+  display: grid;
+  gap: 0.5rem;
+  list-style: none;
+}
+
+.deployRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.75rem 0.9rem;
+  border-radius: 1.2rem;
+  background: var(--page);
+}
+
+.deployRow > div:first-child {
+  display: grid;
+  min-width: 0;
+}
+
+.deployRow code {
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deployRow .rateChips {
+  margin: 0;
+}
+
+.deployRow .rateChips button[aria-pressed="false"] {
+  background: var(--card);
+}
+
+.deployRow small {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.deployRow .quietButton {
+  background: var(--card);
+}
+
+.deployEmpty {
+  color: var(--ink-soft);
+}
+
+.deploySecret {
+  margin: 0.75rem 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .deployRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .deployRow .rateChips {
+    grid-column: 1 / -1;
+  }
+}

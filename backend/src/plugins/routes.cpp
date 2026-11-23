@@ -387,6 +387,11 @@ namespace
         plugin["source"] = *rows.front()[6];
         plugin["graph"] = ansekai::kumi::graph_json(rows.front()[7]);
 
+        // The code that is saved is the code that runs, a tool like the CLI publishes only what changed
+        plugin["savedIsLive"] = !database.query("SELECT 1 FROM plugins p JOIN plugin_versions v ON v.plugin_id = p.id AND v.version = p.live_version WHERE p.id = $1 AND v.source = p.source",
+                                                {plugin_id})
+                                     .empty();
+
         // A plugin that follows the module shows the settings of the module, so turning its own on starts from what is there
         plugin["webSdk"] = *database.query("SELECT 'web' = ANY(sdks) FROM games WHERE id = $1", {*game}).front()[0] == "t";
         plugin["settings"] = ansekai::games::module_json(ansekai::games::find_module(database, *game, plugin["ownSettings"].get<bool>() ? "plugin:" + plugin_id : "plugins"));

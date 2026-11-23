@@ -792,6 +792,10 @@ namespace
         loop["source"] = *rows.front()[7];
         loop["graph"] = ansekai::kumi::graph_json(rows.front()[8]);
 
+        // The code that is saved is the code that runs, a tool like the CLI publishes only what changed
+        loop["savedIsLive"] = !database.query("SELECT 1 FROM loops l JOIN loop_versions v ON v.loop_id = l.id AND v.version = l.live_version WHERE l.id = $1 AND v.source = l.source", {id})
+                                   .empty();
+
         for (const Row &row : database.query("SELECT version, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), graph IS NOT NULL FROM loop_versions WHERE loop_id = $1 ORDER BY version DESC", {id}))
         {
             versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}, {"kumi", *row[2] == "t"}});

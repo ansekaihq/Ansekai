@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+import { main } from "../src/cli.mjs";
+
+// A game in memory that answers like the panel does to a deploy key
+const game = "11111111-2222-3333-4444-555555555555";
+const state = { scopes: ["read", "write", "publish"], items: { plugins: [], rooms: [], loops: [] }, calls: [] };
+const keyOf = { plugins: "pluginId", rooms: "templateId", loops: "loopId" };
+let server;
+let url;
+
+function item(kind, name, source, extra = {}) {
+  const made = { id: `${kind}-${name}`, name, source, live: null, versions: 0, graph: null, ...extra };
+
+  state.items[kind].push(made);
+
+  return made;
+}
+
+const view = (thing) => ({ id: thing.id, name: thing.name, liveVersion: thing.versions || null, ...(thing.tickRate ? { tickRate: thing.tickRate } : {}) });
+
+before(async () => {
+  server = createServer(async (request, response) => {
+    let body = "";
+
+    for await (const chunk of request) {
+      body += chunk;
+    }
+
+    const send = (status, answer) => {
+      response.writeHead(status, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(answer));
+    };
+
+    if (request.headers.authorization !== "Bearer ansekai_dk_good") {
+      return send(request.url === "/api/deploy/whoami" ? 401 : 404, { error: "invalid_deploy_key" });
+    }
+
+    const address = new URL(request.url, "http://x");
+    const input = body ? JSON.parse(body) : {};
+
+    state.calls.push(`${request.method} ${address.pathname}`);
+
+    if (address.pathname === "/api/deploy/whoami") {
+      return send(200, { gameId: game, game: "Test Game", key: "ci", scopes: state.scopes });
+    }
+
+    const routes = {
+      plugins: ["/api/game/plugins", "/api/game/plugin", "/api/game/plugins/"],
+      rooms: ["/api/game/rooms", "/api/game/room-template", "/api/game/rooms/templates/"],
+      loops: ["/api/game/loops", "/api/game/loop", "/api/game/loops/"],
+    };
+    const listKey = { plugins: "plugins", rooms: "templates", loops: "loops" };
+    const detailKey = { plugins: "plugin", rooms: "template", loops: "loop" };
+
+    for (const [kind, [list, detail, action]] of Object.entries(routes)) {
+      const items = state.items[kind];
+
+      if (address.pathname === list) {
+        return send(200, { [listKey[kind]]: items.map(view) });
+      }
+
+      if (address.pathname === detail) {
+        const found = items.find((thing) => thing.id === address.searchParams.get(keyOf[kind]));
+
+        return found ? send(200, { [detailKey[kind]]: { ...view(found), source: found.source, graph: found.graph, savedIsLive: found.live === found.source } }) : send(404, { error: "not_found" });
+      }
+
+      if (address.pathname.startsWith(action)) {
+        const verb = address.pathname.slice(action.length);
+        const found = items.find((thing) => thing.id === input[keyOf[kind]]);
+
+        if (verb === "create") {
+          return send(201, { id: item(kind, input.name, input.source, input.tickRate ? { tickRate: input.tickRate } : {}).id });
+        }
+
+        if (verb === "save") {
+          found.source = input.source;
+          found.graph = "graph" in input ? input.graph : found.graph;
+          Object.assign(found, input.tickRate ? { tickRate: input.tickRate } : {});
+          return send(200, {});
+        }
+
+        if (verb === "publish") {
+          if (found.source.includes("syntax error")) {
+            return send(400, { error: "code_error", message: `[string "${found.name}"]:1: syntax error` });
+          }
+
+          found.live = found.source;
+          found.versions++;
+          return send(200, { liveVersion: found.versions });
+        }
+      }
+    }
+
+    send(404, { error: "not_found" });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  url = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => server.close());
+
+function folder() {
+  const path = mkdtempSync(join(tmpdir(), "ansekai-cli-"));
+
+  after(() => rmSync(path, { recursive: true, force: true }));
+
+  return path;
+}
+
+async function run(cwd, args, key = "ansekai_dk_good") {
+  let out = "";
+  let err = "";
+  const code = await main(args, {
+    env: key ? { ANSEKAI_DEPLOY_KEY: key } : {},
+    cwd,
+    out: { write: (text) => (out += text) },
+    err: { write: (text) => (err += text) },
+  });
+
+  return { code, out, err };
+}
+
+test("init writes ansekai.json and the code the game has", async () => {
+  const cwd = folder();
+
+  item("plugins", "profile", "-- profile\n");
+  item("rooms", "arena", "-- arena\n");
+
+  const result = await run(cwd, ["init", "--url", url]);
+
+  assert.equal(result.code, 0, result.err);
+  const config = JSON.parse(readFileSync(join(cwd, "ansekai.json"), "utf8"));
+
+  assert.deepEqual(config, { url, game, plugins: { profile: "server/plugins/profile.luau" }, rooms: { arena: "server/rooms/arena.luau" }, loops: {} });
+  assert.equal(readFileSync(join(cwd, "server/plugins/profile.luau"), "utf8"), "-- profile\n");
+  assert.match((await run(cwd, ["init", "--url", url])).err, /already here/);
+});
+
+test("push saves what changed, makes what is new, and publish puts it live once", async () => {
+  const cwd = folder();
+
+  mkdirSync(join(cwd, "server"));
+  writeFileSync(join(cwd, "server/profile.luau"), "-- profile v2\r\n");
+  writeFileSync(join(cwd, "server/spawner.luau"), "-- spawner\n");
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { profile: "server/profile.luau" }, loops: { spawner: { file: "server/spawner.luau", tickRate: 10 } } }));
+
+  const dry = await run(cwd, ["push", "--dry-run"]);
+
+  assert.equal(dry.code, 0);
+  assert.equal(dry.out, "would save plugin profile\nwould make loop spawner\n");
+  assert.equal(state.items.plugins.find((thing) => thing.name === "profile").source, "-- profile\n", "a dry run changes nothing");
+
+  const pushed = await run(cwd, ["push"]);
+
+  assert.equal(pushed.code, 0, pushed.err);
+  assert.equal(pushed.out, "saved plugin profile\nmade loop spawner\n");
+  assert.equal(state.items.plugins.find((thing) => thing.name === "profile").source, "-- profile v2\n", "line endings of Windows don't reach the game");
+  assert.equal(state.items.loops.find((thing) => thing.name === "spawner").tickRate, 10, "a new loop takes its rate");
+  assert.match((await run(cwd, ["status"])).out, /plugin profile: saved, not live/);
+
+  const published = await run(cwd, ["push", "--publish"]);
+
+  assert.equal(published.out, "published plugin profile, version 1\npublished loop spawner, version 1\n");
+  assert.equal((await run(cwd, ["push", "--publish"])).out, "Everything is saved and live.\n", "nothing new makes no new version");
+  const live = (await run(cwd, ["status"])).out;
+
+  assert.match(live, /^plugin profile: live$/m);
+  assert.match(live, /^loop spawner: live$/m);
+});
+
+test("a graph of Kumi is never pushed over without asking", async () => {
+  const cwd = folder();
+
+  item("plugins", "drawn", "-- from the graph\n", { graph: { nodes: [] } });
+  writeFileSync(join(cwd, "drawn.luau"), "-- by hand\n");
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { drawn: "drawn.luau" } }));
+
+  const refused = await run(cwd, ["push"]);
+
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /plugin drawn is drawn in Kumi.*--replace-graph/);
+  assert.equal(state.items.plugins.find((thing) => thing.name === "drawn").source, "-- from the graph\n");
+
+  assert.equal((await run(cwd, ["push", "--replace-graph", "drawn"])).code, 0);
+  assert.equal(state.items.plugins.find((thing) => thing.name === "drawn").graph, null, "the graph goes with --replace-graph");
+});
+
+test("errors are sentences: no key, a wrong one, a missing scope, a missing file, bad Luau", async () => {
+  const cwd = folder();
+
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { broken: "broken.luau", gone: "gone.luau" } }));
+  writeFileSync(join(cwd, "broken.luau"), "syntax error here");
+
+  assert.match((await run(cwd, ["push"], "")).err, /Set ANSEKAI_DEPLOY_KEY/);
+  assert.match((await run(cwd, ["push"], "ansekai_dk_wrong")).err, /isn't one of/);
+  assert.match((await run(cwd, ["push", "nothing"])).err, /nothing isn't in ansekai.json/);
+  assert.match((await run(cwd, ["push"])).err, /gone.luau of plugin gone is missing/);
+
+  const bad = await run(cwd, ["push", "--publish", "broken"]);
+
+  assert.equal(bad.code, 1);
+  assert.match(bad.err, /plugin broken: \[string "broken"\]:1: syntax error/);
+
+  state.scopes = ["read"];
+  assert.match((await run(cwd, ["push", "broken"])).err, /can't save code\. Give it write/);
+  state.scopes = ["read", "write", "publish"];
+
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, game: "another", plugins: {} }));
+  assert.match((await run(cwd, ["status"])).err, /The key is for Test Game/);
+
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { broken: { file: "broken.luau", tickRate: 3 } } }));
+  assert.match((await run(cwd, ["status"])).err, /a plugin takes none/);
+});
+
+test("pull keeps changes here unless forced and adds what the game has with --all", async () => {
+  const cwd = folder();
+
+  item("loops", "weather", "-- weather\n");
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { profile: "profile.luau" } }));
+  writeFileSync(join(cwd, "profile.luau"), "-- my change\n");
+
+  const kept = await run(cwd, ["pull"]);
+
+  assert.equal(kept.code, 1);
+  assert.match(kept.err, /profile.luau has changes here, --force/);
+  assert.equal(readFileSync(join(cwd, "profile.luau"), "utf8"), "-- my change\n");
+
+  assert.equal((await run(cwd, ["pull", "--force", "--all"])).code, 0);
+  assert.notEqual(readFileSync(join(cwd, "profile.luau"), "utf8"), "-- my change\n");
+  assert.equal(JSON.parse(readFileSync(join(cwd, "ansekai.json"), "utf8")).loops.weather, "server/loops/weather.luau");
+  assert.ok(existsSync(join(cwd, "server/loops/weather.luau")));
+});

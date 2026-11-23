@@ -82,6 +82,8 @@ PLAN = [
     Step(realtime, realtime.test_realtime),
     Step(usage, usage.test_usage),
     Step(server_code, server_code.test_plugins),
+    Step(server_code, server_code.test_deploy_keys),
+    Step(server_code, server_code.test_cli),
     Step(server_code, server_code.test_loops),
     Step(server_code, server_code.test_physics),
     Step(rooms, rooms.test_rooms),

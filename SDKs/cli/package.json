@@ -1,0 +1,19 @@
+{
+  "name": "ansekai",
+  "version": "0.1.0",
+  "description": "Push the Luau of plugins, room templates and loops from a repository to Ansekai",
+  "type": "module",
+  "bin": {
+    "ansekai": "./bin/ansekai.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1000,3 +1000,136 @@ def test_plugin_settings():
     check(sql_count(f"SELECT count(*) FROM game_modules WHERE module = 'plugin:{first}'") == "0", "its settings are gone")
     check(own(first, True)[0] == 200 and call("POST", "/api/game/plugins/delete", {"gameId": game_id, "pluginId": first}, cookie=owner)[0] == 200, "delete a plugin with own settings")
     check(sql_count(f"SELECT count(*) FROM game_modules WHERE module = 'plugin:{first}'") == "0", "its settings go with it")
+
+
+def test_deploy_keys():
+    # A key of a game for tools like the CLI: only the code of its own game, only what its scopes allow, managed by the signed in owner
+    owner = new_account("deploy.owner@example.com")
+    stranger = new_account("deploy.stranger@example.com")
+    check(give_plan(owner, "live") == 200, "plan for deploy keys")
+    game_id = json.loads(create_game(owner, "Deploy Game")[2])["game"]["id"]
+    other_game = json.loads(create_game(owner, "Deploy Other")[2])["game"]["id"]
+
+    def make(scopes, name="ci", cookie=owner, game=game_id):
+        status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game, "name": name, "scopes": scopes}, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def with_key(secret, method, path, body=None):
+        status, _, text = call(method, path, body, extra={"Authorization": f"Bearer {secret}"})
+        return status, json.loads(text) if text else {}
+
+    check(make([])[0] == 400 and make(["read", "everything"])[0] == 400, "scopes are a list of known ones")
+    check(make(["read"], name="")[0] == 400, "a key has a name")
+    check(make(["read"], cookie=stranger)[0] == 404, "only the owner makes keys")
+    status, made = make(["write", "read"])
+    secret = made.get("secret", "")
+    check(status == 201 and secret.startswith("ansekai_dk_") and made["key"]["scopes"] == ["read", "write"] and secret.startswith(made["key"]["prefix"]),
+          f"a key is shown once with its scopes in order, got {status} {made}")
+    check(main_sql(f"SELECT count(*) FROM deploy_keys WHERE key_hash = '{secret}'") == "0", "only its hash is kept")
+    told = mail_to("deploy.owner@example.com", "security_changed")
+    check(told is not None and "A new deploy key was made" in mail_text(told) and "read, write" in mail_text(told), "the owner hears about a new key")
+
+    check(with_key(secret, "GET", "/api/deploy/whoami") == (200, {"gameId": game_id, "game": "Deploy Game", "key": "ci", "scopes": ["read", "write"]}), "a tool checks its key")
+    check(with_key("ansekai_dk_" + "0" * 48, "GET", "/api/deploy/whoami")[0] == 401 and call("GET", "/api/deploy/whoami")[0] == 401, "a wrong key or none")
+
+    # What the scopes allow
+    source = "ansekai.rpc('hello', function(ctx) return 'hi' end)"
+    status, plugin = with_key(secret, "POST", "/api/game/plugins/create", {"gameId": game_id, "name": "hello", "source": source})
+    check(status == 201, f"write makes a plugin, got {status} {plugin}")
+    check(with_key(secret, "POST", "/api/game/plugins/save", {"gameId": game_id, "pluginId": plugin["id"], "source": source + " -- v2"})[0] == 200, "and saves it")
+    status, listed = with_key(secret, "GET", f"/api/game/plugins?id={game_id}")
+    check(status == 200 and [item["name"] for item in listed["plugins"]] == ["hello"], "read lists them")
+    status, detail = with_key(secret, "GET", f"/api/game/plugin?id={game_id}&pluginId={plugin['id']}")
+    check(status == 200 and detail["plugin"]["source"].endswith("-- v2"), "and reads the code")
+    check(with_key(secret, "POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin["id"]})[0] == 404, "publish needs its scope")
+    check(with_key(secret, "POST", "/api/game/plugins/delete", {"gameId": game_id, "pluginId": plugin["id"]})[0] == 404, "so does delete")
+
+    # Nothing else of the account or the game
+    check(with_key(secret, "GET", f"/api/game/plugins?id={other_game}")[0] == 404, "another game of the same owner stays closed")
+    check(with_key(secret, "GET", f"/api/game?id={game_id}")[0] == 401, "the rest of the game stays closed")
+    check(with_key(secret, "GET", "/api/games")[0] == 401 and with_key(secret, "GET", "/api/auth/me")[0] == 401, "and so does the account")
+    check(with_key(secret, "POST", "/api/game/delete", {"gameId": game_id, "name": "Deploy Game"})[0] in (401, 404), "a key can't delete the game")
+    check(with_key(secret, "GET", f"/api/deploy-keys?gameId={game_id}")[0] == 404, "a key can't see the keys")
+    status, _ = with_key(secret, "POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "more", "scopes": ["delete"]})
+    check(status == 404, "nor make itself a stronger one")
+
+    # The owner gives more and takes it back
+    key_id = made["key"]["id"]
+    status, _, text = call("POST", "/api/deploy-keys/scopes", {"gameId": game_id, "keyId": key_id, "scopes": ["read", "write", "publish"]}, cookie=owner)
+    check(status == 200 and json.loads(text)["key"]["scopes"] == ["read", "write", "publish"], "the owner changes the scopes")
+    check(call("POST", "/api/deploy-keys/scopes", {"gameId": game_id, "keyId": key_id, "scopes": ["read"]}, cookie=stranger)[0] == 404, "nobody else")
+    status, published = with_key(secret, "POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin["id"]})
+    check(status == 200, f"publish works with its scope, got {status} {published}")
+    status, _, text = call("GET", f"/api/deploy-keys?gameId={game_id}", cookie=owner)
+    keys = json.loads(text)["keys"]
+    check(status == 200 and len(keys) == 1 and keys[0]["lastUsedAt"] is not None and "secret" not in keys[0], "the panel lists keys with their last use, never the key")
+
+    check(call("POST", "/api/deploy-keys/delete", {"gameId": game_id, "keyId": key_id}, cookie=owner)[0] == 200, "the owner deletes a key")
+    check(with_key(secret, "GET", "/api/deploy/whoami")[0] == 401 and with_key(secret, "GET", f"/api/game/plugins?id={game_id}")[0] == 404, "a deleted key works no more")
+
+
+def test_cli():
+    # The CLI against this server: a repository with a plugin, a room template and a loop, pushed and published with a deploy key
+    owner = new_account("cli.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for the cli")
+    game_id = json.loads(create_game(owner, "CLI Game")[2])["game"]["id"]
+    status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "ci", "scopes": ["read", "write", "publish"]}, cookie=owner)
+    check(status == 201, f"a key for the cli, got {status} {text}")
+    secret = json.loads(text)["secret"]
+    cli = os.path.join(os.path.dirname(__file__), "..", "..", "..", "SDKs", "cli", "bin", "ansekai.mjs")
+    repository = tempfile.mkdtemp(prefix="ansekai-cli-")
+
+    def write(name, text):
+        os.makedirs(os.path.dirname(os.path.join(repository, name)), exist_ok=True)
+
+        with open(os.path.join(repository, name), "w") as file:
+            file.write(text)
+
+    def run(*args, key=secret):
+        done = subprocess.run(["node", cli, *args], cwd=repository, capture_output=True, text=True, timeout=60, env={**os.environ, "ANSEKAI_DEPLOY_KEY": key})
+        return done.returncode, done.stdout, done.stderr
+
+    try:
+        write("ansekai.json", json.dumps({
+            "url": BASE,
+            "game": game_id,
+            "plugins": {"hello": "server/hello.luau"},
+            "rooms": {"lobby": {"file": "server/lobby.luau", "tickRate": 16, "maxPlayers": 8}},
+            "loops": {"clock": {"file": "server/clock.luau", "tickRate": 2}},
+        }))
+        write("server/hello.luau", "ansekai.rpc('hello', function(ctx) return 'hi' end)\n")
+        write("server/lobby.luau", "ansekai.tick(function(ctx, seconds) end)\n")
+        write("server/clock.luau", "ansekai.tick(function() end)\n")
+
+        code, out, err = run("whoami")
+        check(code == 0 and "CLI Game" in out and "read, write, publish" in out, f"the cli knows its game, got {code} {out} {err}")
+
+        code, out, err = run("push")
+        check(code == 0 and out == "made plugin hello\nmade room template lobby\nmade loop clock\n", f"push makes what is new, got {code} {out} {err}")
+        rooms = json.loads(call("GET", f"/api/game/rooms?id={game_id}", cookie=owner)[2])["templates"]
+        check(rooms[0]["tickRate"] == 16 and rooms[0]["maxPlayers"] == 8 and rooms[0]["liveVersion"] is None, "with the settings of ansekai.json, nothing live yet")
+
+        code, out, err = run("push", "--publish")
+        check(code == 0 and out.count("published") == 3, f"publish puts all three live, got {code} {out} {err}")
+        check(run("push", "--publish")[1] == "Everything is saved and live.\n", "and again does nothing")
+
+        code, out, _ = run("status")
+        check(code == 0 and out == "plugin hello: live\nroom template lobby: live\nloop clock: live\n", f"status sees them live, got {out}")
+
+        # A change by hand on the panel shows in status and pull brings it, a change here is kept
+        plugin = json.loads(call("GET", f"/api/game/plugins?id={game_id}", cookie=owner)[2])["plugins"][0]["id"]
+        call("POST", "/api/game/plugins/save", {"gameId": game_id, "pluginId": plugin, "source": "ansekai.rpc('hello', function(ctx) return 'hey' end)\n"}, cookie=owner)
+        check("plugin hello: changed here" in run("status")[1], "status sees the panel changed it")
+        code, out, _ = run("pull")
+        check(code == 1, "pull keeps the file that differs")
+        check(run("pull", "--force", "hello")[0] == 0 and "'hey'" in open(os.path.join(repository, "server/hello.luau")).read(), "pull --force brings the code of the panel")
+
+        # Bad Luau is told with its line and keeps the live version
+        write("server/hello.luau", "ansekai.rpc('hello', function(ctx) return end end)\n")
+        code, _, err = run("push", "--publish", "hello")
+        check(code == 1 and "plugin hello:" in err and ":1:" in err, f"bad code is told with its line, got {code} {err}")
+        check(json.loads(call("GET", f"/api/game/plugin?id={game_id}&pluginId={plugin}", cookie=owner)[2])["plugin"]["liveVersion"] == 1, "the live version stays")
+
+        check("isn't one of" in run("status", key="ansekai_dk_" + "0" * 48)[2], "a wrong key is told")
+    finally:
+        shutil.rmtree(repository, ignore_errors=True)

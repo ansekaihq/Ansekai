@@ -1,3 +1,4 @@
+#include "ansekai/auth/deploy_keys.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/cache/routes.hpp"
@@ -104,6 +105,7 @@ int main()
             return ansekai::network::homes::forward(request);
         });
         ansekai::auth::add_routes(server.router(), config);
+        ansekai::auth::add_deploy_key_routes(server.router());
         ansekai::games::add_routes(server.router());
         ansekai::players::add_routes(server.router(), config, sessions);
         ansekai::data::add_routes(server.router());

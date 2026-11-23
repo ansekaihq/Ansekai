@@ -40,6 +40,21 @@ jobs:
           test=$(find build/native -name "ansekai_timeline" -type f -o -name "ansekai_timeline.exe" -type f | head -1)
           "$test"
 
+  cli:
+    name: CLI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test
+        working-directory: SDKs/cli
+        run: npm test
+
   godot:
     name: Godot plugin, ${{ matrix.name }}
     runs-on: ${{ matrix.os }}

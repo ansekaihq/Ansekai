@@ -3,6 +3,7 @@
 #include "ansekai/auth/accounts.hpp"
 #include "ansekai/auth/codes.hpp"
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/auth/deploy_keys.hpp"
 #include "ansekai/auth/google.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/auth/plans.hpp"
@@ -554,9 +555,10 @@ std::optional<User> ansekai::auth::request_user(const Request &request)
 
     std::string_view token = request.cookie(kSessionCookie);
 
+    // Without a session a tool may come with a deploy key, it is the owner only for the code of its own game
     if (token.empty())
     {
-        return std::nullopt;
+        return ansekai::auth::deploy_user(request);
     }
 
     return ansekai::auth::session_user(ansekai::db::thread_connection(), token);

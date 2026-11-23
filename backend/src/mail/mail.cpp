@@ -290,7 +290,22 @@ namespace
         {
             std::string change;
 
-            if (text_of(values, "change") == "auth_method")
+            if (text_of(values, "change") == "deploy_key")
+            {
+                std::string action = text_of(values, "action");
+                std::string scopes;
+
+                for (const auto &scope : values.value("scopes", json::array()))
+                {
+                    scopes += (scopes.empty() ? "" : ", ") + (scope.is_string() ? scope.get<std::string>() : "");
+                }
+
+                content.facts = {{tr ? "Anahtar" : "Key", text_of(values, "key")}, {tr ? "Yetkiler" : "Scopes", scopes}};
+                change = action == "created"  ? (tr ? "Yeni bir deploy anahtarı oluşturuldu." : "A new deploy key was made.")
+                         : action == "scopes" ? (tr ? "Bir deploy anahtarının yetkileri değişti." : "The scopes of a deploy key changed.")
+                                              : (tr ? "Bir deploy anahtarı silindi, artık çalışmıyor." : "A deploy key was deleted, it works no more.");
+            }
+            else if (text_of(values, "change") == "auth_method")
             {
                 std::string method = text_of(values, "method");
                 bool on = values.value("enabled", false);

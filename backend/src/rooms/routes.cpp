@@ -424,6 +424,12 @@ namespace
         item["source"] = *rows.front()[15];
         item["graph"] = ansekai::kumi::graph_json(rows.front()[16]);
 
+        // The code that is saved is the code that runs, a tool like the CLI publishes only what changed
+        item["savedIsLive"] = !database.query("SELECT 1 FROM room_templates t JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version "
+                                              "WHERE t.id = $1 AND v.source = t.source",
+                                              {id})
+                                   .empty();
+
         for (const Row &row : database.query("SELECT version, " ANSEKAI_TIME("created_at") ", graph IS NOT NULL FROM room_template_versions WHERE template_id = $1 ORDER BY version DESC", {id}))
         {
             versions.push_back({{"version", std::stoi(*row[0])}, {"createdAt", *row[1]}, {"kumi", *row[2] == "t"}});
