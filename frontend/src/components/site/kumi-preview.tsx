@@ -1,10 +1,10 @@
 import { compile } from "@/lib/kumi/compile";
 import type { Graph } from "@/lib/kumi/graph";
 
-import { KumiBounce } from "./kumi-bounce";
 import styles from "./kumi-preview.module.css";
 
-// A real graph drawn the way the editor draws it, and beside it the Luau the compiler of Kumi writes from that same graph
+// A real graph drawn the way the editor draws it, and the Luau the compiler of Kumi writes from that same graph
+// Beside the points of Kumi a step of the page lights a part of it: the nodes of the server, the wires, the code, a mistake on a node
 
 type PinLook = { id: string; label: string; color: string };
 type Card = { id: string; title: string; dot: string; x: number; y: number; width: number; inputs: PinLook[]; outputs: PinLook[]; symbol?: string };
@@ -164,16 +164,17 @@ function highlight(source: string) {
   });
 }
 
-export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: string; codeLabel: string; liveLabel: string }) {
+// The nodes of physics, the first point shows that the nodes are the API of the server
+const physicsCards = new Set(["step", "at"]);
+
+export function KumiPreview({ mistake }: { mistake: string }) {
   const source = compile(graph, "room").source.replace(/^--.*\n/, "").trim();
   const byId = new Map(cards.map((card) => [card.id, card]));
 
   return (
     <div className={styles.preview}>
       <figure className={styles.canvas}>
-        <figcaption>{graphLabel}</figcaption>
-
-        <svg viewBox="0 0 916 220" role="img" aria-label={graphLabel}>
+        <svg viewBox="0 0 916 220" role="img" aria-label="On tick → Step → Set state">
           <defs>
             <pattern id="kumi-dots" width="18" height="18" patternUnits="userSpaceOnUse">
               <circle cx="2" cy="2" r="1.1" fill="#d9d3c7" />
@@ -191,7 +192,8 @@ export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: 
             return (
               <path
                 key={index}
-                className={flow ? styles.flow : ""}
+                className={`${styles.wire} ${flow ? styles.flow : ""}`}
+                data-gone={from === "at" && to === "state" ? "" : undefined}
                 d={`M ${start.x} ${start.y} C ${start.x + pull} ${start.y}, ${end.x - pull} ${end.y}, ${end.x} ${end.y}`}
                 fill="none"
                 stroke={color}
@@ -203,7 +205,7 @@ export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: 
           })}
 
           {cards.map((card) => (
-            <g key={card.id} className={styles.card}>
+            <g key={card.id} className={styles.card} data-physics={physicsCards.has(card.id) ? "" : undefined}>
               <rect x={card.x} y={card.y} width={card.width} height={heightOf(card)} rx={card.symbol ? 20 : 15} fill="#fff" stroke="#e4dfd6" />
 
               {card.symbol ? (
@@ -254,15 +256,20 @@ export function KumiPreview({ graphLabel, codeLabel, liveLabel }: { graphLabel: 
               })}
             </g>
           ))}
+
+          {/* The last point: the value of Set state lost its wire, the node says so */}
+          <g className={styles.mistake}>
+            <rect x="760" y="20" width="140" height="120" rx="15" fill="none" stroke="#e5484d" strokeWidth="2" />
+            <circle cx="760" cy="116" r="10" fill="#fff" stroke="#e5484d" strokeWidth="2" />
+            <rect x="676" y="154" width="224" height="34" rx="17" fill="#fde8e8" />
+            <text x="788" y="175.5" textAnchor="middle" className={styles.mistakeText}>
+              {mistake}
+            </text>
+          </g>
         </svg>
-        <div className={styles.live}>
-          <span>{liveLabel}</span>
-          <KumiBounce label={liveLabel} />
-        </div>
       </figure>
 
       <figure className={styles.code}>
-        <figcaption>{codeLabel}</figcaption>
         <pre>
           <code>{highlight(source)}</code>
         </pre>

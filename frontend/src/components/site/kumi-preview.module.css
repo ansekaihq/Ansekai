@@ -16,39 +16,11 @@
   background: var(--card);
 }
 
-.canvas figcaption,
-.code figcaption {
-  color: var(--ink-soft);
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 .canvas > svg {
   width: 100%;
   height: auto;
   border-radius: 1.1rem;
   background: var(--page);
-}
-
-/* The room itself, a thin strip under its graph */
-.live {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.live span {
-  color: var(--ink-soft);
-  font-size: 0.78rem;
-}
-
-.stage {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 1.1rem;
-  background: linear-gradient(180deg, #f6f3ee 0%, #efe9f9 100%);
 }
 
 .card {
@@ -127,9 +99,87 @@
   font-style: italic;
 }
 
+/* A node that lost a value, only the last point of the page shows it */
+.mistake {
+  opacity: 0;
+  transition: opacity 350ms ease;
+}
+
+.mistakeText {
+  fill: #b42318;
+  font-family: var(--body);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.card,
+.wire {
+  transition:
+    opacity 350ms ease,
+    stroke-width 350ms ease;
+}
+
+/* Beside the points of Kumi the graph and its code fill the height of the words, the code takes what the graph leaves */
+@media (min-width: 961px) {
+  :global([data-kumi-step]) .preview {
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    margin-top: 0;
+  }
+
+  :global([data-kumi-step]) .code {
+    min-height: 12rem;
+    transition:
+      box-shadow 350ms ease,
+      opacity 350ms ease;
+  }
+
+  :global([data-kumi-step]) .canvas {
+    transition: opacity 350ms ease;
+  }
+
+  /* Every node is real: the nodes of physics stay, the rest steps back */
+  :global([data-kumi-step="0"]) .card:not([data-physics]),
+  :global([data-kumi-step="0"]) .wire {
+    opacity: 0.35;
+  }
+
+  /* Wires that fit: the wires carry the picture, the nodes step back */
+  :global([data-kumi-step="1"]) .card {
+    opacity: 0.45;
+  }
+
+  :global([data-kumi-step="1"]) .wire {
+    stroke-width: 3.4;
+  }
+
+  /* Code and graph: the code is what to look at, the graph it came from stays beside it */
+  :global([data-kumi-step="2"]) .code {
+    box-shadow: 0 0 0 2px var(--brand), 0 24px 60px rgba(23, 21, 31, 0.1);
+  }
+
+  /* A mistake on the node: Set state lost the wire of its value and says it */
+  :global([data-kumi-step="3"]) .mistake {
+    opacity: 1;
+  }
+
+  :global([data-kumi-step="3"]) .wire[data-gone] {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .flow {
     animation: none;
+  }
+
+  .card,
+  .wire,
+  .mistake,
+  :global([data-kumi-step]) .code,
+  :global([data-kumi-step]) .canvas {
+    transition: none;
   }
 }
 

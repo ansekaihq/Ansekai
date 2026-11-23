@@ -12,6 +12,7 @@ import { ConnectionLanes } from "@/components/site/connection-lanes";
 import { Faq } from "@/components/site/faq";
 import { GameMarquee } from "@/components/site/game-marquee";
 import { KumiPreview } from "@/components/site/kumi-preview";
+import { KumiTour } from "@/components/site/kumi-tour";
 import { Gauge } from "@/components/site/gauge";
 import { SaveSlots } from "@/components/site/save-slots";
 import { LaunchChart } from "@/components/site/launch-chart";
@@ -270,27 +271,9 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
         )}
 
         {c.kumi.visible && (
-          <section id="kumi" className={styles.section}>
-            <Reveal className={styles.lead}>
-              <h2 className={styles.title}>{c.kumi.title}</h2>
-              <p>{c.kumi.text}</p>
-            </Reveal>
-
-            <Reveal>
-              <KumiPreview graphLabel={c.kumi.graph} codeLabel={c.kumi.code} liveLabel={c.kumi.live} />
-            </Reveal>
-
-            <ul className={styles.physicsFacts}>
-              {c.kumi.points.map((point, index) => (
-                <li key={index}>
-                  <Reveal delay={index * 60}>
-                    <b>{point.title}</b>
-                    <p>{point.text}</p>
-                  </Reveal>
-                </li>
-              ))}
-            </ul>
-          </section>
+          <KumiTour title={c.kumi.title} text={c.kumi.text} points={c.kumi.points}>
+            <KumiPreview mistake={c.kumi.mistake} />
+          </KumiTour>
         )}
 
         {c.connections.visible && (
