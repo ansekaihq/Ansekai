@@ -36,10 +36,12 @@ namespace ansekai::plugins::history
     };
 
     // A sphere has its center in a, a capsule goes from a to b, a box has its center in a and half of its size in b
+    // A circle and a rect of a 2D game are a flat sphere and a flat box, z means nothing to them
     struct Shape
     {
         Kind kind = Kind::Sphere;
         uint8_t part = 0;
+        bool flat = false;
         float radius = 0;
         Vector a{};
         Vector b{};
@@ -98,6 +100,10 @@ namespace ansekai::plugins::history
         // Every shape that a sphere touches at a time
         std::vector<Touch> overlap(double time, Vector center, float radius, const std::vector<std::string> &ignore) const;
 
+        // The same two on the plane of x and y for 2D games, z of the ray and of every shape is left out
+        std::optional<Hit> raycast2d(double time, Vector origin, Vector direction, float distance, const std::vector<std::string> &ignore) const;
+        std::vector<Touch> overlap2d(double time, Vector center, float radius, const std::vector<std::string> &ignore) const;
+
         // What the frames hold, for the meter of the room
         std::size_t memory() const;
 
@@ -117,6 +123,8 @@ namespace ansekai::plugins::history
         };
 
         const Frame *frame_at(std::size_t age) const; // 0 is the newest
+        std::optional<Hit> cast(double time, Vector origin, Vector direction, float distance, const std::vector<std::string> &ignore, bool plane) const;
+        std::vector<Touch> touch(double time, Vector center, float radius, const std::vector<std::string> &ignore, bool plane) const;
 
         std::vector<Frame> frames_;
         std::size_t next_ = 0;  // Where the next frame goes

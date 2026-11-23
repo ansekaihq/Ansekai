@@ -26,6 +26,7 @@ using ansekai::plugins::history::Vector;
  */
 constexpr float kMaxCoordinate = 1e6f;
 constexpr float kMaxRadius = 1e4f;
+constexpr float kFlatDepth = kMaxCoordinate; // Half of the depth of a rect, as deep as the world so z never misses it
 constexpr float kMaxDistance = 1e6f;
 constexpr float kTiny = 1e-8f;
 
@@ -255,6 +256,15 @@ namespace
         return dot(sub(center, nearest), sub(center, nearest)) <= reach * reach;
     }
 
+    // A shape seen from above for a 2D test: a sphere is a circle, a capsule lies on the plane, a box is a rect as deep as the world
+    Shape on_plane(Shape shape)
+    {
+        shape.a[2] = 0;
+        shape.b[2] = shape.kind == Kind::Box ? kFlatDepth : 0;
+
+        return shape;
+    }
+
     // Two poses of a body can be blended when they have the same shapes
     bool same_shapes(const std::vector<Shape> &first, const std::vector<Shape> &second)
     {
@@ -265,7 +275,7 @@ namespace
 
         for (std::size_t index = 0; index < first.size(); index++)
         {
-            if (first[index].kind != second[index].kind || first[index].part != second[index].part)
+            if (first[index].kind != second[index].kind || first[index].part != second[index].part || first[index].flat != second[index].flat)
             {
                 return false;
             }
@@ -496,6 +506,31 @@ std::vector<Pose> History::at(double time) const
  */
 std::optional<Hit> History::raycast(double time, Vector origin, Vector direction, float distance, const std::vector<std::string> &ignore) const
 {
+    return cast(time, origin, direction, distance, ignore, false);
+}
+
+/**
+ * The nearest shape a ray on the plane of x and y touches at a time
+ */
+std::optional<Hit> History::raycast2d(double time, Vector origin, Vector direction, float distance, const std::vector<std::string> &ignore) const
+{
+    return cast(time, origin, direction, distance, ignore, true);
+}
+
+std::optional<Hit> History::cast(double time, Vector origin, Vector direction, float distance, const std::vector<std::string> &ignore, bool plane) const
+{
+    if (plane)
+    {
+        origin[2] = 0;
+        direction[2] = 0;
+
+        // A ray straight along z has no way to go on the plane
+        if (dot(direction, direction) < kTiny)
+        {
+            return std::nullopt;
+        }
+    }
+
     direction = normalized(direction);
 
     std::optional<Hit> best;
@@ -507,8 +542,9 @@ std::optional<Hit> History::raycast(double time, Vector origin, Vector direction
             continue;
         }
 
-        for (const Shape &shape : pose.shapes)
+        for (const Shape &original : pose.shapes)
         {
+            const Shape shape = plane ? on_plane(original) : original;
             auto t = ray_shape(shape, origin, direction);
 
             if (!t || *t > distance || (best && *t >= best->distance))
@@ -530,7 +566,25 @@ std::optional<Hit> History::raycast(double time, Vector origin, Vector direction
  */
 std::vector<Touch> History::overlap(double time, Vector center, float radius, const std::vector<std::string> &ignore) const
 {
+    return touch(time, center, radius, ignore, false);
+}
+
+/**
+ * Every shape a circle on the plane of x and y touches at a time
+ */
+std::vector<Touch> History::overlap2d(double time, Vector center, float radius, const std::vector<std::string> &ignore) const
+{
+    return touch(time, center, radius, ignore, true);
+}
+
+std::vector<Touch> History::touch(double time, Vector center, float radius, const std::vector<std::string> &ignore, bool plane) const
+{
     std::vector<Touch> touches;
+
+    if (plane)
+    {
+        center[2] = 0;
+    }
 
     for (const Pose &pose : at(time))
     {
@@ -541,7 +595,7 @@ std::vector<Touch> History::overlap(double time, Vector center, float radius, co
 
         for (const Shape &shape : pose.shapes)
         {
-            if (sphere_touches(shape, center, radius))
+            if (sphere_touches(plane ? on_plane(shape) : shape, center, radius))
             {
                 touches.push_back({pose.id, part_name(shape.part)});
             }
@@ -628,6 +682,40 @@ namespace
         return result;
     }
 
+    // A point of a 2D game: a vector or a table with x and y, z is left out
+    Vector read_point(lua_State *state, int index, const char *what)
+    {
+        index = lua_absindex(state, index);
+
+        if (const float *vector = lua_tovector(state, index))
+        {
+            return {finite(state, vector[0], kMaxCoordinate, what), finite(state, vector[1], kMaxCoordinate, what), 0};
+        }
+
+        if (!lua_istable(state, index))
+        {
+            luaL_errorL(state, "%s must be a vector or a table with x and y", what);
+        }
+
+        Vector result{};
+        const char *names[2] = {"x", "y"};
+
+        for (int axis = 0; axis < 2; axis++)
+        {
+            lua_getfield(state, index, names[axis]);
+
+            if (!lua_isnumber(state, -1))
+            {
+                luaL_errorL(state, "%s must be a vector or a table with x and y", what);
+            }
+
+            result[axis] = finite(state, lua_tonumber(state, -1), kMaxCoordinate, what);
+            lua_pop(state, 1);
+        }
+
+        return result;
+    }
+
     void push_vector(lua_State *state, Vector vector)
     {
         lua_pushvector(state, vector[0], vector[1], vector[2]);
@@ -655,6 +743,7 @@ namespace
     }
 
     // One part as the code writes it: {sphere = center, radius = r}, {capsule = {a, b}, radius = r} or {box = center, size = size}
+    // A 2D game writes {circle = center, radius = r} or {rect = center, size = width and height}
     Shape read_shape(lua_State *state, History &history, const std::string &part, int shape)
     {
         if (!lua_istable(state, shape))
@@ -736,7 +825,45 @@ namespace
             return result;
         }
 
-        luaL_errorL(state, "the part %s needs a sphere, a capsule or a box", part.c_str());
+        lua_pop(state, 1);
+        lua_getfield(state, shape, "circle");
+
+        if (!lua_isnil(state, -1))
+        {
+            result.kind = Kind::Sphere;
+            result.flat = true;
+            result.a = read_point(state, -1, "circle");
+            lua_pop(state, 1);
+            result.radius = read_radius(state, shape, part.c_str());
+
+            return result;
+        }
+
+        lua_pop(state, 1);
+        lua_getfield(state, shape, "rect");
+
+        if (!lua_isnil(state, -1))
+        {
+            result.kind = Kind::Box;
+            result.flat = true;
+            result.a = read_point(state, -1, "rect");
+            lua_pop(state, 1);
+            lua_getfield(state, shape, "size");
+
+            if (lua_isnil(state, -1))
+            {
+                luaL_errorL(state, "the rect %s needs a size, its width and height", part.c_str());
+            }
+
+            Vector size = read_point(state, -1, "size");
+
+            lua_pop(state, 1);
+            result.b = {std::abs(size[0]) / 2, std::abs(size[1]) / 2, kFlatDepth};
+
+            return result;
+        }
+
+        luaL_errorL(state, "the part %s needs a sphere, a capsule, a box, a circle or a rect", part.c_str());
     }
 
     void push_shapes(lua_State *state, const History &history, const std::vector<Shape> &shapes)
@@ -751,7 +878,7 @@ namespace
             {
                 case Kind::Sphere:
                     push_vector(state, shape.a);
-                    lua_setfield(state, -2, "sphere");
+                    lua_setfield(state, -2, shape.flat ? "circle" : "sphere");
                     lua_pushnumber(state, shape.radius);
                     lua_setfield(state, -2, "radius");
                     break;
@@ -767,8 +894,8 @@ namespace
                     break;
                 case Kind::Box:
                     push_vector(state, shape.a);
-                    lua_setfield(state, -2, "box");
-                    push_vector(state, scale(shape.b, 2));
+                    lua_setfield(state, -2, shape.flat ? "rect" : "box");
+                    push_vector(state, shape.flat ? Vector{shape.b[0] * 2, shape.b[1] * 2, 0} : scale(shape.b, 2));
                     lua_setfield(state, -2, "size");
                     break;
             }
@@ -918,14 +1045,14 @@ namespace
         return 0;
     }
 
-    int raycast(lua_State *state)
+    int cast(lua_State *state, bool plane)
     {
         History &history = history_of(state);
         Lookup lookup = read_lookup(state, 1, 5);
-        Vector origin = read_vector(state, 2, "origin");
-        Vector direction = read_vector(state, 3, "direction");
+        Vector origin = plane ? read_point(state, 2, "origin") : read_vector(state, 2, "origin");
+        Vector direction = plane ? read_point(state, 3, "direction") : read_vector(state, 3, "direction");
         float distance = lua_isnoneornil(state, 4) ? kMaxDistance : finite(state, luaL_checknumber(state, 4), kMaxDistance, "distance");
-        auto hit = history.raycast(lookup.time, origin, direction, distance, lookup.ignore);
+        auto hit = plane ? history.raycast2d(lookup.time, origin, direction, distance, lookup.ignore) : history.raycast(lookup.time, origin, direction, distance, lookup.ignore);
 
         if (!hit)
         {
@@ -950,13 +1077,23 @@ namespace
         return 1;
     }
 
-    int overlap(lua_State *state)
+    int raycast(lua_State *state)
+    {
+        return cast(state, false);
+    }
+
+    int raycast2d(lua_State *state)
+    {
+        return cast(state, true);
+    }
+
+    int touch(lua_State *state, bool plane)
     {
         History &history = history_of(state);
         Lookup lookup = read_lookup(state, 1, 4);
-        Vector center = read_vector(state, 2, "center");
+        Vector center = plane ? read_point(state, 2, "center") : read_vector(state, 2, "center");
         float radius = finite(state, luaL_checknumber(state, 3), kMaxRadius, "radius");
-        auto touches = history.overlap(lookup.time, center, radius, lookup.ignore);
+        auto touches = plane ? history.overlap2d(lookup.time, center, radius, lookup.ignore) : history.overlap(lookup.time, center, radius, lookup.ignore);
 
         lua_createtable(state, static_cast<int>(touches.size()), 0);
 
@@ -971,6 +1108,16 @@ namespace
         }
 
         return 1;
+    }
+
+    int overlap(lua_State *state)
+    {
+        return touch(state, false);
+    }
+
+    int overlap2d(lua_State *state)
+    {
+        return touch(state, true);
     }
 
     // Where one body was, or every body by its id
@@ -1028,8 +1175,8 @@ namespace
  */
 void ansekai::plugins::history::open(lua_State *state, RoomLink &room)
 {
-    const std::pair<const char *, lua_CFunction> functions[] = {{"record", record}, {"forget", forget}, {"raycast", raycast}, {"overlap", overlap},
-                                                                {"at", at},         {"oldest", oldest}, {"newest", newest}};
+    const std::pair<const char *, lua_CFunction> functions[] = {{"record", record}, {"forget", forget}, {"raycast", raycast},     {"overlap", overlap},
+                                                                {"raycast2d", raycast2d}, {"overlap2d", overlap2d}, {"at", at}, {"oldest", oldest}, {"newest", newest}};
 
     lua_createtable(state, 0, static_cast<int>(std::size(functions)));
 

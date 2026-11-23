@@ -435,6 +435,55 @@ end)
     shooter.socket.close()
     check(panel("close", {"roomId": fast_room})[0] == 200, "the fast room ends and its thread with it")
 
+    # A 2D game: circles and rects, a shot on the plane doesn't care about z even when it drifts
+    make("arcade", """
+local start = 0
+
+local function x_at(at)
+  return (at - start) * 10
+end
+
+ansekai.start(function(ctx)
+  start = ansekai.room.time()
+end)
+
+ansekai.tick(function(ctx, seconds)
+  ansekai.history.record("blob", { body = { circle = vector.create(x_at(ansekai.room.time()), 5), radius = 1 } })
+  ansekai.history.record("wall", { side = { rect = { x = 0, y = 20 }, size = { x = 400, y = 2 } } })
+end)
+
+ansekai.on("message", function(ctx, player, message)
+  local at = ansekai.room.time() - message.back
+  local x = x_at(at)
+  local hit = ansekai.history.raycast2d(at, vector.create(x, 0, 3.5), vector.create(0, 1, -2), 100)
+  local up = ansekai.history.raycast2d(at, { x = x + 3, y = 0 }, { x = 0, y = 1 })
+  local past = ansekai.history.at(at)
+  local ok, problem = pcall(ansekai.history.record, "bad", { side = { rect = vector.create(0, 0) } })
+  ansekai.room.send(player, {
+    hit = hit and hit.id, distance = hit and hit.distance, z = hit and hit.point.z,
+    up = up and up.id, upDistance = up and up.distance,
+    near = #ansekai.history.overlap2d(at, { x = x, y = 6.5 }, 0.6, { ignore = "wall" }),
+    circle = past.blob.body.circle ~= nil and past.blob.body.sphere == nil, width = past.wall.side.size.x, depth = past.wall.side.size.z,
+    problem = not ok and tostring(problem) or nil,
+  })
+end)
+""", tickRate=16)
+
+    status, body = panel("open", {"template": "arcade"})
+    check(status == 201, f"open a 2D room, got {status} {body}")
+    arcade = body["id"]
+    player2d = enter(alice, arcade)
+    check(say(player2d, "hello")["status"] == 200, "the 2D player is in")
+    time.sleep(0.5)
+    say(player2d, "message", {"back": 0.25})
+    flat = event(player2d, "room.message")["data"]
+    check(flat["hit"] == "blob" and abs(flat["distance"] - 4) < 0.1 and flat["z"] == 0, f"a 2D shot hits the circle where it was, z left out, got {flat}")
+    check(flat["up"] == "wall" and abs(flat["upDistance"] - 19) < 0.05, f"beside it the rect of the wall, got {flat}")
+    check(flat["near"] == 1 and flat["circle"] and flat["width"] == 400 and flat["depth"] == 0, f"overlap2d and at speak 2D, got {flat}")
+    check("rect side needs a size" in (flat["problem"] or ""), f"a rect without a size is told, got {flat}")
+    player2d.socket.close()
+    check(panel("close", {"roomId": arcade})[0] == 200, "the 2D room ends")
+
     # The state of a room goes to its players, each one gets only what changed, in JSON or in the binary format
     make("board", """
 ansekai.on("join", function(ctx, player)

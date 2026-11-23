@@ -246,6 +246,27 @@ namespace
         ANSEKAI_CHECK(pole && pole->id == "pole" && std::abs(pole->distance - 9.5f) < 1e-3f && std::abs(pole->normal[2] + 1) < 1e-3f);
         ANSEKAI_CHECK(crate && crate->id == "crate" && std::abs(crate->distance - 9.0f) < 1e-3f);
         ANSEKAI_CHECK(end && end->id == "pole" && end->distance > 9.5f);
+
+        // A 2D game: circles and rects on the plane, z of the ray and of the shapes means nothing there
+        History flat(1);
+        uint8_t plane = *flat.part_index("body");
+
+        flat.begin(1);
+        flat.record("blob", {{.kind = Kind::Sphere, .part = plane, .flat = true, .radius = 1, .a = {10, 0, 0}}});
+        flat.record("wall", {{.kind = Kind::Box, .part = plane, .flat = true, .radius = 0, .a = {0, 10, 0}, .b = {2, 0.5f, 1e6f}}});
+        flat.record("ball", {{.kind = Kind::Sphere, .part = plane, .radius = 1, .a = {-10, 0, 3}}}); // A sphere that drifted off the plane
+
+        auto blob = flat.raycast2d(1, {0, 0, 7}, {1, 0, 0.4f}, 100, {});
+        auto wall = flat.raycast2d(1, {1, 0, 0}, {0, 1, -2}, 100, {});
+        auto ball = flat.raycast2d(1, {0, 0, 0}, {-1, 0, 0}, 100, {});
+
+        ANSEKAI_CHECK(blob && blob->id == "blob" && std::abs(blob->distance - 9) < 1e-3f && blob->point[2] == 0 && std::abs(blob->normal[0] + 1) < 1e-3f);
+        ANSEKAI_CHECK(wall && wall->id == "wall" && std::abs(wall->distance - 9.5f) < 1e-3f && std::abs(wall->normal[1] + 1) < 1e-3f && wall->normal[2] == 0);
+        ANSEKAI_CHECK(ball && ball->id == "ball" && std::abs(ball->distance - 9) < 1e-3f);
+        ANSEKAI_CHECK(!flat.raycast(1, {0, 0, 0}, {-1, 0, 0}, 100, {})); // The same ray in 3D passes under the sphere that drifted
+        ANSEKAI_CHECK(!flat.raycast2d(1, {0, 0, 0}, {0, 0, 1}, 100, {}));
+        ANSEKAI_CHECK(flat.overlap2d(1, {10, 1.5f, 50}, 0.6f, {}).size() == 1 && flat.overlap(1, {10, 1.5f, 50}, 0.6f, {}).empty());
+        ANSEKAI_CHECK(flat.at(1).front().shapes.front().flat);
     }
 } // namespace
 

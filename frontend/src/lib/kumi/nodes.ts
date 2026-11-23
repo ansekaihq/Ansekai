@@ -540,6 +540,16 @@ const room: NodeDef[] = [
     [pin("at", "At", "number"), pin("origin", "Origin", "vector"), pin("direction", "Direction", "vector"), pin("distance", "Distance", "number"), pin("options", "Options", "table", true)],
     result("table", "Hit"),
   ),
+  api(
+    "history.raycast2d",
+    "Raycast back 2D",
+    "This room",
+    ["room"],
+    "The same on the plane of x and y for 2D games, z is left out. Record circles and rects like { body = { circle = at, radius = 0.5 } }.",
+    "ansekai.history.raycast2d",
+    [pin("at", "At", "number"), pin("origin", "Origin", "vector"), pin("direction", "Direction", "vector"), pin("distance", "Distance", "number"), pin("options", "Options", "table", true)],
+    result("table", "Hit"),
+  ),
 ];
 
 export const nodeDefs: NodeDef[] = [...events, ...flow, ...variables, ...values, ...math, ...logic, ...texts, ...tables, ...physics, ...services, ...room].map((def) =>
