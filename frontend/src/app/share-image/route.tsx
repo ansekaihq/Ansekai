@@ -4,26 +4,24 @@ import { join } from "node:path";
 import { ImageResponse } from "next/og";
 
 import { landingContent } from "@/lib/landing";
-import { fetchSite } from "@/lib/site";
+import { fetchSite, originOf } from "@/lib/site";
 
-// Read once, every card draws with the same font and the same island
-const files = Promise.all([
-  readFile(join(process.cwd(), "src/app/fonts/fredoka-500.woff")),
-  readFile(join(process.cwd(), "src/app/fonts/fredoka-700.woff")),
-  readFile(join(process.cwd(), "public/landing/share-world.jpg")),
-]);
+// Read once, every card draws with the same font
+const fonts = Promise.all([readFile(join(process.cwd(), "src/app/fonts/fredoka-500.woff")), readFile(join(process.cwd(), "src/app/fonts/fredoka-700.woff"))]);
 
-// The picture of a shared link, 1200 by 630 like Discord, X and the rest expect, with the words of the landing
+// The picture of a shared link, 1200 by 630 like Discord, X and the rest expect, only words: the title, a sentence and the numbers of the engine
 export async function GET(request: Request) {
   const site = await fetchSite(request.headers.get("x-ansekai-client"));
   const c = landingContent(site.language, site.content);
-  const [medium, bold, world] = await files;
-  const pills = [c.features.matchmaking.title, c.rooms.rewind.title, c.features.saves.title];
+  const [medium, bold] = await fonts;
+  const host = new URL(originOf(request.headers)).host;
+  const sentence = c.seo.description.split(/(?<=\.)\s/)[0];
+  const numbers = c.highlights.items.slice(0, 4);
 
   return new ImageResponse(
     (
-      <div style={{ display: "flex", width: "100%", height: "100%", background: "#f6f3ee", fontFamily: "Fredoka", color: "#17151f" }}>
-        <div style={{ display: "flex", flexDirection: "column", width: 580, padding: "56px 0 52px 64px" }}>
+      <div style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", padding: "56px 64px", background: "#f6f3ee", fontFamily: "Fredoka", color: "#17151f" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
             <svg width="44" height="44" viewBox="0 0 24 24">
               <rect width="24" height="24" rx="6" fill="#5b4bff" />
@@ -31,22 +29,20 @@ export async function GET(request: Request) {
             </svg>
             <span style={{ fontSize: 32, fontWeight: 700 }}>Ansekai</span>
           </div>
-
-          <div style={{ display: "flex", marginTop: 40, fontSize: 60, fontWeight: 700, lineHeight: 1.04, letterSpacing: -1 }}>{c.hero.title}</div>
-
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: "auto" }}>
-            {pills.map((pill) => (
-              <span key={pill} style={{ padding: "9px 18px", borderRadius: 999, background: "#ffffff", fontSize: 20, fontWeight: 500 }}>
-                {pill}
-              </span>
-            ))}
-          </div>
+          <span style={{ fontSize: 24, fontWeight: 500, color: "#5d5966" }}>{host}</span>
         </div>
 
-        {/* The island of the hero, peeking out of the corner like a window that goes on */}
-        <div style={{ display: "flex", position: "absolute", left: 610, top: 196, width: 680, height: 442, borderRadius: 44, overflow: "hidden", background: "#b3e0f0" }}>
-          {/* eslint-disable-next-line @next/next/no-img-element -- satori draws plain img elements */}
-          <img src={`data:image/jpeg;base64,${world.toString("base64")}`} width={680} height={442} style={{ objectFit: "cover" }} alt="" />
+        <div style={{ display: "flex", marginTop: 52, maxWidth: 980, fontSize: 76, fontWeight: 700, lineHeight: 1.02, letterSpacing: -1.5 }}>{c.hero.title}</div>
+        <div style={{ display: "flex", marginTop: 22, maxWidth: 920, fontSize: 27, fontWeight: 500, lineHeight: 1.35, color: "#5d5966" }}>{sentence}</div>
+
+        {/* The numbers of the engine, the same strip the landing shows under the world */}
+        <div style={{ display: "flex", gap: 14, marginTop: "auto" }}>
+          {numbers.map((item) => (
+            <div key={item.label} style={{ display: "flex", flexDirection: "column", flex: 1, padding: "18px 22px", borderRadius: 26, background: "#ffffff" }}>
+              <span style={{ fontSize: 40, fontWeight: 700, lineHeight: 1.05 }}>{item.value}</span>
+              <span style={{ marginTop: 6, fontSize: 18, fontWeight: 500, lineHeight: 1.25, color: "#5d5966" }}>{item.label}</span>
+            </div>
+          ))}
         </div>
       </div>
     ),
