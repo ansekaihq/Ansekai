@@ -58,7 +58,8 @@ await until(() => me().score >= 1, "the point of Red");
 const moved = red.room.state.get(`gems/${blue.heard.find((message) => message.kind === "pick").gem}`);
 
 assert.ok(moved.x !== gem.x || moved.z !== gem.z || blue.heard.length > 1, "the gem shows up somewhere else");
-assert.equal(blue.room.state.get(`players/${blue.id}`).score, 0);
+// Blue stands still, a gem that comes back right where it stands is a point for it, every point is a pick the room told
+assert.equal(blue.room.state.get(`players/${blue.id}`).score, blue.heard.filter((message) => message.kind === "pick" && message.by === blue.id).length);
 
 for (const bot of [red, blue]) {
   await bot.room.leave();

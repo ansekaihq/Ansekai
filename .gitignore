@@ -1,4 +1,5 @@
 build
+build-*
 me
 .vscode
 .env

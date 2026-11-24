@@ -192,6 +192,7 @@ namespace
 
         std::atomic<bool> busy{false};
         std::atomic<bool> finished{false};
+        std::atomic<bool> quiet{false}; // Its code has no tick, the job that makes the machine says so for the scheduler, which never touches the machine
         std::atomic<std::size_t> memory{0};
         std::atomic<int64_t> metered_at{0};
 
@@ -707,7 +708,7 @@ namespace
     {
         auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / room.rate));
 
-        return room.machine && !room.machine->has("tick") ? std::min(period, std::chrono::duration_cast<Clock::duration>(kQuietCheck)) : period;
+        return room.quiet ? std::min(period, std::chrono::duration_cast<Clock::duration>(kQuietCheck)) : period;
     }
 
     void Host::schedule(std::stop_token stop)
@@ -959,6 +960,7 @@ namespace
                     return;
                 }
 
+                room->quiet = !room->machine->has("tick");
                 room->memory = room->machine->memory() + room->history->memory() + room->replica.memory();
                 room->metered_at = clock_milliseconds();
                 log(*room, false, "opened");
