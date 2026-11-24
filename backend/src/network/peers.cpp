@@ -618,7 +618,7 @@ namespace
         std::string receive_key_;
         uint64_t send_counter_ = 0;
         uint32_t next_id_ = 1;
-        bool open_ = false;
+        std::atomic<bool> open_ = false; // Read without the lock to pick a link, the reader thread clears it when the link breaks
         std::mutex mutex_;
         std::map<uint32_t, std::shared_ptr<std::promise<std::optional<Answer>>>> waiting_;
         std::thread reader_;
