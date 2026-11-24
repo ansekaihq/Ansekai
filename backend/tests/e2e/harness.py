@@ -350,6 +350,18 @@ NODE_DATABASES = ["ansekai_test_node1", "ansekai_test_node2"]
 
 server_environment = {}
 
+# Nodes the tests started, a test that fails stops the run before it stops them
+nodes = []
+
+
+def stop_nodes():
+    for process in nodes:
+        if process.poll() is None:
+            process.terminate()
+            process.wait()
+
+    nodes.clear()
+
 
 def start_node(index, **values):
     # Another server on its own ports and database, the main of the tests is the seed
@@ -372,6 +384,7 @@ def start_node(index, **values):
     process = subprocess.Popen([sys.argv[1]], env=environment)
     process.files = files
     process.environment = environment
+    nodes.append(process)
     wait_for_node(port)
 
     return process, f"http://127.0.0.1:{port}"
@@ -422,6 +435,7 @@ def start_node_again(process, index):
     restarted = subprocess.Popen(process.args, env=process.environment)
     restarted.files = process.files
     restarted.environment = process.environment
+    nodes.append(restarted)
     wait_for_node(port)
 
     return restarted, f"http://127.0.0.1:{port}"

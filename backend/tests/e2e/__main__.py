@@ -34,7 +34,7 @@ import storage
 import usage
 import website
 from harness import (ADMIN, CLIENT_ID, DATABASE, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SMTP_PORT, TCP_PORT,
-                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, running, server_environment, wait_for_server)
+                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, running, server_environment, stop_nodes, wait_for_server)
 
 
 class Step:
@@ -221,6 +221,7 @@ def main():
         wait_for_server()
         run(steps)
     finally:
+        stop_nodes()
         server.terminate()
         server.wait()
         google.shutdown()

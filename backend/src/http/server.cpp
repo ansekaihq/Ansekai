@@ -9,10 +9,12 @@
 #include <sys/socket.h>
 
 #include <algorithm>
+#include <chrono>
 #include <expected>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -100,9 +102,39 @@ namespace
         const Sockets &sockets;
         std::unordered_map<uint64_t, Connection> connections;
         uint64_t next_id = 0;
+        std::chrono::steady_clock::time_point quiet_until = {}; // A full memory of writes is told once a second, not for every connection it takes
     };
 
     void serve(Worker &worker, uint64_t id);
+
+    // Close a connection for a reason, a client only sees it close, so one with a request that got no answer says why in the log
+    void drop(Worker &worker, uint64_t id, std::string_view reason, bool always = false)
+    {
+        auto found = worker.connections.find(id);
+
+        if (found == worker.connections.end())
+        {
+            return;
+        }
+
+        auto now = std::chrono::steady_clock::now();
+
+        // A refused body that drains or a streamed answer whose head went out already had its answer
+        const Connection &connection = found->second;
+        bool unanswered = connection.busy && !connection.closing && !connection.draining && !connection.answering;
+
+        if (unanswered || (always && now >= worker.quiet_until))
+        {
+            std::cerr << "dropped a connection of " << connection.peer << (unanswered ? " with a request in flight" : "") << ": " << reason << std::endl;
+
+            if (always)
+            {
+                worker.quiet_until = now + std::chrono::seconds(1);
+            }
+        }
+
+        worker.connections.erase(found);
+    }
 
     // Send bytes as they are, false means that the connection is gone
     bool send_raw(Worker &worker, uint64_t id, std::string_view first, std::string_view second = {})
@@ -117,7 +149,7 @@ namespace
         // Peers are too slow and the memory is full, this one has to go
         if (!buffer)
         {
-            worker.connections.erase(id);
+            drop(worker, id, "the memory for writes is full", true);
             return false;
         }
 
@@ -149,7 +181,7 @@ namespace
 
         if (!connection.tls->write(bytes))
         {
-            worker.connections.erase(id);
+            drop(worker, id, "TLS couldn't write");
             return false;
         }
 
@@ -190,7 +222,7 @@ namespace
         {
             if (!connection.tls->write(head) || !connection.tls->write(response.body))
             {
-                worker.connections.erase(id);
+                drop(worker, id, "TLS couldn't write the answer");
                 return;
             }
 
@@ -1399,7 +1431,7 @@ void Server::work()
             // Connection is closed or failed
             if (!data || data->empty())
             {
-                worker.connections.erase(id);
+                drop(worker, id, data ? std::string("the client closed it") : "reading failed: " + data.error().message());
                 return;
             }
 
@@ -1422,7 +1454,7 @@ void Server::work()
 
                 if (!valid)
                 {
-                    worker.connections.erase(id);
+                    drop(worker, id, "TLS failed");
                     return;
                 }
             }
@@ -1435,7 +1467,7 @@ void Server::work()
             // A body stops the reading long before this, only what was on its way when it stopped can still come
             if (connection.pending.size() > (connection.body_left > 0 || connection.file_socket ? kMaxStreamPending : kMaxPending))
             {
-                worker.connections.erase(id);
+                drop(worker, id, "too many bytes came while a request ran");
                 return;
             }
 
