@@ -809,9 +809,18 @@ def test_holds(admin, path, node, node_url):
     check(hold(user, "active")[0] == 200 and player_login()[0] == 200, "lifting reaches it at once")
 
     # The observation page shows the network, the games and the accounts as the main sees them
-    status, _, text = call("GET", "/api/admin/observe", cookie=admin, extra={"X-Ansekai-Admin": path})
-    seen = json.loads(text)
-    home = next(member for member in seen["members"] if member["name"] == node_url)
+    # The home came back a moment ago, gossip calls it suspect until a few rounds heard it, a slow machine needs more of them
+    deadline = time.time() + 20
+
+    while True:
+        status, _, text = call("GET", "/api/admin/observe", cookie=admin, extra={"X-Ansekai-Admin": path})
+        seen = json.loads(text)
+        home = next(member for member in seen["members"] if member["name"] == node_url)
+
+        if home["status"] == "alive" or time.time() > deadline:
+            break
+
+        time.sleep(0.5)
     check(status == 200 and seen["server"]["software"] == "0.1.0" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
           "the observation page shows this server and ScyllaDB")
     check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, f"and every member with the calls of the main to it, got {home}")
