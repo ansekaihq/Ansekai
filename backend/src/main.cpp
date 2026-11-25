@@ -1,4 +1,5 @@
 #include "ansekai/auth/deploy_keys.hpp"
+#include "ansekai/billing/billing.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/cache/routes.hpp"
@@ -84,6 +85,7 @@ int main()
         ansekai::site::load(ansekai::db::thread_connection());
         ansekai::network::start(ansekai::db::thread_connection(), config);
         ansekai::network::homes::load(ansekai::db::thread_connection());
+        ansekai::billing::configure(config);
 
         // Usage and logs of the whole network, a server keeps starting while the cluster is away
         ansekai::scylla::start(config, ANSEKAI_SOURCE_DIR "/cql");
@@ -130,6 +132,7 @@ int main()
         });
         ansekai::auth::add_routes(server.router(), config);
         ansekai::auth::add_deploy_key_routes(server.router());
+        ansekai::billing::add_routes(server.router());
         ansekai::games::add_routes(server.router());
         ansekai::players::add_routes(server.router(), config, sessions);
         ansekai::data::add_routes(server.router());
@@ -262,6 +265,9 @@ int main()
 
         ansekai::loops::resume(ansekai::db::thread_connection());
         ansekai::rooms::forget_lost(ansekai::db::thread_connection());
+
+        // Plans paid through Paddle, the main keeps them right and charges the use of a month that ended
+        std::jthread billing_thread([](std::stop_token stop) { ansekai::billing::run(stop); });
 
         // Mails to accounts go out in the background, none while the mail server isn't set
         ansekai::mail::configure(config);

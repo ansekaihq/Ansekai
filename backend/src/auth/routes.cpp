@@ -208,6 +208,92 @@ namespace
         return ansekai::auth::signed_in(config, *user, 201);
     }
 
+    // A new email for the account that is signed in, it is only kept once the code sent to it comes back
+    // The admin is made with a name and no email, Paddle and the mails of the site need one
+    Response change_email(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
+
+        if (email.empty())
+        {
+            return error_response(400, "invalid_email");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        if (!database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
+        {
+            return error_response(409, "email_taken");
+        }
+
+        auto ticket = ansekai::auth::send_code(database, codes::kEmail, {email, user->id, "", ""});
+
+        return ticket ? code_sent(*ticket, email) : error_response(429, "too_many_codes");
+    }
+
+    Response change_email_code(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        auto result = ansekai::auth::check_code(database, codes::kEmail, text_field(body, "ticket"), text_field(body, "code"));
+
+        if (result.check != CodeCheck::Done)
+        {
+            return code_failed(result.check);
+        }
+
+        // The code was asked for by this account, another session can't use it to take the email
+        if (result.ticket.user_id != user->id)
+        {
+            return error_response(410, "code_expired");
+        }
+
+        try
+        {
+            database.query("UPDATE users SET email = $1, account_revision = account_revision + 1 WHERE id = $2", {result.ticket.email, user->id});
+        }
+        catch (const ansekai::db::DatabaseError &error)
+        {
+            if (error.unique_violation())
+            {
+                return error_response(409, "email_taken");
+            }
+
+            throw;
+        }
+
+        ansekai::network::homes::push_user(database, user->id);
+
+        return {.body = json{{"email", result.ticket.email}}.dump()};
+    }
+
     Response login(const Config &config, const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -249,8 +335,8 @@ namespace
             return error_response(403, "login_disabled");
         }
 
-        // The admin signs in with a name and has no email to send a code to
-        if (user->email.empty())
+        // The admin signs in with its name and password alone, even with an email: a mail server that fails must not lock out who fixes it
+        if (user->is_admin || user->email.empty())
         {
             return ansekai::auth::signed_in(config, *user, 200);
         }
@@ -577,6 +663,8 @@ void ansekai::auth::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/auth/reset", [&config](const Request &request) { return reset_password(config, request); }, RouteMode::Blocking);
     router.add("POST", "/api/auth/logout", [&config](const Request &request) { return logout(config, request); }, RouteMode::Blocking);
     router.add("GET", "/api/auth/me", [](const Request &request) { return me(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/account/email", [](const Request &request) { return change_email(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/account/email/code", [](const Request &request) { return change_email_code(request); }, RouteMode::Blocking);
     router.add("GET", "/api/auth/google", [&config](const Request &) { return google_start(config); });
     router.add("GET", "/api/auth/google/callback", [&config](const Request &request) { return google_callback(config, request); }, RouteMode::Blocking);
 }

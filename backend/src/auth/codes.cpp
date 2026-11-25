@@ -64,6 +64,11 @@ namespace
             return ansekai::mail::templates::kSignUpCode;
         }
 
+        if (purpose == ansekai::auth::codes::kEmail)
+        {
+            return ansekai::mail::templates::kEmailCode;
+        }
+
         return purpose == ansekai::auth::codes::kReset ? ansekai::mail::templates::kResetCode : ansekai::mail::templates::kSignInCode;
     }
 } // namespace

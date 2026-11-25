@@ -139,6 +139,12 @@ namespace
                                 "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date " \
                                 "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date "
 
+    // The same joins for a month that is over, the first day of it is $2
+    #define ANSEKAI_CLOSED_MONTH_JOINS "LEFT JOIN realtime_usage t ON t.game_id = g.id AND t.month = $2::date " \
+                                       "LEFT JOIN plugin_usage p ON p.game_id = g.id AND p.month = $2::date " \
+                                       "LEFT JOIN loop_usage l ON l.game_id = g.id AND l.month = $2::date " \
+                                       "LEFT JOIN storage_usage f ON f.game_id = g.id AND f.month = $2::date "
+
     // The month of one game from the columns above that start at first, with what is still in the meter
     Month month_from(const ansekai::db::Row &row, std::size_t first, const Traffic &pending)
     {
@@ -543,6 +549,22 @@ Meter &ansekai::usage::meter()
     static Meter meter;
 
     return meter;
+}
+
+/**
+ * What the use of a month that is over cost
+ */
+double ansekai::usage::month_dollars(Database &database, const std::string &account, const std::string &month, int64_t included_runs)
+{
+    Month used;
+
+    // Deleted games too, their use stays on the bill; the meter holds nothing of a month that is over
+    for (const auto &row : database.query("SELECT g.id, " ANSEKAI_MONTH_COLUMNS " FROM games g " ANSEKAI_CLOSED_MONTH_JOINS "WHERE g.owner_id = $1", {account, month + "-01"}))
+    {
+        used = used + month_from(row, 1, {});
+    }
+
+    return costs_of(used + remote_month(account, month), included_runs).total();
 }
 
 /**

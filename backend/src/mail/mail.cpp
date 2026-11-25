@@ -199,7 +199,7 @@ namespace
             content.note = tr ? "Bu sen değilsen hemen şifreni değiştir ve bu maile cevap yaz." : "If this wasn't you, change your password right away and answer this mail.";
         }
         else if (template_name == ansekai::mail::templates::kSignInCode || template_name == ansekai::mail::templates::kSignUpCode ||
-                 template_name == ansekai::mail::templates::kResetCode)
+                 template_name == ansekai::mail::templates::kResetCode || template_name == ansekai::mail::templates::kEmailCode)
         {
             std::string minutes = std::to_string(values.value("minutes", 10));
 
@@ -218,6 +218,14 @@ namespace
                 content.lines.push_back(tr ? "Hesabını açmak için bu kodu yaz." : "Type this code to open your account.");
                 content.note = tr ? "Kod " + minutes + " dakika geçerli. Kaydı sen başlatmadıysan bu maili görmezden gel."
                                   : "The code works for " + minutes + " minutes. If you didn't sign up, ignore this mail.";
+            }
+            else if (template_name == ansekai::mail::templates::kEmailCode)
+            {
+                content.subject = tr ? "E-postanı doğrula" : "Confirm your email";
+                content.title = tr ? "E-postanı doğrula" : "Confirm your email";
+                content.lines.push_back(tr ? "Bu adresi Ansekai hesabına eklemek için bu kodu yaz." : "Type this code to add this email to your Ansekai account.");
+                content.note = tr ? "Kod " + minutes + " dakika geçerli. Bu adresi sen eklemediysen bu maili görmezden gel."
+                                  : "The code works for " + minutes + " minutes. If you didn't add this email, ignore this mail.";
             }
             else
             {

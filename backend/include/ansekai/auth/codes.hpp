@@ -15,6 +15,7 @@ namespace ansekai::auth
         inline constexpr const char *kSignIn = "sign_in";
         inline constexpr const char *kSignUp = "sign_up";
         inline constexpr const char *kReset = "reset";
+        inline constexpr const char *kEmail = "email"; // A new email of an account that is signed in
     } // namespace codes
 
     // What waits for a code, a sign up keeps its name and the hash of its password here until the code comes

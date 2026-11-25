@@ -57,6 +57,9 @@ SMTP_PORT = 4106  # A mail server of the tests, it keeps every mail it gets
 PEER_PORT = 4107  # Members call each other here over TCP and QUIC
 
 
+PADDLE_PORT = 4108  # A Paddle of the tests, payments never reach the real one
+
+
 SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
 
 
@@ -236,6 +239,9 @@ def call(method, path, body=None, cookie=None, content_type="application/json", 
         response = active.open(request, timeout=5)
     except urllib.error.HTTPError as error:
         response = error
+    except (TimeoutError, http.client.RemoteDisconnected, ConnectionResetError, urllib.error.URLError):
+        dump_stacks(f"{method} {path}")
+        raise
 
     text = response.read().decode()
 
@@ -252,6 +258,26 @@ def session_cookie(headers):
 
 # The test that runs now, a failure names it
 running = {"test": ""}
+
+# The main server of the run, the soak reads its memory and descriptors
+server_process = {}
+
+
+# A request that got no answer: what every thread of the server waits on, taken with gdb before the run ends and the server with it
+# Once a run, the first one tells the most
+def dump_stacks(what):
+    if server_process.get("dumped") or not server_process.get("pid") or not shutil.which("gdb"):
+        return
+
+    server_process["dumped"] = True
+    path = os.path.join(os.environ.get("E2E_STACKS") or tempfile.gettempdir(), f"ansekai-stacks-{server_process['pid']}.txt")
+    taken = subprocess.run(["gdb", "-p", str(server_process["pid"]), "-batch", "-ex", "set pagination off", "-ex", "thread apply all bt"],
+                           capture_output=True, text=True, timeout=120)
+
+    with open(path, "w") as file:
+        file.write(f"{running['test']}: {what} got no answer\n\n{taken.stdout}\n{taken.stderr}")
+
+    print(f"no answer to {what}, the threads of the server are in {path}", flush=True)
 
 
 def check(condition, name):

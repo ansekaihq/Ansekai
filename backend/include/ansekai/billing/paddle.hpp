@@ -1,0 +1,31 @@
+#pragma once
+
+#include "ansekai/core/config.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+// The API of Paddle Billing, the seller of the plans: it keeps the cards, the invoices and the taxes
+namespace ansekai::billing::paddle
+{
+    struct Answer
+    {
+        long status = 0;     // 0 when Paddle couldn't be reached
+        nlohmann::json body; // data on success, error on failure, as Paddle sent them
+    };
+
+    void configure(const core::Config &config);
+
+    // Call the API with the key of this server, a body only goes with POST and PATCH
+    Answer call(std::string_view method, const std::string &path, const nlohmann::json &body = nullptr);
+
+    // The words of an answer that failed, for the log and the people who look at it
+    std::string problem(const Answer &answer);
+
+    // Did Paddle send this body: the Paddle-Signature header holds a time and HMAC-SHA256 of the time, a colon and the raw body
+    // A signature older than the tolerance is refused, a copy of an old event can't come back later
+    bool signed_by_paddle(std::string_view header, std::string_view body, const std::string &secret, int64_t now_seconds);
+} // namespace ansekai::billing::paddle

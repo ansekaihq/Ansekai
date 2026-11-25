@@ -53,18 +53,53 @@ def test_site():
         status, headers, text = call("POST", "/api/setup", body, extra=extra)
         return status, headers, json.loads(text) if text else {}
 
-    good = {"username": "root", "password": "a good password", "language": "tr", "public": False, "landing": False}
+    good = {"username": "root", "password": "a good password", "email": "Root@Ansekai.test", "language": "tr", "public": False, "landing": False}
     check(setup(good, remote)[0] == 404, "the setup only works from this machine")
     check(setup({**good, "username": "a b"})[2].get("error") == "invalid_username", "a bad username")
     check(setup({**good, "password": "short"})[2].get("error") == "invalid_password", "a short password")
+    check(setup({**good, "email": "nobody"})[2].get("error") == "invalid_email", "the admin needs an email")
     check(setup({**good, "language": "de"})[0] == 400, "an unknown language")
     check(setup({**good, "unlimited": "yes"})[0] == 400, "unlimited is a boolean")
 
+    codes_before = len(code_mails("root@ansekai.test", "email_code"))
     status, headers, body = setup(good)
     admin = session_cookie(headers)
     path = body["user"]["adminPath"]
     check(status == 201 and body["user"]["isAdmin"] is True and re.fullmatch(r"[0-9a-f]{16}", path) and admin, "the setup makes the admin and signs it in")
     check(setup({**good, "username": "again"})[0] == 404, "the setup happens once")
+
+    # The email of the admin is only kept once the code sent to it comes back
+    ticket = body["code"]["ticket"]
+    check(body["code"]["email"] == "root@ansekai.test", "the setup sends a code to the email of the admin")
+    code = new_code("root@ansekai.test", "email_code", codes_before)
+    me = lambda cookie=admin: json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
+    check(me()["email"] in ("", None), "the email waits for its code")
+
+    def email_code(body, cookie=admin):
+        status, _, text = call("POST", "/api/account/email/code", body, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    wrong = "000000" if code != "000000" else "111111"
+    check(email_code({"ticket": ticket, "code": wrong})[1].get("error") == "wrong_code", "a wrong code keeps nothing")
+    status, answer = email_code({"ticket": ticket, "code": code})
+    check(status == 200 and answer["email"] == "root@ansekai.test" and me()["email"] == "root@ansekai.test", f"the right code keeps the email, got {status} {answer}")
+    check(email_code({"ticket": ticket, "code": code})[1].get("error") == "code_expired", "a code works once")
+
+    # A new email later goes the same way, an email of another account can't be taken
+    other = new_account("someone.else@example.com")
+    status, _, text = call("POST", "/api/account/email", {"email": "someone.else@example.com"}, cookie=admin)
+    check(status == 409 and json.loads(text)["error"] == "email_taken", "an email of another account is refused")
+    check(call("POST", "/api/account/email", {"email": "x"}, cookie=admin)[0] == 400, "and something that isn't an email")
+    check(call("POST", "/api/account/email", {"email": "new@ansekai.test"})[0] == 401, "only for an account that is signed in")
+    before = len(code_mails("new@ansekai.test", "email_code"))
+    status, _, text = call("POST", "/api/account/email", {"email": "new@ansekai.test"}, cookie=admin)
+    ticket = json.loads(text)["code"]["ticket"]
+    code = new_code("new@ansekai.test", "email_code", before)
+    check(email_code({"ticket": ticket, "code": code}, cookie=other)[1].get("error") == "code_expired", "another account can't use the code of this one")
+    status, _, text = call("POST", "/api/account/email", {"email": "new@ansekai.test"}, cookie=admin)
+    ticket = json.loads(text)["code"]["ticket"]
+    code = new_code("new@ansekai.test", "email_code", before + 1)
+    check(email_code({"ticket": ticket, "code": code})[0] == 200 and me()["email"] == "new@ansekai.test", "the admin moves to a new email")
 
     status, body = site()
     check(body["setup"] is True and body["language"] == "tr" and body["public"] is False and body["landing"] is False, "the choices of the setup")

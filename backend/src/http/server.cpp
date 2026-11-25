@@ -59,6 +59,7 @@ constexpr std::size_t kStreamResume = 512 * 1024;            // and below this t
 constexpr std::size_t kStreamHighWater = 1024 * 1024;        // An answer waits for the peer above this
 constexpr std::size_t kStreamLowWater = 256 * 1024;
 constexpr uint64_t kMaxDiscard = 256 * 1024 * 1024; // A refused body is read to the end up to this, proxies break on a connection that closes under them
+constexpr std::chrono::seconds kSlowRequest(1); // A blocking request above this is logged with where its time went
 constexpr std::string_view kSocketPath = "/api/socket";
 constexpr std::string_view kFileSocketPath = "/api/socket/file"; // One file on a WebSocket of its own, beside the one of the calls
 constexpr std::string_view kSocketVersion = "13";
@@ -265,15 +266,27 @@ namespace
 
         connection.busy = true;
 
-        bool accepted = worker.blocking.submit([&worker, id, copy, secure, peer = connection.peer]
+        auto queued = std::chrono::steady_clock::now();
+        bool accepted = worker.blocking.submit([&worker, id, copy, secure, peer = connection.peer, queued]
         {
             Request request;
             ansekai::http::parse_request(*copy, request);
             request.secure = secure;
             request.peer = ansekai::http::visitor(peer, request);
 
+            auto started = std::chrono::steady_clock::now();
             auto response = std::make_shared<Response>(worker.router.handle(request));
             bool keep_alive = request.keep_alive();
+            auto done = std::chrono::steady_clock::now();
+
+            // A request a person waits a second for is worth a line: whether it waited for a free thread or its own work took long
+            if (done - queued > kSlowRequest)
+            {
+                auto ms = [](auto duration) { return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count(); };
+
+                std::cerr << "slow request " << request.method << " " << request.path << ": waited " << ms(started - queued) << " ms for a thread, ran "
+                          << ms(done - started) << " ms" << std::endl;
+            }
 
             worker.loop.post([&worker, id, response, keep_alive]
             {

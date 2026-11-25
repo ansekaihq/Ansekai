@@ -1,6 +1,7 @@
 #include "ansekai/site/site.hpp"
 
 #include "ansekai/auth/accounts.hpp"
+#include "ansekai/auth/codes.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
@@ -149,6 +150,7 @@ namespace
 
         std::string username = text_field(body, "username");
         std::string password = text_field(body, "password");
+        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
         std::string language = text_field(body, "language");
         auto is_public = body.find("public");
         auto landing = body.find("landing");
@@ -162,6 +164,12 @@ namespace
         if (password.size() < kMinPassword || password.size() > kMaxPassword)
         {
             return error_response(400, "invalid_password");
+        }
+
+        // The admin gets the mails of the site and buys plans through Paddle, both need an email
+        if (email.empty())
+        {
+            return error_response(400, "invalid_email");
         }
 
         if (!known_language(language) || is_public == body.end() || !is_public->is_boolean() || landing == body.end() || !landing->is_boolean() ||
@@ -195,7 +203,18 @@ namespace
         transaction.commit();
         ansekai::site::load(database);
 
-        return ansekai::auth::signed_in(config, *admin, 201);
+        // The email is only kept once its code comes back, a server without a mail server writes the code in its log
+        auto ticket = ansekai::auth::send_code(database, ansekai::auth::codes::kEmail, {email, admin->id, "", ""});
+        Response response = ansekai::auth::signed_in(config, *admin, 201);
+        json answer = json::parse(response.body, nullptr, false);
+
+        if (ticket && answer.is_object())
+        {
+            answer["code"] = {{"ticket", *ticket}, {"email", email}};
+            response.body = answer.dump();
+        }
+
+        return response;
     }
 
     Response admin_state(const Request &request)

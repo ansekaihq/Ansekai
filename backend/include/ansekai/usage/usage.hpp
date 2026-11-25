@@ -81,6 +81,10 @@ namespace ansekai::usage
     // Get the meter of this process
     Meter &meter();
 
+    // The use of an account in a month that is over, in dollars: the sum the panel estimated during it, now with what really happened
+    // The month is like 2026-11, games on other servers count with what they told ScyllaDB
+    double month_dollars(db::Database &database, const std::string &account, const std::string &month, int64_t included_runs);
+
     // Does a write fit the plan, it runs after the write inside its transaction, a write that makes things smaller always fits
     bool fits_plan(db::Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes);
 

@@ -48,6 +48,14 @@ namespace ansekai::core
         std::string smtp_password;
         std::string mail_from;       // Like Ansekai <no-reply@ansekai.app>
         std::string mail_reply_to;   // Where answers go, empty leaves them at the sender
+        std::string paddle_environment;    // sandbox or production
+        std::string paddle_api_url;        // Empty means the API of the environment, the tests give a fake one
+        std::string paddle_api_key;        // Empty turns payments off
+        std::string paddle_webhook_secret; // Of the notification destination that calls /api/billing/paddle
+        std::string paddle_client_token;   // For Paddle.js in the browser, it can only open checkouts
+        std::string paddle_prices;         // plan:interval:price_id split by commas, like studio:month:pri_01...
+        std::string paddle_usage_product;  // The product that the use above a plan is charged under
+        int billing_usage_seconds = 600;   // How often the main looks for a month to charge, the tests can't wait ten minutes
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine

@@ -110,10 +110,23 @@ ansekai::core::Config ansekai::core::load_config()
     config.smtp_password = env_or("ANSEKAI_SMTP_PASSWORD", "");
     config.mail_from = env_or("ANSEKAI_MAIL_FROM", "Ansekai <no-reply@ansekai.app>");
     config.mail_reply_to = env_or("ANSEKAI_MAIL_REPLY_TO", "");
+    config.paddle_environment = env_or("ANSEKAI_PADDLE_ENVIRONMENT", "sandbox");
+    config.paddle_api_url = env_or("ANSEKAI_PADDLE_API_URL", "");
+    config.paddle_api_key = env_or("ANSEKAI_PADDLE_API_KEY", "");
+    config.paddle_webhook_secret = env_or("ANSEKAI_PADDLE_WEBHOOK_SECRET", "");
+    config.paddle_client_token = env_or("ANSEKAI_PADDLE_CLIENT_TOKEN", "");
+    config.paddle_prices = env_or("ANSEKAI_PADDLE_PRICES", "");
+    config.paddle_usage_product = env_or("ANSEKAI_PADDLE_USAGE_PRODUCT", "");
+    config.billing_usage_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_USAGE_EVERY", "600")));
 
     if (config.smtp_security != "starttls" && config.smtp_security != "tls" && config.smtp_security != "none")
     {
         throw std::runtime_error("ANSEKAI_SMTP_SECURITY is starttls, tls or none");
+    }
+
+    if (config.paddle_environment != "sandbox" && config.paddle_environment != "production")
+    {
+        throw std::runtime_error("ANSEKAI_PADDLE_ENVIRONMENT is sandbox or production");
     }
 
     if (config.database_url.empty())

@@ -1,6 +1,7 @@
 #include "ansekai/games/routes.hpp"
 
 #include "ansekai/auth/plans.hpp"
+#include "ansekai/billing/billing.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/auth/routes.hpp"
@@ -682,6 +683,12 @@ namespace
         if (ansekai::auth::everyone_unlimited())
         {
             return error_response(403, "plans_off");
+        }
+
+        // A plan paid through Paddle changes through Paddle, the subscription would go on charging for the old one
+        if (ansekai::billing::subscribed(ansekai::db::thread_connection(), user->id))
+        {
+            return error_response(409, "subscription_active");
         }
 
         // A plan that costs more is bought on the payment page, only a cheaper one changes here

@@ -3,7 +3,7 @@
 
 Usage: python3 tests/e2e path/to/ansekai [suite or test ...]
 
-Without names every test runs in order, except the fuzzer that runs only when named: tests/e2e build/ansekai fuzz. A name is a suite like rooms or a test like test_webtransport (or webtransport),
+Without names every test runs in order, except the fuzzer and the soak that run only when named: tests/e2e build/ansekai fuzz or soak. A name is a suite like rooms or a test like test_webtransport (or webtransport),
 the tests it needs run before it. E2E_ONLY=test_x picks one like a name does.
 
 Usage of the network lives in ScyllaDB, the tests use the container of a developer:
@@ -21,6 +21,7 @@ import threading
 import time
 
 import accounts
+import billing
 import connections
 import fuzz
 import games
@@ -31,11 +32,12 @@ import players
 import realtime
 import rooms
 import server_code
+import soak
 import storage
 import usage
 import website
 from harness import (ADMIN, CLIENT_ID, DATABASE, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SMTP_PORT, TCP_PORT,
-                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, running, server_environment, stop_nodes, wait_for_server)
+                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, running, server_environment, server_process, stop_nodes, wait_for_server)
 
 
 class Step:
@@ -83,6 +85,7 @@ PLAN = [
     Step(players, players.test_player_data),
     Step(realtime, realtime.test_realtime),
     Step(usage, usage.test_usage),
+    Step(billing, billing.test_billing),
     Step(server_code, server_code.test_plugins),
     Step(server_code, server_code.test_deploy_keys),
     Step(server_code, server_code.test_cli),
@@ -106,6 +109,7 @@ PLAN = [
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
+    Step(soak, soak.test_soak, named=True),
 ]
 
 
@@ -167,6 +171,7 @@ def main():
     google = http.server.ThreadingHTTPServer(("127.0.0.1", GOOGLE_PORT), FakeGoogle)
     threading.Thread(target=google.serve_forever, daemon=True).start()
     socketserver.ThreadingTCPServer.allow_reuse_address = True
+    paddle = billing.start_paddle()
     smtp = socketserver.ThreadingTCPServer(("127.0.0.1", SMTP_PORT), FakeSmtp)
     smtp.daemon_threads = True
     threading.Thread(target=smtp.serve_forever, daemon=True).start()
@@ -190,6 +195,7 @@ def main():
         "ANSEKAI_MAIL_FROM": "Ansekai <no-reply@ansekai.test>",
         "ANSEKAI_MAIL_REPLY_TO": "support@ansekai.test",
         "ANSEKAI_STATUS_MINUTE": "1",  # The status counts every second, the tests can't wait for minutes
+        **billing.environment(),  # Payments go to the Paddle of the tests
     }
 
     certificate = tempfile.TemporaryDirectory()
@@ -219,6 +225,7 @@ def main():
 
     server_environment.update(environment)
     server = subprocess.Popen([sys.argv[1]], env=environment)
+    server_process["pid"] = server.pid
 
     try:
         wait_for_server()
@@ -228,6 +235,7 @@ def main():
         server.terminate()
         server.wait()
         google.shutdown()
+        paddle.shutdown()
         time.sleep(0.2)
         subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", DATABASE], stdout=subprocess.DEVNULL)
 
