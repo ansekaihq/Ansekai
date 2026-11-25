@@ -30,6 +30,8 @@
 
 #include <curl/curl.h>
 
+#include <signal.h>
+
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -44,8 +46,30 @@ using ansekai::http::Response;
 
 constexpr std::chrono::seconds kTickPeriod(5);
 
+// A build with a sanitizer has it, a normal build leaves it out
+extern "C" int __lsan_do_recoverable_leak_check() __attribute__((weak));
+
+namespace
+{
+    // Numbers and log lines that wait in memory for the next tick
+    void write_waiting()
+    {
+        ansekai::loops::flush_logs(ansekai::db::thread_connection());
+        ansekai::rooms::flush_logs(ansekai::db::thread_connection());
+        ansekai::usage::meter().flush(ansekai::db::thread_connection());
+    }
+} // namespace
+
 int main()
 {
+    // Every thread made from here on leaves SIGTERM and SIGINT to the one that waits for them
+    sigset_t stop_signals;
+
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals, SIGTERM);
+    sigaddset(&stop_signals, SIGINT);
+    pthread_sigmask(SIG_BLOCK, &stop_signals, nullptr);
+
     try
     {
         ansekai::core::load_env_file(ANSEKAI_SOURCE_DIR "/.env");
@@ -261,11 +285,9 @@ int main()
                 try
                 {
                     ansekai::plugins::run_due_jobs();
-                    ansekai::loops::flush_logs(ansekai::db::thread_connection());
                     ansekai::loops::meter_memory();
-                    ansekai::rooms::flush_logs(ansekai::db::thread_connection());
                     ansekai::rooms::meter_memory();
-                    ansekai::usage::meter().flush(ansekai::db::thread_connection());
+                    write_waiting();
                     ansekai::storage::sweep(ansekai::db::thread_connection());
                     ansekai::cache::sweep();
                 }
@@ -279,6 +301,37 @@ int main()
                     break;
                 }
             }
+        });
+
+        // systemd stops the server with SIGTERM: what waits in memory is written once more, then it goes at once
+        // A request that runs at that moment ends with its connection, the client or a proxy in front tries it again
+        std::jthread signal_thread([&ticker_thread, stop_signals]
+        {
+            int received = 0;
+
+            sigwait(&stop_signals, &received);
+            std::cerr << "stopping on " << (received == SIGTERM ? "SIGTERM" : "SIGINT") << std::endl;
+
+            ticker_thread.request_stop();
+            ticker_thread.join();
+
+            try
+            {
+                write_waiting();
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "the last write failed: " << error.what() << std::endl;
+            }
+
+            // The other threads still run, so the process goes without destructors, a sanitizer looks for leaks before that
+            if (__lsan_do_recoverable_leak_check != nullptr)
+            {
+                __lsan_do_recoverable_leak_check();
+            }
+
+            std::cout.flush();
+            std::_Exit(EXIT_SUCCESS);
         });
 
         std::cout << "listening on http://" << config.address << ":" << config.port << std::endl;
