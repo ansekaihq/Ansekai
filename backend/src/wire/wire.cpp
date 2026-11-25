@@ -383,7 +383,10 @@ bool Reader::json(nlohmann::json &value, int depth)
                 return false;
             }
 
-            value = {{"x", x}, {"y", y}, {"z", z}};
+            // Like a number alone, infinity or NaN from a client never reaches the code of a room
+            auto part = [](float number) { return std::isfinite(number) ? nlohmann::json(number) : nlohmann::json(nullptr); };
+
+            value = {{"x", part(x)}, {"y", part(y)}, {"z", part(z)}};
             return true;
         }
     }

@@ -115,6 +115,17 @@ namespace
         ANSEKAI_CHECK(writer.bytes().size() == 13);
         ANSEKAI_CHECK((ansekai::wire::to_json(writer.bytes()) == json{{"x", 1.5}, {"y", -2.0}, {"z", 3.25}}));
 
+        // Infinity and NaN of a client come as null in a vector too, like a number alone
+        Writer broken;
+
+        Writer alone;
+
+        broken.vector(INFINITY, NAN, 1.0f);
+        alone.byte(static_cast<uint8_t>(ansekai::wire::Tag::Float));
+        alone.f64(-INFINITY);
+        ANSEKAI_CHECK((ansekai::wire::to_json(broken.bytes()) == json{{"x", nullptr}, {"y", nullptr}, {"z", 1.0}}));
+        ANSEKAI_CHECK(ansekai::wire::to_json(alone.bytes()).is_null());
+
         // Broken bytes are no value, a count can't ask for more than there is
         ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x06\xff\xff\xff\xff\x0f", 6)).is_null());
         ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x05\x09hi", 4)).is_null());
