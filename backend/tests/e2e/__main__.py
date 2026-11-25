@@ -3,7 +3,7 @@
 
 Usage: python3 tests/e2e path/to/ansekai [suite or test ...]
 
-Without names every test runs in order. A name is a suite like rooms or a test like test_webtransport (or webtransport),
+Without names every test runs in order, except the fuzzer that runs only when named: tests/e2e build/ansekai fuzz. A name is a suite like rooms or a test like test_webtransport (or webtransport),
 the tests it needs run before it. E2E_ONLY=test_x picks one like a name does.
 
 Usage of the network lives in ScyllaDB, the tests use the container of a developer:
@@ -22,6 +22,7 @@ import time
 
 import accounts
 import connections
+import fuzz
 import games
 import kumi
 import native
@@ -40,12 +41,13 @@ from harness import (ADMIN, CLIENT_ID, DATABASE, GOOGLE_PORT, GOSSIP_PORT, MAIN_
 class Step:
     """A test of the run: what it gives to the ones after it and what it needs from the ones before it."""
 
-    def __init__(self, suite, test, gives=None, needs=None):
+    def __init__(self, suite, test, gives=None, needs=None, named=False):
         self.suite = suite.__name__
         self.test = test
         self.name = test.__name__
         self.gives = gives
         self.needs = needs
+        self.named = named  # Only when asked for by name, like the fuzzer that takes minutes
 
 
 # The order of a whole run, the network goes last because its setup changes what every request sees
@@ -103,13 +105,14 @@ PLAN = [
     Step(website, website.test_numbers, needs="admin"),
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
+    Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
 ]
 
 
 def pick(names):
     """The steps of the names in the order of the plan, with the steps whose results they need."""
     if not names:
-        return PLAN
+        return [step for step in PLAN if not step.named]
 
     wanted = set()
 
