@@ -394,6 +394,7 @@ const english = {
       uptime: "Uptime", incidents: "Incidents", longest: "Longest", daysAgo: "Days ago", today: "Today", degraded: "Degraded", underMaintenance: "Maintenance", noData: "No data", quiet: "No incidents", regionDown: "Region down", stopped: "Server stopped", minutes: "Minutes", hours: "Hours", heading: "Heading", files: "Files", saved: "Saved", popular: "Popular",
       rooms: "Rooms", rewind: "Lag compensation", saw: "What you saw", now: "Where it is now", ticks: "Ticks", delta: "Only what changed", json: "JSON", binary: "Binary",
       modes: "Connections", browsers: "In browsers", lost: "Lost packet", waits: "Waits", drops: "Drops", security: "Security", ciphers: "Ciphers",
+      numbers: "Numbers",
     } as Record<string, string>,
     sections: {
       seo: "Search and sharing",
@@ -413,6 +414,7 @@ const english = {
       network: "Launch night",
       engine: "Tsunagi",
       files: "Kura",
+      testing: "Testing",
       developers: "Developers",
       stories: "Stories",
       pricing: "Pricing",
@@ -830,6 +832,7 @@ const turkish: Dictionary = {
       uptime: "Çalışma", incidents: "Olaylar", longest: "En uzun", daysAgo: "Gün önce", today: "Bugün", degraded: "Sorunlu", underMaintenance: "Bakım", noData: "Veri yok", quiet: "Olay yok", regionDown: "Bölge çalışmıyor", stopped: "Sunucu durdu", minutes: "Dakika", hours: "Saat", heading: "Başlık", files: "Dosyalar", saved: "Kaydedildi", popular: "Popüler",
       rooms: "Odalar", rewind: "Gecikme telafisi", saw: "Gördüğün", now: "Şu an olduğu yer", ticks: "Tick'ler", delta: "Sadece değişen", json: "JSON", binary: "İkili",
       modes: "Bağlantılar", browsers: "Tarayıcıda", lost: "Kaybolan paket", waits: "Bekletir", drops: "Kaybeder", security: "Güvenlik", ciphers: "Şifreler",
+      numbers: "Rakamlar",
     },
     sections: {
       seo: "Arama ve paylaşım",
@@ -849,6 +852,7 @@ const turkish: Dictionary = {
       network: "Çıkış gecesi",
       engine: "Tsunagi",
       files: "Kura",
+      testing: "Testler",
       developers: "Geliştiriciler",
       stories: "Hikâyeler",
       pricing: "Fiyatlar",

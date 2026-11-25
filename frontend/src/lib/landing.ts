@@ -82,6 +82,7 @@ export type LandingContent = {
   };
   engine: { visible: boolean; title: string; text: string; gauges: Item<"value" | "label">[]; footnote: string };
   files: { visible: boolean; title: string; text: string; heading: string; files: string; saved: string; slots: Item<"name" | "value" | "label">[]; footnote: string };
+  testing: { visible: boolean; title: string; text: string; numbers: Item<"value" | "label">[]; footnote: string };
   developers: { visible: boolean; title: string; text: string; docs: string };
   stories: { visible: boolean; title: string; items: Item<"quote" | "name" | "role" | "studio">[] };
   pricing: { visible: boolean; title: string; popular: string; plans: (Item<"name" | "price" | "note" | "action"> & { perks: string[] })[] };
@@ -283,6 +284,16 @@ const english: LandingContent = {
       { name: "Slot 3 · after a power cut", value: "100% back", label: "Every answered write, nothing lost" },
     ],
     footnote: "Measured on one consumer NVMe drive that writes about 400 MB/s on its own, from 8 loops. The last slot is 20 power cuts on a test file system that throws away whatever wasn't synced, with 18,524 answered writes.",
+  },
+  testing: {
+    visible: true,
+    title: "Tested by people trying to break it",
+    text: "Before a release the server goes through sanitizers and fuzzers. They look for the bugs players would find first: memory errors, races between threads and input nobody planned for.",
+    numbers: [
+      { value: "150M+", label: "Broken inputs sent to the parsers of HTTP, WebSocket and the binary format of rooms" },
+      { value: "124K", label: "Hostile requests and room messages in 15 minutes, with the server under AddressSanitizer" },
+    ],
+    footnote: "AddressSanitizer, UndefinedBehaviorSanitizer and ThreadSanitizer run over the end-to-end tests. libFuzzer runs on the parsers, and a fuzzer of our own runs against a live server.",
   },
   developers: {
     visible: true,
@@ -515,6 +526,16 @@ const turkish: LandingContent = {
     ],
     footnote: "Kendi başına yaklaşık 400 MB/s yazan tüketici sınıfı tek bir NVMe diskte, 8 döngüyle ölçüldü. Son yuva, senkronlanmayan her şeyi atan bir test dosya sisteminde 20 elektrik kesintisi ve onaylanan 18.524 yazmadır.",
   },
+  testing: {
+    visible: true,
+    title: "Kırmaya çalışarak test edildi",
+    text: "Her sürümden önce sunucu sanitizer'lardan ve fuzzer'lardan geçer. Bunlar oyuncuların ilk bulacağı hataları arar: bellek hataları, thread'ler arası yarışlar ve kimsenin beklemediği girdiler.",
+    numbers: [
+      { value: "150M+", label: "HTTP, WebSocket ve odaların ikili formatının ayrıştırıcılarına gönderilen bozuk girdi" },
+      { value: "124K", label: "Sunucu AddressSanitizer altındayken 15 dakikada gelen saldırgan istek ve oda mesajı" },
+    ],
+    footnote: "AddressSanitizer, UndefinedBehaviorSanitizer ve ThreadSanitizer uçtan uca testlerin üzerinde çalışır. Ayrıştırıcılarda libFuzzer, çalışan bir sunucuya karşı da kendi yazdığımız fuzzer çalışır.",
+  },
   developers: {
     visible: true,
     title: "Kuyruktan maça birkaç satır",
@@ -560,7 +581,7 @@ const turkish: LandingContent = {
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "developers", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

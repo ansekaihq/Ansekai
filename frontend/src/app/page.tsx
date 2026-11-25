@@ -389,6 +389,28 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
           </section>
         )}
 
+        {c.testing.visible && (
+          <section id="testing" className={styles.trials}>
+            <Reveal className={styles.trialsText}>
+              <h2 className={styles.title}>{c.testing.title}</h2>
+              <p className={styles.trialsLead}>{c.testing.text}</p>
+            </Reveal>
+
+            <Reveal delay={120}>
+              <dl className={styles.trialsNumbers}>
+                {c.testing.numbers.map((number, index) => (
+                  <div key={index}>
+                    <dt>{number.value}</dt>
+                    <dd>{number.label}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Reveal>
+
+            <p className={styles.trialsNote}>{c.testing.footnote}</p>
+          </section>
+        )}
+
         {c.developers.visible && (
           <section id="developers" className={`${styles.section} ${styles.split}`}>
             <Reveal>
