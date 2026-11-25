@@ -22,6 +22,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -55,6 +56,8 @@ constexpr std::chrono::seconds kCallTimeout(15);
 constexpr std::chrono::seconds kConnectTimeout(3);
 constexpr std::chrono::seconds kRestAfterFailure(10);      // A member that couldn't be reached gets HTTP for a while
 constexpr unsigned kServerThreads = 8;
+constexpr std::chrono::seconds kHelloLife(5);              // A member says hello at once, a connection that doesn't is closed
+constexpr std::size_t kMaxStrangers = 256;                 // Connections that haven't said hello yet, more are closed as they come
 constexpr std::size_t kServerQueue = 4096;
 
 namespace
@@ -718,6 +721,7 @@ namespace
         tsunagi::net::tcp::Stream stream;
         std::string ip;
         std::string pending;
+        Clock::time_point opened = Clock::now();
         bool ready = false;
         std::string receive_key;
         std::string send_key;
@@ -1035,6 +1039,12 @@ void ansekai::network::peers::serve_tcp(const std::string &address, uint16_t por
             return;
         }
 
+        // Anyone who reaches the port can connect, only a member gets past the hello, so the rest can't keep the descriptors of the server
+        if (static_cast<std::size_t>(std::ranges::count_if(server.connections, [](const auto &entry) { return !entry.second.ready; })) >= kMaxStrangers)
+        {
+            return;
+        }
+
         uint64_t id = server.next++;
         std::string ip = ansekai::http::peer_address(accepted->fd());
         auto &connection = server.connections.try_emplace(id, std::move(*accepted), std::move(ip)).first->second;
@@ -1071,6 +1081,13 @@ void ansekai::network::peers::serve_tcp(const std::string &address, uint16_t por
                 server.connections.erase(id);
             }
         });
+    });
+
+    tsunagi::Timer sweep(loop);
+
+    sweep.every(std::chrono::seconds(1), [&server]
+    {
+        std::erase_if(server.connections, [now = Clock::now()](const auto &entry) { return !entry.second.ready && now - entry.second.opened > kHelloLife; });
     });
 
     std::cout << "members call on tcp " << address << ":" << port << std::endl;

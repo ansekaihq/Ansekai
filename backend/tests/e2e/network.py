@@ -123,6 +123,7 @@ def test_network(admin, path):
         check(call("GET", "/api/network/numbers", base=node_url)[0] == 404, "a node tells its numbers only to the main")
         test_room_network(node_url)
         test_peer_transports(admin, path, node_url, homes["remote"])
+        test_peer_strangers(admin, node_url, homes["remote"])
         test_quotas(admin, node_url, homes)
         test_delete_games(admin, node_url)
         node = test_holds(admin, path, node, node_url)
@@ -290,6 +291,49 @@ def test_peer_transports(admin, path, node_url, remote_game):
         check(after["calls"] >= before["calls"] + 3 and after["fellBack"] == before["fellBack"], f"the calls went over {transport}, got {before} then {after}")
 
     check(pick("tcp")[0] == 200, "back to TCP")
+
+
+def test_peer_strangers(admin, node_url, remote_game):
+    # Anyone who reaches the peer port can connect, only members get past the hello: the rest are capped and closed soon
+    port = int(node_url.rsplit(":", 1)[1]) + 6
+
+    def closed(connection):
+        try:
+            return connection.recv(1) == b""
+        except BlockingIOError:
+            return False
+        except OSError:
+            return True
+
+    strangers = []
+
+    for _ in range(300):
+        connection = socket.create_connection(("127.0.0.1", port), timeout=2)
+        connection.setblocking(False)
+        strangers.append(connection)
+
+    garbage = socket.create_connection(("127.0.0.1", port), timeout=2)
+    garbage.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n" + b"x" * 400)
+    time.sleep(0.5)
+    garbage.setblocking(False)
+
+    try:
+        held = sum(not closed(connection) for connection in strangers)
+        check(held <= 256, f"no more than 256 connections wait for a hello, {held} do")
+        check(closed(garbage), "bytes that aren't a hello close the connection at once")
+        check(game_detail(admin, remote_game)["id"] == remote_game, "the members still reach each other")
+
+        deadline = time.time() + 10
+
+        while time.time() < deadline and not all(closed(connection) for connection in strangers):
+            time.sleep(0.25)
+
+        check(all(closed(connection) for connection in strangers), "a connection without a hello is closed after a few seconds")
+    finally:
+        for connection in strangers + [garbage]:
+            connection.close()
+
+    check(game_detail(admin, remote_game)["id"] == remote_game, "and after them")
 
 
 def test_room_network(node_url):
