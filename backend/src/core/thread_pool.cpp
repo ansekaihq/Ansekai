@@ -64,6 +64,14 @@ void ThreadPool::work(std::stop_token stop)
             jobs_.pop_front();
         }
 
-        job();
+        // A job that throws ends only itself, a throw out of the thread would end the whole server
+        try
+        {
+            job();
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "a job failed: " << error.what() << std::endl;
+        }
     }
 }

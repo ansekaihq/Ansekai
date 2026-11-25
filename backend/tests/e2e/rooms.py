@@ -194,6 +194,13 @@ end)
     first = enter(alice, room)
     check(say(first, "message", {"kind": "score"})["status"] == 409, "hello comes first")
     check(say(first, "hello")["body"]["players"] == [alice_id], "alice is in")
+
+    # A type that isn't text is an unknown call like any other, a player can't take the server down with it
+    for kind in (5, {"a": 1}, [1], None, True):
+        reply = say(first, kind)
+        check(reply == {"status": 404, "body": {"error": "unknown_type"}}, f"a type of {json.dumps(kind)} is refused, got {reply}")
+
+    check(call("GET", "/api/hello")[0] == 200, "and the server is still up")
     check(event(first, "room.message")["data"] == {"joined": alice_id, "count": 1}, "the room greets her")
     status, body = join(alice, room)
     check(Socket(None, ticket=body["ticket"]).status == 101 and Socket(None, ticket=body["ticket"]).status == 401, "a ticket is used once")

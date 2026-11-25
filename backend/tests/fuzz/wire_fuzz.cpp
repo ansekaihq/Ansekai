@@ -60,7 +60,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *bytes, std::size_t size)
     std::string copy(reinterpret_cast<const char *>(bytes), size);
     std::string_view data(copy);
 
-    // Skipping and reading agree on where a value ends and whether it is broken
+    // Skipping and reading agree on where a value ends, reading also refuses text that isn't UTF-8 while skipping passes bytes on as they are
     ansekai::wire::Reader skipper(data);
     std::string_view skipped;
     bool skips = skipper.skip(skipped);
@@ -69,7 +69,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *bytes, std::size_t size)
     nlohmann::json value;
     bool reads = reader.json(value);
 
-    FUZZ_CHECK(skips == reads);
+    FUZZ_CHECK(skips || !reads);
 
     if (!reads)
     {
@@ -82,15 +82,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *bytes, std::size_t size)
     // A value that was read goes out and comes back the same, it is what a room keeps and sends on
     ansekai::wire::Writer writer;
 
-    try
-    {
-        writer.json(value);
-    }
-    catch (const nlohmann::json::exception &)
-    {
-        // Text that isn't UTF-8 can't be JSON on its way out, the reader lets it in
-        return 0;
-    }
+    // Every text that was read is UTF-8, so it goes out as JSON too
+    writer.json(value);
+    (void)value.dump();
 
     // A vector is one value in bytes and a map as JSON, the deepest one goes out a level too deep and is refused like any other
     if (depth_of(value) > ansekai::wire::kMaxDepth)

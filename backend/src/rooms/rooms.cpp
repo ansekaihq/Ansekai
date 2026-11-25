@@ -1755,6 +1755,28 @@ Response ansekai::rooms::socket_accept(const Request &request, std::string &sock
 
 namespace
 {
+    // Text of a player's message, a value of another type is no text: json::value would throw and the throw would end the server
+    std::string text_field(const json &body, const char *name)
+    {
+        auto field = body.find(name);
+
+        return field != body.end() && field->is_string() ? field->get<std::string>() : "";
+    }
+
+    // A message of a player that throws loses only its answer, the throw would end the thread of its connection or the whole server
+    template <typename Run> std::string guarded(const std::string &socket_game, Run run)
+    {
+        try
+        {
+            return run();
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "a message of a player in " << socket_game << " failed: " << error.what() << std::endl;
+            return "";
+        }
+    }
+
     // What a player says to its room, the same on every connection: hello, message or leave
     json answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, const std::string &type, const json *data, bool binary, bool datagrams = false)
     {
@@ -1919,17 +1941,20 @@ namespace
  */
 std::string ansekai::rooms::socket_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message, bool binary)
 {
-    if (binary)
+    return guarded(socket_game, [&]
     {
-        return binary_answer(socket_game, channel, message);
-    }
+        if (binary)
+        {
+            return binary_answer(socket_game, channel, message);
+        }
 
-    json body = json::parse(message, nullptr, false);
-    json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
-    std::string type = body.is_object() ? body.value("type", std::string()) : "";
-    auto data = body.is_object() ? body.find("data") : body.end();
+        json body = json::parse(message, nullptr, false);
+        json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
+        std::string type = body.is_object() ? text_field(body, "type") : "";
+        auto data = body.is_object() ? body.find("data") : body.end();
 
-    return json{{"id", id}, {"reply", answer(socket_game, channel, type, body.is_object() && data != body.end() ? &*data : nullptr, false)}}.dump();
+        return json{{"id", id}, {"reply", answer(socket_game, channel, type, body.is_object() && data != body.end() ? &*data : nullptr, false)}}.dump();
+    });
 }
 
 /**
@@ -1937,7 +1962,7 @@ std::string ansekai::rooms::socket_message(const std::string &socket_game, const
  */
 std::string ansekai::rooms::session_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
 {
-    return binary_answer(socket_game, channel, message, true);
+    return guarded(socket_game, [&] { return binary_answer(socket_game, channel, message, true); });
 }
 
 /**
@@ -1945,18 +1970,21 @@ std::string ansekai::rooms::session_message(const std::string &socket_game, cons
  */
 std::string ansekai::rooms::link_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
 {
-    // JSON starts with a brace, the binary format with a byte from 0x80
-    if (!message.empty() && static_cast<uint8_t>(message.front()) >= 0x80)
+    return guarded(socket_game, [&]
     {
-        return binary_answer(socket_game, channel, message);
-    }
+        // JSON starts with a brace, the binary format with a byte from 0x80
+        if (!message.empty() && static_cast<uint8_t>(message.front()) >= 0x80)
+        {
+            return binary_answer(socket_game, channel, message);
+        }
 
-    json body = json::parse(message, nullptr, false);
-    std::string type = body.is_object() ? body.value("method", std::string()) : "";
-    auto params = body.is_object() ? body.find("params") : body.end();
-    bool given = body.is_object() && params != body.end() && params->is_object() && params->contains("data");
+        json body = json::parse(message, nullptr, false);
+        std::string type = body.is_object() ? text_field(body, "method") : "";
+        auto params = body.is_object() ? body.find("params") : body.end();
+        bool given = body.is_object() && params != body.end() && params->is_object() && params->contains("data");
 
-    return answer(socket_game, channel, type, given ? &(*params)["data"] : nullptr, false).dump();
+        return answer(socket_game, channel, type, given ? &(*params)["data"] : nullptr, false).dump();
+    });
 }
 
 /**
@@ -2015,7 +2043,7 @@ Response ansekai::rooms::open_link(const core::Config &config, const Request &re
     }
 
     json body = json::parse(request.body, nullptr, false);
-    auto ticket = host().take_ticket(body.is_object() ? body.value("ticket", std::string()) : "");
+    auto ticket = host().take_ticket(body.is_object() ? text_field(body, "ticket") : "");
     auto *table = sessions.load();
 
     if (!ticket || !table)

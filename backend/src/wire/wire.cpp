@@ -28,6 +28,46 @@ namespace
     {
         return static_cast<int64_t>(value >> 1) ^ -static_cast<int64_t>(value & 1);
     }
+
+    // Text as JSON has to be UTF-8, nlohmann throws when it writes anything else: no overlong forms, no surrogates, nothing above U+10FFFF
+    bool utf8(std::string_view text)
+    {
+        for (std::size_t index = 0; index < text.size();)
+        {
+            auto byte = static_cast<unsigned char>(text[index]);
+            std::size_t size = byte < 0x80 ? 1 : (byte >> 5) == 0x6 ? 2 : (byte >> 4) == 0xE ? 3 : (byte >> 3) == 0x1E ? 4 : 0;
+
+            if (size == 0 || text.size() - index < size)
+            {
+                return false;
+            }
+
+            uint32_t point = size == 1 ? byte : byte & (0x7F >> size);
+
+            for (std::size_t next = 1; next < size; next++)
+            {
+                auto part = static_cast<unsigned char>(text[index + next]);
+
+                if ((part & 0xC0) != 0x80)
+                {
+                    return false;
+                }
+
+                point = (point << 6) | (part & 0x3F);
+            }
+
+            constexpr uint32_t kSmallest[] = {0, 0, 0x80, 0x800, 0x10000};
+
+            if (point < kSmallest[size] || point > 0x10FFFF || (point >= 0xD800 && point <= 0xDFFF))
+            {
+                return false;
+            }
+
+            index += size;
+        }
+
+        return true;
+    }
 } // namespace
 
 void Writer::byte(uint8_t value)
@@ -313,7 +353,8 @@ bool Reader::json(nlohmann::json &value, int depth)
         {
             std::string item;
 
-            if (!text(item))
+            // Bytes of a client that aren't UTF-8 make no text of JSON, they are a broken packet like a JSON message with them is
+            if (!text(item) || !utf8(item))
             {
                 return false;
             }
@@ -362,7 +403,7 @@ bool Reader::json(nlohmann::json &value, int depth)
                 std::string key;
                 nlohmann::json item;
 
-                if (!text(key) || !json(item, depth + 1))
+                if (!text(key) || !utf8(key) || !json(item, depth + 1))
                 {
                     return false;
                 }

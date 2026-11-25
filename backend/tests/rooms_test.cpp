@@ -126,6 +126,13 @@ namespace
         ANSEKAI_CHECK((ansekai::wire::to_json(broken.bytes()) == json{{"x", nullptr}, {"y", nullptr}, {"z", 1.0}}));
         ANSEKAI_CHECK(ansekai::wire::to_json(alone.bytes()).is_null());
 
+        // Text of a client has to be UTF-8 to become JSON, as text or as a key
+        ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x05\x02\xc3\xa9", 4)) == "\u00e9");
+        ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x05\x01\xc5", 3)).is_null());
+        ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x05\x02\xc0\xaf", 4)).is_null());
+        ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x05\x03\xed\xa0\x80", 5)).is_null());
+        ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x07\x01\x01\x98\x00", 5)).is_null());
+
         // Broken bytes are no value, a count can't ask for more than there is
         ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x06\xff\xff\xff\xff\x0f", 6)).is_null());
         ANSEKAI_CHECK(ansekai::wire::to_json(std::string("\x05\x09hi", 4)).is_null());

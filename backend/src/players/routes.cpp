@@ -446,7 +446,7 @@ namespace
     Response open_link(const Config &config, SessionTable &sessions, const Request &request)
     {
         json wanted = json::parse(request.body, nullptr, false);
-        std::string module = wanted.is_object() ? wanted.value("module", "auth") : "auth";
+        std::string module = wanted.is_object() && wanted.contains("module") ? text_field(wanted, "module") : "auth";
 
         if (!ansekai::games::known_module(module) && !ansekai::games::plugin_key(module))
         {
