@@ -9,6 +9,13 @@ set(TSUNAGI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Tsunagi" CACHE PATH "Path of 
 # Tsunagi leaves this choice to the project that uses it
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 
+# Fuzzers need the sanitizers and the coverage of libFuzzer in everything they reach, clang only
+option(ANSEKAI_FUZZ "Build the fuzzers of tests/fuzz" OFF)
+if(ANSEKAI_FUZZ)
+    set(TSUNAGI_SANITIZE ON CACHE BOOL "" FORCE)
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
 # Sanitizers must reach this project too, or it can't link with a sanitized Tsunagi
 option(TSUNAGI_SANITIZE "Build with address and undefined behavior sanitizers" OFF)
 if(TSUNAGI_SANITIZE)
@@ -106,3 +113,7 @@ target_compile_definitions(ansekai PRIVATE ANSEKAI_SOURCE_DIR="${CMAKE_CURRENT_S
 
 enable_testing()
 add_subdirectory(tests)
+
+if(ANSEKAI_FUZZ)
+    add_subdirectory(tests/fuzz)
+endif()
