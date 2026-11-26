@@ -55,6 +55,29 @@ A port another program holds stops the run before it builds anything, with the o
 
 `install.sh` remembers its options in `/etc/ansekai/install.conf`, a run without options takes them. From your computer the same `push.sh` command again, on the server `install.sh` alone. It copies what changed, builds again and restarts. An option given again replaces the remembered one, `--no-docs` takes the docs away. `/etc/ansekai/ansekai.env` keeps what you wrote in it, only the address of the site and the ports follow the options.
 
+## Payments
+
+Plans are sold through Paddle, which takes the cards, handles the taxes and sends the invoices. Without its settings payments stay off and the admin gives plans by hand. Try everything on a sandbox account of Paddle first, then do the same steps on the live one.
+
+1. **Products and prices.** In Paddle, Catalog > Products: a product for Studio and one for Live, each with a monthly and a yearly recurring price in USD. The site shows $49 and $299 a month and ten months for a year, $490 and $2,990, so the prices of Paddle should match. One more product, named Usage, without a price: the use above a plan is charged under it with a price made for each month.
+2. **Keys.** Developer Tools > Authentication: an API key with the permissions to write customers, transactions, subscriptions and customer portal sessions, and a client side token for the checkout in the browser.
+3. **Webhook.** Developer Tools > Notifications: a destination at `https://your.domain/api/billing/paddle` with every `subscription.*` event. Its secret key goes in the settings.
+4. **Domain.** Checkout settings: approve the domain of the site, Paddle only opens its checkout on approved domains.
+5. **Settings.** In `/etc/ansekai/ansekai.env`, then `systemctl restart ansekai`:
+
+```sh
+ANSEKAI_PADDLE_ENVIRONMENT=sandbox          # production for the live account
+ANSEKAI_PADDLE_API_KEY=pdl_sdbx_apikey_...
+ANSEKAI_PADDLE_WEBHOOK_SECRET=ntfset_...         # the secret key of the destination, as the panel shows it
+ANSEKAI_PADDLE_CLIENT_TOKEN=test_...
+ANSEKAI_PADDLE_PRICES=studio:month:pri_...,studio:year:pri_...,live:month:pri_...,live:year:pri_...
+ANSEKAI_PADDLE_USAGE_PRODUCT=pro_...
+```
+
+`install.sh` writes this file only on the first run, a server installed before keeps its own: add the lines by hand.
+
+A subscription moves the account to its plan as soon as Paddle tells the webhook. A cheaper plan or a cancel waits for the end of the period that was paid for, a payment that fails keeps the plan while Paddle tries again and a subscription that Paddle cancels moves the account to Solo. On the first days of a month the main charges the use above the plan of the month before, an amount under one dollar waits for the next month.
+
 ## Taking it off
 
 ```sh
