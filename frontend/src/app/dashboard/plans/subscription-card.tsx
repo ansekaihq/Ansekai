@@ -1,0 +1,130 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { dayText, everyText, planName, priceText, type Subscription, type UsageCharge } from "@/lib/billing";
+
+import styles from "./plans.module.css";
+
+const chargeWords: Record<UsageCharge["status"], string> = {
+  charged: "Charged",
+  carried: "Under $1, added to next month",
+  moved: "Added to the next month",
+  waiting: "Waiting for the payment to go through",
+  failed: "Couldn't charge, tried again soon",
+  uncollectible: "Not charged",
+};
+
+function monthText(month: string) {
+  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+// The subscription of the account: what it pays, when it renews or ends, and the door to Paddle for the card and the invoices
+export function SubscriptionCard({ subscription, charges }: { subscription: Subscription | null; charges: UsageCharge[] }) {
+  const router = useRouter();
+  const [pending, setPending] = useState<"" | "portal" | "cancel" | "resume">("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+
+  async function post(path: "portal" | "cancel" | "resume") {
+    setPending(path);
+    setProblem(null);
+
+    try {
+      const response = await fetch(`/api/billing/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const body = (await response.json().catch(() => ({}))) as { url?: string; message?: string };
+
+      if (!response.ok) {
+        setProblem(body.message ?? "Paddle didn't answer. Try again in a moment.");
+      } else if (path === "portal" && body.url) {
+        window.open(body.url, "_blank", "noopener");
+      } else {
+        setConfirming(false);
+        router.refresh();
+      }
+    } catch {
+      setProblem("Can't reach the server. Check your connection.");
+    }
+
+    setPending("");
+  }
+
+  if (!subscription && charges.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className={styles.subscription} aria-label="Subscription">
+      {subscription && (
+        <>
+          <div className={styles.subscriptionHead}>
+            <div>
+              <h2>
+                {planName(subscription.paidPlan ?? subscription.plan)}, {subscription.interval === "year" ? "yearly" : "monthly"}
+              </h2>
+              <p>
+                {subscription.cancelAt
+                  ? `Ends on ${dayText(subscription.cancelAt)}, then your account moves to Solo.`
+                  : subscription.paidPlan
+                    ? `${planName(subscription.paidPlan)} until ${dayText(subscription.paidUntil)}, then ${planName(subscription.plan)} at ${priceText(subscription.plan, subscription.interval)} ${everyText(subscription.interval)}.`
+                    : `${priceText(subscription.plan, subscription.interval)} ${everyText(subscription.interval)}, renews on ${dayText(subscription.periodEndsAt)}.`}
+              </p>
+            </div>
+
+            <div className={styles.subscriptionActions}>
+              <button type="button" className={styles.quiet} disabled={pending !== ""} onClick={() => void post("portal")}>
+                {pending === "portal" ? "Opening..." : "Card and invoices"}
+              </button>
+
+              {subscription.cancelAt ? (
+                <button type="button" className={styles.quiet} disabled={pending !== ""} onClick={() => void post("resume")}>
+                  {pending === "resume" ? "One moment..." : `Keep ${planName(subscription.plan)}`}
+                </button>
+              ) : confirming ? (
+                <button type="button" className={styles.danger} disabled={pending !== ""} onClick={() => void post("cancel")}>
+                  {pending === "cancel" ? "Canceling..." : "Yes, cancel"}
+                </button>
+              ) : (
+                <button type="button" className={styles.quiet} disabled={pending !== ""} onClick={() => setConfirming(true)}>
+                  Cancel subscription
+                </button>
+              )}
+            </div>
+          </div>
+
+          {confirming && !subscription.cancelAt && (
+            <p className={styles.fine}>You keep {planName(subscription.plan)} until {dayText(subscription.periodEndsAt)}, nothing is charged after that. You can change your mind until then.</p>
+          )}
+
+          {subscription.status === "past_due" && (
+            <p className={styles.warning} role="alert">
+              Your last payment didn&apos;t go through. Paddle tries again over the next days, update your card to keep {planName(subscription.plan)}.
+            </p>
+          )}
+        </>
+      )}
+
+      {problem && (
+        <p className={styles.error} role="alert">
+          {problem}
+        </p>
+      )}
+
+      {charges.length > 0 && (
+        <div className={styles.charges}>
+          <h3>Use above your plan</h3>
+          <ul>
+            {charges.map((charge) => (
+              <li key={charge.month}>
+                <span>{monthText(charge.month)}</span>
+                <b>${(charge.cents / 100).toFixed(2)}</b>
+                <small>{chargeWords[charge.status]}</small>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}

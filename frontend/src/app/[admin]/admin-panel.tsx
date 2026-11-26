@@ -19,6 +19,7 @@ import panel from "../dashboard/dashboard.module.css";
 import game from "../dashboard/games/[gameId]/game.module.css";
 import { DashboardNav } from "../dashboard/dashboard-nav";
 import { SignOutButton } from "../dashboard/sign-out-button";
+import { AdminEmail, AdminEmailMissing } from "./admin-email";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
 import { AdminPathContext, GamePicker } from "./game-picker";
@@ -1000,11 +1001,15 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
             <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "incidents" ? words.incidents : words.site}</h1>
             <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "incidents" ? words.incidentsText : words.text}</p>
 
+            {tab !== "setup" && <AdminEmailMissing words={words} adminPath={state.adminPath} />}
+
             {tab === "docs" && <DocsEditor adminPath={state.adminPath} words={words.docsWords} language={settings.language} />}
             {tab === "pre-registrations" && <PreRegistrations adminPath={state.adminPath} words={words.preWords} language={settings.language} open={settings.preRegistration} />}
             {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
+
+            {tab === "setup" && <AdminEmail words={words} language={settings.language} />}
 
             {tab === "setup" && (
               <section className={styles.card}>

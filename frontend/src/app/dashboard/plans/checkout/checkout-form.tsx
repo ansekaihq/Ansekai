@@ -3,182 +3,192 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type CSSProperties, type FormEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
+import { dayText, dollarsOf, everyText, planName, priceText, type Billing, type Interval } from "@/lib/billing";
+import { loadPaddle, onPaddleEvent } from "@/lib/paddle";
 import { planStats, type plans } from "@/lib/site-data";
 
-import { CardBrand, type Brand } from "./card-brand";
 import styles from "./checkout.module.css";
 
 type Plan = (typeof plans)[number];
 
 type CheckoutFormProps = {
   plan: Plan;
+  interval: Interval;
   current: Plan;
   gameCount: number;
+  billing: Billing;
 };
 
-function dollarsOf(plan: Plan) {
-  return Number(plan.price.replace(/[^0-9.]/g, "")) || 0;
-}
+const frame = "paddle-checkout";
 
-// Groups of four, the way it is printed on the card
-function cardNumber(text: string) {
-  return text
-    .replace(/\D/g, "")
-    .slice(0, 19)
-    .replace(/(\d{4})(?=\d)/g, "$1 ");
-}
-
-function expiry(text: string) {
-  const digits = text.replace(/\D/g, "").slice(0, 4);
-
-  return digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
-}
-
-// The network of a card from its first digits
-function brandOf(number: string): Brand {
-  const digits = number.replace(/\D/g, "");
-
-  if (/^4/.test(digits)) {
-    return "Visa";
-  }
-
-  if (/^(5[1-5]|2[2-7])/.test(digits)) {
-    return "Mastercard";
-  }
-
-  if (/^3[47]/.test(digits)) {
-    return "Amex";
-  }
-
-  if (/^9792/.test(digits)) {
-    return "Troy";
-  }
-
-  return "";
-}
-
-// The check digit of every card, it catches a typo before anything else
-function luhn(number: string) {
-  const digits = number.replace(/\D/g, "");
-  let sum = 0;
-
-  for (let index = 0; index < digits.length; index++) {
-    let digit = Number(digits[digits.length - 1 - index]);
-
-    if (index % 2 === 1) {
-      digit *= 2;
-      digit -= digit > 9 ? 9 : 0;
-    }
-
-    sum += digit;
-  }
-
-  return digits.length >= 12 && sum % 10 === 0;
-}
-
-function expiryInFuture(text: string) {
-  const [month, year] = text.split("/").map(Number);
-
-  if (!month || month > 12 || year === undefined || Number.isNaN(year)) {
-    return false;
-  }
-
-  return new Date(2000 + year, month, 1) > new Date();
-}
-
-// What is typed shows on the card, the rest stays as dots
-function shownNumber(number: string, brand: Brand) {
-  const digits = number.replace(/\D/g, "").padEnd(brand === "Amex" ? 15 : 16, "•");
-
-  return digits.replace(/(.{4})(?=.)/g, "$1 ");
-}
-
-// The payment page, it only lives in the frontend: nothing typed here leaves the browser until payments are connected
-export function CheckoutForm({ plan, current, gameCount }: CheckoutFormProps) {
+// The payment page: a first plan opens the checkout of Paddle in the page, a plan that is paid already changes through the backend
+export function CheckoutForm({ plan, interval, current, gameCount, billing }: CheckoutFormProps) {
   const router = useRouter();
-  const card = useRef<HTMLDivElement>(null);
-  const price = dollarsOf(plan);
-  const paid = price > dollarsOf(current);
-  const [name, setName] = useState("");
-  const [number, setNumber] = useState("");
-  const [ends, setEnds] = useState("");
-  const [code, setCode] = useState("");
-  const [back, setBack] = useState(false);
+  const subscription = billing.enabled ? billing.subscription : null;
+  const free = plan.id === "solo";
+  const held = subscription?.paidPlan ?? current.id;
+  const up = dollarsOf(plan.id) > dollarsOf(held);
   const [pending, setPending] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const [paid, setPaid] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const brand = brandOf(number);
+  const waiting = useRef(false);
 
-  // A soft light follows the pointer over the card
-  function tilt(event: PointerEvent<HTMLDivElement>) {
-    const box = event.currentTarget.getBoundingClientRect();
+  // After Paddle took the payment its webhook gives the plan, the page waits for it a little and goes back to the plans
+  useEffect(
+    () =>
+      onPaddleEvent((event) => {
+        if (event.name !== "checkout.completed" || waiting.current) {
+          return;
+        }
 
-    card.current?.style.setProperty("--x", `${((event.clientX - box.left) / box.width) * 100}%`);
-    card.current?.style.setProperty("--y", `${((event.clientY - box.top) / box.height) * 100}%`);
-  }
+        waiting.current = true;
+        setPaid(true);
 
-  function pay(event: FormEvent) {
-    event.preventDefault();
-    setProblem(null);
-    setNotice(null);
+        const started = Date.now();
+        const look = async () => {
+          const response = await fetch("/api/billing", { cache: "no-store" }).catch(() => null);
+          const body = response?.ok ? ((await response.json()) as Billing) : null;
 
-    if (!luhn(number)) {
-      setProblem("This card number isn't right, check it again.");
-      return;
-    }
+          if ((body?.enabled && body.subscription?.plan === plan.id) || Date.now() - started > 60_000) {
+            router.push("/dashboard/plans");
+            router.refresh();
+            return;
+          }
 
-    if (!expiryInFuture(ends)) {
-      setProblem("The card has run out, or the date isn't right.");
-      return;
-    }
+          setTimeout(() => void look(), 1500);
+        };
 
-    if (!/^\d{3,4}$/.test(code)) {
-      setProblem("The security code has 3 or 4 digits.");
-      return;
-    }
+        void look();
+      }),
+    [plan.id, router],
+  );
 
-    setNotice("Payments aren't connected on this server yet, so nothing was charged and your plan stays the same. The admin of the server can give you this plan.");
-  }
-
-  // A cheaper plan has nothing to pay, the server takes it at once
-  async function move() {
+  async function send(path: string, body: object) {
     setPending(true);
     setProblem(null);
 
     try {
-      const response = await fetch("/api/plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: plan.id }),
-      });
+      const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const answer = (await response.json().catch(() => ({}))) as { error?: string; message?: string; transactionId?: string };
 
-      if (response.ok) {
-        router.push("/dashboard");
-        router.refresh();
-        return;
+      if (!response.ok) {
+        setProblem(
+          answer.error === "payment_failed"
+            ? "Your card was declined, so nothing changed. Update your card in Card and invoices on the plans page and try again."
+            : answer.error === "too_many_games"
+              ? `You have ${gameCount} games, which is more than ${plan.name} allows.`
+              : answer.error === "too_much_data"
+                ? `Your saved data is bigger than ${plan.name} allows. Free some space first.`
+                : answer.error === "payment_overdue"
+                  ? "Your last payment didn't go through. Update your card first, then change your plan."
+                  : answer.error === "email_required"
+                    ? "Your account has no email yet, Paddle sends the invoices to one. The admin adds it on the Setup page of the admin side."
+                    : (answer.message ?? "Something went wrong. Try again."),
+        );
+        setPending(false);
+        return null;
       }
 
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
-
-      setProblem(
-        body?.error === "too_many_games"
-          ? `You have ${gameCount} games, which is more than ${plan.name} allows.`
-          : body?.error === "too_much_data"
-            ? `Your saved data is bigger than ${plan.name} allows. Free some space first.`
-            : "Something went wrong. Try again.",
-      );
+      return answer;
     } catch {
       setProblem("Can't reach the server. Check your connection.");
+      setPending(false);
+      return null;
+    }
+  }
+
+  // The backend makes the transaction for this account, Paddle.js shows its checkout in the frame below
+  async function openCheckout() {
+    if (!billing.enabled) {
+      return;
+    }
+
+    const answer = await send("/api/billing/checkout", { plan: plan.id, interval });
+
+    if (!answer?.transactionId) {
+      return;
+    }
+
+    try {
+      const paddle = await loadPaddle(billing.environment, billing.clientToken);
+
+      paddle.Checkout.open({
+        transactionId: answer.transactionId,
+        settings: {
+          displayMode: "inline",
+          frameTarget: frame,
+          frameInitialHeight: "450",
+          frameStyle: "width: 100%; min-width: 312px; background-color: transparent; border: none;",
+          theme: "light",
+          variant: "one-page",
+        },
+      });
+      setOpened(true);
+    } catch {
+      setProblem("The checkout of Paddle didn't load. Check that nothing blocks cdn.paddle.com and try again.");
     }
 
     setPending(false);
   }
 
+  async function confirm() {
+    if (subscription && free) {
+      const answer = await send("/api/billing/cancel", {});
+
+      if (answer) {
+        router.push("/dashboard/plans");
+        router.refresh();
+      }
+
+      return;
+    }
+
+    if (subscription) {
+      const answer = await send("/api/billing/change", { plan: plan.id, interval });
+
+      if (answer) {
+        router.push("/dashboard/plans");
+        router.refresh();
+      }
+
+      return;
+    }
+
+    // No subscription and nothing to pay: the server takes a cheaper plan at once
+    const answer = await send("/api/plan", { plan: plan.id });
+
+    if (answer) {
+      router.push("/dashboard");
+      router.refresh();
+    }
+  }
+
+  const price = free ? 0 : dollarsOf(plan.id, interval);
   const before = planStats[current.id];
   const after = planStats[plan.id];
+  const ends = dayText(subscription?.paidUntil ?? subscription?.periodEndsAt ?? null);
+  const needsCheckout = !free && !subscription;
+
+  let title = up ? `Upgrade to ${plan.name}` : `Move to ${plan.name}`;
+  let lead = "Nothing to pay, your games stay as they are.";
+
+  if (plan.id === current.id && subscription) {
+    title = `Switch to ${interval === "year" ? "yearly" : "monthly"}`;
+    lead = `${current.name} stays. From ${ends} you pay ${priceText(plan.id, interval)} ${everyText(interval)}.`;
+  } else if (needsCheckout) {
+    lead = `${priceText(plan.id, interval)} today, then ${everyText(interval)} on the same day. Cancel any time.`;
+  } else if (subscription && free) {
+    title = "Cancel your subscription";
+    lead = `You keep ${planName(held)} until ${ends}, then your account moves to Solo. Nothing is charged after that.`;
+  } else if (subscription && up) {
+    lead = `You pay the difference for the rest of this period now, then ${priceText(plan.id, interval)} ${everyText(interval)}.`;
+  } else if (subscription) {
+    lead = `You keep ${planName(held)} until ${ends}. ${plan.name} starts then at ${priceText(plan.id, interval)} ${everyText(interval)}.`;
+  }
 
   return (
     <div className={styles.page}>
@@ -188,114 +198,55 @@ export function CheckoutForm({ plan, current, gameCount }: CheckoutFormProps) {
       </Link>
 
       <div className={styles.layout}>
-        <section className={styles.main} aria-label={paid ? "Payment" : "Change of plan"}>
-          <h1>{paid ? `Upgrade to ${plan.name}` : `Move to ${plan.name}`}</h1>
-          <p className={styles.lead}>{paid ? `$${price.toFixed(2)} today, then on the same day every month.` : "Nothing to pay, your games stay as they are."}</p>
+        <section className={styles.main} aria-label={needsCheckout ? "Payment" : "Change of plan"}>
+          <h1>{title}</h1>
+          <p className={styles.lead}>{lead}</p>
 
-          {paid ? (
-            <>
-              <div className={styles.stage} onPointerMove={tilt}>
-                <div ref={card} className={`${styles.card} ${back ? styles.flipped : ""}`} style={{ "--x": "30%", "--y": "20%" } as CSSProperties} aria-hidden="true">
-                  <div className={styles.front}>
-                    <div className={styles.cardTop}>
-                      <span className={styles.chip} />
-                      <span className={styles.brand}>
-                        <CardBrand brand={brand} onCard />
-                      </span>
-                    </div>
-                    <p className={styles.number}>{shownNumber(number, brand)}</p>
-                    <div className={styles.cardBottom}>
-                      <span>
-                        <small>Card holder</small>
-                        <b>{name.trim() || "Your name"}</b>
-                      </span>
-                      <span>
-                        <small>Expires</small>
-                        <b>{ends || "MM/YY"}</b>
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className={styles.backSide}>
-                    <span className={styles.stripe} />
-                    <span className={styles.signature}>
-                      <b>{code.padEnd(3, "•")}</b>
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <form className={styles.form} onSubmit={pay}>
-                <label className={styles.field}>
-                  <span>Name on the card</span>
-                  <input value={name} required autoComplete="cc-name" placeholder="Jane Doe" onChange={(event) => setName(event.target.value)} />
-                </label>
-
-                <label className={styles.field}>
-                  <span>Card number</span>
-                  <span className={styles.withBrand}>
-                    <input value={number} required inputMode="numeric" autoComplete="cc-number" placeholder="1234 1234 1234 1234" onChange={(event) => setNumber(cardNumber(event.target.value))} />
-                    {brand && (
-                      <em>
-                        <CardBrand brand={brand} />
-                      </em>
-                    )}
-                  </span>
-                </label>
-
-                <div className={styles.pair}>
-                  <label className={styles.field}>
-                    <span>Expires</span>
-                    <input value={ends} required inputMode="numeric" autoComplete="cc-exp" placeholder="MM/YY" onChange={(event) => setEnds(expiry(event.target.value))} />
-                  </label>
-                  <label className={styles.field}>
-                    <span>Security code</span>
-                    <input
-                      value={code}
-                      required
-                      inputMode="numeric"
-                      autoComplete="cc-csc"
-                      placeholder="123"
-                      maxLength={4}
-                      onFocus={() => setBack(true)}
-                      onBlur={() => setBack(false)}
-                      onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
-                    />
-                  </label>
-                </div>
-
-                {problem && (
-                  <p className={styles.problem} role="alert">
-                    {problem}
-                  </p>
-                )}
-                {notice && (
-                  <p className={styles.notice} role="status">
-                    {notice}
-                  </p>
-                )}
-
-                <button className={styles.pay} type="submit">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M7 11V8a5 5 0 0110 0v3M5.5 11h13v9h-13z" />
-                  </svg>
-                  Pay ${price.toFixed(2)}
-                </button>
-                <p className={styles.fine}>The card goes to the payment provider and never to this server.</p>
-              </form>
-            </>
-          ) : (
+          {needsCheckout && !billing.enabled ? (
+            <p className={`${styles.notice} ${styles.spaced}`} role="status">
+              Payments aren&apos;t set up on this server, so plans can&apos;t be bought here. The admin of the server can give you {plan.name}.
+            </p>
+          ) : needsCheckout ? (
             <div className={styles.form}>
-              <p className={styles.plain}>
-                You leave {current.name} and keep everything that fits in {plan.name}. If your games or saves are bigger than {plan.name} allows, free some room first.
-              </p>
+              {paid ? (
+                <p className={`${styles.notice} ${styles.spaced}`} role="status">
+                  Payment received. Turning on {plan.name} for your account...
+                </p>
+              ) : (
+                !opened && (
+                  <button className={`${styles.pay} ${styles.spaced}`} type="button" disabled={pending} onClick={() => void openCheckout()}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M7 11V8a5 5 0 0110 0v3M5.5 11h13v9h-13z" />
+                    </svg>
+                    {pending ? "One moment..." : "Continue to payment"}
+                  </button>
+                )
+              )}
+
+              {/* Paddle.js draws its checkout here, the card goes to Paddle and never to this site */}
+              <div className={`${frame} ${styles.paddle}`} hidden={!opened || paid} />
+
               {problem && (
                 <p className={styles.problem} role="alert">
                   {problem}
                 </p>
               )}
-              <button className={styles.pay} type="button" disabled={pending} onClick={() => void move()}>
-                {pending ? "One moment..." : `Move to ${plan.name}`}
+              <p className={styles.fine}>Paddle takes the payment, handles the taxes and sends the invoice. The card never reaches this server.</p>
+            </div>
+          ) : (
+            <div className={styles.form}>
+              {!subscription && (
+                <p className={styles.plain}>
+                  You leave {current.name} and keep everything that fits in {plan.name}. If your games or saves are bigger than {plan.name} allows, free some room first.
+                </p>
+              )}
+              {problem && (
+                <p className={styles.problem} role="alert">
+                  {problem}
+                </p>
+              )}
+              <button className={`${styles.pay} ${styles.spaced}`} type="button" disabled={pending} onClick={() => void confirm()}>
+                {pending ? "One moment..." : subscription && free ? "Cancel at the end of the period" : subscription ? "Confirm the change" : `Move to ${plan.name}`}
               </button>
             </div>
           )}
@@ -306,8 +257,8 @@ export function CheckoutForm({ plan, current, gameCount }: CheckoutFormProps) {
 
           <h2>{plan.name}</h2>
           <p className={styles.price}>
-            {plan.price}
-            <span>{plan.note}</span>
+            {free ? plan.price : priceText(plan.id, interval)}
+            <span>{free ? plan.note : everyText(interval)}</span>
           </p>
 
           <ul className={styles.stats}>
@@ -326,10 +277,10 @@ export function CheckoutForm({ plan, current, gameCount }: CheckoutFormProps) {
           <dl className={styles.total}>
             <div>
               <dt>Today</dt>
-              <dd>${paid ? price.toFixed(2) : "0.00"}</dd>
+              <dd>{needsCheckout ? `$${price.toFixed(2)}` : subscription && up ? "The difference" : "$0.00"}</dd>
             </div>
             <div>
-              <dt>Every month</dt>
+              <dt>{interval === "year" ? "Every year" : "Every month"}</dt>
               <dd>${price.toFixed(2)}</dd>
             </div>
           </dl>

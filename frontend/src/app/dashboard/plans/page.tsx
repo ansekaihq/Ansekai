@@ -2,17 +2,18 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { getCurrentUser } from "@/lib/auth";
+import { getBilling, getCurrentUser } from "@/lib/auth";
 
 import { PlanPicker } from "./plan-picker";
 import styles from "./plans.module.css";
+import { SubscriptionCard } from "./subscription-card";
 
 export const metadata: Metadata = {
   title: "Plan · Ansekai",
 };
 
 async function Plans() {
-  const user = await getCurrentUser();
+  const [user, billing] = await Promise.all([getCurrentUser(), getBilling()]);
 
   if (!user) {
     redirect("/login");
@@ -23,7 +24,15 @@ async function Plans() {
     redirect("/dashboard");
   }
 
-  return <PlanPicker current={user.plan} />;
+  const subscription = billing.enabled ? billing.subscription : null;
+  const yearly = billing.enabled && Object.values(billing.intervals).some((intervals) => intervals?.includes("year"));
+
+  return (
+    <>
+      {billing.enabled && <SubscriptionCard subscription={subscription} charges={billing.charges} />}
+      <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} />
+    </>
+  );
 }
 
 export default function PlansPage() {

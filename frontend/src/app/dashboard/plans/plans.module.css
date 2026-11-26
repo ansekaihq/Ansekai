@@ -166,3 +166,149 @@
     transform: none;
   }
 }
+
+/* Monthly or yearly, one pill slides between them */
+.intervals {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin: 1.5rem 0 1rem;
+  padding: 0.3rem;
+  border-radius: 999px;
+  background: var(--card);
+}
+
+.intervals button {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.6rem 1.2rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--display);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 220ms ease,
+    color 220ms ease;
+}
+
+.intervals button small {
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, #118150 14%, transparent);
+  color: #118150;
+  font-family: var(--body);
+  font-size: 0.75rem;
+}
+
+.intervals .picked {
+  background: var(--ink);
+  color: #fff;
+}
+
+.intervals .picked small {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.subscription {
+  display: grid;
+  gap: 1rem;
+  margin: 1.5rem 0 0.5rem;
+  padding: 1.4rem 1.6rem;
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.subscriptionHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.subscriptionHead h2 {
+  font-size: 1.4rem;
+}
+
+.subscriptionHead p {
+  margin-top: 0.2rem;
+  color: var(--ink-soft);
+}
+
+.subscriptionActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.quiet,
+.danger {
+  padding: 0.7rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 220ms ease;
+}
+
+.quiet:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 13%, transparent);
+}
+
+.danger {
+  background: #c2334d;
+  color: #fff;
+}
+
+.quiet:disabled,
+.danger:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.fine {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.warning {
+  padding: 0.9rem 1rem;
+  border-radius: 1rem;
+  background: #fbeccb;
+  color: #5c3d00;
+  font-size: 0.95rem;
+}
+
+.charges h3 {
+  margin-bottom: 0.5rem;
+  font-size: 1.05rem;
+}
+
+.charges ul {
+  display: grid;
+  gap: 0.35rem;
+  list-style: none;
+}
+
+.charges li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 1rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.charges small {
+  grid-column: 1 / -1;
+  color: var(--ink-soft);
+}

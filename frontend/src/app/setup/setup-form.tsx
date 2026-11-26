@@ -18,7 +18,7 @@ type Role = "main" | "node";
 // Welcome, then one question at a time, the answers only reach the server at the end
 // A main asks for its admin and its site, a node only for the network it joins
 const flows = {
-  main: ["welcome", "language", "role", "admin", "access", "done"],
+  main: ["welcome", "language", "role", "admin", "access", "verify", "done"],
   node: ["welcome", "language", "role", "node", "done"],
 } as const;
 
@@ -38,6 +38,9 @@ export function SetupForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
+  const [email, setEmail] = useState("");
+  const [ticket, setTicket] = useState("");
+  const [code, setCode] = useState("");
   const [access, setAccess] = useState<Access>("local");
   const [landing, setLanding] = useState(false);
   const [landingTouched, setLandingTouched] = useState(false);
@@ -85,16 +88,23 @@ export function SetupForm() {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, language, public: access === "public", landing, unlimited, region }),
+        body: JSON.stringify({ username, password, email, language, public: access === "public", landing, unlimited, region }),
       });
-      const body = (await response.json().catch(() => null)) as { user?: { adminPath?: string }; error?: string } | null;
+      const body = (await response.json().catch(() => null)) as { user?: { adminPath?: string }; code?: { ticket: string }; error?: string } | null;
 
       if (response.ok && body?.user?.adminPath) {
         setAdminPath(body.user.adminPath);
-        go("done");
+
+        // The email is kept once its code comes back, a code that couldn't go out leaves it for the admin side
+        if (body.code?.ticket) {
+          setTicket(body.code.ticket);
+          go("verify");
+        } else {
+          go("done");
+        }
       } else {
-        // A name or password the server refused sends the admin back to that step
-        if (body?.error === "invalid_username" || body?.error === "username_taken" || body?.error === "invalid_password") {
+        // A name, password or email the server refused sends the admin back to that step
+        if (body?.error === "invalid_username" || body?.error === "username_taken" || body?.error === "invalid_password" || body?.error === "invalid_email") {
           setStep("admin");
         }
 
@@ -102,6 +112,53 @@ export function SetupForm() {
           setStep("role");
         }
 
+        setError((body?.error && words.errors[body.error]) || words.failed);
+      }
+    } catch {
+      setError(words.failed);
+    }
+
+    setPending(false);
+  }
+
+  // The admin is signed in after the setup, the code only proves the email
+  async function verify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending(true);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/account/email/code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket, code: code.replace(/\D/g, "") }),
+      });
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+
+      if (response.ok) {
+        go("done");
+      } else {
+        setError((body?.error && words.errors[body.error]) || words.failed);
+      }
+    } catch {
+      setError(words.failed);
+    }
+
+    setPending(false);
+  }
+
+  async function resend() {
+    setPending(true);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/account/email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+      const body = (await response.json().catch(() => null)) as { code?: { ticket: string }; error?: string } | null;
+
+      if (response.ok && body?.code?.ticket) {
+        setTicket(body.code.ticket);
+        setCode("");
+      } else {
         setError((body?.error && words.errors[body.error]) || words.failed);
       }
     } catch {
@@ -303,6 +360,11 @@ export function SetupForm() {
               </label>
 
               <label className={login.field}>
+                <span>{words.email}</span>
+                <input type="email" name="email" autoComplete="email" required maxLength={254} title={words.emailHint} value={email} onChange={(event) => setEmail(event.target.value)} />
+              </label>
+
+              <label className={login.field}>
                 <span>{words.password}</span>
                 <input type="password" name="password" autoComplete="new-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
               </label>
@@ -362,6 +424,45 @@ export function SetupForm() {
                 </button>
                 <button className="button" type="submit" disabled={pending}>
                   {pending ? words.wait : words.finish}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === "verify" && (
+            <form className={styles.form} onSubmit={verify}>
+              <h1 className={login.title}>{words.verify}</h1>
+              <p className={styles.text}>{words.verifyText.replace("{email}", email)}</p>
+
+              <label className={login.field}>
+                <span>{words.code}</span>
+                <input
+                  type="text"
+                  name="code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  required
+                  pattern="[0-9 ]{6,7}"
+                  maxLength={7}
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                />
+              </label>
+
+              <p key={error} className={login.error} role="alert">
+                {error}
+              </p>
+
+              <div className={styles.nav}>
+                <button className={styles.quiet} type="button" disabled={pending} onClick={() => void resend()}>
+                  {words.resend}
+                </button>
+                <button className={styles.quiet} type="button" disabled={pending} onClick={() => go("done")}>
+                  {words.later}
+                </button>
+                <button className="button" type="submit" disabled={pending}>
+                  {pending ? words.verifying : words.verifyButton}
                 </button>
               </div>
             </form>

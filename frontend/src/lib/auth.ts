@@ -3,6 +3,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
+import type { Billing } from "@/lib/billing";
 import type { PlanId } from "@/lib/site-data";
 
 export type User = {
@@ -124,6 +125,19 @@ export async function getCurrentUser(): Promise<User | null> {
     return body.user;
   } catch {
     return null;
+  }
+}
+
+// The subscription of the account and what the server sells through Paddle, payments are off when it has no Paddle
+export async function getBilling(): Promise<Billing> {
+  const cookie = (await cookies()).toString();
+
+  try {
+    const response = await fetch(`${backendUrl}/api/billing`, { headers: { cookie }, cache: "no-store" });
+
+    return response.ok ? ((await response.json()) as Billing) : { enabled: false };
+  } catch {
+    return { enabled: false };
   }
 }
 

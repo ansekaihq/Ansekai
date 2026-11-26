@@ -420,6 +420,11 @@
   color: #fff;
 }
 
+.problem {
+  color: #c2334d;
+  font-weight: 600;
+}
+
 .note {
   padding: 1.2rem;
   border-radius: 1.4rem;
