@@ -9,11 +9,15 @@ import styles from "./plans.module.css";
 
 const chargeWords: Record<UsageCharge["status"], string> = {
   charged: "Charged",
-  carried: "Under $1, added to next month",
-  moved: "Added to the next month",
   waiting: "Waiting for the payment to go through",
   failed: "Couldn't charge, tried again soon",
   uncollectible: "Not charged",
+};
+
+const reasonWords: Record<UsageCharge["reason"], string> = {
+  week: "Weekly",
+  cancel: "Before the cancel",
+  end: "Before the subscription ended",
 };
 
 function monthText(month: string) {
@@ -96,7 +100,9 @@ export function SubscriptionCard({ subscription, charges, offers }: { subscripti
           </div>
 
           {confirming && !subscription.cancelAt && (
-            <p className={styles.fine}>You keep {planName(subscription.plan)} until {dayText(subscription.periodEndsAt)}, nothing is charged after that. You can change your mind until then.</p>
+            <p className={styles.fine}>
+              You keep {planName(subscription.plan)} until {dayText(subscription.periodEndsAt)}, nothing is charged after that. Use above the plan that wasn&apos;t charged yet is charged now, when it is more than $1. You can change your mind until then.
+            </p>
           )}
 
           {subscription.status === "past_due" && (
@@ -118,10 +124,14 @@ export function SubscriptionCard({ subscription, charges, offers }: { subscripti
           <h3>Use above your plan</h3>
           <ul>
             {charges.map((charge) => (
-              <li key={charge.month}>
-                <span>{monthText(charge.month)}</span>
+              <li key={charge.at}>
+                <span>
+                  {dayText(charge.at)}, {Object.keys(charge.months).map(monthText).join(" and ")}
+                </span>
                 <b>${(charge.cents / 100).toFixed(2)}</b>
-                <small>{chargeWords[charge.status]}</small>
+                <small>
+                  {reasonWords[charge.reason]} · {chargeWords[charge.status]}
+                </small>
               </li>
             ))}
           </ul>

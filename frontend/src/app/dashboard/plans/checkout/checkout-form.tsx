@@ -3,10 +3,11 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 
+import { LegalLinks } from "@/components/legal/legal-links";
 import { Arrow } from "@/components/ui/arrow";
-import { dayText, dollarsOf, everyText, money, planName, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
+import { dollarsOf, everyText, money, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
 import { guessCountry } from "@/lib/countries";
 import { loadPaddle, onPaddleEvent, type CheckoutTotals } from "@/lib/paddle";
 import { planStats, type plans } from "@/lib/site-data";
@@ -28,19 +29,20 @@ const frame = "paddle-checkout";
 // The language of the browser never changes under the page, nothing to listen to
 const subscribeNever = () => () => {};
 
-// The payment page: a first plan opens the checkout of Paddle in the page, a plan that is paid already changes through the backend
+const legalNames = { terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" };
+
+// The payment page of an account without a subscription: a paid plan opens the checkout of Paddle in the page, a cheaper one is taken at once
 export function CheckoutForm({ plan, interval, current, gameCount, billing }: CheckoutFormProps) {
   const router = useRouter();
-  const subscription = billing.enabled ? billing.subscription : null;
   const free = plan.id === "solo";
-  const held = subscription?.paidPlan ?? current.id;
-  const up = dollarsOf(plan.id) > dollarsOf(held);
+  const up = dollarsOf(plan.id) > dollarsOf(current.id);
   const offers = billing.enabled ? billing.offers : null;
   const offer = offers?.[plan.id]?.[interval] ?? null;
   const [pending, setPending] = useState(false);
   const [opened, setOpened] = useState(false);
   const [paid, setPaid] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState(false); // The box of the terms and the refund policy, the checkout opens once it is ticked
   // The country guessed from the language of the browser comes picked in the checkout, the buyer changes it there; nothing on the server
   const guessed = useSyncExternalStore(subscribeNever, guessCountry, () => "");
   const [totals, setTotals] = useState<{ currency: string; today: CheckoutTotals; recurring: CheckoutTotals | null } | null>(null);
@@ -98,14 +100,12 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
 
       if (!response.ok) {
         setProblem(
-          answer.error === "payment_failed"
-            ? "Your card was declined, so nothing changed. Update your card in Card and invoices on the plans page and try again."
-            : answer.error === "too_many_games"
+          answer.error === "too_many_games"
               ? `You have ${gameCount} games, which is more than ${plan.name} allows.`
               : answer.error === "too_much_data"
                 ? `Your saved data is bigger than ${plan.name} allows. Free some space first.`
-                : answer.error === "payment_overdue"
-                  ? "Your last payment didn't go through. Update your card first, then change your plan."
+                : answer.error === "already_subscribed"
+                  ? "Your account has a subscription already. Cancel it on the plans page and pick a new plan once it ends."
                   : answer.error === "email_required"
                     ? "Your account has no email yet, Paddle sends the invoices to one. The admin adds it on the Setup page of the admin side."
                     : (answer.message ?? "Something went wrong. Try again."),
@@ -129,7 +129,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
     }
 
     if (!buyer.current) {
-      const answer = await send("/api/billing/checkout", { plan: plan.id, interval });
+      const answer = await send("/api/billing/checkout", { plan: plan.id, interval, acceptTerms: true });
 
       if (!answer?.customerId || !answer.priceId || !answer.userId) {
         return;
@@ -164,42 +164,17 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
     setPending(false);
   }
 
-  // The page opens with the checkout ready, the country guessed from the language of the browser
-  useEffect(() => {
-    if (!free && !subscription && billing.enabled && guessed) {
-      // On the next turn, and only once: the cleanup stops the second run of a development build
-      const start = setTimeout(() => void openCheckout(guessed), 0);
+  // Ticking the box opens the checkout at once, with the country guessed from the language of the browser; the backend keeps the acceptance
+  function accept(event: ChangeEvent<HTMLInputElement>) {
+    setAccepted(event.target.checked);
 
-      return () => clearTimeout(start);
+    if (event.target.checked && !opened && !pending) {
+      void openCheckout(guessed || "US");
     }
-    // Once, when the page opens; the buyer changes the country in the checkout itself
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [guessed]);
+  }
 
+  // Nothing to pay: the server takes a cheaper plan at once
   async function confirm() {
-    if (subscription && free) {
-      const answer = await send("/api/billing/cancel", {});
-
-      if (answer) {
-        router.push("/dashboard/plans");
-        router.refresh();
-      }
-
-      return;
-    }
-
-    if (subscription) {
-      const answer = await send("/api/billing/change", { plan: plan.id, interval });
-
-      if (answer) {
-        router.push("/dashboard/plans");
-        router.refresh();
-      }
-
-      return;
-    }
-
-    // No subscription and nothing to pay: the server takes a cheaper plan at once
     const answer = await send("/api/plan", { plan: plan.id });
 
     if (answer) {
@@ -211,27 +186,16 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
   const price = free ? 0 : dollarsOf(plan.id, interval);
   const before = planStats[current.id];
   const after = planStats[plan.id];
-  const ends = dayText(subscription?.paidUntil ?? subscription?.periodEndsAt ?? null);
-  const needsCheckout = !free && !subscription;
+  const needsCheckout = !free;
 
   const trial = needsCheckout ? trialText(offer?.trial ?? null) : "";
-  let title = up ? `Upgrade to ${plan.name}` : `Move to ${plan.name}`;
+  const title = up ? `Upgrade to ${plan.name}` : `Move to ${plan.name}`;
   let lead = "Nothing to pay, your games stay as they are.";
 
-  if (plan.id === current.id && subscription) {
-    title = `Switch to ${interval === "year" ? "yearly" : "monthly"}`;
-    lead = `${current.name} stays. From ${ends} you pay ${priceText(plan.id, interval, offers)} ${everyText(interval)}.`;
-  } else if (needsCheckout && trial) {
+  if (needsCheckout && trial) {
     lead = `Free ${trial}, then ${priceText(plan.id, interval, offers)} ${everyText(interval)}. Cancel any time before and nothing is charged.`;
   } else if (needsCheckout) {
     lead = `${priceText(plan.id, interval, offers)} today, then ${everyText(interval)} on the same day. Cancel any time.`;
-  } else if (subscription && free) {
-    title = "Cancel your subscription";
-    lead = `You keep ${planName(held)} until ${ends}, then your account moves to Solo. Nothing is charged after that.`;
-  } else if (subscription && up) {
-    lead = `You pay the difference for the rest of this period now, then ${priceText(plan.id, interval, offers)} ${everyText(interval)}.`;
-  } else if (subscription) {
-    lead = `You keep ${planName(held)} until ${ends}. ${plan.name} starts then at ${priceText(plan.id, interval, offers)} ${everyText(interval)}.`;
   }
 
   return (
@@ -257,7 +221,15 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
                   Payment received. Turning on {plan.name} for your account...
                 </p>
               ) : (
-                !opened && !problem && <p className={`${styles.fine} ${styles.spaced}`}>Getting the payment ready...</p>
+                <>
+                  <label className={`${styles.accept} ${styles.spaced}`}>
+                    <input type="checkbox" checked={accepted} disabled={opened} onChange={accept} />
+                    <span>
+                      <LegalLinks text="I have read and accept the {terms}, the {refunds} and the {privacy}." names={legalNames} />
+                    </span>
+                  </label>
+                  {accepted && !opened && !problem && <p className={styles.fine}>Getting the payment ready...</p>}
+                </>
               )}
 
               {/* Paddle.js draws its checkout here, the card goes to Paddle and never to this site */}
@@ -272,18 +244,16 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
             </div>
           ) : (
             <div className={styles.form}>
-              {!subscription && (
-                <p className={styles.plain}>
-                  You leave {current.name} and keep everything that fits in {plan.name}. If your games or saves are bigger than {plan.name} allows, free some room first.
-                </p>
-              )}
+              <p className={styles.plain}>
+                You leave {current.name} and keep everything that fits in {plan.name}. If your games or saves are bigger than {plan.name} allows, free some room first.
+              </p>
               {problem && (
                 <p className={styles.problem} role="alert">
                   {problem}
                 </p>
               )}
               <button className={`${styles.pay} ${styles.spaced}`} type="button" disabled={pending} onClick={() => void confirm()}>
-                {pending ? "One moment..." : subscription && free ? "Cancel at the end of the period" : subscription ? "Confirm the change" : `Move to ${plan.name}`}
+                {pending ? "One moment..." : `Move to ${plan.name}`}
               </button>
             </div>
           )}
@@ -329,9 +299,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
                     : trial
                       ? money(0, offer?.currency)
                       : priceText(plan.id, interval, offers)
-                  : subscription && up
-                    ? "The difference"
-                    : "$0"}
+                  : "$0"}
               </dd>
             </div>
             <div>

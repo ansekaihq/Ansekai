@@ -20,6 +20,8 @@ import game from "../dashboard/games/[gameId]/game.module.css";
 import { DashboardNav } from "../dashboard/dashboard-nav";
 import { SignOutButton } from "../dashboard/sign-out-button";
 import { AdminEmail, AdminEmailMissing } from "./admin-email";
+import { AdminLegal } from "./admin-legal";
+import { AdminPayments } from "./admin-payments";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
 import { AdminPathContext, GamePicker } from "./game-picker";
@@ -1010,6 +1012,8 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
 
             {tab === "setup" && <AdminEmail words={words} language={settings.language} />}
+            {tab === "setup" && <AdminPayments words={words} adminPath={state.adminPath} />}
+            {tab === "setup" && <AdminLegal words={words} adminPath={state.adminPath} initial={state.legal ?? {}} />}
 
             {tab === "setup" && (
               <section className={styles.card}>

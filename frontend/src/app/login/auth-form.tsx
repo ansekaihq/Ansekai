@@ -4,6 +4,8 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+import { LegalLinks } from "@/components/legal/legal-links";
+
 
 import { irisNavigate } from "@/components/motion/iris-navigate";
 import type { Dictionary } from "@/lib/i18n";
@@ -36,6 +38,7 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
   const [codeFor, setCodeFor] = useState(""); // The email the code went to
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState(false); // The box of the terms, a sign up can't go without it
 
   const signingUp = mode === "signup";
   const firstPath = signingUp ? "/api/auth/register" : "/api/auth/login";
@@ -96,7 +99,7 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCode("");
-    void send(firstPath, { email, password, displayName });
+    void send(firstPath, { email, password, displayName, ...(signingUp ? { acceptTerms: accepted } : {}) });
   }
 
   function submitCode(event: FormEvent<HTMLFormElement>) {
@@ -117,7 +120,7 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
 
   // The first step again, a new code with a new ticket
   async function sendAgain() {
-    const sent = step === "reset" ? await send("/api/auth/forgot", { email }, "reset") : await send(firstPath, { email, password, displayName });
+    const sent = step === "reset" ? await send("/api/auth/forgot", { email }, "reset") : await send(firstPath, { email, password, displayName, ...(signingUp ? { acceptTerms: accepted } : {}) });
 
     if (sent) {
       setCode("");
@@ -284,6 +287,9 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
         </svg>
         {words.google}
       </a>
+      <p className={styles.terms}>
+        <LegalLinks text={words.googleTerms} names={words.legalNames} />
+      </p>
 
       <p className={styles.divider}>
         <span>{words.or}</span>
@@ -327,6 +333,15 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
           <button className={`${styles.link} ${styles.forgot}`} type="button" onClick={() => changeStep("forgot")}>
             {words.forgot}
           </button>
+        )}
+
+        {signingUp && (
+          <label className={styles.accept}>
+            <input type="checkbox" required checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
+            <span>
+              <LegalLinks text={words.acceptTerms} names={words.legalNames} />
+            </span>
+          </label>
         )}
 
         {errorLine}

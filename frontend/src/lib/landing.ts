@@ -85,7 +85,24 @@ export type LandingContent = {
   testing: { visible: boolean; title: string; text: string; numbers: Item<"value" | "label">[]; footnote: string };
   developers: { visible: boolean; title: string; text: string; docs: string };
   stories: { visible: boolean; title: string; items: Item<"quote" | "name" | "role" | "studio">[] };
-  pricing: { visible: boolean; title: string; popular: string; plans: (Item<"name" | "price" | "note" | "action"> & { perks: string[] })[] };
+  // Prices and trials come from Paddle when payments are on, the words of the plans stay those of the admin
+  pricing: {
+    visible: boolean;
+    title: string;
+    popular: string;
+    monthly: string;
+    yearly: string;
+    perMonth: string;
+    perYear: string;
+    trial: string; // {time} is how long, {price} the price after it, {every} per month or per year
+    day: string;
+    days: string;
+    week: string;
+    weeks: string;
+    month: string;
+    months: string;
+    plans: (Item<"name" | "price" | "note" | "action"> & { perks: string[] })[];
+  };
   faq: { visible: boolean; title: string; items: Item<"question" | "answer">[] };
   closing: { visible: boolean; title: string; button: string };
   footer: { visible: boolean; note: string; credit: string };
@@ -314,10 +331,21 @@ const english: LandingContent = {
     visible: true,
     title: "Start small, level up with your players",
     popular: "Most popular",
+    monthly: "Monthly",
+    yearly: "Yearly",
+    perMonth: "per month",
+    perYear: "per year",
+    trial: "for {time}, then {price} {every}",
+    day: "day",
+    days: "days",
+    week: "week",
+    weeks: "weeks",
+    month: "month",
+    months: "months",
     plans: [
-      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "5 rooms at 8 ticks a second", "Rooms in 1 region", "1 million plugin runs a month", "Files up to 50 MB", "Every module, any connection"] },
-      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "100 rooms at 32 ticks a second", "Rooms in 3 regions", "10 million plugin runs a month", "Files up to 1 GB", "Every module, any connection"] },
-      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "1000 rooms at 128 ticks a second", "Rooms in 10 regions", "100 million plugin runs a month", "Files up to 5 GB", "Every module, any connection"] },
+      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "5 rooms at 8 ticks a second", "Rooms in 1 region", "1 million plugin runs a month", "$2 of use included a month", "Files up to 50 MB", "Every module, any connection"] },
+      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "100 rooms at 32 ticks a second", "Rooms in 3 regions", "10 million plugin runs a month", "$20 of use included a month", "Files up to 1 GB", "Every module, any connection"] },
+      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "1000 rooms at 128 ticks a second", "Rooms in 10 regions", "100 million plugin runs a month", "$75 of use included a month", "Files up to 5 GB", "Every module, any connection"] },
     ],
   },
   faq: {
@@ -555,10 +583,21 @@ const turkish: LandingContent = {
     visible: true,
     title: "Küçük başla, oyuncularınla seviye atla",
     popular: "En popüler",
+    monthly: "Aylık",
+    yearly: "Yıllık",
+    perMonth: "aylık",
+    perYear: "yıllık",
+    trial: "{time} boyunca, sonra {every} {price}",
+    day: "gün",
+    days: "gün",
+    week: "hafta",
+    weeks: "hafta",
+    month: "ay",
+    months: "ay",
     plans: [
-      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "1 GB bulut kaydı", "Bellekte 1 MB önbellek", "Saniyede 5 tick ile 1 döngü", "Saniyede 8 tick ile 5 oda", "1 bölgede oda", "Ayda 1 milyon plugin çalıştırma", "50 MB'a kadar dosya", "Tüm modüller, her bağlantı"] },
-      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "50 GB bulut kaydı", "Bellekte 32 MB önbellek", "Saniyede 20 tick ile 5 döngü", "Saniyede 32 tick ile 100 oda", "3 bölgede oda", "Ayda 10 milyon plugin çalıştırma", "1 GB'a kadar dosya", "Tüm modüller, her bağlantı"] },
-      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "500 GB bulut kaydı", "Bellekte 256 MB önbellek", "Saniyede 60 tick ile 20 döngü", "Saniyede 128 tick ile 1000 oda", "10 bölgede oda", "Ayda 100 milyon plugin çalıştırma", "5 GB'a kadar dosya", "Tüm modüller, her bağlantı"] },
+      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "1 GB bulut kaydı", "Bellekte 1 MB önbellek", "Saniyede 5 tick ile 1 döngü", "Saniyede 8 tick ile 5 oda", "1 bölgede oda", "Ayda 1 milyon plugin çalıştırma", "Ayda 2 $ kullanım dahil", "50 MB'a kadar dosya", "Tüm modüller, her bağlantı"] },
+      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "50 GB bulut kaydı", "Bellekte 32 MB önbellek", "Saniyede 20 tick ile 5 döngü", "Saniyede 32 tick ile 100 oda", "3 bölgede oda", "Ayda 10 milyon plugin çalıştırma", "Ayda 20 $ kullanım dahil", "1 GB'a kadar dosya", "Tüm modüller, her bağlantı"] },
+      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "500 GB bulut kaydı", "Bellekte 256 MB önbellek", "Saniyede 60 tick ile 20 döngü", "Saniyede 128 tick ile 1000 oda", "10 bölgede oda", "Ayda 100 milyon plugin çalıştırma", "Ayda 75 $ kullanım dahil", "5 GB'a kadar dosya", "Tüm modüller, her bağlantı"] },
     ],
   },
   faq: {

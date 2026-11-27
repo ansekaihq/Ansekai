@@ -1,0 +1,40 @@
+/* Monthly or yearly above the plans, the picked one is dark like the buttons of the site */
+.intervals {
+  display: flex;
+  gap: 0.25rem;
+  width: fit-content;
+  margin: 0 auto 1.5rem;
+  padding: 0.3rem;
+  border-radius: 999px;
+  background: var(--card);
+}
+
+.intervals button {
+  padding: 0.6rem 1.3rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--display);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 220ms ease,
+    color 220ms ease;
+}
+
+.intervals .picked {
+  background: var(--ink);
+  color: #fff;
+}
+
+/* The price before a trial or of twelve months, small and struck beside the real one */
+.struck {
+  margin-right: 0.6rem;
+  color: var(--ink-soft);
+  font-size: 0.5em;
+  font-weight: 600;
+  text-decoration-thickness: 3px;
+  vertical-align: 0.45em;
+}

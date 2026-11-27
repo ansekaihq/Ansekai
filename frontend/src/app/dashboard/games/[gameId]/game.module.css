@@ -3676,3 +3676,21 @@ p.ownSettings {
     grid-column: 1 / -1;
   }
 }
+
+.overageForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.8rem 0 0.4rem;
+}
+
+.overageForm input {
+  width: min(100%, 9rem);
+  padding: 0.65rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}

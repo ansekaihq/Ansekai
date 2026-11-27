@@ -20,7 +20,37 @@ export type Offer = { cents: number; currency: string; trial: { interval: "day" 
 
 export type Offers = Partial<Record<PlanId, Partial<Record<Interval, Offer>>>>;
 
-export type UsageCharge = { month: string; cents: number; status: "charged" | "carried" | "waiting" | "failed" | "uncollectible" | "moved" };
+// Use above the credit of a plan, charged every week and before a cancel; months says how much of it belongs to each month
+export type UsageCharge = {
+  at: string;
+  cents: number;
+  status: "charged" | "waiting" | "failed" | "uncollectible";
+  reason: "week" | "cancel" | "end";
+  months: Record<string, number>;
+};
+
+// Where the account stands this month, in cents: its plan pays the credit, above it only what the overage limits allow
+export type Overage = {
+  credit: number;
+  used: number;
+  overage: number;
+  reached: boolean;
+  limit: number; // Of the account, never under the games together
+  gamesLimit: number;
+  chargeable: boolean; // A paid subscription runs, without one the limits allow nothing
+  games: { id: string; name: string; limit: number }[];
+};
+
+export function centsText(cents: number) {
+  return money(cents / 100);
+}
+
+// Dollars typed in a field, to cents: empty is nothing, a cent is the smallest step
+export function centsOf(text: string) {
+  const value = Number(text.trim() === "" ? "0" : text.replace(",", "."));
+
+  return Number.isFinite(value) && value >= 0 && value <= 100000 ? Math.round(value * 100) : null;
+}
 
 export type Billing =
   | { enabled: false }
@@ -32,6 +62,7 @@ export type Billing =
       offers: Offers | null; // Null while Paddle couldn't be reached, the prices of the site show then
       subscription: Subscription | null;
       charges: UsageCharge[];
+      overage: Overage;
     };
 
 // A year costs ten months, two months come free

@@ -23,17 +23,35 @@ import { RewindShot } from "@/components/site/rewind-shot";
 import { ServerBrowser } from "@/components/site/server-browser";
 import { StartLink } from "@/components/site/start-link";
 import { FactStrip, StatStrip } from "@/components/site/stat-strip";
+import { PricingPlans } from "@/components/site/pricing-plans";
 import { Stories } from "@/components/site/stories";
 import { ModelStage } from "@/components/world/model-stage";
 import { ScrollWorld } from "@/components/world/scroll-world";
+import { dictionaries, isLanguage } from "@/lib/i18n";
 import { landingContent, type LandingContent } from "@/lib/landing";
-import { crew, panelChart, panelGames, plans } from "@/lib/site-data";
+import { legalPaths, type LegalDocument } from "@/lib/legal";
+import type { Interval, Offers } from "@/lib/billing";
+import { crew, panelChart, panelGames, plans, type PlanId } from "@/lib/site-data";
+import { backendUrl } from "@/lib/site-fetch";
 import { getSite, siteOrigin } from "@/lib/site";
 
 import styles from "./page.module.css";
 
 // Every word comes from the content of the site, the admin can change it and hide whole sections
-function Landing({ content: c, docsUrl, language }: { content: LandingContent; docsUrl: string; language: string }) {
+// What Paddle sells for, read from the backend; the landing keeps the prices of the admin while payments are off
+type PublicOffers = { enabled: false } | { enabled: true; intervals: Partial<Record<PlanId, Interval[]>>; offers: Offers | null };
+
+async function publicOffers(): Promise<PublicOffers | null> {
+  try {
+    const response = await fetch(`${backendUrl}/api/billing/offers`, { cache: "no-store" });
+
+    return response.ok ? ((await response.json()) as PublicOffers) : null;
+  } catch {
+    return null;
+  }
+}
+
+function Landing({ content: c, docsUrl, language, offers }: { content: LandingContent; docsUrl: string; language: string; offers: PublicOffers | null }) {
   return (
     <>
       {c.nav.visible && (
@@ -450,31 +468,13 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
               <h2 className={styles.title}>{c.pricing.title}</h2>
             </Reveal>
 
-            <ul className={styles.plans}>
-              {c.pricing.plans.map((plan, index) => (
-                <li key={index}>
-                  <Reveal delay={index * 90} className={styles.planWrap}>
-                    <div className={`${styles.plan} ${plans[index]?.featured ? styles.featured : ""}`}>
-                      <h3>
-                        {plan.name}
-                        {plans[index]?.featured && <span className={styles.popular}>{c.pricing.popular}</span>}
-                      </h3>
-                      <p className={styles.price}>{plan.price}</p>
-                      <p className={styles.note}>{plan.note}</p>
-                      <ul>
-                        {plan.perks.map((perk, perkIndex) => (
-                          <li key={perkIndex}>{perk}</li>
-                        ))}
-                      </ul>
-                      <Link className={styles.choose} href="/login">
-                        {plan.action}
-                        <Arrow to="right" />
-                      </Link>
-                    </div>
-                  </Reveal>
-                </li>
-              ))}
-            </ul>
+            <PricingPlans
+              words={c.pricing}
+              ids={c.pricing.plans.map((_, index) => plans[index]?.id)}
+              featured={c.pricing.plans.map((_, index) => Boolean(plans[index]?.featured))}
+              offers={offers?.enabled ? offers.offers : null}
+              yearly={Boolean(offers?.enabled && Object.values(offers.intervals).some((intervals) => intervals?.includes("year")))}
+            />
           </section>
         )}
 
@@ -502,6 +502,14 @@ function Landing({ content: c, docsUrl, language }: { content: LandingContent; d
         <footer className={styles.footer}>
           <span>Ansekai</span>
           {c.footer.note && <span>{c.footer.note}</span>}
+          {/* The terms, the privacy and the refunds, Paddle looks for them before it sells for the site */}
+          <nav className={styles.legal} aria-label="Legal">
+            {(Object.keys(legalPaths) as LegalDocument[]).map((document) => (
+              <Link key={document} href={legalPaths[document]}>
+                {dictionaries[isLanguage(language) ? language : "en"].login.legalNames[document]}
+              </Link>
+            ))}
+          </nav>
           <span>{c.footer.credit}</span>
         </footer>
       )}
@@ -555,13 +563,13 @@ async function StructuredData({ content }: { content: LandingContent }) {
 }
 
 async function SiteLanding() {
-  const site = await getSite();
+  const [site, offers] = await Promise.all([getSite(), publicOffers()]);
   const content = landingContent(site.language, site.content);
 
   return (
     <>
       <StructuredData content={content} />
-      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} />
+      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} offers={offers} />
     </>
   );
 }

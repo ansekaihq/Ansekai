@@ -1,4 +1,5 @@
 import { isLanguage, type Language } from "@/lib/i18n";
+import type { Legal } from "@/lib/legal";
 
 // Kept apart from the helpers of pages, the proxy runs it before any page and can't read their headers
 
@@ -15,6 +16,7 @@ export type Site = {
   unlimited?: boolean; // Everyone has every limit lifted, there are no plans to buy
   preRegistration?: boolean; // A sign up leaves a request that the admin lets in
   docsUrl?: string; // The docs of this site, empty hides the link of the landing
+  legal?: Legal; // Who sells through this site, the legal pages name it
 };
 
 export const backendUrl = process.env.ANSEKAI_BACKEND_URL ?? "http://127.0.0.1:4000";

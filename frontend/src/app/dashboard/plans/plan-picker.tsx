@@ -36,16 +36,9 @@ export function PlanPicker({ current, subscription, yearly, offers }: PlanPicker
         {plans.map((plan, index) => {
           const free = plan.id === "solo";
           const active = plan.id === current && (free || !subscription || subscription.interval === interval);
-          // A trial is for a first subscription, a running one changes without one
+          // A trial is for a first subscription
           const trial = free || subscription ? "" : trialText(offers?.[plan.id]?.[interval]?.trial ?? null);
-          const otherInterval = plan.id === current && !active;
-          const label = active
-            ? "Your plan"
-            : otherInterval
-              ? `Switch to ${interval === "year" ? "yearly" : "monthly"}`
-              : index > currentIndex
-                ? `Upgrade to ${plan.name}`
-                : `Move to ${plan.name}`;
+          const label = active ? "Your plan" : index > currentIndex ? `Upgrade to ${plan.name}` : `Move to ${plan.name}`;
 
           return (
             <li key={plan.id} className={`${styles.plan} ${plan.id === current ? styles.active : ""}`}>
@@ -66,8 +59,9 @@ export function PlanPicker({ current, subscription, yearly, offers }: PlanPicker
                 ))}
               </ul>
 
-              {active ? (
-                <span className={`${styles.choose} ${styles.chosen}`}>{label}</span>
+              {/* A running subscription keeps its plan and interval, another one is bought after it ended */}
+              {active || subscription ? (
+                <span className={`${styles.choose} ${styles.chosen}`}>{active ? label : "After your subscription ends"}</span>
               ) : (
                 <Link
                   className={`${styles.choose} ${index > currentIndex ? styles.up : ""}`}
@@ -82,6 +76,7 @@ export function PlanPicker({ current, subscription, yearly, offers }: PlanPicker
       </ul>
 
       <p className={styles.billing}>
+        {subscription && "A subscription keeps its plan until it ends. To move to another plan or to yearly, cancel it above: you keep it until the end of the period, then you can pick a new one. "}
         Payments go through Paddle, who also handles the taxes and sends the invoices. Use above your plan is charged once a month, after the month ends.
       </p>
     </>

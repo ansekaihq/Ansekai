@@ -50,6 +50,37 @@
   margin-top: 1.5rem;
 }
 
+/* The box of the terms, the checkout of Paddle opens under it once it is ticked */
+.accept {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+  padding: 0.9rem 1rem;
+  border-radius: 1.1rem;
+  background: var(--page);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.accept input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: 0.12rem;
+  accent-color: var(--brand);
+}
+
+.accept a {
+  color: var(--brand);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.accept a:hover {
+  text-decoration: underline;
+}
+
 .struck {
   margin-right: 0.45rem;
   color: rgba(255, 255, 255, 0.55);

@@ -22,11 +22,11 @@ async function Checkout({ searchParams }: { searchParams: Promise<{ plan?: strin
   const plan = plans.find((item) => item.id === chosen);
   const current = plans.find((item) => item.id === user.plan);
   const interval: Interval = asked === "year" ? "year" : "month";
-  const subscription = billing.enabled ? billing.subscription : null;
-  const sameAsNow = plan?.id === current?.id && (!subscription || subscription.interval === interval || plan?.id === "solo");
+  // A running subscription keeps its plan and interval: it is canceled on the plans page and another one bought after it ended
+  const subscribed = billing.enabled && billing.subscription !== null;
 
-  // Nothing to buy: no plans on this server, an unknown plan, the plan and interval the account has, or a year Paddle doesn't sell
-  if (!plan || !current || sameAsNow || (billing.enabled && plan.id !== "solo" && !billing.intervals[plan.id]?.includes(interval))) {
+  // Nothing to buy: no plans on this server, an unknown plan, the plan the account has, a subscription that runs, or a year Paddle doesn't sell
+  if (!plan || !current || plan.id === current.id || subscribed || (billing.enabled && plan.id !== "solo" && !billing.intervals[plan.id]?.includes(interval))) {
     redirect(user.plan === "unlimited" ? "/dashboard" : "/dashboard/plans");
   }
 

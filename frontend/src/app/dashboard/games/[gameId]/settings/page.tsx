@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { getGame } from "@/lib/auth";
+import { getBilling, getGame } from "@/lib/auth";
 
 import { DeleteGame } from "../delete-game";
 import styles from "../game.module.css";
 import { DeployKeys } from "./deploy-keys";
+import { OverageLimit } from "./overage-limit";
 import { RoomRegions } from "./room-regions";
 
 export const metadata: Metadata = {
@@ -19,7 +20,7 @@ function createdOn(date: string) {
 
 async function Settings({ params }: { params: Promise<{ gameId: string }> }) {
   const { gameId } = await params;
-  const game = await getGame(gameId);
+  const [game, billing] = await Promise.all([getGame(gameId), getBilling()]);
 
   if (!game) {
     redirect("/dashboard");
@@ -51,6 +52,7 @@ async function Settings({ params }: { params: Promise<{ gameId: string }> }) {
         <p className={styles.hint}>The game and its saves stay in its region for good. Rooms can run in more regions, pick them below.</p>
       </section>
 
+      {billing.enabled && <OverageLimit gameId={game.id} initial={billing.overage} />}
       <RoomRegions gameId={game.id} />
       <DeployKeys gameId={game.id} />
       <DeleteGame gameId={game.id} name={game.name} />

@@ -1,0 +1,94 @@
+.page {
+  min-height: 100vh;
+  padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+  background: var(--page);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(100%, 52rem);
+  margin: 0 auto 2rem;
+}
+
+.languages,
+.others {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.languages a,
+.others a {
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 200ms ease, color 200ms ease;
+}
+
+.languages a:hover,
+.others a:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+.languages a[aria-current="page"],
+.others a[aria-current="page"] {
+  background: var(--ink);
+  color: #fff;
+}
+
+.main {
+  display: grid;
+  gap: 1.25rem;
+  width: min(100%, 52rem);
+  margin: 0 auto;
+}
+
+.card {
+  padding: clamp(1.5rem, 5vw, 3rem);
+  border-radius: 2rem;
+  background: var(--card);
+  line-height: 1.65;
+}
+
+.card h1 {
+  font-size: clamp(2rem, 5vw, 2.8rem);
+  line-height: 1.1;
+}
+
+.updated {
+  margin-top: 0.5rem;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.lead {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.08rem;
+}
+
+.card section {
+  margin-top: 1.75rem;
+}
+
+.card h2 {
+  margin-bottom: 0.4rem;
+  font-size: 1.2rem;
+}
+
+.card section p + p {
+  margin-top: 0.7rem;
+}
+
+.card p {
+  color: color-mix(in srgb, var(--ink) 88%, transparent);
+}
+
+.others {
+  justify-content: center;
+}

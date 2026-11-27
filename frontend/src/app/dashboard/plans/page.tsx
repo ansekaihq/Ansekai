@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { getBilling, getCurrentUser } from "@/lib/auth";
 
+import { OverageCard } from "./overage-card";
 import { PlanPicker } from "./plan-picker";
 import styles from "./plans.module.css";
 import { SubscriptionCard } from "./subscription-card";
@@ -30,6 +31,7 @@ async function Plans() {
   return (
     <>
       {billing.enabled && <SubscriptionCard subscription={subscription} charges={billing.charges} offers={billing.offers} />}
+      {billing.enabled && <OverageCard initial={billing.overage} />}
       <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} />
     </>
   );

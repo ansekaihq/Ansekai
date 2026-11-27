@@ -307,3 +307,53 @@
   grid-column: 1 / -1;
   color: var(--ink-soft);
 }
+
+.overageTitle {
+  font-size: 1.4rem;
+}
+
+.meter {
+  height: 0.6rem;
+  margin-top: 0.6rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.meter span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ink);
+}
+
+.limitForm {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.limitForm label {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.limitRow {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.limitRow input {
+  width: min(100%, 10rem);
+  padding: 0.65rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+
+.dollar {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
