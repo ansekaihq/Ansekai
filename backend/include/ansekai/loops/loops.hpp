@@ -17,7 +17,7 @@ namespace ansekai::loops
     void apply_plan(const std::string &owner_id);
 
     // Stop every running loop of a game that was deleted or whose account is held, the developer starts them again later
-    void stop_game(const std::string &game_id);
+    void stop_game(const std::string &game_id, const std::string &reason = "the game is stopped");
 
     // The same for every game of an account
     void stop_games_of(const std::string &owner_id);

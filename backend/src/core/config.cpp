@@ -112,12 +112,27 @@ ansekai::core::Config ansekai::core::load_config()
     config.mail_reply_to = env_or("ANSEKAI_MAIL_REPLY_TO", "");
     config.paddle_environment = env_or("ANSEKAI_PADDLE_ENVIRONMENT", "sandbox");
     config.paddle_api_url = env_or("ANSEKAI_PADDLE_API_URL", "");
-    config.paddle_api_key = env_or("ANSEKAI_PADDLE_API_KEY", "");
-    config.paddle_webhook_secret = env_or("ANSEKAI_PADDLE_WEBHOOK_SECRET", "");
-    config.paddle_client_token = env_or("ANSEKAI_PADDLE_CLIENT_TOKEN", "");
-    config.paddle_prices = env_or("ANSEKAI_PADDLE_PRICES", "");
-    config.paddle_usage_product = env_or("ANSEKAI_PADDLE_USAGE_PRODUCT", "");
+
+    // ANSEKAI_PADDLE_SANDBOX_API_KEY and the like, the settings without the name of an environment are the ones of ANSEKAI_PADDLE_ENVIRONMENT
+    for (auto [name, account] : {std::pair{"SANDBOX", &config.paddle_sandbox}, std::pair{"PRODUCTION", &config.paddle_production}})
+    {
+        bool named = config.paddle_environment == (std::string_view(name) == "SANDBOX" ? "sandbox" : "production");
+        auto read = [&](const std::string &field)
+        {
+            std::string value = env_or(("ANSEKAI_PADDLE_" + std::string(name) + "_" + field).c_str(), "");
+            return value.empty() && named ? env_or(("ANSEKAI_PADDLE_" + field).c_str(), "") : value;
+        };
+
+        account->api_key = read("API_KEY");
+        account->webhook_secret = read("WEBHOOK_SECRET");
+        account->client_token = read("CLIENT_TOKEN");
+        account->prices = read("PRICES");
+        account->usage_product = read("USAGE_PRODUCT");
+    }
     config.billing_usage_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_USAGE_EVERY", "600")));
+    config.billing_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_CHECK_EVERY", "3600")));
+    config.billing_week_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_WEEK", "604800")));
+    config.spend_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_SPEND_CHECK_EVERY", "30")));
 
     if (config.smtp_security != "starttls" && config.smtp_security != "tls" && config.smtp_security != "none")
     {

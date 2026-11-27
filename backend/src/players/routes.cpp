@@ -16,6 +16,7 @@
 #include "ansekai/rooms/rooms.hpp"
 #include "ansekai/storage/routes.hpp"
 #include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/spend.hpp"
 #include "ansekai/webtransport/server.hpp"
 
 #include <nlohmann/json.hpp>
@@ -362,6 +363,12 @@ namespace
         if (!access.sdk_access)
         {
             return error_response(403, "sdk_disabled");
+        }
+
+        // Over its overage limit a game keeps signing players in and keeping their saves, the plan pays for those; what costs waits
+        if (access.module != "auth" && access.module != "data" && ansekai::usage::over_limit(access.game_id))
+        {
+            return error_response(403, "overage_limit");
         }
 
         // Says where the module is, so a client can move there instead of giving up

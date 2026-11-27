@@ -39,6 +39,8 @@ namespace ansekai::site
         std::string peer_transport = "tcp"; // How members call each other: http, tcp or quic
         std::string docs_url = "";          // The docs of this site, empty hides the link of the landing
         std::string heartbeat_url = "";     // An outside service hears this server every minute here, only the admin sees it
+        std::string legal = "{}";           // JSON: name, address, email and country of who sells through this site, the legal pages name it
+        std::string paddle_environment = "";  // sandbox or production as the admin picked it, empty keeps the one of the env file
     };
 
     // Read the settings from the database, it runs at start and after every change

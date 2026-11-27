@@ -214,7 +214,7 @@ namespace
     json user_json(Database &database, const std::string &user_id)
     {
         auto rows = database.query("SELECT id, email, display_name, username, plan, status, "
-                                   "to_char(status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), status_reason FROM users WHERE id = $1",
+                                   "to_char(status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), status_reason, spend_rules::text FROM users WHERE id = $1",
                                    {user_id});
 
         if (rows.empty())
@@ -225,9 +225,10 @@ namespace
         const auto &row = rows.front();
         auto text = [](const ansekai::db::Value &value) { return value ? json(*value) : json(nullptr); };
 
-        // The hold goes along, a node stops the games of a held account by itself
+        // The hold goes along, a node stops the games of a held account by itself; so do the overage limits, a node holds back its games by itself
         return {{"id", *row[0]},         {"email", text(row[1])},       {"displayName", *row[2]}, {"username", text(row[3])},
-                {"plan", std::string(ansekai::auth::find_plan(*row[4])->id)}, {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]}};
+                {"plan", std::string(ansekai::auth::find_plan(*row[4])->id)}, {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]},
+                {"spendRules", json::parse(*row[8])}};
     }
 
     void store_user(Database &database, const json &user)
@@ -236,12 +237,14 @@ namespace
 
         std::string status = user.contains("status") && user["status"].is_string() ? user["status"].get<std::string>() : "active";
 
-        database.query("INSERT INTO users (id, email, display_name, username, plan, status, status_until, status_reason) "
-                       "VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, COALESCE($8, '')) "
+        std::string rules = user.contains("spendRules") && user["spendRules"].is_object() ? user["spendRules"].dump() : "{}";
+
+        database.query("INSERT INTO users (id, email, display_name, username, plan, status, status_until, status_reason, spend_rules) "
+                       "VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, COALESCE($8, ''), $9::jsonb) "
                        "ON CONFLICT (id) DO UPDATE SET email = $2, display_name = $3, username = $4, plan = $5, status = $6, status_until = $7::timestamptz, "
-                       "status_reason = COALESCE($8, '')",
+                       "status_reason = COALESCE($8, ''), spend_rules = $9::jsonb",
                        {text("id"), text("email"), text("displayName"), text("username"), text("plan"),
-                        status == "suspended" || status == "banned" ? status : "active", text("statusUntil"), text("statusReason")});
+                        status == "suspended" || status == "banned" ? status : "active", text("statusUntil"), text("statusReason"), rules});
     }
 
     // The main calls these on a node, each with a ticket for exactly what it does

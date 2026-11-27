@@ -1,6 +1,7 @@
 #include "ansekai/billing/paddle.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
 
@@ -23,8 +24,15 @@ constexpr int64_t kSignatureTolerance = 300; // Seconds, events are taken once b
 
 namespace
 {
-    std::string base_url;
-    std::string api_key;
+    struct Endpoint
+    {
+        std::string base_url;
+        std::string api_key;
+    };
+
+    Endpoint sandbox;
+    Endpoint production;
+    std::string fallback = "sandbox";
 
     std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
     {
@@ -38,10 +46,21 @@ namespace
  */
 void ansekai::billing::paddle::configure(const core::Config &config)
 {
-    base_url = !config.paddle_api_url.empty() ? config.paddle_api_url
-               : config.paddle_environment == "production" ? "https://api.paddle.com"
-                                                           : "https://sandbox-api.paddle.com";
-    api_key = config.paddle_api_key;
+    // The tests give one fake Paddle for both
+    sandbox = {config.paddle_api_url.empty() ? "https://sandbox-api.paddle.com" : config.paddle_api_url, config.paddle_sandbox.api_key};
+    production = {config.paddle_api_url.empty() ? "https://api.paddle.com" : config.paddle_api_url, config.paddle_production.api_key};
+    fallback = config.paddle_environment;
+}
+
+/**
+ * The environment in use
+ */
+std::string ansekai::billing::paddle::environment()
+{
+    // A copy: the settings can be loaded again while this runs
+    std::string picked = ansekai::site::settings()->paddle_environment;
+
+    return picked.empty() ? fallback : picked;
 }
 
 /**
@@ -50,9 +69,10 @@ void ansekai::billing::paddle::configure(const core::Config &config)
 Answer ansekai::billing::paddle::call(std::string_view method, const std::string &path, const json &body)
 {
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    std::string url = base_url + path;
+    const Endpoint &endpoint = environment() == "production" ? production : sandbox;
+    std::string url = endpoint.base_url + path;
     std::string request_body = body.is_null() ? "" : body.dump();
-    std::string authorization = "Authorization: Bearer " + api_key;
+    std::string authorization = "Authorization: Bearer " + endpoint.api_key;
     std::string response;
     curl_slist *headers = nullptr;
 
@@ -137,8 +157,18 @@ std::string ansekai::billing::paddle::problem(const Answer &answer)
 /**
  * Check the signature of a webhook
  */
-bool ansekai::billing::paddle::signed_by_paddle(std::string_view header, std::string_view body, const std::string &secret, int64_t now_seconds)
+bool ansekai::billing::paddle::signed_by_paddle(std::string_view header, std::string_view body, const std::string &secret, int64_t now_seconds, std::string *why)
 {
+    auto refuse = [why](std::string reason)
+    {
+        if (why != nullptr)
+        {
+            *why = std::move(reason);
+        }
+
+        return false;
+    };
+
     std::string_view time;
     std::vector<std::string_view> signatures;
 
@@ -167,14 +197,19 @@ bool ansekai::billing::paddle::signed_by_paddle(std::string_view header, std::st
         header = end == std::string_view::npos ? std::string_view() : header.substr(end + 1);
     }
 
-    if (secret.empty() || time.empty() || time.size() > 12 || signatures.empty() || time.find_first_not_of("0123456789") != std::string_view::npos)
+    if (secret.empty())
     {
-        return false;
+        return refuse("no webhook secret is set");
     }
 
-    if (std::llabs(now_seconds - std::stoll(std::string(time))) > kSignatureTolerance)
+    if (time.empty() || time.size() > 12 || signatures.empty() || time.find_first_not_of("0123456789") != std::string_view::npos)
     {
-        return false;
+        return refuse("the Paddle-Signature header is missing or isn't ts=...;h1=...");
+    }
+
+    if (int64_t away = now_seconds - std::stoll(std::string(time)); std::llabs(away) > kSignatureTolerance)
+    {
+        return refuse("the signature was made " + std::to_string(away) + " seconds away from the clock of this server");
     }
 
     std::string expected = ansekai::auth::hmac_sha256_hex(secret, std::string(time) + ":" + std::string(body));
@@ -187,5 +222,5 @@ bool ansekai::billing::paddle::signed_by_paddle(std::string_view header, std::st
         }
     }
 
-    return false;
+    return refuse("no signature matches: the secret isn't the one of this destination, or the body changed on its way");
 }

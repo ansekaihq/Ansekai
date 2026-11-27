@@ -554,17 +554,24 @@ Meter &ansekai::usage::meter()
 /**
  * What the use of a month that is over cost
  */
-double ansekai::usage::month_dollars(Database &database, const std::string &account, const std::string &month, int64_t included_runs)
+ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const std::string &account, const std::string &month, int64_t included_runs)
 {
+    MonthSpend spend;
     Month used;
+    bool running = *database.query("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')").front()[0] == month;
 
-    // Deleted games too, their use stays on the bill; the meter holds nothing of a month that is over
+    // Deleted games too, their use stays on the bill; the meter only holds the month that runs
     for (const auto &row : database.query("SELECT g.id, " ANSEKAI_MONTH_COLUMNS " FROM games g " ANSEKAI_CLOSED_MONTH_JOINS "WHERE g.owner_id = $1", {account, month + "-01"}))
     {
-        used = used + month_from(row, 1, {});
+        Month game = month_from(row, 1, running ? ansekai::usage::meter().pending(*row[0]) : Traffic{});
+
+        used = used + game;
+        spend.games[*row[0]] = costs_of(game, 0).total();
     }
 
-    return costs_of(used + remote_month(account, month), included_runs).total();
+    spend.total = costs_of(used + remote_month(account, month), included_runs).total();
+
+    return spend;
 }
 
 /**

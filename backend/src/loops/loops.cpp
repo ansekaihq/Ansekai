@@ -13,6 +13,7 @@
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/rooms/rooms.hpp"
 #include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1053,6 +1054,11 @@ namespace
         auto plan = plan_of(database, call.game);
         const auto row = database.query("SELECT running, live_version, tick_rate FROM loops WHERE id = $1", {call.loop}).front();
 
+        if (ansekai::usage::over_limit(call.game))
+        {
+            return error_response(403, "overage_limit");
+        }
+
         if (!row[1])
         {
             return error_response(409, "not_published");
@@ -1285,13 +1291,13 @@ void ansekai::loops::apply_plan(const std::string &owner_id)
 /**
  * Stop every running loop of a game
  */
-void ansekai::loops::stop_game(const std::string &game_id)
+void ansekai::loops::stop_game(const std::string &game_id, const std::string &reason)
 {
     // Rooms run code like loops, a stopped game ends them too
     ansekai::rooms::stop_game(game_id);
 
-    for (const Row &row : ansekai::db::thread_connection().query("UPDATE loops SET running = false, last_error = 'the game is stopped' WHERE game_id = $1 AND running RETURNING id",
-                                                                 {game_id}))
+    for (const Row &row : ansekai::db::thread_connection().query("UPDATE loops SET running = false, last_error = $2 WHERE game_id = $1 AND running RETURNING id",
+                                                                 {game_id, reason}))
     {
         host().stop(*row[0]);
     }

@@ -91,6 +91,7 @@ namespace
                 {"unlimited", settings.unlimited},
                 {"preRegistration", settings.pre_registration},
                 {"docsUrl", settings.docs_url},
+                {"legal", json::parse(settings.legal, nullptr, false)},
                 {"content", json::parse(settings.content, nullptr, false)}};
     }
 
@@ -264,6 +265,41 @@ namespace
         return address;
     }
 
+    // Who sells through this site: the legal pages name it, Paddle wants to see it before it sells
+    Response admin_legal(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string name = text_field(body, "name");
+        std::string address = text_field(body, "address");
+        std::string country = text_field(body, "country");
+        std::string email = text_field(body, "email");
+        std::string normalized = ansekai::auth::normalize_email(email);
+
+        if (name.size() > 200 || address.size() > 500 || country.size() > 80 || (!email.empty() && normalized.empty()))
+        {
+            return error_response(400, "invalid_legal");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        json legal = {{"name", name}, {"address", address}, {"country", country}, {"email", normalized}};
+
+        database.query("UPDATE site_settings SET legal = $1::jsonb", {legal.dump()});
+        ansekai::site::load(database);
+
+        return {.body = json{{"legal", legal}}.dump()};
+    }
+
     Response admin_settings(const Request &request)
     {
         if (!ansekai::site::admin_of(request))
@@ -379,7 +415,7 @@ namespace
 void ansekai::site::load(db::Database &database)
 {
     auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration, "
-                               "peer_transport, docs_url, heartbeat_url FROM site_settings");
+                               "peer_transport, docs_url, heartbeat_url, legal::text, paddle_environment FROM site_settings");
 
     if (rows.empty())
     {
@@ -395,6 +431,8 @@ void ansekai::site::load(db::Database &database)
     loaded->peer_transport = *row[20];
     loaded->docs_url = *row[21];
     loaded->heartbeat_url = *row[22];
+    loaded->legal = *row[23];
+    loaded->paddle_environment = *row[24];
 
     ansekai::network::peers::set_transport(ansekai::network::peers::transport_from(loaded->peer_transport).value_or(ansekai::network::peers::Transport::Http));
 
@@ -519,5 +557,6 @@ void ansekai::site::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/setup", [&config](const Request &request) { return setup(config, request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/state", [](const Request &request) { return admin_state(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/settings", [](const Request &request) { return admin_settings(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/legal", [](const Request &request) { return admin_legal(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/content", [](const Request &request) { return admin_content(request); }, RouteMode::Blocking);
 }

@@ -26,6 +26,7 @@
 #include "ansekai/storage/routes.hpp"
 #include "ansekai/storage/storage.hpp"
 #include "ansekai/http/server.hpp"
+#include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/webtransport/server.hpp"
 
@@ -245,7 +246,8 @@ int main()
         });
 
         // Every server tells what the accounts keep on it and learns what they keep elsewhere
-        std::jthread usage_sharing([](std::stop_token stop) { ansekai::usage::share(stop); });
+        // and holds back its games that used what their overage limits allow
+        std::jthread usage_sharing([&config](std::stop_token stop) { ansekai::usage::share(stop, std::chrono::seconds(config.spend_check_seconds)); });
 
         // The main finishes games whose home didn't answer at once
         std::jthread network_jobs([](std::stop_token stop) { ansekai::network::homes::run(stop); });

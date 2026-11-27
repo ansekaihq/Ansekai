@@ -12,6 +12,7 @@
 #include "ansekai/plugins/vm.hpp"
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -272,6 +273,12 @@ namespace
 
     void run_later(std::string game_id, Target target, std::string kind, std::string name, json params, std::optional<std::string> player)
     {
+        // Jobs and hooks cost like calls, a game over its overage limit skips them
+        if (ansekai::usage::over_limit(game_id))
+        {
+            return;
+        }
+
         // A full queue loses this run, a flood of sign ins must not grow it forever
         bool accepted = background().submit([game_id = std::move(game_id), target = std::move(target), kind = std::move(kind), name = std::move(name), params = std::move(params), player = std::move(player)]
         {

@@ -30,6 +30,8 @@ namespace ansekai::mail
         inline constexpr const char *kGameDeleted = "game_deleted";
         inline constexpr const char *kSecurityChanged = "security_changed";  // How players of a game sign in or keep their tokens
         inline constexpr const char *kPlanChanged = "plan_changed";
+        inline constexpr const char *kPaymentsChanged = "payments_changed";
+        inline constexpr const char *kOverageLimit = "overage_limit"; // A game or the account used what its overage limit allows // The admin moved payments between the sandbox and production
         inline constexpr const char *kAccountHeld = "account_held";
         inline constexpr const char *kAccountReleased = "account_released";
     } // namespace templates

@@ -75,6 +75,14 @@ def test_site():
     me = lambda cookie=admin: json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
     check(me()["email"] in ("", None), "the email waits for its code")
 
+    # Payments only move between the sandbox and production for an admin whose email hears of it
+    def payments(environment=None):
+        status, _, text = call("POST" if environment else "GET", "/api/admin/payments", {"environment": environment} if environment else None, cookie=admin,
+                               extra={"X-Ansekai-Admin": path})
+        return status, json.loads(text) if text else {}
+
+    check(payments("production")[1].get("error") == "admin_email_required", "an admin without an email can't move payments")
+
     def email_code(body, cookie=admin):
         status, _, text = call("POST", "/api/account/email/code", body, cookie=cookie)
         return status, json.loads(text) if text else {}
@@ -100,6 +108,25 @@ def test_site():
     ticket = json.loads(text)["code"]["ticket"]
     code = new_code("new@ansekai.test", "email_code", before + 1)
     check(email_code({"ticket": ticket, "code": code})[0] == 200 and me()["email"] == "new@ansekai.test", "the admin moves to a new email")
+
+    status, body = payments()
+    check(status == 200 and body == {"environment": "sandbox", "sandbox": True, "production": True, "adminEmail": True}, f"the admin sees where payments run, got {body}")
+    check(payments("moon")[0] == 400 and call("GET", "/api/admin/payments", cookie=admin)[0] == 404, "a known environment, on the admin side only")
+
+    # A subscription of the sandbox gives no plan in production, back in the sandbox it does again
+    buyer = sql_count("SELECT u.id FROM users u JOIN billing_subscriptions s ON s.user_id = u.id WHERE s.status = 'active' AND u.plan = 'studio' LIMIT 1")
+    mails_before = len(code_mails("new@ansekai.test", "payments_changed"))
+    status, body = payments("production")
+    check(status == 200 and body["environment"] == "production", f"payments move to production, got {status} {body}")
+    check(mail_to("new@ansekai.test", "payments_changed") is not None and len(code_mails("new@ansekai.test", "payments_changed")) == mails_before + 1, "and the admin is told")
+
+    if buyer:
+        check(sql_count(f"SELECT plan FROM users WHERE id = '{buyer}'") == "solo", "a subscription of the sandbox gives nothing in production")
+
+    check(payments("sandbox")[1]["environment"] == "sandbox", "and back to the sandbox")
+
+    if buyer:
+        check(sql_count(f"SELECT plan FROM users WHERE id = '{buyer}'") == "studio", "where the subscription gives its plan again")
 
     status, body = site()
     check(body["setup"] is True and body["language"] == "tr" and body["public"] is False and body["landing"] is False, "the choices of the setup")

@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/billing/billing.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
@@ -204,6 +205,7 @@ namespace
         }
 
         ansekai::loops::apply_plan(user);
+        ansekai::billing::refresh_limits(database, user);
         ansekai::network::homes::push_user(database, user);
 
         std::string plan = body["plan"].get<std::string>();

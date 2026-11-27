@@ -4,6 +4,7 @@
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/usage/spend.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -280,8 +281,10 @@ int64_t ansekai::usage::last_shared()
 /**
  * Tell and learn, until the stop
  */
-void ansekai::usage::share(std::stop_token stop)
+void ansekai::usage::share(std::stop_token stop, std::chrono::seconds spend_every)
 {
+    auto limits_checked = Clock::time_point{};
+
     std::mutex wait_mutex;
     std::condition_variable_any wake;
     std::map<std::string, AccountBytes> written;
@@ -321,6 +324,21 @@ void ansekai::usage::share(std::stop_token stop)
         catch (const std::exception &error)
         {
             std::cerr << "sharing usage failed: " << error.what() << std::endl;
+        }
+
+        // A server outside a network checks its limits too, with what it counts alone
+        if (Clock::now() - limits_checked >= spend_every)
+        {
+            try
+            {
+                ansekai::usage::check_limits(ansekai::db::thread_connection());
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "checking the overage limits failed: " << error.what() << std::endl;
+            }
+
+            limits_checked = Clock::now();
         }
 
         std::unique_lock lock(wait_mutex);

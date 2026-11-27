@@ -9,6 +9,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/homes.hpp"
+#include "ansekai/site/legal.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <nlohmann/json.hpp>
@@ -142,6 +143,12 @@ namespace
             return error_response(400, "invalid_name");
         }
 
+        // The box of the terms and the privacy policy is ticked or there is no account, the browser can't leave it out
+        if (!ansekai::site::accepted_terms(body))
+        {
+            return error_response(400, "terms_required");
+        }
+
         if (name.empty())
         {
             name = email.substr(0, email.find('@'));
@@ -190,9 +197,10 @@ namespace
 
         const auto &waiting = result.ticket;
 
-        // With pre-registration on the admin lets every new account in by hand
+        // With pre-registration on the admin lets every new account in by hand, the terms were accepted all the same
         if (ansekai::site::settings()->pre_registration)
         {
+            ansekai::site::record_acceptance(database, "", waiting.email, "sign_up", "pre-registration", request.peer);
             return ansekai::site::pre_register(database, waiting.email, waiting.display_name, waiting.password_hash);
         }
 
@@ -202,6 +210,8 @@ namespace
         {
             return error_response(409, "email_taken");
         }
+
+        ansekai::site::record_acceptance(database, user->id, user->email, "sign_up", "", request.peer);
 
         ansekai::mail::send(database, user->email, ansekai::mail::templates::kWelcome, {{"name", user->display_name}});
 
@@ -572,9 +582,17 @@ namespace
             return failed(ansekai::site::pre_register_google(database, profile->id, email, name) == "rejected" ? "pre_registration_rejected" : "pre_registration_pending");
         }
 
+        bool known = !database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty();
+
         if (ansekai::auth::google_user(database, profile->id, email, name, user) == ansekai::auth::GoogleLogin::EmailTaken)
         {
             return failed("email_taken");
+        }
+
+        // The button of Google says that going on accepts the terms, a first sign in is the sign up
+        if (!known)
+        {
+            ansekai::site::record_acceptance(database, user.id, user.email, "sign_up", "google", request.peer);
         }
 
         if (user.hold == "banned")

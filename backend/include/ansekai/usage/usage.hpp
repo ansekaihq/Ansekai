@@ -3,7 +3,9 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/http/router.hpp"
 
+#include <chrono>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <stop_token>
 #include <string>
@@ -81,9 +83,15 @@ namespace ansekai::usage
     // Get the meter of this process
     Meter &meter();
 
-    // The use of an account in a month that is over, in dollars: the sum the panel estimated during it, now with what really happened
-    // The month is like 2026-11, games on other servers count with what they told ScyllaDB
-    double month_dollars(db::Database &database, const std::string &account, const std::string &month, int64_t included_runs);
+    // The use of an account in a month, in dollars
+    struct MonthSpend
+    {
+        double total = 0;                     // Every game on every server, deleted ones too
+        std::map<std::string, double> games; // Games of this server, what each used without the runs the plan includes, to share the overage by
+    };
+
+    // The month is like 2026-11, games on other servers count with what they told ScyllaDB, the month that runs with what is still in the meter
+    MonthSpend month_spend(db::Database &database, const std::string &account, const std::string &month, int64_t included_runs);
 
     // Does a write fit the plan, it runs after the write inside its transaction, a write that makes things smaller always fits
     bool fits_plan(db::Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes);
@@ -114,7 +122,8 @@ namespace ansekai::usage
     AccountBytes account_totals(db::Database &database, const std::string &user_id);
 
     // Tell the network what the accounts keep here and learn what they keep elsewhere, on the current thread until the stop
-    void share(std::stop_token stop);
+    // Every spend_every it also compares the use of the games here with their overage limits
+    void share(std::stop_token stop, std::chrono::seconds spend_every);
 
     // When a round of sharing last went through, milliseconds since 1970, 0 when none did yet
     int64_t last_shared();

@@ -19,7 +19,10 @@ namespace ansekai::billing::paddle
 
     void configure(const core::Config &config);
 
-    // Call the API with the key of this server, a body only goes with POST and PATCH
+    // sandbox or production: what the admin picked, or the one of the env file before that
+    std::string environment();
+
+    // Call the API of the environment in use with its key, a body only goes with POST and PATCH
     Answer call(std::string_view method, const std::string &path, const nlohmann::json &body = nullptr);
 
     // The words of an answer that failed, for the log and the people who look at it
@@ -27,5 +30,6 @@ namespace ansekai::billing::paddle
 
     // Did Paddle send this body: the Paddle-Signature header holds a time and HMAC-SHA256 of the time, a colon and the raw body
     // A signature older than the tolerance is refused, a copy of an old event can't come back later
-    bool signed_by_paddle(std::string_view header, std::string_view body, const std::string &secret, int64_t now_seconds);
+    // why tells a refusal for the log, never anything of the secret
+    bool signed_by_paddle(std::string_view header, std::string_view body, const std::string &secret, int64_t now_seconds, std::string *why = nullptr);
 } // namespace ansekai::billing::paddle

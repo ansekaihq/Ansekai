@@ -332,7 +332,8 @@ def with_code(path, body, kind, extra=None, base=BASE):
 
 
 def sign_up(body, extra=None, base=BASE):
-    return with_code("/api/auth/register", body, "sign_up_code", extra, base)
+    # The panel ticks the box of the terms, a test that leaves it out says so
+    return with_code("/api/auth/register", {"acceptTerms": True, **body}, "sign_up_code", extra, base)
 
 
 def sign_in(body, extra=None, base=BASE):

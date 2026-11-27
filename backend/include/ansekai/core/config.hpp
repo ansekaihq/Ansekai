@@ -48,14 +48,25 @@ namespace ansekai::core
         std::string smtp_password;
         std::string mail_from;       // Like Ansekai <no-reply@ansekai.app>
         std::string mail_reply_to;   // Where answers go, empty leaves them at the sender
-        std::string paddle_environment;    // sandbox or production
+        std::string paddle_environment;    // The one in use until the admin picks one on the admin side: sandbox or production
         std::string paddle_api_url;        // Empty means the API of the environment, the tests give a fake one
-        std::string paddle_api_key;        // Empty turns payments off
-        std::string paddle_webhook_secret; // Of the notification destination that calls /api/billing/paddle
-        std::string paddle_client_token;   // For Paddle.js in the browser, it can only open checkouts
-        std::string paddle_prices;         // plan:interval:price_id split by commas, like studio:month:pri_01...
-        std::string paddle_usage_product;  // The product that the use above a plan is charged under
+
+        // One Paddle account of each environment, sandbox to try and production to sell, the admin switches between them
+        struct PaddleAccount
+        {
+            std::string api_key;        // Empty leaves this environment off
+            std::string webhook_secret; // Of the notification destination that calls /api/billing/paddle
+            std::string client_token;   // For Paddle.js in the browser, it can only open checkouts
+            std::string prices;         // plan:interval:price_id split by commas, like studio:month:pri_01...
+            std::string usage_product;  // The product that the use above a plan is charged under
+        };
+
+        PaddleAccount paddle_sandbox;
+        PaddleAccount paddle_production;
         int billing_usage_seconds = 600;   // How often the main looks for a month to charge, the tests can't wait ten minutes
+        int billing_check_seconds = 3600;
+        int billing_week_seconds = 7 * 24 * 3600; // How often the use above a plan is charged, the tests make a week short
+        int spend_check_seconds = 30;             // How often every server compares the use of its games with their overage limits  // How often it asks Paddle itself: notifications that never arrived, subscriptions past their period
     };
 
     // Read KEY=VALUE lines to the environment, real values of the process win, a missing file is fine

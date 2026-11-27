@@ -705,6 +705,7 @@ namespace
         }
 
         ansekai::loops::apply_plan(user->id);
+        ansekai::billing::refresh_limits(ansekai::db::thread_connection(), user->id);
         ansekai::network::homes::push_user(ansekai::db::thread_connection(), user->id);
         ansekai::mail::send_to_user(ansekai::db::thread_connection(), user->id, ansekai::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
 

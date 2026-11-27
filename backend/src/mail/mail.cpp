@@ -190,6 +190,32 @@ namespace
 
             content.link = dashboard;
         }
+        else if (template_name == ansekai::mail::templates::kOverageLimit)
+        {
+            std::string game = text_of(values, "game");
+
+            content.subject = tr ? "Aşım limitine ulaşıldı" : "An overage limit was reached";
+            content.title = game.empty() ? (tr ? "Hesabın aşım limitine ulaştı" : "Your account reached its overage limit")
+                                         : (tr ? game + " aşım limitine ulaştı" : game + " reached its overage limit");
+            content.lines.push_back(tr ? "Ücretli kullanım ay sonuna kadar duruyor: eklentiler, döngüler, odalar, Realtime Database, önbellek ve dosya indirmeleri. Giriş ve Player Data çalışmaya devam ediyor."
+                                       : "Use that costs stops until the month ends: plugins, loops, rooms, the Realtime Database, the cache and file downloads. Sign in and Player Data go on.");
+            content.lines.push_back(tr ? "Devam etmesi için limitini ayarlardan yükseltebilirsin; döngüleri sonra yeniden başlat."
+                                       : "Raise the limit in the settings to go on, then start the loops again.");
+            content.button = tr ? "Panele git" : "Open the panel";
+            content.link = dashboard;
+        }
+        else if (template_name == ansekai::mail::templates::kPaymentsChanged)
+        {
+            bool live = text_of(values, "environment") == "production";
+
+            content.subject = tr ? (live ? "Ödemeler canlı ortamda" : "Ödemeler test ortamında") : (live ? "Payments are live" : "Payments are in the sandbox");
+            content.title = content.subject;
+            content.lines.push_back(tr ? (live ? "Bu siteden yapılan satın alımlar artık gerçek kartlardan para çekiyor." : "Satın alımlar artık Paddle'ın test ortamında, gerçek para çekilmiyor.")
+                                       : (live ? "Purchases on this site charge real cards from now on." : "Purchases run in the sandbox of Paddle from now on, no real money moves."));
+            content.facts = {{tr ? "Zaman" : "When", text_of(values, "time") + " UTC"}, {tr ? "Adres" : "Address", text_of(values, "address")}};
+            content.note = tr ? "Bunu sen yapmadıysan hemen admin şifresini değiştir ve ortamı geri al."
+                              : "If this wasn't you, change the password of the admin right away and switch it back.";
+        }
         else if (template_name == ansekai::mail::templates::kSignedIn)
         {
             content.subject = tr ? "Hesabına giriş yapıldı" : "New sign in to your account";
