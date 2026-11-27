@@ -78,6 +78,15 @@
   font-size: 0.92rem;
 }
 
+.struck {
+  margin-right: 0.5rem;
+  color: var(--ink-soft);
+  font-size: 0.55em;
+  font-weight: 600;
+  text-decoration-thickness: 3px;
+  vertical-align: 0.4em;
+}
+
 .perks {
   display: grid;
   flex: 1;
@@ -195,22 +204,8 @@
     color 220ms ease;
 }
 
-.intervals button small {
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, #118150 14%, transparent);
-  color: #118150;
-  font-family: var(--body);
-  font-size: 0.75rem;
-}
-
 .intervals .picked {
   background: var(--ink);
-  color: #fff;
-}
-
-.intervals .picked small {
-  background: rgba(255, 255, 255, 0.16);
   color: #fff;
 }
 

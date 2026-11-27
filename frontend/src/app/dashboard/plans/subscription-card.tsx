@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { dayText, everyText, planName, priceText, type Subscription, type UsageCharge } from "@/lib/billing";
+import { dayText, everyText, planName, priceText, type Offers, type Subscription, type UsageCharge } from "@/lib/billing";
 
 import styles from "./plans.module.css";
 
@@ -21,7 +21,7 @@ function monthText(month: string) {
 }
 
 // The subscription of the account: what it pays, when it renews or ends, and the door to Paddle for the card and the invoices
-export function SubscriptionCard({ subscription, charges }: { subscription: Subscription | null; charges: UsageCharge[] }) {
+export function SubscriptionCard({ subscription, charges, offers }: { subscription: Subscription | null; charges: UsageCharge[]; offers: Offers | null }) {
   const router = useRouter();
   const [pending, setPending] = useState<"" | "portal" | "cancel" | "resume">("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -67,8 +67,10 @@ export function SubscriptionCard({ subscription, charges }: { subscription: Subs
                 {subscription.cancelAt
                   ? `Ends on ${dayText(subscription.cancelAt)}, then your account moves to Solo.`
                   : subscription.paidPlan
-                    ? `${planName(subscription.paidPlan)} until ${dayText(subscription.paidUntil)}, then ${planName(subscription.plan)} at ${priceText(subscription.plan, subscription.interval)} ${everyText(subscription.interval)}.`
-                    : `${priceText(subscription.plan, subscription.interval)} ${everyText(subscription.interval)}, renews on ${dayText(subscription.periodEndsAt)}.`}
+                    ? `${planName(subscription.paidPlan)} until ${dayText(subscription.paidUntil)}, then ${planName(subscription.plan)} at ${priceText(subscription.plan, subscription.interval, offers)} ${everyText(subscription.interval)}.`
+                    : subscription.status === "trialing"
+                      ? `Free trial until ${dayText(subscription.periodEndsAt)}, then ${priceText(subscription.plan, subscription.interval, offers)} ${everyText(subscription.interval)}.`
+                      : `${priceText(subscription.plan, subscription.interval, offers)} ${everyText(subscription.interval)}, renews on ${dayText(subscription.periodEndsAt)}.`}
               </p>
             </div>
 

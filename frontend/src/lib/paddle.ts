@@ -1,12 +1,26 @@
 // Paddle.js, the checkout of Paddle in the page: it takes the card, so no card ever reaches this site or the backend
 // It loads from the CDN of Paddle only, as Paddle asks, and initializes once for the page
 
-type PaddleEvent = { name?: string; data?: unknown };
+// What the checkout tells the page: the totals of checkout.loaded and checkout.updated, in the units of the currency
+export type CheckoutTotals = { subtotal: number; tax: number; total: number };
+
+export type PaddleEvent = {
+  name?: string;
+  data?: { currency_code?: string; totals?: CheckoutTotals; recurring_totals?: CheckoutTotals; items?: { trial_period?: { interval: string; frequency: number } | null }[] };
+};
+
+// The customer is made by the backend, the page gives its country and postal code so Paddle opens straight at the payment
+export type CheckoutOptions = {
+  items: { priceId: string; quantity: number }[];
+  customer: { id: string; address: { countryCode: string; postalCode?: string } };
+  customData: Record<string, string>;
+  settings: Record<string, string | boolean>;
+};
 
 type Paddle = {
   Environment: { set(environment: "sandbox" | "production"): void };
   Initialize(options: { token: string; eventCallback?: (event: PaddleEvent) => void }): void;
-  Checkout: { open(options: { transactionId: string; settings?: Record<string, string | boolean> }): void; close(): void };
+  Checkout: { open(options: CheckoutOptions): void; close(): void };
 };
 
 declare global {

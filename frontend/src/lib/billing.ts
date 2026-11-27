@@ -15,6 +15,11 @@ export type Subscription = {
   paidUntil: string | null;
 };
 
+// What Paddle sells a plan for now, read from Paddle by the backend: the site never tells another price than the checkout
+export type Offer = { cents: number; currency: string; trial: { interval: "day" | "week" | "month" | "year"; frequency: number } | null };
+
+export type Offers = Partial<Record<PlanId, Partial<Record<Interval, Offer>>>>;
+
 export type UsageCharge = { month: string; cents: number; status: "charged" | "carried" | "waiting" | "failed" | "uncollectible" | "moved" };
 
 export type Billing =
@@ -24,6 +29,7 @@ export type Billing =
       environment: "sandbox" | "production";
       clientToken: string;
       intervals: Partial<Record<PlanId, Interval[]>>;
+      offers: Offers | null; // Null while Paddle couldn't be reached, the prices of the site show then
       subscription: Subscription | null;
       charges: UsageCharge[];
     };
@@ -37,8 +43,31 @@ export function dollarsOf(plan: PlanId, interval: Interval = "month") {
   return interval === "year" ? monthly * monthsInYear : monthly;
 }
 
-export function priceText(plan: PlanId, interval: Interval) {
-  return `$${dollarsOf(plan, interval).toLocaleString("en-US")}`;
+export function money(amount: number, currency = "USD") {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: amount % 1 === 0 ? 0 : 2 }).format(amount);
+}
+
+// The price of Paddle when it is known, the one of the site before that
+export function priceText(plan: PlanId, interval: Interval, offers?: Offers | null) {
+  const offer = offers?.[plan]?.[interval];
+
+  return offer ? money(offer.cents / 100, offer.currency) : `$${dollarsOf(plan, interval).toLocaleString("en-US")}`;
+}
+
+// What a year would cost month by month, struck through beside the price of the year
+export function twelveMonthsText(plan: PlanId, offers?: Offers | null) {
+  const monthly = offers?.[plan]?.month;
+
+  return monthly ? money((monthly.cents * 12) / 100, monthly.currency) : money(dollarsOf(plan, "month") * 12);
+}
+
+// How long a trial lasts: for 14 days, for 1 month
+export function trialText(trial: Offer["trial"]) {
+  if (!trial) {
+    return "";
+  }
+
+  return `for ${trial.frequency} ${trial.interval}${trial.frequency === 1 ? "" : "s"}`;
 }
 
 export function everyText(interval: Interval) {

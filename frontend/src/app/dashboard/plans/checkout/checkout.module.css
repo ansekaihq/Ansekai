@@ -50,6 +50,14 @@
   margin-top: 1.5rem;
 }
 
+.struck {
+  margin-right: 0.45rem;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.6em;
+  text-decoration-thickness: 3px;
+}
+
+
 /* Paddle.js puts its checkout in here, it grows with the steps of the payment */
 .paddle {
   min-height: 450px;

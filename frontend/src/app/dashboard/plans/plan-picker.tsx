@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { everyText, monthsInYear, priceText, type Interval, type Subscription } from "@/lib/billing";
+import { everyText, money, priceText, trialText, twelveMonthsText, type Interval, type Offers, type Subscription } from "@/lib/billing";
 import { plans, type PlanId } from "@/lib/site-data";
 
 import styles from "./plans.module.css";
@@ -12,10 +12,11 @@ type PlanPickerProps = {
   current: PlanId;
   subscription: Subscription | null;
   yearly: boolean; // Paddle sells years too
+  offers: Offers | null; // Prices and trials as Paddle sells them
 };
 
 // Every change goes through the payment page, a plan never changes with one click
-export function PlanPicker({ current, subscription, yearly }: PlanPickerProps) {
+export function PlanPicker({ current, subscription, yearly, offers }: PlanPickerProps) {
   const [interval, pickInterval] = useState<Interval>(subscription?.interval ?? "month");
   const currentIndex = plans.findIndex((plan) => plan.id === current);
 
@@ -26,7 +27,6 @@ export function PlanPicker({ current, subscription, yearly }: PlanPickerProps) {
           {(["month", "year"] as const).map((option) => (
             <button key={option} type="button" role="radio" aria-checked={interval === option} className={interval === option ? styles.picked : ""} onClick={() => pickInterval(option)}>
               {option === "month" ? "Monthly" : "Yearly"}
-              {option === "year" && <small>{12 - monthsInYear} months free</small>}
             </button>
           ))}
         </div>
@@ -36,6 +36,8 @@ export function PlanPicker({ current, subscription, yearly }: PlanPickerProps) {
         {plans.map((plan, index) => {
           const free = plan.id === "solo";
           const active = plan.id === current && (free || !subscription || subscription.interval === interval);
+          // A trial is for a first subscription, a running one changes without one
+          const trial = free || subscription ? "" : trialText(offers?.[plan.id]?.[interval]?.trial ?? null);
           const otherInterval = plan.id === current && !active;
           const label = active
             ? "Your plan"
@@ -51,8 +53,12 @@ export function PlanPicker({ current, subscription, yearly }: PlanPickerProps) {
                 {plan.name}
                 {plan.id === current && <span>Current plan</span>}
               </h2>
-              <p className={styles.price}>{free ? plan.price : priceText(plan.id, interval)}</p>
-              <p className={styles.note}>{free ? plan.note : everyText(interval)}</p>
+              {/* A trial strikes the price through: nothing for its time, the price after it */}
+              <p className={styles.price}>
+                {!free && (trial || interval === "year") && <s className={styles.struck}>{trial ? priceText(plan.id, interval, offers) : twelveMonthsText(plan.id, offers)}</s>}
+                {free ? plan.price : trial ? money(0, offers?.[plan.id]?.[interval]?.currency) : priceText(plan.id, interval, offers)}
+              </p>
+              <p className={styles.note}>{free ? plan.note : trial ? `${trial}, then ${priceText(plan.id, interval, offers)} ${everyText(interval)}` : everyText(interval)}</p>
 
               <ul className={styles.perks}>
                 {plan.perks.map((perk) => (
