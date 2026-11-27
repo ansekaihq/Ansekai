@@ -57,26 +57,34 @@ A port another program holds stops the run before it builds anything, with the o
 
 ## Payments
 
-Plans are sold through Paddle, which takes the cards, handles the taxes and sends the invoices. Without its settings payments stay off and the admin gives plans by hand. Try everything on a sandbox account of Paddle first, then do the same steps on the live one.
+Plans are sold through Paddle, which takes the cards, handles the taxes and sends the invoices. Without its settings payments stay off and the admin gives plans by hand. Paddle has two separate accounts: the sandbox, to try with test cards, and production, to sell. Do the steps below on each, both stay in the env file and the admin side switches between them.
 
 1. **Products and prices.** In Paddle, Catalog > Products: a product for Studio and one for Live, each with a monthly and a yearly recurring price in USD. The site shows $49 and $299 a month and ten months for a year, $490 and $2,990, so the prices of Paddle should match. One more product, named Usage, without a price: the use above a plan is charged under it with a price made for each month.
-2. **Keys.** Developer Tools > Authentication: an API key with the permissions to write customers, transactions, subscriptions and customer portal sessions, and a client side token for the checkout in the browser.
-3. **Webhook.** Developer Tools > Notifications: a destination at `https://your.domain/api/billing/paddle` with every `subscription.*` event. Its secret key goes in the settings.
+2. **Keys.** Developer Tools > Authentication: an API key with the permissions to read and write customers, transactions, subscriptions, notifications and customer portal sessions and to read prices, and a client side token for the checkout in the browser.
+3. **Webhook.** Developer Tools > Notifications: a destination at `https://your.domain/api/billing/paddle` with every `subscription.*` event. Its secret key, the long one that starts with `pdl_ntfset_`, goes in the settings; the id of the destination is shorter and doesn't work.
 4. **Domain.** Checkout settings: approve the domain of the site, Paddle only opens its checkout on approved domains.
-5. **Settings.** In `/etc/ansekai/ansekai.env`, then `systemctl restart ansekai`:
+5. **Settings.** In `/etc/ansekai/ansekai.env`, then `systemctl restart ansekai`. Write each value alone on its line, a comment after it would become part of it:
 
 ```sh
-ANSEKAI_PADDLE_ENVIRONMENT=sandbox          # production for the live account
-ANSEKAI_PADDLE_API_KEY=pdl_sdbx_apikey_...
-ANSEKAI_PADDLE_WEBHOOK_SECRET=ntfset_...         # the secret key of the destination, as the panel shows it
-ANSEKAI_PADDLE_CLIENT_TOKEN=test_...
-ANSEKAI_PADDLE_PRICES=studio:month:pri_...,studio:year:pri_...,live:month:pri_...,live:year:pri_...
-ANSEKAI_PADDLE_USAGE_PRODUCT=pro_...
+ANSEKAI_PADDLE_SANDBOX_API_KEY=pdl_sdbx_apikey_...
+ANSEKAI_PADDLE_SANDBOX_WEBHOOK_SECRET=pdl_ntfset_...
+ANSEKAI_PADDLE_SANDBOX_CLIENT_TOKEN=test_...
+ANSEKAI_PADDLE_SANDBOX_PRICES=studio:month:pri_...,studio:year:pri_...,live:month:pri_...,live:year:pri_...
+ANSEKAI_PADDLE_SANDBOX_USAGE_PRODUCT=pro_...
+ANSEKAI_PADDLE_PRODUCTION_API_KEY=pdl_live_apikey_...
+ANSEKAI_PADDLE_PRODUCTION_WEBHOOK_SECRET=pdl_ntfset_...
+ANSEKAI_PADDLE_PRODUCTION_CLIENT_TOKEN=live_...
+ANSEKAI_PADDLE_PRODUCTION_PRICES=studio:month:pri_...,studio:year:pri_...,live:month:pri_...,live:year:pri_...
+ANSEKAI_PADDLE_PRODUCTION_USAGE_PRODUCT=pro_...
 ```
 
-`install.sh` writes this file only on the first run, a server installed before keeps its own: add the lines by hand.
+`install.sh` writes this file only on the first run, a server installed before keeps its own: add the lines by hand. The settings without `SANDBOX_` or `PRODUCTION_` still work, as the ones of `ANSEKAI_PADDLE_ENVIRONMENT`.
 
-A subscription moves the account to its plan as soon as Paddle tells the webhook. A cheaper plan or a cancel waits for the end of the period that was paid for, a payment that fails keeps the plan while Paddle tries again and a subscription that Paddle cancels moves the account to Solo. On the first days of a month the main charges the use above the plan of the month before, an amount under one dollar waits for the next month.
+6. **Switch.** The Setup page of the admin side shows which environment runs and moves payments to the other. Only an admin with a confirmed email can, and that email gets a mail at every switch. A subscription only gives its plan while its own environment runs, one bought with a test card never gives a plan in production.
+
+A subscription moves the account to its plan as soon as Paddle tells the webhook. A running subscription keeps its plan, a cancel waits for the end of the period that was paid for, a payment that fails keeps the plan while Paddle tries again and a subscription that Paddle cancels moves the account to Solo. Every plan includes some use a month, $2, $20 and $75; above it only what the developer allows in the overage limits of the account and of each game, nothing by default. The main charges that use every week once it passes a dollar, and before a cancel. Every server stops what costs in a game that reached its limit, sign in and Player Data go on.
+
+The main doesn't rely on the webhook alone. Every hour it sends again the notifications Paddle gave up on, a few times each, and asks Paddle itself about a subscription whose period ended a day ago without news.
 
 ## Taking it off
 
