@@ -44,6 +44,7 @@ namespace paddle = ansekai::billing::paddle;
  */
 constexpr int64_t kMinimumCents = 100; // Less waits for the next month, a charge of a few cents costs more than it brings
 constexpr int kMaxChargeAttempts = 6;
+constexpr std::chrono::minutes kOffersFor(10); // Prices and trials are read from Paddle, a change there shows on the site after this
 constexpr std::chrono::seconds kRunEvery(5);
 constexpr std::array<std::string_view, 12> kMonthNames = {"January", "February", "March", "April", "May", "June",
                                                           "July", "August", "September", "October", "November", "December"};
@@ -75,6 +76,11 @@ namespace
     };
 
     Settings settings;
+
+    // What Paddle sells each price for now: its amount, currency and free trial, read from Paddle so the site never tells another price
+    std::mutex offers_mutex;
+    json offers = nullptr;
+    std::chrono::steady_clock::time_point offers_until;
 
     // A subscription of an account as this server keeps it
     struct Subscription
@@ -453,6 +459,46 @@ namespace
         return Choice{*user, price};
     }
 
+    // The prices of Paddle, read again after a while; the last ones stay while Paddle can't be reached
+    json current_offers()
+    {
+        std::scoped_lock lock(offers_mutex);
+
+        if (!offers.is_null() && std::chrono::steady_clock::now() < offers_until)
+        {
+            return offers;
+        }
+
+        json read = json::object();
+
+        for (const auto &price : settings.prices)
+        {
+            auto answer = paddle::call("GET", "/prices/" + price.id);
+
+            if (answer.status != 200)
+            {
+                offers_until = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+                return offers;
+            }
+
+            const json unit = answer.body.value("unit_price", json::object());
+            const json trial = answer.body.value("trial_period", json(nullptr));
+            json offer = {{"cents", std::stoll(text(unit, "amount").empty() ? "0" : text(unit, "amount"))}, {"currency", text(unit, "currency_code")}, {"trial", nullptr}};
+
+            if (trial.is_object() && trial.value("frequency", 0) > 0)
+            {
+                offer["trial"] = {{"interval", text(trial, "interval")}, {"frequency", trial.value("frequency", 0)}};
+            }
+
+            read[price.plan][price.interval] = offer;
+        }
+
+        offers = read;
+        offers_until = std::chrono::steady_clock::now() + kOffersFor;
+
+        return offers;
+    }
+
     Response state(const Request &request)
     {
         auto user = ansekai::auth::request_user(request);
@@ -486,13 +532,14 @@ namespace
                              {"environment", settings.environment},
                              {"clientToken", settings.client_token},
                              {"intervals", intervals},
+                             {"offers", current_offers()},
                              {"subscription", subscription ? subscription_json(*subscription) : json(nullptr)},
                              {"charges", charges}}
                             .dump()};
     }
 
-    // A first subscription: Paddle gets a transaction of the price for the customer of the account, Paddle.js opens its checkout
-    // The account travels with it, a browser can't buy a plan for another one
+    // A first subscription: the customer of the account is made here, Paddle.js opens its checkout with it and the price
+    // The webhook places the subscription by that customer, whatever the browser sends along
     Response checkout(const Request &request)
     {
         auto choice = read_choice(request);
@@ -523,15 +570,7 @@ namespace
             return error_response(502, "paddle_error");
         }
 
-        auto made = paddle::call("POST", "/transactions",
-                                 {{"items", json::array({{{"price_id", price->id}, {"quantity", 1}}})}, {"customer_id", *customer}, {"custom_data", {{"user_id", user.id}}}});
-
-        if (made.status != 201 && made.status != 200)
-        {
-            return paddle_failed(made);
-        }
-
-        return {.body = json{{"transactionId", text(made.body, "id")}}.dump()};
+        return {.body = json{{"customerId", *customer}, {"priceId", price->id}, {"userId", user.id}}.dump()};
     }
 
     // Another plan or interval on a running subscription

@@ -16,6 +16,8 @@ from harness import *  # noqa: F401,F403
 
 WEBHOOK_SECRET = "pdl_ntfset_test_secret"
 PRICES = {("studio", "month"): "pri_studio_month", ("studio", "year"): "pri_studio_year", ("live", "month"): "pri_live_month", ("live", "year"): "pri_live_year"}
+# What Paddle sells them for, Studio a month comes with two free weeks
+AMOUNTS = {"pri_studio_month": "4900", "pri_studio_year": "49000", "pri_live_month": "29900", "pri_live_year": "299000"}
 USAGE_PRODUCT = "pro_usage"
 
 # What the server asked the Paddle of the tests, the tests read it back
@@ -76,6 +78,11 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
         if url.path == "/customers":
             email = urllib.parse.parse_qs(url.query).get("email", [""])[0]
             return self.answer(200, [{"id": customer, "email": email} for customer, known in paddle["customers"].items() if known == email])
+
+        if url.path.startswith("/prices/") and url.path.split("/")[2] in AMOUNTS:
+            price = url.path.split("/")[2]
+            trial = {"interval": "day", "frequency": 14} if price == "pri_studio_month" else None
+            return self.answer(200, {"id": price, "unit_price": {"amount": AMOUNTS[price], "currency_code": "USD"}, "trial_period": trial})
 
         self.answer(404, {"type": "request_error", "code": "not_found", "detail": "nothing here"})
 
@@ -180,20 +187,19 @@ def test_billing():
     status, state = billing()
     check(status == 200 and state["enabled"] and state["environment"] == "sandbox" and state["clientToken"] == "test_client_token", f"payments are on, got {status} {state}")
     check(state["intervals"] == {"studio": ["month", "year"], "live": ["month", "year"]} and state["subscription"] is None, "with the plans Paddle sells and no subscription yet")
+    check(state["offers"]["studio"]["month"] == {"cents": 4900, "currency": "USD", "trial": {"interval": "day", "frequency": 14}}, f"the price and trial come from Paddle, got {state['offers']}")
+    check(state["offers"]["live"]["year"] == {"cents": 299000, "currency": "USD", "trial": None}, "a price without a trial has none")
     check(call("GET", "/api/billing")[0] == 401, "only for an account")
 
-    # A checkout: the server makes the customer and the transaction, the account goes along so a browser can't buy for another one
+    # A checkout: the server makes the customer of the account, Paddle.js opens with it and the price; the webhook places the subscription by that customer
     check(billing("/checkout", {"plan": "solo", "interval": "month"})[0] == 400, "the free plan isn't sold")
     check(billing("/checkout", {"plan": "studio", "interval": "week"})[0] == 400, "nor an interval Paddle has no price for")
     status, made = billing("/checkout", {"plan": "studio", "interval": "month"})
-    transaction = paddle["transactions"][-1]
     user_id = json.loads(call("GET", "/api/auth/me", cookie=owner)[2])["user"]["id"]
-    customer = transaction["customer_id"]
-    check(status == 200 and made["transactionId"] == transaction["id"], f"a checkout gives the transaction for Paddle.js, got {status} {made}")
-    check(transaction["items"] == [{"price_id": "pri_studio_month", "quantity": 1}] and transaction["custom_data"] == {"user_id": user_id}, "of the price, for this account")
-    check(paddle["customers"][customer] == "billing.owner@example.com", "and the customer of Paddle has the email of the account")
-    billing("/checkout", {"plan": "live", "interval": "year"})
-    check(paddle["transactions"][-1]["customer_id"] == customer, "a second checkout keeps the customer")
+    customer = made["customerId"]
+    check(status == 200 and made["priceId"] == "pri_studio_month" and made["userId"] == user_id, f"a checkout gives Paddle.js the customer and the price, got {status} {made}")
+    check(paddle["customers"][customer] == "billing.owner@example.com" and not paddle["transactions"], "the customer of Paddle has the email of the account, no draft is left in Paddle")
+    check(billing("/checkout", {"plan": "live", "interval": "year"})[1]["customerId"] == customer, "a second checkout keeps the customer")
 
     # The webhook only takes what Paddle signed, recently
     sub = subscription("sub_owner", customer, "pri_studio_month")
@@ -265,8 +271,7 @@ def test_billing():
     # 110 million runs last month: 10 million come with Studio, 100 million cost 0.20 dollars each
     # The use is there before the subscription, the main looks for a month to charge every two seconds
     main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date - interval '1 month', 110000000)")
-    billing("/checkout", {"plan": "studio", "interval": "month"}, cookie=other)
-    usage_customer = paddle["transactions"][-1]["customer_id"]
+    usage_customer = billing("/checkout", {"plan": "studio", "interval": "month"}, cookie=other)[1]["customerId"]
     paddle["subscriptions"]["sub_usage"] = subscription("sub_usage", usage_customer, "pri_studio_month")
     send_event("subscription.created", paddle["subscriptions"]["sub_usage"])
     check(plan_of(other) == "studio", "a second account subscribes")
