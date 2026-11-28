@@ -410,6 +410,13 @@ end)
 ansekai.tick(function(ctx)
   local seen = ansekai.realtime.get("net/ticks") or 0
   ansekai.realtime.set("net/ticks", seen + 1)
+
+  -- The data of the players in the room is held on the node, increments and versions answer at once
+  for _, player in ansekai.room.players() do
+    ansekai.data.increment(player, "steps", 1)
+    local mark = ansekai.data.get(player, "mark")
+    ansekai.data.set(player, "mark", (mark or 0) + 1)
+  end
 end)
 
 ansekai.on("join", function(ctx, player)
@@ -457,8 +464,8 @@ end)
     check(sock.status == 101, "the node takes the socket")
     check(say(sock, "hello")["body"]["players"] == [alice_id], "hello on the node")
     check(event(sock, "room.message")["data"] == {"joined": alice_id, "visits": 1}, "the room counts with the data of the game")
-    status, _, text = call("POST", "/api/data/get", {"key": "visits"}, extra=alice)
-    check(json.loads(text)["entry"]["value"] == 1, "the write is on the home")
+    # The node holds the data of alice and sends its changes a moment later, a read on the home doesn't wait for it
+    wait_for(lambda: (json.loads(call("POST", "/api/data/get", {"key": "visits"}, extra=alice)[2]).get("entry") or {}).get("value") == 1, "the write reaches the home")
     say(sock, "message", {"hi": 1})
     check(event(sock, "room.message")["data"] == {"echo": {"hi": 1}, "badKeyFailed": True, "cached": {"hi": 1}}, "errors and answers come back from the home")
 
@@ -476,6 +483,42 @@ end)
         return event(sock, "room.message")["data"].get("outside")
 
     wait_for(lambda: outside() == 7, "the copy of the node follows the home")
+
+    # The node holds the data of alice: a read on the home takes the changes the node didn't send yet
+    def steps():
+        status, _, text = call("POST", "/api/data/get", {"key": "steps"}, extra=alice)
+        return json.loads(text)["entry"]["value"] if status == 200 else None
+
+    wait_for(lambda: (steps() or 0) >= 10, "the ticks count the steps of alice on the node")
+    check(main_sql(f"SELECT node FROM data_leases WHERE player_id = '{alice_id}'") != "", "the node holds the data of alice")
+    first = steps()
+    time.sleep(0.3)
+    check(steps() > first, "a read on the home sees the steps a moment after the node")
+
+    # A write of alice on the home goes to the node that holds the data, the room counts on from it and nothing is lost
+    check(call("POST", "/api/data/set", {"key": "steps", "value": 100000}, extra=alice)[0] == 200, "alice writes on the home")
+    check(main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{alice_id}'") == "1", "the node keeps the data")
+    wait_for(lambda: (steps() or 0) > 100000, "the room counts on from the write of the home", seconds=15)
+    status, _, text = call("POST", "/api/data/set", {"key": "steps", "value": 5, "version": 1}, extra=alice)
+    check(status == 409, f"a version the node doesn't have is refused there, got {status} {text}")
+
+    # A plugin of the home reads and writes in one transaction: the data comes home for it, then goes back to the room
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "shop", "source": """
+ansekai.rpc("buy", function(ctx)
+  local steps = ansekai.data.get(ctx.player, "steps") or 0
+  ansekai.data.set(ctx.player, "steps", steps + 1000000)
+  return steps
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "a plugin that buys with steps")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "buy", "params": {}}, extra=alice)
+    check(status == 200, f"the plugin runs on the home, got {status} {text}")
+    before = json.loads(text)["result"]
+    check(before > 100000, f"it read the steps the room counted, got {before}")
+    wait_for(lambda: (steps() or 0) > before + 1000000, "the room counts on from what the plugin wrote", seconds=15)
+    wait_for(lambda: main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{alice_id}'") == "1", "and holds the data again", seconds=15)
+    status, _, text = call("POST", "/api/data/get", {"key": "mark"}, extra=alice)
+    check(status == 200 and json.loads(text)["entry"]["value"] > 10, f"a read and a write in one tick keep counting, got {text}")
     check(call("POST", "/api/game/realtime/set", {"gameId": game_id, "path": "net/outside", "value": 8}, cookie=owner)[0] == 200, "another change")
     wait_for(lambda: outside() == 8, "the copy follows again without a new read")
     wait_for(lambda: listing()["open"][0]["players"] == 1, "the node tells the home its players")

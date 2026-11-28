@@ -4,6 +4,7 @@
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/cache/routes.hpp"
 #include "ansekai/core/config.hpp"
+#include "ansekai/data/leases.hpp"
 #include "ansekai/data/routes.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/db/migrations.hpp"
@@ -267,6 +268,7 @@ int main()
         });
 
         ansekai::loops::resume(ansekai::db::thread_connection());
+        ansekai::data::leases::load(ansekai::db::thread_connection());
         ansekai::rooms::forget_lost(ansekai::db::thread_connection());
 
         // Plans paid through Paddle, the main keeps them right and charges the use of a month that ended

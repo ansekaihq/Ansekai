@@ -1,6 +1,7 @@
 #include "ansekai/rooms/network.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/data/leases.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/network.hpp"
@@ -9,6 +10,7 @@
 #include "ansekai/plugins/vm.hpp"
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/rooms/matching.hpp"
+#include "ansekai/rooms/remote_data.hpp"
 #include "ansekai/rooms/rooms.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/cpu.hpp"
@@ -80,9 +82,9 @@ ansekai.rpc("bridge", function(ctx, params)
 end)
 )";
 
-// Reads of rooms on other servers that keep copies, many in one run and one transaction that changes nothing
+// Many calls of rooms on other servers in one run: reads of their copies, and writes that waited, in one transaction
 constexpr const char *kReads = R"(
-ansekai.rpc("reads", function(ctx, params)
+ansekai.rpc("calls", function(ctx, params)
   local answers = {}
 
   for index, wanted in ipairs(params.calls) do
@@ -113,6 +115,7 @@ end)
 )";
 
 constexpr std::size_t kMaxBatch = 512; // Calls in one trip, a server that has more sends them in the next one
+constexpr std::size_t kWritesInRun = 64; // Writes in one run and transaction, a run has a time limit
 
 namespace
 {
@@ -218,11 +221,26 @@ namespace
         std::string game = text_field(body, "game");
         const json writes = body.value("writes", json::array());
         const json wanted = body.value("reads", json::array());
+        const json changes = body.value("changes", json::array());
 
-        if (!writes.is_array() || !wanted.is_array() || writes.size() > kMaxBatch || wanted.size() > kMaxBatch)
+        if (!writes.is_array() || !wanted.is_array() || !changes.is_array() || writes.size() > kMaxBatch || wanted.size() > kMaxBatch || changes.size() > kMaxBatch)
         {
             return error_response(400, "invalid_request");
         }
+
+        // Data that member holds needs no call back to it, what it changed came first in this trip
+        struct Caller
+        {
+            explicit Caller(const std::string &member)
+            {
+                ansekai::data::leases::set_caller(member);
+            }
+
+            ~Caller()
+            {
+                ansekai::data::leases::set_caller("");
+            }
+        } caller(*member);
 
         auto &database = ansekai::db::thread_connection();
 
@@ -243,6 +261,12 @@ namespace
         std::map<std::string, std::string> templates;
         std::vector<ansekai::logs::Line> lines;
 
+        // Changes of data the member holds come first: the other writes of the trip were made after them
+        for (const json &failed : ansekai::data::leases::write_changes(database, *member, changes))
+        {
+            lines.push_back({game, "rooms", true, "a change of the data of a player didn't reach the game: " + failed.dump()});
+        }
+
         auto template_of = [&](const std::string &room)
         {
             auto found = templates.find(room);
@@ -257,22 +281,81 @@ namespace
             return found->second;
         };
 
+        // Writes go in runs of many, each run one transaction; a run the database refused goes again one write at a time,
+        // so one bad write can't take the others with it
+        std::vector<json> good;
+
         for (const json &write : writes)
         {
-            std::string room = text_field(write, "room");
             std::string module = text_field(write, "module");
-            std::string name = template_of(room);
 
-            if (name.empty() || !kModules.contains(module) || !write.contains("arguments") || !write["arguments"].is_array())
+            if (!template_of(text_field(write, "room")).empty() && kModules.contains(module) && write.contains("arguments") && write["arguments"].is_array())
             {
+                good.push_back(write);
+            }
+        }
+
+        auto failed = [&](const json &write, const json &answer)
+        {
+            lines.push_back({game, template_of(text_field(write, "room")), true,
+                             text_field(write, "module") + "." + text_field(write, "name") + " didn't reach the data of the game: " + answer["error"].dump()});
+        };
+
+        for (std::size_t first = 0; first < good.size(); first += kWritesInRun)
+        {
+            std::size_t end = std::min(good.size(), first + kWritesInRun);
+            json calls = json::array();
+
+            for (std::size_t index = first; index < end; index++)
+            {
+                calls.push_back({{"module", text_field(good[index], "module")}, {"name", text_field(good[index], "name")}, {"arguments", good[index]["arguments"]},
+                                 {"count", good[index]["arguments"].size()}});
+            }
+
+            json answers;
+
+            {
+                Transaction transaction(database);
+                ansekai::realtime::HeldChanges changes;
+                auto result = ansekai::plugins::run({*access, "rooms", *reads(), "rpc", "calls", json{{"calls", calls}}, std::nullopt});
+
+                if (result.outcome == ansekai::plugins::Outcome::Done && result.value.contains("answers") && result.value["answers"].is_array())
+                {
+                    try
+                    {
+                        transaction.commit();
+                        changes.release();
+                        answers = result.value["answers"];
+                    }
+                    catch (const DatabaseError &)
+                    {
+                        answers = nullptr;
+                    }
+                }
+            }
+
+            if (answers.is_array())
+            {
+                for (std::size_t index = first; index < end && index - first < answers.size(); index++)
+                {
+                    if (answers[index - first].is_object() && answers[index - first].contains("error"))
+                    {
+                        failed(good[index], answers[index - first]);
+                    }
+                }
+
                 continue;
             }
 
-            json answer = run_one(database, *access, "room " + name, module, text_field(write, "name"), write["arguments"]);
-
-            if (answer.contains("error"))
+            for (std::size_t index = first; index < end; index++)
             {
-                lines.push_back({game, name, true, module + "." + text_field(write, "name") + " didn't reach the data of the game: " + answer["error"].dump()});
+                json answer = run_one(database, *access, "room " + template_of(text_field(good[index], "room")), text_field(good[index], "module"),
+                                      text_field(good[index], "name"), good[index]["arguments"]);
+
+                if (answer.contains("error"))
+                {
+                    failed(good[index], answer);
+                }
             }
         }
 
@@ -282,6 +365,18 @@ namespace
         }
 
         json reply = json::object();
+
+        if (body.contains("lease") && body["lease"].is_object())
+        {
+            auto lease = ansekai::data::leases::grant(database, game, text_field(body["lease"], "player"), *member);
+
+            reply["lease"] = lease ? *lease : json(nullptr);
+        }
+
+        if (body.contains("renew") && body["renew"].is_object())
+        {
+            reply["kept"] = ansekai::data::leases::renew(database, *member, body["renew"].value("keep", json::array()), body["renew"].value("release", json::array()));
+        }
 
         if (body.contains("call") && body["call"].is_object())
         {
@@ -312,12 +407,45 @@ namespace
         if (!calls.empty())
         {
             Transaction transaction(database);
-            auto result = ansekai::plugins::run({*access, "rooms", *reads(), "rpc", "reads", json{{"calls", calls}}, std::nullopt});
+            auto result = ansekai::plugins::run({*access, "rooms", *reads(), "rpc", "calls", json{{"calls", calls}}, std::nullopt});
 
             reply["reads"] = result.outcome == ansekai::plugins::Outcome::Done && result.value.contains("answers") ? result.value["answers"] : json(nullptr);
         }
 
         return {.body = reply.dump()};
+    }
+
+    // The home of a game takes back the data of a player that a room here holds, or only the changes it made to it
+    Response take_data(const Request &request)
+    {
+        auto member = ansekai::rooms::network::caller(request);
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!member || !body.is_object())
+        {
+            return error_response(404, "not_found");
+        }
+
+        json answer = ansekai::rooms::remote_data::take(*member, text_field(body, "game"), text_field(body, "player"), text_field(body, "token"), body.value("release", true));
+
+        return answer.contains("error") ? error_response(502, "changes_not_taken") : Response{.body = "{}"};
+    }
+
+    // The home of a game writes data that a room here holds: it is done here and stays here
+    Response apply_data(const Request &request)
+    {
+        auto member = ansekai::rooms::network::caller(request);
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!member || !body.is_object() || !body.contains("arguments") || !body["arguments"].is_array())
+        {
+            return error_response(404, "not_found");
+        }
+
+        json answer = ansekai::rooms::remote_data::apply(*member, text_field(body, "game"), text_field(body, "player"), text_field(body, "token"), text_field(body, "name"),
+                                                         body["arguments"]);
+
+        return answer.contains("answer") ? Response{.body = answer.dump()} : error_response(409, "not_held");
     }
 
     // A room of another server reaches the data of its game, one call is one transaction
@@ -775,6 +903,8 @@ void ansekai::rooms::network::add_routes(Router &router)
 
     add("/api/network/rooms/call", home_call);
     add("/api/network/rooms/batch", home_batch);
+    add("/api/network/data/take", take_data);
+    add("/api/network/data/apply", apply_data);
     add("/api/network/rooms/beat", home_beat);
     add("/api/network/rooms/start", room_start);
     add("/api/network/rooms/join", room_join);

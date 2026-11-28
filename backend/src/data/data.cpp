@@ -1,5 +1,6 @@
 #include "ansekai/data/data.hpp"
 
+#include "ansekai/data/leases.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <cctype>
@@ -7,6 +8,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <format>
 
 /**
  * Usings
@@ -26,7 +29,6 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr std::size_t kMaxKeySize = 128;
-constexpr int kMaxKeysPerPlayer = 100;
 constexpr int kMaxValueDepth = 32;
 
 #define ANSEKAI_ENTRY_COLUMNS "key, value::text, version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
@@ -51,7 +53,7 @@ namespace
         auto rows = database.query("SELECT count(*), count(*) FILTER (WHERE key = $3) FROM player_data WHERE game_id = $1 AND player_id = $2",
                                    {game_id, player_id, key});
 
-        return *rows.front()[1] != "0" || std::stoi(*rows.front()[0]) < kMaxKeysPerPlayer;
+        return *rows.front()[1] != "0" || std::stoi(*rows.front()[0]) < ansekai::data::kMaxKeysPerPlayer;
     }
 
     // The size of a value in the same way as the trigger counts it
@@ -66,6 +68,24 @@ namespace
     int64_t size_of(const Entry &entry)
     {
         return static_cast<int64_t>(entry.key.size() + entry.value.size());
+    }
+
+    // The answer of the member that holds the data, as a write here would give it
+    Write forwarded_write(const json &forwarded, const std::string &key, Entry &entry)
+    {
+        const json &answer = forwarded["answer"];
+        std::string error = answer.is_object() ? answer.value("error", "") : "";
+
+        if (!error.empty())
+        {
+            return error == "version_conflict" ? Write::VersionConflict : error == "not_a_number" ? Write::NotANumber : Write::TooManyKeys;
+        }
+
+        auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+
+        entry = {key, forwarded.value("value", json(nullptr)).dump(), forwarded.value("version", int64_t(1)), std::format("{:%FT%TZ}", now)};
+
+        return Write::Done;
     }
 } // namespace
 
@@ -173,6 +193,8 @@ Rules ansekai::data::parse_rules(const std::string &settings)
  */
 std::optional<Entry> ansekai::data::get_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key)
 {
+    ansekai::data::leases::before_access(database, game_id, player_id, false);
+
     auto rows = database.query("SELECT " ANSEKAI_ENTRY_COLUMNS " FROM player_data WHERE game_id = $1 AND player_id = $2 AND key = $3",
                                {game_id, player_id, key});
 
@@ -189,6 +211,8 @@ std::optional<Entry> ansekai::data::get_entry(Database &database, const std::str
  */
 std::vector<Entry> ansekai::data::list_entries(Database &database, const std::string &game_id, const std::string &player_id)
 {
+    ansekai::data::leases::before_access(database, game_id, player_id, false);
+
     auto rows = database.query("SELECT " ANSEKAI_ENTRY_COLUMNS " FROM player_data WHERE game_id = $1 AND player_id = $2 ORDER BY key",
                                {game_id, player_id});
 
@@ -208,6 +232,20 @@ std::vector<Entry> ansekai::data::list_entries(Database &database, const std::st
 Write ansekai::data::set_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
                                const std::string &value, std::optional<int64_t> version, Entry &entry)
 {
+    json arguments = {player_id, key, json::parse(value)};
+
+    if (version)
+    {
+        arguments.push_back(*version);
+    }
+
+    if (auto forwarded = ansekai::data::leases::forward(database, game_id, player_id, "set", arguments))
+    {
+        return forwarded_write(*forwarded, key, entry);
+    }
+
+    ansekai::data::leases::before_access(database, game_id, player_id, true);
+
     Transaction transaction(database);
 
     if (!has_room(database, game_id, player_id, key))
@@ -261,6 +299,15 @@ Write ansekai::data::set_entry(Database &database, const std::string &game_id, c
 bool ansekai::data::delete_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
                                  std::optional<int64_t> version)
 {
+    if (auto forwarded = ansekai::data::leases::forward(database, game_id, player_id, "delete", {player_id, key, version ? json(*version) : json(nullptr)}))
+    {
+        const json &answer = (*forwarded)["answer"];
+
+        return answer.contains("values") && answer["values"].value("1", false);
+    }
+
+    ansekai::data::leases::before_access(database, game_id, player_id, true);
+
     Value expected = version ? Value(std::to_string(*version)) : std::nullopt;
 
     return !database.query("DELETE FROM player_data WHERE game_id = $1 AND player_id = $2 AND key = $3 "
@@ -275,6 +322,13 @@ bool ansekai::data::delete_entry(Database &database, const std::string &game_id,
 Write ansekai::data::increment_entry(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key,
                                      const std::string &amount, Entry &entry)
 {
+    if (auto forwarded = ansekai::data::leases::forward(database, game_id, player_id, "increment", {player_id, key, json::parse(amount)}))
+    {
+        return forwarded_write(*forwarded, key, entry);
+    }
+
+    ansekai::data::leases::before_access(database, game_id, player_id, true);
+
     Transaction transaction(database);
 
     if (!has_room(database, game_id, player_id, key))

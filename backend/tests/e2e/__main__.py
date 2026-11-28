@@ -26,6 +26,7 @@ import connections
 import fuzz
 import games
 import kumi
+import latency
 import native
 import network
 import players
@@ -110,6 +111,7 @@ PLAN = [
     Step(network, network.test_network, needs="admin"),
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
     Step(soak, soak.test_soak, named=True),
+    Step(latency, latency.test_remote_latency, needs="admin", named=True),
 ]
 
 
