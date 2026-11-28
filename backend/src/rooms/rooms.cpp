@@ -14,6 +14,7 @@
 #include "ansekai/realtime/hub.hpp"
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/rooms/remote_data.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/cpu.hpp"
 #include "ansekai/usage/usage.hpp"
@@ -178,6 +179,8 @@ namespace
         std::atomic<int64_t> beat_cpu_micros{0};
         std::atomic<int64_t> beat_byte_seconds{0};
         std::vector<ansekai::logs::Line> beat_logs; // Under the mutex
+        std::atomic<int64_t> waited_calls{0};       // Calls of the code that waited for the home since the last beat
+        std::atomic<int64_t> waited_micros{0};
 
         // Only the job that holds busy touches these
         std::unique_ptr<LoopMachine> machine;
@@ -479,16 +482,18 @@ namespace
             }
         }
 
+        // Writes and repeated reads answer here at once, a call that needs the home waits for it and is counted for the logs
         json call_home(const std::string &module, const std::string &name, const json &arguments) override
         {
-            auto answer = ansekai::rooms::network::call(home, "/api/network/rooms/call", {{"room", id}, {"game", game_id}, {"module", module}, {"name", name}, {"arguments", arguments}});
+            auto answer = ansekai::rooms::remote_data::call(home, game_id, id, module, name, arguments);
 
-            if (!answer)
+            if (answer.waited_micros > 0)
             {
-                return {{"error", answer.error().body.is_object() && answer.error().body.contains("error") ? answer.error().body["error"] : json("the home of the game didn't answer")}};
+                waited_calls++;
+                waited_micros += answer.waited_micros;
             }
 
-            return *answer;
+            return answer.value;
         }
 
         std::vector<std::shared_ptr<Channel>> channels() const
@@ -538,6 +543,27 @@ namespace
             {
                 ansekai::usage::meter().add_loop_memory(room.game_id, byte_seconds);
             }
+        }
+    }
+
+    // A call that waited for the home of the game stops the tick for a trip over the network, the developer sees how often in the logs
+    void tell_waits(Room &room)
+    {
+        int64_t calls = room.waited_calls.exchange(0);
+        int64_t micros = room.waited_micros.exchange(0);
+
+        if (calls == 0)
+        {
+            return;
+        }
+
+        std::scoped_lock lock(room.mutex);
+
+        if (room.beat_logs.size() < kMaxWaitingLogs)
+        {
+            room.beat_logs.push_back({room.game_id, room.template_name, false,
+                                      std::to_string(calls) + (calls == 1 ? " call" : " calls") + " waited for the server of the game, " + std::to_string(micros / 1000) +
+                                          " ms in all. Writes and reads the room did before don't wait; the first read of a key, increments, versions, onlyIfAbsent, storage and rooms do"});
         }
     }
 
@@ -904,6 +930,8 @@ namespace
         if (room->remote_room)
         {
             json end = {{"id", room->id}, {"reason", reason}, {"result", json::parse(result, nullptr, false)}};
+
+            tell_waits(*room);
 
             {
                 std::scoped_lock lock(room->mutex);
@@ -1456,6 +1484,7 @@ std::map<std::string, json> ansekai::rooms::collect_beats()
         }
 
         meter_room(*room);
+        tell_waits(*room);
 
         json entry = {{"id", room->id},
                       {"players", room->room_players().size()},

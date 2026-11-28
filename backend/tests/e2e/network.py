@@ -401,9 +401,15 @@ def test_room_network(node_url):
 
         check(False, f"no {name}")
 
-    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "far", "matchSize": 2, "matchWait": 30, "playersOpen": True, "source": """
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "far", "matchSize": 2, "matchWait": 30, "playersOpen": True, "tickRate": 32, "source": """
 ansekai.start(function(ctx)
   ansekai.realtime.set("net/started", { id = ansekai.room.id, map = ansekai.room.data.map })
+end)
+
+-- Every tick reads and writes the data of the game, on the node that is a copy and a write that waits for the next trip
+ansekai.tick(function(ctx)
+  local seen = ansekai.realtime.get("net/ticks") or 0
+  ansekai.realtime.set("net/ticks", seen + 1)
 end)
 
 ansekai.on("join", function(ctx, player)
@@ -414,7 +420,7 @@ end)
 ansekai.on("message", function(ctx, player, message)
   local ok = pcall(ansekai.data.get, player, "bad key!")
   ansekai.cache.set("last", message)
-  ansekai.room.send(player, { echo = message, badKeyFailed = not ok, cached = ansekai.cache.get("last") })
+  ansekai.room.send(player, { echo = message, badKeyFailed = not ok, cached = ansekai.cache.get("last"), outside = ansekai.realtime.get("net/outside") })
 end)
 """}, cookie=owner)
     template = json.loads(text)["id"]
@@ -455,6 +461,23 @@ end)
     check(json.loads(text)["entry"]["value"] == 1, "the write is on the home")
     say(sock, "message", {"hi": 1})
     check(event(sock, "room.message")["data"] == {"echo": {"hi": 1}, "badKeyFailed": True, "cached": {"hi": 1}}, "errors and answers come back from the home")
+
+    # The tick reads what it wrote before the home has it, the writes reach the home in order
+    wait_for(lambda: (read("net/ticks") or 0) >= 20, "the writes of the ticks reach the home")
+    first = read("net/ticks")
+    time.sleep(0.5)
+    check(read("net/ticks") > first, "and keep coming, each tick counts on the one before")
+
+    # A change on the home reaches the copy of the node by itself
+    check(call("POST", "/api/game/realtime/set", {"gameId": game_id, "path": "net/outside", "value": 7}, cookie=owner)[0] == 200, "the panel writes on the home")
+
+    def outside():
+        say(sock, "message", {"hi": 2})
+        return event(sock, "room.message")["data"].get("outside")
+
+    wait_for(lambda: outside() == 7, "the copy of the node follows the home")
+    check(call("POST", "/api/game/realtime/set", {"gameId": game_id, "path": "net/outside", "value": 8}, cookie=owner)[0] == 200, "another change")
+    wait_for(lambda: outside() == 8, "the copy follows again without a new read")
     wait_for(lambda: listing()["open"][0]["players"] == 1, "the node tells the home its players")
     wait_for(lambda: any(line["template"] == "far" and line["message"] == "opened" for line in listing()["logs"]), "and its logs")
 

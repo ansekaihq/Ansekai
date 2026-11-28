@@ -20,6 +20,7 @@
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/rooms/remote_data.hpp"
 #include "ansekai/rooms/rooms.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
@@ -280,6 +281,9 @@ int main()
 
         // Matching, and rooms that run on other servers than their games
         std::jthread rooms_thread([](std::stop_token stop) { ansekai::rooms::network::run(stop); });
+
+        // Rooms of games of other servers send their writes and keep their copies fresh
+        std::jthread remote_data_thread([](std::stop_token stop) { ansekai::rooms::remote_data::run(stop); });
 
         // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
         std::jthread ticker_thread([](std::stop_token stop)
