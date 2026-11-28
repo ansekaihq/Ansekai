@@ -112,6 +112,7 @@ PLAN = [
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
     Step(soak, soak.test_soak, named=True),
     Step(latency, latency.test_remote_latency, needs="admin", named=True),
+    Step(latency, latency.test_remote_shutdown, needs="admin", named=True),
 ]
 
 

@@ -6,6 +6,7 @@
 #include "ansekai/games/modules.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/realtime/realtime.hpp"
+#include "ansekai/rooms/watch.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -137,6 +138,9 @@ namespace
         auto tell = [game_id, rules, sdk_access, change, written]
         {
             ansekai::usage::meter().add_write(game_id, written);
+
+            // Servers that keep copies for rooms of the game hear it too, whatever clients may do
+            ansekai::rooms::watch::changed(game_id, change);
 
             if (sdk_access)
             {

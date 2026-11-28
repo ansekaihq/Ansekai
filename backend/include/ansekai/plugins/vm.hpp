@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -144,9 +145,16 @@ namespace ansekai::plugins
         }
 
         // Run ansekai.<module>.<name> with the arguments on the home, the answer is {"n": count, "values": {"1": ...}} or {"error": text}
-        virtual nlohmann::json call_home(const std::string &, const std::string &, const nlohmann::json &)
+        // With later, a call that needs a trip gives a future instead, the code that made it waits for it while the room goes on
+        struct HomeAnswer
         {
-            return {{"error", "this room has no home to call"}};
+            nlohmann::json value;
+            std::shared_future<nlohmann::json> later;
+        };
+
+        virtual HomeAnswer call_home(const std::string &, const std::string &, const nlohmann::json &, bool)
+        {
+            return {{{"error", "this room has no home to call"}}, {}};
         }
     };
 

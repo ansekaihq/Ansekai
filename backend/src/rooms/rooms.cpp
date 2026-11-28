@@ -483,9 +483,9 @@ namespace
         }
 
         // Writes and repeated reads answer here at once, a call that needs the home waits for it and is counted for the logs
-        json call_home(const std::string &module, const std::string &name, const json &arguments) override
+        HomeAnswer call_home(const std::string &module, const std::string &name, const json &arguments, bool later) override
         {
-            auto answer = ansekai::rooms::remote_data::call(home, game_id, id, module, name, arguments);
+            auto answer = ansekai::rooms::remote_data::call(home, game_id, id, module, name, arguments, later);
 
             if (answer.waited_micros > 0)
             {
@@ -493,7 +493,7 @@ namespace
                 waited_micros += answer.waited_micros;
             }
 
-            return answer.value;
+            return {std::move(answer.value), std::move(answer.later)};
         }
 
         std::vector<std::shared_ptr<Channel>> channels() const

@@ -3,7 +3,9 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/usage/usage.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <map>
@@ -131,12 +133,9 @@ void ansekai::data::leases::before_access(Database &database, const std::string 
             return;
         }
 
-        // A call of the member itself: the changes it made came before it in the same trip
+        // A call of the member itself was made before it held the data, its trip brought it before the lease: the lease stays
         if (lease->second.node == caller)
         {
-            seal(database, lease);
-            hold_player(database, player_id);
-
             return;
         }
 
@@ -283,6 +282,13 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
     std::string token = ansekai::auth::random_token(16);
     json entries = json::array();
 
+    // What the account may still save, the member keeps the writes it holds under it; other servers write meanwhile, so it is a guess
+    auto owner = database.query("SELECT u.id, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id::text = $1", {game_id});
+    int64_t space = owner.empty() ? 0
+                                  : std::max<int64_t>(ansekai::usage::account_limit(database, *owner.front()[0], *owner.front()[1]) -
+                                                          ansekai::usage::account_totals(database, *owner.front()[0]).total(),
+                                                      0);
+
     {
         WritingChanges reading;
 
@@ -308,7 +314,7 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
     by_token[token] = key;
     transaction.commit();
 
-    return json{{"token", token}, {"entries", entries}};
+    return json{{"token", token}, {"entries", entries}, {"space", space}};
 }
 
 /**

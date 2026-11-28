@@ -62,6 +62,7 @@ constexpr int kMinEverySeconds = 60;
 constexpr int kMaxEverySeconds = 30 * 24 * 60 * 60;
 constexpr double kMaxSafeInteger = 9007199254740992.0;
 constexpr std::size_t kMaxCodeSize = 64;
+constexpr std::size_t kMaxWaitingHandlers = 1024; // Of one room, eight seconds of ticks at 128 and about a kilobyte each; more calls wait for the home where they are
 constexpr std::array<std::string_view, 2> kHooks = {"player.registered", "player.signed_in"};
 
 namespace
@@ -95,6 +96,8 @@ namespace
         std::optional<ansekai::players::GameAccess> storage;
         std::vector<std::string> logs;
         std::unique_ptr<ansekai::plugins::physics::Host> physics = std::make_unique<ansekai::plugins::physics::Host>(); // Its worlds share the memory above
+        lua_State *yieldable = nullptr; // The handler of a room on another server that may wait for its home while the room goes on
+        std::shared_future<json> yielded;  // What that handler waits for since it yielded
     };
 
     Context &context_of(lua_State *state)
@@ -1019,22 +1022,9 @@ namespace
         return results;
     }
 
-    // The data of a room on another server lives on the home of its game, the call goes there and its answer comes back as values
-    // The module and the name are the upvalues of the function, each call commits on its own over there
-    int home_call(lua_State *state, Context &context)
+    // The values of an answer of the home as results of the call, its error as an error of the call
+    int push_answer(lua_State *state, const json &answer)
     {
-        std::string module = lua_tostring(state, lua_upvalueindex(1));
-        std::string name = lua_tostring(state, lua_upvalueindex(2));
-        int count = lua_gettop(state);
-        json arguments = json::array();
-
-        for (int index = 1; index <= count; index++)
-        {
-            arguments.push_back(read_json(state, index, 0));
-        }
-
-        json answer = context.room->call_home(module, name, arguments);
-
         if (!answer.is_object() || answer.contains("error"))
         {
             throw ApiError(answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>() : "the home of the game didn't answer");
@@ -1060,6 +1050,33 @@ namespace
         }
 
         return results;
+    }
+
+    // The data of a room on another server lives on the home of its game, the call goes there and its answer comes back as values
+    // The module and the name are the upvalues of the function, each call commits on its own over there
+    int home_call(lua_State *state, Context &context)
+    {
+        std::string module = lua_tostring(state, lua_upvalueindex(1));
+        std::string name = lua_tostring(state, lua_upvalueindex(2));
+        int count = lua_gettop(state);
+        json arguments = json::array();
+
+        for (int index = 1; index <= count; index++)
+        {
+            arguments.push_back(read_json(state, index, 0));
+        }
+
+        // In a handler that may wait, a call that needs a trip yields: the room goes on and the handler comes back with the answer
+        bool later = context.yieldable == state && lua_isyieldable(state) != 0;
+        auto reply = context.room->call_home(module, name, arguments, later);
+
+        if (reply.later.valid())
+        {
+            context.yielded = std::move(reply.later);
+            return lua_yield(state, 0);
+        }
+
+        return push_answer(state, reply.value);
     }
 
     void plugin_only(lua_State *state, Context &context)
@@ -1429,6 +1446,15 @@ namespace
 
 namespace
 {
+    // A handler of a room on another server that waits for its home, the room goes on without it
+    struct WaitingHandler
+    {
+        int reference = 0; // Keeps the coroutine alive
+        lua_State *coroutine = nullptr;
+        std::shared_future<json> answer;
+        int api_calls = 0; // A handler has its calls, however many steps it takes
+    };
+
     struct LoopMachineState
     {
     ansekai::players::GameAccess access;
@@ -1437,6 +1463,7 @@ namespace
     lua_State *machine = nullptr;
     lua_State *thread = nullptr;
     std::string error;
+    std::vector<WaitingHandler> waiting;
     };
 } // namespace
 
@@ -1531,38 +1558,126 @@ TickResult LoopMachine::step(const Tick &tick)
     context.failure.reset();
     context.logs.clear();
 
-    try
+    // The arguments of the handler on the stack of a thread, its count comes back
+    auto push_arguments = [&](lua_State *target)
     {
-        lua_settop(thread, 0);
-        lua_getref(thread, handler->second);
+        lua_getref(target, handler->second);
 
-        lua_createtable(thread, 0, 3);
-        lua_pushstring(thread, context.room != nullptr ? context.room->room_id().c_str() : state_->name.c_str());
-        lua_setfield(thread, -2, context.room != nullptr ? "room" : "loop");
-        lua_pushnumber(thread, static_cast<double>(tick.count));
-        lua_setfield(thread, -2, "tick");
-        lua_pushinteger(thread, tick.rate);
-        lua_setfield(thread, -2, "rate");
-
-        int arguments = 2;
+        lua_createtable(target, 0, 3);
+        lua_pushstring(target, context.room != nullptr ? context.room->room_id().c_str() : state_->name.c_str());
+        lua_setfield(target, -2, context.room != nullptr ? "room" : "loop");
+        lua_pushnumber(target, static_cast<double>(tick.count));
+        lua_setfield(target, -2, "tick");
+        lua_pushinteger(target, tick.rate);
+        lua_setfield(target, -2, "rate");
 
         // A player event gives the player, a message gives what it sent too
         if (tick.phase == "join" || tick.phase == "leave" || tick.phase == "message")
         {
-            lua_pushstring(thread, tick.player.c_str());
+            lua_pushstring(target, tick.player.c_str());
 
             if (tick.phase == "message")
             {
-                push_json(thread, json::parse(tick.message, nullptr, false));
-                arguments = 3;
+                push_json(target, json::parse(tick.message, nullptr, false));
+                return 3;
             }
+
+            return 2;
+        }
+
+        lua_pushnumber(target, tick.seconds);
+
+        return 2;
+    };
+
+    int status = LUA_OK;
+    std::string failed;
+
+    // The first error of the step is the one it reports
+    auto settle = [&](lua_State *coroutine, int resumed, int reference)
+    {
+        if (resumed == LUA_YIELD && context.yielded.valid())
+        {
+            state_->waiting.push_back({reference, coroutine, std::move(context.yielded), context.api_calls});
+            context.yielded = {};
+            return;
+        }
+
+        if (resumed == LUA_YIELD)
+        {
+            resumed = LUA_ERRRUN;
+            lua_pushstring(coroutine, "a handler can't yield, only the calls of the server wait");
+        }
+
+        if (resumed != LUA_OK && status == LUA_OK)
+        {
+            status = resumed;
+            failed = lua_tostring(coroutine, -1) != nullptr ? lua_tostring(coroutine, -1) : "the code failed";
+        }
+
+        lua_unref(thread, reference);
+    };
+
+    try
+    {
+        lua_settop(thread, 0);
+
+        if (context.room != nullptr && context.room->remote())
+        {
+            // Handlers that waited for the home go on first, with its answer or its error where they stopped
+            std::vector<WaitingHandler> ready;
+
+            std::erase_if(state_->waiting, [&ready](WaitingHandler &waiting)
+            {
+                if (waiting.answer.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                {
+                    return false;
+                }
+
+                ready.push_back(std::move(waiting));
+                return true;
+            });
+
+            for (WaitingHandler &waiting : ready)
+            {
+                json answer = waiting.answer.get();
+                int resumed;
+
+                context.yieldable = waiting.coroutine;
+                context.api_calls = waiting.api_calls;
+
+                if (!answer.is_object() || answer.contains("error"))
+                {
+                    lua_pushstring(waiting.coroutine, answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>().c_str() : "the home of the game didn't answer");
+                    resumed = lua_resumeerror(waiting.coroutine, thread);
+                }
+                else
+                {
+                    resumed = lua_resume(waiting.coroutine, thread, push_answer(waiting.coroutine, answer));
+                }
+
+                settle(waiting.coroutine, resumed, waiting.reference);
+            }
+
+            // The handler of this step in a coroutine of its own, so a call that needs a trip can wait without the room
+            lua_State *coroutine = lua_newthread(thread);
+            int reference = lua_ref(thread, -1);
+
+            lua_pop(thread, 1);
+            context.api_calls = 0;
+            context.yieldable = state_->waiting.size() < kMaxWaitingHandlers ? coroutine : nullptr;
+            settle(coroutine, lua_resume(coroutine, thread, push_arguments(coroutine)), reference);
+            context.yieldable = nullptr;
         }
         else
         {
-            lua_pushnumber(thread, tick.seconds);
-        }
+            status = lua_pcall(thread, push_arguments(thread), 0, 0);
 
-        int status = lua_pcall(thread, arguments, 0, 0);
+            if (status != LUA_OK)
+            {
+                failed = lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "the code failed";
+            }
+        }
 
         if (context.failure)
         {
@@ -1585,7 +1700,7 @@ TickResult LoopMachine::step(const Tick &tick)
         }
         else if (status != LUA_OK)
         {
-            result.error = lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "the code failed";
+            result.error = failed;
         }
         else
         {

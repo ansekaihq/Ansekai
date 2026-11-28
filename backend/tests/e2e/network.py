@@ -425,6 +425,12 @@ ansekai.on("join", function(ctx, player)
 end)
 
 ansekai.on("message", function(ctx, player, message)
+  if message.big then
+    local ok, problem = pcall(ansekai.data.set, player, "big", string.rep("x", message.big))
+    ansekai.room.send(player, { big = ok, problem = tostring(problem) })
+    return
+  end
+
   local ok = pcall(ansekai.data.get, player, "bad key!")
   ansekai.cache.set("last", message)
   ansekai.room.send(player, { echo = message, badKeyFailed = not ok, cached = ansekai.cache.get("last"), outside = ansekai.realtime.get("net/outside") })
@@ -517,6 +523,31 @@ end)
     check(before > 100000, f"it read the steps the room counted, got {before}")
     wait_for(lambda: (steps() or 0) > before + 1000000, "the room counts on from what the plugin wrote", seconds=15)
     wait_for(lambda: main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{alice_id}'") == "1", "and holds the data again", seconds=15)
+
+    # Data the home takes back again and again stays there longer each time: one second, then two, then four
+    def held_again_after():
+        check(call("POST", "/api/plugins/call", {"name": "buy", "params": {}}, extra=alice)[0] == 200, "the plugin takes the data back")
+        started = time.time()
+        wait_for(lambda: main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{alice_id}'") == "1", "the node holds it again", seconds=20)
+        return time.time() - started
+
+    waits = [held_again_after() for _ in range(2)]
+    check(waits[1] > waits[0] + 1, f"the node waits longer each time the home takes the data back, it waited {waits}")
+
+    # The node keeps to the cloud saves the account has left, as the home told it with the lease
+    owner_id = main_sql(f"SELECT owner_id FROM games WHERE id = '{game_id}'")
+    saved = main_sql(f"SELECT storage_bytes FROM users WHERE id = '{owner_id}'")
+    main_sql(f"UPDATE users SET storage_bytes = 500000000000 - 8000 WHERE id = '{owner_id}'")
+
+    try:
+        held_again_after()
+        say(sock, "message", {"big": 11000})
+        answer = event(sock, "room.message")["data"]
+        check(answer.get("big") is False and "storage_full" in answer.get("problem", ""), f"a write past the cloud saves is refused on the node, got {answer}")
+        say(sock, "message", {"big": 100})
+        check(event(sock, "room.message")["data"].get("big") is True, "a small one fits")
+    finally:
+        main_sql(f"UPDATE users SET storage_bytes = {saved} WHERE id = '{owner_id}'")
     status, _, text = call("POST", "/api/data/get", {"key": "mark"}, extra=alice)
     check(status == 200 and json.loads(text)["entry"]["value"] > 10, f"a read and a write in one tick keep counting, got {text}")
     check(call("POST", "/api/game/realtime/set", {"gameId": game_id, "path": "net/outside", "value": 8}, cookie=owner)[0] == 200, "another change")

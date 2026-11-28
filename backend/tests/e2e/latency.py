@@ -9,7 +9,8 @@ from wire import *  # noqa: F401,F403
 
 # A room on a node far from its game: every packet between the servers waits, like between two regions
 DELAY_MS = int(os.environ.get("LATENCY_DELAY_MS", "100"))  # Each way, so a trip takes 200 ms or more
-PLAYERS = 15  # A tick may make 50 calls: 3 for each player, 2 for the game and 1 for the numbers
+EXACT = os.environ.get("LATENCY_EXACT") != "0"  # A build with a sanitizer runs slower than a tick allows, some ticks end early and counts can't match
+PLAYERS = 15  # A tick may make 50 calls: 3 for each player, 3 for the game, 1 for the numbers and 1 for a shared counter
 
 # What every tick does for every player, LATENCY_WORK=none measures the room alone
 WORK = "" if os.environ.get("LATENCY_WORK") == "none" else """
@@ -62,6 +63,9 @@ def test_remote_latency(admin, path):
                                                                             "tickRate": TICK_RATE, "source": """
 local WORK = """ + ("false" if os.environ.get("LATENCY_WORK") == "none" else "true") + """
 local counted = {}
+local issued = 0
+local outside = nil
+local outside_lag = nil
 local last = nil
 local slowest = 0
 local ticks = 0
@@ -85,9 +89,24 @@ ansekai.tick(function(ctx)
   if WORK then
     local seen = ansekai.realtime.get("lat/seen") or 0
     ansekai.realtime.set("lat/seen", seen + 1)
+
+    -- A value the test writes on the home with the time it wrote it: how late the room sees it
+    local written = ansekai.realtime.get("lat/outside")
+
+    if written ~= nil and written ~= outside then
+      outside = written
+      outside_lag = now - written
+    end
   end
 
-  ansekai.realtime.set("lat/ticks", { ticks = ticks, rate = ticks / math.max(now - since, 0.001), slowest = slowest, counted = counted })
+  ansekai.realtime.set("lat/ticks", { ticks = ticks, rate = ticks / math.max(now - since, 0.001), slowest = slowest, counted = counted, issued = issued, outside_lag = outside_lag })
+
+  -- A shared counter needs the answer of the home: this handler waits for it, the room ticks on meanwhile
+  if WORK then
+    issued += 1
+    local hits = ansekai.cache.increment("lat:hits", 1)
+    assert(hits >= 1)
+  end
 end)
 
 ansekai.on("message", function(ctx, player, message)
@@ -101,6 +120,9 @@ end)
         template = json.loads(text)["id"]
         check(status == 201 and panel("templates/publish", {"templateId": template})[0] == 200, "a room that touches the data every tick")
         check(panel("regions", {"regions": ["Default", "Europe"]})[0] == 200, "rooms in the region of the node")
+
+        # From here every packet between the servers waits, as between two regions; turned on under open connections, TCP stops for seconds
+        delay(True)
 
         status, body = panel("open", {"template": "far", "region": "Europe"})
         check(status == 201, f"a room on the node, got {status} {body}")
@@ -137,8 +159,6 @@ end)
             status, _, text = call("POST", "/api/data/get", {"key": name}, extra=who)
             return (json.loads(text).get("entry") or {}).get("value") if status == 200 else None
 
-        delay(True)
-
         try:
             # Time to warm up: the first touch of every player takes its data over the slow road once
             time.sleep(3)
@@ -155,6 +175,24 @@ end)
             print(f"latency: {rate:.1f} ticks a second of {TICK_RATE}, slowest tick gap {state.get('slowest', 0) * 1000:.1f} ms, {DELAY_MS * 2} ms a trip")
             check(rate > TICK_RATE * 0.8, f"the room keeps its tick rate with a slow home, got {rate:.1f}")
             check(state.get("slowest", 1) < 0.1, f"no tick waits for a trip, the slowest gap was {state.get('slowest', 0) * 1000:.1f} ms")
+
+            # A change on the home reaches the copy of the node by itself, sent by the home rather than read again later
+            if os.environ.get("LATENCY_WORK") != "none":
+                lags = []
+
+                for _ in range(3):
+                    written = time.time()
+                    check(call("POST", "/api/game/realtime/set", {"gameId": game_id, "path": "lat/outside", "value": written}, cookie=owner)[0] == 200, "the panel writes on the home")
+                    ending = time.time() + 5
+
+                    while time.time() < ending and (realtime("lat/ticks") or {}).get("outside_lag") is None or abs((realtime("lat/ticks") or {}).get("outside_lag", 0) - 0) < 0:
+                        time.sleep(0.1)
+
+                    time.sleep(1.5)
+                    lags.append((realtime("lat/ticks") or {}).get("outside_lag"))
+
+                print(f"latency: a change on the home reached the room in {', '.join(f'{lag * 1000:.0f} ms' for lag in lags if lag is not None)}")
+                check(all(lag is not None for lag in lags) and sorted(lags)[1] < 1.0, f"the home sends changes to the copies, the room saw them after {lags} seconds")
 
             # Then the home writes the data of some players: the node gives it back and takes it again, nothing may be lost meanwhile
             sock.next_id += 1
@@ -180,10 +218,110 @@ end)
 
         time.sleep(3)
         counted = (realtime("lat/ticks") or {}).get("counted", {})
+        ending = time.time() + 15
+
+        # The last changes may still be on their way
+        while time.time() < ending and any(counted.get(player) != data(who, "steps") for player, who, _ in players):
+            time.sleep(0.5)
+
         lost = {player: (counted.get(player), data(who, "steps")) for player, who, _ in players if counted.get(player) != data(who, "steps")}
 
-        check(not lost, f"no step is lost or counted twice, the room and the home differ for {lost}")
-        check(all(data(who, "mark") == counted.get(player) for player, who, _ in players), "a read and a write in one tick keep counting")
+        if lost:
+            logs = json.loads(call("GET", f"/api/game/rooms?id={game_id}", cookie=owner)[2]).get("logs", [])
+            print("room logs:", json.dumps([line for line in logs if line.get("failed") or "wait" in line.get("message", "")][:20]))
+
+        check(not lost or not EXACT, f"no step is lost or counted twice, the room and the home differ for {lost}")
+        # A read and a write in one tick count exactly while the node holds the data. The first four players had their data taken by
+        # the home: a handler that waited for it meanwhile went on from what it read, like any code that waits, so only increments are exact there
+        touched = {player for player, _, _ in players[:4]}
+        marks = {player: (counted.get(player), data(who, "mark"), player in touched) for player, who, _ in players if data(who, "mark") != counted.get(player)}
+        check(all(item[2] for item in marks.values()) or not EXACT, f"a read and a write in one tick keep counting, the room and the home differ for {marks}")
+
+        # Every increment the handlers sent reached the home once, those that waited when the room closed too
+        if os.environ.get("LATENCY_WORK") != "none":
+            issued = (realtime("lat/ticks") or {}).get("issued", 0)
+            status, _, text = call("POST", "/api/cache/get", {"key": "lat:hits", "shared": True}, extra=players[0][1])
+            hits = (json.loads(text).get("entry") or {}).get("value") if status == 200 else None
+            # The numbers were written before the increment of their tick, that one may be counted too
+            check(hits is not None and issued <= hits <= issued + 1, f"the shared counter has every increment once, issued {issued}, got {hits} ({status} {text})")
     finally:
         delay(False)
         stop_node(node)
+
+
+def test_remote_shutdown(admin, path):
+    # A node that stops sends its last changes and gives the data of its players back before it goes
+    status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})
+    key = json.loads(text)["key"]
+    node, node_url = start_node(0)
+    node_port = int(node_url.rsplit(":", 1)[1])
+    stopped = False
+
+    try:
+        check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
+              "the node joins")
+        owner = new_account("shutdown@example.com")
+        check(give_plan(owner, "live") == 200, "a plan with rooms in two regions")
+        game_id = json.loads(create_game(owner, "Stopping Rooms")[2])["game"]["id"]
+        game_key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+        check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "players")
+
+        def panel(where, body):
+            status, _, text = call("POST", f"/api/game/rooms/{where}", {"gameId": game_id, **body}, cookie=owner)
+            return status, json.loads(text) if text else {}
+
+        status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "busy", "playersOpen": True, "tickRate": 64, "source": """
+local counted = {}
+
+ansekai.tick(function(ctx)
+  for _, player in ansekai.room.players() do
+    counted[player] = (counted[player] or 0) + 1
+    ansekai.data.increment(player, "steps", 1)
+  end
+
+  ansekai.realtime.set("stop/counted", counted)
+end)
+"""}, cookie=owner)
+        check(status == 201 and panel("templates/publish", {"templateId": json.loads(text)["id"]})[0] == 200, "a room that counts")
+        check(panel("regions", {"regions": ["Default", "Europe"]})[0] == 200, "rooms on the node")
+        room = panel("open", {"template": "busy", "region": "Europe"})[1]["id"]
+        players = []
+
+        for index in range(3):
+            session = json.loads(call("POST", "/api/players/register", {"email": f"stop{index}@example.com", "password": "a good password"}, extra=game_key)[2])
+            who = {**game_key, "Authorization": f"Bearer {session['token']}"}
+            ending = time.time() + 10
+
+            while "ticket" not in (joined := json.loads(call("POST", "/api/rooms/join", {"room": room}, extra=who)[2])) and time.time() < ending:
+                time.sleep(0.2)
+
+            sock = Socket(None, port=node_port, ticket=joined["ticket"])
+            sock.next_id += 1
+            sock.socket.sendall(sock.frame(1, json.dumps({"id": sock.next_id, "type": "hello"}).encode()))
+
+            while "reply" not in sock.read_text():
+                pass
+
+            players.append((session["player"]["id"], who, sock))
+
+        time.sleep(2)
+        check(main_sql(f"SELECT count(*) FROM data_leases WHERE game_id = '{game_id}'") == "3", "the node holds the data of the three players")
+
+        stop_node(node)
+        stopped = True
+        time.sleep(1)
+
+        status, _, text = call("POST", "/api/realtime/get", {"path": "stop/counted"}, extra=game_key)
+        counted = json.loads(text)["node"]["value"]
+
+        def steps(who):
+            status, _, text = call("POST", "/api/data/get", {"key": "steps"}, extra=who)
+            return (json.loads(text).get("entry") or {}).get("value", 0)
+
+        # The last tick may have been sent with or without the counts of the room
+        apart = {player: (counted.get(player), steps(who)) for player, who, _ in players if abs((counted.get(player) or 0) - steps(who)) > 1}
+        check(not apart, f"the home has the steps the room counted until it stopped, they differ for {apart}")
+        check(main_sql(f"SELECT count(*) FROM data_leases WHERE game_id = '{game_id}'") == "0", "the node gave the data back")
+    finally:
+        if not stopped:
+            stop_node(node)

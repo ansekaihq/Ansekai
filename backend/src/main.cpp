@@ -22,6 +22,7 @@
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/rooms/network.hpp"
 #include "ansekai/rooms/remote_data.hpp"
+#include "ansekai/rooms/watch.hpp"
 #include "ansekai/rooms/rooms.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
@@ -287,6 +288,9 @@ int main()
         // Rooms of games of other servers send their writes and keep their copies fresh
         std::jthread remote_data_thread([](std::stop_token stop) { ansekai::rooms::remote_data::run(stop); });
 
+        // The homes of games tell the servers of their rooms what changed in the copies they keep
+        std::jthread watch_thread([](std::stop_token stop) { ansekai::rooms::watch::run(stop); });
+
         // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
         std::jthread ticker_thread([](std::stop_token stop)
         {
@@ -337,6 +341,9 @@ int main()
             {
                 std::cerr << "the last write failed: " << error.what() << std::endl;
             }
+
+            // Rooms of games on other servers send their last changes and give the data of their players back
+            ansekai::rooms::remote_data::flush_all();
 
             // The other threads still run, so the process goes without destructors, a sanitizer looks for leaks before that
             if (__lsan_do_recoverable_leak_check != nullptr)

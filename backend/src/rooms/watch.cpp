@@ -1,0 +1,147 @@
+#include "ansekai/rooms/watch.hpp"
+
+#include "ansekai/rooms/network.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <vector>
+
+/**
+ * Usings
+ */
+using json = nlohmann::json;
+using Clock = std::chrono::steady_clock;
+
+/**
+ * Constants
+ */
+constexpr std::chrono::milliseconds kRound(20);
+constexpr std::chrono::seconds kWantedFor(30);   // A member reads its copies every few seconds, one that stopped is forgotten after this
+constexpr std::size_t kMaxWaiting = 4096;        // Changes for one member, past this it misses some and its next read finds them
+
+namespace
+{
+    struct Member
+    {
+        std::map<std::string, std::map<std::string, Clock::time_point>> paths; // By game, then path
+        std::map<std::string, json> waiting;                                    // Changes to send, by game
+    };
+
+    std::mutex mutex;
+    std::map<std::string, Member> members;
+
+    bool related(const std::string &path, const std::string &other)
+    {
+        auto under = [](const std::string &child, const std::string &parent)
+        {
+            return parent.empty() || child == parent || (child.size() > parent.size() && child.starts_with(parent) && child[parent.size()] == '/');
+        };
+
+        return under(path, other) || under(other, path);
+    }
+} // namespace
+
+/**
+ * A member keeps a copy of a path
+ */
+void ansekai::rooms::watch::want(const std::string &member, const std::string &game_id, const std::string &path)
+{
+    std::scoped_lock lock(mutex);
+
+    members[member].paths[game_id][path] = Clock::now() + kWantedFor;
+}
+
+/**
+ * A path changed
+ */
+void ansekai::rooms::watch::changed(const std::string &game_id, const realtime::Change &change)
+{
+    std::scoped_lock lock(mutex);
+
+    for (auto &[name, member] : members)
+    {
+        auto game = member.paths.find(game_id);
+
+        if (game == member.paths.end())
+        {
+            continue;
+        }
+
+        for (const auto &[path, until] : game->second)
+        {
+            if (until < Clock::now() || !related(change.path, path))
+            {
+                continue;
+            }
+
+            json &waiting = member.waiting[game_id];
+
+            if (waiting.size() < kMaxWaiting)
+            {
+                waiting.push_back({{"revision", change.revision}, {"path", change.path}, {"value", change.value ? json::parse(*change.value) : json(nullptr)}, {"deleted", !change.value}});
+            }
+
+            break;
+        }
+    }
+}
+
+/**
+ * Send the changes
+ */
+void ansekai::rooms::watch::run(std::stop_token stop)
+{
+    std::mutex wait_mutex;
+    std::condition_variable_any wake;
+    std::unique_lock wait_lock(wait_mutex);
+
+    while (!wake.wait_for(wait_lock, stop, kRound, [] { return false; }))
+    {
+        std::vector<std::tuple<std::string, std::string, json>> sends;
+
+        {
+            std::scoped_lock lock(mutex);
+
+            for (auto member = members.begin(); member != members.end();)
+            {
+                for (auto &[game, changes] : member->second.waiting)
+                {
+                    sends.emplace_back(member->first, game, std::move(changes));
+                }
+
+                member->second.waiting.clear();
+
+                for (auto &[game, paths] : member->second.paths)
+                {
+                    std::erase_if(paths, [](const auto &entry) { return entry.second < Clock::now(); });
+                }
+
+                std::erase_if(member->second.paths, [](const auto &entry) { return entry.second.empty(); });
+                member = member->second.paths.empty() ? members.erase(member) : std::next(member);
+            }
+        }
+
+        for (const auto &[member, game, changes] : sends)
+        {
+            if (changes.empty())
+            {
+                continue;
+            }
+
+            // A change that didn't arrive is found by the next read of the copy
+            try
+            {
+                static_cast<void>(ansekai::rooms::network::call(member, "/api/network/rooms/changed", {{"game", game}, {"changes", changes}}));
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "telling " << member << " of changes failed: " << error.what() << std::endl;
+            }
+        }
+    }
+}
