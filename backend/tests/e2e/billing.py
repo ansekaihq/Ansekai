@@ -306,6 +306,22 @@ def test_billing():
           f"10 dollars under the product of usage, got {charges_of('sub_usage')}")
     check(price["description"].startswith("Use above the Studio plan in "), f"named for its month, got {price['description']}")
 
+    # Paddle tells the transaction of the charge, then a refund of a part of it: the charge shows it and nothing is charged again for it
+    send_event("transaction.completed", {"id": "txn_usage", "status": "completed", "origin": "subscription_charge", "subscription_id": "sub_usage",
+                                         "details": {"totals": {"subtotal": "1000", "total": "1180", "currency_code": "USD"}}})
+    wait_until(lambda: main_sql("SELECT transaction_id FROM overage_charges WHERE subscription_id = 'sub_usage'") == "txn_usage", "the charge knows its transaction")
+    refund = {"id": "adj_usage", "action": "refund", "status": "pending_approval", "transaction_id": "txn_usage", "subscription_id": "sub_usage",
+              "customer_id": usage_customer, "reason": "asked by the customer", "totals": {"subtotal": "400", "total": "472", "currency_code": "USD"},
+              "created_at": stamp(), "updated_at": stamp()}
+    send_event("adjustment.created", refund)
+    check(main_sql("SELECT refunded_cents FROM overage_charges WHERE transaction_id = 'txn_usage'") == "0", "a refund that waits for approval returns nothing yet")
+    late = stamp()
+    send_event("adjustment.updated", {**refund, "status": "approved", "updated_at": late})
+    check(main_sql("SELECT refunded_cents FROM overage_charges WHERE transaction_id = 'txn_usage'") == "400", "an approved refund shows on the charge")
+    send_event("adjustment.updated", {**refund, "status": "pending_approval", "updated_at": stamp(datetime.now(timezone.utc) - timedelta(minutes=5))})
+    check(main_sql("SELECT status FROM billing_adjustments WHERE id = 'adj_usage'") == "approved", "an older copy of the refund doesn't undo it")
+    check(billing(cookie=other)[1]["charges"][0]["refundedCents"] == 400, "the panel shows the refund")
+
     # Under a dollar waits for the next week
     add_runs(2000000)
     time.sleep(7)

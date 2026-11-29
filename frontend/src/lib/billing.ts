@@ -27,6 +27,7 @@ export type UsageCharge = {
   status: "charged" | "waiting" | "failed" | "uncollectible";
   reason: "week" | "cancel" | "end";
   months: Record<string, number>;
+  refundedCents: number; // Refunds and chargebacks of it in Paddle
 };
 
 // Where the account stands this month, in cents: its plan pays the credit, above it only what the overage limits allow

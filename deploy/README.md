@@ -61,7 +61,7 @@ Plans are sold through Paddle, which takes the cards, handles the taxes and send
 
 1. **Products and prices.** In Paddle, Catalog > Products: a product for Studio and one for Live, each with a monthly and a yearly recurring price in USD. The site shows $49 and $299 a month and ten months for a year, $490 and $2,990, so the prices of Paddle should match. One more product, named Usage, without a price: the use above a plan is charged under it with a price made for each month.
 2. **Keys.** Developer Tools > Authentication: an API key with the permissions to read and write customers, transactions, subscriptions, notifications and customer portal sessions and to read prices, and a client side token for the checkout in the browser.
-3. **Webhook.** Developer Tools > Notifications: a destination at `https://your.domain/api/billing/paddle` with every `subscription.*` event. Its secret key, the long one that starts with `pdl_ntfset_`, goes in the settings; the id of the destination is shorter and doesn't work.
+3. **Webhook.** Developer Tools > Notifications: a destination at `https://your.domain/api/billing/paddle` with every `subscription.*` event, `transaction.completed`, `adjustment.created` and `adjustment.updated`. The last three tie refunds and chargebacks of use to its charges. Its secret key, the long one that starts with `pdl_ntfset_`, goes in the settings; the id of the destination is shorter and doesn't work.
 4. **Domain.** Checkout settings: approve the domain of the site, Paddle only opens its checkout on approved domains.
 5. **Settings.** In `/etc/ansekai/ansekai.env`, then `systemctl restart ansekai`. Write each value alone on its line, a comment after it would become part of it:
 
@@ -83,6 +83,8 @@ ANSEKAI_PADDLE_PRODUCTION_USAGE_PRODUCT=pro_...
 6. **Switch.** The Setup page of the admin side shows which environment runs and moves payments to the other. Only an admin with a confirmed email can, and that email gets a mail at every switch. A subscription only gives its plan while its own environment runs, one bought with a test card never gives a plan in production.
 
 A subscription moves the account to its plan as soon as Paddle tells the webhook. A running subscription keeps its plan, a cancel waits for the end of the period that was paid for, a payment that fails keeps the plan while Paddle tries again and a subscription that Paddle cancels moves the account to Solo. Every plan includes some use a month, $2, $20 and $75; above it only what the developer allows in the overage limits of the account and of each game, nothing by default. The main charges that use every week once it passes a dollar, and before a cancel. Every server stops what costs in a game that reached its limit, sign in and Player Data go on.
+
+A refund of a plan in Paddle doesn't end its subscription: cancel the subscription in Paddle too, the webhook moves the account to Solo. A refund or a chargeback of use above a plan shows on that charge in the panel and is never charged again.
 
 The main doesn't rely on the webhook alone. Every hour it sends again the notifications Paddle gave up on, a few times each, and asks Paddle itself about a subscription whose period ended a day ago without news.
 

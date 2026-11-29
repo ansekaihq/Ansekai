@@ -743,11 +743,12 @@ namespace
             intervals[price.plan].push_back(price.interval);
         }
 
-        for (const auto &row : database.query("SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), cents, status, reason, months::text FROM overage_charges "
+        for (const auto &row : database.query("SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), cents, status, reason, months::text, refunded_cents FROM overage_charges "
                                               "WHERE user_id = $1 AND environment = $2 ORDER BY created_at DESC LIMIT 20",
                                               {user->id, account().environment}))
         {
-            charges.push_back({{"at", *row[0]}, {"cents", std::stoll(*row[1])}, {"status", *row[2]}, {"reason", *row[3]}, {"months", json::parse(*row[4])}});
+            charges.push_back({{"at", *row[0]}, {"cents", std::stoll(*row[1])}, {"status", *row[2]}, {"reason", *row[3]}, {"months", json::parse(*row[4])},
+                               {"refundedCents", std::stoll(*row[5])}});
         }
 
         return {.body = json{{"enabled", true},
@@ -888,6 +889,74 @@ namespace
         return {.body = json{{"url", text(general, "overview")}, {"paymentUrl", payment}}.dump()};
     }
 
+    // An amount of Paddle in the smallest unit of its currency, it comes as text
+    int64_t amount_of(const json &totals, const char *name)
+    {
+        std::string value = text(totals, name);
+
+        return !value.empty() && value.find_first_not_of("-0123456789") == std::string::npos ? std::stoll(value) : 0;
+    }
+
+    // What came back of the charge of a transaction: approved refunds and chargebacks, less chargebacks that were reversed
+    void refund_of(Database &database, const std::string &transaction_id)
+    {
+        database.query("UPDATE overage_charges SET refunded_cents = (SELECT COALESCE(sum(CASE WHEN action = 'chargeback_reverse' THEN -cents ELSE cents END), 0) "
+                       "FROM billing_adjustments WHERE transaction_id = $1 AND ((action = 'refund' AND status = 'approved') OR action IN ('chargeback', 'chargeback_reverse'))), "
+                       "updated_at = now() WHERE transaction_id = $1",
+                       {transaction_id});
+    }
+
+    // A charge of use above the plan went through: its transaction is kept with the charge, a refund of it names that transaction
+    // Paddle doesn't give the transaction when it takes the charge, it is the oldest charge of the subscription with that amount and no transaction yet
+    void take_transaction(Database &database, const json &transaction)
+    {
+        if (text(transaction, "origin") != "subscription_charge" || text(transaction, "subscription_id").empty())
+        {
+            return;
+        }
+
+        const json details = transaction.value("details", json::object());
+        int64_t subtotal = amount_of(details.value("totals", json::object()), "subtotal");
+
+        database.query("UPDATE overage_charges SET transaction_id = $1, updated_at = now() WHERE id = (SELECT id FROM overage_charges "
+                       "WHERE subscription_id = $2 AND transaction_id = '' AND status = 'charged' AND cents = $3 ORDER BY id LIMIT 1) "
+                       "AND NOT EXISTS (SELECT 1 FROM overage_charges WHERE transaction_id = $1)",
+                       {text(transaction, "id"), text(transaction, "subscription_id"), std::to_string(subtotal)});
+        refund_of(database, text(transaction, "id"));
+    }
+
+    // A refund, credit or chargeback, kept as Paddle last sent it; one of a charge of use shows on that charge
+    // A refund of a plan changes nothing here: the subscription goes on until it is canceled in Paddle, which tells the webhook
+    void take_adjustment(Database &database, const json &adjustment)
+    {
+        std::string id = text(adjustment, "id");
+        std::string transaction_id = text(adjustment, "transaction_id");
+        std::string subscription_id = text(adjustment, "subscription_id");
+        std::string updated = text(adjustment, "updated_at").empty() ? text(adjustment, "created_at") : text(adjustment, "updated_at");
+        const json totals = adjustment.value("totals", json::object());
+
+        if (id.empty() || transaction_id.empty() || updated.empty())
+        {
+            return;
+        }
+
+        auto owner = database.query("SELECT user_id FROM billing_subscriptions WHERE id = $1 UNION SELECT user_id FROM billing_customers WHERE customer_id = $2 LIMIT 1",
+                                    {subscription_id, text(adjustment, "customer_id")});
+
+        database.query("INSERT INTO billing_adjustments (id, environment, transaction_id, subscription_id, user_id, action, status, cents, currency, reason, updated_at) "
+                       "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz) "
+                       "ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, cents = EXCLUDED.cents, reason = EXCLUDED.reason, updated_at = EXCLUDED.updated_at "
+                       "WHERE billing_adjustments.updated_at <= EXCLUDED.updated_at",
+                       {id, account().environment, transaction_id, subscription_id, owner.empty() ? ansekai::db::Value() : owner.front()[0], text(adjustment, "action"),
+                        text(adjustment, "status"), std::to_string(amount_of(totals, "subtotal")), text(totals, "currency_code"), text(adjustment, "reason"), updated});
+        refund_of(database, transaction_id);
+
+        if (text(adjustment, "action") == "chargeback")
+        {
+            std::cerr << "a chargeback came for transaction " << transaction_id << " of subscription " << subscription_id << ": " << text(adjustment, "reason") << std::endl;
+        }
+    }
+
     // Paddle tells what happened: signed with the secret of the destination, each event taken once and with its changes in one transaction,
     // so an event that fails here is sent again and nothing of it stays half done
     Response webhook(const Request &request)
@@ -943,6 +1012,14 @@ namespace
                         changed.emplace_back(*owner, *plan);
                     }
                 }
+            }
+            else if (fresh && type == "transaction.completed")
+            {
+                take_transaction(database, event["data"]);
+            }
+            else if (fresh && type.starts_with("adjustment."))
+            {
+                take_adjustment(database, event["data"]);
             }
 
             transaction.commit();
@@ -1219,7 +1296,10 @@ namespace
             std::string event = text(payload, "event_id");
 
             // Only an event can be replayed, a replay of a replay can't; events of other things than subscriptions change nothing here
-            if (id.empty() || text(notification, "origin") != "event" || !text(notification, "type").starts_with("subscription."))
+            std::string type = text(notification, "type");
+            bool wanted = type.starts_with("subscription.") || type == "transaction.completed" || type.starts_with("adjustment.");
+
+            if (id.empty() || text(notification, "origin") != "event" || !wanted)
             {
                 continue;
             }

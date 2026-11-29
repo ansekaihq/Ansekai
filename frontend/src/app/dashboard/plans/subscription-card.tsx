@@ -131,6 +131,7 @@ export function SubscriptionCard({ subscription, charges, offers }: { subscripti
                 <b>${(charge.cents / 100).toFixed(2)}</b>
                 <small>
                   {reasonWords[charge.reason]} · {chargeWords[charge.status]}
+                  {charge.refundedCents > 0 && ` · $${(charge.refundedCents / 100).toFixed(2)} refunded`}
                 </small>
               </li>
             ))}
