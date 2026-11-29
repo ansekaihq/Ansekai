@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -42,8 +43,9 @@ namespace ansekai::network::peers
 
     // Send a request to a member over the transport of the network, empty means that HTTP has to take it
     // The target is the path with its query, like /api/network/rooms/join
+    // A call that can't wait long gives its time, past it the answer counts as missing
     std::optional<Answer> call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
-                               std::string_view content_type);
+                               std::string_view content_type, std::chrono::milliseconds timeout = std::chrono::seconds(15));
 
     // What the calls of this server did on each transport since it started, for the network page
     struct Counts

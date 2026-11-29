@@ -114,6 +114,9 @@ PLAN = [
     Step(soak, soak.test_soak, named=True),
     Step(latency, latency.test_remote_latency, needs="admin", named=True),
     Step(latency, latency.test_remote_shutdown, needs="admin", named=True),
+    Step(latency, latency.test_remote_crash, needs="admin", named=True),
+    Step(latency, latency.test_remote_hang, needs="admin", named=True),
+    Step(latency, latency.test_remote_move, needs="admin", named=True),
     Step(stress, stress.test_http_stress, named=True),
 ]
 

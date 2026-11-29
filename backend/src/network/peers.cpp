@@ -52,7 +52,6 @@ constexpr std::size_t kNonceSize = 16;
 constexpr std::size_t kMacSize = 32;
 constexpr std::size_t kMaxFrame = 32 * 1024 * 1024;      // A call carries what an HTTP call would, files of the panel included
 constexpr int64_t kHandshakeLife = 60;                     // Seconds, like a signed call over HTTP
-constexpr std::chrono::seconds kCallTimeout(15);
 constexpr std::chrono::seconds kConnectTimeout(3);
 constexpr std::chrono::seconds kRestAfterFailure(10);      // A member that couldn't be reached gets HTTP for a while
 constexpr unsigned kServerThreads = 8;
@@ -484,7 +483,7 @@ namespace
             return open_;
         }
 
-        std::optional<Answer> call(std::string_view request)
+        std::optional<Answer> call(std::string_view request, std::chrono::milliseconds timeout)
         {
             auto promise = std::make_shared<std::promise<std::optional<Answer>>>();
             auto future = promise->get_future();
@@ -520,7 +519,7 @@ namespace
                 }
             }
 
-            if (future.wait_for(kCallTimeout) != std::future_status::ready)
+            if (future.wait_for(timeout) != std::future_status::ready)
             {
                 std::scoped_lock lock(mutex_);
 
@@ -967,7 +966,7 @@ Counts ansekai::network::peers::counts(Transport transport)
  * Send a request to a member over the transport of the network
  */
 std::optional<Answer> ansekai::network::peers::call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
-                                                    std::string_view content_type)
+                                                    std::string_view content_type, std::chrono::milliseconds timeout)
 {
     Transport using_transport = transport();
 
@@ -996,12 +995,12 @@ std::optional<Answer> ansekai::network::peers::call(const std::string &member, s
     {
         if (auto link = tcp_link(member, address->first, address->second))
         {
-            answer = link->call(request);
+            answer = link->call(request, timeout);
         }
     }
     else if (auto client = quic_link(member, address->first, address->second))
     {
-        auto bytes = client->call(request, kCallTimeout);
+        auto bytes = client->call(request, timeout);
 
         answer = bytes ? decode_answer(*bytes) : std::nullopt;
     }

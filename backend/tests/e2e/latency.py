@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import subprocess
 import time
 
@@ -31,7 +32,8 @@ def delay(on):
         return
 
     run("qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio", "bands", "3", "priomap", *["1"] * 16)
-    run("qdisc", "add", "dev", "lo", "parent", "1:3", "handle", "30:", "netem", "delay", f"{DELAY_MS}ms")
+    loss = os.environ.get("LATENCY_LOSS")  # Percent of packets lost on top of the delay, TCP sends them again
+    run("qdisc", "add", "dev", "lo", "parent", "1:3", "handle", "30:", "netem", "delay", f"{DELAY_MS}ms", *(["loss", f"{loss}%"] if loss else []))
 
     for side in ("dport", "sport"):
         run("filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip", "prio", "1", "u32", "match", "ip", side, "4096", "0xff80", "flowid", "1:3")
@@ -341,3 +343,186 @@ end)
     finally:
         if not stopped:
             stop_node(node)
+
+
+# The rooms of a game on nodes of other regions, each test below starts from this
+COUNTING = """
+local counted = {}
+
+ansekai.tick(function(ctx)
+  for _, player in ansekai.room.players() do
+    counted[player] = (counted[player] or 0) + 1
+    ansekai.data.increment(player, "steps", 1)
+  end
+
+  ansekai.realtime.set("count/" .. ansekai.room.id, counted)
+end)
+"""
+
+
+class Network:
+    def __init__(self, admin, path, email, regions):
+        status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})
+        key = json.loads(text)["key"]
+        self.nodes = []
+
+        for index, region in enumerate(regions):
+            node, url = start_node(index)
+            self.nodes.append({"process": node, "url": url, "port": int(url.rsplit(":", 1)[1]), "region": region, "index": index})
+            check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": url, "language": "en", "region": region}, base=url)[0] == 201,
+                  f"a node joins in {region}")
+
+        self.owner = new_account(email)
+        check(give_plan(self.owner, "live") == 200, "a plan with rooms in many regions")
+        self.game = json.loads(create_game(self.owner, "Far Rooms")[2])["game"]["id"]
+        self.key = {"X-Ansekai-Key": game_detail(self.owner, self.game)["apiKey"]}
+        check(call("POST", "/api/game/auth-method", {"gameId": self.game, "method": "email_password", "enabled": True}, cookie=self.owner)[0] == 200, "players")
+        status, body = self.panel("templates/create", {"name": "count", "playersOpen": True, "tickRate": 64, "source": COUNTING})
+        check(status == 201 and self.panel("templates/publish", {"templateId": body["id"]})[0] == 200, "a room that counts the steps of its players")
+        check(self.panel("regions", {"regions": ["Default", *regions]})[0] == 200, "rooms in every region")
+
+    def panel(self, where, body):
+        status, _, text = call("POST", f"/api/game/rooms/{where}", {"gameId": self.game, **body}, cookie=self.owner)
+        return status, json.loads(text) if text else {}
+
+    def open(self, region):
+        status, body = self.panel("open", {"template": "count", "region": region})
+        check(status == 201, f"a room in {region}, got {status} {body}")
+        return body["id"]
+
+    def player(self, email):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=self.key)[2])
+        return session["player"]["id"], {**self.key, "Authorization": f"Bearer {session['token']}"}
+
+    def join(self, room, who):
+        ending = time.time() + 10
+
+        while "ticket" not in (joined := json.loads(call("POST", "/api/rooms/join", {"room": room}, extra=who)[2])) and time.time() < ending:
+            time.sleep(0.2)
+
+        check("ticket" in joined, f"a ticket for the room, got {joined}")
+        node = next((node for node in self.nodes if node["url"] == joined.get("url")), None)
+        sock = Socket(None, port=node["port"] if node else PORT, ticket=joined["ticket"])
+        sock.next_id += 1
+        sock.socket.sendall(sock.frame(1, json.dumps({"id": sock.next_id, "type": "hello"}).encode()))
+
+        while "reply" not in sock.read_text():
+            pass
+
+        return sock
+
+    def steps(self, who):
+        status, _, text = call("POST", "/api/data/get", {"key": "steps"}, extra=who)
+        return (json.loads(text).get("entry") or {}).get("value", 0) if status == 200 else None
+
+    def counted(self, room, player):
+        status, _, text = call("POST", "/api/realtime/get", {"path": f"count/{room}"}, extra=self.key)
+        return json.loads(text)["node"]["value"].get(player, 0) if status == 200 else 0
+
+    def leases(self, player):
+        return int(main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{player}'"))
+
+    def stop(self):
+        for node in self.nodes:
+            if node["process"].poll() is None:
+                node["process"].send_signal(signal.SIGCONT)
+                stop_node(node["process"])
+
+
+def wait(condition, what, seconds=15):
+    ending = time.time() + seconds
+
+    while time.time() < ending:
+        if condition():
+            return
+
+        time.sleep(0.2)
+
+    check(False, what)
+
+
+def test_remote_crash(admin, path):
+    # A node that dies with the data of players: the home takes it back at the first write, the players go on in another room
+    network = Network(admin, path, "crash@example.com", ["Europe"])
+
+    try:
+        room = network.open("Europe")
+        players = [network.player(f"crash{index}@example.com") for index in range(2)]
+        sockets = [network.join(room, who) for _, who in players]
+        wait(lambda: all(network.leases(player) == 1 for player, _ in players), "the node holds the data of both players")
+        wait(lambda: all((network.steps(who) or 0) > 50 for _, who in players), "the steps reach the home")
+
+        network.nodes[0]["process"].kill()
+        network.nodes[0]["process"].wait()
+
+        # A write on the home doesn't wait long for the dead node, it takes the data back and writes
+        started = time.time()
+        status, _, text = call("POST", "/api/data/set", {"key": "steps", "value": 1000}, extra=players[0][1])
+        took = time.time() - started
+        check(status == 200 and took < 4, f"a write on the home goes on without the dead node, it took {took:.1f} s and got {status} {text}")
+        check(network.leases(players[0][0]) == 0 and network.steps(players[0][1]) == 1000, "the home holds the data again and has the write")
+
+        # The other player plays on in a room on the home, its data comes back for that room too
+        before = network.steps(players[1][1])
+        home_room = network.open("Default")
+        sockets.append(network.join(home_room, players[1][1]))
+        wait(lambda: (network.steps(players[1][1]) or 0) > before + 20, "a room on the home counts on from what the dead node had sent")
+    finally:
+        network.stop()
+
+
+def test_remote_hang(admin, path):
+    # A node that stops answering for a while, as if the network between them broke: the home takes the data back and writes,
+    # what the node changed meanwhile can't come back over it when it answers again
+    network = Network(admin, path, "hang@example.com", ["Europe"])
+
+    try:
+        room = network.open("Europe")
+        player, who = network.player("hang@example.com")
+        sock = network.join(room, who)
+        wait(lambda: network.leases(player) == 1 and (network.steps(who) or 0) > 50, "the node holds the data and counts")
+
+        network.nodes[0]["process"].send_signal(signal.SIGSTOP)
+        time.sleep(0.5)
+        started = time.time()
+        status, _, text = call("POST", "/api/data/set", {"key": "steps", "value": 100000}, extra=who)
+        took = time.time() - started
+        check(status == 200 and took < 4.5, f"a write on the home goes on without the stuck node, it took {took:.1f} s and got {status} {text}")
+
+        network.nodes[0]["process"].send_signal(signal.SIGCONT)
+
+        # The node finds its lease gone, takes the data again from what the home has and counts on from there
+        wait(lambda: (network.steps(who) or 0) > 100000 + 20, "the room counts on from the write of the home", seconds=30)
+        time.sleep(2)
+        check(network.steps(who) > 100000, "what the node changed before it stopped never came back over the write")
+    finally:
+        network.stop()
+
+
+def test_remote_move(admin, path):
+    # A player plays in Europe, then in Asia: the data goes from one node to the other through the home and no step is lost
+    network = Network(admin, path, "move@example.com", ["Europe", "Asia"])
+
+    try:
+        player, who = network.player("move@example.com")
+        europe = network.open("Europe")
+        sock = network.join(europe, who)
+        wait(lambda: network.counted(europe, player) > 100, "the room in Europe counts")
+
+        # The player leaves, the count of the room stays where it ended
+        sock.socket.close()
+        time.sleep(2)
+        first = network.counted(europe, player)
+        time.sleep(1)
+        check(network.counted(europe, player) == first, "the room in Europe stopped counting the player")
+
+        asia = network.open("Asia")
+        sock = network.join(asia, who)
+        wait(lambda: network.counted(asia, player) > 100, "the room in Asia counts")
+        sock.socket.close()
+        time.sleep(1.5)
+        second = network.counted(asia, player)
+
+        wait(lambda: network.steps(who) == first + second, f"the home has every step of both rooms: {first} + {second}, got {network.steps(who)}")
+    finally:
+        network.stop()

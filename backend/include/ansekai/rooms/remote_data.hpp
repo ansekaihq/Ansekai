@@ -36,6 +36,9 @@ namespace ansekai::rooms::remote_data
     // Changes the home sent of paths this server keeps copies of, each with its revision
     void changed(const std::string &home, const std::string &game_id, const nlohmann::json &changes);
 
+    // What the copies, the waiting writes and the trips home are, for the log: empty when nothing happened
+    std::string report();
+
     // A server that stops sends what it still has and gives the data of players back, the home writes it before the leases end
     void flush_all();
 

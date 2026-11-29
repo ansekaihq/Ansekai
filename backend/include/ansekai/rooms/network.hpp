@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <expected>
 #include <optional>
 #include <stop_token>
@@ -24,7 +25,9 @@ namespace ansekai::rooms::network
     };
 
     // Sign a call and send it to a member, the body of a good answer comes back
-    std::expected<nlohmann::json, Failure> call(const std::string &member, std::string_view path, const nlohmann::json &body);
+    // The time is for the whole call: the transport of the network and HTTP after it share it
+    std::expected<nlohmann::json, Failure> call(const std::string &member, std::string_view path, const nlohmann::json &body,
+                                                std::chrono::milliseconds timeout = std::chrono::seconds(10));
 
     // The member that signed a call, empty when the signature is wrong or too old
     std::optional<std::string> caller(const http::Request &request);

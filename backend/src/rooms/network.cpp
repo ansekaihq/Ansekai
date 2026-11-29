@@ -51,7 +51,6 @@ constexpr std::string_view kTimeHeader = "X-Ansekai-Member-Time";
 constexpr std::string_view kSignHeader = "X-Ansekai-Member-Sign";
 constexpr int64_t kSignatureLife = 60; // Seconds a signed call stays good, clocks of servers are close enough for this
 constexpr long kConnectSeconds = 3;
-constexpr long kTimeoutSeconds = 10;
 constexpr std::chrono::milliseconds kRound(250);
 constexpr int kBeatRounds = 4;  // A beat every second
 constexpr int kLostRounds = 20; // Rooms whose server went quiet are looked for every five seconds
@@ -695,8 +694,10 @@ namespace
 /**
  * Sign and send a call to a member
  */
-std::expected<json, Failure> ansekai::rooms::network::call(const std::string &member, std::string_view path, const json &body)
+std::expected<json, Failure> ansekai::rooms::network::call(const std::string &member, std::string_view path, const json &body, std::chrono::milliseconds timeout)
 {
+    auto started = std::chrono::steady_clock::now();
+
     auto settings = ansekai::site::settings();
     std::string text = body.dump(-1, ' ', false, json::error_handler_t::replace);
     std::string time = std::to_string(now_seconds());
@@ -707,9 +708,17 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
 
     // The transport of the network first, HTTP when it can't take the call
     if (auto peer = ansekai::network::peers::call(member, "POST", path, {{std::string(kMemberHeader), settings->node_name}, {std::string(kTimeHeader), time}, {std::string(kSignHeader), sign}},
-                                                  text, "application/json"))
+                                                  text, "application/json", timeout))
     {
         return finish(peer->status, peer->body);
+    }
+
+    // HTTP gets what is left of the time, a member that didn't answer on the transport won't on HTTP sooner
+    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(timeout - (std::chrono::steady_clock::now() - started));
+
+    if (left < std::chrono::milliseconds(100))
+    {
+        return std::unexpected(Failure{0, nullptr});
     }
 
     CURL *curl = handle();
@@ -725,8 +734,8 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, text.data());
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(text.size()));
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, kConnectSeconds);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, kTimeoutSeconds);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, std::min<long>(kConnectSeconds * 1000, static_cast<long>(left.count())));
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(left.count()));
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &answer);

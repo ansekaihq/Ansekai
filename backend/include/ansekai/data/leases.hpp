@@ -36,4 +36,7 @@ namespace ansekai::data::leases
 
     // Load the leases at start
     void load(db::Database &database);
+
+    // What the leases did since the last report, for the log: empty when nothing happened
+    std::string report();
 } // namespace ansekai::data::leases

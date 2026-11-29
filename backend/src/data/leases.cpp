@@ -6,7 +6,9 @@
 #include "ansekai/usage/usage.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <format>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -24,7 +26,8 @@ using Clock = std::chrono::steady_clock;
  */
 constexpr std::chrono::seconds kLeaseLife(30);   // A member renews every few seconds, one that stopped loses its leases after this
 constexpr std::chrono::seconds kSealedFor(120);  // Changes of a lease that was taken back are dropped for this long, the last trips were long done
-constexpr std::chrono::seconds kHomeKeeps(1);    // Data the home took back isn't lent again this soon, its code is likely not done with it
+constexpr std::chrono::seconds kHomeKeeps(1);
+constexpr std::chrono::seconds kMemberWait(2); // A request of a player waits this long at most for the member that holds its data, a stuck member costs no more    // Data the home took back isn't lent again this soon, its code is likely not done with it
 
 namespace
 {
@@ -43,6 +46,13 @@ namespace
     std::map<std::string, std::string> by_token;
     std::map<std::string, Clock::time_point> sealed; // Tokens taken back
     std::map<std::string, Clock::time_point> kept;   // Players the home took back lately, by game and player
+
+    // Counts since the last report
+    std::atomic<int64_t> granted{0};
+    std::atomic<int64_t> taken_back{0};
+    std::atomic<int64_t> taken_without_answer{0};
+    std::atomic<int64_t> forwarded{0};
+    std::atomic<int64_t> changes_written{0};
 
     thread_local bool writing_changes = false; // The changes of a lease are written now, the data functions must not ask for it back
     thread_local std::string caller;
@@ -145,11 +155,16 @@ void ansekai::data::leases::before_access(Database &database, const std::string 
 
     // The member sends what it didn't send yet to the home on a trip of its own and answers after the home wrote it
     // No lock is held here: that trip writes the rows of the player on another thread
-    auto answer = ansekai::rooms::network::call(node, "/api/network/data/take", {{"game", game_id}, {"player", player_id}, {"token", token}, {"release", true}});
+    auto answer = ansekai::rooms::network::call(node, "/api/network/data/take", {{"game", game_id}, {"player", player_id}, {"token", token}, {"release", true}}, kMemberWait);
 
     if (!answer)
     {
         std::cerr << "the server " << node << " didn't give back the data of a player, its last changes may be lost" << std::endl;
+        taken_without_answer++;
+    }
+    else
+    {
+        taken_back++;
     }
 
     {
@@ -193,12 +208,32 @@ std::optional<json> ansekai::data::leases::forward(Database &database, const std
         token = lease->second.token;
     }
 
-    auto answer = ansekai::rooms::network::call(node, "/api/network/data/apply", {{"game", game_id}, {"player", player_id}, {"token", token}, {"name", name}, {"arguments", arguments}});
+    auto answer = ansekai::rooms::network::call(node, "/api/network/data/apply", {{"game", game_id}, {"player", player_id}, {"token", token}, {"name", name}, {"arguments", arguments}},
+                                                kMemberWait);
+
+    // A member that didn't answer at all won't give the data back either: the home takes it now, the changes it didn't send are lost
+    if (!answer && answer.error().status == 0)
+    {
+        std::cerr << "the server " << node << " didn't answer for the data of a player, the home takes it back without its last changes" << std::endl;
+        taken_without_answer++;
+
+        std::scoped_lock lock(mutex);
+        auto lease = active.find(key_of(game_id, player_id));
+
+        if (lease != active.end() && lease->second.token == token)
+        {
+            seal(database, lease);
+        }
+
+        return std::nullopt;
+    }
 
     if (!answer || !answer->contains("answer"))
     {
         return std::nullopt;
     }
+
+    forwarded++;
 
     return *answer;
 }
@@ -313,6 +348,7 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
     active[key] = Lease{game_id, player_id, member, token, Clock::now() + kLeaseLife, {}};
     by_token[token] = key;
     transaction.commit();
+    granted++;
 
     return json{{"token", token}, {"entries", entries}, {"space", space}};
 }
@@ -404,6 +440,8 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
             player = lease.player;
         }
 
+        changes_written++;
+
         WritingChanges writing;
 
         try
@@ -453,4 +491,31 @@ void ansekai::data::leases::load(Database &database)
         active[key] = Lease{*row[0], *row[1], *row[2], *row[3], Clock::now() + std::chrono::seconds(std::stoll(*row[4])), {}};
         by_token[*row[3]] = key;
     }
+}
+
+/**
+ * What the leases did since the last report
+ */
+std::string ansekai::data::leases::report()
+{
+    std::size_t leases = 0;
+
+    {
+        std::scoped_lock lock(mutex);
+        leases = active.size();
+    }
+
+    int64_t given = granted.exchange(0);
+    int64_t back = taken_back.exchange(0);
+    int64_t lost = taken_without_answer.exchange(0);
+    int64_t sent = forwarded.exchange(0);
+    int64_t written = changes_written.exchange(0);
+
+    if (leases == 0 && given + back + lost + sent + written == 0)
+    {
+        return "";
+    }
+
+    return std::format("data of players lent to rooms on other servers: {} now, {} lent, {} taken back, {} taken back without an answer, {} writes sent to rooms, {} changes written",
+                       leases, given, back, lost, sent, written);
 }

@@ -86,6 +86,19 @@ A subscription moves the account to its plan as soon as Paddle tells the webhook
 
 The main doesn't rely on the webhook alone. Every hour it sends again the notifications Paddle gave up on, a few times each, and asks Paddle itself about a subscription whose period ended a day ago without news.
 
+## Servers in other regions
+
+Rooms of a game can run on servers in other regions, see the Rooms page of the docs. Every server writes a line to its log once a minute while there is something to tell:
+
+```sh
+journalctl -u ansekai-backend | grep -E "rooms of games on other servers|data of players lent"
+```
+
+- `rooms of games on other servers` on the server of the rooms: writes and calls that wait for the home, players whose data it holds, copies, trips home in the minute, the failed ones and the slowest. Waiting writes that only grow, or failed trips, mean the home doesn't keep up or can't be reached.
+- `data of players lent` on the home: data lent to rooms elsewhere, taken back, taken back without an answer and writes sent to the rooms. Taken back without an answer means a server died or stopped answering, the last changes of its rooms were lost.
+
+The home waits two seconds at most for a server that holds the data of a player. Stop a server with `systemctl stop`: it sends its last changes and gives the data back. A server that dies loses the changes of its last few milliseconds.
+
 ## Taking it off
 
 ```sh

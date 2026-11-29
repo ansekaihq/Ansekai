@@ -2,6 +2,7 @@
 
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/data.hpp"
+#include "ansekai/data/leases.hpp"
 #include "ansekai/rooms/network.hpp"
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <format>
 #include <future>
 #include <iostream>
 #include <map>
@@ -71,6 +73,11 @@ namespace
     };
 
     std::atomic<int64_t> held_bytes{0};
+
+    // Trips since the last report, for the log
+    std::atomic<int64_t> trips{0};
+    std::atomic<int64_t> failed_trips{0};
+    std::atomic<int64_t> slowest_trip{0}; // Milliseconds
 
     int64_t size_of(const std::string &key, const json &value)
     {
@@ -390,7 +397,16 @@ namespace
         extra["calls"] = calls;
         extra["leases"] = leases;
 
+        auto sent_at = Clock::now();
         auto answer = ansekai::rooms::network::call(game.home, "/api/network/rooms/batch", extra);
+        int64_t took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - sent_at).count();
+
+        trips++;
+        failed_trips += answer ? 0 : 1;
+
+        for (int64_t slowest = slowest_trip.load(); took > slowest && !slowest_trip.compare_exchange_weak(slowest, took);)
+        {
+        }
 
         // Each call that waited gets its answer, or the error of the trip
         auto settle = [&promises, &lease_promises](const json &answers, const json &granted, const json &error)
@@ -1104,6 +1120,45 @@ Answer run_call(const std::string &home, const std::string &game_id, const std::
 } // namespace
 
 /**
+ * What the copies and the waiting writes are now
+ */
+std::string ansekai::rooms::remote_data::report()
+{
+    std::size_t count = 0;
+    std::size_t writes = 0;
+    std::size_t calls = 0;
+    std::size_t players = 0;
+    std::size_t copies = 0;
+
+    {
+        std::scoped_lock lock(games_mutex);
+
+        for (const auto &[id, game] : games)
+        {
+            std::scoped_lock game_lock(game->mutex);
+
+            count++;
+            writes += game->waiting.size();
+            calls += game->asked.size() + game->leases.size();
+            players += game->held.size();
+            copies += game->copies.size();
+        }
+    }
+
+    int64_t made = trips.exchange(0);
+    int64_t failed = failed_trips.exchange(0);
+    int64_t slowest = slowest_trip.exchange(0);
+
+    if (count == 0 && made == 0)
+    {
+        return "";
+    }
+
+    return std::format("rooms of games on other servers: {} games, {} writes and {} calls waiting, {} players held in {} KB, {} copies, {} trips home in a minute, {} failed, the slowest {} ms",
+                       count, writes, calls, players, (held_bytes.load() + 999) / 1000, copies, made, failed, slowest);
+}
+
+/**
  * Changes the home sent
  */
 void ansekai::rooms::remote_data::changed(const std::string &home, const std::string &game_id, const json &changes)
@@ -1333,10 +1388,27 @@ void ansekai::rooms::remote_data::run(std::stop_token stop)
     std::mutex mutex;
     std::condition_variable_any wake;
     std::unique_lock lock(mutex);
+    auto reported = Clock::now();
 
     while (!wake.wait_for(lock, stop, kRound, [] { return false; }))
     {
         std::vector<std::shared_ptr<Game>> known;
+
+        // Once a minute what the rooms of games of other servers did here, and what this server lent to rooms elsewhere
+        if (Clock::now() - reported >= std::chrono::minutes(1))
+        {
+            reported = Clock::now();
+
+            if (auto line = report(); !line.empty())
+            {
+                std::cerr << line << std::endl;
+            }
+
+            if (auto line = ansekai::data::leases::report(); !line.empty())
+            {
+                std::cerr << line << std::endl;
+            }
+        }
 
         {
             std::scoped_lock games_lock(games_mutex);
