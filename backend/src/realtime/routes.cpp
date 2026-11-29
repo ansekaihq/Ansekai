@@ -606,6 +606,20 @@ HeldChanges::~HeldChanges()
 }
 
 /**
+ * Run when the changes are safe
+ */
+void ansekai::realtime::after_commit(std::function<void()> tell)
+{
+    if (t_held != nullptr)
+    {
+        t_held->push_back(std::move(tell));
+        return;
+    }
+
+    tell();
+}
+
+/**
  * Tell the listeners
  */
 void HeldChanges::release()

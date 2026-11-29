@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
@@ -62,6 +63,19 @@ constexpr int kMinEverySeconds = 60;
 constexpr int kMaxEverySeconds = 30 * 24 * 60 * 60;
 constexpr double kMaxSafeInteger = 9007199254740992.0;
 constexpr std::size_t kMaxCodeSize = 64;
+constexpr char kTurnMarker = 0; // Its address is what a handler yields while it waits for the turn on Player Data
+constexpr const char *kTurnWrapper = R"(
+local raw, busy, marker = ...
+
+return function(...)
+  while busy() do
+    coroutine.yield(marker)
+  end
+
+  return raw(...)
+end
+)";
+constexpr int kTurnsInStep = 4;
 constexpr std::size_t kMaxWaitingHandlers = 1024; // Of one room, eight seconds of ticks at 128 and about a kilobyte each; more calls wait for the home where they are
 constexpr std::array<std::string_view, 2> kHooks = {"player.registered", "player.signed_in"};
 
@@ -98,6 +112,7 @@ namespace
         std::unique_ptr<ansekai::plugins::physics::Host> physics = std::make_unique<ansekai::plugins::physics::Host>(); // Its worlds share the memory above
         lua_State *yieldable = nullptr; // The handler of a room on another server that may wait for its home while the room goes on
         std::shared_future<json> yielded;  // What that handler waits for since it yielded
+        lua_State *data_turn = nullptr;    // The handler whose call on Player Data waits, the others reach Player Data after it ended
     };
 
     Context &context_of(lua_State *state)
@@ -1072,6 +1087,12 @@ namespace
 
         if (reply.later.valid())
         {
+            // Player Data that isn't here yet: the other handlers of the room reach it after this one
+            if (module == "data" && context.data_turn == nullptr)
+            {
+                context.data_turn = state;
+            }
+
             context.yielded = std::move(reply.later);
             return lua_yield(state, 0);
         }
@@ -1288,6 +1309,33 @@ namespace
         lua_setfield(state, -2, name);
     }
 
+    // Another handler of the room waits for Player Data: this one waits until it ended, so a read and a write it made in between
+    // can't miss what this one writes; only the handler of the step may wait, code of its own coroutines goes on
+    int data_busy(lua_State *state)
+    {
+        Context &context = context_of(state);
+
+        lua_pushboolean(state, context.data_turn != nullptr && context.data_turn != state && context.yieldable == state && lua_isyieldable(state) != 0);
+
+        return 1;
+    }
+
+    // Each call on Player Data of a room on another server waits for its turn first, the table is on the top of the stack
+    void wrap_data_calls(lua_State *state)
+    {
+        static const std::string bytecode = ansekai::plugins::compile(kTurnWrapper).bytecode;
+
+        for (const char *name : {"get", "list", "set", "delete", "increment"})
+        {
+            luau_load(state, "=turn", bytecode.data(), bytecode.size(), 0);
+            lua_getfield(state, -2, name);
+            lua_pushcfunction(state, data_busy, "busy");
+            lua_pushlightuserdata(state, const_cast<char *>(&kTurnMarker));
+            lua_call(state, 3, 1);
+            lua_setfield(state, -2, name);
+        }
+    }
+
     // Open a machine with the libraries that can't reach outside of it, then lock everything the code could change for later code
     lua_State *open_machine(Context &context)
     {
@@ -1324,6 +1372,12 @@ namespace
         add_api(state, context, "data", "set", api_call<data_set>);
         add_api(state, context, "data", "delete", api_call<data_delete>);
         add_api(state, context, "data", "increment", api_call<data_increment>);
+
+        if (context.room != nullptr && context.room->remote())
+        {
+            wrap_data_calls(state);
+        }
+
         lua_setreadonly(state, -1, 1); // The sandbox only locks the first level
         lua_setfield(state, -2, "data");
 
@@ -1464,6 +1518,7 @@ namespace
     lua_State *thread = nullptr;
     std::string error;
     std::vector<WaitingHandler> waiting;
+    std::deque<WaitingHandler> turn_waiting; // Handlers that wait for the turn on Player Data, in the order they came
     };
 } // namespace
 
@@ -1603,10 +1658,23 @@ TickResult LoopMachine::step(const Tick &tick)
             return;
         }
 
+        if (resumed == LUA_YIELD && lua_touserdata(coroutine, -1) == &kTurnMarker)
+        {
+            lua_pop(coroutine, 1);
+            state_->turn_waiting.push_back({reference, coroutine, {}, context.api_calls});
+            return;
+        }
+
         if (resumed == LUA_YIELD)
         {
             resumed = LUA_ERRRUN;
             lua_pushstring(coroutine, "a handler can't yield, only the calls of the server wait");
+        }
+
+        // A handler that ended gives up its turn on Player Data
+        if (context.data_turn == coroutine)
+        {
+            context.data_turn = nullptr;
         }
 
         if (resumed != LUA_OK && status == LUA_OK)
@@ -1657,6 +1725,18 @@ TickResult LoopMachine::step(const Tick &tick)
                 }
 
                 settle(waiting.coroutine, resumed, waiting.reference);
+            }
+
+            // With the turn free, the handlers that waited for it go on in their order; the first that waits again takes it
+            // A few in each step, a step that runs all the ticks that piled up would be late itself
+            for (int resumed = 0; resumed < kTurnsInStep && context.data_turn == nullptr && !state_->turn_waiting.empty(); resumed++)
+            {
+                WaitingHandler waiting = std::move(state_->turn_waiting.front());
+
+                state_->turn_waiting.pop_front();
+                context.yieldable = waiting.coroutine;
+                context.api_calls = waiting.api_calls;
+                settle(waiting.coroutine, lua_resume(waiting.coroutine, thread, 0), waiting.reference);
             }
 
             // The handler of this step in a coroutine of its own, so a call that needs a trip can wait without the room

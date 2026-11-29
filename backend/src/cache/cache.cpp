@@ -1,6 +1,7 @@
 #include "ansekai/cache/cache.hpp"
 
 #include "ansekai/core/disk.hpp"
+#include "ansekai/rooms/watch.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -577,7 +578,14 @@ Result ansekai::cache::set(const Owner &owner, const Key &key, const Write &writ
         }
     }
 
-    return store_value(owner, key, id, write.value, write.tier, expiry_of(write.ttl_seconds), entry);
+    Result result = store_value(owner, key, id, write.value, write.tier, expiry_of(write.ttl_seconds), entry);
+
+    if (result == Result::Done)
+    {
+        ansekai::rooms::watch::cache_changed(key.game, key.player, key.name, write.value);
+    }
+
+    return result;
 }
 
 /**
@@ -621,7 +629,14 @@ Result ansekai::cache::increment(const Owner &owner, const Key &key, double amou
     Tier tier = current ? current->tier : write.tier;
     int64_t expires_at = write.ttl_seconds > 0 ? expiry_of(write.ttl_seconds) : current ? current->expires_at : 0;
 
-    return store_value(owner, key, id, value.dump(), tier, expires_at, entry);
+    Result result = store_value(owner, key, id, value.dump(), tier, expires_at, entry);
+
+    if (result == Result::Done)
+    {
+        ansekai::rooms::watch::cache_changed(key.game, key.player, key.name, value.dump());
+    }
+
+    return result;
 }
 
 /**
@@ -645,6 +660,11 @@ bool ansekai::cache::remove(const Key &key)
     }
 
     forget(objects);
+
+    if (there)
+    {
+        ansekai::rooms::watch::cache_changed(key.game, key.player, key.name, std::nullopt);
+    }
 
     return there;
 }

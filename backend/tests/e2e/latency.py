@@ -66,6 +66,7 @@ local counted = {}
 local issued = 0
 local outside = nil
 local outside_lag = nil
+local stopped = false
 local last = nil
 local slowest = 0
 local ticks = 0
@@ -80,6 +81,11 @@ ansekai.tick(function(ctx)
 
   last = now
   ticks += 1
+
+  if stopped then
+    ansekai.realtime.set("lat/ticks", { ticks = ticks, counted = counted, issued = issued, stopped = true })
+    return
+  end
 
   for _, player in ansekai.room.players() do
     counted[player] = (counted[player] or 0) + 1
@@ -110,6 +116,10 @@ ansekai.tick(function(ctx)
 end)
 
 ansekai.on("message", function(ctx, player, message)
+  if message.stop then
+    stopped = true
+  end
+
   if message.reset then
     slowest = 0
     ticks = 0
@@ -210,7 +220,15 @@ end)
         finally:
             delay(False)
 
-        # Close it and let the last changes arrive: the home ends with exactly what the room counted
+        # Stop the counting, let the handlers that wait finish and the last changes arrive: the home ends with exactly what the room counted
+        sock.next_id += 1
+        sock.socket.sendall(sock.frame(1, json.dumps({"id": sock.next_id, "type": "message", "data": {"stop": True}}).encode()))
+        stopping = time.time() + 10
+
+        while time.time() < stopping and not (realtime("lat/ticks") or {}).get("stopped"):
+            time.sleep(0.2)
+
+        time.sleep(2)
         panel("close", {"roomId": room})
 
         for _, _, sock in players:
@@ -231,11 +249,9 @@ end)
             print("room logs:", json.dumps([line for line in logs if line.get("failed") or "wait" in line.get("message", "")][:20]))
 
         check(not lost or not EXACT, f"no step is lost or counted twice, the room and the home differ for {lost}")
-        # A read and a write in one tick count exactly while the node holds the data. The first four players had their data taken by
-        # the home: a handler that waited for it meanwhile went on from what it read, like any code that waits, so only increments are exact there
-        touched = {player for player, _, _ in players[:4]}
-        marks = {player: (counted.get(player), data(who, "mark"), player in touched) for player, who, _ in players if data(who, "mark") != counted.get(player)}
-        check(all(item[2] for item in marks.values()) or not EXACT, f"a read and a write in one tick keep counting, the room and the home differ for {marks}")
+        # A read and a write in one tick count exactly, also for the players whose data the home took: a handler waits for the one before it
+        marks = {player: (counted.get(player), data(who, "mark")) for player, who, _ in players if data(who, "mark") != counted.get(player)}
+        check(not marks or not EXACT, f"a read and a write in one tick keep counting, the room and the home differ for {marks}")
 
         # Every increment the handlers sent reached the home once, those that waited when the room closed too
         if os.environ.get("LATENCY_WORK") != "none":

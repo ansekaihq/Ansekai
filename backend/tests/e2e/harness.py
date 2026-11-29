@@ -436,12 +436,22 @@ def stop_node(process):
     process.wait()
 
 
+def sql(database, text):
+    # What psql said goes along, a failed query is otherwise only its exit status
+    done = subprocess.run(["psql", *ADMIN, "-d", database, "-tAc", text], capture_output=True, text=True)
+
+    if done.returncode != 0:
+        raise RuntimeError(f"psql on {database} failed with {done.returncode}: {done.stderr.strip()}")
+
+    return done.stdout.strip()
+
+
 def node_sql(text):
-    return subprocess.run(["psql", *ADMIN, "-d", NODE_DATABASES[0], "-tAc", text], check=True, capture_output=True, text=True).stdout.strip()
+    return sql(NODE_DATABASES[0], text)
 
 
 def main_sql(text):
-    return subprocess.run(["psql", *ADMIN, "-d", DATABASE, "-tAc", text], check=True, capture_output=True, text=True).stdout.strip()
+    return sql(DATABASE, text)
 
 
 def cql(statement):

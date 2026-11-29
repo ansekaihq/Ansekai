@@ -425,6 +425,11 @@ ansekai.on("join", function(ctx, player)
 end)
 
 ansekai.on("message", function(ctx, player, message)
+  if message.peek then
+    ansekai.room.send(player, { flag = ansekai.cache.get("flag") })
+    return
+  end
+
   if message.big then
     local ok, problem = pcall(ansekai.data.set, player, "big", string.rep("x", message.big))
     ansekai.room.send(player, { big = ok, problem = tostring(problem) })
@@ -523,6 +528,35 @@ end)
     check(before > 100000, f"it read the steps the room counted, got {before}")
     wait_for(lambda: (steps() or 0) > before + 1000000, "the room counts on from what the plugin wrote", seconds=15)
     wait_for(lambda: main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{alice_id}'") == "1", "and holds the data again", seconds=15)
+
+    # A key of the Cache that changes on the home reaches the copy of the node by itself
+    flags = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "flags", "source": """
+ansekai.rpc("flag", function(ctx, params)
+  ansekai.cache.set("flag", params.value)
+  return true
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": flags}, cookie=owner)[0] == 200, "a plugin that sets a flag in the cache")
+
+    def flag(value=None):
+        if value is not None:
+            check(call("POST", "/api/plugins/call", {"name": "flag", "params": {"value": value}}, extra=alice)[0] == 200, "the home sets the flag")
+
+        say(sock, "message", {"peek": True})
+        return event(sock, "room.message")["data"].get("flag")
+
+    flag(0)
+    wait_for(lambda: flag() == 0, "the node keeps a copy of the flag")
+    lags = []
+
+    for value in (1, 2, 3):
+        started = time.time()
+        flag(value)
+        wait_for(lambda: flag() == value, "the copy follows the home", seconds=10)
+        lags.append(time.time() - started)
+
+    print(f"network: a change of the Cache reached the room in {', '.join(f'{lag * 1000:.0f} ms' for lag in lags)}")
+    check(sorted(lags)[1] < 0.5, f"the home sends changes of the Cache to the copies, they arrived after {lags} seconds")
 
     # Data the home takes back again and again stays there longer each time: one second, then two, then four
     def held_again_after():

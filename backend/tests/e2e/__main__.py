@@ -35,6 +35,7 @@ import rooms
 import server_code
 import soak
 import storage
+import stress
 import usage
 import website
 from harness import (ADMIN, CLIENT_ID, DATABASE, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SMTP_PORT, TCP_PORT,
@@ -113,6 +114,7 @@ PLAN = [
     Step(soak, soak.test_soak, named=True),
     Step(latency, latency.test_remote_latency, needs="admin", named=True),
     Step(latency, latency.test_remote_shutdown, needs="admin", named=True),
+    Step(stress, stress.test_http_stress, named=True),
 ]
 
 

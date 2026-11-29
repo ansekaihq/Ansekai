@@ -359,7 +359,8 @@ namespace
                         break;
                     }
 
-                    if (key.starts_with("realtime.") && now - copy.pulled_at < kPushedFresh)
+                    // The home sends what changes, a copy is read again only to be safe
+                    if (now - copy.pulled_at < kPushedFresh)
                     {
                         continue;
                     }
@@ -439,7 +440,7 @@ namespace
         {
             auto copy = game.copies.find(read_keys[index]);
 
-            int64_t revision = answer->value("revision", int64_t(0));
+            int64_t revision = read_keys[index].starts_with("realtime.") ? answer->value("revision", int64_t(0)) : answer->value("stamp", int64_t(0));
 
             // A change the home sent since may be newer than this read
             if (copy != game.copies.end() && copy->second.written <= std::max(last, arrived_before) && answers[index].is_object() && !answers[index].contains("error") &&
@@ -1125,6 +1126,52 @@ void ansekai::rooms::remote_data::changed(const std::string &home, const std::st
 
     for (const json &change : changes)
     {
+        // Player Data of a player not held here and keys of the Cache: the copy of the key and the list of the player
+        if (change.value("kind", "realtime") != "realtime")
+        {
+            bool data = change.value("kind", "") == "data";
+            int64_t stamp = change.value("stamp", int64_t(0));
+            std::string player = change.value("player", "");
+            std::string key = change.value("key", "");
+            json value = change.value("deleted", false) ? json(nullptr) : change.value("value", json(nullptr));
+            json get = data ? json::array({player, key}) : player.empty() ? json::array({key}) : json::array({key, player});
+
+            auto update = [&](const std::string &copy_name, auto apply)
+            {
+                auto copy = game->copies.find(copy_name);
+
+                if (copy != game->copies.end() && copy->second.revision < stamp && copy->second.written <= game->arrived)
+                {
+                    apply(copy->second);
+                    copy->second.revision = stamp;
+                }
+            };
+
+            update(copy_key(data ? "data" : "cache", "get", get), [&value](Copy &copy) { copy.answer = one_value(value); });
+
+            if (data)
+            {
+                update(copy_key("data", "list", json::array({player})), [&](Copy &copy)
+                {
+                    if (!copy.answer.contains("values") || !copy.answer["values"].contains("1") || !copy.answer["values"]["1"].is_object())
+                    {
+                        return;
+                    }
+
+                    if (value.is_null())
+                    {
+                        copy.answer["values"]["1"].erase(key);
+                    }
+                    else
+                    {
+                        copy.answer["values"]["1"][key] = value;
+                    }
+                });
+            }
+
+            continue;
+        }
+
         std::string path = change.value("path", "");
         int64_t revision = change.value("revision", int64_t(0));
         bool deleted = change.value("deleted", false);

@@ -1,6 +1,7 @@
 #include "ansekai/data/data.hpp"
 
 #include "ansekai/data/leases.hpp"
+#include "ansekai/rooms/watch.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <cctype>
@@ -289,6 +290,7 @@ Write ansekai::data::set_entry(Database &database, const std::string &game_id, c
     }
 
     transaction.commit();
+    ansekai::rooms::watch::data_changed(game_id, player_id, key, entry.value);
 
     return Write::Done;
 }
@@ -309,11 +311,17 @@ bool ansekai::data::delete_entry(Database &database, const std::string &game_id,
     ansekai::data::leases::before_access(database, game_id, player_id, true);
 
     Value expected = version ? Value(std::to_string(*version)) : std::nullopt;
+    bool deleted = !database.query("DELETE FROM player_data WHERE game_id = $1 AND player_id = $2 AND key = $3 "
+                                   "AND ($4::bigint IS NULL OR version = $4::bigint) RETURNING key",
+                                   {game_id, player_id, key, expected})
+                        .empty();
 
-    return !database.query("DELETE FROM player_data WHERE game_id = $1 AND player_id = $2 AND key = $3 "
-                           "AND ($4::bigint IS NULL OR version = $4::bigint) RETURNING key",
-                           {game_id, player_id, key, expected})
-                .empty();
+    if (deleted)
+    {
+        ansekai::rooms::watch::data_changed(game_id, player_id, key, std::nullopt);
+    }
+
+    return deleted;
 }
 
 /**
@@ -358,6 +366,7 @@ Write ansekai::data::increment_entry(Database &database, const std::string &game
     }
 
     transaction.commit();
+    ansekai::rooms::watch::data_changed(game_id, player_id, key, entry.value);
 
     return Write::Done;
 }

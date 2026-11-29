@@ -1,9 +1,12 @@
 #include "ansekai/rooms/watch.hpp"
 
+#include "ansekai/realtime/routes.hpp"
 #include "ansekai/rooms/network.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <iostream>
@@ -34,6 +37,41 @@ namespace
 
     std::mutex mutex;
     std::map<std::string, Member> members;
+    std::atomic<int64_t> last_stamp{0};
+
+    // Tell every member that keeps a copy of the topic, the caller says which topics match
+    template <typename Matches>
+    void tell(const std::string &game_id, Matches matches, const json &change)
+    {
+        std::scoped_lock lock(mutex);
+
+        for (auto &[name, member] : members)
+        {
+            auto game = member.paths.find(game_id);
+
+            if (game == member.paths.end())
+            {
+                continue;
+            }
+
+            for (const auto &[topic, until] : game->second)
+            {
+                if (until < Clock::now() || !matches(topic))
+                {
+                    continue;
+                }
+
+                json &waiting = member.waiting[game_id];
+
+                if (waiting.size() < kMaxWaiting)
+                {
+                    waiting.push_back(change);
+                }
+
+                break;
+            }
+        }
+    }
 
     bool related(const std::string &path, const std::string &other)
     {
@@ -47,13 +85,29 @@ namespace
 } // namespace
 
 /**
- * A member keeps a copy of a path
+ * A member keeps a copy of a topic
  */
-void ansekai::rooms::watch::want(const std::string &member, const std::string &game_id, const std::string &path)
+void ansekai::rooms::watch::want(const std::string &member, const std::string &game_id, const std::string &topic)
 {
     std::scoped_lock lock(mutex);
 
-    members[member].paths[game_id][path] = Clock::now() + kWantedFor;
+    members[member].paths[game_id][topic] = Clock::now() + kWantedFor;
+}
+
+/**
+ * A number that only grows
+ */
+int64_t ansekai::rooms::watch::stamp()
+{
+    // Microseconds of the clock, so a home that started again goes on above what it gave before
+    int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    int64_t last = last_stamp.load();
+
+    while (!last_stamp.compare_exchange_weak(last, std::max(last + 1, now)))
+    {
+    }
+
+    return std::max(last + 1, now);
 }
 
 /**
@@ -61,34 +115,33 @@ void ansekai::rooms::watch::want(const std::string &member, const std::string &g
  */
 void ansekai::rooms::watch::changed(const std::string &game_id, const realtime::Change &change)
 {
-    std::scoped_lock lock(mutex);
+    json sent = {{"kind", "realtime"}, {"revision", change.revision}, {"path", change.path}, {"value", change.value ? json::parse(*change.value) : json(nullptr)}, {"deleted", !change.value}};
 
-    for (auto &[name, member] : members)
+    tell(game_id, [&change](const std::string &topic) { return topic.starts_with("realtime ") && related(change.path, topic.substr(9)); }, sent);
+}
+
+/**
+ * A key of Player Data changed
+ */
+void ansekai::rooms::watch::data_changed(const std::string &game_id, const std::string &player, const std::string &key, const std::optional<std::string> &value)
+{
+    // After the transaction: a write that was undone never reaches a copy
+    ansekai::realtime::after_commit([game_id, player, key, value]
     {
-        auto game = member.paths.find(game_id);
+        json sent = {{"kind", "data"}, {"stamp", stamp()}, {"player", player}, {"key", key}, {"value", value ? json::parse(*value) : json(nullptr)}, {"deleted", !value}};
 
-        if (game == member.paths.end())
-        {
-            continue;
-        }
+        tell(game_id, [&player](const std::string &topic) { return topic == "data " + player; }, sent);
+    });
+}
 
-        for (const auto &[path, until] : game->second)
-        {
-            if (until < Clock::now() || !related(change.path, path))
-            {
-                continue;
-            }
+/**
+ * A key of the Cache changed
+ */
+void ansekai::rooms::watch::cache_changed(const std::string &game_id, const std::string &player, const std::string &key, const std::optional<std::string> &value)
+{
+    json sent = {{"kind", "cache"}, {"stamp", stamp()}, {"player", player}, {"key", key}, {"value", value ? json::parse(*value) : json(nullptr)}, {"deleted", !value}};
 
-            json &waiting = member.waiting[game_id];
-
-            if (waiting.size() < kMaxWaiting)
-            {
-                waiting.push_back({{"revision", change.revision}, {"path", change.path}, {"value", change.value ? json::parse(*change.value) : json(nullptr)}, {"deleted", !change.value}});
-            }
-
-            break;
-        }
-    }
+    tell(game_id, [&](const std::string &topic) { return topic == "cache " + key + " " + player; }, sent);
 }
 
 /**

@@ -421,23 +421,26 @@ namespace
 
         json calls = json::array();
 
-        // The member keeps copies of what it reads: changes of those paths go to it from now on
+        // The member keeps copies of what it reads: changes of those go to it from now on
         auto watch = [&](const json &call)
         {
-            if (text_field(call, "module") == "realtime" && call.contains("arguments") && call["arguments"].is_array())
-            {
-                const json &arguments = call["arguments"];
+            std::string kind = text_field(call, "module") + "." + text_field(call, "name");
 
-                ansekai::rooms::watch::want(*member, game, !arguments.empty() && arguments[0].is_string() ? arguments[0].get<std::string>() : "");
+            if (!kReadCalls.contains(kind) || !call.contains("arguments") || !call["arguments"].is_array())
+            {
+                return;
             }
+
+            const json &arguments = call["arguments"];
+            auto text = [&arguments](std::size_t index) { return arguments.size() > index && arguments[index].is_string() ? arguments[index].get<std::string>() : ""; };
+            std::string module = text_field(call, "module");
+
+            ansekai::rooms::watch::want(*member, game, module == "realtime" ? "realtime " + text(0) : module == "data" ? "data " + text(0) : "cache " + text(0) + " " + text(1));
         };
 
         for (const json &call : asked.is_array() ? asked : json::array())
         {
-            if (text_field(call, "module") == "realtime" && (text_field(call, "name") == "get" || text_field(call, "name") == "list"))
-            {
-                watch(call);
-            }
+            watch(call);
         }
 
         for (const json &read : wanted)
@@ -456,8 +459,9 @@ namespace
 
         if (!calls.empty())
         {
-            // The revision before the reads: a change after it that reaches the member is newer than what it reads here
+            // The revision and the stamp before the reads: a change after them that reaches the member is newer than what it reads here
             reply["revision"] = ansekai::realtime::current_revision(database, game);
+            reply["stamp"] = ansekai::rooms::watch::stamp();
 
             Transaction transaction(database);
             auto result = ansekai::plugins::run({*access, "rooms", *reads(), "rpc", "calls", json{{"calls", calls}}, std::nullopt});

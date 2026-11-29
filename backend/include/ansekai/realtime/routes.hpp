@@ -7,6 +7,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <memory>
+#include <functional>
 #include <string_view>
 
 namespace ansekai::realtime
@@ -26,6 +27,9 @@ namespace ansekai::realtime
         // Tell the listeners
         void release();
     };
+
+    // Run this once the changes of the thread are safe: at the release of the held changes, or now when nothing holds them
+    void after_commit(std::function<void()> tell);
 
     // Add the routes of /api/realtime for game clients and /api/game/realtime for the panel
     void add_routes(http::Router &router);
