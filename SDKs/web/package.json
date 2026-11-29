@@ -1,6 +1,7 @@
 {
   "name": "@ansekai/web",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Ansekai SDK for browsers and Node",
   "type": "module",
   "main": "./dist/index.js",

@@ -70,3 +70,14 @@ ctest --test-dir backend/build --output-on-failure
 ```
 
 The `e2e` test creates and drops the `ansekai_test` database, it needs a local PostgreSQL that trusts the `postgres` user.
+
+## License
+
+| Part | License |
+| --- | --- |
+| The server, the panel and the site | [AGPL-3.0](LICENSE) |
+| The SDKs and the CLI in `SDKs/` | [MIT](SDKs/LICENSE), games that ship them keep their own code closed |
+| The text of the documentation, in `docs/` and the docs migrations of `backend/migrations/` | [CC BY 4.0](docs/LICENSE) |
+| Tsunagi and Kura, next to this repository | Apache-2.0 |
+
+Anyone may run, change and host Ansekai. Whoever offers a changed Ansekai to others over a network shares the source of those changes with them, section 13 of the AGPL. Contributions come under the [CLA](CLA.md), see [CONTRIBUTING.md](CONTRIBUTING.md).
