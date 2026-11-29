@@ -762,12 +762,30 @@ std::expected<Placement, Response> ansekai::network::homes::place(Database &data
         return std::unexpected(error_response(400, "unknown_region"));
     }
 
+    // A member gossip saw alive, or this server; one that missed pings lately only when no other is there
+    // A member gossip doesn't know at all may be a name nobody answers to anymore, a game sent there would never open
+    auto health = ansekai::network::gossip::health();
+    std::optional<std::string> doubtful;
+
     for (const auto &row : rows)
     {
-        if (*row[0] == settings->node_name || !down(*row[0]))
+        auto found = health.find(*row[0]);
+        std::string status = found != health.end() ? found->second.status : "";
+
+        if (*row[0] == settings->node_name || status == "alive")
         {
             return Placement{*row[0], wanted};
         }
+
+        if (status == "suspect" && !doubtful)
+        {
+            doubtful = *row[0];
+        }
+    }
+
+    if (doubtful)
+    {
+        return Placement{*doubtful, wanted};
     }
 
     return std::unexpected(error_response(503, "region_down"));
