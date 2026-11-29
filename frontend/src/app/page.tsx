@@ -30,27 +30,13 @@ import { ScrollWorld } from "@/components/world/scroll-world";
 import { dictionaries, isLanguage } from "@/lib/i18n";
 import { landingContent, type LandingContent } from "@/lib/landing";
 import { legalPaths, type LegalDocument } from "@/lib/legal";
-import type { Interval, Offers } from "@/lib/billing";
 import { crew, panelChart, panelGames, plans, type PlanId } from "@/lib/site-data";
-import { backendUrl } from "@/lib/site-fetch";
+import { listed, monthlyPrice, publicOffers, type PublicOffers } from "@/lib/listing";
 import { getSite, siteOrigin } from "@/lib/site";
 
 import styles from "./page.module.css";
 
 // Every word comes from the content of the site, the admin can change it and hide whole sections
-// What Paddle sells for, read from the backend; the landing keeps the prices of the admin while payments are off
-type PublicOffers = { enabled: false } | { enabled: true; intervals: Partial<Record<PlanId, Interval[]>>; offers: Offers | null };
-
-async function publicOffers(): Promise<PublicOffers | null> {
-  try {
-    const response = await fetch(`${backendUrl}/api/billing/offers`, { cache: "no-store" });
-
-    return response.ok ? ((await response.json()) as PublicOffers) : null;
-  } catch {
-    return null;
-  }
-}
-
 function Landing({ content: c, docsUrl, language, offers }: { content: LandingContent; docsUrl: string; language: string; offers: PublicOffers | null }) {
   return (
     <>
@@ -540,12 +526,22 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 // What a search engine reads as facts about the site, the less it guesses the better it shows it
-async function StructuredData({ content }: { content: LandingContent }) {
+// The plans with their prices, and the questions of the landing, a search result can show them as they are
+async function StructuredData({ content, offers, docsUrl }: { content: LandingContent; offers: PublicOffers | null; docsUrl: string }) {
   const origin = await siteOrigin();
+  const sellable: PlanId[] = ["solo", "studio", "live"];
   const data = {
     "@context": "https://schema.org",
     "@graph": [
-      { "@type": "WebSite", name: "Ansekai", url: `${origin}/`, description: content.seo.description },
+      { "@type": "WebSite", "@id": `${origin}/#website`, name: "Ansekai", url: `${origin}/`, description: content.seo.description, publisher: { "@id": `${origin}/#organization` } },
+      {
+        "@type": "Organization",
+        "@id": `${origin}/#organization`,
+        name: "Ansekai",
+        url: `${origin}/`,
+        logo: `${origin}/icon.svg`,
+        ...(docsUrl ? { sameAs: [docsUrl] } : {}),
+      },
       {
         "@type": "SoftwareApplication",
         name: "Ansekai",
@@ -554,7 +550,29 @@ async function StructuredData({ content }: { content: LandingContent }) {
         applicationCategory: "DeveloperApplication",
         operatingSystem: "Linux",
         image: `${origin}/share-image`,
+        publisher: { "@id": `${origin}/#organization` },
+        ...(docsUrl ? { softwareHelp: { "@type": "CreativeWork", url: docsUrl } } : {}),
+        offers: sellable.map((plan) => {
+          const price = monthlyPrice(plan, offers);
+
+          return {
+            "@type": "Offer",
+            name: plans.find((item) => item.id === plan)?.name ?? plan,
+            price: price.amount.toFixed(2),
+            priceCurrency: price.currency,
+            url: `${origin}/#pricing`,
+            category: price.amount === 0 ? "free" : "subscription",
+          };
+        }),
       },
+      ...(content.faq.visible && content.faq.items.length > 0
+        ? [
+            {
+              "@type": "FAQPage",
+              mainEntity: content.faq.items.map((item) => ({ "@type": "Question", name: item.question, acceptedAnswer: { "@type": "Answer", text: item.answer } })),
+            },
+          ]
+        : []),
     ],
   };
 
@@ -568,7 +586,7 @@ async function SiteLanding() {
 
   return (
     <>
-      <StructuredData content={content} />
+      {listed(site) && <StructuredData content={content} offers={offers} docsUrl={site.docsUrl ?? ""} />}
       <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} offers={offers} />
     </>
   );

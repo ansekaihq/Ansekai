@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -14,6 +15,24 @@ const names: Record<Language, Record<LegalDocument, string>> = {
 };
 
 const updated: Record<Language, string> = { en: "Last updated", tr: "Son güncelleme" };
+
+// The title and the first lines of a legal page in a search result, and where its other language is
+export async function legalMetadata(document: LegalDocument, asked?: string): Promise<Metadata> {
+  const [site, origin] = await Promise.all([getSite(), siteOrigin()]);
+  const language: Language = asked === "en" || asked === "tr" ? asked : site.language;
+  const other: Language = site.language === "tr" ? "en" : "tr";
+  const text = legalText(language, document, site.legal ?? {}, new URL(origin).host);
+  const path = legalPaths[document];
+  const own = language === site.language ? path : `${path}?lang=${language}`;
+
+  return {
+    metadataBase: new URL(origin),
+    title: `${names[language][document]} · Ansekai`,
+    description: text.lead,
+    alternates: { canonical: own, languages: { [site.language]: path, [other]: `${path}?lang=${other}`, "x-default": path } },
+    openGraph: { type: "article", url: own, siteName: "Ansekai", title: names[language][document], description: text.lead, locale: language === "tr" ? "tr_TR" : "en_US" },
+  };
+}
 
 // A legal page of this site in its language, ?lang= picks the other one; who sells comes from the admin side
 export async function LegalPage({ document, asked }: { document: LegalDocument; asked?: string }) {

@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { LegalPage } from "@/components/legal/legal-page";
+import { LegalPage, legalMetadata } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = {
-  title: "Refund Policy · Ansekai",
-};
+export async function generateMetadata({ searchParams }: PageProps<"/refunds">): Promise<Metadata> {
+  return legalMetadata("refunds", ((await searchParams) as { lang?: string }).lang);
+}
 
 export default function Page({ searchParams }: PageProps<"/refunds">) {
   return (

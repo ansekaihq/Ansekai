@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { LegalPage } from "@/components/legal/legal-page";
+import { LegalPage, legalMetadata } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = {
-  title: "Privacy Policy · Ansekai",
-};
+export async function generateMetadata({ searchParams }: PageProps<"/privacy">): Promise<Metadata> {
+  return legalMetadata("privacy", ((await searchParams) as { lang?: string }).lang);
+}
 
 export default function Page({ searchParams }: PageProps<"/privacy">) {
   return (

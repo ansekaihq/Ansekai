@@ -1,0 +1,60 @@
+import { landingContent } from "@/lib/landing";
+import { legalPaths } from "@/lib/legal";
+import { listed, monthlyPrice, publicOffers } from "@/lib/listing";
+import { getSite, siteOrigin } from "@/lib/site";
+import { plans } from "@/lib/site-data";
+
+const legalNames = { terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" } as const;
+
+// What a language model reads first about this site, as llmstxt.org describes: what Ansekai is, its plans and where the rest is written
+export async function GET() {
+  const [site, origin, offers] = await Promise.all([getSite(), siteOrigin(), publicOffers()]);
+
+  if (!listed(site)) {
+    return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  }
+
+  const { seo } = landingContent("en", site.content);
+  const docs = (site.docsUrl ?? "").replace(/\/+$/, "");
+  const lines = [
+    "# Ansekai",
+    "",
+    `> ${seo.description}`,
+    "",
+    "Ansekai is a backend for multiplayer games: accounts, player saves, a realtime database, files, a cache, Luau code on the server, rooms with lag compensation and physics, and a web panel. It runs on one server or on many servers in many regions, rooms open in the region of their players. Game clients reach it with the Web SDK, the native C API, Godot or any engine that opens a socket. The server is open source under the AGPL-3.0, the SDKs under MIT.",
+    "",
+  ];
+
+  if (docs) {
+    lines.push(
+      "## Documentation",
+      "",
+      `- [Documentation for models](${docs}/llms.txt): every page of the docs in a line, each one also as Markdown`,
+      `- [The whole documentation](${docs}/llms-full.txt): every page in one file`,
+      `- [Docs](${docs}/): the documentation for people`,
+      "",
+    );
+  }
+
+  lines.push("## Plans", "", "Every plan includes some use a month, above it only what the developer allows in the overage limits, charged every week.", "");
+
+  for (const plan of plans) {
+    const price = monthlyPrice(plan.id, offers);
+
+    lines.push(`- **${plan.name}**: ${price.amount === 0 ? "free" : `${price.amount} ${price.currency} a month`}. ${plan.perks.join(", ")}.`);
+  }
+
+  lines.push(
+    "",
+    `More on the plans: [Pricing](${origin}/#pricing)`,
+    "",
+    "## Site",
+    "",
+    `- [Ansekai](${origin}/): the landing, what Ansekai does and its plans`,
+    `- [Sign in](${origin}/login): the panel where games are made and run`,
+    ...Object.entries(legalPaths).map(([document, path]) => `- [${legalNames[document as keyof typeof legalNames]}](${origin}${path})`),
+    "",
+  );
+
+  return new Response(lines.join("\n"), { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=300" } });
+}
