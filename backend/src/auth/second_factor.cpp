@@ -363,7 +363,7 @@ namespace
             return escaped;
         };
 
-        return {.body = json{{"secret", secret}, {"uri", std::format("otpauth://totp/{}:{}?secret={}&issuer={}&algorithm=SHA1&digits=6&period=30", escape(host), escape(label), secret, escape(host))}}
+        return {.body = json{{"secret", secret}, {"uri", std::format("otpauth://totp/{}:{}?secret={}&issuer={}", escape(host), escape(label), secret, escape(host))}}
                             .dump()};
     }
 

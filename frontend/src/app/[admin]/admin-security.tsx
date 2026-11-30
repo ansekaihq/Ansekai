@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 
+import { QrCode } from "@/components/qr-code";
 import type { dictionaries } from "@/lib/i18n";
 
 import styles from "./admin.module.css";
@@ -126,6 +127,9 @@ export function AdminSecurity({ words, adminPath }: { words: Words; adminPath: s
       {setup && (
         <form onSubmit={(event) => void submit(event, "/confirm")}>
           <p className={styles.hint}>{words.secondScan}</p>
+          <div className={styles.qr}>
+            <QrCode value={setup.uri} label={words.secondQr} />
+          </div>
           <p>
             <a href={setup.uri}>{words.secondOpen}</a>
           </p>

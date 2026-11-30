@@ -784,3 +784,15 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.qr {
+  display: grid;
+  place-items: center;
+  width: fit-content;
+  margin: 4px 0 12px;
+  padding: 10px;
+  border-radius: 28px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  box-shadow: 0 10px 30px rgba(22, 19, 31, 0.08);
+}
