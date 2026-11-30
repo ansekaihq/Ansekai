@@ -1,0 +1,23 @@
+# Security fixes of the packages and of the actions come as pull requests, the libraries of the server are named in deploy/install.sh and
+# backend/CMakeLists.txt, which Dependabot can't read: the alerts of GitHub and the releases of OpenSSL, ngtcp2 and Luau are watched by hand
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directories: [/SDKs/web, /SDKs/cli]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

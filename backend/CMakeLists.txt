@@ -73,6 +73,8 @@ foreach(option USE_AVX USE_AVX2 USE_AVX512 USE_LZCNT USE_TZCNT USE_F16C USE_FMAD
     set(${option} OFF CACHE BOOL "" FORCE)
 endforeach()
 set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL "" FORCE)
+# The vptr check of UBSan needs the type information of Jolt, a build without sanitizers keeps it out
+set(CPP_RTTI_ENABLED ${TSUNAGI_SANITIZE} CACHE BOOL "" FORCE)
 FetchContent_Declare(
     jolt
     URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.3.0.tar.gz

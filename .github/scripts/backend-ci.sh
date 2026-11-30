@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# The backend in CI, inside a Debian 13 container: its OpenSSL 3.5 is what the server needs, the runners of GitHub have 3.0
+# The workflow mounts the folder that holds Ansekai, Tsunagi and Kura side by side at /work, what it keeps between runs is in /work/.ci
+#
+#   backend-ci.sh e2e    build the server and run the end to end tests
+#   backend-ci.sh fuzz   build the fuzzers and run each of them for FUZZ_SECONDS
+
+set -euo pipefail
+
+WORK=/work
+KEEP=$WORK/.ci
+DEPS=$KEEP/deps
+ANSEKAI=$WORK/Ansekai
+BACKEND=$ANSEKAI/backend
+mode=${1:?e2e or fuzz}
+
+say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+
+say "Packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -y -q --no-install-recommends build-essential cmake ninja-build pkg-config git curl ca-certificates xz-utils python3 python3-venv \
+    clang llvm ccache openssl libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql-client
+
+# The tests ask ScyllaDB through docker exec, the socket of the runner is mounted in
+apt-get install -y -q --no-install-recommends docker-cli || apt-get install -y -q --no-install-recommends docker.io
+
+# The link time optimization of a release needs llvm-ar, the package llvm has it
+# The same libraries and versions install.sh builds on a server, it is the one place that names them
+eval "$(grep -E '^(NGHTTP3|NGTCP2|CASSANDRA|NODE_LINE)(_SHA)?=' "$ANSEKAI/deploy/install.sh" | sed 's/ *#.*//')"
+export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
+mkdir -p "$DEPS" "$KEEP/downloads"
+
+build_library() {
+    local name=$1 version=$2 url=$3 sha=$4 module=$5
+    shift 5
+
+    if [[ "$(pkg-config --modversion "$module" 2>/dev/null)" == "$version" ]]; then
+        echo "$name $version is there"
+        return
+    fi
+
+    local archive="$KEEP/downloads/$name-$version.tar"
+    curl -fsSL "$url" -o "$archive"
+    echo "$sha  $archive" | sha256sum -c -
+
+    local work
+    work=$(mktemp -d)
+    tar -xf "$archive" -C "$work" --strip-components=1
+    cmake -S "$work" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_INSTALL_RPATH="$DEPS/lib" "$@"
+    cmake --build "$work/build"
+    cmake --install "$work/build"
+    rm -rf "$work"
+}
+
+say "Libraries"
+build_library nghttp3 "$NGHTTP3" "https://github.com/ngtcp2/nghttp3/releases/download/v$NGHTTP3/nghttp3-$NGHTTP3.tar.xz" "$NGHTTP3_SHA" libnghttp3 \
+    -DENABLE_LIB_ONLY=ON -DENABLE_STATIC_LIB=OFF -DBUILD_TESTING=OFF
+build_library ngtcp2 "$NGTCP2" "https://github.com/ngtcp2/ngtcp2/releases/download/v$NGTCP2/ngtcp2-$NGTCP2.tar.xz" "$NGTCP2_SHA" libngtcp2_crypto_ossl \
+    -DENABLE_OPENSSL=ON -DENABLE_STATIC_LIB=OFF -DBUILD_TESTING=OFF
+build_library cassandra "$CASSANDRA" "https://codeload.github.com/datastax/cpp-driver/tar.gz/$CASSANDRA" "$CASSANDRA_SHA" cassandra \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_CXX_FLAGS=-Wno-error -DCASS_BUILD_STATIC=OFF
+
+export CCACHE_DIR=$KEEP/ccache
+export CCACHE_MAXSIZE=2G
+
+if [[ "$mode" == "fuzz" ]]; then
+    say "Fuzzers"
+
+    # libFuzzer and the sanitizers come in a package of their own
+    apt-get install -y -q --no-install-recommends libclang-rt-dev
+    cmake -S "$BACKEND" -B "$KEEP/build-fuzz" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DANSEKAI_FUZZ=ON
+    cmake --build "$KEEP/build-fuzz" --target http_request_fuzz websocket_fuzz wire_fuzz physics_fuzz luau_fuzz
+
+    # The corpus grows night by night, a finding goes to findings/ for the workflow to keep
+    mkdir -p "$WORK/findings"
+    failed=0
+
+    for fuzzer in http_request_fuzz websocket_fuzz wire_fuzz physics_fuzz luau_fuzz; do
+        corpus="$KEEP/corpus/${fuzzer%_fuzz}"
+        extra=()
+        mkdir -p "$corpus"
+        [[ "$fuzzer" != luau_fuzz ]] || extra=(-dict="$BACKEND/tests/fuzz/luau.dict" "$BACKEND/tests/fuzz/seeds/luau")
+
+        say "$fuzzer"
+        "$KEEP/build-fuzz/tests/fuzz/$fuzzer" -max_total_time="${FUZZ_SECONDS:-300}" -timeout=10 -rss_limit_mb=4096 -max_len=2048 \
+            -artifact_prefix="$WORK/findings/$fuzzer-" -print_final_stats=1 "$corpus" "${extra[@]}" 2>&1 | grep -vE "^#[0-9]+.*(NEW|REDUCE|pulse)" || failed=1
+    done
+
+    # A slow unit is a busy runner, only crashes, timeouts and leaks fail the night
+    find "$WORK/findings" -name '*slow-unit-*' -delete
+
+    if [[ $failed -ne 0 || -n "$(ls -A "$WORK/findings")" ]]; then
+        echo "a fuzzer found something, the inputs are in the findings of this run"
+        exit 1
+    fi
+
+    exit 0
+fi
+
+say "Node.js"
+case "$(uname -m)" in
+    x86_64) node_arch=x64 ;;
+    aarch64) node_arch=arm64 ;;
+esac
+
+# The tests run the TypeScript of the panel as it is, the Node.js of Debian is too old for that
+sums=$(curl -fsSL "https://nodejs.org/dist/$NODE_LINE/SHASUMS256.txt")
+node_file=$(awk -v arch="$node_arch" '$2 ~ "^node-v[0-9.]+-linux-" arch ".tar.xz$" { print $2 }' <<<"$sums")
+
+if [[ ! -x "$KEEP/node/bin/node" || "$("$KEEP/node/bin/node" --version)" != "$(sed 's/^node-\(v[0-9.]*\)-.*/\1/' <<<"$node_file")" ]]; then
+    curl -fsSL "https://nodejs.org/dist/$NODE_LINE/$node_file" -o "$KEEP/downloads/$node_file"
+    (cd "$KEEP/downloads" && grep " $node_file\$" <<<"$sums" | sha256sum -c -)
+    rm -rf "$KEEP/node"
+    mkdir -p "$KEEP/node"
+    tar -xJf "$KEEP/downloads/$node_file" -C "$KEEP/node" --strip-components=1
+fi
+
+export PATH="$KEEP/node/bin:$PATH"
+(cd "$ANSEKAI/SDKs/web" && npm ci --no-audit --no-fund && npm run build)
+(cd "$ANSEKAI/frontend" && npm ci --no-audit --no-fund)
+
+say "Server"
+# As install.sh builds it on a server
+cmake -S "$BACKEND" -B "$BACKEND/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_LINKER_TYPE=SYSTEM -DCMAKE_BUILD_RPATH="$DEPS/lib" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+cmake --build "$BACKEND/build" --target ansekai
+
+say "Tests"
+python3 -m venv "$KEEP/venv"
+"$KEEP/venv/bin/pip" install -q aioquic cryptography
+
+for _ in $(seq 1 60); do
+    pg_isready -h localhost -U postgres -q && break
+    sleep 2
+done
+
+# ScyllaDB takes a while the first time, the tests need its port answering
+for _ in $(seq 1 90); do
+    docker exec ansekai-scylla-dev cqlsh -e "SELECT now() FROM system.local" >/dev/null 2>&1 && break
+    sleep 2
+done
+
+cd "$BACKEND"
+"$KEEP/venv/bin/python" tests/e2e build/ansekai

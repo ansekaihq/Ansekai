@@ -1,0 +1,125 @@
+# The server, the panel and the fuzzers. The server builds in Debian 13 for its OpenSSL 3.5 and runs the end to end tests
+# against PostgreSQL and ScyllaDB; Tsunagi and Kura sit next to Ansekai as on the machine of a developer.
+# While the repositories are private, the secret SIBLINGS_TOKEN reads Tsunagi and Kura: a fine-grained token with Contents read on both
+
+name: Backend
+
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", "frontend/**", "SDKs/web/**", "deploy/install.sh", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh"]
+  pull_request:
+    paths: ["frontend/**", ".github/workflows/backend.yml"]
+  schedule:
+    - cron: "23 2 * * *" # Every night, the tests and the fuzzers
+  workflow_dispatch:
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  panel:
+    name: Panel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Types and lint
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit -p .
+          npx eslint .
+
+  e2e:
+    name: Server and end to end tests
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Ansekai
+
+      - uses: actions/checkout@v4
+        with:
+          repository: wyrexdev/Tsunagi
+          path: Tsunagi
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
+      - uses: actions/checkout@v4
+        with:
+          repository: wyrexdev/Kura
+          path: Kura
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
+      # The libraries, Node.js and ccache stay between runs, a run that changed little builds little
+      - uses: actions/cache@v4
+        with:
+          path: .ci
+          key: backend-e2e-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
+          restore-keys: backend-e2e-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-
+
+      - name: PostgreSQL and ScyllaDB
+        run: |
+          docker run -d --name ansekai-postgres --network host -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 -c max_connections=300
+          docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+
+      # io_uring is behind the default seccomp profile of Docker
+      - name: Build and test
+        run: |
+          docker run --rm --network host --security-opt seccomp=unconfined -v "$GITHUB_WORKSPACE:/work" -v /var/run/docker.sock:/var/run/docker.sock \
+            debian:13 bash /work/Ansekai/.github/scripts/backend-ci.sh e2e
+
+      - name: Logs of ScyllaDB
+        if: failure()
+        run: docker logs --tail 100 ansekai-scylla-dev
+
+  fuzz:
+    name: Fuzzers
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Ansekai
+
+      - uses: actions/checkout@v4
+        with:
+          repository: wyrexdev/Tsunagi
+          path: Tsunagi
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
+      - uses: actions/checkout@v4
+        with:
+          repository: wyrexdev/Kura
+          path: Kura
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
+      # The corpus of every night starts where the last one stopped
+      - uses: actions/cache@v4
+        with:
+          path: .ci
+          key: backend-fuzz-${{ github.run_id }}
+          restore-keys: backend-fuzz-
+
+      - name: Fuzz
+        run: |
+          docker run --rm --security-opt seccomp=unconfined -e FUZZ_SECONDS=300 -v "$GITHUB_WORKSPACE:/work" \
+            debian:13 bash /work/Ansekai/.github/scripts/backend-ci.sh fuzz
+
+      - name: Keep what was found
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-findings
+          path: findings/
