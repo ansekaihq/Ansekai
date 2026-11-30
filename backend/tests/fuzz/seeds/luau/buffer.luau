@@ -1,0 +1,1 @@
+local b = buffer.create(1024) buffer.writeu32(b, 1020, 1) pcall(buffer.writeu32, b, 1022, 1) pcall(buffer.create, 2^31)

@@ -1,0 +1,1 @@
+pcall(utf8.char, 0x110000) for _, c in utf8.codes("\xff\xfe") do end pcall(utf8.len, "\xc0\x80")

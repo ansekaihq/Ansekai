@@ -58,6 +58,7 @@ FetchContent_Declare(
     URL https://github.com/luau-lang/luau/archive/refs/tags/0.746.tar.gz
     URL_HASH SHA256=5bdfb1fb6f5bbd0af7056ba07f4e91043dd5615a7a9a61ed1498f8f67b991ac1
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/luau-saturate.cmake
     EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(luau)

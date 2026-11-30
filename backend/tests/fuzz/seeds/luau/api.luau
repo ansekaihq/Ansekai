@@ -1,0 +1,1 @@
+ansekai.log(ansekai.game) pcall(ansekai.data.get, {}) pcall(ansekai.cache.set, "k", 1) pcall(ansekai.rooms.list) ansekai.fail("nope")

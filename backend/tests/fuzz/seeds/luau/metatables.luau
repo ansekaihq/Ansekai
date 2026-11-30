@@ -1,0 +1,1 @@
+local t = setmetatable({}, { __index = function(t, k) return t[k .. "x"] end }) pcall(function() return t.a end)

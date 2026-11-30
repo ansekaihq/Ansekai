@@ -1,0 +1,1 @@
+pcall(string.format, "%999999d", 1) pcall(string.rep, "ab", 2^30) local s = ("x"):rep(100):gsub("x", "%%0%%0")

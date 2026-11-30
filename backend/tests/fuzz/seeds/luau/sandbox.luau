@@ -1,0 +1,1 @@
+pcall(setfenv, 1, {}) pcall(function() _G.x = 1 end) pcall(function() string.x = 1 end) pcall(function() ansekai.data = nil end) pcall(loadstring, "return 1")

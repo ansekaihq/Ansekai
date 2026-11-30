@@ -1,0 +1,1 @@
+local w = ansekai.physics.world({ maxBodies = 4 }) local b = w:addSphere({ radius = 1 }) w:step(1/60) b:remove() pcall(b.position, b)

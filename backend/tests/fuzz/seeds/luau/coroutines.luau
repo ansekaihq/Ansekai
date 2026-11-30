@@ -1,0 +1,1 @@
+local c = coroutine.wrap(function() for i = 1, 1e9 do coroutine.yield(i) end end) for i = 1, 1e6 do c() end

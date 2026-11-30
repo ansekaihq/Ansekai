@@ -1,0 +1,1 @@
+local t = table.create(1e7, 0) table.sort(t, function(a, b) return true end)
