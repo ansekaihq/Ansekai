@@ -4,6 +4,7 @@
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/cache/routes.hpp"
 #include "ansekai/core/config.hpp"
+#include "ansekai/core/watchdog.hpp"
 #include "ansekai/data/leases.hpp"
 #include "ansekai/data/routes.hpp"
 #include "ansekai/db/database.hpp"
@@ -84,6 +85,9 @@ int main()
 
         // Must run before any thread touches curl
         curl_global_init(CURL_GLOBAL_DEFAULT);
+
+        // systemd restarts the server when it hangs, from the start so slow migrations count as starting
+        std::jthread watchdog_thread([&config](std::stop_token stop) { ansekai::core::watchdog::run(stop, config); });
 
         ansekai::db::configure(config.database_url);
         ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations");
@@ -283,10 +287,10 @@ int main()
         ansekai::mail::configure(config);
         std::jthread mail_thread([](std::stop_token stop) { ansekai::mail::run(stop); });
 
-        // The main counts the minutes of every region for the status of the landing
         // Problems of the servers reach the admins, a node tells the main
         std::jthread alerts_thread([](std::stop_token stop) { ansekai::site::alerts::run(stop); });
 
+        // The main counts the minutes of every region for the status of the landing
         std::jthread status_thread([&config](std::stop_token stop) { ansekai::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); });
 
         // Matching, and rooms that run on other servers than their games

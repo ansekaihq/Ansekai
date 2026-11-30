@@ -1,0 +1,25 @@
+# The watcher of the servers on Cloudflare, see README.md
+name = "ansekai-watch"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Every minute, from outside every server it watches
+[triggers]
+crons = ["* * * * *"]
+
+# What it last told, written only when something changes
+[[kv_namespaces]]
+binding = "STATE"
+id = "PUT_THE_ID_OF_YOUR_NAMESPACE_HERE"
+
+[vars]
+# The servers to watch, separated by commas: the main and every node
+SERVERS = "https://ansekai.dev"
+
+# Email through Cloudflare Email Routing, leave it out to send none:
+# the sender is an address of a domain on Cloudflare, the receiver a verified destination of Email Routing
+# EMAIL_FROM = "watch@ansekai.dev"
+# EMAIL_TO = "you@example.com"
+# [[send_email]]
+# name = "EMAIL"
+# destination_address = "you@example.com"

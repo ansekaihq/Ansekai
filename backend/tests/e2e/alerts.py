@@ -102,3 +102,30 @@ def test_alerts(admin, path):
         check(waited("discord", "started again after it stopped without a shutdown", seconds=40) is not None, "a crash is told when the node starts again")
     finally:
         stop_node(node)
+
+
+def test_watchdog():
+    # systemd gives a socket and a time, the server tells it while it answers its own /api/health
+    import socket
+    import tempfile
+
+    folder = tempfile.TemporaryDirectory()
+    path = f"{folder.name}/notify"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    listener.bind(path)
+    listener.settimeout(10)
+    node, _ = start_node(0, NOTIFY_SOCKET=path, WATCHDOG_USEC="3000000")
+
+    try:
+        heard = []
+
+        for _ in range(2):
+            heard.append(listener.recv(100))
+
+        check(heard == [b"WATCHDOG=1", b"WATCHDOG=1"], f"systemd hears the server again and again, got {heard}")
+    except socket.timeout:
+        check(False, "systemd hears the server")
+    finally:
+        stop_node(node)
+        listener.close()
+        folder.cleanup()

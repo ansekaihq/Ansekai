@@ -112,6 +112,7 @@ PLAN = [
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
+    Step(alerts, alerts.test_watchdog),
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
     Step(soak, soak.test_soak, named=True),
     Step(latency, latency.test_remote_latency, needs="admin", named=True),

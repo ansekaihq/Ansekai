@@ -110,7 +110,7 @@ The main tells the admins when something goes wrong, on the Setup page of the ad
 - rooms that can't reach the servers of their games, data of players taken back without an answer
 - a start after a crash, a charge of use that failed for good, a chargeback, Paddle's notifications refused or never arriving
 
-A node tells the main, the main tells the admins. A server that is down can't say so itself: have a service like UptimeRobot or Better Stack ask `https://your.domain/api/health` every minute. It answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
+A node tells the main, the main tells the admins. A server that is down can't say so itself: [ansekai-watch](watch/README.md), a Worker on Cloudflare, asks `https://your.domain/api/health` of every server each minute and tells you on its own channels; a service like UptimeRobot does it too. A server that hangs is restarted by systemd, which kills it when it stops answering its own `/api/health` for a minute. `/api/health` answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
 
 ## Taking it off
 

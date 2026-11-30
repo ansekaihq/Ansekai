@@ -12,6 +12,9 @@ EnvironmentFile=-/etc/ansekai/tls.env
 ExecStart=/opt/ansekai/src/Ansekai/backend/build/ansekai
 Restart=always
 RestartSec=2
+# A server that stops answering its own /api/health for this long is killed and started again
+WatchdogSec=60
+NotifyAccess=main
 # Every player is a socket, every room and loop a thread
 LimitNOFILE=1048576
 TasksMax=infinity
