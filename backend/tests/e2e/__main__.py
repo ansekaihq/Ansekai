@@ -21,6 +21,7 @@ import threading
 import time
 
 import accounts
+import alerts
 import billing
 import connections
 import fuzz
@@ -110,6 +111,7 @@ PLAN = [
     Step(website, website.test_numbers, needs="admin"),
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
+    Step(alerts, alerts.test_alerts, needs="admin"),
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
     Step(soak, soak.test_soak, named=True),
     Step(latency, latency.test_remote_latency, needs="admin", named=True),
@@ -180,6 +182,7 @@ def main():
     threading.Thread(target=google.serve_forever, daemon=True).start()
     socketserver.ThreadingTCPServer.allow_reuse_address = True
     paddle = billing.start_paddle()
+    alerts.start_receiver()
     smtp = socketserver.ThreadingTCPServer(("127.0.0.1", SMTP_PORT), FakeSmtp)
     smtp.daemon_threads = True
     threading.Thread(target=smtp.serve_forever, daemon=True).start()
@@ -204,6 +207,7 @@ def main():
         "ANSEKAI_MAIL_REPLY_TO": "support@ansekai.test",
         "ANSEKAI_STATUS_MINUTE": "1",  # The status counts every second, the tests can't wait for minutes
         **billing.environment(),  # Payments go to the Paddle of the tests
+        **alerts.environment(),  # Alerts go to the Discord and the Telegram of the tests
     }
 
     certificate = tempfile.TemporaryDirectory()

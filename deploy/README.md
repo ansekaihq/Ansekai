@@ -101,6 +101,17 @@ journalctl -u ansekai-backend | grep -E "rooms of games on other servers|data of
 
 The home waits two seconds at most for a server that holds the data of a player. Stop a server with `systemctl stop`: it sends its last changes and gives the data back. A server that dies loses the changes of its last few milliseconds.
 
+## Alerts
+
+The main tells the admins when something goes wrong, on the Setup page of the admin side: by email, in a Telegram chat through a bot of yours and in a Discord channel through a webhook. **Send a test** shows which of them got it. A problem comes when it starts, again every half hour while it holds and once when it is over:
+
+- a server gossip calls dead, PostgreSQL or ScyllaDB that doesn't answer, a disk over 85 %
+- many errors or slow requests in half a minute
+- rooms that can't reach the servers of their games, data of players taken back without an answer
+- a start after a crash, a charge of use that failed for good, a chargeback, Paddle's notifications refused or never arriving
+
+A node tells the main, the main tells the admins. A server that is down can't say so itself: have a service like UptimeRobot or Better Stack ask `https://your.domain/api/health` every minute. It answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
+
 ## Taking it off
 
 ```sh

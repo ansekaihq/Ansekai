@@ -1,0 +1,710 @@
+#include "ansekai/site/alerts.hpp"
+
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/db/database.hpp"
+#include "ansekai/http/server.hpp"
+#include "ansekai/mail/mail.hpp"
+#include "ansekai/network/gossip.hpp"
+#include "ansekai/rooms/network.hpp"
+#include "ansekai/scylla/scylla.hpp"
+#include "ansekai/site/site.hpp"
+
+#include <curl/curl.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <regex>
+#include <set>
+#include <vector>
+
+/**
+ * Usings
+ */
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using json = nlohmann::json;
+using Clock = std::chrono::steady_clock;
+
+/**
+ * Constants
+ */
+constexpr std::chrono::seconds kSendEvery(5);
+constexpr std::chrono::minutes kRemindEvery(30); // A problem that holds is told again this often
+constexpr double kDiskFull = 0.85;
+constexpr double kDiskBroken = 0.95; // The health of the server fails above this
+constexpr uint64_t kFailedRequests = 10;  // 5xx in half a minute that make a problem, when they are 5 % of the requests or more
+constexpr uint64_t kSlowRequests = 15;    // Requests over a second in half a minute
+constexpr long kSendSeconds = 10;
+
+namespace
+{
+    // A problem or a happening on its way to the main, or to the admins on the main
+    struct Event
+    {
+        std::string action; // raise, clear or tell
+        std::string key;
+        std::string title;
+        std::string detail;
+    };
+
+    // A problem the main knows of now
+    struct Active
+    {
+        std::string title;
+        std::string detail;
+        Clock::time_point told_at{};
+        bool told = false;
+        bool over = false;
+    };
+
+    std::mutex mutex;
+    std::deque<Event> events;
+    std::map<std::string, std::string> raised; // Keys of this server that hold now, with their words, so the same problem goes once
+    std::map<std::string, Active> active;     // On the main: every problem of the network
+    std::string telegram_api = "https://api.telegram.org";
+    std::chrono::seconds check_every(30); // The tests look every few seconds
+    std::vector<std::filesystem::path> folders;
+    std::filesystem::path marker;
+
+    std::string server_name()
+    {
+        auto settings = ansekai::site::settings();
+
+        return settings->node_name.empty() ? "this server" : settings->node_name;
+    }
+
+    std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
+    {
+        static_cast<std::string *>(output)->append(data, size * count);
+
+        return size * count;
+    }
+
+    // A JSON body to a URL, true when it answered 2xx
+    bool post_json(const std::string &url, const json &body)
+    {
+        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+        std::string text = body.dump();
+        std::string answer;
+        long status = 0;
+        curl_slist *list = curl_slist_append(nullptr, "Content-Type: application/json");
+        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
+
+        curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
+        curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
+        curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, text.c_str());
+        curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDSIZE, static_cast<long>(text.size()));
+        curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, kSendSeconds);
+        curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, collect);
+        curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &answer);
+
+        if (curl_easy_perform(curl.get()) != CURLE_OK)
+        {
+            return false;
+        }
+
+        curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
+
+        return status / 100 == 2;
+    }
+
+    json channels()
+    {
+        json read = json::parse(ansekai::site::settings()->alerts, nullptr, false);
+
+        return read.is_object() ? read : json::object();
+    }
+
+    // One message to every channel the admin set, what each of them answered comes back
+    json send(const std::string &state, const std::string &title, const std::string &detail)
+    {
+        json set = channels();
+        json sent = json::object();
+        std::string site = ansekai::site::settings()->node_name;
+        std::string text = state + ": " + title + (detail.empty() ? "" : "\n" + detail) + (site.empty() ? "" : "\n" + site);
+
+        if (set.value("email", true))
+        {
+            auto &database = ansekai::db::thread_connection();
+            auto admins = database.query("SELECT id FROM users WHERE is_admin AND email IS NOT NULL AND email <> ''");
+
+            for (const auto &row : admins)
+            {
+                ansekai::mail::send_to_user(database, *row[0], ansekai::mail::templates::kAlert, {{"state", state}, {"title", title}, {"detail", detail}});
+            }
+
+            sent["email"] = !admins.empty();
+        }
+
+        if (std::string token = set.value("telegramToken", ""); !token.empty() && !set.value("telegramChat", "").empty())
+        {
+            sent["telegram"] = post_json(telegram_api + "/bot" + token + "/sendMessage", {{"chat_id", set.value("telegramChat", "")}, {"text", text}});
+        }
+
+        if (std::string webhook = set.value("discordWebhook", ""); !webhook.empty())
+        {
+            sent["discord"] = post_json(webhook, {{"content", text}});
+        }
+
+        return sent;
+    }
+
+    // What the main does with a problem, of its own or of a node
+    void take(const Event &event)
+    {
+        if (event.action == "tell")
+        {
+            send("Notice", event.title, event.detail);
+            return;
+        }
+
+        std::scoped_lock lock(mutex);
+
+        if (event.action == "raise")
+        {
+            auto &problem = active[event.key];
+
+            problem.title = event.title;
+            problem.detail = event.detail;
+            problem.over = false;
+        }
+        else if (auto found = active.find(event.key); found != active.end())
+        {
+            found->second.over = true;
+        }
+    }
+
+    void queue(Event event)
+    {
+        std::scoped_lock lock(mutex);
+
+        if (events.size() < 1000)
+        {
+            events.push_back(std::move(event));
+        }
+    }
+
+    // Events of this server leave: to the admins on the main, to the main on a node; one the main didn't take waits for the next round
+    void deliver()
+    {
+        std::deque<Event> waiting;
+
+        {
+            std::scoped_lock lock(mutex);
+            waiting.swap(events);
+        }
+
+        bool main = ansekai::site::settings()->role != "node";
+        std::string home;
+
+        if (!main)
+        {
+            auto rows = ansekai::db::thread_connection().query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1");
+            home = rows.empty() ? "" : *rows.front()[0];
+        }
+
+        for (std::size_t index = 0; index < waiting.size(); index++)
+        {
+            const Event &event = waiting[index];
+
+            if (main)
+            {
+                take(event);
+                continue;
+            }
+
+            auto answer = home.empty() ? std::expected<json, ansekai::rooms::network::Failure>(std::unexpected(ansekai::rooms::network::Failure{}))
+                                       : ansekai::rooms::network::call(home, "/api/network/alert",
+                                                                       {{"action", event.action}, {"key", event.key}, {"title", event.title}, {"detail", event.detail}},
+                                                                       std::chrono::seconds(5));
+
+            if (!answer)
+            {
+                std::scoped_lock lock(mutex);
+
+                events.insert(events.begin(), waiting.begin() + static_cast<long>(index), waiting.end());
+                return;
+            }
+        }
+    }
+
+    // On the main: a problem is told when it starts and every half hour while it holds, the end of a told one once
+    void remind()
+    {
+        std::vector<std::tuple<std::string, std::string, std::string>> messages;
+
+        {
+            std::scoped_lock lock(mutex);
+
+            for (auto problem = active.begin(); problem != active.end();)
+            {
+                if (problem->second.over)
+                {
+                    if (problem->second.told)
+                    {
+                        messages.emplace_back("Resolved", problem->second.title, "");
+                    }
+
+                    problem = active.erase(problem);
+                    continue;
+                }
+
+                if (!problem->second.told || Clock::now() - problem->second.told_at >= kRemindEvery)
+                {
+                    messages.emplace_back(problem->second.told ? "Still a problem" : "Problem", problem->second.title, problem->second.detail);
+                    problem->second.told = true;
+                    problem->second.told_at = Clock::now();
+                }
+
+                ++problem;
+            }
+        }
+
+        for (const auto &[state, title, detail] : messages)
+        {
+            send(state, title, detail);
+        }
+    }
+
+    // The share of a disk in use, 0 when it can't be read
+    double used_of(const std::filesystem::path &folder)
+    {
+        std::error_code error;
+        auto space = std::filesystem::space(folder, error);
+
+        return error || space.capacity == 0 ? 0 : 1.0 - static_cast<double>(space.available) / static_cast<double>(space.capacity);
+    }
+
+    bool database_answers()
+    {
+        try
+        {
+            ansekai::db::thread_connection().query("SELECT 1");
+            return true;
+        }
+        catch (const std::exception &)
+        {
+            return false;
+        }
+    }
+
+    // What this server looks at itself; the main also looks at the members gossip knows
+    void check(int &scylla_misses)
+    {
+        std::string self = server_name();
+
+        for (const auto &folder : folders)
+        {
+            double used = used_of(folder);
+            std::string key = "disk " + folder.string();
+
+            if (used >= kDiskFull)
+            {
+                ansekai::site::alerts::raise(key, "The disk of " + self + " is " + std::to_string(static_cast<int>(used * 100)) + " % full",
+                                             folder.string() + " holds files, saves and the cache, a full disk stops writes");
+            }
+            else
+            {
+                ansekai::site::alerts::clear(key);
+            }
+        }
+
+        if (database_answers())
+        {
+            ansekai::site::alerts::clear("database");
+        }
+        else
+        {
+            ansekai::site::alerts::raise("database", "PostgreSQL doesn't answer " + self, "Every request that reads or writes fails until it answers again");
+        }
+
+        // ScyllaDB of a network: a miss can be a moment, two in a row are a problem
+        scylla_misses = ansekai::scylla::enabled() && !ansekai::scylla::connected() ? scylla_misses + 1 : 0;
+
+        if (scylla_misses >= 2)
+        {
+            ansekai::site::alerts::raise("scylla", "ScyllaDB doesn't answer " + self, "Usage and logs of the network wait, the limits of accounts are guessed");
+        }
+        else if (scylla_misses == 0)
+        {
+            ansekai::site::alerts::clear("scylla");
+        }
+
+        auto counts = ansekai::http::take_counts();
+
+        if (counts.failed >= kFailedRequests && counts.failed * 20 >= counts.requests)
+        {
+            ansekai::site::alerts::raise("errors", self + " answers with errors",
+                                         std::to_string(counts.failed) + " of " + std::to_string(counts.requests) + " requests failed in half a minute, see journalctl -u ansekai-backend");
+        }
+        else if (counts.failed == 0 || counts.failed * 20 < counts.requests)
+        {
+            ansekai::site::alerts::clear("errors");
+        }
+
+        if (counts.slow >= kSlowRequests)
+        {
+            ansekai::site::alerts::raise("slow", self + " is slow", std::to_string(counts.slow) + " requests took over a second in half a minute");
+        }
+        else
+        {
+            ansekai::site::alerts::clear("slow");
+        }
+
+        if (ansekai::site::settings()->role == "node")
+        {
+            return;
+        }
+
+        // A member gossip calls dead is down, it comes back when gossip hears it again
+        for (const auto &[name, health] : ansekai::network::gossip::health())
+        {
+            std::string key = "member " + name;
+
+            if (health.status == "dead")
+            {
+                ansekai::site::alerts::raise(key, "The server " + name + " is down", "It stopped answering the other servers, its games and rooms can't be reached");
+            }
+            else if (health.status == "alive")
+            {
+                ansekai::site::alerts::clear(key);
+            }
+        }
+    }
+
+    Response health(const Request &)
+    {
+        std::vector<std::string> failing;
+
+        if (!database_answers())
+        {
+            failing.emplace_back("database");
+        }
+
+        if (ansekai::scylla::enabled() && !ansekai::scylla::connected())
+        {
+            failing.emplace_back("scylla");
+        }
+
+        for (const auto &folder : folders)
+        {
+            if (used_of(folder) >= kDiskBroken)
+            {
+                failing.emplace_back("disk");
+                break;
+            }
+        }
+
+        if (failing.empty())
+        {
+            return {.body = json{{"status", "ok"}}.dump()};
+        }
+
+        return {.status = 503, .body = json{{"status", "failing"}, {"failing", failing}}.dump()};
+    }
+
+    // What the admin side shows: the channels without their secrets, and the problems that hold now
+    json admin_view()
+    {
+        json set = channels();
+        json problems = json::array();
+
+        {
+            std::scoped_lock lock(mutex);
+
+            for (const auto &[key, problem] : active)
+            {
+                if (!problem.over)
+                {
+                    problems.push_back({{"title", problem.title}, {"detail", problem.detail}});
+                }
+            }
+        }
+
+        return {{"email", set.value("email", true)},
+                {"telegram", !set.value("telegramToken", "").empty()},
+                {"telegramChat", set.value("telegramChat", "")},
+                {"discord", !set.value("discordWebhook", "").empty()},
+                {"problems", problems}};
+    }
+
+    Response admin_get(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        return {.body = admin_view().dump()};
+    }
+
+    // A Discord webhook is https on Discord, a test server on this machine may use http
+    bool good_webhook(const std::string &url)
+    {
+        static const std::regex discord(R"(^https://(discord\.com|discordapp\.com|ptb\.discord\.com|canary\.discord\.com)/api/webhooks/\d+/[A-Za-z0-9_\-]+$)");
+        static const std::regex local(R"(^http://(127\.0\.0\.1|localhost)(:\d+)?/.*$)");
+
+        return std::regex_match(url, discord) || std::regex_match(url, local);
+    }
+
+    // Fields that come set them, a token or a webhook left out stays as it was, an empty one is taken away
+    Response admin_set(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        json set = channels();
+        static const std::regex token(R"(^\d{5,15}:[A-Za-z0-9_\-]{30,60}$)");
+        static const std::regex chat(R"(^-?\d{1,20}$|^@[A-Za-z0-9_]{5,32}$)");
+
+        if (body.contains("email"))
+        {
+            set["email"] = body["email"].is_boolean() && body["email"].get<bool>();
+        }
+
+        auto field = [&body](const char *name) { return body.contains(name) && body[name].is_string() ? std::optional(body[name].get<std::string>()) : std::nullopt; };
+
+        if (auto value = field("telegramToken"))
+        {
+            if (!value->empty() && !std::regex_match(*value, token))
+            {
+                return error_response(400, "invalid_telegram_token");
+            }
+
+            set["telegramToken"] = *value;
+        }
+
+        if (auto value = field("telegramChat"))
+        {
+            if (!value->empty() && !std::regex_match(*value, chat))
+            {
+                return error_response(400, "invalid_telegram_chat");
+            }
+
+            set["telegramChat"] = *value;
+        }
+
+        if (auto value = field("discordWebhook"))
+        {
+            if (!value->empty() && !good_webhook(*value))
+            {
+                return error_response(400, "invalid_discord_webhook");
+            }
+
+            set["discordWebhook"] = *value;
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        database.query("UPDATE site_settings SET alerts = $1::jsonb", {set.dump()});
+        ansekai::site::load(database);
+
+        return {.body = admin_view().dump()};
+    }
+
+    // A test goes to every channel at once, the answer says which one took it
+    Response admin_test(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        return {.body = json{{"sent", send("Test", "Alerts of Ansekai reach you here", "This is a test from the admin side")}}.dump()};
+    }
+
+    // A node tells the main of a problem of its own
+    Response from_member(const Request &request)
+    {
+        auto member = ansekai::rooms::network::caller(request);
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!member || !body.is_object() || ansekai::site::settings()->role == "node")
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto text = [&body](const char *name) { return body.contains(name) && body[name].is_string() ? body[name].get<std::string>() : std::string(); };
+        std::string action = text("action");
+
+        if (action != "raise" && action != "clear" && action != "tell")
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        take({action, *member + " " + text("key"), text("title").substr(0, 300), text("detail").substr(0, 1000)});
+
+        return {.body = "{}"};
+    }
+} // namespace
+
+/**
+ * Remember where the server keeps what fills its disk
+ */
+void ansekai::site::alerts::configure(const core::Config &config)
+{
+    std::set<std::string> seen;
+
+    for (const std::string &folder : {config.storage_path.empty() ? std::string("storage") : config.storage_path, config.cache_path.empty() ? std::string("cache") : config.cache_path})
+    {
+        std::error_code error;
+        auto real = std::filesystem::weakly_canonical(folder, error);
+
+        if (!error && seen.insert(real.string()).second)
+        {
+            folders.push_back(real);
+        }
+    }
+
+    marker = (folders.empty() ? std::filesystem::path(".") : folders.front()) / ".running";
+
+    if (const char *api = std::getenv("ANSEKAI_TELEGRAM_API"); api != nullptr && *api != '\0')
+    {
+        telegram_api = api;
+    }
+
+    if (const char *every = std::getenv("ANSEKAI_ALERTS_EVERY"); every != nullptr && *every != '\0')
+    {
+        check_every = std::chrono::seconds(std::max(1, std::atoi(every)));
+    }
+}
+
+/**
+ * A problem that holds now
+ */
+void ansekai::site::alerts::raise(const std::string &key, const std::string &title, const std::string &detail)
+{
+    {
+        std::scoped_lock lock(mutex);
+        auto found = raised.find(key);
+
+        if (found != raised.end() && found->second == title)
+        {
+            return;
+        }
+
+        raised[key] = title;
+    }
+
+    queue({"raise", key, title, detail});
+}
+
+/**
+ * The problem is over
+ */
+void ansekai::site::alerts::clear(const std::string &key)
+{
+    {
+        std::scoped_lock lock(mutex);
+
+        if (raised.erase(key) == 0)
+        {
+            return;
+        }
+    }
+
+    queue({"clear", key, "", ""});
+}
+
+/**
+ * Something that happened once
+ */
+void ansekai::site::alerts::tell(const std::string &title, const std::string &detail)
+{
+    queue({"tell", "", title, detail});
+}
+
+/**
+ * A start after a stop without a shutdown
+ */
+void ansekai::site::alerts::started()
+{
+    std::error_code error;
+
+    if (std::filesystem::exists(marker, error))
+    {
+        tell(server_name() + " started again after it stopped without a shutdown", "It may have crashed or lost its power, see journalctl -u ansekai-backend");
+    }
+
+    std::ofstream(marker) << "running\n";
+}
+
+/**
+ * A shutdown
+ */
+void ansekai::site::alerts::stopping()
+{
+    std::error_code error;
+
+    std::filesystem::remove(marker, error);
+}
+
+/**
+ * Look at the server and send what waits
+ */
+void ansekai::site::alerts::run(std::stop_token stop)
+{
+    std::mutex wait_mutex;
+    std::condition_variable_any wake;
+    std::unique_lock lock(wait_mutex);
+    auto checked = Clock::now() - check_every + std::min<std::chrono::seconds>(check_every, std::chrono::seconds(10)); // The first look waits for the start to settle
+    int scylla_misses = 0;
+
+    while (!wake.wait_for(lock, stop, kSendEvery, [] { return false; }))
+    {
+        try
+        {
+            if (Clock::now() - checked >= check_every)
+            {
+                checked = Clock::now();
+                check(scylla_misses);
+            }
+
+            deliver();
+
+            if (ansekai::site::settings()->role != "node")
+            {
+                remind();
+            }
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "alerts failed: " << error.what() << std::endl;
+        }
+    }
+}
+
+/**
+ * Add the routes
+ */
+void ansekai::site::alerts::add_routes(Router &router)
+{
+    router.add("GET", "/api/health", health, RouteMode::Blocking);
+    router.add("GET", "/api/admin/alerts", admin_get, RouteMode::Blocking);
+    router.add("POST", "/api/admin/alerts", admin_set, RouteMode::Blocking);
+    router.add("POST", "/api/admin/alerts/test", admin_test, RouteMode::Blocking);
+    router.add("POST", "/api/network/alert", from_member, RouteMode::Blocking);
+}

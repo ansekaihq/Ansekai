@@ -9,6 +9,7 @@
 #include <sys/socket.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <expected>
 #include <iostream>
@@ -67,6 +68,11 @@ constexpr std::chrono::seconds kSocketSweep(2);
 
 namespace
 {
+    // For the alerts: what the thread pool answered since they last looked
+    std::atomic<uint64_t> counted_requests{0};
+    std::atomic<uint64_t> counted_failed{0};
+    std::atomic<uint64_t> counted_slow{0};
+
     // A connection and the bytes that wait for the rest of their request
     struct Connection
     {
@@ -278,6 +284,10 @@ namespace
             auto response = std::make_shared<Response>(worker.router.handle(request));
             bool keep_alive = request.keep_alive();
             auto done = std::chrono::steady_clock::now();
+
+            counted_requests++;
+            counted_failed += response->status >= 500 ? 1 : 0;
+            counted_slow += done - queued > kSlowRequest ? 1 : 0;
 
             // A request a person waits a second for is worth a line: whether it waited for a free thread or its own work took long
             if (done - queued > kSlowRequest)
@@ -1340,6 +1350,14 @@ std::string ansekai::http::visitor(const std::string &peer, const Request &reque
     std::string_view told = request.header("X-Ansekai-Client");
 
     return local && !told.empty() ? std::string(told) : peer;
+}
+
+/**
+ * What the thread pool answered since the last call
+ */
+ansekai::http::Counts ansekai::http::take_counts()
+{
+    return {counted_requests.exchange(0), counted_failed.exchange(0), counted_slow.exchange(0)};
 }
 
 /**

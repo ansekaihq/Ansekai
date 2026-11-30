@@ -4,6 +4,7 @@
 #include "ansekai/data/data.hpp"
 #include "ansekai/data/leases.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/site/alerts.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1148,6 +1149,17 @@ std::string ansekai::rooms::remote_data::report()
     int64_t made = trips.exchange(0);
     int64_t failed = failed_trips.exchange(0);
     int64_t slowest = slowest_trip.exchange(0);
+
+    // Trips that keep failing mean a home this server can't reach, its rooms wait for it
+    if (failed >= 5)
+    {
+        ansekai::site::alerts::raise("trips home", "Rooms can't reach the servers of their games",
+                                     std::format("{} of {} trips failed in a minute, rooms of those games can't save", failed, made));
+    }
+    else
+    {
+        ansekai::site::alerts::clear("trips home");
+    }
 
     if (count == 0 && made == 0)
     {

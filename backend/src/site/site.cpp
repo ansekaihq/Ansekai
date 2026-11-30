@@ -415,7 +415,7 @@ namespace
 void ansekai::site::load(db::Database &database)
 {
     auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration, "
-                               "peer_transport, docs_url, heartbeat_url, legal::text, paddle_environment FROM site_settings");
+                               "peer_transport, docs_url, heartbeat_url, legal::text, paddle_environment, alerts::text FROM site_settings");
 
     if (rows.empty())
     {
@@ -433,6 +433,7 @@ void ansekai::site::load(db::Database &database)
     loaded->heartbeat_url = *row[22];
     loaded->legal = *row[23];
     loaded->paddle_environment = *row[24];
+    loaded->alerts = *row[25];
 
     ansekai::network::peers::set_transport(ansekai::network::peers::transport_from(loaded->peer_transport).value_or(ansekai::network::peers::Transport::Http));
 

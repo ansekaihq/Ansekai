@@ -190,6 +190,21 @@ namespace
 
             content.link = dashboard;
         }
+        else if (template_name == ansekai::mail::templates::kAlert)
+        {
+            std::string state = text_of(values, "state");
+            std::string detail = text_of(values, "detail");
+
+            content.subject = state + ": " + text_of(values, "title");
+            content.title = text_of(values, "title");
+
+            if (!detail.empty())
+            {
+                content.lines.push_back(detail);
+            }
+
+            content.note = tr ? "Bu uyarıların nereye gideceği admin panelinde, Kurulum sayfasında." : "Where these alerts go is on the Setup page of the admin side.";
+        }
         else if (template_name == ansekai::mail::templates::kOverageLimit)
         {
             std::string game = text_of(values, "game");

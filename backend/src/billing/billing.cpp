@@ -6,6 +6,7 @@
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
+#include "ansekai/site/alerts.hpp"
 #include "ansekai/site/legal.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/spend.hpp"
@@ -89,6 +90,7 @@ namespace
     };
 
     Settings settings;
+    std::atomic<int> refused_webhooks{0};
 
     // The account of the environment in use, the admin switches it on the admin side
     const Account &account()
@@ -954,6 +956,7 @@ namespace
         if (text(adjustment, "action") == "chargeback")
         {
             std::cerr << "a chargeback came for transaction " << transaction_id << " of subscription " << subscription_id << ": " << text(adjustment, "reason") << std::endl;
+            ansekai::site::alerts::tell("A chargeback came", "Transaction " + transaction_id + " of subscription " + subscription_id + ": " + text(adjustment, "reason"));
         }
     }
 
@@ -980,8 +983,19 @@ namespace
             }
 
             std::cerr << "a webhook of Paddle was refused: " << why << std::endl;
+
+            // A few can be anyone, many in a row mean the secret of the webhook is wrong
+            if (++refused_webhooks >= 5)
+            {
+                ansekai::site::alerts::raise("paddle webhook", "Paddle's notifications are refused", "The last one: " + why + ". Check the webhook secret of " +
+                                                                                                          account().environment + " in the env file");
+            }
+
             return error_response(401, "invalid_signature");
         }
+
+        refused_webhooks = 0;
+        ansekai::site::alerts::clear("paddle webhook");
 
         json event = json::parse(request.body, nullptr, false);
         std::string id = text(event, "event_id");
@@ -1210,6 +1224,19 @@ namespace
 
         mark(done ? "charged" : "failed", done ? "" : paddle::problem(answer), subscription->id, true);
 
+        // The last try failed: nobody charges it anymore unless the admin looks
+        if (!done)
+        {
+            auto tried = database.query("SELECT c.attempts, c.cents, COALESCE(u.email, '') FROM overage_charges c JOIN users u ON u.id = c.user_id WHERE c.id = $1",
+                                        {std::to_string(charge_id)});
+
+            if (!tried.empty() && std::stoi(*tried.front()[0]) >= kMaxChargeAttempts)
+            {
+                ansekai::site::alerts::tell("A charge of use above a plan failed for good",
+                                            std::format("{} cents of {}, charge {}: {}", *tried.front()[1], *tried.front()[2], charge_id, paddle::problem(answer)));
+            }
+        }
+
         return done;
     }
 
@@ -1330,6 +1357,8 @@ namespace
             {
                 std::cerr << "notification " << id << " of " << text(notification, "type") << " was sent again " << kMaxReplays
                           << " times and still didn't arrive, check the webhook of Paddle" << std::endl;
+                ansekai::site::alerts::tell("A notification of Paddle never arrived", text(notification, "type") + " " + id + " was sent again " +
+                                                                                           std::to_string(kMaxReplays) + " times, check the webhook in Paddle and the logs");
             }
         }
     }

@@ -25,6 +25,7 @@
 #include "ansekai/rooms/watch.hpp"
 #include "ansekai/rooms/rooms.hpp"
 #include "ansekai/scylla/scylla.hpp"
+#include "ansekai/site/alerts.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/storage/routes.hpp"
 #include "ansekai/storage/storage.hpp"
@@ -90,6 +91,8 @@ int main()
         ansekai::network::start(ansekai::db::thread_connection(), config);
         ansekai::network::homes::load(ansekai::db::thread_connection());
         ansekai::billing::configure(config);
+        ansekai::site::alerts::configure(config);
+        ansekai::site::alerts::started();
 
         // Usage and logs of the whole network, a server keeps starting while the cluster is away
         ansekai::scylla::start(config, ANSEKAI_SOURCE_DIR "/cql");
@@ -137,6 +140,7 @@ int main()
         ansekai::auth::add_routes(server.router(), config);
         ansekai::auth::add_deploy_key_routes(server.router());
         ansekai::billing::add_routes(server.router());
+        ansekai::site::alerts::add_routes(server.router());
         ansekai::games::add_routes(server.router());
         ansekai::players::add_routes(server.router(), config, sessions);
         ansekai::data::add_routes(server.router());
@@ -280,6 +284,9 @@ int main()
         std::jthread mail_thread([](std::stop_token stop) { ansekai::mail::run(stop); });
 
         // The main counts the minutes of every region for the status of the landing
+        // Problems of the servers reach the admins, a node tells the main
+        std::jthread alerts_thread([](std::stop_token stop) { ansekai::site::alerts::run(stop); });
+
         std::jthread status_thread([&config](std::stop_token stop) { ansekai::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); });
 
         // Matching, and rooms that run on other servers than their games
@@ -344,6 +351,7 @@ int main()
 
             // Rooms of games on other servers send their last changes and give the data of their players back
             ansekai::rooms::remote_data::flush_all();
+            ansekai::site::alerts::stopping();
 
             // The other threads still run, so the process goes without destructors, a sanitizer looks for leaks before that
             if (__lsan_do_recoverable_leak_check != nullptr)

@@ -52,6 +52,16 @@ namespace ansekai::http
     // Get the address of the other side of a socket, empty if the system doesn't know
     std::string peer_address(int fd);
 
+    // Requests that ran on the thread pool since the last call: all of them, the ones that failed with a 5xx and the ones that took over a second
+    struct Counts
+    {
+        uint64_t requests = 0;
+        uint64_t failed = 0;
+        uint64_t slow = 0;
+    };
+
+    Counts take_counts();
+
     // Who sent a request: the panel or a proxy on this machine names its visitor in X-Ansekai-Client, anyone else is the address of its connection
     // Limits and lists of addresses then see players behind the proxy one by one, not all of them as this machine
     std::string visitor(const std::string &peer, const Request &request);

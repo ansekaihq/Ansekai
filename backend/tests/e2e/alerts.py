@@ -1,0 +1,104 @@
+"""Alerts of the servers: /api/health, the channels of the admin side and the problems that reach them
+
+A Discord and a Telegram of the tests answer on ALERTS_PORT and keep every message they get.
+"""
+
+import http.server
+import json
+import threading
+import time
+
+from harness import *  # noqa: F401,F403
+
+ALERTS_PORT = 4109
+TOKEN = "123456789:AAtestTOKENtestTOKENtestTOKENtest123"
+received = []
+
+
+class Receiver(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *arguments):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        channel = "discord" if self.path.startswith("/discord") else "telegram" if self.path.startswith(f"/telegram/bot{TOKEN}/") else "other"
+        received.append({"channel": channel, "text": body.get("content") or body.get("text") or "", "chat": body.get("chat_id")})
+        self.send_response(204 if channel == "discord" else 200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
+def start_receiver():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", ALERTS_PORT), Receiver)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def environment():
+    return {"ANSEKAI_TELEGRAM_API": f"http://127.0.0.1:{ALERTS_PORT}/telegram", "ANSEKAI_ALERTS_EVERY": "2"}
+
+
+def waited(channel, words, seconds=30):
+    ending = time.time() + seconds
+
+    while time.time() < ending:
+        for message in received:
+            if message["channel"] == channel and words in message["text"]:
+                return message
+
+        time.sleep(0.2)
+
+    return None
+
+
+def test_alerts(admin, path):
+    head = {"X-Ansekai-Admin": path}
+
+    def settings(body):
+        status, _, text = call("POST", "/api/admin/alerts", body, cookie=admin, extra=head)
+        return status, json.loads(text) if text else {}
+
+    # The services that watch from outside ask this
+    status, _, text = call("GET", "/api/health")
+    check(status == 200 and json.loads(text) == {"status": "ok"}, f"a healthy server says so, got {status} {text}")
+
+    check(call("GET", "/api/admin/alerts", cookie=admin)[0] == 404, "the alerts are on the admin side only")
+    check(settings({"telegramToken": "not a token"})[1].get("error") == "invalid_telegram_token", "a token of a bot or nothing")
+    check(settings({"discordWebhook": "https://example.com/hook"})[1].get("error") == "invalid_discord_webhook", "a webhook of Discord or nothing")
+
+    status, body = settings({"email": True, "telegramToken": TOKEN, "telegramChat": "-100123", "discordWebhook": f"http://127.0.0.1:{ALERTS_PORT}/discord"})
+    check(status == 200 and body["telegram"] and body["discord"] and body["telegramChat"] == "-100123", f"the channels are set, got {status} {body}")
+    check(TOKEN not in json.dumps(body), "the token never comes back")
+
+    # A test reaches every channel
+    status, _, text = call("POST", "/api/admin/alerts/test", {}, cookie=admin, extra=head)
+    sent = json.loads(text)["sent"]
+    check(status == 200 and sent.get("telegram") and sent.get("discord"), f"the test reaches Telegram and Discord, got {text}")
+    telegram = waited("telegram", "Test")
+    check(telegram is not None and telegram["chat"] == "-100123" and waited("discord", "Test") is not None, "both got it")
+    check(mail_to("new@ansekai.test", "alert", seconds=15) is not None, "and the admin by email")
+
+    # A node that stops is down until it comes back, the admins hear both
+    status, _, text = call("GET", "/api/admin/network", cookie=admin, extra=head)
+    key = json.loads(text)["key"]
+    node, node_url = start_node(0)
+
+    try:
+        check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
+              "a node joins")
+        time.sleep(3)
+        stop_node(node)
+        down = waited("discord", f"The server {node_url} is down", seconds=40)
+        check(down is not None and down["text"].startswith("Problem"), f"a node that stops is told, got {[message['text'] for message in received]}")
+        check(waited("telegram", f"The server {node_url} is down") is not None, "on Telegram too")
+
+        # A node killed without a shutdown says so when it starts again, through the main
+        node, _ = start_node_again(node, 0)
+        check(waited("discord", f"Resolved: The server {node_url} is down", seconds=40) is not None, "the node that came back is told too")
+        node.kill()
+        node.wait()
+        node, _ = start_node_again(node, 0)
+        check(waited("discord", "started again after it stopped without a shutdown", seconds=40) is not None, "a crash is told when the node starts again")
+    finally:
+        stop_node(node)

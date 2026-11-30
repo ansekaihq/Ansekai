@@ -3,6 +3,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/site/alerts.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <algorithm>
@@ -510,6 +511,12 @@ std::string ansekai::data::leases::report()
     int64_t lost = taken_without_answer.exchange(0);
     int64_t sent = forwarded.exchange(0);
     int64_t written = changes_written.exchange(0);
+
+    if (lost > 0)
+    {
+        ansekai::site::alerts::tell("Data of players was taken back without its last changes",
+                                    std::to_string(lost) + " players held by servers that didn't answer, the changes of their last moments are lost");
+    }
 
     if (leases == 0 && given + back + lost + sent + written == 0)
     {
