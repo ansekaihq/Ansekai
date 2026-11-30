@@ -1,0 +1,467 @@
+#include "ansekai/auth/second_factor.hpp"
+
+#include "ansekai/auth/crypto.hpp"
+#include "ansekai/auth/routes.hpp"
+#include "ansekai/site/alerts.hpp"
+#include "ansekai/site/site.hpp"
+
+#include <nlohmann/json.hpp>
+#include <openssl/evp.h>
+
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <cstring>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+#include <vector>
+
+/**
+ * Usings
+ */
+using ansekai::http::error_response;
+using ansekai::http::Request;
+using ansekai::http::Response;
+using ansekai::http::RouteMode;
+using ansekai::http::Router;
+using Database = ansekai::db::Database;
+using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr int kStepSeconds = 30;
+constexpr int kTicketMinutes = 5;
+constexpr int kTicketTries = 5;
+constexpr int kMaxFails = 10;        // Wrong codes of an account in the window, then it waits; whoever types them knows the password
+constexpr int kFailWindowMinutes = 15;
+constexpr int kRecoveryCodes = 10;
+constexpr const char *kSessionCookie = "ansekai_session";
+constexpr const char *kBase32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+namespace
+{
+    enum class Check
+    {
+        Right,
+        Wrong,
+        Locked
+    };
+
+    std::vector<unsigned char> bytes_of_hex(const std::string &hex)
+    {
+        std::vector<unsigned char> bytes;
+
+        for (std::size_t index = 0; index + 1 < hex.size(); index += 2)
+        {
+            bytes.push_back(static_cast<unsigned char>(std::stoi(hex.substr(index, 2), nullptr, 16)));
+        }
+
+        return bytes;
+    }
+
+    std::string base32(const std::vector<unsigned char> &bytes)
+    {
+        std::string text;
+        uint32_t buffer = 0;
+        int bits = 0;
+
+        for (unsigned char byte : bytes)
+        {
+            buffer = (buffer << 8) | byte;
+            bits += 8;
+
+            while (bits >= 5)
+            {
+                text += kBase32[(buffer >> (bits - 5)) & 31];
+                bits -= 5;
+            }
+        }
+
+        if (bits > 0)
+        {
+            text += kBase32[(buffer << (5 - bits)) & 31];
+        }
+
+        return text;
+    }
+
+    std::vector<unsigned char> from_base32(const std::string &text)
+    {
+        std::vector<unsigned char> bytes;
+        uint32_t buffer = 0;
+        int bits = 0;
+
+        for (char letter : text)
+        {
+            const char *found = std::strchr(kBase32, letter);
+
+            if (letter == '\0' || found == nullptr)
+            {
+                continue;
+            }
+
+            buffer = (buffer << 5) | static_cast<uint32_t>(found - kBase32);
+            bits += 5;
+
+            if (bits >= 8)
+            {
+                bytes.push_back(static_cast<unsigned char>((buffer >> (bits - 8)) & 255));
+                bits -= 8;
+            }
+        }
+
+        return bytes;
+    }
+
+    // The six digits of a step, RFC 4226 over HMAC-SHA1 as every authenticator app does it
+    std::string code_at(const std::vector<unsigned char> &key, int64_t step)
+    {
+        std::array<unsigned char, 8> counter{};
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        std::size_t size = 0;
+
+        for (int index = 7; index >= 0; index--, step >>= 8)
+        {
+            counter[static_cast<std::size_t>(index)] = static_cast<unsigned char>(step & 255);
+        }
+
+        if (EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA1", nullptr, key.data(), key.size(), counter.data(), counter.size(), digest, sizeof(digest), &size) == nullptr)
+        {
+            throw std::runtime_error("hmac failed");
+        }
+
+        std::size_t offset = digest[size - 1] & 15;
+        uint32_t value = ((digest[offset] & 127u) << 24) | (digest[offset + 1] << 16) | (digest[offset + 2] << 8) | digest[offset + 3];
+
+        return std::format("{:06}", value % 1000000);
+    }
+
+    int64_t current_step()
+    {
+        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() / kStepSeconds;
+    }
+
+    // People paste "123 456", "abcde-12345" or capitals
+    std::string cleaned(const std::string &code)
+    {
+        std::string clean;
+
+        for (char letter : code)
+        {
+            if (std::isalnum(static_cast<unsigned char>(letter)))
+            {
+                clean += static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+            }
+        }
+
+        return clean;
+    }
+
+    // A code of the app for the step before, now or after, a step that worked once never works again
+    std::optional<int64_t> right_step(const std::string &secret, const std::string &code, int64_t last_step)
+    {
+        auto key = from_base32(secret);
+        int64_t now = current_step();
+
+        for (int64_t step = now - 1; step <= now + 1; step++)
+        {
+            if (step > last_step && ansekai::auth::same_text(code_at(key, step), code))
+            {
+                return step;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    // Count a wrong code, the tenth in the window tells the admins: someone has the password
+    void count_fail(Database &database, const std::string &user_id)
+    {
+        auto rows = database.query(std::format("UPDATE users SET second_factor_fails = CASE WHEN second_factor_fails_since > now() - interval '{} minutes' THEN second_factor_fails + 1 ELSE 1 END, "
+                                               "second_factor_fails_since = CASE WHEN second_factor_fails_since > now() - interval '{} minutes' THEN second_factor_fails_since ELSE now() END "
+                                               "WHERE id::text = $1 RETURNING second_factor_fails, COALESCE(username, '')",
+                                               kFailWindowMinutes, kFailWindowMinutes),
+                                   {user_id});
+
+        if (!rows.empty() && std::stoi(*rows.front()[0]) == kMaxFails)
+        {
+            ansekai::site::alerts::tell("Wrong second steps for the admin " + *rows.front()[1],
+                                        std::format("{} wrong codes after a right password in {} minutes, its sign in waits. Change the password if it wasn't you.", kMaxFails,
+                                                    kFailWindowMinutes));
+        }
+    }
+
+    // A code of the app or a recovery code of the account
+    Check check(Database &database, const std::string &user_id, const std::string &typed, const char *secret_column = "totp_secret")
+    {
+        auto rows = database.query(std::format("SELECT COALESCE({}, ''), totp_last_step, second_factor_fails >= {} AND second_factor_fails_since > now() - interval '{} minutes' "
+                                               "FROM users WHERE id::text = $1",
+                                               secret_column, kMaxFails, kFailWindowMinutes),
+                                   {user_id});
+
+        if (rows.empty() || rows.front()[0]->empty())
+        {
+            return Check::Wrong;
+        }
+
+        if (*rows.front()[2] == "t")
+        {
+            return Check::Locked;
+        }
+
+        std::string code = cleaned(typed);
+
+        if (code.size() == 6)
+        {
+            if (auto step = right_step(*rows.front()[0], code, std::stoll(*rows.front()[1])))
+            {
+                // Two requests with the same code: only one moves the step
+                auto moved = database.query("UPDATE users SET totp_last_step = $2, second_factor_fails = 0 WHERE id::text = $1 AND totp_last_step < $2 RETURNING 1",
+                                            {user_id, std::to_string(*step)});
+
+                if (!moved.empty())
+                {
+                    return Check::Right;
+                }
+            }
+        }
+        else if (code.size() == 10 && std::string_view(secret_column) == "totp_secret")
+        {
+            auto used = database.query("UPDATE recovery_codes SET used_at = now() WHERE user_id::text = $1 AND code_hash = $2 AND used_at IS NULL RETURNING 1",
+                                       {user_id, ansekai::auth::sha256_hex(code)});
+
+            if (!used.empty())
+            {
+                database.query("UPDATE users SET second_factor_fails = 0 WHERE id::text = $1", {user_id});
+                return Check::Right;
+            }
+        }
+
+        count_fail(database, user_id);
+
+        return Check::Wrong;
+    }
+
+    // Ten new recovery codes, the old ones stop working
+    json new_recovery_codes(Database &database, const std::string &user_id)
+    {
+        json codes = json::array();
+
+        database.query("DELETE FROM recovery_codes WHERE user_id::text = $1", {user_id});
+
+        for (int index = 0; index < kRecoveryCodes; index++)
+        {
+            std::string code = ansekai::auth::random_token(5);
+
+            database.query("INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1::uuid, $2)", {user_id, ansekai::auth::sha256_hex(code)});
+            codes.push_back(code.substr(0, 5) + "-" + code.substr(5));
+        }
+
+        return codes;
+    }
+
+    json state_of(Database &database, const std::string &user_id)
+    {
+        auto rows = database.query("SELECT totp_secret IS NOT NULL, (SELECT count(*) FROM recovery_codes r WHERE r.user_id = u.id AND r.used_at IS NULL) FROM users u WHERE id::text = $1",
+                                   {user_id});
+
+        return {{"enabled", !rows.empty() && *rows.front()[0] == "t"}, {"recoveryLeft", rows.empty() ? 0 : std::stoi(*rows.front()[1])}};
+    }
+
+    std::string code_of(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        return body.is_object() && body.contains("code") && body["code"].is_string() ? body["code"].get<std::string>().substr(0, 40) : "";
+    }
+
+    Response refused(Check result)
+    {
+        return result == Check::Locked ? error_response(429, "too_many_tries") : error_response(401, "wrong_code");
+    }
+
+    Response login_second(const ansekai::core::Config &config, const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("ticket") || !body["ticket"].is_string())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        auto ticket = database.query("UPDATE second_factor_tickets SET attempts = attempts + 1 WHERE ticket_hash = $1 AND expires_at > now() AND attempts < $2 RETURNING user_id",
+                                     {ansekai::auth::sha256_hex(body["ticket"].get<std::string>()), std::to_string(kTicketTries)});
+
+        if (ticket.empty())
+        {
+            return error_response(410, "code_expired");
+        }
+
+        std::string user_id = *ticket.front()[0];
+        Check result = check(database, user_id, code_of(request));
+
+        if (result != Check::Right)
+        {
+            return refused(result);
+        }
+
+        database.query("DELETE FROM second_factor_tickets WHERE ticket_hash = $1 OR expires_at < now()", {ansekai::auth::sha256_hex(body["ticket"].get<std::string>())});
+
+        auto user = ansekai::auth::find_user(database, user_id);
+
+        if (!user || user->hold == "banned")
+        {
+            return error_response(410, "code_expired");
+        }
+
+        return ansekai::auth::signed_in(config, *user, 200);
+    }
+
+    Response admin_state(const Request &request)
+    {
+        auto admin = ansekai::site::admin_of(request);
+
+        return admin ? Response{.body = state_of(ansekai::db::thread_connection(), admin->id).dump()} : error_response(404, "not_found");
+    }
+
+    // A new secret waits for its first code, the app shows it from the link or the key typed in
+    Response admin_start(const Request &request)
+    {
+        auto admin = ansekai::site::admin_of(request);
+
+        if (!admin)
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        if (state_of(database, admin->id)["enabled"].get<bool>())
+        {
+            return error_response(409, "already_enabled");
+        }
+
+        std::string secret = base32(bytes_of_hex(ansekai::auth::random_token(20)));
+        std::string label = admin->username.empty() ? admin->email : admin->username;
+        std::string host = ansekai::site::settings()->node_name.empty() ? "Ansekai" : "Ansekai " + ansekai::site::settings()->node_name;
+
+        database.query("UPDATE users SET totp_pending = $2 WHERE id::text = $1", {admin->id, secret});
+
+        auto escape = [](const std::string &text)
+        {
+            std::string escaped;
+
+            for (unsigned char letter : text)
+            {
+                escaped += std::isalnum(letter) || letter == '-' || letter == '.' || letter == '_' ? std::string(1, static_cast<char>(letter)) : std::format("%{:02X}", letter);
+            }
+
+            return escaped;
+        };
+
+        return {.body = json{{"secret", secret}, {"uri", std::format("otpauth://totp/{}:{}?secret={}&issuer={}&algorithm=SHA1&digits=6&period=30", escape(host), escape(label), secret, escape(host))}}
+                            .dump()};
+    }
+
+    // The first right code turns it on: recovery codes once, every other session of the admin closes
+    Response admin_confirm(const Request &request)
+    {
+        auto admin = ansekai::site::admin_of(request);
+
+        if (!admin)
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        Check result = check(database, admin->id, code_of(request), "totp_pending");
+
+        if (result != Check::Right)
+        {
+            return refused(result);
+        }
+
+        database.query("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL WHERE id::text = $1", {admin->id});
+        database.query("DELETE FROM sessions WHERE user_id::text = $1 AND token_hash <> $2", {admin->id, ansekai::auth::sha256_hex(request.cookie(kSessionCookie))});
+
+        json codes = new_recovery_codes(database, admin->id);
+        json answer = state_of(database, admin->id);
+
+        answer["recoveryCodes"] = codes;
+
+        return {.body = answer.dump()};
+    }
+
+    // Turning it off or new recovery codes take a code too, a session left open on another computer can't do either
+    Response admin_change(const Request &request, bool disable)
+    {
+        auto admin = ansekai::site::admin_of(request);
+
+        if (!admin)
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        Check result = check(database, admin->id, code_of(request));
+
+        if (result != Check::Right)
+        {
+            return refused(result);
+        }
+
+        if (disable)
+        {
+            database.query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id::text = $1", {admin->id});
+            database.query("DELETE FROM recovery_codes WHERE user_id::text = $1", {admin->id});
+            ansekai::site::alerts::tell("The second step of the admin " + admin->username + " was turned off", "From the admin side, with a right code.");
+
+            return {.body = state_of(database, admin->id).dump()};
+        }
+
+        json codes = new_recovery_codes(database, admin->id);
+        json answer = state_of(database, admin->id);
+
+        answer["recoveryCodes"] = codes;
+
+        return {.body = answer.dump()};
+    }
+} // namespace
+
+/**
+ * Does the account sign in with a second step
+ */
+bool ansekai::auth::second_factor::required(Database &database, const std::string &user_id)
+{
+    return !database.query("SELECT 1 FROM users WHERE id::text = $1 AND totp_secret IS NOT NULL", {user_id}).empty();
+}
+
+/**
+ * A ticket for the second step
+ */
+std::string ansekai::auth::second_factor::ticket_for(Database &database, const std::string &user_id)
+{
+    std::string ticket = ansekai::auth::random_token(32);
+
+    database.query(std::format("INSERT INTO second_factor_tickets (ticket_hash, user_id, expires_at) VALUES ($1, $2::uuid, now() + interval '{} minutes')", kTicketMinutes),
+                   {ansekai::auth::sha256_hex(ticket), user_id});
+
+    return ticket;
+}
+
+/**
+ * Add the routes
+ */
+void ansekai::auth::second_factor::add_routes(Router &router, const core::Config &config)
+{
+    router.add("POST", "/api/auth/login/second", [&config](const Request &request) { return login_second(config, request); }, RouteMode::Blocking);
+    router.add("GET", "/api/admin/second-factor", admin_state, RouteMode::Blocking);
+    router.add("POST", "/api/admin/second-factor/start", admin_start, RouteMode::Blocking);
+    router.add("POST", "/api/admin/second-factor/confirm", admin_confirm, RouteMode::Blocking);
+    router.add("POST", "/api/admin/second-factor/disable", [](const Request &request) { return admin_change(request, true); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/second-factor/recovery", [](const Request &request) { return admin_change(request, false); }, RouteMode::Blocking);
+}

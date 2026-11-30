@@ -24,6 +24,8 @@ namespace ansekai::core
         uint16_t udp_port;
         bool insecure_link; // Hands out keys without TLS, only for a machine of a developer
         bool login_enabled; // False closes signing in and signing up to the panel, sessions that are open keep working
+        int site_limit;     // Requests a minute of one address to the site and the panel, games have the limits their developers set
+        int auth_limit;     // Of those, the ones that sign in, sign up or send a code: each of them hashes a password or mails
         std::string storage_path; // Folder of the files of the Storage module, empty means the storage folder of the backend
         std::string cache_path;   // Folder of the cache on disk, emptied at every start, empty means the cache folder of the backend
         int64_t cache_memory;     // Bytes of memory that the caches of every game on this server share

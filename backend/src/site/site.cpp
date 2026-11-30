@@ -5,6 +5,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/limits/limits.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <mutex>
 #include <string_view>
@@ -48,6 +50,8 @@ constexpr std::size_t kAdminPathBytes = 8; // 16 letters of hex
 
 // A private site still serves the games that run on it, their clients come from everywhere
 constexpr std::size_t kMaxDocsUrl = 300; // An address of a setting, the docs or the heartbeat
+constexpr std::array<std::string_view, 8> kAuthPaths = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset",
+                                                        "/api/account/email", "/api/setup", "/api/admin/second-factor", "/api/admin/alerts/test"};
 constexpr std::array<std::string_view, 7> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket"};
 
 namespace
@@ -407,6 +411,37 @@ namespace
 
         return {.body = "{}"};
     }
+
+    std::atomic<int> site_limit{600};
+    std::atomic<int> auth_limit{20};
+
+    // A minute of one address: a sign in hashes a password or mails a code, so it has a limit of its own and waits longer
+    std::optional<Response> limited(const Request &request)
+    {
+        static ansekai::limits::Limiter limiter;
+        bool auth = std::ranges::any_of(kAuthPaths, [&request](std::string_view path) { return request.path.starts_with(path); });
+        ansekai::limits::Policy policy;
+
+        policy.rules.push_back({ansekai::limits::Scope::SameIp, 60, auth ? auth_limit.load() : site_limit.load(), auth ? 600 : 60});
+
+
+        auto verdict = limiter.check(auth ? "site:auth" : "site", policy, request.peer);
+
+        if (verdict.status == 0)
+        {
+            return std::nullopt;
+        }
+
+        Response response = error_response(verdict.status, verdict.code);
+
+        if (verdict.retry_after > 0)
+        {
+            response.body = json{{"error", verdict.code}, {"retryAfter", verdict.retry_after}}.dump();
+            response.headers.emplace_back("Retry-After", std::to_string(verdict.retry_after));
+        }
+
+        return response;
+    }
 } // namespace
 
 /**
@@ -499,6 +534,15 @@ std::optional<Response> ansekai::site::gate(const Request &request)
     bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
     bool network = request.path.starts_with("/api/network/");
 
+    // One address can't flood the site: games follow the limits their developers set, members sign their calls, the panel on this machine is itself
+    if (!game && !network && !is_local(request))
+    {
+        if (auto refused = limited(request))
+        {
+            return refused;
+        }
+    }
+
     // A call between servers in a format this build doesn't read gets a clear answer, not a guess at what it meant
     if ((network || !request.header("X-Ansekai-Ticket").empty()) && !ansekai::network::protocol::readable(ansekai::network::protocol::of(request)))
     {
@@ -553,6 +597,9 @@ std::optional<Response> ansekai::site::gate(const Request &request)
  */
 void ansekai::site::add_routes(Router &router, const Config &config)
 {
+    site_limit = config.site_limit;
+    auth_limit = config.auth_limit;
+
     router.add("GET", "/api/site", [](const Request &request) { return site_info(request); });
     router.add("GET", "/api/site/regions", [](const Request &request) { return regions(request); }, RouteMode::Blocking);
     router.add("POST", "/api/setup", [&config](const Request &request) { return setup(config, request); }, RouteMode::Blocking);

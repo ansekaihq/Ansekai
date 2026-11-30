@@ -5,6 +5,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/deploy_keys.hpp"
 #include "ansekai/auth/google.hpp"
+#include "ansekai/auth/second_factor.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/db/database.hpp"
@@ -348,6 +349,12 @@ namespace
         // The admin signs in with its name and password alone, even with an email: a mail server that fails must not lock out who fixes it
         if (user->is_admin || user->email.empty())
         {
+            // An admin with an authenticator app gives its code first
+            if (ansekai::auth::second_factor::required(ansekai::db::thread_connection(), user->id))
+            {
+                return {.body = json{{"secondFactor", {{"ticket", ansekai::auth::second_factor::ticket_for(ansekai::db::thread_connection(), user->id)}}}}.dump()};
+            }
+
             return ansekai::auth::signed_in(config, *user, 200);
         }
 
@@ -598,6 +605,15 @@ namespace
         if (user.hold == "banned")
         {
             return failed("account_banned");
+        }
+
+        // Google proves the email, an account with an authenticator app still gives its code; the ticket alone opens nothing
+        if (ansekai::auth::second_factor::required(database, user.id))
+        {
+            Response response = redirect_response(std::format("{}/login?second={}", config.public_url, ansekai::auth::second_factor::ticket_for(database, user.id)));
+            response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, "", 0));
+
+            return response;
         }
 
         tell_sign_in(user, request);

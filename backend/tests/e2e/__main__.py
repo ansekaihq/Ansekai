@@ -21,6 +21,7 @@ import threading
 import time
 
 import accounts
+import security
 import alerts
 import billing
 import connections
@@ -113,6 +114,9 @@ PLAN = [
     Step(network, network.test_network, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
     Step(alerts, alerts.test_watchdog),
+    Step(security, security.test_second_factor, needs="admin"),
+    Step(security, security.test_site_limits),
+    Step(security, security.test_slow_clients),
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
     Step(soak, soak.test_soak, named=True),
     Step(latency, latency.test_remote_latency, needs="admin", named=True),

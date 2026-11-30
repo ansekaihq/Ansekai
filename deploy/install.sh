@@ -5,7 +5,7 @@
 #
 #   install.sh --domain play.example.com --email admin@example.com [--docs docs.example.com | --no-docs] [--region Europe]
 #              [--panel-port 3000] [--docs-port 3001] [--server-port 4000] [--tls-port 4443] [--tcp-port 4001] [--udp-port 4002]
-#              [--no-firewall] [--take-ports]
+#              [--no-firewall] [--take-ports] [--cloudflare --game-domain play.example.com | --no-cloudflare]
 
 set -euo pipefail
 
@@ -31,6 +31,8 @@ email=""
 docs=""
 region="Europe"
 firewall=true
+cloudflare=false               # The site behind the proxy of Cloudflare, game clients and members on game_domain straight to this server
+game_domain=""
 panel_port=3000                # The site and the panel, behind Caddy
 docs_port=3001                 # Ansekai Docs, behind Caddy
 server_port=4000               # The server, Caddy sends /api to it
@@ -171,6 +173,9 @@ while [[ $# -gt 0 ]]; do
         --tcp-port) tcp_port="$2"; shift 2 ;;
         --udp-port) udp_port="$2"; shift 2 ;;
         --no-firewall) firewall=false; shift ;;
+        --cloudflare) cloudflare=true; shift ;;
+        --no-cloudflare) cloudflare=false; game_domain=""; shift ;;
+        --game-domain) game_domain="$2"; shift 2 ;;
         --take-ports) take_ports=true; shift ;;
         *) fail "unknown option $1" ;;
     esac
@@ -178,6 +183,8 @@ done
 
 [[ $EUID -eq 0 ]] || fail "run as root"
 [[ -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed the first time"
+# Cloudflare carries only HTTPS on 443: game ports, WebTransport and the calls of members need a name that isn't proxied
+! $cloudflare || [[ -n "$game_domain" && "$game_domain" != "$domain" ]] || fail "--cloudflare needs --game-domain, a name of this server that Cloudflare doesn't proxy"
 
 for port in "$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port" "$udp_port"; do
     [[ "$port" =~ ^[0-9]+$ ]] && ((port >= 1 && port <= 65535)) || fail "$port isn't a port"
@@ -196,6 +203,8 @@ email=$email
 docs=$docs
 region=$(printf '%q' "$region")
 firewall=$firewall
+cloudflare=$cloudflare
+game_domain=$game_domain
 panel_port=$panel_port
 docs_port=$docs_port
 server_port=$server_port
@@ -370,7 +379,7 @@ set_env() {
 }
 
 set_env ANSEKAI_PUBLIC_URL "https://$domain"
-set_env ANSEKAI_NODE_NAME "$domain"
+set_env ANSEKAI_NODE_NAME "${game_domain:-$domain}"
 set_env ANSEKAI_PORT "$server_port"
 set_env ANSEKAI_TLS_PORT "$tls_port"
 set_env ANSEKAI_TCP_PORT "$tcp_port"
@@ -430,12 +439,46 @@ install -m 755 "$DEPLOY/scripts/sync-certs.sh" /usr/local/sbin/ansekai-sync-cert
 install -m 755 "$DEPLOY/scripts/backup.sh" /usr/local/sbin/ansekai-backup
 echo "$domain" >"$ETC/domain"
 
+# The certificate of the game ports is the one of the name game clients reach them on
+if [[ -n "$game_domain" ]]; then
+    echo "$game_domain" >"$ETC/game-domain"
+else
+    rm -f "$ETC/game-domain"
+fi
+
+# The addresses of Cloudflare, read again on every run; the last list stays when they can't be read
+if $cloudflare; then
+    for family in v4 v6; do
+        if curl -fsS --max-time 20 "https://www.cloudflare.com/ips-$family" -o "$ETC/cloudflare-ips-$family.new" && [[ -s "$ETC/cloudflare-ips-$family.new" ]]; then
+            mv "$ETC/cloudflare-ips-$family.new" "$ETC/cloudflare-ips-$family"
+        fi
+
+        [[ -s "$ETC/cloudflare-ips-$family" ]] || fail "the addresses of Cloudflare can't be read from https://www.cloudflare.com/ips-$family"
+    done
+fi
+
+cloudflare_ranges() { cat "$ETC/cloudflare-ips-v4" "$ETC/cloudflare-ips-v6" | tr -s ' \n' ' '; }
+
+# The kernel holds up under floods, one address can't take the game ports for itself
+install -m 644 "$DEPLOY/guard/sysctl.conf" /etc/sysctl.d/90-ansekai.conf
+sysctl -q --system >/dev/null || true
+{
+    sed -e "s|@TLS_PORT@|$tls_port|g" -e "s|@TCP_PORT@|$tcp_port|g" -e "s|@UDP_PORT@|$udp_port|g" "$DEPLOY/guard/guard.nft.template"
+
+    if $cloudflare; then
+        echo "add element inet ansekai_guard cloudflare4 { $(paste -sd, "$ETC/cloudflare-ips-v4") }"
+        echo "add element inet ansekai_guard cloudflare6 { $(paste -sd, "$ETC/cloudflare-ips-v6") }"
+    fi
+} >"$ETC/guard.nft"
+
 for unit in "$DEPLOY"/systemd/*; do
     install -m 644 "$unit" /etc/systemd/system/
 done
 
 systemctl daemon-reload
-systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer
+systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard
+command -v nft >/dev/null || apt-get install -y -q nftables
+systemctl restart ansekai-guard
 
 # --no-docs after a run with docs stops them
 if [[ -n "$docs" ]]; then
@@ -446,7 +489,16 @@ fi
 
 say "Caddy"
 {
-    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" "$DEPLOY/Caddyfile.template"
+    # Behind Cloudflare the visitor is in CF-Connecting-IP, only an address of Cloudflare may say so
+    trusted=""
+    ! $cloudflare || trusted="trusted_proxies static $(cloudflare_ranges)\n\t\tclient_ip_headers CF-Connecting-IP"
+
+    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" -e "s|@TRUSTED@|$trusted|" "$DEPLOY/Caddyfile.template"
+
+    # Only for its certificate, game clients reach this name on the game ports
+    if [[ -n "$game_domain" ]]; then
+        printf '\n%s {\n\tredir https://%s{uri}\n}\n' "$game_domain" "$domain"
+    fi
 
     if [[ -n "$docs" ]]; then
         sed -e "s|@DOCS@|$docs|g" -e "s|@DOCS_PORT@|$docs_port|g" "$DEPLOY/Caddyfile.docs.template"
@@ -480,8 +532,25 @@ if $firewall; then
     [[ "$old_udp_port" == "$udp_port" ]] || ufw delete allow "$old_udp_port/udp" || true
 
     ufw allow 80/tcp              # Caddy, certificates and the redirect to HTTPS
-    ufw allow 443/tcp             # The site, the panel and the API
-    ufw allow 443/udp             # HTTP/3 of Caddy
+
+    # The rules of Cloudflare go and come back with the list of this run
+    ufw status numbered | sed -n 's/^\[ *\([0-9]*\)\].*ansekai-cloudflare.*/\1/p' | sort -rn | while read -r rule; do
+        ufw --force delete "$rule" >/dev/null
+    done
+
+    if $cloudflare; then
+        # The site only through Cloudflare, an attacker who knows the address of this server can't go around it
+        ufw delete allow 443/tcp >/dev/null 2>&1 || true
+        ufw delete allow 443/udp >/dev/null 2>&1 || true
+
+        for range in $(cloudflare_ranges); do
+            ufw allow proto tcp from "$range" to any port 443 comment ansekai-cloudflare >/dev/null
+        done
+    else
+        ufw allow 443/tcp         # The site, the panel and the API
+        ufw allow 443/udp         # HTTP/3 of Caddy
+    fi
+
     ufw allow "$tls_port/tcp"     # HTTPS of game clients, it hands out the keys of TCP and UDP
     ufw allow "$tls_port/udp"     # WebTransport
     ufw allow "$tcp_port/tcp"     # Game clients on TCP
@@ -512,7 +581,7 @@ Until the setup is done the site only answers this machine. From your computer:
   ssh -L $panel_port:127.0.0.1:$panel_port root@<this server>
 then open http://localhost:$panel_port, pick Main and keep the address of the admin side it shows.
 
-Game clients reach HTTPS and WebTransport on $tls_port, TCP on $tcp_port and UDP on $udp_port.
+Game clients reach HTTPS and WebTransport on ${game_domain:-$domain}:$tls_port, TCP on $tcp_port and UDP on $udp_port.
 An update is: $0
 
 Signing in sends a code by mail: put the mail server in $ETC/ansekai.env, then

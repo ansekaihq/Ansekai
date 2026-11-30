@@ -1,6 +1,16 @@
 # Written by install.sh, it writes it again on every run
 {
 	email @EMAIL@
+
+	servers {
+		@TRUSTED@
+
+		# A client that sends its request a byte at a time doesn't hold a connection for long
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
 }
 
 @DOMAIN@ {
@@ -10,7 +20,7 @@
 	# The server sees every request from this machine, the header names the real visitor, a header the visitor sent is replaced
 	handle /api/* {
 		reverse_proxy 127.0.0.1:@SERVER_PORT@ {
-			header_up X-Ansekai-Client {remote_host}
+			header_up X-Ansekai-Client {client_ip}
 			flush_interval -1
 		}
 	}

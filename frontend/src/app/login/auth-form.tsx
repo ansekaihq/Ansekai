@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { LegalLinks } from "@/components/legal/legal-links";
 
@@ -13,13 +13,15 @@ import type { Dictionary } from "@/lib/i18n";
 import styles from "./login.module.css";
 
 type Mode = "signin" | "signup";
-type Step = "form" | "code" | "forgot" | "reset"; // A sign in and a sign up wait for a code, a new password asks for the email first
+type Step = "form" | "code" | "forgot" | "reset" | "second"; // A sign in and a sign up wait for a code, a new password asks for the email first, an admin with an app gives its code
 
 // What the auth routes answer, a step that mailed a code gives the ticket that goes with it
-type Answer = { error?: string; code?: { ticket: string; email: string } } | null;
+type Answer = { error?: string; code?: { ticket: string; email: string }; secondFactor?: { ticket: string } } | null;
 
 export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictionary["login"]; signUpOpen: boolean; preRegistration: boolean }) {
-  const redirectError = useSearchParams().get("error");
+  const searchParams = useSearchParams();
+  const redirectError = searchParams.get("error");
+  const secondFromGoogle = /^[0-9a-f]{64}$/.test(searchParams.get("second") ?? "") ? (searchParams.get("second") as string) : ""; // Google sends an account with an authenticator app back here
   const waitingFromGoogle = redirectError === "pre_registration_pending";
 
   const [mode, setMode] = useState<Mode>("signin");
@@ -33,12 +35,19 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
     redirectError && !waitingFromGoogle ? (words.errors[redirectError] ?? words.fallback) : null,
   );
   const [waitingFor, setWaitingFor] = useState<string | null>(null); // The email of a pre-registration that just went in
-  const [step, setStep] = useState<Step>("form");
-  const [ticket, setTicket] = useState("");
+  const [step, setStep] = useState<Step>(secondFromGoogle ? "second" : "form");
+  const [ticket, setTicket] = useState(secondFromGoogle);
   const [codeFor, setCodeFor] = useState(""); // The email the code went to
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false); // The box of the terms, a sign up can't go without it
+
+  // The ticket leaves the address bar once it is in the form
+  useEffect(() => {
+    if (secondFromGoogle) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [secondFromGoogle]);
 
   const signingUp = mode === "signup";
   const firstPath = signingUp ? "/api/auth/register" : "/api/auth/login";
@@ -65,6 +74,14 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
       const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const answer = (await response.json().catch(() => null)) as Answer;
 
+      if (answer?.secondFactor) {
+        setTicket(answer.secondFactor.ticket);
+        setStep("second");
+        setCode("");
+        setPending(false);
+        return true;
+      }
+
       if (answer?.code) {
         setTicket(answer.code.ticket);
         setCodeFor(answer.code.email);
@@ -87,7 +104,10 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
         return true;
       }
 
-      setError((answer?.error && words.errors[answer.error]) || words.fallback);
+      // The code of an app isn't in a mail, and a ticket that is gone means the password again
+      const second: Record<string, string> = { wrong_code: words.secondWrong, code_expired: words.secondExpired };
+
+      setError((answer?.error && ((step === "second" && second[answer.error]) || words.errors[answer.error])) || words.fallback);
     } catch {
       setError(words.offline);
     }
@@ -105,7 +125,9 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
   function submitCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (step === "reset") {
+    if (step === "second") {
+      void send("/api/auth/login/second", { ticket, code }, "second");
+    } else if (step === "reset") {
       void send("/api/auth/reset", { ticket, code, password }, "reset");
     } else {
       void send(`${firstPath}/code`, { ticket, code });
@@ -207,6 +229,36 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
 
           <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
             {pending ? words.wait : words.forgotSend}
+          </button>
+          <button className={styles.link} type="button" onClick={() => changeStep("form")}>
+            {words.back}
+          </button>
+        </form>
+      ) : step === "second" ? (
+        <form className={styles.form} onSubmit={submitCode}>
+          <h1 className={styles.title}>{words.secondTitle}</h1>
+          <p className={styles.hint}>{words.secondText}</p>
+
+          <label className={styles.field}>
+            <span>{words.code}</span>
+            <input
+              className={styles.code}
+              type="text"
+              name="code"
+              autoComplete="one-time-code"
+              maxLength={12}
+              required
+              autoFocus
+              placeholder="123 456"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+            />
+          </label>
+
+          {errorLine}
+
+          <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
+            {pending ? words.wait : words.codeSend}
           </button>
           <button className={styles.link} type="button" onClick={() => changeStep("form")}>
             {words.back}

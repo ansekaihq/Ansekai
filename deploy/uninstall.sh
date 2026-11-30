@@ -44,13 +44,13 @@ if $purge && ! $yes; then
 fi
 
 say "Services"
-for unit in ansekai-backend.service ansekai-panel.service ansekai-docs.service ansekai-certs.timer ansekai-backup.timer ansekai-certs.service ansekai-backup.service; do
+for unit in ansekai-backend.service ansekai-panel.service ansekai-docs.service ansekai-guard.service ansekai-certs.timer ansekai-backup.timer ansekai-certs.service ansekai-backup.service; do
     systemctl disable --now "$unit" 2>/dev/null || true
     rm -f "/etc/systemd/system/$unit"
 done
 
 systemctl daemon-reload
-rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup
+rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup /etc/sysctl.d/90-ansekai.conf
 
 say "Caddy"
 # Only the file install.sh wrote, Caddy of other sites stays as it is
@@ -68,6 +68,16 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
     for rule in "$tls_port/tcp" "$tls_port/udp" "$tcp_port/tcp" "$udp_port/udp"; do
         ufw delete allow "$rule" >/dev/null 2>&1 && echo "closed $rule" || true
     done
+
+    # 443 only for Cloudflare opens to everyone again, as it was before
+    if ufw status | grep -q ansekai-cloudflare; then
+        ufw status numbered | sed -n 's/^\[ *\([0-9]*\)\].*ansekai-cloudflare.*/\1/p' | sort -rn | while read -r rule; do
+            ufw --force delete "$rule" >/dev/null
+        done
+        ufw allow 443/tcp >/dev/null
+        ufw allow 443/udp >/dev/null
+        echo "443 is open to everyone again"
+    fi
 fi
 
 say "Program"

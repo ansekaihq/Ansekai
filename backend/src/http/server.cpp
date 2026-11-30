@@ -65,6 +65,9 @@ constexpr std::string_view kSocketPath = "/api/socket";
 constexpr std::string_view kFileSocketPath = "/api/socket/file"; // One file on a WebSocket of its own, beside the one of the calls
 constexpr std::string_view kSocketVersion = "13";
 constexpr std::chrono::seconds kSocketSweep(2);
+constexpr std::chrono::seconds kIdleSweep(5);
+constexpr std::chrono::seconds kRequestTime(30); // A request that started arriving must be whole by then, a client that sends a byte now and then holds nothing
+constexpr std::chrono::minutes kIdleTime(5);     // Above the two minutes Caddy keeps a connection, so it never sends on one that just closed
 
 namespace
 {
@@ -98,6 +101,10 @@ namespace
         bool file_skip = false;    // The exchange wants no more bytes, the rest is thrown away until its answer
         bool file_answered = false; // The answer went out while bytes still come, they are read to the bin so the client hears it
         std::string file_in = {};  // Bytes of binary messages that didn't go to the exchange yet
+        std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point heard = opened; // The last bytes from the client
+        std::chrono::steady_clock::time_point waiting_since = {}; // Part of a request is here since then
+        bool spoke = false; // A first request came, before that the time to send one counts from the opening
     };
 
     // Everything of a network thread, ids are never reused so a late answer can't reach a new connection
@@ -1473,6 +1480,8 @@ void Server::work()
                 return;
             }
 
+            connection.heard = std::chrono::steady_clock::now();
+
             if (connection.tls)
             {
                 bool valid = connection.tls->feed(data->data(), connection.pending);
@@ -1502,6 +1511,7 @@ void Server::work()
                 return;
             }
 
+            connection.spoke = connection.spoke || !connection.pending.empty();
             pace(worker, id);
 
             if (connection.file_socket)
@@ -1564,6 +1574,48 @@ void Server::work()
             }
         });
     }
+
+    // A connection that holds a part of a request too long, or nothing for minutes, closes: open sockets that send nothing cost an attacker nothing
+    tsunagi::Timer idle(loop);
+
+    idle.every(kIdleSweep, [&worker]
+    {
+        auto now = std::chrono::steady_clock::now();
+        std::vector<uint64_t> closing;
+
+        for (auto &[id, connection] : worker.connections)
+        {
+            // WebSockets, streams and requests that run have times of their own
+            if (connection.channel || connection.file_socket || connection.exchange || connection.busy || connection.draining || connection.closing)
+            {
+                connection.waiting_since = {};
+                continue;
+            }
+
+            if (connection.pending.empty())
+            {
+                connection.waiting_since = {};
+
+                if ((!connection.spoke && now - connection.opened > kRequestTime) || (connection.spoke && now - connection.heard > kIdleTime))
+                {
+                    closing.push_back(id);
+                }
+            }
+            else if (connection.waiting_since == std::chrono::steady_clock::time_point{})
+            {
+                connection.waiting_since = now;
+            }
+            else if (now - connection.waiting_since > kRequestTime)
+            {
+                closing.push_back(id);
+            }
+        }
+
+        for (uint64_t id : closing)
+        {
+            drop(worker, id, "it sent no whole request in time");
+        }
+    });
 
     loop.run();
 }

@@ -5,7 +5,8 @@
 set -euo pipefail
 
 ETC=/etc/ansekai
-domain=$(cat "$ETC/domain")
+# Behind Cloudflare game clients reach the server on a name of its own
+domain=$(cat "$ETC/game-domain" 2>/dev/null || cat "$ETC/domain")
 store=/var/lib/caddy/.local/share/caddy/certificates
 
 # Let's Encrypt or ZeroSSL, whichever Caddy got it from, the newest one counts

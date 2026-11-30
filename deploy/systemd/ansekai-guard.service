@@ -1,0 +1,13 @@
+[Unit]
+Description=Ansekai limits for one address
+Wants=network-pre.target
+Before=network-pre.target ansekai-backend.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/ansekai/guard.nft
+ExecStop=/usr/sbin/nft delete table inet ansekai_guard
+
+[Install]
+WantedBy=multi-user.target

@@ -112,6 +112,33 @@ The main tells the admins when something goes wrong, on the Setup page of the ad
 
 A node tells the main, the main tells the admins. A server that is down can't say so itself: [ansekai-watch](watch/README.md), a Worker on Cloudflare, asks `https://your.domain/api/health` of every server each minute and tells you on its own channels; a service like UptimeRobot does it too. A server that hangs is restarted by systemd, which kills it when it stops answering its own `/api/health` for a minute. `/api/health` answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
 
+## Floods and Cloudflare
+
+Every server gets limits for one address, so a single machine can't take it down:
+
+- The kernel answers a SYN flood with cookies and follows two million connections (`/etc/sysctl.d/90-ansekai.conf`).
+- `ansekai-guard` (nftables, `/etc/ansekai/guard.nft`) drops more than 50 new connections a second from one address, more than 1024 open at once, and more than 5000 UDP packets a second. A room at 128 ticks sends about 130 a second per player, a whole office behind one address stays far below it. `nft list table inet ansekai_guard` shows the counters of what was dropped.
+- The server closes a connection that holds part of a request for 30 seconds or nothing for 5 minutes, and lets one address make 600 requests a minute to the site and the panel, 20 of them sign ins, sign ups or codes. Games follow the limits their developers set.
+
+A flood from many machines at once fills the line of the server before any of this sees it. Cloudflare's free plan stops those in front of the site, the panel and the API:
+
+1. Add the domain to Cloudflare. Leave the record of the site **DNS only** (grey) for now and add a second name for the game ports, like `play.example.com`, **DNS only** too, both pointing to the server.
+2. On the server: `install.sh --cloudflare --game-domain play.example.com`. Caddy then takes the address of the visitor from Cloudflare and only from Cloudflare, 443 only lets Cloudflare in, and the game ports get the certificate of `play.example.com`.
+3. In Cloudflare set **SSL/TLS** to **Full (strict)**, then turn the record of the site to **Proxied** (orange).
+4. Game clients use `https://play.example.com:4443` as the address of the server: Cloudflare doesn't carry 4443, UDP or WebTransport. The limits above protect those ports.
+
+Members of a network call each other by the name of each server, so the main is named after `play.example.com` too. A server alone renames itself in **Setup**; with nodes, set it before they join. `install.sh --no-cloudflare` takes all of it back.
+
+## The second step of the admin
+
+On the Setup page of the admin side, turn on **Second step**: after the password the admin types a code of an authenticator app. It shows ten recovery codes once, each signs in once without the phone. With the phone and the codes both gone, on the server:
+
+```sh
+runuser -u postgres -- psql ansekai -c "UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE is_admin; DELETE FROM recovery_codes;"
+```
+
+Ten wrong codes after a right password in a quarter of an hour stop the sign in of that admin for the rest of it, and the alerts tell you: someone has the password.
+
 ## Taking it off
 
 ```sh
@@ -142,6 +169,7 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `caddy` | 80 and 443. `/api` goes to the server, the rest to the panel |
 | `ansekai-certs.timer` | Gives the certificate of Caddy to the game ports, every hour. The server restarts only when it changed |
 | `ansekai-backup.timer` | The nightly copy of the database |
+| `ansekai-guard` | The limits for one address, an nftables table of its own beside the firewall |
 
 Logs: `journalctl -u ansekai-backend -f`.
 
@@ -149,4 +177,4 @@ The backups stay on the same machine. Copy `/var/lib/ansekai/backups` and `/var/
 
 ## Ports
 
-The firewall lets in SSH, 80/tcp, 443/tcp and udp, 4443/tcp and udp, 4001/tcp and 4002/udp. A firewall of the provider in front of the server needs the same.
+The firewall lets in SSH, 80/tcp, 443/tcp and udp, 4443/tcp and udp, 4001/tcp and 4002/udp. A firewall of the provider in front of the server needs the same. With `--cloudflare` 443/tcp only lets in the addresses of Cloudflare and 443/udp is closed.

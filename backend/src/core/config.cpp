@@ -91,6 +91,8 @@ ansekai::core::Config ansekai::core::load_config()
     config.cache_path = env_or("ANSEKAI_CACHE_PATH", "");
     config.cache_memory = std::stoll(env_or("ANSEKAI_CACHE_MEMORY", "256")) * 1000 * 1000; // Megabytes
     config.login_enabled = env_or("ANSEKAI_LOGIN", "true") != "false";
+    config.site_limit = std::max(1, std::stoi(env_or("ANSEKAI_SITE_LIMIT", "600")));
+    config.auth_limit = std::max(1, std::stoi(env_or("ANSEKAI_AUTH_LIMIT", "20")));
     config.network_key = env_or("ANSEKAI_NETWORK_KEY", "");
     config.network_seeds = env_or("ANSEKAI_NETWORK_SEEDS", "");
     config.node_name = env_or("ANSEKAI_NODE_NAME", "");

@@ -1,6 +1,7 @@
 #include "ansekai/auth/deploy_keys.hpp"
 #include "ansekai/billing/billing.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/auth/second_factor.hpp"
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/cache/routes.hpp"
 #include "ansekai/core/config.hpp"
@@ -145,6 +146,7 @@ int main()
         ansekai::auth::add_deploy_key_routes(server.router());
         ansekai::billing::add_routes(server.router());
         ansekai::site::alerts::add_routes(server.router());
+        ansekai::auth::second_factor::add_routes(server.router(), config);
         ansekai::games::add_routes(server.router());
         ansekai::players::add_routes(server.router(), config, sessions);
         ansekai::data::add_routes(server.router());
