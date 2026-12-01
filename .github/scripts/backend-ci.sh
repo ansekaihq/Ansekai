@@ -15,6 +15,7 @@ DEPS=$KEEP/deps
 ANSEKAI=$WORK/Ansekai
 BACKEND=$ANSEKAI/backend
 mode=${1:?e2e, tsan, asan or fuzz}
+GODOT_RELEASE=4.5-stable # The API the plugin is built on, see SDKs/godot/CMakeLists.txt
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
@@ -22,7 +23,7 @@ say "Packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends build-essential cmake ninja-build pkg-config git curl ca-certificates xz-utils python3 python3-venv \
-    clang llvm ccache openssl libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql-client
+    clang llvm ccache openssl libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql-client unzip
 
 # The tests ask ScyllaDB through docker exec, the socket of the runner is mounted in
 apt-get install -y -q --no-install-recommends docker-cli || apt-get install -y -q --no-install-recommends docker.io
@@ -144,6 +145,34 @@ esac
 cmake -S "$BACKEND" -B "$build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "${flags[@]}" \
     -DCMAKE_LINKER_TYPE=SYSTEM -DCMAKE_BUILD_RPATH="$DEPS/lib" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 cmake --build "$build" --target ansekai
+
+# The plugin for Godot and a Godot without a screen, the end to end tests play a guest, data, files and a room in it
+# Only with the release build, the sanitizers would need a Godot built with them
+if [[ "$mode" == "e2e" ]]; then
+    say "Godot"
+    case "$(uname -m)" in
+        x86_64) godot_arch=x86_64 ;;
+        aarch64) godot_arch=arm64 ;;
+    esac
+
+    godot_zip="Godot_v${GODOT_RELEASE}_linux.${godot_arch}.zip"
+    godot="$KEEP/godot/Godot_v${GODOT_RELEASE}_linux.${godot_arch}"
+
+    if [[ ! -x "$godot" ]]; then
+        mkdir -p "$KEEP/godot"
+        curl -fsSL "https://github.com/godotengine/godot/releases/download/$GODOT_RELEASE/SHA512-SUMS.txt" -o "$KEEP/godot/sums.txt"
+        curl -fsSL "https://github.com/godotengine/godot/releases/download/$GODOT_RELEASE/$godot_zip" -o "$KEEP/godot/$godot_zip"
+        (cd "$KEEP/godot" && grep " $godot_zip\$" sums.txt | sha512sum -c -)
+        unzip -o -q "$KEEP/godot/$godot_zip" -d "$KEEP/godot"
+        chmod +x "$godot"
+    fi
+
+    cmake -S "$ANSEKAI/SDKs/godot" -B "$KEEP/build-godot" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGODOTCPP_TARGET=template_debug \
+        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+    cmake --build "$KEEP/build-godot"
+    export ANSEKAI_E2E_GODOT="$godot"
+    export ANSEKAI_E2E_REQUIRE_GODOT=1
+fi
 
 say "Tests"
 python3 -m venv "$KEEP/venv"

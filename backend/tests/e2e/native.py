@@ -324,6 +324,8 @@ def test_godot():
     demo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "SDKs", "godot", "demo")
 
     if not godot or not os.path.exists(godot) or not os.listdir(os.path.join(demo, "addons", "ansekai", "bin")):
+        # CI builds both, a missing one there is a failure and not a skip
+        check(not os.environ.get("ANSEKAI_E2E_REQUIRE_GODOT"), "Godot and its plugin are there")
         print("skipped Godot: ANSEKAI_E2E_GODOT names no Godot or the plugin isn't built")
         return
 
