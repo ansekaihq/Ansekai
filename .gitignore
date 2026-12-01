@@ -3,3 +3,6 @@ build-*
 me
 .vscode
 .env
+
+# The plugin for Godot is a repository of its own (Ansekai-Godot), a checkout of it sits here like on the machine of a developer
+SDKs/godot/

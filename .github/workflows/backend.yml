@@ -1,6 +1,6 @@
 # The server, the panel, the fuzzers and the sanitizers. The server builds in Debian 13 for its OpenSSL 3.5 and runs the end to end tests
 # against PostgreSQL and ScyllaDB; Tsunagi and Kura sit next to Ansekai as on the machine of a developer.
-# While the repositories are private, the secret SIBLINGS_TOKEN reads Tsunagi and Kura: a fine-grained token with Contents read on both
+# While the repositories are private, the secret SIBLINGS_TOKEN reads Tsunagi, Kura and Ansekai-Godot: a fine-grained token with Contents read on them
 
 name: Backend
 
@@ -60,6 +60,13 @@ jobs:
         with:
           repository: wyrexdev/Kura
           path: Kura
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
+      # The plugin for Godot sits in SDKs/godot as on the machine of a developer, a Godot without a screen plays it against the server
+      - uses: actions/checkout@v4
+        with:
+          repository: wyrexdev/Ansekai-Godot
+          path: Ansekai/SDKs/godot
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The libraries, Node.js and ccache stay between runs, a run that changed little builds little
