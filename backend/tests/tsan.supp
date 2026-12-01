@@ -1,0 +1,3 @@
+# ThreadSanitizer sees the threads of the Cassandra driver of ScyllaDB and its libuv, which aren't built with it: what happens inside them isn't ours
+called_from_lib:libcassandra.so.2
+called_from_lib:libuv.so.1

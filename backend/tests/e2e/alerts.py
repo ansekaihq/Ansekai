@@ -88,10 +88,13 @@ def test_alerts(admin, path):
         check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
               "a node joins")
         time.sleep(3)
+
+        # The node of the tests before may still be told as back, only what comes from here counts
+        received.clear()
         stop_node(node)
-        down = waited("discord", f"The server {node_url} is down", seconds=40)
+        down = waited("discord", f"Problem: The server {node_url} is down", seconds=40)
         check(down is not None and down["text"].startswith("Problem"), f"a node that stops is told, got {[message['text'] for message in received]}")
-        check(waited("telegram", f"The server {node_url} is down") is not None, "on Telegram too")
+        check(waited("telegram", f"Problem: The server {node_url} is down") is not None, "on Telegram too")
 
         # A node killed without a shutdown says so when it starts again, through the main
         node, _ = start_node_again(node, 0)

@@ -3,6 +3,8 @@
 # The workflow mounts the folder that holds Ansekai, Tsunagi and Kura side by side at /work, what it keeps between runs is in /work/.ci
 #
 #   backend-ci.sh e2e    build the server and run the end to end tests
+#   backend-ci.sh tsan   the same with ThreadSanitizer, a race fails the run
+#   backend-ci.sh asan   the same with AddressSanitizer and UndefinedBehaviorSanitizer, a bad access, a leak or undefined behavior fails the run
 #   backend-ci.sh fuzz   build the fuzzers and run each of them for FUZZ_SECONDS
 
 set -euo pipefail
@@ -12,7 +14,7 @@ KEEP=$WORK/.ci
 DEPS=$KEEP/deps
 ANSEKAI=$WORK/Ansekai
 BACKEND=$ANSEKAI/backend
-mode=${1:?e2e or fuzz}
+mode=${1:?e2e, tsan, asan or fuzz}
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
@@ -65,11 +67,11 @@ build_library cassandra "$CASSANDRA" "https://codeload.github.com/datastax/cpp-d
 export CCACHE_DIR=$KEEP/ccache
 export CCACHE_MAXSIZE=2G
 
+# libFuzzer and the sanitizers come in a package of their own
+[[ "$mode" == "e2e" ]] || apt-get install -y -q --no-install-recommends libclang-rt-dev
+
 if [[ "$mode" == "fuzz" ]]; then
     say "Fuzzers"
-
-    # libFuzzer and the sanitizers come in a package of their own
-    apt-get install -y -q --no-install-recommends libclang-rt-dev
     cmake -S "$BACKEND" -B "$KEEP/build-fuzz" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DANSEKAI_FUZZ=ON
     cmake --build "$KEEP/build-fuzz" --target http_request_fuzz websocket_fuzz wire_fuzz physics_fuzz luau_fuzz
@@ -123,10 +125,25 @@ export PATH="$KEEP/node/bin:$PATH"
 (cd "$ANSEKAI/frontend" && npm ci --no-audit --no-fund)
 
 say "Server"
-# As install.sh builds it on a server
-cmake -S "$BACKEND" -B "$BACKEND/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+# As install.sh builds it on a server, or with a sanitizer in a folder of its own
+build=$BACKEND/build
+flags=(-DCMAKE_BUILD_TYPE=Release)
+
+case "$mode" in
+    tsan)
+        build=$KEEP/build-tsan
+        flags=(-DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_FLAGS=-fsanitize=thread -fno-omit-frame-pointer" "-DCMAKE_CXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer"
+               -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread)
+        ;;
+    asan)
+        build=$KEEP/build-asan
+        flags=(-DCMAKE_BUILD_TYPE=RelWithDebInfo -DTSUNAGI_SANITIZE=ON)
+        ;;
+esac
+
+cmake -S "$BACKEND" -B "$build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "${flags[@]}" \
     -DCMAKE_LINKER_TYPE=SYSTEM -DCMAKE_BUILD_RPATH="$DEPS/lib" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-cmake --build "$BACKEND/build" --target ansekai
+cmake --build "$build" --target ansekai
 
 say "Tests"
 python3 -m venv "$KEEP/venv"
@@ -143,5 +160,19 @@ for _ in $(seq 1 90); do
     sleep 2
 done
 
+# A sanitizer writes what it saw into findings/, the tests may pass while it found something
+mkdir -p "$WORK/findings"
+find "$WORK/findings" -mindepth 1 -delete
+export TSAN_OPTIONS="suppressions=$BACKEND/tests/tsan.supp log_path=$WORK/findings/tsan halt_on_error=0 second_deadlock_stack=1"
+export ASAN_OPTIONS="log_path=$WORK/findings/asan detect_leaks=1 halt_on_error=0"
+export LSAN_OPTIONS="suppressions=$BACKEND/tests/lsan.supp"
+export UBSAN_OPTIONS="suppressions=$BACKEND/tests/ubsan.supp log_path=$WORK/findings/ubsan print_stacktrace=1 halt_on_error=0"
+
 cd "$BACKEND"
-"$KEEP/venv/bin/python" tests/e2e build/ansekai
+"$KEEP/venv/bin/python" tests/e2e "$build/ansekai"
+
+if [[ -n "$(ls -A "$WORK/findings")" ]]; then
+    say "Findings"
+    head -c 20000 "$WORK"/findings/*
+    exit 1
+fi

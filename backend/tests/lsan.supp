@@ -1,0 +1,2 @@
+# The symbolizer of the sanitizers keeps the names it demangled while it printed a report, the leak is its own
+leak:__sanitizer::Symbolizer::PlatformDemangle

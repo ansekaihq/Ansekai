@@ -1,4 +1,4 @@
-# The server, the panel and the fuzzers. The server builds in Debian 13 for its OpenSSL 3.5 and runs the end to end tests
+# The server, the panel, the fuzzers and the sanitizers. The server builds in Debian 13 for its OpenSSL 3.5 and runs the end to end tests
 # against PostgreSQL and ScyllaDB; Tsunagi and Kura sit next to Ansekai as on the machine of a developer.
 # While the repositories are private, the secret SIBLINGS_TOKEN reads Tsunagi and Kura: a fine-grained token with Contents read on both
 
@@ -12,6 +12,7 @@ on:
     paths: ["frontend/**", ".github/workflows/backend.yml"]
   schedule:
     - cron: "23 2 * * *" # Every night, the tests and the fuzzers
+    - cron: "41 3 * * 0" # Every Sunday, the tests under ThreadSanitizer and AddressSanitizer with UndefinedBehaviorSanitizer
   workflow_dispatch:
 
 concurrency:
@@ -41,7 +42,7 @@ jobs:
 
   e2e:
     name: Server and end to end tests
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event.schedule != '41 3 * * 0'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -85,7 +86,7 @@ jobs:
 
   fuzz:
     name: Fuzzers
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event.schedule == '23 2 * * *' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -122,4 +123,59 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fuzz-findings
+          path: findings/
+
+  sanitizers:
+    name: End to end tests under ${{ matrix.name }}
+    if: github.event.schedule == '41 3 * * 0' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: tsan, name: ThreadSanitizer }
+          - { mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Ansekai
+
+      - uses: actions/checkout@v4
+        with:
+          repository: wyrexdev/Tsunagi
+          path: Tsunagi
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
+      - uses: actions/checkout@v4
+        with:
+          repository: wyrexdev/Kura
+          path: Kura
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
+      - uses: actions/cache@v4
+        with:
+          path: .ci
+          key: backend-${{ matrix.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
+          restore-keys: backend-${{ matrix.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-
+
+      # ThreadSanitizer can't map its shadow memory with the 32 random bits of the address space newer kernels use
+      - name: Room for ThreadSanitizer
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: PostgreSQL and ScyllaDB
+        run: |
+          docker run -d --name ansekai-postgres --network host -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 -c max_connections=300
+          docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+
+      - name: Build and test
+        run: |
+          docker run --rm --network host --security-opt seccomp=unconfined -v "$GITHUB_WORKSPACE:/work" -v /var/run/docker.sock:/var/run/docker.sock \
+            debian:13 bash /work/Ansekai/.github/scripts/backend-ci.sh ${{ matrix.mode }}
+
+      - name: Keep what was found
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.mode }}-findings
           path: findings/

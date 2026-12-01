@@ -48,6 +48,17 @@ using json = nlohmann::json;
 /**
  * Constants
  */
+// A build with a sanitizer runs code many times slower, its times stretch as much so the tests see what a release does
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+#define ANSEKAI_SLOWDOWN 10
+#endif
+#endif
+#ifndef ANSEKAI_SLOWDOWN
+#define ANSEKAI_SLOWDOWN 1
+#endif
+constexpr int kSlowdown = ANSEKAI_SLOWDOWN;
+
 constexpr std::size_t kMaxMemory = 8 * 1024 * 1024;
 constexpr std::chrono::milliseconds kMaxCodeTime(100);
 constexpr std::chrono::seconds kMaxTotalTime(5); // The database has its own waits, this ends a run that only waits
@@ -1485,8 +1496,8 @@ namespace
 
         Clock::time_point start = Clock::now();
 
-        context.deadline = start + kMaxCodeTime;
-        context.give_up = start + kMaxTotalTime;
+        context.deadline = start + kMaxCodeTime * kSlowdown;
+        context.give_up = start + kMaxTotalTime * kSlowdown;
 
         if (luau_load(thread, chunk.c_str(), bytecode.data(), bytecode.size(), 0) != 0 || lua_pcall(thread, 0, 0, 0) != LUA_OK)
         {
@@ -1604,8 +1615,8 @@ TickResult LoopMachine::step(const Tick &tick)
 
     context.access = &state_->access;
     context.before_data = &tick.before_data;
-    context.deadline = start + tick.budget;
-    context.give_up = start + kMaxLoopTotalTime;
+    context.deadline = start + tick.budget * kSlowdown;
+    context.give_up = start + kMaxLoopTotalTime * kSlowdown;
     context.waited = Clock::duration::zero();
     context.timed_out = false;
     context.database_failed = false;

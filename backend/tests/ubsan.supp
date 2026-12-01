@@ -1,0 +1,4 @@
+# Jolt places a plain ShapeFilter where a SimShapeFilterWrapper goes when a world has no filter of the simulation, and calls the wrapper on it
+# ("dirty trick" in SimShapeFilterWrapper.h): undefined by the letter, the memory is the size of the wrapper so nothing is read or written outside it
+vptr:JPH::PhysicsSystem::ProcessBodyPair
+vptr:JPH::SimShapeFilterWrapper::SetBody2
