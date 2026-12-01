@@ -82,6 +82,9 @@ namespace ansekai::realtime
         // How many clients have a live connection to this server now, every connection has one channel
         int64_t open() const;
 
+        // The same for each game that has one
+        std::unordered_map<std::string, int64_t> open_by_game();
+
     private:
         friend class Channel;
 
@@ -94,6 +97,8 @@ namespace ansekai::realtime
         std::unordered_map<std::string, std::unordered_map<std::string, Listeners>> games_;
         uint64_t next_id_ = 0;
         std::atomic<int64_t> open_ = 0;
+        std::mutex count_mutex_;
+        std::unordered_map<std::string, int64_t> by_game_;
     };
 
     // Get the hub of this process

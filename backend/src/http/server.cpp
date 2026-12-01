@@ -1,6 +1,7 @@
 #include "ansekai/http/server.hpp"
 
 #include "ansekai/http/websocket.hpp"
+#include "ansekai/metrics/metrics.hpp"
 
 #include "tsunagi/tsunagi.hpp"
 
@@ -294,6 +295,7 @@ namespace
 
             counted_requests++;
             counted_failed += response->status >= 500 ? 1 : 0;
+            ansekai::metrics::request(response->status, std::chrono::duration_cast<std::chrono::microseconds>(done - queued));
             counted_slow += done - queued > kSlowRequest ? 1 : 0;
 
             // A request a person waits a second for is worth a line: whether it waited for a free thread or its own work took long
@@ -1333,7 +1335,11 @@ namespace
             request.secure = connection.tls != nullptr;
             request.peer = ansekai::http::visitor(connection.peer, request);
 
-            respond(worker, id, worker.router.handle(request), keep_alive);
+            auto started = std::chrono::steady_clock::now();
+            Response response = worker.router.handle(request);
+
+            ansekai::metrics::request(response.status, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started));
+            respond(worker, id, std::move(response), keep_alive);
 
             // Slow peers can cost the connection in respond()
             if (!keep_alive || !worker.connections.contains(id))

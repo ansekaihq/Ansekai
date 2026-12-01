@@ -18,6 +18,7 @@
 #include "ansekai/usage/cpu.hpp"
 #include "ansekai/usage/spend.hpp"
 #include "ansekai/webtransport/server.hpp"
+#include "ansekai/metrics/metrics.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -391,6 +392,8 @@ namespace
         auto policy = ansekai::limits::parse_policy(json::parse(access.limits));
         auto verdict = limiter.check(access.game_id + "|" + access.module, policy.value_or(ansekai::limits::Policy{}), ip);
 
+        ansekai::metrics::game_call(access.game_id, verdict.status != 0);
+
         if (verdict.status == 0)
         {
             return {.status = 0};
@@ -429,7 +432,14 @@ namespace
             return with_protocol(std::move(stop), *access);
         }
 
-        return with_protocol(run(*access, body), *access);
+        Response response = run(*access, body);
+
+        if (response.status >= 500)
+        {
+            ansekai::metrics::game_error(access->game_id);
+        }
+
+        return with_protocol(std::move(response), *access);
     }
 
     Response http_token_call(const Request &request, const std::function<Response(const GameAccess &, std::string_view)> &run)

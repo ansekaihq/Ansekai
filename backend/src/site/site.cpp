@@ -534,6 +534,12 @@ std::optional<Response> ansekai::site::gate(const Request &request)
     bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
     bool network = request.path.starts_with("/api/network/");
 
+    // /metrics asks for a token or for this machine itself, on every role
+    if (request.path == "/metrics")
+    {
+        return std::nullopt;
+    }
+
     // One address can't flood the site: games follow the limits their developers set, members sign their calls, the panel on this machine is itself
     if (!game && !network && !is_local(request))
     {

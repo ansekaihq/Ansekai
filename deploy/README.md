@@ -112,6 +112,33 @@ The main tells the admins when something goes wrong, on the Setup page of the ad
 
 A node tells the main, the main tells the admins. A server that is down can't say so itself: [ansekai-watch](watch/README.md), a Worker on Cloudflare, asks `https://your.domain/api/health` of every server each minute and tells you on its own channels; a service like UptimeRobot does it too. A server that hangs is restarted by systemd, which kills it when it stops answering its own `/api/health` for a minute. `/api/health` answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
 
+## Graphs
+
+The **Observe** page of the admin side draws what each server did: requests and errors, response time, live connections, rooms and late ticks, CPU, memory, the database and the disk. A point every minute stays for two days, a point every hour for three months; every server keeps its own and the main asks them. The owner of a game sees its calls, players, rooms and traffic on the Home page of the game.
+
+The same numbers go to Prometheus at `/metrics`. On the server itself:
+
+```yaml
+scrape_configs:
+  - job_name: ansekai
+    static_configs:
+      - targets: ["127.0.0.1:4000"]
+```
+
+From another machine, put a long random `ANSEKAI_METRICS_TOKEN` in `/etc/ansekai/ansekai.env`, restart, and scrape the game port with it:
+
+```yaml
+scrape_configs:
+  - job_name: ansekai
+    scheme: https
+    authorization:
+      credentials: "the token"
+    static_configs:
+      - targets: ["play.example.com:4443"]
+```
+
+Without the token `/metrics` answers only the server itself.
+
 ## Floods and Cloudflare
 
 Every server gets limits for one address, so a single machine can't take it down:

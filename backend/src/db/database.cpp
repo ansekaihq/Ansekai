@@ -1,7 +1,10 @@
 #include "ansekai/db/database.hpp"
+#include "ansekai/metrics/metrics.hpp"
 
 #include <libpq-fe.h>
 
+#include <chrono>
+#include <exception>
 #include <format>
 #include <memory>
 #include <utility>
@@ -90,6 +93,19 @@ Database::~Database()
  */
 Rows Database::query(std::string_view sql, const std::vector<Value> &values)
 {
+    // Counted for the graphs when it ends, a query that throws counts as failed
+    struct Timed
+    {
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+        int exceptions = std::uncaught_exceptions();
+
+        ~Timed()
+        {
+            ansekai::metrics::query(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started),
+                                    std::uncaught_exceptions() > exceptions);
+        }
+    } timed;
+
     std::vector<const char *> parameters;
 
     for (const Value &value : values)

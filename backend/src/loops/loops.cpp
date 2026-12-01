@@ -15,6 +15,7 @@
 #include "ansekai/usage/cpu.hpp"
 #include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
+#include "ansekai/metrics/metrics.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -465,6 +466,12 @@ namespace
 
         spend(*instance, result.micros, phase == "tick");
         ansekai::usage::meter().add_tick(instance->game_id, crashed, result.micros, result.cpu_micros);
+
+        if (phase == "tick")
+        {
+            ansekai::metrics::tick(instance->game_id, std::chrono::microseconds(result.micros),
+                                   result.outcome == Outcome::TimedOut || std::chrono::microseconds(result.micros) > tick.budget);
+        }
 
         instance->memory = instance->machine->memory();
 

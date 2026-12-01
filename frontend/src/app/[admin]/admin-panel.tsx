@@ -22,6 +22,7 @@ import { SignOutButton } from "../dashboard/sign-out-button";
 import { AdminEmail, AdminEmailMissing } from "./admin-email";
 import { AdminLegal } from "./admin-legal";
 import { AdminAlerts } from "./admin-alerts";
+import { AdminMetrics } from "./admin-metrics";
 import { AdminSecurity } from "./admin-security";
 import { AdminPayments } from "./admin-payments";
 import styles from "./admin.module.css";
@@ -1012,6 +1013,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
             {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
+            {tab === "observe" && <AdminMetrics adminPath={state.adminPath} words={words} language={settings.language} />}
 
             {tab === "setup" && <AdminEmail words={words} language={settings.language} />}
             {tab === "setup" && <AdminSecurity words={words} adminPath={state.adminPath} />}

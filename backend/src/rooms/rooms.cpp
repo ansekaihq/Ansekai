@@ -20,6 +20,7 @@
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/webtransport/server.hpp"
 #include "ansekai/wire/wire.hpp"
+#include "ansekai/metrics/metrics.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -693,6 +694,32 @@ namespace
             return std::exchange(logs_, {});
         }
 
+        // The rooms of each game and their players
+        std::map<std::string, ansekai::rooms::Count> counts()
+        {
+            std::vector<std::shared_ptr<Room>> running;
+            std::map<std::string, ansekai::rooms::Count> counted;
+
+            {
+                std::scoped_lock lock(mutex_);
+
+                for (const auto &[id, room] : rooms_)
+                {
+                    running.push_back(room);
+                }
+            }
+
+            for (const auto &room : running)
+            {
+                auto &count = counted[room->game_id];
+
+                count.rooms++;
+                count.players += static_cast<int64_t>(room->room_players().size());
+            }
+
+            return counted;
+        }
+
     private:
         // A fast room on a thread of its own, the pool and the other rooms can't push its ticks late
         struct Own
@@ -859,6 +886,12 @@ namespace
         else
         {
             ansekai::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
+        }
+
+        if (tick.phase == "tick")
+        {
+            ansekai::metrics::tick(room->game_id, std::chrono::microseconds(result.micros),
+                                   result.outcome == Outcome::TimedOut || std::chrono::microseconds(result.micros) > tick.budget);
         }
         room->memory = room->machine->memory() + room->history->memory() + room->replica.memory();
 
@@ -1648,6 +1681,14 @@ std::vector<ansekai::rooms::Summary> ansekai::rooms::open_rooms(const std::strin
     }
 
     return rooms;
+}
+
+/**
+ * The rooms of this server by game
+ */
+std::map<std::string, ansekai::rooms::Count> ansekai::rooms::counts_here()
+{
+    return host().counts();
 }
 
 /**

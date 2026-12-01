@@ -1,0 +1,192 @@
+/* The palette of the graphs: three hues checked for color blindness on the light surface, one for a graph of a single number */
+.chart {
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-one: #6250d6;
+
+  min-width: 0;
+  margin: 0;
+  padding: 14px 16px 10px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--card);
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.latest {
+  color: var(--ink);
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--series-one);
+}
+
+.swatch[data-slot="1"],
+.dot[data-slot="1"] {
+  background: var(--series-1);
+  fill: var(--series-1);
+}
+
+.swatch[data-slot="2"],
+.dot[data-slot="2"] {
+  background: var(--series-2);
+  fill: var(--series-2);
+}
+
+.swatch[data-slot="3"],
+.dot[data-slot="3"] {
+  background: var(--series-3);
+  fill: var(--series-3);
+}
+
+.dot[data-slot="one"] {
+  fill: var(--series-one);
+}
+
+.dot {
+  stroke: var(--card);
+  stroke-width: 2px;
+}
+
+.plot {
+  position: relative;
+  margin-top: 6px;
+}
+
+.plot svg {
+  display: block;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+.grid {
+  stroke: var(--line);
+  stroke-width: 1px;
+}
+
+.axis {
+  fill: var(--ink-soft);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  fill: var(--ink-soft);
+  font-size: 12px;
+}
+
+.series path {
+  fill: none;
+  stroke: var(--series-one);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.series circle {
+  fill: var(--series-one);
+}
+
+.series[data-slot="1"] path {
+  stroke: var(--series-1);
+}
+
+.series[data-slot="1"] circle {
+  fill: var(--series-1);
+}
+
+.series[data-slot="2"] path {
+  stroke: var(--series-2);
+}
+
+.series[data-slot="2"] circle {
+  fill: var(--series-2);
+}
+
+.series[data-slot="3"] path {
+  stroke: var(--series-3);
+}
+
+.series[data-slot="3"] circle {
+  fill: var(--series-3);
+}
+
+.cross {
+  stroke: var(--ink-soft);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+}
+
+.tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: 2px;
+  min-width: 120px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 8px 24px rgba(23, 21, 31, 0.12);
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.tip span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.tip b {
+  margin-left: auto;
+  padding-left: 10px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}

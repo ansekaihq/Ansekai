@@ -81,6 +81,8 @@ ansekai::core::Config ansekai::core::load_config()
     config.tls_key = env_or("ANSEKAI_TLS_KEY", "");
     config.tls_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_TLS_PORT", "4443")));
     config.status_minute_seconds = std::max(1, std::stoi(env_or("ANSEKAI_STATUS_MINUTE", "60")));
+    config.metrics_minute_seconds = std::max(1, std::stoi(env_or("ANSEKAI_METRICS_MINUTE", "60")));
+    config.metrics_token = env_or("ANSEKAI_METRICS_TOKEN", "");
     config.peer_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_PEER_PORT", "4006")));
     config.webtransport_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_WEBTRANSPORT_PORT", std::to_string(config.tls_port).c_str())));
     config.link_address = env_or("ANSEKAI_LINK_ADDRESS", "127.0.0.1");

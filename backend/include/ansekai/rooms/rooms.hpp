@@ -76,6 +76,15 @@ namespace ansekai::rooms
 
     std::vector<Summary> open_rooms(const std::string &game_id);
 
+    // The rooms that run on this server now and their players, by game, for the graphs
+    struct Count
+    {
+        int64_t rooms = 0;
+        int64_t players = 0;
+    };
+
+    std::map<std::string, Count> counts_here();
+
     // End every room of a game, for a game that was deleted or whose account is held
     void stop_game(const std::string &game_id);
 

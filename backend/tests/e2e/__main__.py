@@ -23,6 +23,7 @@ import time
 import accounts
 import security
 import alerts
+import metrics
 import billing
 import connections
 import fuzz
@@ -110,6 +111,7 @@ PLAN = [
     Step(website, website.test_pre_registration, needs="admin"),
     Step(website, website.test_status, needs="admin"),
     Step(website, website.test_numbers, needs="admin"),
+    Step(metrics, metrics.test_metrics, needs="admin"),  # Before the network tests leave members that new games could go to
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
@@ -213,6 +215,7 @@ def main():
         "ANSEKAI_STATUS_MINUTE": "1",  # The status counts every second, the tests can't wait for minutes
         **billing.environment(),  # Payments go to the Paddle of the tests
         **alerts.environment(),  # Alerts go to the Discord and the Telegram of the tests
+        **metrics.environment(),  # A minute of the graphs is a second
     }
 
     certificate = tempfile.TemporaryDirectory()

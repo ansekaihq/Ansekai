@@ -30,6 +30,9 @@ Channel::Channel(Hub &hub, uint64_t id, std::string game_id, Push push)
     : hub_(hub), id_(id), game_id_(std::move(game_id)), push_(std::move(push))
 {
     hub_.open_++;
+
+    std::scoped_lock lock(hub_.count_mutex_);
+    hub_.by_game_[game_id_]++;
 }
 
 /**
@@ -39,6 +42,13 @@ Channel::~Channel()
 {
     clear();
     hub_.open_--;
+
+    std::scoped_lock lock(hub_.count_mutex_);
+
+    if (auto found = hub_.by_game_.find(game_id_); found != hub_.by_game_.end() && --found->second <= 0)
+    {
+        hub_.by_game_.erase(found);
+    }
 }
 
 /**
@@ -244,4 +254,14 @@ void Channel::send_binary(const std::string &bytes)
 int64_t Hub::open() const
 {
     return open_;
+}
+
+/**
+ * Live connections of each game
+ */
+std::unordered_map<std::string, int64_t> Hub::open_by_game()
+{
+    std::scoped_lock lock(count_mutex_);
+
+    return by_game_;
 }

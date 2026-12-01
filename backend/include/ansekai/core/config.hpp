@@ -36,6 +36,8 @@ namespace ansekai::core
         uint16_t gossip_port;
         uint16_t peer_port; // Members call this server over TCP and QUIC here, 0 leaves them HTTP only
         int status_minute_seconds; // How long a minute of the status is, the tests make it a second
+        int metrics_minute_seconds; // How long a minute of the graphs is, the tests make it a second
+        std::string metrics_token;  // A Prometheus on another machine sends it as a bearer token to /metrics, empty lets only this machine in
         std::string region; // Where this server is, a new game picks a region and stays on a server of it
         bool insecure_network; // Lets members talk over plain HTTP, only for a machine of a developer
         std::string scylla_hosts;    // ScyllaDB that keeps usage and logs for the whole network, empty keeps them on this server

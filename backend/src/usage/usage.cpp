@@ -8,6 +8,7 @@
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/cpu.hpp"
+#include "ansekai/metrics/metrics.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -377,6 +378,7 @@ namespace
  */
 void Meter::add_read(const std::string &game_id, int64_t bytes)
 {
+    ansekai::metrics::game_bytes(game_id, bytes, 0);
     std::scoped_lock lock(mutex_);
 
     games_[game_id].read += bytes;
@@ -387,6 +389,7 @@ void Meter::add_read(const std::string &game_id, int64_t bytes)
  */
 void Meter::add_write(const std::string &game_id, int64_t bytes)
 {
+    ansekai::metrics::game_bytes(game_id, 0, bytes);
     std::scoped_lock lock(mutex_);
 
     games_[game_id].write += bytes;
@@ -397,6 +400,7 @@ void Meter::add_write(const std::string &game_id, int64_t bytes)
  */
 void Meter::add_run(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, int64_t byte_seconds)
 {
+    ansekai::metrics::game_run(game_id, failed);
     std::scoped_lock lock(mutex_);
     Traffic &game = games_[game_id];
 

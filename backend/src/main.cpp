@@ -27,6 +27,7 @@
 #include "ansekai/rooms/watch.hpp"
 #include "ansekai/rooms/rooms.hpp"
 #include "ansekai/scylla/scylla.hpp"
+#include "ansekai/metrics/metrics.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/storage/routes.hpp"
@@ -97,6 +98,7 @@ int main()
         ansekai::network::homes::load(ansekai::db::thread_connection());
         ansekai::billing::configure(config);
         ansekai::site::alerts::configure(config);
+        ansekai::metrics::configure(config);
         ansekai::site::alerts::started();
 
         // Usage and logs of the whole network, a server keeps starting while the cluster is away
@@ -146,6 +148,7 @@ int main()
         ansekai::auth::add_deploy_key_routes(server.router());
         ansekai::billing::add_routes(server.router());
         ansekai::site::alerts::add_routes(server.router());
+        ansekai::metrics::add_routes(server.router());
         ansekai::auth::second_factor::add_routes(server.router(), config);
         ansekai::games::add_routes(server.router());
         ansekai::players::add_routes(server.router(), config, sessions);
@@ -291,6 +294,9 @@ int main()
 
         // Problems of the servers reach the admins, a node tells the main
         std::jthread alerts_thread([](std::stop_token stop) { ansekai::site::alerts::run(stop); });
+
+        // A point of the graphs every minute
+        std::jthread metrics_thread([](std::stop_token stop) { ansekai::metrics::run(stop); });
 
         // The main counts the minutes of every region for the status of the landing
         std::jthread status_thread([&config](std::stop_token stop) { ansekai::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); });
