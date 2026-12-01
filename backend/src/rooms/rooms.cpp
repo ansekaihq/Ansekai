@@ -179,6 +179,7 @@ namespace
         std::atomic<int64_t> beat_micros{0};
         std::atomic<int64_t> beat_cpu_micros{0};
         std::atomic<int64_t> beat_byte_seconds{0};
+        std::atomic<int64_t> beat_late{0}; // Ticks that took longer than their time, for the graphs of the game on its home
         std::vector<ansekai::logs::Line> beat_logs; // Under the mutex
         std::atomic<int64_t> waited_calls{0};       // Calls of the code that waited for the home since the last beat
         std::atomic<int64_t> waited_micros{0};
@@ -875,9 +876,11 @@ namespace
         transaction.reset();
 
         bool crashed = result.outcome != Outcome::Done && result.outcome != Outcome::Failed;
+        bool late = tick.phase == "tick" && (result.outcome == Outcome::TimedOut || std::chrono::microseconds(result.micros) > tick.budget);
 
         if (room->remote_room)
         {
+            room->beat_late += late ? 1 : 0;
             room->beat_ticks += tick.phase == "tick" ? 1 : 0;
             room->beat_errors += crashed ? 1 : 0;
             room->beat_micros += result.micros;
@@ -888,10 +891,10 @@ namespace
             ansekai::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
         }
 
+        // A room of a game of another server counts for this server here, and for its game on the home that hears the beat
         if (tick.phase == "tick")
         {
-            ansekai::metrics::tick(room->game_id, std::chrono::microseconds(result.micros),
-                                   result.outcome == Outcome::TimedOut || std::chrono::microseconds(result.micros) > tick.budget);
+            ansekai::metrics::tick(room->remote_room ? std::string() : room->game_id, std::chrono::microseconds(result.micros), late, crashed);
         }
         room->memory = room->machine->memory() + room->history->memory() + room->replica.memory();
 
@@ -978,7 +981,8 @@ namespace
             }
 
             end["usage"] = {{"ticks", room->beat_ticks.exchange(0)}, {"errors", room->beat_errors.exchange(0)}, {"micros", room->beat_micros.exchange(0)},
-                            {"cpuMicros", room->beat_cpu_micros.exchange(0)}, {"byteSeconds", room->beat_byte_seconds.exchange(0)}};
+                            {"cpuMicros", room->beat_cpu_micros.exchange(0)}, {"byteSeconds", room->beat_byte_seconds.exchange(0)},
+                            {"late", room->beat_late.exchange(0)}};
 
             std::scoped_lock lock(ends_mutex);
 
@@ -1522,7 +1526,8 @@ std::map<std::string, json> ansekai::rooms::collect_beats()
         json entry = {{"id", room->id},
                       {"players", room->room_players().size()},
                       {"usage", {{"ticks", room->beat_ticks.exchange(0)}, {"errors", room->beat_errors.exchange(0)}, {"micros", room->beat_micros.exchange(0)},
-                                 {"cpuMicros", room->beat_cpu_micros.exchange(0)}, {"byteSeconds", room->beat_byte_seconds.exchange(0)}}},
+                                 {"cpuMicros", room->beat_cpu_micros.exchange(0)}, {"byteSeconds", room->beat_byte_seconds.exchange(0)},
+                                 {"late", room->beat_late.exchange(0)}}},
                       {"logs", json::array()}};
 
         {
@@ -1567,6 +1572,7 @@ void ansekai::rooms::return_beat(const std::string &home, const json &beat)
             room->beat_micros += usage.value("micros", int64_t(0));
             room->beat_cpu_micros += usage.value("cpuMicros", int64_t(0));
             room->beat_byte_seconds += usage.value("byteSeconds", int64_t(0));
+            room->beat_late += usage.value("late", int64_t(0));
         }
     }
 

@@ -470,7 +470,7 @@ namespace
         if (phase == "tick")
         {
             ansekai::metrics::tick(instance->game_id, std::chrono::microseconds(result.micros),
-                                   result.outcome == Outcome::TimedOut || std::chrono::microseconds(result.micros) > tick.budget);
+                                   result.outcome == Outcome::TimedOut || std::chrono::microseconds(result.micros) > tick.budget, crashed);
         }
 
         instance->memory = instance->machine->memory();

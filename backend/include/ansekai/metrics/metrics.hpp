@@ -26,8 +26,11 @@ namespace ansekai::metrics
     // A run of a plugin
     void game_run(const std::string &game_id, bool failed);
 
-    // A step of a room or a loop, late when it took longer than the time it had
-    void tick(const std::string &game_id, std::chrono::microseconds took, bool late);
+    // A step of a room or a loop, late when it took longer than the time it had; an empty game counts only for this server
+    void tick(const std::string &game_id, std::chrono::microseconds took, bool late, bool failed);
+
+    // Steps a room of a game of this server ran on another server, as its beat told; they count for the game, the other server counts them for itself
+    void remote_ticks(const std::string &game_id, int64_t ticks, int64_t late, int64_t failed);
 
     // Bytes that went to game clients, and bytes they wrote
     void game_bytes(const std::string &game_id, int64_t read, int64_t written);

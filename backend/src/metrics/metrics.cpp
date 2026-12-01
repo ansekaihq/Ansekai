@@ -393,6 +393,17 @@ namespace
                                     {"connections", 0},      {"rooms", 0},                   {"roomPlayers", 0}};
         }
 
+        // Rooms of the games here that run on other servers, as their last beats told; only the game counts them, they aren't this server's
+        auto remote = database.query("SELECT game_id::text, count(*), COALESCE(sum(players), 0) FROM rooms WHERE open AND node <> $1 AND node <> '' AND "
+                                     "beat_at > now() - interval '30 seconds' GROUP BY game_id",
+                                     {ansekai::site::settings()->node_name});
+
+        for (const auto &row : remote)
+        {
+            live[*row[0]].rooms += std::stoll(*row[1]);
+            live[*row[0]].room_players += std::stoll(*row[2]);
+        }
+
         for (const auto &[game_id, game] : live)
         {
             auto &game_point = game_points[game_id];
@@ -814,15 +825,29 @@ void ansekai::metrics::game_run(const std::string &game_id, bool failed)
 /**
  * A step of a room or a loop
  */
-void ansekai::metrics::tick(const std::string &game_id, std::chrono::microseconds took, bool late)
+void ansekai::metrics::tick(const std::string &game_id, std::chrono::microseconds took, bool late, bool failed)
 {
     ticks++;
     late_ticks += late ? 1 : 0;
     tick_times.add(took);
-    count_game(game_id, [late](GameCounts &counts)
+    count_game(game_id, [late, failed](GameCounts &counts)
     {
         counts.ticks++;
         counts.late_ticks += late ? 1 : 0;
+        counts.errors += failed ? 1 : 0;
+    });
+}
+
+/**
+ * Steps of a room of this game on another server
+ */
+void ansekai::metrics::remote_ticks(const std::string &game_id, int64_t ticks_run, int64_t late, int64_t failed)
+{
+    count_game(game_id, [ticks_run, late, failed](GameCounts &counts)
+    {
+        counts.ticks += ticks_run;
+        counts.late_ticks += late;
+        counts.errors += failed;
     });
 }
 
