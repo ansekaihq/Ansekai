@@ -1,13 +1,13 @@
 # The server, the panel, the fuzzers and the sanitizers. The server builds in Debian 13 for its OpenSSL 3.5 and runs the end to end tests
 # against PostgreSQL and ScyllaDB; Tsunagi and Kura sit next to Ansekai as on the machine of a developer.
-# While the repositories are private, the secret SIBLINGS_TOKEN reads Tsunagi, Kura and Ansekai-Godot: a fine-grained token with Contents read on them
+# While the repositories are private, the secret SIBLINGS_TOKEN reads Tsunagi, Kura, Ansekai-Godot and Ansekai-Web: a fine-grained token with Contents read on them
 
 name: Backend
 
 on:
   push:
     branches: [main]
-    paths: ["backend/**", "frontend/**", "SDKs/web/**", "deploy/install.sh", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh"]
+    paths: ["backend/**", "frontend/**", "deploy/install.sh", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh"]
   pull_request:
     paths: ["frontend/**", ".github/workflows/backend.yml"]
   schedule:
@@ -67,6 +67,13 @@ jobs:
         with:
           repository: wyrexdev/Ansekai-Godot
           path: Ansekai/SDKs/godot
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
+      # The Web SDK sits in SDKs/web the same way, the rooms, the files and the FPS example are played through it
+      - uses: actions/checkout@v4
+        with:
+          repository: wyrexdev/Ansekai-Web
+          path: Ansekai/SDKs/web
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The libraries, Node.js and ccache stay between runs, a run that changed little builds little

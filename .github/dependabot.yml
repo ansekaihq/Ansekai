@@ -12,7 +12,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: npm
-    directories: [/SDKs/web, /SDKs/cli]
+    directory: /SDKs/cli
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
