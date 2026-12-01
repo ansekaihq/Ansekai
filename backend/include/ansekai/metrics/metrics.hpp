@@ -32,6 +32,9 @@ namespace ansekai::metrics
     // Steps a room of a game of this server ran on another server, as its beat told; they count for the game, the other server counts them for itself
     void remote_ticks(const std::string &game_id, int64_t ticks, int64_t late, int64_t failed);
 
+    // Bytes the players of a room of a game of this server sent and got on another server, as its beat told
+    void remote_room_bytes(const std::string &game_id, int64_t sent, int64_t received);
+
     // Bytes that went to game clients, and bytes they wrote
     void game_bytes(const std::string &game_id, int64_t read, int64_t written);
 

@@ -66,11 +66,12 @@ namespace
         {"p99", Fold::Max},        {"queries", Fold::Sum},      {"queryFailed", Fold::Sum},  {"queryMs", Fold::Average}, {"cpu", Fold::Average},
         {"memory", Fold::Max},     {"fds", Fold::Max},          {"threads", Fold::Max},      {"disk", Fold::Max},        {"connections", Fold::Max},
         {"rooms", Fold::Max},      {"roomPlayers", Fold::Max},  {"ticks", Fold::Sum},        {"lateTicks", Fold::Sum},   {"tickP95", Fold::Max},
-        {"runs", Fold::Sum},       {"runErrors", Fold::Sum}};
+        {"runs", Fold::Sum},       {"runErrors", Fold::Sum},    {"roomSent", Fold::Sum},     {"roomReceived", Fold::Sum}};
 
     const std::vector<std::pair<std::string, Fold>> kGameKeys = {
         {"calls", Fold::Sum}, {"refused", Fold::Sum},     {"errors", Fold::Sum},      {"runs", Fold::Sum},        {"ticks", Fold::Sum},       {"lateTicks", Fold::Sum},
-        {"read", Fold::Sum},  {"written", Fold::Sum},     {"connections", Fold::Max}, {"rooms", Fold::Max},       {"roomPlayers", Fold::Max}};
+        {"read", Fold::Sum},  {"written", Fold::Sum},     {"connections", Fold::Max}, {"rooms", Fold::Max},       {"roomPlayers", Fold::Max},
+        {"roomSent", Fold::Sum}, {"roomReceived", Fold::Sum}};
 
     // Counts of times in buckets, the same bounds as the histogram of Prometheus
     struct Histogram
@@ -141,6 +142,8 @@ namespace
         int64_t late_ticks = 0;
         int64_t read = 0;
         int64_t written = 0;
+        int64_t room_sent = 0; // To the players of its rooms, wherever they run
+        int64_t room_received = 0;
     };
 
     // Counts since the start, Prometheus wants them so; a minute is the difference to the last one
@@ -156,6 +159,8 @@ namespace
     std::atomic<uint64_t> late_ticks{0};
     std::atomic<uint64_t> runs{0};
     std::atomic<uint64_t> run_errors{0};
+    std::atomic<uint64_t> room_sent{0}; // Of the rooms here, added each minute when the rooms give their counts
+    std::atomic<uint64_t> room_received{0};
 
     std::mutex games_mutex;
     std::unordered_map<std::string, GameCounts> games;
@@ -306,7 +311,7 @@ namespace
         return std::round(value * 100) / 100;
     }
 
-    json server_point(Last &last, const std::unordered_map<std::string, Live> &live)
+    json server_point(Last &last, const std::unordered_map<std::string, Live> &live, const ansekai::rooms::Bytes &room_bytes)
     {
         auto steady = std::chrono::steady_clock::now();
         auto request_buckets = request_times.read();
@@ -349,7 +354,9 @@ namespace
                       {"lateTicks", difference(late_ticks.load(), last.late_ticks)},
                       {"tickP95", quantile(tick_minute, 0.95)},
                       {"runs", difference(runs.load(), last.runs)},
-                      {"runErrors", difference(run_errors.load(), last.run_errors)}};
+                      {"runErrors", difference(run_errors.load(), last.run_errors)},
+                      {"roomSent", room_bytes.sent},
+                      {"roomReceived", room_bytes.received}};
 
         last.request_buckets = request_buckets;
         last.tick_buckets = tick_buckets;
@@ -368,11 +375,25 @@ namespace
     void take(Last &last, Clock::time_point at)
     {
         auto live = live_games();
-        json point = server_point(last, live);
+        auto room_bytes = ansekai::rooms::take_bytes();
+        json point = server_point(last, live, room_bytes);
         std::unordered_map<std::string, GameCounts> counted;
+
+        room_sent += static_cast<uint64_t>(room_bytes.sent);
+        room_received += static_cast<uint64_t>(room_bytes.received);
 
         {
             std::scoped_lock lock(games_mutex);
+
+            for (const auto &[game_id, both] : room_bytes.games)
+            {
+                if (games.size() < kMaxGames || games.contains(game_id))
+                {
+                    games[game_id].room_sent += both.sent;
+                    games[game_id].room_received += both.received;
+                }
+            }
+
             counted.swap(games);
         }
 
@@ -388,9 +409,10 @@ namespace
 
         for (const auto &[game_id, counts] : counted)
         {
-            game_points[game_id] = {{"calls", counts.calls}, {"refused", counts.refused}, {"errors", counts.errors}, {"runs", counts.runs},
-                                    {"ticks", counts.ticks}, {"lateTicks", counts.late_ticks}, {"read", counts.read}, {"written", counts.written},
-                                    {"connections", 0},      {"rooms", 0},                   {"roomPlayers", 0}};
+            game_points[game_id] = {{"calls", counts.calls},         {"refused", counts.refused}, {"errors", counts.errors}, {"runs", counts.runs},
+                                    {"ticks", counts.ticks},         {"lateTicks", counts.late_ticks}, {"read", counts.read}, {"written", counts.written},
+                                    {"connections", 0},              {"rooms", 0},                   {"roomPlayers", 0},
+                                    {"roomSent", counts.room_sent}, {"roomReceived", counts.room_received}};
         }
 
         // Rooms of the games here that run on other servers, as their last beats told; only the game counts them, they aren't this server's
@@ -410,7 +432,8 @@ namespace
 
             if (game_point.is_null())
             {
-                game_point = {{"calls", 0}, {"refused", 0}, {"errors", 0}, {"runs", 0}, {"ticks", 0}, {"lateTicks", 0}, {"read", 0}, {"written", 0}};
+                game_point = {{"calls", 0}, {"refused", 0}, {"errors", 0}, {"runs", 0}, {"ticks", 0}, {"lateTicks", 0}, {"read", 0}, {"written", 0},
+                              {"roomSent", 0}, {"roomReceived", 0}};
             }
 
             game_point["connections"] = game.connections;
@@ -656,6 +679,8 @@ namespace
         counter("ansekai_late_ticks_total", "Steps that took longer than the time they had", late_ticks.load());
         counter("ansekai_plugin_runs_total", "Runs of plugins", runs.load());
         counter("ansekai_plugin_failures_total", "Runs of plugins that crashed or ran out of time or memory", run_errors.load());
+        counter("ansekai_room_sent_bytes_total", "Bytes the rooms here sent to their players, added every minute", room_sent.load());
+        counter("ansekai_room_received_bytes_total", "Bytes the players sent to the rooms here, added every minute", room_received.load());
         gauge("ansekai_connections", "Live connections of game clients", ansekai::realtime::hub().open());
         gauge("ansekai_rooms", "Rooms open on this server", total.rooms);
         gauge("ansekai_room_players", "Players in the rooms of this server", total.room_players);
@@ -848,6 +873,18 @@ void ansekai::metrics::remote_ticks(const std::string &game_id, int64_t ticks_ru
         counts.ticks += ticks_run;
         counts.late_ticks += late;
         counts.errors += failed;
+    });
+}
+
+/**
+ * Bytes of the players of a room of this game on another server
+ */
+void ansekai::metrics::remote_room_bytes(const std::string &game_id, int64_t sent, int64_t received)
+{
+    count_game(game_id, [sent, received](GameCounts &counts)
+    {
+        counts.room_sent += sent;
+        counts.room_received += received;
     });
 }
 

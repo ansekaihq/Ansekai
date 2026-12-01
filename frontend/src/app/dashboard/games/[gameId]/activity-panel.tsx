@@ -80,9 +80,13 @@ export function ActivityPanel({ gameId }: { gameId: string }) {
           { key: "rooms", label: "Rooms", slot: 1 },
           { key: "roomPlayers", label: "Players in rooms", slot: 2 },
         ], amount)}
-        {chart(`Traffic ${per}`, [
-          { key: "read", label: "To players", slot: 1 },
+        {chart(`Data traffic ${per}`, [
+          { key: "read", label: "Read", slot: 1 },
           { key: "written", label: "Written", slot: 2 },
+        ], bytes)}
+        {chart(`Room traffic ${per}`, [
+          { key: "roomSent", label: "To players", slot: 1 },
+          { key: "roomReceived", label: "From players", slot: 2 },
         ], bytes)}
         {chart(`Late ticks ${per}`, [{ key: "lateTicks", label: "Late ticks", slot: "one" }], amount)}
         {chart(`Plugin runs ${per}`, [{ key: "runs", label: "Plugin runs", slot: "one" }], amount)}

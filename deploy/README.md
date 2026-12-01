@@ -114,7 +114,7 @@ A node tells the main, the main tells the admins. A server that is down can't sa
 
 ## Graphs
 
-The **Observe** page of the admin side draws what each server did: requests and errors, response time, live connections, rooms and late ticks, CPU, memory, the database and the disk. A point every minute stays for two days, a point every hour for three months; every server keeps its own and the main asks them. The owner of a game sees its calls, players, rooms and traffic on the Home page of the game.
+The **Observe** page of the admin side draws what each server did: requests and errors, response time, live connections, rooms, the bytes of their players and late ticks, CPU, memory, the database and the disk. A point every minute stays for two days, a point every hour for three months; every server keeps its own and the main asks them. The owner of a game sees its calls, players, rooms and traffic on the Home page of the game, rooms that run on other servers included: their beats bring their numbers to the home of the game.
 
 The same numbers go to Prometheus at `/metrics`. On the server itself:
 

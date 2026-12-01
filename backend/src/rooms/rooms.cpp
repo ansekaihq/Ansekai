@@ -180,6 +180,30 @@ namespace
         std::atomic<int64_t> beat_cpu_micros{0};
         std::atomic<int64_t> beat_byte_seconds{0};
         std::atomic<int64_t> beat_late{0}; // Ticks that took longer than their time, for the graphs of the game on its home
+        std::atomic<int64_t> beat_sent{0};     // Bytes to and from the players of a room of a game of another server, its beat tells the home
+        std::atomic<int64_t> beat_received{0};
+        std::atomic<int64_t> sent_bytes{0};     // The same of every room here, the graphs of this server take them each minute
+        std::atomic<int64_t> received_bytes{0};
+
+        // Bytes of the players, both ways
+        void count_bytes(int64_t sent, int64_t received)
+        {
+            sent_bytes += sent;
+            received_bytes += received;
+
+            if (remote_room)
+            {
+                beat_sent += sent;
+                beat_received += received;
+            }
+        }
+
+        // Send to one player and count it
+        void deliver(const std::shared_ptr<Channel> &channel, bool binary, const std::string &data)
+        {
+            binary ? channel->send_binary(data) : channel->send(data);
+            count_bytes(static_cast<int64_t>(data.size()), 0);
+        }
         std::vector<ansekai::logs::Line> beat_logs; // Under the mutex
         std::atomic<int64_t> waited_calls{0};       // Calls of the code that waited for the home since the last beat
         std::atomic<int64_t> waited_micros{0};
@@ -267,7 +291,7 @@ namespace
 
             if (channel)
             {
-                binary ? channel->send_binary(event_bytes("room.message", json::parse(text))) : channel->send(R"({"event":"room.message","data":)" + text + "}");
+                deliver(channel, binary, binary ? event_bytes("room.message", json::parse(text)) : R"({"event":"room.message","data":)" + text + "}");
             }
 
             return channel != nullptr;
@@ -283,12 +307,12 @@ namespace
                 if (binary)
                 {
                     bytes = bytes.empty() ? event_bytes("room.message", json::parse(text)) : bytes;
-                    channel->send_binary(bytes);
+                    deliver(channel, true, bytes);
                 }
                 else
                 {
                     json_text = json_text.empty() ? R"({"event":"room.message","data":)" + text + "}" : json_text;
-                    channel->send(json_text);
+                    deliver(channel, false, json_text);
                 }
             }
         }
@@ -317,7 +341,7 @@ namespace
 
             if (channel)
             {
-                binary ? channel->send_binary(event_bytes("room.kicked", nullptr)) : channel->send(R"({"event":"room.kicked"})");
+                deliver(channel, binary, binary ? event_bytes("room.kicked", nullptr) : R"({"event":"room.kicked"})");
             }
 
             drop_sessions(id, {player});
@@ -416,7 +440,7 @@ namespace
 
             for (const auto &[channel, binary, packet] : sends)
             {
-                binary ? channel->send_binary(packet) : channel->send(packet);
+                deliver(channel, binary, packet);
             }
         }
 
@@ -462,7 +486,7 @@ namespace
 
             for (const auto &[channel, binary, message] : sends)
             {
-                binary ? channel->send_binary(message) : channel->send(message);
+                deliver(channel, binary, message);
             }
         }
 
@@ -946,7 +970,7 @@ namespace
 
         for (const auto &[channel, binary] : room->targets())
         {
-            binary ? channel->send_binary(bytes) : channel->send(text);
+            room->deliver(channel, binary, binary ? bytes : text);
         }
 
         drop_sessions(room->id, room->room_players());
@@ -982,7 +1006,7 @@ namespace
 
             end["usage"] = {{"ticks", room->beat_ticks.exchange(0)}, {"errors", room->beat_errors.exchange(0)}, {"micros", room->beat_micros.exchange(0)},
                             {"cpuMicros", room->beat_cpu_micros.exchange(0)}, {"byteSeconds", room->beat_byte_seconds.exchange(0)},
-                            {"late", room->beat_late.exchange(0)}};
+                            {"late", room->beat_late.exchange(0)}, {"sent", room->beat_sent.exchange(0)}, {"received", room->beat_received.exchange(0)}};
 
             std::scoped_lock lock(ends_mutex);
 
@@ -1527,7 +1551,7 @@ std::map<std::string, json> ansekai::rooms::collect_beats()
                       {"players", room->room_players().size()},
                       {"usage", {{"ticks", room->beat_ticks.exchange(0)}, {"errors", room->beat_errors.exchange(0)}, {"micros", room->beat_micros.exchange(0)},
                                  {"cpuMicros", room->beat_cpu_micros.exchange(0)}, {"byteSeconds", room->beat_byte_seconds.exchange(0)},
-                                 {"late", room->beat_late.exchange(0)}}},
+                                 {"late", room->beat_late.exchange(0)}, {"sent", room->beat_sent.exchange(0)}, {"received", room->beat_received.exchange(0)}}},
                       {"logs", json::array()}};
 
         {
@@ -1573,6 +1597,8 @@ void ansekai::rooms::return_beat(const std::string &home, const json &beat)
             room->beat_cpu_micros += usage.value("cpuMicros", int64_t(0));
             room->beat_byte_seconds += usage.value("byteSeconds", int64_t(0));
             room->beat_late += usage.value("late", int64_t(0));
+            room->beat_sent += usage.value("sent", int64_t(0));
+            room->beat_received += usage.value("received", int64_t(0));
         }
     }
 
@@ -1687,6 +1713,32 @@ std::vector<ansekai::rooms::Summary> ansekai::rooms::open_rooms(const std::strin
     }
 
     return rooms;
+}
+
+/**
+ * Bytes of the players of the rooms here since the last call
+ */
+ansekai::rooms::Bytes ansekai::rooms::take_bytes()
+{
+    Bytes taken;
+
+    for (const auto &room : host().all())
+    {
+        int64_t sent = room->sent_bytes.exchange(0);
+        int64_t received = room->received_bytes.exchange(0);
+
+        taken.sent += sent;
+        taken.received += received;
+
+        // A room of a game of another server tells its home with the beat
+        if (!room->remote_room)
+        {
+            taken.games[room->game_id].sent += sent;
+            taken.games[room->game_id].received += received;
+        }
+    }
+
+    return taken;
 }
 
 /**
@@ -1840,17 +1892,29 @@ namespace
     }
 
     // A message of a player that throws loses only its answer, the throw would end the thread of its connection or the whole server
-    template <typename Run> std::string guarded(const std::string &socket_game, Run run)
+    template <typename Run> std::string guarded(const std::string &socket_game, std::size_t size, Run run)
     {
+        std::string reply;
+
         try
         {
-            return run();
+            reply = run();
         }
         catch (const std::exception &error)
         {
             std::cerr << "a message of a player in " << socket_game << " failed: " << error.what() << std::endl;
-            return "";
         }
+
+        // What came from the player and the answer that goes back to it
+        if (auto target = socket_target(socket_game))
+        {
+            if (auto room = host().find(target->first))
+            {
+                room->count_bytes(static_cast<int64_t>(reply.size()), static_cast<int64_t>(size));
+            }
+        }
+
+        return reply;
     }
 
     // What a player says to its room, the same on every connection: hello, message or leave
@@ -2017,7 +2081,7 @@ namespace
  */
 std::string ansekai::rooms::socket_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message, bool binary)
 {
-    return guarded(socket_game, [&]
+    return guarded(socket_game, message.size(), [&]
     {
         if (binary)
         {
@@ -2038,7 +2102,7 @@ std::string ansekai::rooms::socket_message(const std::string &socket_game, const
  */
 std::string ansekai::rooms::session_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
 {
-    return guarded(socket_game, [&] { return binary_answer(socket_game, channel, message, true); });
+    return guarded(socket_game, message.size(), [&] { return binary_answer(socket_game, channel, message, true); });
 }
 
 /**
@@ -2046,7 +2110,7 @@ std::string ansekai::rooms::session_message(const std::string &socket_game, cons
  */
 std::string ansekai::rooms::link_message(const std::string &socket_game, const std::shared_ptr<Channel> &channel, std::string_view message)
 {
-    return guarded(socket_game, [&]
+    return guarded(socket_game, message.size(), [&]
     {
         // JSON starts with a brace, the binary format with a byte from 0x80
         if (!message.empty() && static_cast<uint8_t>(message.front()) >= 0x80)

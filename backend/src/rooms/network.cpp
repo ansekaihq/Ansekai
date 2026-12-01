@@ -544,6 +544,7 @@ namespace
                                               usage.value("cpuMicros", int64_t(0)));
             ansekai::usage::meter().add_loop_memory(game, usage.value("byteSeconds", int64_t(0)));
             ansekai::metrics::remote_ticks(game, usage.value("ticks", int64_t(0)), usage.value("late", int64_t(0)), usage.value("errors", int64_t(0)));
+            ansekai::metrics::remote_room_bytes(game, usage.value("sent", int64_t(0)), usage.value("received", int64_t(0)));
 
             for (const json &line : entry.value("logs", json::array()))
             {

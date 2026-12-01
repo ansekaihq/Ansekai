@@ -509,6 +509,8 @@ end)
 
     wait_for(lambda: any(point.get("rooms", 0) >= 1 and point.get("roomPlayers", 0) >= 1 for point in graphs()), "the graphs of the game count its room on the node", 10)
     wait_for(lambda: sum(point.get("ticks", 0) for point in graphs()) >= 10, "and the ticks its beats told", 10)
+    wait_for(lambda: sum(point.get("roomSent", 0) for point in graphs()) > 0 and sum(point.get("roomReceived", 0) for point in graphs()) > 0,
+             "and the bytes of its players", 10)
     check(main_sql(f"SELECT node FROM data_leases WHERE player_id = '{alice_id}'") != "", "the node holds the data of alice")
     first = steps()
     time.sleep(0.3)

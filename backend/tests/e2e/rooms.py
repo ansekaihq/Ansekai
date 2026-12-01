@@ -212,6 +212,14 @@ end)
     check(event(first, "room.message")["data"] == {"score": 5}, "the room answers one player")
     check(say(first, "message", "x" * 13000)["status"] == 400, "messages have a size")
 
+    # The bytes of the room both ways are on the graphs of the game
+    def room_bytes():
+        status, _, text = call("GET", f"/api/game/metrics?id={game_id}&range=1h", cookie=owner)
+        points = json.loads(text).get("points", []) if status == 200 else []
+        return sum(point.get("roomSent", 0) for point in points), sum(point.get("roomReceived", 0) for point in points)
+
+    wait_for(lambda: all(value > 0 for value in room_bytes()), "the graphs of the game count the bytes of its room both ways")
+
     current = json.loads(call("POST", "/api/rooms/current", {}, extra=alice)[2])
     check(current["room"] is None, "a room from the panel isn't sent to anyone")
 

@@ -85,6 +85,22 @@ namespace ansekai::rooms
 
     std::map<std::string, Count> counts_here();
 
+    // Bytes the rooms here sent to their players and got from them since the last call: all of them, and by game of the rooms of games of this server
+    struct Bytes
+    {
+        struct Both
+        {
+            int64_t sent = 0;
+            int64_t received = 0;
+        };
+
+        int64_t sent = 0;
+        int64_t received = 0;
+        std::map<std::string, Both> games;
+    };
+
+    Bytes take_bytes();
+
     // End every room of a game, for a game that was deleted or whose account is held
     void stop_game(const std::string &game_id);
 

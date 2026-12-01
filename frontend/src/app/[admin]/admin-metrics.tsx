@@ -105,6 +105,10 @@ export function AdminMetrics({ adminPath, words, language }: { adminPath: string
           { key: "rooms", label: words.metricsRooms, slot: 1 },
           { key: "roomPlayers", label: words.metricsRoomPlayers, slot: 2 },
         ], amount)}
+        {chart(`${words.metricsRoomTraffic} ${per}`, [
+          { key: "roomSent", label: words.metricsRoomSent, slot: 1 },
+          { key: "roomReceived", label: words.metricsRoomReceived, slot: 2 },
+        ], bytes)}
         {chart(`${words.metricsLateTicks} ${per}`, [{ key: "lateTicks", label: words.metricsLateTicks, slot: "one" }], amount)}
         {chart(words.metricsTickTime, [{ key: "tickP95", label: "p95", slot: "one" }], milliseconds)}
         {chart(words.metricsCpu, [{ key: "cpu", label: words.metricsCpu, slot: "one" }], percent)}
