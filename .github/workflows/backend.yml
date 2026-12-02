@@ -134,7 +134,7 @@ jobs:
 
       - name: Keep what was found
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-findings
           path: findings/
@@ -189,7 +189,7 @@ jobs:
 
       - name: Keep what was found
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.mode }}-findings
           path: findings/
