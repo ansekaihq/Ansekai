@@ -1,45 +1,15 @@
-# The SDKs on every platform: the native SDK with its test that needs no server, and the CLI
-# The plugin for Godot is built in its own repository, Ansekai-Godot
+# The CLI; the native SDK, the Web SDK and the plugin for Godot are built in their own repositories: Ansekai-Native, Ansekai-Web, Ansekai-Godot
 
 name: SDKs
 
 on:
   push:
-    paths: ["SDKs/**", ".github/workflows/sdks.yml"]
+    paths: ["SDKs/cli/**", ".github/workflows/sdks.yml"]
   pull_request:
-    paths: ["SDKs/**", ".github/workflows/sdks.yml"]
+    paths: ["SDKs/cli/**", ".github/workflows/sdks.yml"]
   workflow_dispatch:
 
 jobs:
-  native:
-    name: Native SDK, ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux x86_64, os: ubuntu-24.04 }
-          - { name: Linux arm64, os: ubuntu-24.04-arm }
-          - { name: Windows x86_64, os: windows-2025 }
-          - { name: macOS, os: macos-15 }
-    steps:
-      - uses: actions/checkout@v4
-
-      # Four files at a time, make without a number starts every file at once and the runner runs out of processes
-      - name: Build
-        shell: bash
-        run: |
-          cmake -S SDKs/native -B build/native -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Windows' && '-A x64' || '' }} ${{ runner.os == 'macOS' && '-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"' || '' }}
-          cmake --build build/native --config Release --parallel 4
-
-      # The timeline needs no server, the end to end tests of the backend run the rest against a real one
-      - name: Test the timeline
-        shell: bash
-        run: |
-          test=$(find build/native -name "ansekai_timeline" -type f -o -name "ansekai_timeline.exe" -type f | head -1)
-          "$test"
-
   cli:
     name: CLI
     runs-on: ubuntu-24.04

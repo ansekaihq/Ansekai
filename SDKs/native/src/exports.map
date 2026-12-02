@@ -1,7 +1,0 @@
-/* Only the C API leaves the library, the Mbed TLS inside can't meet the one of an engine like Godot */
-{
-    global:
-        ansekai_*;
-    local:
-        *;
-};

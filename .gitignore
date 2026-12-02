@@ -4,7 +4,8 @@ me
 .vscode
 .env
 
-# The plugin for Godot and the Web SDK are repositories of their own (Ansekai-Godot, Ansekai-Web), a checkout of each sits here like on the
-# machine of a developer
+# The native SDK, the plugin for Godot and the Web SDK are repositories of their own (Ansekai-Native, Ansekai-Godot, Ansekai-Web), a
+# checkout of each sits here like on the machine of a developer
+SDKs/native/
 SDKs/godot/
 SDKs/web/

@@ -4,6 +4,9 @@ Game backend with a web panel.
 
 - `backend`: C++ server on [Tsunagi](https://github.com/ansekaihq/Tsunagi)
 - `frontend`: Next.js panel
+- `SDKs/cli`: the CLI that pushes Luau from a repository
+
+The SDKs have repositories of their own: [Ansekai-Native](https://github.com/ansekaihq/Ansekai-Native), [Ansekai-Web](https://github.com/ansekaihq/Ansekai-Web) and [Ansekai-Godot](https://github.com/ansekaihq/Ansekai-Godot). The end to end tests play them from `SDKs/native`, `SDKs/web` and `SDKs/godot` when they are cloned there.
 
 Tsunagi and Kura must be next to this repository, or `TSUNAGI_DIR` and `KURA_DIR` must point to them. Kura keeps the files of the Storage module, in `backend/storage` unless `ANSEKAI_STORAGE_PATH` names another folder, and the disk part of the Cache in `backend/cache` unless `ANSEKAI_CACHE_PATH` does.
 

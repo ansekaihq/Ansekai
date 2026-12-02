@@ -64,6 +64,12 @@ jobs:
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
+      # The native SDK is public, the plugin for Godot builds on it from SDKs/native
+      - uses: actions/checkout@v4
+        with:
+          repository: ansekaihq/Ansekai-Native
+          path: Ansekai/SDKs/native
+
       # The plugin for Godot sits in SDKs/godot as on the machine of a developer, a Godot without a screen plays it against the server
       - uses: actions/checkout@v4
         with:
