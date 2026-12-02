@@ -33,10 +33,12 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      # The types of the routes, PageProps among them, come from Next and live in .next, which a fresh checkout doesn't have
       - name: Types and lint
         working-directory: frontend
         run: |
           npm ci --no-audit --no-fund
+          npx next typegen
           npx tsc --noEmit -p .
           npx eslint .
 
