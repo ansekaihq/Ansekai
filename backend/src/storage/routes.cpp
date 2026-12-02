@@ -56,6 +56,22 @@ constexpr int64_t kMaxSettingFileSize = 5ll * 1000 * 1000 * 1000;
 
 namespace
 {
+    // What a failed write of a file tells the client: too large, a disk out of space, or something else of the disk
+    Response write_failure(kura::Error error)
+    {
+        if (error == kura::Error::TooLarge)
+        {
+            return error_response(413, "file_too_large");
+        }
+
+        if (ansekai::storage::disk_full())
+        {
+            return error_response(507, "disk_full");
+        }
+
+        return error_response(500, "storage_failed");
+    }
+
     // An answer to a game client says where its module wants it and where the bytes of its files go
     Response named(Response response, const GameAccess &access)
     {
@@ -377,7 +393,7 @@ namespace
                            {
                 if (!written)
                 {
-                    self->failure_ = error_response(written.error() == kura::Error::TooLarge ? 413 : 500, written.error() == kura::Error::TooLarge ? "file_too_large" : "storage_failed");
+                    self->failure_ = write_failure(written.error());
                 }
 
                 done(written.has_value()); });
@@ -397,7 +413,7 @@ namespace
                             {
                 if (!info)
                 {
-                    answer(ansekai::players::client_cors(error_response(500, "storage_failed")));
+                    answer(ansekai::players::client_cors(write_failure(info.error())));
                     return;
                 }
 
@@ -427,7 +443,7 @@ namespace
 
             if (!writer)
             {
-                failure_ = error_response(500, "storage_failed");
+                failure_ = write_failure(writer.error());
                 return false;
             }
 
@@ -783,6 +799,12 @@ namespace
         if (static_cast<int64_t>(body_size) > ansekai::storage::max_file_size(database, caller->game_id, caller->settings))
         {
             return refuse(error_response(413, "file_too_large"));
+        }
+
+        // The disk is never filled to the last byte, the store needs the rest for its log
+        if (!ansekai::storage::has_room(body_size))
+        {
+            return refuse(error_response(507, "disk_full"));
         }
 
         // A look before the bytes come, the commit checks again inside its transaction

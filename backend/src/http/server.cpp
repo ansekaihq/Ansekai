@@ -509,6 +509,33 @@ namespace
 
                 found->second.feeding = false;
 
+                // The handler took no more, like a disk that filled up: the answer goes now and the rest of the body is read to the bin,
+                // a client that is still sending would otherwise meet a reset before it reads the answer
+                if (!more && found->second.body_left > 0 && found->second.body_left <= kMaxDiscard)
+                {
+                    found->second.feeding = true;
+                    found->second.exchange->finish([&worker, id](Response response)
+                    {
+                        auto refused = worker.connections.find(id);
+
+                        if (refused == worker.connections.end())
+                        {
+                            return;
+                        }
+
+                        refused->second.feeding = false;
+                        refused->second.exchange.reset();
+                        refused->second.draining = true;
+
+                        if (send_bytes(worker, id, ansekai::http::response_head(response, false)) && send_bytes(worker, id, response.body))
+                        {
+                            drain_body(worker, id);
+                        }
+                    });
+
+                    return;
+                }
+
                 // The rest of the body can't be read, the answer closes the connection
                 if (!more)
                 {

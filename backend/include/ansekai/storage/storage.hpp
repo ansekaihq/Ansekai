@@ -96,6 +96,12 @@ namespace ansekai::storage
     // Get the store of the files
     kura::Store &store();
 
+    // Is the disk of the files nearly out of space, a write that failed with an error of the disk did so for this when it is
+    bool disk_full();
+
+    // Do the bytes fit on the disk of the files and leave its reserve free: a store whose log can't be written stops taking anything
+    bool has_room(uint64_t bytes);
+
     // Is the text a known access name
     bool known_access(std::string_view access);
 

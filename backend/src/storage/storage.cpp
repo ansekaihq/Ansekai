@@ -15,6 +15,7 @@
 #include <openssl/hmac.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -48,6 +49,8 @@ constexpr int kSweepBatch = 200;
 constexpr int kCompactEvery = 120; // Sweeps, a sweep runs every few seconds
 constexpr double kCompactBelow = 0.5; // A segment with less live bytes than this is rewritten
 constexpr std::size_t kMaxContentTypeSize = 127;
+constexpr std::uintmax_t kMaxReserve = 512ull * 1024 * 1024; // Space uploads leave free: the log of the store and a compaction need it
+constexpr std::uintmax_t kReserveShare = 20;                   // A small disk keeps a twentieth of itself instead
 
 #define ANSEKAI_FILE_COLUMNS "id, game_id, COALESCE(owner_id::text, ''), name, content_type, size, etag, access, folder, object, " \
                              "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), " \
@@ -56,6 +59,7 @@ constexpr std::size_t kMaxContentTypeSize = 127;
 namespace
 {
     std::shared_ptr<kura::Store> opened_store;
+    std::string opened_path;
 
     File file_from(const Row &row)
     {
@@ -115,6 +119,34 @@ void ansekai::storage::open(const std::string &path)
     }
 
     opened_store = std::move(*store);
+    opened_path = path;
+}
+
+/**
+ * Is the disk of the files nearly out of space
+ */
+bool ansekai::storage::disk_full()
+{
+    return !has_room(0);
+}
+
+/**
+ * Do the bytes fit on the disk of the files and leave the reserve free
+ */
+bool ansekai::storage::has_room(uint64_t bytes)
+{
+    std::error_code error;
+    auto space = std::filesystem::space(opened_path, error);
+
+    // A disk that can't be asked isn't refused, the write tells
+    if (error)
+    {
+        return true;
+    }
+
+    std::uintmax_t reserve = std::min(kMaxReserve, space.capacity / kReserveShare);
+
+    return space.available >= reserve && space.available - reserve >= bytes;
 }
 
 /**
