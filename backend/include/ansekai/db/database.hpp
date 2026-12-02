@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -7,6 +8,7 @@
 #include <vector>
 
 struct pg_conn;
+struct pg_result;
 
 namespace ansekai::db
 {
@@ -20,6 +22,9 @@ namespace ansekai::db
 
         // Did a UNIQUE constraint refuse the row
         bool unique_violation() const;
+
+        // Is PostgreSQL away or not answering, rather than the statement wrong
+        bool unavailable() const;
 
     private:
         std::string state_;
@@ -43,16 +48,24 @@ namespace ansekai::db
         Database &operator=(const Database &) = delete;
 
         // Run a statement, $1 and the others come from the values so they can't change the SQL
-        Rows query(std::string_view sql, const std::vector<Value> &values = {});
+        // It gives up after the timeout, zero is the one of configure()
+        Rows query(std::string_view sql, const std::vector<Value> &values = {}, std::chrono::milliseconds timeout = {});
 
         // Run many statements without values
-        void execute(std::string_view sql);
+        void execute(std::string_view sql, std::chrono::milliseconds timeout = {});
+
+        // Is the connection still good, one that PostgreSQL closed while it sat idle is found here before a statement fails on it
+        bool alive();
 
         // Transactions that are open now, one inside another becomes a savepoint
         int transaction_depth = 0;
 
     private:
+        // Wait for the results of what was sent
+        std::vector<pg_result *> results(std::chrono::milliseconds timeout);
+
         pg_conn *connection_;
+        bool broken_ = false;
     };
 
     // Everything until commit() happens at once, leaving the scope without it undoes the work
@@ -78,8 +91,8 @@ namespace ansekai::db
         bool finished_ = false;
     };
 
-    // Set the address that thread_connection() uses
-    void configure(std::string url);
+    // Set the address that thread_connection() uses and how long a query may take
+    void configure(std::string url, std::chrono::milliseconds timeout);
 
     // Get the connection of this thread, it connects again if the old one is broken
     Database &thread_connection();

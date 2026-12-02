@@ -8,6 +8,7 @@ namespace ansekai::core
     struct Config
     {
         std::string database_url;
+        int database_timeout_seconds = 30; // A query that takes longer gives up, a database that hangs can't hold the workers for ever
         std::string address;
         uint16_t port;
         std::string public_url;

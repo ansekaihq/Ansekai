@@ -30,8 +30,11 @@ namespace ansekai::scylla
     // Does .env name a cluster at all
     bool enabled();
 
-    // Is the schema in place and the session open, the driver reconnects by itself after this
+    // Is the schema in place and did the last statement get an answer, the driver reconnects by itself after this
     bool connected();
+
+    // Ask the cluster something small so connected() knows again, it blocks up to the timeout of a statement
+    bool probe();
 
     // Run a statement with a quorum of the local datacenter, empty means that the cluster didn't answer in time
     // It blocks, so it never runs on a network thread

@@ -54,6 +54,7 @@ using ansekai::http::Request;
 using ansekai::http::Response;
 
 constexpr std::chrono::seconds kTickPeriod(5);
+constexpr int kLastWriteTries = 4; // The writes at the stop, each a second apart
 
 // A build with a sanitizer has it, a normal build leaves it out
 extern "C" int __lsan_do_recoverable_leak_check() __attribute__((weak));
@@ -91,7 +92,7 @@ int main()
         // systemd restarts the server when it hangs, from the start so slow migrations count as starting
         std::jthread watchdog_thread([&config](std::stop_token stop) { ansekai::core::watchdog::run(stop, config); });
 
-        ansekai::db::configure(config.database_url);
+        ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
         ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations");
         ansekai::site::load(ansekai::db::thread_connection());
         ansekai::network::start(ansekai::db::thread_connection(), config);
@@ -352,13 +353,29 @@ int main()
             ticker_thread.request_stop();
             ticker_thread.join();
 
-            try
+            // What waits goes back when a write fails, a database that blinked a moment ago gets a few more tries
+            for (int attempt = 1;; attempt++)
             {
-                write_waiting();
-            }
-            catch (const std::exception &error)
-            {
-                std::cerr << "the last write failed: " << error.what() << std::endl;
+                try
+                {
+                    write_waiting();
+                    break;
+                }
+                catch (const ansekai::db::DatabaseError &error)
+                {
+                    if (!error.unavailable() || attempt == kLastWriteTries)
+                    {
+                        std::cerr << "the last write failed: " << error.what() << std::endl;
+                        break;
+                    }
+
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "the last write failed: " << error.what() << std::endl;
+                    break;
+                }
             }
 
             // Rooms of games on other servers send their last changes and give the data of their players back

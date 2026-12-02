@@ -1,4 +1,5 @@
 #include "ansekai/http/router.hpp"
+#include "ansekai/db/database.hpp"
 
 #include <exception>
 #include <iostream>
@@ -70,6 +71,17 @@ Response Router::handle(const Request &request) const
             }
 
             return route->handler(request);
+        }
+        catch (const ansekai::db::DatabaseError &error)
+        {
+            // PostgreSQL away or hung is no bug of the handler, the client may try again
+            if (error.unavailable())
+            {
+                return error_response(503, "database_unavailable");
+            }
+
+            std::cerr << request.method << " " << request.path << " failed: " << error.what() << std::endl;
+            return error_response(500, "internal_error");
         }
         catch (const std::exception &error)
         {

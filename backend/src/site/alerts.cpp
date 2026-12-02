@@ -137,17 +137,26 @@ namespace
         std::string site = ansekai::site::settings()->node_name;
         std::string text = state + ": " + title + (detail.empty() ? "" : "\n" + detail) + (site.empty() ? "" : "\n" + site);
 
+        // Mails wait in PostgreSQL, a database that is away keeps them back but not Telegram and Discord
         if (set.value("email", true))
         {
-            auto &database = ansekai::db::thread_connection();
-            auto admins = database.query("SELECT id FROM users WHERE is_admin AND email IS NOT NULL AND email <> ''");
-
-            for (const auto &row : admins)
+            try
             {
-                ansekai::mail::send_to_user(database, *row[0], ansekai::mail::templates::kAlert, {{"state", state}, {"title", title}, {"detail", detail}});
-            }
+                auto &database = ansekai::db::thread_connection();
+                auto admins = database.query("SELECT id FROM users WHERE is_admin AND email IS NOT NULL AND email <> ''");
 
-            sent["email"] = !admins.empty();
+                for (const auto &row : admins)
+                {
+                    ansekai::mail::send_to_user(database, *row[0], ansekai::mail::templates::kAlert, {{"state", state}, {"title", title}, {"detail", detail}});
+                }
+
+                sent["email"] = !admins.empty();
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "the mail of an alert failed: " << error.what() << std::endl;
+                sent["email"] = false;
+            }
         }
 
         if (std::string token = set.value("telegramToken", ""); !token.empty() && !set.value("telegramChat", "").empty())
@@ -293,7 +302,8 @@ namespace
     {
         try
         {
-            ansekai::db::thread_connection().query("SELECT 1");
+            // Quicker than the timeout of other queries, systemd asks /api/health and waits only so long
+            ansekai::db::thread_connection().query("SELECT 1", {}, std::chrono::seconds(2));
             return true;
         }
         catch (const std::exception &)
@@ -333,7 +343,9 @@ namespace
         }
 
         // ScyllaDB of a network: a miss can be a moment, two in a row are a problem
-        scylla_misses = ansekai::scylla::enabled() && !ansekai::scylla::connected() ? scylla_misses + 1 : 0;
+        // Asked here too, a server that stopped writing to it while it was away would never see it come back
+        bool scylla_answers = !ansekai::scylla::enabled() || ansekai::scylla::probe();
+        scylla_misses = scylla_answers ? 0 : scylla_misses + 1;
 
         if (scylla_misses >= 2)
         {

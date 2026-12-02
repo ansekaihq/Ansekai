@@ -1,6 +1,7 @@
 #include "ansekai/db/migrations.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -18,12 +19,15 @@ constexpr const char *kCreateTable = "CREATE TABLE IF NOT EXISTS schema_migratio
 constexpr const char *kLock = "SELECT pg_advisory_lock(7262341)";
 constexpr const char *kUnlock = "SELECT pg_advisory_unlock(7262341)";
 
+// A migration may rewrite a big table and another server may hold the lock meanwhile, neither has the timeout of a request
+constexpr std::chrono::hours kMigrationTimeout(24);
+
 /**
  * Run the files that didn't run yet
  */
 void ansekai::db::run_migrations(Database &database, const std::string &folder)
 {
-    database.query(kLock);
+    database.query(kLock, {}, kMigrationTimeout);
     database.execute(kCreateTable);
 
     std::vector<std::filesystem::path> files;
@@ -56,9 +60,9 @@ void ansekai::db::run_migrations(Database &database, const std::string &folder)
 
         try
         {
-            database.execute(sql.str());
+            database.execute(sql.str(), kMigrationTimeout);
             database.query("INSERT INTO schema_migrations (name) VALUES ($1)", {name});
-            database.execute("COMMIT");
+            database.execute("COMMIT", kMigrationTimeout);
         }
         catch (...)
         {

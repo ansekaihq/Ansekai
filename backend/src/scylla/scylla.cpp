@@ -37,6 +37,7 @@ namespace
     CassSession *session = nullptr;
     std::atomic<bool> configured = false;
     std::atomic<bool> ready = false;
+    std::atomic<bool> answering = true; // The last statement got an answer, a timeout or no host says the cluster is away
 
     std::string error_of(CassFuture *future)
     {
@@ -54,15 +55,27 @@ namespace
         if (cass_future_wait_timed(future, kWaitMicros) == cass_false)
         {
             std::cerr << "scylla: " << what << " timed out" << std::endl;
+            answering = false;
             return false;
         }
 
-        if (cass_future_error_code(future) != CASS_OK)
+        CassError code = cass_future_error_code(future);
+
+        if (code != CASS_OK)
         {
             std::cerr << "scylla: " << what << " failed: " << error_of(future) << std::endl;
+
+            // A wrong statement is no outage, only what says the cluster isn't there
+            if (code == CASS_ERROR_LIB_NO_HOSTS_AVAILABLE || code == CASS_ERROR_LIB_REQUEST_TIMED_OUT || code == CASS_ERROR_SERVER_UNAVAILABLE ||
+                code == CASS_ERROR_SERVER_READ_TIMEOUT || code == CASS_ERROR_SERVER_WRITE_TIMEOUT || code == CASS_ERROR_SERVER_OVERLOADED)
+            {
+                answering = false;
+            }
+
             return false;
         }
 
+        answering = true;
         return true;
     }
 
@@ -240,7 +253,15 @@ bool ansekai::scylla::enabled()
  */
 bool ansekai::scylla::connected()
 {
-    return ready;
+    return ready && answering;
+}
+
+/**
+ * Ask the cluster something small, connected() follows the answer
+ */
+bool ansekai::scylla::probe()
+{
+    return query("SELECT now() FROM system.local").has_value();
 }
 
 /**
