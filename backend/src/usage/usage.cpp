@@ -252,6 +252,7 @@ namespace
             return error_response(404, "game_not_found");
         }
 
+        auto held = ansekai::usage::meter().hold_flush();
         const auto row = database.query("SELECT COALESCE(s.data_bytes, 0), COALESCE(s.realtime_bytes, 0), COALESCE(s.file_bytes, 0), u.plan, "
                                         "to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), COALESCE(p.errors, 0), COALESCE(p.micros, 0), "
                                         "COALESCE(l.errors, 0), COALESCE(l.micros, 0), COALESCE(f.upload_bytes, 0), " ANSEKAI_MONTH_COLUMNS " "
@@ -263,6 +264,7 @@ namespace
 
         const auto plan = *ansekai::auth::find_plan(*row[3]);
         Traffic pending = ansekai::usage::meter().pending(id);
+        held.unlock();
         Month game = month_from(row, 10, pending);
         Costs spent = costs_of(game, plan.included_runs);
 
@@ -476,8 +478,14 @@ Traffic Meter::pending(const std::string &game_id)
 /**
  * Move the counts to the database
  */
+std::unique_lock<std::mutex> Meter::hold_flush()
+{
+    return std::unique_lock(flush_mutex_);
+}
+
 void Meter::flush(Database &database)
 {
+    std::scoped_lock flushing(flush_mutex_);
     std::unordered_map<std::string, Traffic> games;
 
     {
@@ -491,6 +499,9 @@ void Meter::flush(Database &database)
     {
         try
         {
+            // The four counts of a game land together, a failure halfway would count the first ones again when they go back in line
+            ansekai::db::Transaction transaction(database);
+
             // A game that was deleted since has nobody left to pay, it must not hold up the others
             database.query("INSERT INTO realtime_usage (game_id, month, read_bytes, write_bytes) "
                            "SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $2::bigint, $3::bigint FROM games WHERE id = $1 "
@@ -519,6 +530,7 @@ void Meter::flush(Database &database)
                            "ON CONFLICT (game_id, month) DO UPDATE SET download_bytes = storage_usage.download_bytes + EXCLUDED.download_bytes, "
                            "upload_bytes = storage_usage.upload_bytes + EXCLUDED.upload_bytes",
                            {game->first, std::to_string(game->second.file_downloads), std::to_string(game->second.file_uploads)});
+            transaction.commit();
         }
         catch (...)
         {
@@ -527,17 +539,22 @@ void Meter::flush(Database &database)
 
             for (; game != games.end(); ++game)
             {
-                games_[game->first].read += game->second.read;
-                games_[game->first].write += game->second.write;
-                games_[game->first].runs += game->second.runs;
-                games_[game->first].errors += game->second.errors;
-                games_[game->first].micros += game->second.micros;
-                games_[game->first].ticks += game->second.ticks;
-                games_[game->first].tick_errors += game->second.tick_errors;
-                games_[game->first].tick_micros += game->second.tick_micros;
-                games_[game->first].loop_byte_seconds += game->second.loop_byte_seconds;
-                games_[game->first].file_downloads += game->second.file_downloads;
-                games_[game->first].file_uploads += game->second.file_uploads;
+                Traffic &kept = games_[game->first];
+
+                kept.read += game->second.read;
+                kept.write += game->second.write;
+                kept.runs += game->second.runs;
+                kept.errors += game->second.errors;
+                kept.micros += game->second.micros;
+                kept.cpu_micros += game->second.cpu_micros;
+                kept.run_byte_seconds += game->second.run_byte_seconds;
+                kept.ticks += game->second.ticks;
+                kept.tick_errors += game->second.tick_errors;
+                kept.tick_micros += game->second.tick_micros;
+                kept.tick_cpu_micros += game->second.tick_cpu_micros;
+                kept.loop_byte_seconds += game->second.loop_byte_seconds;
+                kept.file_downloads += game->second.file_downloads;
+                kept.file_uploads += game->second.file_uploads;
             }
 
             throw;
@@ -563,6 +580,7 @@ ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const
     MonthSpend spend;
     Month used;
     bool running = *database.query("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')").front()[0] == month;
+    auto held = ansekai::usage::meter().hold_flush();
 
     // Deleted games too, their use stays on the bill; the meter only holds the month that runs
     for (const auto &row : database.query("SELECT g.id, " ANSEKAI_MONTH_COLUMNS " FROM games g " ANSEKAI_CLOSED_MONTH_JOINS "WHERE g.owner_id = $1", {account, month + "-01"}))

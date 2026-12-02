@@ -75,8 +75,12 @@ namespace ansekai::usage
         // Move the counts to the database, they stay here if that fails
         void flush(db::Database &database);
 
+        // Held while reading the database and pending() together, a flush in between would show a count in neither or in both
+        std::unique_lock<std::mutex> hold_flush();
+
     private:
         std::mutex mutex_;
+        std::mutex flush_mutex_; // Taken before mutex_
         std::unordered_map<std::string, Traffic> games_;
     };
 
