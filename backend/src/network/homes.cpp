@@ -762,7 +762,7 @@ std::expected<Placement, Response> ansekai::network::homes::place(Database &data
         return std::unexpected(error_response(400, "unknown_region"));
     }
 
-    // A member gossip saw alive, or this server; one that missed pings lately only when no other is there
+    // A member gossip saw alive, or this server; one that missed pings lately, or that nobody heard from since it joined, only when no other is there
     // A member gossip doesn't know at all may be a name nobody answers to anymore, a game sent there would never open
     auto health = ansekai::network::gossip::health();
     std::optional<std::string> doubtful;
@@ -771,13 +771,14 @@ std::expected<Placement, Response> ansekai::network::homes::place(Database &data
     {
         auto found = health.find(*row[0]);
         std::string status = found != health.end() ? found->second.status : "";
+        bool heard = found != health.end() && found->second.last_seen > 0;
 
-        if (*row[0] == settings->node_name || status == "alive")
+        if (*row[0] == settings->node_name || (status == "alive" && heard))
         {
             return Placement{*row[0], wanted};
         }
 
-        if (status == "suspect" && !doubtful)
+        if ((status == "suspect" || status == "alive") && !doubtful)
         {
             doubtful = *row[0];
         }

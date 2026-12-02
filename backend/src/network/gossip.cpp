@@ -482,13 +482,22 @@ namespace
         });
     }
 
+    void suspect(State &state, const std::string &name);
+
     // A member we only know by name gets its address from DNS, off the loop
     void learn_address(State &state, const std::string &name)
     {
         auto &member = state.members.at(name);
 
-        if (member.address || member.resolving || member.port == 0)
+        if (member.address || member.resolving)
         {
+            return;
+        }
+
+        // Without a gossip port it can't be pinged either, it isn't taken as alive on its word alone
+        if (member.port == 0)
+        {
+            suspect(state, name);
             return;
         }
 
@@ -508,6 +517,12 @@ namespace
                     if (!member->second.address && address)
                     {
                         member->second.address = address;
+                    }
+
+                    // A name that leads nowhere can't be pinged, it would stay alive for ever; a member that lives says so itself
+                    if (!member->second.address)
+                    {
+                        suspect(state, name);
                     }
                 }
             });
