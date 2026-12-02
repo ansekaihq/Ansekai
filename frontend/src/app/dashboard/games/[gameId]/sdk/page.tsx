@@ -102,7 +102,7 @@ int main(void)
       <section className={styles.card}>
         <h2>Web SDK</h2>
         <p className={styles.hint}>
-          For browser games and Node, it lives in SDKs/web until it is published. Every client starts on HTTP and moves to the connection of the module by itself. A browser reaches HTTP, WebSocket and WebTransport, for a module on TCP or UDP it takes what the settings of that module name for browsers.
+          For browser games and Node, install it with npm install @ansekai/web, or load it from jsDelivr, unpkg or esm.sh. Every client starts on HTTP and moves to the connection of the module by itself. A browser reaches HTTP, WebSocket and WebTransport, for a module on TCP or UDP it takes what the settings of that module name for browsers.
         </p>
         <pre className={styles.snippet}>
           <code>{web}</code>
