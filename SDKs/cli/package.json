@@ -1,6 +1,6 @@
 {
   "name": "ansekai",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "license": "MIT",
   "description": "Push the Luau of plugins, room templates and loops from a repository to Ansekai",
   "type": "module",
