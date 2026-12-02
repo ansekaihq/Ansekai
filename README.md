@@ -2,7 +2,7 @@
 
 Game backend with a web panel.
 
-- `backend`: C++ server on [Tsunagi](https://github.com/wyrexdev/Tsunagi)
+- `backend`: C++ server on [Tsunagi](https://github.com/ansekaihq/Tsunagi)
 - `frontend`: Next.js panel
 
 Tsunagi and Kura must be next to this repository, or `TSUNAGI_DIR` and `KURA_DIR` must point to them. Kura keeps the files of the Storage module, in `backend/storage` unless `ANSEKAI_STORAGE_PATH` names another folder, and the disk part of the Cache in `backend/cache` unless `ANSEKAI_CACHE_PATH` does.

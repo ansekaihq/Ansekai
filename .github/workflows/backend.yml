@@ -52,27 +52,27 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          repository: wyrexdev/Tsunagi
+          repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       - uses: actions/checkout@v4
         with:
-          repository: wyrexdev/Kura
+          repository: ansekaihq/Kura
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The plugin for Godot sits in SDKs/godot as on the machine of a developer, a Godot without a screen plays it against the server
       - uses: actions/checkout@v4
         with:
-          repository: wyrexdev/Ansekai-Godot
+          repository: ansekaihq/Ansekai-Godot
           path: Ansekai/SDKs/godot
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The Web SDK sits in SDKs/web the same way, the rooms, the files and the FPS example are played through it
       - uses: actions/checkout@v4
         with:
-          repository: wyrexdev/Ansekai-Web
+          repository: ansekaihq/Ansekai-Web
           path: Ansekai/SDKs/web
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
@@ -110,13 +110,13 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          repository: wyrexdev/Tsunagi
+          repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       - uses: actions/checkout@v4
         with:
-          repository: wyrexdev/Kura
+          repository: ansekaihq/Kura
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
@@ -157,13 +157,13 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          repository: wyrexdev/Tsunagi
+          repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       - uses: actions/checkout@v4
         with:
-          repository: wyrexdev/Kura
+          repository: ansekaihq/Kura
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
