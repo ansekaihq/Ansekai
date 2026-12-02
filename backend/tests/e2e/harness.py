@@ -60,6 +60,15 @@ PEER_PORT = 4107  # Members call each other here over TCP and QUIC
 PADDLE_PORT = 4108  # A Paddle of the tests, payments never reach the real one
 
 
+DATABASE_PROXY_PORT = 4117  # The server reaches PostgreSQL through a proxy that the fault tests break
+
+
+SCYLLA_PROXY_PORT = 4118  # And ScyllaDB the same way
+
+
+proxies = {}  # The proxies of the run by name, database and scylla
+
+
 SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
 
 
@@ -372,7 +381,7 @@ def sql_count(text):
     return subprocess.run(["psql", *ADMIN, DATABASE, "-Atc", text], check=True, capture_output=True, text=True).stdout.strip()
 
 
-NODE_DATABASES = ["ansekai_test_node1", "ansekai_test_node2"]
+NODE_DATABASES = ["ansekai_test_node1", "ansekai_test_node2", "ansekai_test_node3"]
 
 
 server_environment = {}

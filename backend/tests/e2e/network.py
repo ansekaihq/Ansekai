@@ -265,6 +265,25 @@ def test_network(admin, path):
         for database in NODE_DATABASES:
             subprocess.run(["dropdb", *ADMIN, "--if-exists", "--force", database], stdout=subprocess.DEVNULL)
 
+    # n9 only ever joined by a call, its name leads nowhere and nobody heard from it: gossip finds it dead and new games stay away from it
+    head = {"X-Ansekai-Admin": path}
+
+    def n9_status():
+        members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra=head)[2])["members"]
+        return next((member["status"] for member in members if member["name"] == "n9.example.com"), None)
+
+    deadline = time.time() + 20
+
+    while time.time() < deadline and n9_status() == "alive":
+        time.sleep(0.25)
+
+    check(n9_status() in ("suspect", "dead"), f"a member whose name leads nowhere isn't alive, got {n9_status()}")
+    owner = new_account("after.network@example.com")
+    status, _, text = create_game(owner, "After the network")
+    check(status == 201 and json.loads(text)["game"].get("home", MAIN_NAME) in (MAIN_NAME, ""), f"a new game stays on a server that answers, got {status} {text}")
+    status, _, text = call("GET", f"/api/game?id={json.loads(text)['game']['id']}", cookie=owner)
+    check(status == 200, f"and opens, got {status} {text}")
+
 
 def test_peer_transports(admin, path, node_url, remote_game):
     # Members call each other over TCP unless the main picks QUIC or HTTP, the routes don't see a difference

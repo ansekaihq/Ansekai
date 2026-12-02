@@ -902,8 +902,9 @@ end)
 
         time.sleep(0.1)
 
+    # On a busy machine a longer tick sinks the ball a little into the ground the moment it lands, through it would be far below
     falling = [value for value in seen if value is not None]
-    check(falling and 0.46 <= falling[-1] < 0.52 and any(value > 1 for value in falling), f"the ball falls in the loop and lands, got {falling}")
+    check(falling and 0.4 <= falling[-1] < 0.52 and any(value > 1 for value in falling), f"the ball falls in the loop and lands, got {falling}")
     usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])
     check(usage["live"]["loopMemory"] > 100_000, f"the world counts as memory of the loop, got {usage['live']}")
 

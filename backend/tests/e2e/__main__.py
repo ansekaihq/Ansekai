@@ -26,6 +26,7 @@ import alerts
 import metrics
 import billing
 import connections
+import faults
 import fuzz
 import games
 import kumi
@@ -41,8 +42,9 @@ import storage
 import stress
 import usage
 import website
-from harness import (ADMIN, CLIENT_ID, DATABASE, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SMTP_PORT, TCP_PORT,
-                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, running, server_environment, server_process, stop_nodes, wait_for_server)
+from faultproxy import FaultProxy
+from harness import (ADMIN, CLIENT_ID, DATABASE, DATABASE_PROXY_PORT, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SCYLLA_PROXY_PORT, SMTP_PORT, TCP_PORT,
+                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, proxies, running, server_environment, server_process, stop_nodes, wait_for_server)
 
 
 class Step:
@@ -119,14 +121,20 @@ PLAN = [
     Step(security, security.test_second_factor, needs="admin"),
     Step(security, security.test_site_limits),
     Step(security, security.test_slow_clients),
+    Step(faults, faults.test_database_outage, needs="admin"),
+    Step(faults, faults.test_scylla_outage, needs="admin"),
+    Step(faults, faults.test_silent_player, needs="admin"),
+    Step(faults, faults.test_file_limit),
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
     Step(soak, soak.test_soak, named=True),
     Step(latency, latency.test_remote_latency, needs="admin", named=True),
-    Step(latency, latency.test_remote_shutdown, needs="admin", named=True),
-    Step(latency, latency.test_remote_crash, needs="admin", named=True),
-    Step(latency, latency.test_remote_hang, needs="admin", named=True),
-    Step(latency, latency.test_remote_move, needs="admin", named=True),
+    Step(latency, latency.test_remote_shutdown, needs="admin"),
+    Step(latency, latency.test_remote_crash, needs="admin"),
+    Step(latency, latency.test_remote_hang, needs="admin"),
+    Step(latency, latency.test_remote_move, needs="admin"),
     Step(stress, stress.test_http_stress, named=True),
+    Step(faults, faults.test_disk_full, needs="admin"),
+    Step(faults, faults.test_main_crash, needs="admin"),  # Last, the main of the run is another process after it
 ]
 
 
@@ -194,9 +202,13 @@ def main():
     smtp.daemon_threads = True
     threading.Thread(target=smtp.serve_forever, daemon=True).start()
 
+    # The main reaches its databases through proxies, the fault tests cut and hang them there
+    proxies["database"] = FaultProxy(DATABASE_PROXY_PORT, 5432)
+    proxies["scylla"] = FaultProxy(SCYLLA_PROXY_PORT, SCYLLA_PORT)
+
     environment = {
         **os.environ,
-        "DATABASE_URL": f"postgresql://postgres@localhost:5432/{DATABASE}",
+        "DATABASE_URL": f"postgresql://postgres@127.0.0.1:{DATABASE_PROXY_PORT}/{DATABASE}",
         "ANSEKAI_PORT": str(PORT),
         "ANSEKAI_PUBLIC_URL": PUBLIC,
         "ANSEKAI_NODE_NAME": MAIN_NAME,
@@ -216,6 +228,7 @@ def main():
         **billing.environment(),  # Payments go to the Paddle of the tests
         **alerts.environment(),  # Alerts go to the Discord and the Telegram of the tests
         **metrics.environment(),  # A minute of the graphs is a second
+        **faults.environment(),  # A query gives up after a few seconds
     }
 
     certificate = tempfile.TemporaryDirectory()
@@ -233,7 +246,7 @@ def main():
         "ANSEKAI_PEER_PORT": str(PEER_PORT),
         "ANSEKAI_INSECURE_NETWORK": "true",  # Every server of the tests is plain HTTP on this machine
         "ANSEKAI_SCYLLA_HOSTS": "127.0.0.1" if WITH_SCYLLA else "",
-        "ANSEKAI_SCYLLA_PORT": str(SCYLLA_PORT),
+        "ANSEKAI_SCYLLA_PORT": str(SCYLLA_PROXY_PORT),
         "ANSEKAI_SCYLLA_KEYSPACE": SCYLLA_KEYSPACE,
     })
 
@@ -246,14 +259,15 @@ def main():
     server_environment.update(environment)
     server = subprocess.Popen([sys.argv[1]], env=environment)
     server_process["pid"] = server.pid
+    server_process["process"] = server  # A test that kills the main starts another one here
 
     try:
         wait_for_server()
         run(steps)
     finally:
         stop_nodes()
-        server.terminate()
-        server.wait()
+        server_process["process"].terminate()
+        server_process["process"].wait()
         google.shutdown()
         paddle.shutdown()
         time.sleep(0.2)

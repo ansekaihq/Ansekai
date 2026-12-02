@@ -366,7 +366,8 @@ class Network:
         key = json.loads(text)["key"]
         self.nodes = []
 
-        for index, region in enumerate(regions):
+        # The second node of test_network was taken out of the network for good under its name, these use the first and the third
+        for index, region in zip((0, 2), regions):
             node, url = start_node(index)
             self.nodes.append({"process": node, "url": url, "port": int(url.rsplit(":", 1)[1]), "region": region, "index": index})
             check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": url, "language": "en", "region": region}, base=url)[0] == 201,
@@ -386,7 +387,13 @@ class Network:
         return status, json.loads(text) if text else {}
 
     def open(self, region):
-        status, body = self.panel("open", {"template": "count", "region": region})
+        # A node that comes back under the name of one gossip saw die is pinged again within a few rounds, its region opens then
+        ending = time.time() + 15
+
+        while (result := self.panel("open", {"template": "count", "region": region}))[1].get("error") == "region_unavailable" and time.time() < ending:
+            time.sleep(0.5)
+
+        status, body = result
         check(status == 201, f"a room in {region}, got {status} {body}")
         return body["id"]
 
