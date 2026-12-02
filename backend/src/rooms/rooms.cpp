@@ -73,6 +73,7 @@ constexpr int kOwnThreadRate = 128; // A room this fast gets a thread of its own
 constexpr std::chrono::microseconds kSpin(300); // The end of a wait for a tick of its own is spent awake, a sleep wakes too late
 constexpr std::chrono::seconds kPingEvery(1);
 constexpr std::size_t kPingsKept = 4;   // A pong may answer one of the last few pings
+constexpr std::chrono::seconds kSilentFor(10); // A player that answered pings and stopped for this long lost its line, its seat goes
 constexpr double kMaxPing = 5.0;        // Seconds, an answer later than this tells nothing
 constexpr double kPingSmoothing = 0.2;  // How much a new answer moves the ping
 
@@ -235,6 +236,7 @@ namespace
         std::string close_reason;
         std::string close_result = "null";
         std::map<std::string, double> pings;            // Seconds there and back by player
+        std::map<std::string, Clock::time_point> heard; // The last pong of the players whose client answers pings
         std::deque<double> ping_times;                  // The times the last pings carried
 
         // How a player talks to the room and what it has of the state, under the mutex
@@ -335,6 +337,7 @@ namespace
                 binary = seats[player].binary;
                 connected.erase(found);
                 seats.erase(player);
+                heard.erase(player);
                 kicked.insert(player);
                 events.push_back({"leave", player, ""});
             }
@@ -499,6 +502,8 @@ namespace
             {
                 return;
             }
+
+            heard[player] = Clock::now();
 
             auto [entry, added] = pings.try_emplace(player, sample);
 
@@ -1056,8 +1061,9 @@ namespace
                 step(room, {.phase = "start", .player = "", .message = "", .budget = kStartBudget});
             }
 
-            // Players that went away without saying so leave now
+            // Players that went away without saying so leave now, and those whose line died without a word: their socket closes too
             std::vector<Event> events;
+            std::vector<std::string> silent;
             bool someone = false;
 
             {
@@ -1065,11 +1071,20 @@ namespace
 
                 for (auto entry = room->connected.begin(); entry != room->connected.end();)
                 {
-                    if (entry->second.expired())
+                    auto heard = room->heard.find(entry->first);
+                    bool lost = heard != room->heard.end() && Clock::now() - heard->second > kSilentFor;
+
+                    if (entry->second.expired() || lost)
                     {
+                        if (lost)
+                        {
+                            silent.push_back(entry->first);
+                        }
+
                         room->events.push_back({"leave", entry->first, ""});
                         room->pings.erase(entry->first);
                         room->seats.erase(entry->first);
+                        room->heard.erase(entry->first);
                         entry = room->connected.erase(entry);
                     }
                     else
@@ -1090,6 +1105,11 @@ namespace
                 {
                     room->empty_since = Clock::now();
                 }
+            }
+
+            if (!silent.empty())
+            {
+                drop_sessions(room->id, silent);
             }
 
             int playing = 0;
@@ -1944,6 +1964,7 @@ namespace
 
             // A new socket starts the state over, it gets the whole state with the next change
             room->seats[player] = {.binary = binary, .acked = 0, .viewer = {}};
+            room->heard.erase(player); // Its first pong starts the watch again
             room->seats[player].viewer.reliable = !datagrams; // Datagrams may get lost, its state counts as had when it acks
 
             if (added)
@@ -2012,6 +2033,7 @@ namespace
         {
             room->connected.erase(player);
             room->seats.erase(player);
+            room->heard.erase(player);
             room->events.push_back({"leave", player, ""});
 
             return status(200, json::object());
