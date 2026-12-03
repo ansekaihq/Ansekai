@@ -23,7 +23,7 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
   const quantum = keyExchange !== "tls";
   const overTls = mode === "http" || mode === "websocket";
 
-  const login = `curl -X POST $ANSEKAI_URL/api/players/login \\
+  const login = `curl -X POST https://ansekai.dev/api/players/login \\
   -H "Content-Type: application/json" \\
   -H "X-Ansekai-Key: ${game.apiKey}" \\
   -d '{"email":"player@example.com","password":"a good password"}'`;
@@ -31,7 +31,7 @@ async function Sdk({ params }: { params: Promise<{ gameId: string }> }) {
   const web = `import { createClient } from "@ansekai/web";
 
 const ansekai = createClient({
-  url: "https://your-server",
+  url: "https://ansekai.dev",
   gameKey: "${game.apiKey}",
 });
 
@@ -64,7 +64,7 @@ int main(void)
 {
     ansekai_options options;
     ansekai_options_init(&options);
-    options.url = "https://your-server";
+    options.url = "https://ansekai.dev";
     options.game_key = "${game.apiKey}";
     options.storage_path = "ansekai.json"; // The session stays here between runs
 
@@ -84,7 +84,7 @@ int main(void)
   const godot = `@onready var ansekai: AnsekaiClient = $Ansekai
 
 func _ready():
-	ansekai.url = "https://your-server"
+	ansekai.url = "https://ansekai.dev"
 	ansekai.game_key = "${game.apiKey}"
 
 	var result = await ansekai.${game.authMethods.guest ? "guest()" : 'login("player@example.com", "a good password")'}.done
@@ -96,7 +96,7 @@ func _ready():
 	await ansekai.request("data.set", {"key": "hero", "value": {"level": 3}}).done
 	var room = await ansekai.find_match("duel").done`;
 
-  const link = `curl -X POST https://$ANSEKAI_HOST:4443/api/link/session \\
+  const link = `curl -X POST https://ansekai.dev:4443/api/link/session \\
   -H "Content-Type: application/json" \\
   -H "X-Ansekai-Key: ${game.apiKey}" \\
   -d '${quantum ? '{"publicKey":"<ML-KEM public key as hex>"}' : "{}"}'`;

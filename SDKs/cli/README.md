@@ -22,14 +22,14 @@ export ANSEKAI_DEPLOY_KEY=ansekai_dk_...
 ## Start
 
 ```sh
-npx ansekai init --url https://your-site
+npx ansekai init --url https://ansekai.dev
 ```
 
 It writes `ansekai.json` with what the game has and pulls its code into `server/`. Or write it yourself:
 
 ```json
 {
-  "url": "https://your-site",
+  "url": "https://ansekai.dev",
   "game": "the id of the game",
   "plugins": { "profile": "server/profile.luau" },
   "rooms": { "arena": { "file": "server/arena.luau", "tickRate": 32, "maxPlayers": 12 } },
