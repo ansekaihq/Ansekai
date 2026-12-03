@@ -60,6 +60,10 @@ class FaultProxy:
 
             server.settimeout(None)
 
+            # Small messages of PostgreSQL go at once, Nagle would hold each one back for an acknowledgement and slow every query
+            for side in (client, server):
+                side.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
             with self.lock:
                 self.connections.append((client, server))
 
