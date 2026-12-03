@@ -302,7 +302,15 @@ end)
 """}, cookie=owner)
         check(status == 201 and panel("templates/publish", {"templateId": json.loads(text)["id"]})[0] == 200, "a room that counts")
         check(panel("regions", {"regions": ["Default", "Europe"]})[0] == 200, "rooms on the node")
-        room = panel("open", {"template": "busy", "region": "Europe"})[1]["id"]
+
+        # The node of the tests before had this name and died, gossip pings it again within a few rounds and its region opens then
+        ending = time.time() + 15
+
+        while (opened := panel("open", {"template": "busy", "region": "Europe"}))[1].get("error") == "region_unavailable" and time.time() < ending:
+            time.sleep(0.5)
+
+        check(opened[0] == 201, f"a room on the node, got {opened}")
+        room = opened[1]["id"]
         players = []
 
         for index in range(3):
@@ -424,7 +432,9 @@ class Network:
 
     def counted(self, room, player):
         status, _, text = call("POST", "/api/realtime/get", {"path": f"count/{room}"}, extra=self.key)
-        return json.loads(text)["node"]["value"].get(player, 0) if status == 200 else 0
+        # A room with nobody counted yet sends an empty table, which is an empty list in JSON
+        value = json.loads(text)["node"]["value"] if status == 200 else {}
+        return value.get(player, 0) if isinstance(value, dict) else 0
 
     def leases(self, player):
         return int(main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{player}'"))

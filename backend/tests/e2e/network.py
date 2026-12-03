@@ -160,7 +160,8 @@ def test_network(admin, path):
 
             # The main hears of it only with gossip, which comes in the next step
             status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url}, base=node_url)
-            check(status == 200 and sorted(member["name"] for member in json.loads(text)["members"]) == sorted([MAIN_NAME, node_url, second_url]), "the first node keeps it")
+            kept = sorted(member["name"] for member in json.loads(text)["members"]) if status == 200 else text
+            check(status == 200 and kept == sorted([MAIN_NAME, node_url, second_url]), f"the first node keeps it, got {status} {kept}")
 
             # Gossip carries it to the main, which never saw it join
             def statuses():

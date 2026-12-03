@@ -87,7 +87,20 @@ def test_alerts(admin, path):
     try:
         check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
               "a node joins")
-        time.sleep(3)
+
+        # A node of the tests before had this name and is down, gossip pings a dead member only every few rounds: the stop below must come
+        # after the main saw it back and the alerts closed that problem, a stop before would only go on with the same problem
+        def node_alive():
+            members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra=head)[2])["members"]
+            return any(member["name"] == node_url and member["status"] == "alive" for member in members)
+
+        ending = time.time() + 30
+
+        while time.time() < ending and not node_alive():
+            time.sleep(0.25)
+
+        check(node_alive(), "the main sees the node alive")
+        time.sleep(5)  # Two rounds of the alerts, ANSEKAI_ALERTS_EVERY is 2 here
 
         # The node of the tests before may still be told as back, only what comes from here counts
         received.clear()
