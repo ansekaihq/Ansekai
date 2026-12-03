@@ -81,6 +81,21 @@ int main(void)
     ansekai_destroy(client);
 }`;
 
+  const godot = `@onready var ansekai: AnsekaiClient = $Ansekai
+
+func _ready():
+	ansekai.url = "https://your-server"
+	ansekai.game_key = "${game.apiKey}"
+
+	var result = await ansekai.${game.authMethods.guest ? "guest()" : 'login("player@example.com", "a good password")'}.done
+
+	if not result.ok:
+		print(result.error)
+		return
+
+	await ansekai.request("data.set", {"key": "hero", "value": {"level": 3}}).done
+	var room = await ansekai.find_match("duel").done`;
+
   const link = `curl -X POST https://$ANSEKAI_HOST:4443/api/link/session \\
   -H "Content-Type: application/json" \\
   -H "X-Ansekai-Key: ${game.apiKey}" \\
@@ -120,11 +135,23 @@ int main(void)
       </section>
 
       <section className={styles.card}>
+        <h2>Godot</h2>
+        <p className={styles.hint}>
+          {game.sdks.includes("godot")
+            ? "For Godot 4.5 and newer. Install Ansekai from the AssetLib tab of the editor, or copy addons/ansekai from a release of github.com/ansekaihq/Ansekai-Godot. Add an AnsekaiClient node, every call returns a request to await, rooms and the Realtime Database talk in signals."
+            : "Godot is off for this game, its calls are refused. Turn it on above when your game ships the plugin."}
+        </p>
+        <pre className={styles.snippet}>
+          <code>{godot}</code>
+        </pre>
+      </section>
+
+      <section className={styles.card}>
         <h2>{overTls ? "Any other game" : "Open a session"}</h2>
         <p className={styles.hint}>
           {overTls
-            ? "Unity, Unreal and Godot plugins aren't out yet, the native SDK works inside them through C, and any game can call the API over HTTP."
-            : `Unity, Unreal and Godot plugins aren't out yet, the native SDK works inside them through C. Without it, this call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.${quantum ? " Open the ciphertext with your private key and join it to the key with HKDF-SHA256." : ""}`}
+            ? "The Unity plugin is on its way and Unreal comes after it, the native SDK works inside both through C meanwhile, and any game can call the API over HTTP."
+            : `The Unity plugin is on its way and Unreal comes after it, the native SDK works inside both through C meanwhile. Without it, this call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.${quantum ? " Open the ciphertext with your private key and join it to the key with HKDF-SHA256." : ""}`}
         </p>
         <pre className={styles.snippet}>
           <code>{overTls ? login : link}</code>

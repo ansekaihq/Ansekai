@@ -365,7 +365,8 @@ def test_exclusive_connections():
     game_id = json.loads(create_game(owner, "Only Game")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
     key = {"X-Ansekai-Key": game_key}
-    check(game_detail(owner, game_id)["sdks"] == ["web"] and game_detail(owner, game_id)["modules"]["data"]["exclusive"] is False, "a game starts with the Web SDK and open connections")
+    check(game_detail(owner, game_id)["sdks"] == ["web", "godot"] and game_detail(owner, game_id)["modules"]["data"]["exclusive"] is False,
+          "a game starts with the Web SDK, Godot and open connections")
 
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for connection tests")
     session = json.loads(call("POST", "/api/players/register", {"email": "only@example.com", "password": "a good password"}, extra=key)[2])
@@ -381,6 +382,20 @@ def test_exclusive_connections():
 
     check(sdks(["unity"]) == 400 and sdks(["web", 3]) == 400 and sdks("web") == 400, "only known SDKs")
     check(sdks([], stranger) == 404, "the SDKs of someone else")
+
+    # The Godot plugin names itself in every call: while the owner has it off it is refused and told why, the others go on
+    def as_sdk(name):
+        return call("POST", "/api/data/get", {"key": "x"}, extra={**player, "X-Ansekai-SDK": name})
+
+    check(as_sdk("godot/1.0.1")[0] == 404, "Godot answers while it is on")
+    check(sdks(["web"]) == 200, "turn Godot off")
+    status, _, text = as_sdk("godot/1.0.1")
+    check(status == 403 and json.loads(text) == {"error": "sdk_off", "sdk": "godot"}, f"a call of the Godot plugin is refused, got {status} {text}")
+    check(as_sdk("Godot")[0] == 403, "whatever the case of its name")
+    check(as_sdk("native/1.0.0")[0] == 404 and call("POST", "/api/data/get", {"key": "x"}, extra=player)[0] == 404, "the native SDK and a browser go on")
+    check(json.loads(call("POST", "/api/players/register", {"email": "godot.off@example.com", "password": "a good password"}, extra={**key, "X-Ansekai-SDK": "godot/1.0.1"})[2])["error"] == "sdk_off",
+          "nor can it sign a player up")
+    check(sdks(["web", "godot"]) == 200 and as_sdk("godot/1.0.1")[0] == 404, "and on again it answers")
     check(call("POST", "/api/game/module", {"gameId": game_id, "module": "data", "mode": "udp", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305", "keyExchange": "tls", "exclusive": "yes"}, cookie=owner)[0] == 400, "exclusive is a switch")
 
     # Without the switch every connection answers

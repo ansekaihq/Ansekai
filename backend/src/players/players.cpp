@@ -43,7 +43,7 @@ constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, fals
                                           "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
                                           "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{{}}'), COALESCE(m.sdk_access, true), COALESCE(m.settings::text, '{{}}'), "
                                           "COALESCE(m.exclusive_from <= now(), false), 'web' = ANY(g.sdks), " ANSEKAI_GAME_STOPPED("g", "u") ", COALESCE(guest.enabled, false), "
-                                          "array_to_string(COALESCE(m.browser_modes, '{{webtransport,websocket}}'), ',') "
+                                          "array_to_string(COALESCE(m.browser_modes, '{{webtransport,websocket}}'), ','), array_to_string(g.sdks, ',') "
                                           "FROM games g JOIN users u ON u.id = g.owner_id "
                                           "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
                                           "LEFT JOIN game_auth_methods guest ON guest.game_id = g.id AND guest.method = 'guest' "
@@ -102,6 +102,11 @@ namespace
         for (auto part : std::views::split(*row[13], ','))
         {
             access.browser_modes.emplace_back(std::string_view(part));
+        }
+
+        for (auto part : std::views::split(*row[14], ','))
+        {
+            access.sdks.emplace_back(std::string_view(part));
         }
 
         return access;

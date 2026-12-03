@@ -6,9 +6,8 @@ import { useState } from "react";
 import styles from "../game.module.css";
 
 const engines = [
-  { id: "unity", label: "Unity", text: "C# for Unity games." },
-  { id: "unreal", label: "Unreal", text: "C++ and Blueprints." },
-  { id: "godot", label: "Godot", text: "GDScript and C#." },
+  { id: "unity", label: "Unity", text: "C# for Unity games.", state: "In progress" },
+  { id: "unreal", label: "Unreal", text: "C++ and Blueprints.", state: "Coming soon" },
 ];
 
 const kinds = [
@@ -23,6 +22,12 @@ const kinds = [
     label: "Native SDK",
     on: "On: C and C++ games on Windows, macOS, Linux, Android and iOS. It follows the connection of each module from its first answer, so it keeps nothing else open.",
     off: "Off: turn it on when your game ships the native SDK, it changes no setting of a module.",
+  },
+  {
+    id: "godot",
+    label: "Godot",
+    on: "On: the plugin for Godot 4.5 and newer answers, in GDScript and C#.",
+    off: "Off: every call of the Godot plugin is refused with sdk_off. The plugin names itself in each call, which keeps it out by mistake, not on purpose: the game key is what lets a client in.",
   },
 ];
 
@@ -87,7 +92,7 @@ export function SdkPicker({ gameId, sdks }: { gameId: string; sdks: string[] }) 
               <small>{engine.text}</small>
             </span>
 
-            <span className={styles.accessTag}>Coming soon</span>
+            <span className={styles.accessTag}>{engine.state}</span>
           </li>
         ))}
       </ul>

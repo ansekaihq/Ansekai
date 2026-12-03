@@ -97,6 +97,9 @@ namespace ansekai::games
     // Is this an SDK that a game can turn on
     bool known_sdk(std::string_view sdk);
 
+    // Is this the plugin of an engine, a game refuses it while it is off
+    bool engine_sdk(std::string_view sdk);
+
     // Set the SDKs of a game, false means that the account has no such game
     bool set_sdks(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::vector<std::string> &sdks);
 

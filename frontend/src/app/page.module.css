@@ -1202,3 +1202,116 @@
     transform: translateX(-50%);
   }
 }
+
+/* The engines: one card each, the tag says how far its plugin is */
+.engines {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 3rem;
+  padding: 0;
+  list-style: none;
+}
+
+.engines > li,
+.engineCell {
+  height: 100%;
+}
+
+.engineCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: 100%;
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.engineSoon {
+  background: transparent;
+}
+
+.engineHead {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.engineHead h3 {
+  font-size: 1.5rem;
+}
+
+.engineState {
+  flex: none;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.engineReady .engineState {
+  background: #dbf3e0;
+  color: #1d6b34;
+}
+
+.engineProgress .engineState {
+  background: #e4dff7;
+  color: var(--brand);
+}
+
+.engineSoon .engineState {
+  background: var(--line);
+  color: var(--ink-soft);
+}
+
+.engineCard p {
+  color: var(--ink-soft);
+  font-size: 0.97rem;
+  line-height: 1.45;
+}
+
+/* Down at the bottom of the card, so the links of a row line up */
+.engineFoot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: auto;
+}
+
+.engineInstall {
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.9rem;
+  background: var(--page);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.engineLink {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  align-self: flex-start;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.engineLink:hover {
+  color: var(--brand);
+}
+
+@media (max-width: 960px) {
+  .engines {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .engines {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

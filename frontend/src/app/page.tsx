@@ -436,6 +436,40 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
           </section>
         )}
 
+        {c.engines.visible && (
+          <section id="engines" className={styles.section}>
+            <Reveal>
+              <h2 className={styles.title}>{c.engines.title}</h2>
+              <p className={styles.splitText}>{c.engines.text}</p>
+            </Reveal>
+
+            <ul className={styles.engines}>
+              {c.engines.items.map((item, index) => (
+                <li key={index}>
+                  <Reveal delay={index * 80} className={styles.engineCell}>
+                    <div className={`${styles.engineCard} ${item.status === "ready" ? styles.engineReady : item.status === "progress" ? styles.engineProgress : styles.engineSoon}`}>
+                      <div className={styles.engineHead}>
+                        <h3>{item.name}</h3>
+                        <span className={styles.engineState}>{item.state}</span>
+                      </div>
+                      <p>{item.text}</p>
+                      <div className={styles.engineFoot}>
+                        {item.install && <code className={styles.engineInstall}>{item.install}</code>}
+                        {item.href && (
+                          <a className={styles.engineLink} href={item.href} target="_blank" rel="noopener noreferrer">
+                            {item.link}
+                            <Arrow to="right" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </Reveal>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {c.stories.visible && (
           <section id="stories" className={styles.section}>
             <Reveal>

@@ -23,6 +23,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <exception>
 #include <format>
@@ -112,11 +113,28 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
+    // The SDK a client says it is, like godot/1.0.1, only its name counts
+    std::string sdk_of(const Request &request)
+    {
+        std::string_view header = request.header("X-Ansekai-SDK");
+        std::string name(header.substr(0, header.find('/')));
+
+        std::ranges::transform(name, name.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+
+        return name;
+    }
+
     std::optional<GameAccess> access_of(const Request &request, const std::string &module = "auth")
     {
         std::string_view key = request.header("X-Ansekai-Key");
+        auto access = key.empty() ? std::nullopt : ansekai::players::find_access(ansekai::db::thread_connection(), key, module);
 
-        return key.empty() ? std::nullopt : ansekai::players::find_access(ansekai::db::thread_connection(), key, module);
+        if (access)
+        {
+            access->client_sdk = sdk_of(request);
+        }
+
+        return access;
     }
 
     // A connection for one plugin only opens while that plugin keeps its own settings, otherwise the module decides
@@ -364,6 +382,16 @@ namespace
         if (!access.sdk_access)
         {
             return error_response(403, "sdk_disabled");
+        }
+
+        // The plugin of an engine that the owner turned off on the SDK page; a name tells, it proves nothing, the key still lets in
+        if (ansekai::games::engine_sdk(access.client_sdk) && !std::ranges::contains(access.sdks, access.client_sdk))
+        {
+            Response response = error_response(403, "sdk_off");
+
+            response.body = json{{"error", "sdk_off"}, {"sdk", access.client_sdk}}.dump();
+
+            return response;
         }
 
         // Over its overage limit a game keeps signing players in and keeping their saves, the plan pays for those; what costs waits
@@ -835,6 +863,8 @@ Response ansekai::players::socket_accept(const Request &request, std::string &ga
     {
         return error_response(401, "invalid_key");
     }
+
+    access->client_sdk = sdk_of(request);
 
     if (Response stop = refused(*access, request.peer, ""); stop.status != 0)
     {

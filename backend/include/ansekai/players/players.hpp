@@ -36,6 +36,8 @@ namespace ansekai::players
         bool stopped = false;   // Deleted, or its account is held, every client is refused
         bool guest = false;     // Players can start without an account
         std::vector<std::string> browser_modes{"webtransport", "websocket"}; // What a browser takes while the module is on TCP or UDP
+        std::vector<std::string> sdks;   // The SDKs the owner turned on
+        std::string client_sdk;          // The one the caller names in X-Ansekai-SDK, empty when it names none like a browser
     };
 
     // How a game makes its tokens

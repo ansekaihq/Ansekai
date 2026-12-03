@@ -84,6 +84,8 @@ export type LandingContent = {
   files: { visible: boolean; title: string; text: string; heading: string; files: string; saved: string; slots: Item<"name" | "value" | "label">[]; footnote: string };
   testing: { visible: boolean; title: string; text: string; numbers: Item<"value" | "label">[]; footnote: string };
   developers: { visible: boolean; title: string; text: string; docs: string };
+  // status is ready, progress or soon and picks the colour of the tag, an empty href shows no link
+  engines: { visible: boolean; title: string; text: string; items: Item<"name" | "status" | "state" | "text" | "install" | "link" | "href">[] };
   stories: { visible: boolean; title: string; items: Item<"quote" | "name" | "role" | "studio">[] };
   // Prices and trials come from Paddle when payments are on, the words of the plans stay those of the admin
   pricing: {
@@ -317,6 +319,17 @@ const english: LandingContent = {
     title: "A few lines from queue to match",
     text: "Join a queue, wait for a room and connect. Everything between those steps runs on our side.",
     docs: "Read the docs",
+  },
+  engines: {
+    visible: true,
+    title: "Your engine, our servers",
+    text: "One API under every engine, the plugins bring it into the way each engine works.",
+    items: [
+      { name: "Web", status: "ready", state: "Ready", text: "Browser games and Node, in TypeScript with no dependencies. HTTP, WebSocket and WebTransport.", install: "npm install @ansekai/web", link: "npm", href: "https://www.npmjs.com/package/@ansekai/web" },
+      { name: "Godot", status: "ready", state: "Ready", text: "A GDExtension for Godot 4.5 and newer, every call awaits and rooms talk in signals. Windows, macOS, Linux, Android and iOS.", install: "AssetLib: Ansekai", link: "GitHub", href: "https://github.com/ansekaihq/Ansekai-Godot" },
+      { name: "Unity", status: "progress", state: "In progress", text: "A package for C#, WebGL builds included. Until then the native SDK works in Unity through C.", install: "", link: "Native SDK", href: "https://github.com/ansekaihq/Ansekai-Native" },
+      { name: "Unreal", status: "soon", state: "Coming soon", text: "A plugin with C++ and Blueprints comes after Unity.", install: "", link: "", href: "" },
+    ],
   },
   stories: {
     visible: true,
@@ -570,6 +583,17 @@ const turkish: LandingContent = {
     text: "Kuyruğa gir, odayı bekle ve bağlan. Bu adımların arasındaki her şey bizim tarafımızda çalışır.",
     docs: "Dokümanları oku",
   },
+  engines: {
+    visible: true,
+    title: "Motor senin, sunucular bizim",
+    text: "Her motorun altında tek bir API. Eklentiler onu her motorun kendi çalışma biçimine getirir.",
+    items: [
+      { name: "Web", status: "ready", state: "Hazır", text: "Tarayıcı oyunları ve Node için, bağımlılığı olmayan TypeScript. HTTP, WebSocket ve WebTransport.", install: "npm install @ansekai/web", link: "npm", href: "https://www.npmjs.com/package/@ansekai/web" },
+      { name: "Godot", status: "ready", state: "Hazır", text: "Godot 4.5 ve sonrası için bir GDExtension. Her çağrı await ile beklenir, odalar sinyallerle konuşur. Windows, macOS, Linux, Android ve iOS.", install: "AssetLib: Ansekai", link: "GitHub", href: "https://github.com/ansekaihq/Ansekai-Godot" },
+      { name: "Unity", status: "progress", state: "Üzerinde çalışıyoruz", text: "C# için bir paket, WebGL dahil. O zamana kadar native SDK Unity'de C üzerinden çalışır.", install: "", link: "Native SDK", href: "https://github.com/ansekaihq/Ansekai-Native" },
+      { name: "Unreal", status: "soon", state: "Yakında", text: "C++ ve Blueprint destekli eklenti Unity'den sonra geliyor.", install: "", link: "", href: "" },
+    ],
+  },
   stories: {
     visible: true,
     title: "Sunucu bekçiliğini bırakan stüdyolar",
@@ -620,7 +644,7 @@ const turkish: LandingContent = {
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
