@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { Logo } from "@/components/logo";
+import { ReturnAfterSignIn } from "@/components/motion/return-after-sign-in";
 import { getCurrentUser } from "@/lib/auth";
 import { dictionaries } from "@/lib/i18n";
 import { initials } from "@/lib/initials";
@@ -64,6 +65,7 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
         </Suspense>
         {children}
       </main>
+      <ReturnAfterSignIn />
     </div>
   );
 }

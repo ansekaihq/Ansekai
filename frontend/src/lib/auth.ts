@@ -198,3 +198,24 @@ export async function getGame(id: string): Promise<GameDetail | null> {
 
   return body.game;
 }
+
+// A program waiting on the consent page: who it is, what it asks for and the games of the user who decides
+export type OAuthRequest = {
+  client: { name: string; uri: string; logo: string; redirectHost: string };
+  scopes: string[];
+  games: { id: string; name: string }[];
+  previous: { scopes: string[]; games: string[] | null } | null;
+  user: { email: string; name: string };
+};
+
+export async function getOAuthRequest(id: string): Promise<OAuthRequest | null> {
+  const cookie = (await cookies()).toString();
+
+  if (!cookie || !/^[0-9a-f-]{36}$/.test(id)) {
+    return null;
+  }
+
+  const response = await fetch(`${backendUrl}/api/oauth/request?id=${id}`, { headers: { cookie }, cache: "no-store" });
+
+  return response.ok ? ((await response.json()) as OAuthRequest) : null;
+}

@@ -241,3 +241,12 @@
   color: #c2334d;
   font-weight: 600;
 }
+
+.apps {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.apps .row small {
+  white-space: normal;
+}

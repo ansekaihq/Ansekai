@@ -9,6 +9,7 @@ import { LegalLinks } from "@/components/legal/legal-links";
 
 import { irisNavigate } from "@/components/motion/iris-navigate";
 import type { Dictionary } from "@/lib/i18n";
+import { returnKey, safeReturn, takeReturn } from "@/lib/return-to";
 
 import styles from "./login.module.css";
 
@@ -41,6 +42,17 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false); // The box of the terms, a sign up can't go without it
+
+  // A program that sent its user to sign in gets them back after it, through Google too
+  useEffect(() => {
+    const next = safeReturn(searchParams.get("next"));
+
+    if (next) {
+      try {
+        sessionStorage.setItem(returnKey, next);
+      } catch {}
+    }
+  }, [searchParams]);
 
   // The ticket leaves the address bar once it is in the form
   useEffect(() => {
@@ -100,7 +112,7 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
       }
 
       if (response.ok) {
-        irisNavigate("/dashboard");
+        irisNavigate(takeReturn() ?? "/dashboard");
         return true;
       }
 

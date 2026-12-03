@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { Logo } from "@/components/logo";
 import { getCurrentUser } from "@/lib/auth";
 import { dictionaries } from "@/lib/i18n";
+import { safeReturn } from "@/lib/return-to";
 import { getSite } from "@/lib/site";
 
 import { AuthForm } from "./auth-form";
@@ -14,10 +15,10 @@ export const metadata: Metadata = {
   title: "Sign in · Ansekai",
 };
 
-// Someone with a valid session has nothing to do here
-async function LeaveIfSignedIn() {
+// Someone with a valid session has nothing to do here, or goes on to the program that sent them
+async function LeaveIfSignedIn({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   if (await getCurrentUser()) {
-    redirect("/dashboard");
+    redirect(safeReturn((await searchParams).next) ?? "/dashboard");
   }
 
   return null;
@@ -30,11 +31,11 @@ async function Form() {
   return <AuthForm words={dictionaries[site.language].login} signUpOpen={site.signUp} preRegistration={Boolean(site.preRegistration)} />;
 }
 
-export default function LoginPage() {
+export default function LoginPage({ searchParams }: PageProps<"/login">) {
   return (
     <div className={styles.page}>
       <Suspense fallback={null}>
-        <LeaveIfSignedIn />
+        <LeaveIfSignedIn searchParams={searchParams as Promise<{ next?: string }>} />
       </Suspense>
 
       <header className={styles.header}>

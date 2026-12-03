@@ -8,6 +8,7 @@ import { getBilling, getCurrentUser, getGames } from "@/lib/auth";
 import { plans } from "@/lib/site-data";
 
 import styles from "./account.module.css";
+import { ConnectedApps } from "./connected-apps";
 import { EmailCard } from "./email-card";
 import { ProfileCard } from "./profile-card";
 
@@ -28,6 +29,7 @@ async function Account() {
     <>
       <ProfileCard email={user.email} displayName={user.displayName} avatar={user.avatar} />
       <EmailCard email={user.email} />
+      <ConnectedApps />
 
       <section className={styles.card} aria-label="Plan">
         <h2>Plan</h2>
