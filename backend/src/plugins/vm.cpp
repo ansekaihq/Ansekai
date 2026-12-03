@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <format>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -1777,8 +1778,12 @@ TickResult LoopMachine::step(const Tick &tick)
         }
         else if (context.timed_out)
         {
+            // How long it ran against what it had, a step that is a little over reads differently from one stuck in a loop
+            double spent = std::chrono::duration<double, std::milli>(Clock::now() - start - context.waited).count();
+            double budget = std::chrono::duration<double, std::milli>(tick.budget).count();
+
             result.outcome = Outcome::TimedOut;
-            result.error = "the tick ran out of time";
+            result.error = std::format("the {} ran out of time: it ran {:.1f} ms of its {:.1f} ms", tick.phase, spent, budget);
         }
         else if (context.database_failed)
         {
