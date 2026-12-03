@@ -554,6 +554,11 @@ const english = {
     errorText: "The page couldn't load this time. Trying again usually works, your games and data are safe.",
     retry: "Try again",
   },
+  cookies: {
+    text: "We only use the cookies that keep you signed in and safe. No tracking, no ads.",
+    more: "Privacy Policy",
+    ok: "Got it",
+  },
   dashboard: {
     games: "Games",
     plan: "Plan",
@@ -1114,6 +1119,11 @@ const turkish: Dictionary = {
     errorTitle: "Bizim tarafta bir şey bozuldu",
     errorText: "Sayfa bu sefer yüklenemedi. Tekrar denemek genelde işe yarar, oyunların ve verilerin güvende.",
     retry: "Tekrar dene",
+  },
+  cookies: {
+    text: "Yalnızca oturumunu açık ve güvende tutan çerezleri kullanıyoruz. Takip yok, reklam yok.",
+    more: "Gizlilik Politikası",
+    ok: "Anladım",
   },
   dashboard: {
     games: "Oyunlar",

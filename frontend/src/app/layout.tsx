@@ -3,6 +3,7 @@ import { DM_Sans } from "next/font/google";
 import localFont from "next/font/local";
 import { Suspense } from "react";
 
+import { CookieNotice } from "@/components/legal/cookie-notice";
 import { IrisTransition } from "@/components/motion/iris-transition";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
 
@@ -45,6 +46,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <IrisTransition />
         </Suspense>
         {children}
+        <CookieNotice />
       </body>
     </html>
   );
