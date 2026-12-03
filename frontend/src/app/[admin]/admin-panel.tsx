@@ -31,7 +31,7 @@ import { AdminPathContext, GamePicker } from "./game-picker";
 import { Incidents } from "./incidents";
 import { PreRegistrations } from "./pre-registrations";
 
-type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "incidents" | "observe";
+type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "incidents" | "observe" | "stats";
 
 type Observed = {
   server: { name: string; role: string; region: string; software: string; format: number; uptime: number };
@@ -997,14 +997,15 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                   { href: `/${state.adminPath}/pre-registrations`, icon: "waitlist", label: words.preRegistrations },
                   { href: `/${state.adminPath}/incidents`, icon: "incidents", label: words.incidents },
                   { href: `/${state.adminPath}/observe`, icon: "observe", label: words.observe },
+                  { href: `/${state.adminPath}/stats`, icon: "stats", label: words.stats },
                 ],
               },
             ]}
           />
 
           <div className={styles.content}>
-            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "incidents" ? words.incidents : words.site}</h1>
-            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "incidents" ? words.incidentsText : words.text}</p>
+            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "stats" ? words.stats : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "incidents" ? words.incidents : words.site}</h1>
+            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "stats" ? words.statsText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "incidents" ? words.incidentsText : words.text}</p>
 
             {tab !== "setup" && <AdminEmailMissing words={words} adminPath={state.adminPath} />}
 
@@ -1013,7 +1014,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
             {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
-            {tab === "observe" && <AdminMetrics adminPath={state.adminPath} words={words} language={settings.language} />}
+            {tab === "stats" && <AdminMetrics adminPath={state.adminPath} words={words} language={settings.language} />}
 
             {tab === "setup" && <AdminEmail words={words} language={settings.language} />}
             {tab === "setup" && <AdminSecurity words={words} adminPath={state.adminPath} />}

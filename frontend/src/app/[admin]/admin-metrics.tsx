@@ -46,6 +46,21 @@ export function AdminMetrics({ adminPath, words, language }: { adminPath: string
 
   const amount = count(language);
   const per = series && series.resolution >= 3600 ? words.metricsPerHour : words.metricsPerMinute;
+  const points = series?.points ?? [];
+  const sum = (key: string) => points.reduce((total, point) => total + (point[key] ?? 0), 0);
+  const peak = (key: string) => points.reduce((most, point) => Math.max(most, point[key] ?? 0), 0);
+  const last = points.length > 0 ? points[points.length - 1] : undefined;
+  const requests = sum("requests");
+
+  // The range in a few numbers above the graphs: now for what is live, totals and peaks for the rest
+  const tiles = [
+    { label: words.metricsRequests, value: amount(requests), note: requests > 0 ? `${((sum("errors") / requests) * 100).toFixed(1)} % ${words.metricsErrors.toLowerCase()}` : "" },
+    { label: "p95", value: milliseconds(last?.p95 ?? 0), note: `${words.metricsLatency.toLowerCase()} · max ${milliseconds(peak("p95"))}` },
+    { label: words.metricsConnections, value: amount(last?.connections ?? 0), note: `max ${amount(peak("connections"))}` },
+    { label: words.metricsRooms, value: amount(last?.rooms ?? 0), note: `${amount(last?.roomPlayers ?? 0)} ${words.metricsRoomPlayers.toLowerCase()}` },
+    { label: words.metricsCpu, value: percent(last?.cpu ?? 0), note: `max ${percent(peak("cpu"))}` },
+    { label: words.metricsMemory, value: bytes(last?.memory ?? 0), note: `${words.metricsDisk} ${percent(last?.disk ?? 0)}` },
+  ];
   const chart = (title: string, lines: MetricLine[], format: (value: number) => string) => (
     <MetricChart
       key={title}
@@ -61,10 +76,7 @@ export function AdminMetrics({ adminPath, words, language }: { adminPath: string
   );
 
   return (
-    <section className={styles.card}>
-      <h2>{words.metrics}</h2>
-      <p className={styles.hint}>{words.metricsText}</p>
-
+    <section className={styles.statsPage} aria-label={words.stats}>
       <div className={styles.metricsBar}>
         <div className={styles.segmented} role="group" aria-label={words.metricsRange}>
           {kRanges.map((value) => (
@@ -89,6 +101,16 @@ export function AdminMetrics({ adminPath, words, language }: { adminPath: string
       </div>
 
       {failed && <p className={styles.problem}>{words.failed}</p>}
+
+      <dl className={styles.statTiles}>
+        {tiles.map((tile) => (
+          <div key={tile.label}>
+            <dt>{tile.label}</dt>
+            <dd>{series ? tile.value : "–"}</dd>
+            <small>{series ? tile.note : " "}</small>
+          </div>
+        ))}
+      </dl>
 
       <div className={styles.metricsGrid}>
         {chart(`${words.metricsRequests} ${per}`, [

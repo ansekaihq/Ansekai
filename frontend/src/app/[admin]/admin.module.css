@@ -828,7 +828,46 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin: 12px 0 16px;
+}
+
+/* The stats have a page of their own, the graphs sit on it without a card around them */
+.statsPage {
+  display: grid;
+  gap: 1rem;
+}
+
+.statTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.statTiles div {
+  display: grid;
+  gap: 0.15rem;
+  padding: 1rem 1.1rem;
+  border-radius: 1.5rem;
+  background: var(--card);
+}
+
+.statTiles dt {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.statTiles dd {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.statTiles small {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
 }
 
 .metricsNode {
@@ -845,6 +884,6 @@
 
 .metricsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
   gap: 12px;
 }

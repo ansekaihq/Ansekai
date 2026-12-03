@@ -5,7 +5,6 @@ import { Suspense } from "react";
 import { getGame } from "@/lib/auth";
 
 import styles from "./game.module.css";
-import { ActivityPanel } from "./activity-panel";
 import { UsagePanel } from "./usage-panel";
 
 export const metadata: Metadata = {
@@ -26,7 +25,6 @@ async function Home({ params }: { params: Promise<{ gameId: string }> }) {
       <p className={styles.subtitle}>{game.region}</p>
 
       <UsagePanel gameId={game.id} />
-      <ActivityPanel gameId={game.id} />
     </>
   );
 }

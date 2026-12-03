@@ -3677,24 +3677,6 @@ p.ownSettings {
   }
 }
 
-.overageForm {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  align-items: center;
-  margin: 0.8rem 0 0.4rem;
-}
-
-.overageForm input {
-  width: min(100%, 9rem);
-  padding: 0.65rem 0.9rem;
-  border: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-}
-
 .segmented {
   display: inline-flex;
   gap: 2px;
@@ -3736,6 +3718,54 @@ p.ownSettings {
 
 .activityGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
   gap: 12px;
+}
+
+/* The stats of a game have a page of their own, the graphs sit on it without a card around them */
+.statsPage {
+  display: grid;
+  gap: 1rem;
+}
+
+.statsPage .activityHead {
+  margin-bottom: 0;
+}
+
+.statsPage .activityHead h2 {
+  font-size: 1.4rem;
+}
+
+.statTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.statTiles div {
+  display: grid;
+  gap: 0.15rem;
+  padding: 1rem 1.1rem;
+  border-radius: 1.5rem;
+  background: var(--card);
+}
+
+.statTiles dt {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.statTiles dd {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.statTiles small {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
 }

@@ -21,7 +21,13 @@ export function GameMenu({ gameId }: { gameId: string }) {
           label: group.label,
           items: gameModules.filter((module) => module.group === group.id).map((module) => ({ href: `${root}${module.path}`, icon: module.id, label: module.label })),
         })),
-        { label: "Game", items: [{ href: `${root}/settings`, icon: "setup", label: "Settings" }] },
+        {
+          label: "Game",
+          items: [
+            { href: `${root}/stats`, icon: "stats", label: "Stats" },
+            { href: `${root}/settings`, icon: "setup", label: "Settings" },
+          ],
+        },
       ]}
     />
   );

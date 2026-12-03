@@ -8,6 +8,7 @@ import { bytes, count, type MetricRange, type MetricSeries } from "@/lib/metrics
 import styles from "./game.module.css";
 
 const kRanges: MetricRange[] = ["24h", "7d", "30d"];
+const rangeName: Partial<Record<MetricRange, string>> = { "24h": "The last day", "7d": "The last week", "30d": "The last month" };
 
 // What the players of a game did, a point a minute for two days and a point an hour for three months
 export function ActivityPanel({ gameId }: { gameId: string }) {
@@ -40,6 +41,21 @@ export function ActivityPanel({ gameId }: { gameId: string }) {
 
   const amount = count("en");
   const per = series && series.resolution >= 3600 ? "an hour" : "a minute";
+  const points = series?.points ?? [];
+  const sum = (key: string) => points.reduce((total, point) => total + (point[key] ?? 0), 0);
+  const peak = (key: string) => points.reduce((most, point) => Math.max(most, point[key] ?? 0), 0);
+  const last = points.length > 0 ? points[points.length - 1] : undefined;
+  const calls = sum("calls");
+  const errors = sum("errors");
+
+  // The range in a few numbers above the graphs, now for what is live and totals for what was counted
+  const tiles = [
+    { label: "Live players", value: amount(last?.connections ?? 0), note: `peak ${amount(peak("connections"))}` },
+    { label: "Calls", value: amount(calls), note: calls > 0 ? `${((errors / calls) * 100).toFixed(errors > 0 && errors / calls < 0.001 ? 2 : 1)} % errors` : "no errors" },
+    { label: "Rooms", value: amount(last?.rooms ?? 0), note: `${amount(last?.roomPlayers ?? 0)} players in them` },
+    { label: "Data traffic", value: bytes(sum("read") + sum("written")), note: `${bytes(sum("roomSent") + sum("roomReceived"))} in rooms` },
+    { label: "Plugin runs", value: amount(sum("runs")), note: `${amount(sum("lateTicks"))} late ticks` },
+  ];
   const chart = (title: string, lines: MetricLine[], format: (value: number) => string) => (
     <MetricChart
       key={title}
@@ -55,9 +71,9 @@ export function ActivityPanel({ gameId }: { gameId: string }) {
   );
 
   return (
-    <section className={styles.card} aria-label="Activity">
+    <section className={styles.statsPage} aria-label="Activity">
       <div className={styles.activityHead}>
-        <h2>Activity</h2>
+        <h2>{rangeName[range]}</h2>
         <div className={styles.segmented} role="group" aria-label="Range">
           {kRanges.map((value) => (
             <button key={value} type="button" aria-pressed={range === value} onClick={() => setRange(value)}>
@@ -68,6 +84,16 @@ export function ActivityPanel({ gameId }: { gameId: string }) {
       </div>
 
       {failed && <p className={styles.hint}>The graphs couldn&apos;t load, they try again in a minute.</p>}
+
+      <dl className={styles.statTiles}>
+        {tiles.map((tile) => (
+          <div key={tile.label}>
+            <dt>{tile.label}</dt>
+            <dd>{series ? tile.value : "–"}</dd>
+            <small>{series ? tile.note : " "}</small>
+          </div>
+        ))}
+      </dl>
 
       <div className={styles.activityGrid}>
         {chart(`Calls ${per}`, [
