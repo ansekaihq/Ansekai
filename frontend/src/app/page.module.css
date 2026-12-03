@@ -35,25 +35,48 @@
   margin: 0 auto;
 }
 
+/* The whole first screen is a snowy village at dusk, under the floating nav, the words over its sky */
 .hero {
-  padding-top: clamp(4rem, 10vw, 8rem);
-  padding-bottom: clamp(1rem, 3vw, 2rem);
+  position: relative;
+  isolation: isolate;
+  height: max(36rem, 100svh);
+  margin-top: -4.8rem;
+  overflow: hidden;
+}
+
+/* The village melts into the page below instead of ending on a straight edge */
+.hero::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: min(28vh, 16rem);
+  background: linear-gradient(rgb(246 243 238 / 0), var(--page) 92%);
+  content: "";
+  pointer-events: none;
 }
 
 .heroCopy {
+  position: relative;
+  z-index: 1;
   display: grid;
-  gap: 1.75rem;
+  gap: 1.1rem;
+  justify-items: center;
+  width: min(calc(100% - 2rem), 52rem);
+  margin: 0 auto;
+  padding-top: clamp(8rem, 17vh, 10.5rem);
+  text-align: center;
 }
 
 .headline {
-  max-width: 15ch;
-  font-size: clamp(3rem, 7.6vw, 7rem);
+  font-size: clamp(2.6rem, 6vw, 5.4rem);
+  line-height: 1;
+  color: #2b2350;
+  text-wrap: balance;
 }
 
 .heroText {
-  max-width: 34rem;
-  color: var(--ink-soft);
-  font-size: clamp(1.1rem, 1.6vw, 1.3rem);
+  max-width: 36rem;
+  color: #3d3463;
+  font-size: clamp(1.05rem, 1.5vw, 1.25rem);
   line-height: 1.5;
 }
 

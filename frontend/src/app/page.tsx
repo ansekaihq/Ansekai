@@ -23,6 +23,7 @@ import { RewindShot } from "@/components/site/rewind-shot";
 import { ServerBrowser } from "@/components/site/server-browser";
 import { StartLink } from "@/components/site/start-link";
 import { EngineStrip } from "@/components/site/engine-strip";
+import { HeroVillage } from "@/components/site/hero-village";
 import { StatStrip } from "@/components/site/stat-strip";
 import { PricingPlans } from "@/components/site/pricing-plans";
 import { Stories } from "@/components/site/stories";
@@ -58,22 +59,23 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
         </header>
       )}
 
-      <main className={styles.main}>
-        {c.hero.visible && (
-            <section className={styles.hero}>
-              <Reveal className={styles.heroCopy}>
-                <h1 className={styles.headline}>{c.hero.title}</h1>
-                <p className={styles.heroText}>{c.hero.text}</p>
-                {docsUrl && (
-                  <a className={styles.heroDocs} href={docsUrl}>
-                    {c.nav.docs}
-                    <Arrow to="right" />
-                  </a>
-                )}
-              </Reveal>
-            </section>
-        )}
+      {c.hero.visible && (
+        <section className={styles.hero}>
+          <HeroVillage />
+          <Reveal className={styles.heroCopy}>
+            <h1 className={styles.headline}>{c.hero.title}</h1>
+            <p className={styles.heroText}>{c.hero.text}</p>
+            {docsUrl && (
+              <a className={styles.heroDocs} href={docsUrl}>
+                {c.nav.docs}
+                <Arrow to="right" />
+              </a>
+            )}
+          </Reveal>
+        </section>
+      )}
 
+      <main className={styles.main}>
         {c.stats.visible && <StatStrip labels={c.stats} language={language} />}
         {c.highlights.visible && c.engines.items.length > 0 && <EngineStrip label={c.highlights.label} engines={c.engines.items} />}
 
