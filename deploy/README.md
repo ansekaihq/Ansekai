@@ -193,7 +193,7 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `ansekai-backend` | The server on `127.0.0.1:4000`, game clients on 4443 (HTTPS and WebTransport), 4001/tcp and 4002/udp |
 | `ansekai-panel` | The site and the panel on `127.0.0.1:3000` |
 | `ansekai-docs` | Ansekai Docs on `127.0.0.1:3001` |
-| `caddy` | 80 and 443. `/api` goes to the server, the rest to the panel |
+| `caddy` | 80 and 443. `/api`, `/oauth`, `/mcp` and the OAuth metadata go to the server, the rest to the panel |
 | `ansekai-certs.timer` | Gives the certificate of Caddy to the game ports, every hour. The server restarts only when it changed |
 | `ansekai-backup.timer` | The nightly copy of the database |
 | `ansekai-guard` | The limits for one address, an nftables table of its own beside the firewall |

@@ -1,0 +1,316 @@
+"""OAuth for programs that act for an account, and the MCP server of AI assistants on top of it."""
+import base64
+import hashlib
+import json
+import secrets
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from harness import *  # noqa: F401,F403
+
+REDIRECT = "http://127.0.0.1:9999/callback"
+
+
+def form(path, fields, extra=None):
+    # The token endpoint takes a form like RFC 6749 says, programs send it that way
+    request = urllib.request.Request(BASE + path, data=urllib.parse.urlencode(fields).encode(), method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded", **(extra or {})})
+
+    try:
+        response = opener.open(request, timeout=5)
+    except urllib.error.HTTPError as error:
+        response = error
+
+    text = response.read().decode()
+
+    return response.code if hasattr(response, "code") else response.status, json.loads(text) if text else {}
+
+
+def challenge_of(verifier):
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+
+def register(redirects=None, **fields):
+    status, _, text = call("POST", "/oauth/register", {"client_name": "Test assistant", "redirect_uris": [REDIRECT] if redirects is None else redirects, **fields})
+
+    return status, json.loads(text)
+
+
+def authorize(client, scopes, verifier, state="a state", redirect=REDIRECT, **extra):
+    query = {"response_type": "code", "client_id": client, "redirect_uri": redirect, "state": state, "code_challenge": challenge_of(verifier),
+             "code_challenge_method": "S256", "scope": " ".join(scopes), "resource": PUBLIC + "/mcp", **extra}
+    status, headers, _ = call("GET", "/oauth/authorize?" + urllib.parse.urlencode(query))
+
+    return status, headers.get("Location", "")
+
+
+def location_values(location):
+    return dict(urllib.parse.parse_qsl(urllib.parse.urlparse(location).query))
+
+
+def consent(owner, client, scopes, games="all", verifier=None):
+    """The whole way of a program to its tokens: authorize, the user allows it on the consent page, the code becomes tokens."""
+    verifier = verifier or secrets.token_urlsafe(48)
+    status, location = authorize(client, scopes, verifier)
+    check(status == 302 and location.startswith(PUBLIC + "/connect?request="), f"authorize sends the user to the consent page, got {status} {location}")
+    request = location_values(location)["request"]
+    status, _, text = call("POST", "/api/oauth/approve", {"request": request, "scopes": scopes, "games": games}, cookie=owner)
+    check(status == 200, f"the user allows it, got {status} {text}")
+    back = location_values(json.loads(text)["redirect"])
+    check(back.get("state") == "a state" and back.get("iss") == PUBLIC and back.get("code"), f"back to the program with code, state and issuer, got {back}")
+    status, tokens = form("/oauth/token", {"grant_type": "authorization_code", "code": back["code"], "redirect_uri": REDIRECT, "client_id": client, "code_verifier": verifier})
+    check(status == 200 and tokens["token_type"] == "Bearer" and tokens["access_token"].startswith("ansekai_at_") and tokens["refresh_token"].startswith("ansekai_rt_"),
+          f"the code becomes a pair of tokens, got {status} {tokens}")
+
+    return tokens, back["code"], verifier
+
+
+def with_token(token, method, path, body=None):
+    status, _, text = call(method, path, body, extra={"Authorization": f"Bearer {token}"})
+
+    return status, text
+
+
+def test_oauth():
+    owner = new_account("oauth.owner@example.com")
+    stranger = new_account("oauth.stranger@example.com")
+    check(give_plan(owner, "live") == 200 and give_plan(stranger, "live") == 200, "plans for games")
+    first = json.loads(create_game(owner, "OAuth First")[2])["game"]["id"]
+    second = json.loads(create_game(owner, "OAuth Second")[2])["game"]["id"]
+    foreign = json.loads(create_game(stranger, "Not Theirs")[2])["game"]["id"]
+
+    # Programs find everything from the metadata
+    status, _, text = call("GET", "/.well-known/oauth-authorization-server")
+    meta = json.loads(text)
+    check(status == 200 and meta["issuer"] == PUBLIC and meta["token_endpoint"] == PUBLIC + "/oauth/token" and meta["code_challenge_methods_supported"] == ["S256"],
+          f"authorization server metadata, got {status} {text}")
+    status, _, text = call("GET", "/.well-known/oauth-protected-resource/mcp")
+    check(status == 200 and json.loads(text)["resource"] == PUBLIC + "/mcp" and json.loads(text)["authorization_servers"] == [PUBLIC], "resource metadata of /mcp")
+
+    # Registration takes only safe ways back
+    for bad in (["javascript:alert(1)"], ["http://evil.example/callback"], ["https://a.example/#x"], []):
+        check(register(bad)[0] == 400, f"a redirect like {bad} is refused")
+    check(register(["cursor://anysphere.cursor-retrieval/oauth/callback"])[0] == 201, "the scheme of an app is a way back")
+    check(register(logo_uri="http://a.example/logo.png")[0] == 400, "a logo comes over https")
+    status, logo_client = register(logo_uri="https://a.example/logo.png")
+    check(status == 201 and logo_client["logo_uri"] == "https://a.example/logo.png", "and is kept")
+    status, client = register()
+    check(status == 201 and client["client_id"].startswith("ansekai_client_") and "client_secret" not in client, f"a public client, got {status} {client}")
+    client = client["client_id"]
+
+    # Errors before a safe way back stay on the consent page, later ones go back to the program
+    verifier = secrets.token_urlsafe(48)
+    status, location = authorize("ansekai_client_nobody", ["games:read"], verifier)
+    check(status == 302 and location.endswith("/connect?error=unknown_client"), f"an unknown client, got {location}")
+    status, location = authorize(client, ["games:read"], verifier, redirect="http://127.0.0.1:9999/other")
+    check(status == 302 and location.endswith("/connect?error=unknown_redirect"), f"an address the client didn't register, got {location}")
+    status, location = authorize(client, ["games:read"], verifier, code_challenge_method="plain")
+    check(location.startswith(REDIRECT) and location_values(location).get("error") == "invalid_request" and location_values(location).get("state") == "a state",
+          f"PKCE is not optional, got {location}")
+    status, location = authorize(client, ["everything:please"], verifier)
+    check(location_values(location).get("error") == "invalid_scope", f"an unknown scope, got {location}")
+    status, location = authorize(client, ["games:read"], verifier, resource="https://other.example/mcp")
+    check(location_values(location).get("error") == "invalid_target", f"a token for another server, got {location}")
+
+    # Only a signed in person decides on the consent page, the user may give less but never more
+    status, location = authorize(client, ["games:read", "code:read"], verifier)
+    request = location_values(location)["request"]
+    check(call("GET", f"/api/oauth/request?id={request}")[0] == 401, "the consent page needs a session")
+    status, _, text = call("GET", f"/api/oauth/request?id={request}", cookie=owner)
+    detail = json.loads(text)
+    check(status == 200 and detail["client"]["name"] == "Test assistant" and detail["scopes"] == ["games:read", "code:read"] and len(detail["games"]) == 2,
+          f"the consent page shows the program, its scopes and the games, got {text}")
+    check(call("POST", "/api/oauth/approve", {"request": request, "scopes": ["code:write"], "games": "all"}, cookie=owner)[0] == 400, "a scope it didn't ask for")
+    check(call("POST", "/api/oauth/approve", {"request": request, "scopes": ["games:read"], "games": [foreign]}, cookie=owner)[0] == 400, "a game of someone else")
+    status, _, text = call("POST", "/api/oauth/deny", {"request": request}, cookie=owner)
+    check(status == 200 and location_values(json.loads(text)["redirect"]).get("error") == "access_denied", "deny goes back with access_denied")
+    check(call("POST", "/api/oauth/approve", {"request": request, "scopes": ["games:read"], "games": "all"}, cookie=owner)[0] == 404, "a denied request is gone")
+
+    # The whole way, then what the token reaches
+    scopes = ["games:read", "code:read", "code:write"]
+    tokens, code, verifier = consent(owner, client, scopes)
+    access = tokens["access_token"]
+    status, text = with_token(access, "GET", "/api/games")
+    check(status == 200 and {game["id"] for game in json.loads(text)["games"]} == {first, second}, f"the token lists the games, got {status} {text}")
+    check(with_token(access, "GET", f"/api/game?id={first}")[0] == 200, "and reads one")
+    source = "ansekai.rpc('hello', function(ctx) return 'hi' end)"
+    status, text = with_token(access, "POST", "/api/game/plugins/create", {"gameId": first, "name": "hello", "source": source})
+    check(status == 201, f"code:write makes a plugin, got {status} {text}")
+    plugin = json.loads(text)["plugin"]["id"] if "plugin" in json.loads(text) else json.loads(text)["id"]
+    status, text = with_token(access, "POST", "/api/game/plugins/publish", {"gameId": first, "pluginId": plugin})
+    check(status in (401, 404), f"but can't publish without code:publish, got {status} {text}")
+    check(with_token(access, "POST", "/api/game/delete", {"gameId": first, "name": "OAuth First"})[0] in (401, 404), "a game is never deleted by a token")
+    check(with_token(access, "GET", "/api/auth/me")[0] == 401, "the account itself is not for a token")
+    check(with_token(access, "GET", f"/api/game?id={foreign}")[0] in (401, 404), "a game of someone else stays theirs")
+    check(with_token(access, "GET", "/api/oauth/apps")[0] == 401 and with_token(access, "POST", "/api/oauth/approve", {"request": request})[0] == 401,
+          "a token can't allow programs or list them")
+    check(with_token("ansekai_at_" + "0" * 64, "GET", "/api/games")[0] == 401, "a made up token")
+
+    # A code used again was stolen: it fails and what the first use gave ends
+    status, answer = form("/oauth/token", {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": client, "code_verifier": verifier})
+    check(status == 400 and answer["error"] == "invalid_grant", f"a code works once, got {status} {answer}")
+    check(with_token(access, "GET", "/api/games")[0] == 401, "and the tokens it gave end")
+
+    # PKCE and the way back must match
+    verifier = secrets.token_urlsafe(48)
+    status, location = authorize(client, scopes, verifier)
+    request = location_values(location)["request"]
+    code = location_values(json.loads(call("POST", "/api/oauth/approve", {"request": request, "scopes": scopes, "games": "all"}, cookie=owner)[2])["redirect"])["code"]
+    check(form("/oauth/token", {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": client, "code_verifier": secrets.token_urlsafe(48)})[0] == 400,
+          "a wrong verifier")
+
+    # Refresh gives a new pair and ends the old one, a refresh token used twice ends the whole line
+    tokens, _, _ = consent(owner, client, scopes)
+    status, fresh = form("/oauth/token", {"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": client})
+    check(status == 200 and fresh["access_token"] != tokens["access_token"] and fresh["scope"] == " ".join(scopes), f"refresh, got {status} {fresh}")
+    check(with_token(tokens["access_token"], "GET", "/api/games")[0] == 401 and with_token(fresh["access_token"], "GET", "/api/games")[0] == 200, "the old access ends, the new one works")
+    status, answer = form("/oauth/token", {"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": client})
+    check(status == 400 and with_token(fresh["access_token"], "GET", "/api/games")[0] == 401, "an old refresh token ends every token of its line")
+    _, other = register()
+    tokens, _, _ = consent(owner, client, scopes)
+    check(form("/oauth/token", {"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": other["client_id"]})[0] == 400,
+          "a refresh token belongs to its own client")
+
+    # Some games: the others don't exist for the token
+    tokens, _, _ = consent(owner, client, ["games:read"], games=[first])
+    access = tokens["access_token"]
+    check(with_token(access, "GET", f"/api/game?id={first}")[0] == 200 and with_token(access, "GET", f"/api/game?id={second}")[0] in (401, 404),
+          "a grant of one game reaches only that one")
+    check(with_token(access, "GET", "/api/games")[0] == 401, "and never lists the others")
+
+    # Revocation and the account page
+    tokens, _, _ = consent(owner, client, ["games:read"])
+    status, _ = form("/oauth/revoke", {"token": tokens["refresh_token"], "client_id": client})
+    check(status == 200 and with_token(tokens["access_token"], "GET", "/api/games")[0] == 401, "revoking the refresh token ends its access token")
+    tokens, _, _ = consent(owner, client, ["games:read", "metrics:read"])
+    status, _, text = call("GET", "/api/oauth/apps", cookie=owner)
+    apps = json.loads(text)["apps"]
+    check(status == 200 and any(app["client"] == client and app["scopes"] == ["games:read", "metrics:read"] and app["games"] is None for app in apps),
+          f"the account page lists the program with what it may do, got {text}")
+    check(call("POST", "/api/oauth/apps/revoke", {"client": client}, cookie=stranger)[0] == 404, "someone else can't take it back")
+    check(call("POST", "/api/oauth/apps/revoke", {"client": client}, cookie=owner)[0] == 200, "the owner takes it back")
+    check(with_token(tokens["access_token"], "GET", "/api/games")[0] == 401, "and every token of it ends")
+
+    # A confidential client proves itself with its secret
+    status, secret_client = register(token_endpoint_auth_method="client_secret_post")
+    check(status == 201 and secret_client["client_secret"].startswith("ansekai_cs_"), f"a confidential client gets a secret once, got {secret_client}")
+    verifier = secrets.token_urlsafe(48)
+    status, location = authorize(secret_client["client_id"], ["games:read"], verifier)
+    request = location_values(location)["request"]
+    code = location_values(json.loads(call("POST", "/api/oauth/approve", {"request": request, "scopes": ["games:read"], "games": "all"}, cookie=owner)[2])["redirect"])["code"]
+    fields = {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": secret_client["client_id"], "code_verifier": verifier}
+    check(form("/oauth/token", fields)[0] == 401, "without its secret it is no one")
+    basic = base64.b64encode(f"{secret_client['client_id']}:{secret_client['client_secret']}".encode()).decode()
+    check(form("/oauth/token", fields, extra={"Authorization": f"Basic {basic}"})[0] == 200, "with its secret in Basic it gets tokens")
+
+
+def mcp(token, method, params=None, id=1):
+    body = {"jsonrpc": "2.0", "method": method, **({"id": id} if id is not None else {}), **({"params": params} if params is not None else {})}
+    status, headers, text = call("POST", "/mcp", body, extra={"Authorization": f"Bearer {token}"} if token else None)
+
+    return status, headers, json.loads(text) if text else None
+
+
+def tool(token, name, arguments):
+    status, _, answer = mcp(token, "tools/call", {"name": name, "arguments": arguments})
+    check(status == 200 and "result" in answer, f"{name} answers, got {status} {answer}")
+    result = answer["result"]
+
+    return result["isError"], result["content"][0]["text"]
+
+
+def test_mcp():
+    owner = new_account("mcp.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for games")
+    game = json.loads(create_game(owner, "MCP Game")[2])["game"]["id"]
+    _, client = register()
+    client = client["client_id"]
+
+    # Without a token the assistant learns where to sign in
+    status, headers, _ = mcp(None, "initialize", {"protocolVersion": "2025-06-18"})
+    check(status == 401 and 'resource_metadata="' + PUBLIC + '/.well-known/oauth-protected-resource/mcp"' in headers.get("WWW-Authenticate", ""),
+          f"401 points to the resource metadata, got {status} {headers.get('WWW-Authenticate')}")
+    status, headers, _ = mcp("ansekai_at_" + "0" * 64, "ping")
+    check(status == 401 and 'error="invalid_token"' in headers.get("WWW-Authenticate", ""), "a token that ended says so")
+    check(call("GET", "/mcp")[0] == 405, "there is no stream to open")
+
+    tokens, _, _ = consent(owner, client, ["games:read", "code:read", "code:write", "logs:read"])
+    token = tokens["access_token"]
+
+    status, _, answer = mcp(token, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}})
+    result = answer["result"]
+    check(status == 200 and result["protocolVersion"] == "2025-06-18" and result["serverInfo"]["name"] == "ansekai" and "tools" in result["capabilities"],
+          f"initialize, got {answer}")
+    check(mcp(token, "initialize", {"protocolVersion": "1999-01-01"})[2]["result"]["protocolVersion"] == "2025-11-25", "an unknown version gets the newest")
+    check(mcp(token, "notifications/initialized", id=None)[0] == 202, "a notification needs no answer")
+    check(mcp(token, "ping")[2]["result"] == {}, "ping")
+
+    # Only the tools of the allowed scopes
+    names = {item["name"] for item in mcp(token, "tools/list")[2]["result"]["tools"]}
+    check({"list_games", "read_code", "save_code", "test_code", "read_logs", "search_docs"} <= names and "publish_code" not in names and "read_data" not in names,
+          f"tools follow the scopes, got {sorted(names)}")
+    check(mcp(token, "tools/call", {"name": "publish_code", "arguments": {}})[2]["error"]["code"] == -32602, "a tool outside the scopes doesn't exist")
+
+    # The flow of an assistant: find the game, write a plugin, try it, read the logs
+    error, text = tool(token, "list_games", {})
+    check(not error and game in text, f"list_games, got {text}")
+    error, text = tool(token, "create_code", {"gameId": game, "kind": "plugin", "name": "greet", "source": "ansekai.rpc('hello', function(ctx) print('called') return 'hi' end)"})
+    check(not error, f"create_code, got {text}")
+    created = json.loads(text)
+    plugin = created["plugin"]["id"] if "plugin" in created else created["id"]
+    error, text = tool(token, "test_code", {"gameId": game, "kind": "plugin", "id": plugin, "source": "ansekai.rpc('hello', function(ctx) return 'tested' end)", "handler": "hello"})
+    check(not error and json.loads(text).get("value") == "tested", f"test_code runs it once, got {text}")
+    error, text = tool(token, "save_code", {"gameId": game, "kind": "plugin", "id": plugin, "source": "ansekai.rpc('hello', function(ctx) return 'v2' end)"})
+    check(not error, f"save_code, got {text}")
+    error, text = tool(token, "read_code", {"gameId": game, "kind": "plugin", "id": plugin})
+    check(not error and "v2" in text, f"read_code reads what was saved, got {text[:300]}")
+    error, text = tool(token, "read_logs", {"gameId": game, "kind": "plugin"})
+    check(not error and "lines" in json.loads(text), f"read_logs, got {text[:300]}")
+    error, text = tool(token, "search_docs", {"query": "claude mcp add"})
+    check(not error and any(page["slug"] == "ai-assistants" for page in json.loads(text)["pages"]), f"search_docs finds the page of assistants, got {text[:300]}")
+    error, text = tool(token, "read_doc", {"slug": "ai-assistants"})
+    check(not error and "/mcp" in text, f"read_doc reads it, got {text[:200]}")
+    error, text = tool(token, "call_api", {"method": "GET", "path": "/api/game/realtime", "query": {"id": game}})
+    check(error and "Not allowed" in text, f"call_api outside the scopes is not allowed, got {text}")
+    error, text = tool(token, "call_api", {"method": "GET", "path": "/api/admin/users"})
+    check(error, "call_api never leaves /api/game")
+    error, text = tool(token, "save_code", {"gameId": game, "kind": "plugin"})
+    check(error and "Missing" in text, "a missing argument is told")
+
+    # JSON-RPC itself
+    status, _, text = call("POST", "/mcp", None, extra={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    check(status == 400, "an empty body is a parse error")
+    check(mcp(token, "resources/list")[2]["error"]["code"] == -32601, "an unknown method")
+
+    # What an assistant needs to set a game up: the routes it can call, sign in methods, the settings of a room
+    error, text = tool(token, "list_api_routes", {})
+    routes = json.loads(text)["routes"]
+    check(not error and any(route["path"] == "/api/game/plugins/save" and route["allowed"] for route in routes)
+          and any(route["path"] == "/api/game/module" and not route["allowed"] for route in routes), "list_api_routes tells what call_api reaches")
+    error, text = tool(token, "search_docs", {"query": "pricing overview rooms"})
+    check(not error and json.loads(text)["pages"], f"a search of a few words finds pages with any of them, got {text[:200]}")
+    error, text = tool(token, "search_docs", {"query": "zzqx"})
+    check(not error and json.loads(text)["all"], "nothing found lists every page")
+    tokens, _, _ = consent(owner, client, ["games:read", "games:write", "code:read", "code:write"])
+    setter = tokens["access_token"]
+    error, text = tool(setter, "set_sign_in_methods", {"gameId": game, "guest": True})
+    check(not error and game_detail(owner, game)["authMethods"]["guest"] is True, f"set_sign_in_methods turns guests on, got {text}")
+    error, text = tool(setter, "create_code", {"gameId": game, "kind": "room", "name": "lobby", "source": "ansekai.tick(function() end)",
+                                               "settings": {"tickRate": 32, "playersOpen": True}})
+    check(not error, f"a room template with its settings, got {text}")
+    room = json.loads(text)["id"]
+    error, text = tool(setter, "read_code", {"gameId": game, "kind": "room", "id": room})
+    template = json.loads(text)["template"]
+    check(not error and template["tickRate"] == 32 and template["playersOpen"] is True, f"the settings are kept, got {text[:300]}")
+    error, text = tool(setter, "save_code", {"gameId": game, "kind": "room", "id": room, "source": "ansekai.tick(function() end)", "settings": {"tickRate": 16}})
+    error, text = tool(setter, "read_code", {"gameId": game, "kind": "room", "id": room})
+    check(json.loads(text)["template"]["tickRate"] == 16 and json.loads(text)["template"]["playersOpen"] is True, "a save changes only the settings it names")
+
+    # A grant of one game: the assistant sees only that one
+    other = json.loads(create_game(owner, "MCP Other")[2])["game"]["id"]
+    tokens, _, _ = consent(owner, client, ["games:read", "logs:read"], games=[game])
+    error, text = tool(tokens["access_token"], "list_games", {})
+    check(not error and game in text and other not in text, f"list_games shows only the games of the grant, got {text}")
+    error, text = tool(tokens["access_token"], "read_logs", {"gameId": other, "kind": "plugin"})
+    check(error, "and no logs of the others")

@@ -1,7 +1,7 @@
 #include "ansekai/auth/deploy_keys.hpp"
-#include "ansekai/billing/billing.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/auth/second_factor.hpp"
+#include "ansekai/billing/billing.hpp"
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/cache/routes.hpp"
 #include "ansekai/core/config.hpp"
@@ -11,28 +11,30 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/db/migrations.hpp"
 #include "ansekai/games/routes.hpp"
+#include "ansekai/http/server.hpp"
 #include "ansekai/link/server.hpp"
 #include "ansekai/loops/loops.hpp"
+#include "ansekai/mail/mail.hpp"
+#include "ansekai/mcp/mcp.hpp"
+#include "ansekai/metrics/metrics.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/peers.hpp"
+#include "ansekai/oauth/oauth.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/players/stopped.hpp"
 #include "ansekai/plugins/routes.hpp"
 #include "ansekai/realtime/routes.hpp"
-#include "ansekai/mail/mail.hpp"
 #include "ansekai/rooms/network.hpp"
 #include "ansekai/rooms/remote_data.hpp"
-#include "ansekai/rooms/watch.hpp"
 #include "ansekai/rooms/rooms.hpp"
+#include "ansekai/rooms/watch.hpp"
 #include "ansekai/scylla/scylla.hpp"
-#include "ansekai/metrics/metrics.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/storage/routes.hpp"
 #include "ansekai/storage/storage.hpp"
-#include "ansekai/http/server.hpp"
 #include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/webtransport/server.hpp"
@@ -147,6 +149,8 @@ int main()
         });
         ansekai::auth::add_routes(server.router(), config);
         ansekai::auth::add_deploy_key_routes(server.router());
+        ansekai::oauth::add_routes(server.router(), config);
+        ansekai::mcp::add_routes(server.router());
         ansekai::billing::add_routes(server.router());
         ansekai::site::alerts::add_routes(server.router());
         ansekai::metrics::add_routes(server.router());

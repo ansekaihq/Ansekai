@@ -230,7 +230,7 @@ def test_docs(admin, path):
 
     # The first set comes with the server and is public
     slugs = [doc["slug"] for doc in public_list()]
-    check(slugs[:3] == ["introduction", "getting-started", "how-it-works"] and {"rooms", "player-data", "errors"} <= set(slugs), f"the first docs, got {slugs}")
+    check(slugs[:4] == ["introduction", "getting-started", "ai-assistants", "how-it-works"] and {"rooms", "player-data", "errors"} <= set(slugs), f"the first docs, got {slugs}")
     check(not {"admin-side", "writing-docs", "installing", "configuration", "cluster"} & set(slugs), "pages for whoever runs the server are drafts")
     check({"admin-side", "configuration"} <= {doc["slug"] for doc in admin_list()}, "the admin still has them")
     status, _, text = call("GET", "/api/docs/page?slug=rooms")

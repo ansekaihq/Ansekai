@@ -25,6 +25,14 @@
 		}
 	}
 
+	# OAuth and the MCP server of AI assistants belong to the server too, the consent page at /connect stays with the panel
+	@programs path /oauth/* /mcp /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/*
+	handle @programs {
+		reverse_proxy 127.0.0.1:@SERVER_PORT@ {
+			header_up X-Ansekai-Client {client_ip}
+		}
+	}
+
 	handle {
 		reverse_proxy 127.0.0.1:@PANEL_PORT@
 	}

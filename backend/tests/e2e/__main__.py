@@ -21,6 +21,7 @@ import threading
 import time
 
 import accounts
+import oauth
 import security
 import alerts
 import metrics
@@ -96,6 +97,8 @@ PLAN = [
     Step(billing, billing.test_billing),
     Step(server_code, server_code.test_plugins),
     Step(server_code, server_code.test_deploy_keys),
+    Step(oauth, oauth.test_oauth),
+    Step(oauth, oauth.test_mcp),
     Step(server_code, server_code.test_cli),
     Step(server_code, server_code.test_loops),
     Step(server_code, server_code.test_physics),
