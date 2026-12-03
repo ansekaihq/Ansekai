@@ -7,6 +7,7 @@
 #include "ansekai/auth/google.hpp"
 #include "ansekai/auth/second_factor.hpp"
 #include "ansekai/mail/mail.hpp"
+#include "ansekai/oauth/oauth.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/homes.hpp"
@@ -647,6 +648,7 @@ namespace
 
         database.query("UPDATE users SET password_hash = $2 WHERE id::text = $1", {id, ansekai::auth::hash_password(password)});
         database.query("DELETE FROM sessions WHERE user_id::text = $1", {id});
+        ansekai::oauth::end_all(id);
         ansekai::mail::send_to_user(database, id, ansekai::mail::templates::kPasswordChanged);
 
         auto user = ansekai::auth::find_user(database, id);
@@ -854,9 +856,14 @@ std::optional<User> ansekai::auth::request_user(const Request &request)
 
     std::string_view token = request.cookie(kSessionCookie);
 
-    // Without a session a tool may come with a deploy key, it is the owner only for the code of its own game
+    // Without a session a program may come with an OAuth token or a tool with a deploy key, each reaches only what it was given
     if (token.empty())
     {
+        if (auto user = ansekai::oauth::oauth_user(request))
+        {
+            return user;
+        }
+
         return ansekai::auth::deploy_user(request);
     }
 

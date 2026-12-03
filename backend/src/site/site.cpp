@@ -52,8 +52,8 @@ constexpr std::size_t kAdminPathBytes = 8; // 16 letters of hex
 constexpr std::size_t kMaxDocsUrl = 300; // An address of a setting, the docs or the heartbeat
 constexpr int kSiteWait = 10;   // Seconds a flood waits, long enough to stop it and short enough that a person who hit it hardly notices
 constexpr int kAuthWait = 120;  // Sign ins wait longer, a guess at passwords gets 30 tries every few minutes
-constexpr std::array<std::string_view, 8> kAuthPaths = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset",
-                                                        "/api/account/email", "/api/setup", "/api/admin/second-factor", "/api/admin/alerts/test"};
+constexpr std::array<std::string_view, 9> kAuthPaths = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset", "/api/account/email",
+                                                        "/api/setup",      "/api/admin/second-factor", "/api/admin/alerts/test", "/oauth/"};
 constexpr std::array<std::string_view, 7> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket"};
 
 namespace
