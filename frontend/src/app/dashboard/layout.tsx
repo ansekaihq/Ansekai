@@ -1,8 +1,10 @@
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { Logo } from "@/components/logo";
 import { getCurrentUser } from "@/lib/auth";
 import { dictionaries } from "@/lib/i18n";
+import { initials } from "@/lib/initials";
 import { getSite } from "@/lib/site";
 
 import styles from "./dashboard.module.css";
@@ -17,6 +19,12 @@ async function Chrome() {
   return (
     <>
       <DashboardNav words={words} adminPath={user?.adminPath} plans={user?.plan !== "unlimited"} />
+      {user && (
+        <Link className={styles.me} href="/dashboard/account" aria-label={words.account} title={user.displayName || user.email}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- A picture of the account behind its cookie, nothing to optimize */}
+          {user.avatar ? <img src={user.avatar} alt="" width={36} height={36} /> : initials(user.displayName, user.email)}
+        </Link>
+      )}
       <SignOutButton label={words.signOut} />
     </>
   );

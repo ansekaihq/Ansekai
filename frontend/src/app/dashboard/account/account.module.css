@@ -1,0 +1,243 @@
+.page {
+  width: min(100%, 52rem);
+  margin: 0 auto;
+}
+
+.page h1 {
+  font-size: clamp(2.4rem, 5vw, 3.75rem);
+}
+
+.lead {
+  margin-top: 0.4rem;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+}
+
+.stack {
+  display: grid;
+  gap: 1rem;
+  margin-top: 2rem;
+}
+
+.card {
+  padding: 1.5rem;
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.card h2 {
+  margin-bottom: 0.9rem;
+  font-size: 1.4rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.facts div {
+  padding: 0.85rem 1rem;
+  border-radius: 1.1rem;
+  background: var(--page);
+}
+
+.facts dt {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.facts dd {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0.2rem 0 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.facts a {
+  color: var(--brand);
+  font-size: 0.88rem;
+  text-decoration: none;
+}
+
+.facts a:hover {
+  text-decoration: underline;
+}
+
+/* The picture and what changes it */
+.profile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  align-items: center;
+  margin-bottom: 1.25rem;
+}
+
+.avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 6rem;
+  height: 6rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e4dff7;
+  color: var(--brand);
+  font-family: var(--display);
+  font-size: 2rem;
+  font-weight: 600;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pictureActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.pictureActions small {
+  flex-basis: 100%;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.inline {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.inline label {
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  max-width: 30rem;
+  padding: 0.35rem 0.35rem 0.35rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  transition: border-color 150ms ease;
+}
+
+.field:focus-within {
+  border-color: var(--brand);
+}
+
+.field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+
+.primary,
+.quiet {
+  padding: 0.55rem 1.2rem;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, opacity 150ms ease;
+}
+
+.primary {
+  border: 0;
+  background: var(--ink);
+  color: #fff;
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--brand);
+}
+
+.quiet {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+}
+
+.quiet:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.primary:disabled,
+.quiet:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.link:hover {
+  color: var(--ink);
+}
+
+.row {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 0.85rem 0.85rem 1rem;
+  border-radius: 1.25rem;
+  background: var(--page);
+}
+
+.row span {
+  display: grid;
+  min-width: 0;
+}
+
+.row b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row small {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.note,
+.problem {
+  margin-top: 0.75rem;
+  font-size: 0.9rem;
+}
+
+.note {
+  color: var(--ink-soft);
+}
+
+.problem {
+  color: #c2334d;
+  font-weight: 600;
+}

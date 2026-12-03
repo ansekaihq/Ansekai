@@ -270,3 +270,53 @@ def test_order():
     bodies = re.findall(rb"\r\n\r\n(\{.*?\}\}?)(?=HTTP|$)", data)
     check(len(bodies) == 4, "four responses")
     check(b"ticket" in bodies[0] and b"Hello" in bodies[1] and b"ticket" in bodies[2] and b"Hello" in bodies[3], "responses keep the order")
+
+
+def test_profile():
+    # The name and the picture of an account, each only for itself
+    owner = new_account("profile@example.com")
+    stranger = new_account("profile.stranger@example.com")
+
+    def name(value, cookie=owner):
+        status, _, text = call("POST", "/api/account/name", {"displayName": value}, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    check(name("")[1].get("error") == "invalid_name" and name("x" * 81)[1].get("error") == "invalid_name", "a name has something in it and isn't too long")
+    status, body = name("  Ayşe Kaya  ")
+    check(status == 200 and body["user"]["displayName"] == "Ayşe Kaya", f"a name is saved without its spaces, got {status} {body}")
+    check(json.loads(call("GET", "/api/auth/me", cookie=owner)[2])["user"]["displayName"] == "Ayşe Kaya", "and stays")
+    check(call("POST", "/api/account/name", {"displayName": "x"})[0] == 401, "a name needs an account")
+
+    def raw(method, path, data=None, kind=None, cookie=owner):
+        # Bytes both ways, call reads text
+        request = urllib.request.Request(BASE + path, data=data, method=method, headers={"Cookie": cookie, **({"Content-Type": kind} if kind else {})})
+
+        try:
+            response = urllib.request.urlopen(request, timeout=5)
+        except urllib.error.HTTPError as error:
+            response = error
+
+        return response.status if hasattr(response, "status") else response.code, response.headers, response.read()
+
+    def upload(data, kind="image/png", cookie=owner):
+        status, _, text = raw("POST", "/api/account/avatar", data, kind, cookie)
+        return status, json.loads(text) if text else {}
+
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
+    check(json.loads(call("GET", "/api/auth/me", cookie=owner)[2])["user"]["avatar"] is None, "an account starts without a picture")
+    check(upload(b"<svg onload=alert(1)>", "image/svg+xml")[1].get("error") == "invalid_avatar", "only PNG, JPEG and WebP, an SVG could run code")
+    check(upload(png, "text/plain")[0] == 415, "a type a form could send is refused")
+    big = upload(b"\x89PNG\r\n\x1a\n" + b"x" * (256 * 1024))
+    check(big[0] == 413, f"a picture has a size, got {big}")
+
+    status, body = upload(png)
+    address = body.get("user", {}).get("avatar") or ""
+    check(status == 200 and address.startswith("/api/account/avatar?v="), f"a picture is saved and has an address, got {status} {body}")
+
+    status, headers, data = raw("GET", address)
+    check(status == 200 and data == png and headers.get("Content-Type") == "image/png" and "immutable" in headers.get("Cache-Control", ""),
+          f"it comes back whole as a PNG the browser keeps, got {status} {len(data)} of {len(png)} bytes {dict(headers)}")
+    check(raw("GET", "/api/account/avatar", cookie=stranger)[0] == 404, "another account has none of its own and sees nothing")
+
+    check(call("POST", "/api/account/avatar/remove", {}, cookie=owner)[0] == 200, "a picture can go")
+    check(json.loads(call("GET", "/api/auth/me", cookie=owner)[2])["user"]["avatar"] is None, "and is gone")

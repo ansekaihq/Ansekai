@@ -15,6 +15,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cctype>
 #include <chrono>
 #include <format>
 #include <optional>
@@ -45,6 +46,7 @@ constexpr int kStateSeconds = 10 * 60;
 constexpr std::size_t kMinPasswordSize = 8;
 constexpr std::size_t kMaxPasswordSize = 128;
 constexpr std::size_t kMaxNameSize = 80;
+constexpr std::size_t kMaxAvatarSize = 256 * 1024; // The panel sends 256 pixels a side, far below this
 constexpr std::size_t kStateSize = 32;
 
 namespace
@@ -73,6 +75,10 @@ namespace
         {
             body["adminPath"] = ansekai::site::settings()->admin_path;
         }
+
+        // The picture changes its address with every new one, so a browser can keep it for good
+        auto picture = ansekai::db::thread_connection().query("SELECT (extract(epoch FROM avatar_at) * 1000)::bigint FROM users WHERE id = $1 AND avatar IS NOT NULL", {user.id});
+        body["avatar"] = picture.empty() ? json(nullptr) : json("/api/account/avatar?v=" + *picture.front()[0]);
 
         return body;
     }
@@ -221,6 +227,179 @@ namespace
 
     // A new email for the account that is signed in, it is only kept once the code sent to it comes back
     // The admin is made with a name and no email, Paddle and the mails of the site need one
+    // The kind of a picture by its first bytes, the type a client claims counts for nothing
+    std::optional<std::string> picture_type(std::string_view bytes)
+    {
+        if (bytes.starts_with("\x89PNG\r\n\x1a\n"))
+        {
+            return "image/png";
+        }
+
+        if (bytes.starts_with("\xff\xd8\xff"))
+        {
+            return "image/jpeg";
+        }
+
+        if (bytes.size() >= 12 && bytes.starts_with("RIFF") && bytes.substr(8, 4) == "WEBP")
+        {
+            return "image/webp";
+        }
+
+        return std::nullopt;
+    }
+
+    std::string trimmed(std::string_view text)
+    {
+        auto blank = [](unsigned char letter) { return std::isspace(letter) != 0; };
+
+        while (!text.empty() && blank(text.front()))
+        {
+            text.remove_prefix(1);
+        }
+
+        while (!text.empty() && blank(text.back()))
+        {
+            text.remove_suffix(1);
+        }
+
+        return std::string(text);
+    }
+
+    // Bytes go to PostgreSQL as hex, a text value can't hold every byte
+    std::string hex_of(std::string_view bytes)
+    {
+        static constexpr char kDigits[] = "0123456789abcdef";
+        std::string text;
+
+        text.reserve(bytes.size() * 2);
+
+        for (unsigned char byte : bytes)
+        {
+            text += kDigits[byte >> 4];
+            text += kDigits[byte & 0x0f];
+        }
+
+        return text;
+    }
+
+    std::string bytes_of_hex(std::string_view text)
+    {
+        auto digit = [](char letter) { return letter <= '9' ? letter - '0' : letter - 'a' + 10; };
+        std::string bytes;
+
+        bytes.reserve(text.size() / 2);
+
+        for (std::size_t index = 0; index + 1 < text.size(); index += 2)
+        {
+            bytes += static_cast<char>(digit(text[index]) << 4 | digit(text[index + 1]));
+        }
+
+        return bytes;
+    }
+
+    Response change_name(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string name = trimmed(text_field(body, "displayName"));
+
+        if (name.empty() || name.size() > kMaxNameSize)
+        {
+            return error_response(400, "invalid_name");
+        }
+
+        ansekai::db::thread_connection().query("UPDATE users SET display_name = $1 WHERE id = $2", {name, user->id});
+        user->display_name = name;
+
+        return {.body = json{{"user", user_json(*user)}}.dump()};
+    }
+
+    Response change_avatar(const Request &request)
+    {
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        // A type a form can't send, so another site can't post one even if a cookie went along
+        if (!request.header("Content-Type").starts_with("image/"))
+        {
+            return error_response(415, "invalid_avatar");
+        }
+
+        if (request.body.size() > kMaxAvatarSize)
+        {
+            return error_response(413, "avatar_too_large");
+        }
+
+        auto type = picture_type(request.body);
+
+        if (!type)
+        {
+            return error_response(400, "invalid_avatar");
+        }
+
+        ansekai::db::thread_connection().query("UPDATE users SET avatar = decode($1, 'hex'), avatar_type = $2, avatar_at = now() WHERE id = $3",
+                                               {hex_of(request.body), *type, user->id});
+
+        return {.body = json{{"user", user_json(*user)}}.dump()};
+    }
+
+    Response remove_avatar(const Request &request)
+    {
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        ansekai::db::thread_connection().query("UPDATE users SET avatar = NULL, avatar_type = NULL, avatar_at = NULL WHERE id = $1", {user->id});
+
+        return {.body = json{{"user", user_json(*user)}}.dump()};
+    }
+
+    // Only to its own account, a picture is nobody else's business yet
+    Response avatar(const Request &request)
+    {
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        auto rows = ansekai::db::thread_connection().query("SELECT encode(avatar, 'hex'), avatar_type FROM users WHERE id = $1 AND avatar IS NOT NULL", {user->id});
+
+        if (rows.empty())
+        {
+            return error_response(404, "not_found");
+        }
+
+        Response response{.content_type = *rows.front()[1], .body = bytes_of_hex(*rows.front()[0])};
+
+        // The address changes with the picture, a picture that can't run anything is all the browser gets
+        response.headers.emplace_back("Cache-Control", "private, max-age=31536000, immutable");
+        response.headers.emplace_back("X-Content-Type-Options", "nosniff");
+        response.headers.emplace_back("Content-Security-Policy", "default-src 'none'");
+
+        return response;
+    }
+
     Response change_email(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -699,6 +878,10 @@ void ansekai::auth::add_routes(Router &router, const Config &config)
     router.add("GET", "/api/auth/me", [](const Request &request) { return me(request); }, RouteMode::Blocking);
     router.add("POST", "/api/account/email", [](const Request &request) { return change_email(request); }, RouteMode::Blocking);
     router.add("POST", "/api/account/email/code", [](const Request &request) { return change_email_code(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/account/name", [](const Request &request) { return change_name(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/account/avatar", [](const Request &request) { return change_avatar(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/account/avatar/remove", [](const Request &request) { return remove_avatar(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/account/avatar", [](const Request &request) { return avatar(request); }, RouteMode::Blocking);
     router.add("GET", "/api/auth/google", [&config](const Request &) { return google_start(config); });
     router.add("GET", "/api/auth/google/callback", [&config](const Request &request) { return google_callback(config, request); }, RouteMode::Blocking);
 }

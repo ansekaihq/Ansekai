@@ -10,6 +10,7 @@ export type User = {
   id: string;
   email: string;
   displayName: string;
+  avatar: string | null; // The address of the picture of the account, it changes with the picture
   plan: PlanId | "unlimited"; // Unlimited when the admin lifted every limit for everyone
   gameLimit: number | null; // Null means no limit
   isAdmin: boolean;

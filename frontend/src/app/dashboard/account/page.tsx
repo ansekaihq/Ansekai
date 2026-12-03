@@ -1,0 +1,68 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
+
+import { SpendLimit } from "@/components/billing/spend-limit";
+import { getBilling, getCurrentUser, getGames } from "@/lib/auth";
+import { plans } from "@/lib/site-data";
+
+import styles from "./account.module.css";
+import { EmailCard } from "./email-card";
+import { ProfileCard } from "./profile-card";
+
+export const metadata: Metadata = {
+  title: "Account · Ansekai",
+};
+
+async function Account() {
+  const [user, billing, games] = await Promise.all([getCurrentUser(), getBilling(), getGames()]);
+
+  if (!user) {
+    redirect("/login");
+  }
+
+  const plan = user.plan === "unlimited" ? "Unlimited" : (plans.find((item) => item.id === user.plan)?.name ?? user.plan);
+
+  return (
+    <>
+      <ProfileCard email={user.email} displayName={user.displayName} avatar={user.avatar} />
+      <EmailCard email={user.email} />
+
+      <section className={styles.card} aria-label="Plan">
+        <h2>Plan</h2>
+
+        <dl className={styles.facts}>
+          <div>
+            <dt>Plan</dt>
+            <dd>
+              {plan}
+              {user.plan !== "unlimited" && <Link href="/dashboard/plans">Change</Link>}
+            </dd>
+          </div>
+          <div>
+            <dt>Games</dt>
+            <dd>{user.gameLimit === null ? games.length : `${games.length} of ${user.gameLimit}`}</dd>
+          </div>
+        </dl>
+      </section>
+
+      {billing.enabled && user.plan !== "unlimited" && <SpendLimit initial={billing.overage} />}
+    </>
+  );
+}
+
+export default function AccountPage() {
+  return (
+    <div className={styles.page}>
+      <h1>Account</h1>
+      <p className={styles.lead}>Your profile, your email and what your games may spend.</p>
+
+      <div className={styles.stack}>
+        <Suspense fallback={null}>
+          <Account />
+        </Suspense>
+      </div>
+    </div>
+  );
+}

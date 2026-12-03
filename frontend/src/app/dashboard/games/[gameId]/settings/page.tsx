@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import { SpendLimit } from "@/components/billing/spend-limit";
 import { getBilling, getGame } from "@/lib/auth";
 
 import { DeleteGame } from "../delete-game";
 import styles from "../game.module.css";
 import { DeployKeys } from "./deploy-keys";
-import { OverageLimit } from "./overage-limit";
 import { RoomRegions } from "./room-regions";
 
 export const metadata: Metadata = {
@@ -52,7 +52,7 @@ async function Settings({ params }: { params: Promise<{ gameId: string }> }) {
         <p className={styles.hint}>The game and its saves stay in its region for good. Rooms can run in more regions, pick them below.</p>
       </section>
 
-      {billing.enabled && <OverageLimit gameId={game.id} initial={billing.overage} />}
+      {billing.enabled && <SpendLimit gameId={game.id} initial={billing.overage} />}
       <RoomRegions gameId={game.id} />
       <DeployKeys gameId={game.id} />
       <DeleteGame gameId={game.id} name={game.name} />

@@ -1,0 +1,306 @@
+.card {
+  display: grid;
+  gap: 1.25rem;
+  padding: 1.5rem;
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.head {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.head h2 {
+  font-size: 1.4rem;
+}
+
+.head p {
+  margin-top: 0.25rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.state {
+  flex: none;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.state[data-state="on"] {
+  background: #dbf3e0;
+  color: #1d6b34;
+}
+
+.state[data-state="reached"] {
+  background: #fbe3e7;
+  color: #a3243b;
+}
+
+/* What the month used, against what the plan includes and the limit above it */
+.usage {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1rem 1.1rem;
+  border-radius: 1.25rem;
+  background: var(--page);
+}
+
+.numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.numbers b {
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+
+.bar {
+  position: relative;
+  display: flex;
+  height: 0.75rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.bar span {
+  height: 100%;
+  transition: width 400ms var(--ease-out);
+}
+
+.included {
+  background: var(--ink);
+}
+
+.above {
+  background: var(--brand);
+}
+
+/* Where the credit of the plan ends */
+.credit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--card);
+}
+
+.legend {
+  display: flex;
+  gap: 1rem;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+.legend span {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.legend i {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 999px;
+}
+
+.dotIncluded {
+  background: var(--ink);
+}
+
+.dotAbove {
+  background: var(--brand);
+}
+
+.notice {
+  padding: 0.85rem 1rem;
+  border-radius: 1rem;
+  background: #fbeccb;
+  color: #5c3d00;
+  font-size: 0.95rem;
+}
+
+.editor {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.editor label {
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  max-width: 24rem;
+  padding: 0.35rem 0.35rem 0.35rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  transition: border-color 150ms ease;
+}
+
+.field:focus-within {
+  border-color: var(--brand);
+}
+
+.field > span {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.save {
+  padding: 0.55rem 1.2rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 150ms ease, opacity 150ms ease;
+}
+
+.save:hover:not(:disabled) {
+  background: var(--brand);
+}
+
+.save:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.steps button {
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+
+.steps button:hover:not(:disabled) {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.steps button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.steps button:disabled:not([aria-pressed="true"]) {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.note,
+.problem {
+  margin-top: -0.5rem;
+  font-size: 0.9rem;
+}
+
+.note {
+  color: var(--ink-soft);
+}
+
+.problem {
+  color: #c2334d;
+  font-weight: 600;
+}
+
+.note a,
+.problem a {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The limit of each game, a row opens its settings */
+.games h3 {
+  margin-bottom: 0.5rem;
+  font-size: 1rem;
+}
+
+.games ul {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0;
+  list-style: none;
+}
+
+.games a {
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  padding: 0.7rem 1rem;
+  border-radius: 1rem;
+  background: var(--page);
+  color: var(--ink);
+  text-decoration: none;
+  transition: background 150ms ease;
+}
+
+.games a:hover {
+  background: var(--line);
+}
+
+.games span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.games b {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 560px) {
+  .head {
+    flex-direction: column;
+  }
+}

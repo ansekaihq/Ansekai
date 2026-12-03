@@ -67,6 +67,7 @@ PLAN = [
     Step(accounts, accounts.test_sql_injection),
     Step(accounts, accounts.test_google),
     Step(accounts, accounts.test_order),
+    Step(accounts, accounts.test_profile),
     Step(games, games.test_games),
     Step(games, games.test_game_limit_race),
     Step(games, games.test_modules, gives="module game"),
