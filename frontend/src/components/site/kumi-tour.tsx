@@ -6,7 +6,7 @@ import styles from "./kumi-tour.module.css";
 
 type Point = { title: string; text: string };
 
-// The points of Kumi beside the graph, the one that is picked lights its part of the graph and stays until another is picked
+// The words on top, the points as tabs over a window of the editor: the picked one lights its part of the graph and says why under the tabs
 export function KumiTour({ title, text, points, children }: { title: string; text: string; points: Point[]; children: ReactNode }) {
   const [step, setStep] = useState(0);
 
@@ -15,20 +15,20 @@ export function KumiTour({ title, text, points, children }: { title: string; tex
       <div className={styles.copy}>
         <h2 className={styles.title}>{title}</h2>
         <p className={styles.text}>{text}</p>
-
-        <ol className={styles.points}>
-          {points.map((point, index) => (
-            <li key={index} className={index === step ? styles.current : ""}>
-              <button type="button" aria-expanded={index === step} onClick={() => setStep(index)}>
-                {point.title}
-              </button>
-              <div className={styles.more}>
-                <p>{point.text}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
       </div>
+
+      <div className={styles.tabs} role="tablist" aria-label={title}>
+        {points.map((point, index) => (
+          <button key={index} type="button" role="tab" aria-selected={index === step} onClick={() => setStep(index)}>
+            <span className={styles.number}>{String(index + 1).padStart(2, "0")}</span>
+            {point.title}
+          </button>
+        ))}
+      </div>
+
+      <p className={styles.point} role="tabpanel" aria-live="polite">
+        {points[step]?.text}
+      </p>
 
       <div className={styles.stage}>{children}</div>
     </section>

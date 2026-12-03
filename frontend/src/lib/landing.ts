@@ -9,9 +9,10 @@ export type LandingContent = {
   // What search engines and shared links show, visible lets search engines list the site
   seo: { visible: boolean; title: string; description: string };
   nav: { visible: boolean; games: string; features: string; rooms: string; panel: string; engine: string; developers: string; docs: string; pricing: string; faq: string; start: string; open: string };
-  hero: { visible: boolean; title: string };
+  hero: { visible: boolean; title: string; text: string };
   stats: { visible: boolean; online: string; matches: string; games: string; uptime: string }; // The numbers come from the server, these are their words
-  highlights: { visible: boolean; items: Item<"value" | "label">[] }; // Numbers of the engine itself, they say nothing about how busy the server is
+  highlights: { visible: boolean; label: string }; // A row of the engines under the hero, the engines themselves come from engines
+  quickstart: { visible: boolean; title: string; steps: Item<"title" | "text" | "code">[] }; // Under the engines: how a game gets going
   marquee: { visible: boolean; label: string; games: Item<"name" | "genre">[] };
   world: { visible: boolean; steps: Item<"title" | "text">[] };
   games: { visible: boolean; title: string; cards: Item<"title" | "text">[] };
@@ -123,7 +124,7 @@ const english: LandingContent = {
       "Matchmaking, rooms with lag compensation, player accounts, cloud saves and realtime data for multiplayer games. Open source and on servers you run, with one SDK for the browser and Luau on the server.",
   },
   nav: { visible: true, games: "Games", features: "Features", rooms: "Rooms", panel: "Panel", engine: "Engine", developers: "Developers", docs: "Docs", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
-  hero: { visible: true, title: "One backend for every kind of world" },
+  hero: { visible: true, title: "One backend for every kind of world", text: "Accounts, saves, realtime data, rooms with physics and files for your multiplayer game, without writing a server." },
   stats: {
     visible: false, // Live numbers of a new server would look empty, the admin turns them on when there is traffic to show
     online: "Players online right now",
@@ -133,11 +134,15 @@ const english: LandingContent = {
   },
   highlights: {
     visible: true,
-    items: [
-      { value: "128", label: "Ticks a second in a fast room" },
-      { value: "1 s", label: "Of hit boxes every shot can rewind" },
-      { value: "5", label: "Ways to connect, from HTTP to UDP" },
-      { value: "ML-KEM", label: "Post-quantum keys in every TLS" },
+    label: "Works with",
+  },
+  quickstart: {
+    visible: true,
+    title: "From nothing to a room in three steps",
+    steps: [
+      { title: "Make a game", text: "Sign up free and make a game in the panel, it gives you its key.", code: "ansekai.dev" },
+      { title: "Add the SDK", text: "From npm for the web, from the AssetLib tab of Godot.", code: "npm install @ansekai/web" },
+      { title: "Meet in a room", text: "Ask for a match, the closest region opens a room and your players are in.", code: "await ansekai.rooms.match(\"duel\")" },
     ],
   },
   marquee: {
@@ -231,7 +236,7 @@ const english: LandingContent = {
     points: [
       { title: "Every node is real", text: "The nodes are the API of the server: player data, realtime, files, cache, rooms, and Jolt and Box2D physics." },
       { title: "Wires that only fit", text: "A wire goes where its type fits. Let it go on empty space and Kumi lists the nodes that take it." },
-      { title: "Code and graph, both ways", text: "Turn a graph into code to finish it by hand, or draw code you wrote. Kumi names the line it can't draw." },
+      { title: "Runs with the room", text: "The graph runs on the server beside its players, every tick of the room, with physics in the same step and nothing to deploy." },
       { title: "Mistakes on the node", text: "A missing value shows on its node, and an error of the server points at the node that wrote that line." },
     ],
     mistake: "Value needs a value",
@@ -375,7 +380,7 @@ const english: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Your players will never see any of this", button: "Start building" },
-  footer: { visible: true, note: "", credit: "Art: Medieval Hexagon pack by Kay Lousberg (CC0), Warped City by Luis Zuno (public domain), Pirate and Sushi Restaurant kits by Quaternius (CC0), Future City 27 by knekko (CC0)." },
+  footer: { visible: true, note: "", credit: "Art: Warped City by Luis Zuno (public domain), Pirate and Sushi Restaurant kits by Quaternius (CC0), Future City 27 by knekko (CC0)." },
 };
 
 const turkish: LandingContent = {
@@ -386,7 +391,7 @@ const turkish: LandingContent = {
       "Çok oyunculu oyunlar için eşleştirme, gecikme telafili odalar, oyuncu hesapları, bulut kayıtları ve gerçek zamanlı veri. Açık kaynak ve kendi sunucularında; tarayıcı için tek SDK, sunucuda Luau.",
   },
   nav: { visible: true, games: "Oyunlar", features: "Özellikler", rooms: "Odalar", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", docs: "Dokümanlar", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
-  hero: { visible: true, title: "Her türden dünya için tek bir backend" },
+  hero: { visible: true, title: "Her türden dünya için tek bir backend", text: "Çok oyunculu oyunun için hesaplar, kayıtlar, gerçek zamanlı veri, fizikli odalar ve dosyalar; sunucu yazmadan." },
   stats: {
     visible: false,
     online: "Şu an çevrim içi oyuncu",
@@ -396,11 +401,15 @@ const turkish: LandingContent = {
   },
   highlights: {
     visible: true,
-    items: [
-      { value: "128", label: "Hızlı bir odada saniyedeki tick" },
-      { value: "1 sn", label: "Her atışın geri sarabildiği vuruş kutusu" },
-      { value: "5", label: "Bağlantı yolu, HTTP'den UDP'ye" },
-      { value: "ML-KEM", label: "Her TLS'te kuantuma dayanıklı anahtar" },
+    label: "Şunlarla çalışır",
+  },
+  quickstart: {
+    visible: true,
+    title: "Hiçbir şeyden bir odaya üç adımda",
+    steps: [
+      { title: "Bir oyun aç", text: "Ücretsiz kaydol ve panelde bir oyun aç, sana anahtarını verir.", code: "ansekai.dev" },
+      { title: "SDK'yı ekle", text: "Web için npm'den, Godot için AssetLib sekmesinden.", code: "npm install @ansekai/web" },
+      { title: "Odada buluş", text: "Bir maç iste, en yakın bölge bir oda açar ve oyuncuların içeride.", code: "await ansekai.rooms.match(\"duel\")" },
     ],
   },
   marquee: {
@@ -494,7 +503,7 @@ const turkish: LandingContent = {
     points: [
       { title: "Her düğüm gerçek", text: "Düğümler sunucunun API'si: oyuncu verisi, realtime, dosyalar, önbellek, odalar ve Jolt ile Box2D fiziği." },
       { title: "Sadece uyan kablolar", text: "Bir kablo yalnızca tipinin uyduğu yere gider. Boşluğa bırakırsan Kumi onu alabilecek düğümleri listeler." },
-      { title: "Kod ve graf, iki yönlü", text: "Grafı koda çevirip elle bitir, ya da yazdığın kodu çiz. Kumi çizemediği satırı söyler." },
+      { title: "Odayla birlikte çalışır", text: "Graf sunucuda, oyuncularının yanında, odanın her tick'inde çalışır. Fizik aynı adımdadır, yüklenecek bir şey yoktur." },
       { title: "Hata düğümün üstünde", text: "Eksik bir değer kendi düğümünde görünür, sunucunun bir hatası da o satırı yazan düğümü gösterir." },
     ],
     mistake: "Value bir değer bekliyor",
@@ -638,13 +647,13 @@ const turkish: LandingContent = {
     ],
   },
   closing: { visible: true, title: "Oyuncuların bunların hiçbirini görmeyecek", button: "Yapmaya başla" },
-  footer: { visible: true, note: "", credit: "Görseller: Kay Lousberg'in Medieval Hexagon paketi (CC0), Luis Zuno'nun Warped City paketi (kamu malı), Quaternius'un Pirate ve Sushi Restaurant kitleri (CC0), knekko'nun Future City 27 paketi (CC0)." },
+  footer: { visible: true, note: "", credit: "Görseller: Luis Zuno'nun Warped City paketi (kamu malı), Quaternius'un Pirate ve Sushi Restaurant kitleri (CC0), knekko'nun Future City 27 paketi (CC0)." },
 };
 
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "quickstart", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

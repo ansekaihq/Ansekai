@@ -50,17 +50,3 @@ export function StatStrip({ labels, language }: { labels: Labels; language: stri
     </dl>
   );
 }
-
-// The same strip with numbers that are written, not counted
-export function FactStrip({ items }: { items: { value: string; label: string }[] }) {
-  return (
-    <dl className={styles.strip}>
-      {items.map((item) => (
-        <div key={item.label}>
-          <dd>{item.value}</dd>
-          <dt>{item.label}</dt>
-        </div>
-      ))}
-    </dl>
-  );
-}

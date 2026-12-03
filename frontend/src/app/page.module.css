@@ -36,20 +36,45 @@
 }
 
 .hero {
-  display: grid;
-  gap: 1.5rem;
-  padding-top: clamp(2.5rem, 6vw, 4.5rem);
+  padding-top: clamp(4rem, 10vw, 8rem);
+  padding-bottom: clamp(1rem, 3vw, 2rem);
 }
 
-.heroStage {
-  height: clamp(26rem, 68vh, 46rem);
-  overflow: hidden;
-  border-radius: 2.5rem;
-  background: linear-gradient(#a9dcf0, #e8f6f2);
+.heroCopy {
+  display: grid;
+  gap: 1.75rem;
 }
 
 .headline {
-  font-size: clamp(2.9rem, 5.6vw, 4.9rem);
+  max-width: 15ch;
+  font-size: clamp(3rem, 7.6vw, 7rem);
+}
+
+.heroText {
+  max-width: 34rem;
+  color: var(--ink-soft);
+  font-size: clamp(1.1rem, 1.6vw, 1.3rem);
+  line-height: 1.5;
+}
+
+.heroDocs {
+  display: inline-flex;
+  justify-self: start;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.8rem 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.1rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color 200ms ease;
+}
+
+.heroDocs:hover {
+  border-color: var(--ink);
 }
 
 .section {
@@ -1312,6 +1337,75 @@
 
 @media (max-width: 560px) {
   .engines {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Under the engines: three steps to a room */
+.quickstart {
+  margin-top: 1rem;
+  padding: clamp(1.5rem, 4vw, 2.5rem);
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.quickstart h2 {
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+}
+
+.quickstart ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quickCell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  height: 100%;
+  padding: 1.25rem;
+  border-radius: 1.5rem;
+  background: var(--page);
+}
+
+.quickNumber {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font-family: var(--display);
+  font-weight: 700;
+}
+
+.quickCell h3 {
+  font-size: 1.3rem;
+}
+
+.quickCell p {
+  color: var(--ink-soft);
+  font-size: 0.97rem;
+  line-height: 1.45;
+}
+
+.quickCell code {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.8rem;
+  background: var(--card);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 860px) {
+  .quickstart ol {
     grid-template-columns: minmax(0, 1fr);
   }
 }

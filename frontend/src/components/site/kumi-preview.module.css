@@ -1,26 +1,61 @@
-.preview {
+/* A window of the editor: its bar and the canvas with the graph about its real size */
+.window {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 1rem;
-  margin-top: 2.5rem;
+  gap: 0.6rem;
+  padding: 0.6rem;
+  border-radius: 2rem;
+  background: var(--card);
+  box-shadow: 0 30px 80px rgba(23, 21, 31, 0.08);
 }
 
-.canvas,
-.code {
+.bar {
   display: flex;
-  flex-direction: column;
   gap: 0.7rem;
+  align-items: center;
+  padding: 0.35rem 0.6rem 0.1rem;
+  font-size: 0.9rem;
+}
+
+.lights {
+  display: flex;
+  gap: 0.35rem;
+  margin-right: 0.3rem;
+}
+
+.lights i {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.bar b {
+  font-family: var(--display);
+  font-weight: 600;
+}
+
+.kind {
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: #e4dff7;
+  color: var(--brand);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.canvas {
+  display: flex;
+  align-items: center;
+  min-width: 0;
   margin: 0;
-  padding: 1.1rem 1.2rem 1.2rem;
-  border-radius: 1.6rem;
-  background: var(--card);
+  padding: clamp(0.75rem, 3vw, 2.5rem);
+  border-radius: 1.5rem;
+  background: var(--page);
 }
 
 .canvas > svg {
   width: 100%;
   height: auto;
-  border-radius: 1.1rem;
-  background: var(--page);
 }
 
 .card {
@@ -59,46 +94,6 @@
   }
 }
 
-/* The code card is as tall as the graph beside it, the rest of the code scrolls inside it */
-.code {
-  contain: size;
-}
-
-.code pre {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  margin: 0;
-  padding: 1rem 1.1rem;
-  border-radius: 1.1rem;
-  background: var(--page);
-  color: var(--ink);
-  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
-  font-size: 0.82rem;
-  line-height: 1.65;
-}
-
-.line {
-  white-space: pre;
-}
-
-.keyword {
-  color: #5b4bff;
-}
-
-.string {
-  color: #2f9d68;
-}
-
-.number {
-  color: #d9822b;
-}
-
-.comment {
-  color: #a8a3b3;
-  font-style: italic;
-}
-
 /* A node that lost a value, only the last point of the page shows it */
 .mistake {
   opacity: 0;
@@ -119,54 +114,39 @@
     stroke-width 350ms ease;
 }
 
-/* Beside the points of Kumi the graph and its code fill the height of the words, the code takes what the graph leaves */
-@media (min-width: 961px) {
-  :global([data-kumi-step]) .preview {
-    flex: 1;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    margin-top: 0;
-  }
+/* The tab that is picked lights its part, on every screen */
+/* Every node is real: the nodes of physics stay, the rest steps back */
+:global([data-kumi-step="0"]) .card:not([data-physics]),
+:global([data-kumi-step="0"]) .wire {
+  opacity: 0.35;
+}
 
-  :global([data-kumi-step]) .code {
-    min-height: 12rem;
-    transition:
-      box-shadow 350ms ease,
-      opacity 350ms ease;
-  }
+/* Wires that fit: the wires carry the picture, the nodes step back */
+:global([data-kumi-step="1"]) .card {
+  opacity: 0.45;
+}
 
-  :global([data-kumi-step]) .canvas {
-    transition: opacity 350ms ease;
-  }
+:global([data-kumi-step="1"]) .wire {
+  stroke-width: 3.4;
+}
 
-  /* Every node is real: the nodes of physics stay, the rest steps back */
-  :global([data-kumi-step="0"]) .card:not([data-physics]),
-  :global([data-kumi-step="0"]) .wire {
-    opacity: 0.35;
-  }
+/* Runs with the room: the flow of a tick lights up, the values step back */
+:global([data-kumi-step="2"]) .wire:not(.flow) {
+  opacity: 0.3;
+}
 
-  /* Wires that fit: the wires carry the picture, the nodes step back */
-  :global([data-kumi-step="1"]) .card {
-    opacity: 0.45;
-  }
+:global([data-kumi-step="2"]) .flow {
+  stroke-width: 3.6;
+  animation-duration: 0.7s;
+}
 
-  :global([data-kumi-step="1"]) .wire {
-    stroke-width: 3.4;
-  }
+/* A mistake on the node: Set state lost the wire of its value and says it */
+:global([data-kumi-step="3"]) .mistake {
+  opacity: 1;
+}
 
-  /* Code and graph: the code is what to look at, the graph it came from stays beside it */
-  :global([data-kumi-step="2"]) .code {
-    box-shadow: 0 0 0 2px var(--brand), 0 24px 60px rgba(23, 21, 31, 0.1);
-  }
-
-  /* A mistake on the node: Set state lost the wire of its value and says it */
-  :global([data-kumi-step="3"]) .mistake {
-    opacity: 1;
-  }
-
-  :global([data-kumi-step="3"]) .wire[data-gone] {
-    opacity: 0;
-  }
+:global([data-kumi-step="3"]) .wire[data-gone] {
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -176,24 +156,7 @@
 
   .card,
   .wire,
-  .mistake,
-  :global([data-kumi-step]) .code,
-  :global([data-kumi-step]) .canvas {
+  .mistake {
     transition: none;
-  }
-}
-
-@media (max-width: 960px) {
-  .preview {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* Under the graph nothing sets its height, the code shows a part and scrolls */
-  .code {
-    contain: none;
-  }
-
-  .code pre {
-    max-height: 22rem;
   }
 }

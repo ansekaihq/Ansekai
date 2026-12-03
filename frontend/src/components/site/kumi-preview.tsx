@@ -1,10 +1,7 @@
-import { compile } from "@/lib/kumi/compile";
-import type { Graph } from "@/lib/kumi/graph";
-
 import styles from "./kumi-preview.module.css";
 
-// A real graph drawn the way the editor draws it, and the Luau the compiler of Kumi writes from that same graph
-// Beside the points of Kumi a step of the page lights a part of it: the nodes of the server, the wires, the code, a mistake on a node
+// A real graph drawn the way the editor draws it, in a window of the editor
+// A tab of the page lights a part of it: the nodes of the server, the wires, the flow of a tick, a mistake on a node
 
 type PinLook = { id: string; label: string; color: string };
 type Card = { id: string; title: string; dot: string; x: number; y: number; width: number; inputs: PinLook[]; outputs: PinLook[]; symbol?: string };
@@ -84,47 +81,6 @@ const wires: [string, string, string, string][] = [
   ["at", "value", "state", "value"],
 ];
 
-// The whole room for the compiler: On start makes the world, the floor and the ball, On tick is the part in the picture
-const graph: Graph = {
-  version: 1,
-  nodes: [
-    { id: "start", type: "start", x: 0, y: 0 },
-    { id: "make", type: "physics2d.world", x: 1, y: 0 },
-    { id: "keepWorld", type: "setVariable", x: 2, y: 0, values: { variable: "world" } },
-    { id: "floorSize", type: "vector", x: 2, y: 1, values: { x: 20, y: 1, z: 0 } },
-    { id: "floorAt", type: "vector", x: 2, y: 2, values: { x: 0, y: -0.5, z: 0 } },
-    { id: "floor", type: "physics2d.addBox", x: 3, y: 0, values: { motion: "static" } },
-    { id: "ballAt", type: "vector", x: 3, y: 1, values: { x: 0, y: 6, z: 0 } },
-    { id: "add", type: "physics2d.addCircle", x: 4, y: 0, values: { radius: 0.5 } },
-    { id: "keepBall", type: "setVariable", x: 5, y: 0, values: { variable: "ball" } },
-    { id: "tick", type: "tick", x: 0, y: 10 },
-    { id: "getWorld", type: "getVariable", x: 0, y: 11, values: { variable: "world" } },
-    { id: "step", type: "physics2d.step", x: 1, y: 10 },
-    { id: "getBall", type: "getVariable", x: 1, y: 11, values: { variable: "ball" } },
-    { id: "at", type: "physics2d.position", x: 2, y: 11 },
-    { id: "state", type: "room.state.set", x: 2, y: 10, values: { key: "ball" } },
-  ],
-  edges: [
-    ["start", "next", "make", "run"],
-    ["make", "next", "keepWorld", "run"],
-    ["keepWorld", "next", "floor", "run"],
-    ["floor", "next", "add", "run"],
-    ["add", "next", "keepBall", "run"],
-    ["make", "world", "keepWorld", "value"],
-    ["make", "world", "floor", "world"],
-    ["make", "world", "add", "world"],
-    ["floorSize", "value", "floor", "size"],
-    ["floorAt", "value", "floor", "position"],
-    ["ballAt", "value", "add", "position"],
-    ["add", "body", "keepBall", "value"],
-    ...wires,
-  ].map(([from, out, to, input], index) => ({ id: `w${index}`, from: from!, out: out!, to: to!, in: input! })),
-  variables: [
-    { id: "world", name: "world", type: "world2d", initial: null },
-    { id: "ball", name: "ball", type: "body2d", initial: null },
-  ],
-};
-
 const headHeight = 34;
 const rowHeight = 24;
 
@@ -140,39 +96,24 @@ function heightOf(card: Card) {
   return card.symbol ? 60 : headHeight + 14 + Math.max(card.inputs.length, card.outputs.length) * rowHeight;
 }
 
-// Keywords, text and numbers in the colors of the code editor of the panel
-function highlight(source: string) {
-  return source.split("\n").map((line, index) => {
-    const parts = line.split(/("(?:[^"\\]|\\.)*"|--.*$|\b(?:local|function|end|return|if|then|else|for|do|in|nil|true|false)\b|\b\d+(?:\.\d+)?\b)/g);
-
-    return (
-      <span key={index} className={styles.line}>
-        {parts.map((part, at) => {
-          const kind = part.startsWith("--") ? styles.comment : part.startsWith('"') ? styles.string : /^\d/.test(part) ? styles.number : /^[a-z]+$/.test(part) && at % 2 === 1 ? styles.keyword : "";
-
-          return kind ? (
-            <span key={at} className={kind}>
-              {part}
-            </span>
-          ) : (
-            part
-          );
-        })}
-        {"\n"}
-      </span>
-    );
-  });
-}
-
 // The nodes of physics, the first point shows that the nodes are the API of the server
 const physicsCards = new Set(["step", "at"]);
 
 export function KumiPreview({ mistake }: { mistake: string }) {
-  const source = compile(graph, "room").source.replace(/^--.*\n/, "").trim();
   const byId = new Map(cards.map((card) => [card.id, card]));
 
   return (
-    <div className={styles.preview}>
+    <div className={styles.window}>
+      <div className={styles.bar} aria-hidden="true">
+        <span className={styles.lights}>
+          <i />
+          <i />
+          <i />
+        </span>
+        <b>bounce</b>
+        <span className={styles.kind}>room</span>
+      </div>
+
       <figure className={styles.canvas}>
         <svg viewBox="0 0 916 220" role="img" aria-label="On tick → Step → Set state">
           <defs>
@@ -267,12 +208,6 @@ export function KumiPreview({ mistake }: { mistake: string }) {
             </text>
           </g>
         </svg>
-      </figure>
-
-      <figure className={styles.code}>
-        <pre>
-          <code>{highlight(source)}</code>
-        </pre>
       </figure>
     </div>
   );

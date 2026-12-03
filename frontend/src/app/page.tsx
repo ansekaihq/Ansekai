@@ -22,10 +22,10 @@ import { Physics3d } from "@/components/site/physics-3d";
 import { RewindShot } from "@/components/site/rewind-shot";
 import { ServerBrowser } from "@/components/site/server-browser";
 import { StartLink } from "@/components/site/start-link";
-import { FactStrip, StatStrip } from "@/components/site/stat-strip";
+import { EngineStrip } from "@/components/site/engine-strip";
+import { StatStrip } from "@/components/site/stat-strip";
 import { PricingPlans } from "@/components/site/pricing-plans";
 import { Stories } from "@/components/site/stories";
-import { ModelStage } from "@/components/world/model-stage";
 import { ScrollWorld } from "@/components/world/scroll-world";
 import { dictionaries, isLanguage } from "@/lib/i18n";
 import { landingContent, type LandingContent } from "@/lib/landing";
@@ -61,18 +61,40 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
       <main className={styles.main}>
         {c.hero.visible && (
             <section className={styles.hero}>
-              <Reveal>
+              <Reveal className={styles.heroCopy}>
                 <h1 className={styles.headline}>{c.hero.title}</h1>
-              </Reveal>
-
-              <Reveal delay={180} className={styles.heroStage}>
-                <ModelStage model="world" />
+                <p className={styles.heroText}>{c.hero.text}</p>
+                {docsUrl && (
+                  <a className={styles.heroDocs} href={docsUrl}>
+                    {c.nav.docs}
+                    <Arrow to="right" />
+                  </a>
+                )}
               </Reveal>
             </section>
         )}
 
         {c.stats.visible && <StatStrip labels={c.stats} language={language} />}
-        {c.highlights.visible && c.highlights.items.length > 0 && <FactStrip items={c.highlights.items} />}
+        {c.highlights.visible && c.engines.items.length > 0 && <EngineStrip label={c.highlights.label} engines={c.engines.items} />}
+
+        {c.quickstart.visible && (
+          <section className={styles.quickstart} aria-label={c.quickstart.title}>
+            <h2>{c.quickstart.title}</h2>
+
+            <ol>
+              {c.quickstart.steps.map((step, index) => (
+                <li key={index}>
+                  <Reveal delay={index * 80} className={styles.quickCell}>
+                    <span className={styles.quickNumber}>{index + 1}</span>
+                    <h3>{step.title}</h3>
+                    <p>{step.text}</p>
+                    {step.code && <code>{step.code}</code>}
+                  </Reveal>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
         {c.marquee.visible && c.marquee.games.length > 0 && <GameMarquee label={c.marquee.label} games={c.marquee.games} />}
 
         {c.world.visible && <ScrollWorld stops={c.world.steps} />}

@@ -1,0 +1,107 @@
+/* One card across the page: a label, then the engines with a line between them */
+.strip {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+  margin-top: 1rem;
+  padding: 0.75rem 0.75rem 0.75rem 1.75rem;
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.label {
+  flex: none;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.strip ul {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.strip li + li {
+  border-left: 1px solid var(--line);
+}
+
+.strip a {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  align-items: center;
+  margin: 0 0.5rem; /* The hover keeps clear of the lines between the engines */
+  padding: 0.9rem 0.5rem;
+  border-radius: 1.4rem;
+  color: var(--ink);
+  text-decoration: none;
+  transition: background 200ms ease;
+}
+
+.strip a:hover {
+  background: var(--page);
+}
+
+.strip b {
+  font-family: var(--display);
+  font-size: clamp(1.5rem, 2.6vw, 2.1rem);
+  font-weight: 700;
+  line-height: 1.05;
+}
+
+.strip span {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.strip i {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+/* Ready is green, on its way is the brand, later is grey and the name steps back */
+.strip a[data-status="ready"] i {
+  background: #2f9d68;
+}
+
+.strip a[data-status="ready"] span {
+  color: #1d6b34;
+}
+
+.strip a[data-status="progress"] i {
+  background: var(--brand);
+}
+
+.strip a[data-status="soon"] b {
+  color: #a8a3b3;
+}
+
+@media (max-width: 860px) {
+  .strip {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 1.25rem 0.75rem 0.75rem;
+  }
+
+  .label {
+    text-align: center;
+  }
+
+  .strip ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .strip li:nth-child(3) {
+    border-left: 0;
+  }
+}

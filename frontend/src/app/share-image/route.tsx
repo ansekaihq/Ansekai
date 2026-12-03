@@ -9,14 +9,14 @@ import { fetchSite, originOf } from "@/lib/site";
 // Read once, every card draws with the same font
 const fonts = Promise.all([readFile(join(process.cwd(), "src/app/fonts/fredoka-500.woff")), readFile(join(process.cwd(), "src/app/fonts/fredoka-700.woff"))]);
 
-// The picture of a shared link, 1200 by 630 like Discord, X and the rest expect, only words: the title, a sentence and the numbers of the engine
+// The picture of a shared link, 1200 by 630 like Discord, X and the rest expect, only words: the title, a sentence and the engines
 export async function GET(request: Request) {
   const site = await fetchSite(request.headers.get("x-ansekai-client"));
   const c = landingContent(site.language, site.content);
   const [medium, bold] = await fonts;
   const host = new URL(originOf(request.headers)).host;
   const sentence = c.seo.description.split(/(?<=\.)\s/)[0];
-  const numbers = c.highlights.items.slice(0, 4);
+  const engines = c.engines.items.slice(0, 4);
 
   return new ImageResponse(
     (
@@ -35,12 +35,12 @@ export async function GET(request: Request) {
         <div style={{ display: "flex", marginTop: 52, maxWidth: 980, fontSize: 76, fontWeight: 700, lineHeight: 1.02, letterSpacing: -1.5 }}>{c.hero.title}</div>
         <div style={{ display: "flex", marginTop: 22, maxWidth: 920, fontSize: 27, fontWeight: 500, lineHeight: 1.35, color: "#5d5966" }}>{sentence}</div>
 
-        {/* The numbers of the engine, the same strip the landing shows under the world */}
+        {/* The engines, the same row the landing shows under the hero */}
         <div style={{ display: "flex", gap: 14, marginTop: "auto" }}>
-          {numbers.map((item) => (
-            <div key={item.label} style={{ display: "flex", flexDirection: "column", flex: 1, padding: "18px 22px", borderRadius: 26, background: "#ffffff" }}>
-              <span style={{ fontSize: 40, fontWeight: 700, lineHeight: 1.05 }}>{item.value}</span>
-              <span style={{ marginTop: 6, fontSize: 18, fontWeight: 500, lineHeight: 1.25, color: "#5d5966" }}>{item.label}</span>
+          {engines.map((item) => (
+            <div key={item.name} style={{ display: "flex", flexDirection: "column", flex: 1, padding: "18px 22px", borderRadius: 26, background: "#ffffff" }}>
+              <span style={{ fontSize: 40, fontWeight: 700, lineHeight: 1.05, color: item.status === "ready" ? "#17151f" : "#a8a3b3" }}>{item.name}</span>
+              <span style={{ marginTop: 6, fontSize: 18, fontWeight: 500, lineHeight: 1.25, color: item.status === "ready" ? "#1d6b34" : "#5d5966" }}>{item.state}</span>
             </div>
           ))}
         </div>
