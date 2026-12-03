@@ -82,15 +82,19 @@ def test_site_limits():
     other = {"X-Ansekai-Client": "203.0.113.8"}
     wrong = {"email": "nobody@ansekai.test", "password": "not the password"}
 
-    statuses = [call("POST", "/api/auth/login", wrong, extra=stranger)[0] for _ in range(21)]
+    statuses = [call("POST", "/api/auth/login", wrong, extra=stranger)[0] for _ in range(31)]
     # The minute slides, so the limit lands a request or two early
-    check(all(status != 429 for status in statuses[:15]) and statuses[20] == 429, f"about twenty sign ins a minute from one address, got {statuses}")
+    check(all(status != 429 for status in statuses[:25]) and statuses[30] == 429, f"about thirty sign ins a minute from one address, got {statuses}")
 
     status, headers, text = call("POST", "/api/auth/login", wrong, extra=stranger)
     check(status == 429 and int(headers.get("Retry-After", "0")) > 60, "then it waits minutes")
     check(call("POST", "/api/auth/login", wrong, extra=other)[0] != 429, "another address doesn't")
     check(call("POST", "/api/auth/login", wrong)[0] != 429, "nor the panel on this machine")
     check(call("GET", "/api/site", extra=stranger)[0] == 200, "the rest of the site has a limit of its own")
+
+    # The frontend asks /api/site before every page, a refusal would show a closed site: it never counts, however often a page is opened
+    refresher = {"X-Ansekai-Client": "203.0.113.9"}
+    check(all(call("GET", "/api/site", extra=refresher)[0] == 200 for _ in range(3500)), "the site answers a visitor that opens pages again and again")
 
 
 def test_slow_clients():

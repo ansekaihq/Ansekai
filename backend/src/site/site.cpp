@@ -50,6 +50,8 @@ constexpr std::size_t kAdminPathBytes = 8; // 16 letters of hex
 
 // A private site still serves the games that run on it, their clients come from everywhere
 constexpr std::size_t kMaxDocsUrl = 300; // An address of a setting, the docs or the heartbeat
+constexpr int kSiteWait = 10;   // Seconds a flood waits, long enough to stop it and short enough that a person who hit it hardly notices
+constexpr int kAuthWait = 120;  // Sign ins wait longer, a guess at passwords gets 30 tries every few minutes
 constexpr std::array<std::string_view, 8> kAuthPaths = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset",
                                                         "/api/account/email", "/api/setup", "/api/admin/second-factor", "/api/admin/alerts/test"};
 constexpr std::array<std::string_view, 7> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket"};
@@ -412,17 +414,18 @@ namespace
         return {.body = "{}"};
     }
 
-    std::atomic<int> site_limit{600};
-    std::atomic<int> auth_limit{20};
+    std::atomic<int> site_limit{3000};
+    std::atomic<int> auth_limit{30};
 
     // A minute of one address: a sign in hashes a password or mails a code, so it has a limit of its own and waits longer
+    // The panel loads pages ahead and its graphs ask again and again, a person never reaches the limit of the site, only a flood does
     std::optional<Response> limited(const Request &request)
     {
         static ansekai::limits::Limiter limiter;
         bool auth = std::ranges::any_of(kAuthPaths, [&request](std::string_view path) { return request.path.starts_with(path); });
         ansekai::limits::Policy policy;
 
-        policy.rules.push_back({ansekai::limits::Scope::SameIp, 60, auth ? auth_limit.load() : site_limit.load(), auth ? 600 : 60});
+        policy.rules.push_back({ansekai::limits::Scope::SameIp, 60, auth ? auth_limit.load() : site_limit.load(), auth ? kAuthWait : kSiteWait});
 
 
         auto verdict = limiter.check(auth ? "site:auth" : "site", policy, request.peer);
@@ -541,7 +544,8 @@ std::optional<Response> ansekai::site::gate(const Request &request)
     }
 
     // One address can't flood the site: games follow the limits their developers set, members sign their calls, the panel on this machine is itself
-    if (!game && !network && !is_local(request))
+    // The frontend asks /api/site before every page it shows, a refusal there would show a visitor the page of a closed site
+    if (!game && !network && !is_local(request) && request.path != "/api/site")
     {
         if (auto refused = limited(request))
         {
