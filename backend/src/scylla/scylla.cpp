@@ -144,13 +144,21 @@ namespace
     bool apply_schema(const std::string &folder)
     {
         std::vector<std::filesystem::path> files;
+        std::error_code error;
 
-        for (const auto &entry : std::filesystem::directory_iterator(folder))
+        // With every descriptor in use the folder can't be opened, that is a start that failed and is tried again, never a crash
+        for (auto entry = std::filesystem::directory_iterator(folder, error); !error && entry != std::filesystem::directory_iterator(); entry.increment(error))
         {
-            if (entry.path().extension() == ".cql")
+            if (entry->path().extension() == ".cql")
             {
-                files.push_back(entry.path());
+                files.push_back(entry->path());
             }
+        }
+
+        if (error)
+        {
+            std::cerr << "scylla schema: can't read " << folder << ": " << error.message() << std::endl;
+            return false;
         }
 
         std::ranges::sort(files);
@@ -160,6 +168,13 @@ namespace
             std::ifstream input(file);
             std::stringstream text;
             std::string line;
+
+            // A file that didn't open would leave its tables out without a word
+            if (!input)
+            {
+                std::cerr << "scylla schema: can't open " << file << std::endl;
+                return false;
+            }
 
             while (std::getline(input, line))
             {
