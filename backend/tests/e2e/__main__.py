@@ -32,6 +32,7 @@ import fuzz
 import games
 import kumi
 import latency
+import load
 import native
 import network
 import players
@@ -131,6 +132,7 @@ PLAN = [
     Step(faults, faults.test_file_limit),
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),
     Step(soak, soak.test_soak, named=True),
+    Step(load, load.test_room_load, named=True),
     Step(latency, latency.test_remote_latency, needs="admin", named=True),
     Step(latency, latency.test_remote_shutdown, needs="admin"),
     Step(latency, latency.test_remote_crash, needs="admin"),
