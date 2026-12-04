@@ -24,6 +24,9 @@ namespace ansekai::http
     // Make a redirect
     Response redirect_response(std::string location);
 
+    // The server has no room for the request now, it didn't run and a client can send it again after Retry-After
+    Response busy_response();
+
     // Get the reason text of a status
     std::string_view status_text(int status);
 

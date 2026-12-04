@@ -882,7 +882,7 @@ namespace
                 std::string answer;
 
                 put_u32(answer, call);
-                answer += encode_answer(ansekai::http::error_response(503, "busy"));
+                answer += encode_answer(ansekai::http::busy_response());
                 send_frame(server, id, answer);
             }
         }
@@ -899,7 +899,7 @@ std::string ansekai::network::peers::answer_request(const http::Router &router, 
 
 std::string ansekai::network::peers::busy_answer()
 {
-    return encode_answer(http::error_response(503, "busy"));
+    return encode_answer(http::busy_response());
 }
 
 /**

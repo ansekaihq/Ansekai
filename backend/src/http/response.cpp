@@ -56,6 +56,19 @@ ansekai::http::Response ansekai::http::redirect_response(std::string location)
 }
 
 /**
+ * Make the answer of a full queue
+ */
+ansekai::http::Response ansekai::http::busy_response()
+{
+    // A launch where hundreds of players start at once waits a second here instead of showing them an error
+    Response response = error_response(503, "busy");
+
+    response.headers.emplace_back("Retry-After", "1");
+
+    return response;
+}
+
+/**
  * Get the text of the status line and the headers
  */
 std::string ansekai::http::response_head(const Response &response, bool keep_alive)

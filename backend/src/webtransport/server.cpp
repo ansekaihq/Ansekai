@@ -710,7 +710,7 @@ namespace
         {
             stream.feeding = false;
             stream.skip = true;
-            file_answer(connection, stream_id, ansekai::http::error_response(503, "busy"));
+            file_answer(connection, stream_id, ansekai::http::busy_response());
         }
     }
 

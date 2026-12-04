@@ -427,7 +427,7 @@ namespace
                 // The row in the trash takes the bytes away later
                 if (!accepted)
                 {
-                    answer(ansekai::players::client_cors(error_response(503, "busy")));
+                    answer(ansekai::players::client_cors(ansekai::http::busy_response()));
                 } });
         }
 

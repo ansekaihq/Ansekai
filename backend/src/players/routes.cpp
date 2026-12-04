@@ -547,7 +547,7 @@ Response ansekai::players::link_session(const Config &config, SessionTable &sess
 
     if (!session)
     {
-        return error_response(503, "busy");
+        return ansekai::http::busy_response();
     }
 
     json answer = {{"sessionId", to_hex(session->id)},
