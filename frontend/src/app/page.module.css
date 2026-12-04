@@ -80,26 +80,6 @@
   line-height: 1.5;
 }
 
-.heroDocs {
-  display: inline-flex;
-  justify-self: start;
-  gap: 0.5rem;
-  align-items: center;
-  padding: 0.8rem 1.4rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--ink);
-  font-family: var(--display);
-  font-size: 1.1rem;
-  font-weight: 600;
-  text-decoration: none;
-  transition: border-color 200ms ease;
-}
-
-.heroDocs:hover {
-  border-color: var(--ink);
-}
-
 .section {
   padding-top: clamp(5rem, 11vw, 9rem);
   scroll-margin-top: 3rem;
@@ -1186,7 +1166,8 @@
   }
 }
 
-@media (max-width: 720px) {
+/* Eight links need about 900 pixels, below that the bar keeps the logo and the button and never pushes past the screen */
+@media (max-width: 900px) {
   .links {
     display: none;
   }
@@ -1194,7 +1175,9 @@
   .nav {
     justify-content: space-between;
   }
+}
 
+@media (max-width: 720px) {
   .gauges,
   .plans {
     grid-template-columns: minmax(0, 1fr);
