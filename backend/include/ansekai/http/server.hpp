@@ -47,6 +47,17 @@ namespace ansekai::http
         // It runs on the thread pool, body_size is set to the bytes of an upload, a response means no
         std::function<std::expected<std::shared_ptr<Exchange>, Response>(std::string_view head, const std::string &peer, bool secure, StreamContext context, uint64_t &body_size)>
             file = nullptr;
+
+        // An upgrade that needs no thread, like one with the ticket of a room: it runs on the network thread, empty sends it to the pool
+        std::function<std::optional<Response>(const Request &request, std::string &game_id)> accept_quick = nullptr;
+
+        // A message that needs no thread, like an input of a room: it runs on the network thread and must never wait
+        // Empty means that the message goes to the pool, an empty answer means nothing goes back
+        std::function<std::optional<std::string>(const std::string &game_id, std::string_view message, bool binary)> quick = nullptr;
+
+        // The answer to a message the thread pool had no room for: busy for a call, nothing for an input, a pong or an ack
+        // The connection stays, a full queue never costs a player its room
+        std::function<std::string(const std::string &game_id, std::string_view message, bool binary)> refuse = nullptr;
     };
 
     // Get the address of the other side of a socket, empty if the system doesn't know

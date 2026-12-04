@@ -156,6 +156,17 @@ namespace
         std::string message;
     };
 
+    // An input, an ack or a pong that came on a network thread, the room takes it at its next step
+    struct Note
+    {
+        std::string type;
+        std::string player;
+        std::string message; // The JSON of an input
+        uint64_t seq = 0;    // Of an ack
+        double time = 0;     // Of a pong
+        double came = 0;     // When a pong came, the wait in the inbox is no part of the ping
+    };
+
     class Room final : public ansekai::plugins::RoomLink
     {
     public:
@@ -227,6 +238,20 @@ namespace
         std::atomic<int64_t> metered_at{0};
 
         mutable std::mutex mutex;
+
+        // Inputs, acks and pongs wait here under a lock of their own: the network threads add to it and never wait behind a step of the room
+        std::mutex inbox_mutex;
+        std::vector<Note> inbox;
+        std::set<std::string> greeted; // Players in the room who said hello, only their notes take the quick way
+
+        // A player said hello or left, the quick way follows
+        void greet(const std::string &player, bool in)
+        {
+            std::scoped_lock lock(inbox_mutex);
+
+            in ? (void)greeted.insert(player) : (void)greeted.erase(player);
+        }
+
         std::set<std::string> allowed;                                // Empty lets every player of the game in
         std::map<std::string, std::weak_ptr<Channel>> connected;
         std::set<std::string> kicked;                                 // Their sockets close, they can join again
@@ -339,6 +364,7 @@ namespace
                 seats.erase(player);
                 heard.erase(player);
                 kicked.insert(player);
+                greet(player, false);
                 events.push_back({"leave", player, ""});
             }
 
@@ -494,9 +520,49 @@ namespace
         }
 
         // A pong carries the time of a ping that this room sent, anything else is ignored, the caller holds the mutex
-        void take_pong(const std::string &player, double time)
+        // What came on the network threads since the last step, under the lock of the room; a player that left or was kicked meanwhile is skipped
+        void take_inbox()
         {
-            double sample = wall_seconds() - time;
+            std::vector<Note> notes;
+
+            {
+                std::scoped_lock lock(inbox_mutex);
+
+                notes.swap(inbox);
+            }
+
+            for (Note &note : notes)
+            {
+                if (!connected.contains(note.player) || kicked.contains(note.player))
+                {
+                    continue;
+                }
+
+                if (note.type == "message")
+                {
+                    // A flood waits for nothing, the room can only run so much
+                    if (events.size() < kMaxEvents)
+                    {
+                        events.push_back({"message", std::move(note.player), std::move(note.message)});
+                    }
+                }
+                else if (note.type == "ack")
+                {
+                    auto &seat = seats[note.player];
+
+                    seat.acked = std::max(seat.acked, static_cast<uint32_t>(std::min<uint64_t>(note.seq, UINT32_MAX)));
+                }
+                else if (note.type == "pong")
+                {
+                    take_pong(note.player, note.time, note.came);
+                }
+            }
+        }
+
+        // came is when the pong reached the server, a pong that waited in the inbox would count the wait as ping
+        void take_pong(const std::string &player, double time, double came)
+        {
+            double sample = came - time;
 
             if (std::ranges::find(ping_times, time) == ping_times.end() || sample < 0 || sample > kMaxPing)
             {
@@ -1069,6 +1135,8 @@ namespace
             {
                 std::scoped_lock lock(room->mutex);
 
+                room->take_inbox();
+
                 for (auto entry = room->connected.begin(); entry != room->connected.end();)
                 {
                     auto heard = room->heard.find(entry->first);
@@ -1085,6 +1153,7 @@ namespace
                         room->pings.erase(entry->first);
                         room->seats.erase(entry->first);
                         room->heard.erase(entry->first);
+                        room->greet(entry->first, false);
                         entry = room->connected.erase(entry);
                     }
                     else
@@ -1962,6 +2031,8 @@ namespace
         {
             auto [entry, added] = room->connected.insert_or_assign(player, channel);
 
+            room->greet(player, true);
+
             // A new socket starts the state over, it gets the whole state with the next change
             room->seats[player] = {.binary = binary, .acked = 0, .viewer = {}};
             room->heard.erase(player); // Its first pong starts the watch again
@@ -2003,7 +2074,7 @@ namespace
         {
             if (data && data->is_object() && data->contains("time") && (*data)["time"].is_number())
             {
-                room->take_pong(player, (*data)["time"].get<double>());
+                room->take_pong(player, (*data)["time"].get<double>(), wall_seconds());
             }
 
             return status(200, json::object());
@@ -2032,6 +2103,7 @@ namespace
         if (type == "leave")
         {
             room->connected.erase(player);
+            room->greet(player, false);
             room->seats.erase(player);
             room->heard.erase(player);
             room->events.push_back({"leave", player, ""});
@@ -2117,6 +2189,190 @@ std::string ansekai::rooms::socket_message(const std::string &socket_game, const
 
         return json{{"id", id}, {"reply", answer(socket_game, channel, type, body.is_object() && data != body.end() ? &*data : nullptr, false)}}.dump();
     });
+}
+
+/**
+ * Open the socket of a room on the network thread
+ */
+std::optional<Response> ansekai::rooms::socket_accept_quick(const Request &request, std::string &socket_game)
+{
+    if (request.query_value("ticket").empty())
+    {
+        return std::nullopt;
+    }
+
+    return socket_accept(request, socket_game);
+}
+
+/**
+ * Take an input, an ack or a pong on the network thread
+ */
+std::optional<std::string> ansekai::rooms::socket_quick(const std::string &socket_game, std::string_view message, bool binary)
+{
+    using namespace ansekai::plugins::replica;
+
+    auto target = socket_target(socket_game);
+
+    if (!target)
+    {
+        return std::nullopt;
+    }
+
+    Note note{.player = target->second};
+    std::optional<json> id; // A note in text has an id, its answer comes at once
+
+    if (binary)
+    {
+        ansekai::wire::Reader reader(message);
+        uint8_t kind = 0;
+        json data;
+
+        if (!reader.byte(kind))
+        {
+            return std::nullopt;
+        }
+
+        if (kind == kInput && reader.json(data))
+        {
+            note.type = "message";
+            note.message = data.dump();
+        }
+        else if (kind == kAck && reader.varint(note.seq))
+        {
+            note.type = "ack";
+        }
+        else if (kind == kPong && reader.f64(note.time))
+        {
+            note.type = "pong";
+            note.came = wall_seconds();
+        }
+        else
+        {
+            return std::nullopt;
+        }
+    }
+    else
+    {
+        json body = json::parse(message, nullptr, false);
+        std::string type = body.is_object() ? text_field(body, "type") : "";
+        auto data = body.is_object() ? body.find("data") : body.end();
+
+        if (type != "message" && type != "ack" && type != "pong")
+        {
+            return std::nullopt;
+        }
+
+        id = body.value("id", json(nullptr));
+        note.type = type;
+
+        if (type == "message")
+        {
+            if (data == body.end())
+            {
+                return json{{"id", *id}, {"reply", {{"status", 400}, {"body", {{"error", "invalid_message"}}}}}}.dump();
+            }
+
+            note.message = data->dump();
+        }
+        else if (type == "ack" && data != body.end() && data->is_object() && data->contains("seq") && (*data)["seq"].is_number_unsigned())
+        {
+            note.seq = (*data)["seq"].get<uint64_t>();
+        }
+        else if (type == "pong" && data != body.end() && data->is_object() && data->contains("time") && (*data)["time"].is_number())
+        {
+            note.time = (*data)["time"].get<double>();
+            note.came = wall_seconds();
+        }
+        else if (type != "message")
+        {
+            return std::nullopt;
+        }
+    }
+
+    // The checks of the pool run here too, only what is wrong with the message itself gets an answer at once
+    if (note.type == "message")
+    {
+        json value = json::parse(note.message, nullptr, false);
+
+        if (value.is_discarded() || !ansekai::data::storable(value) || note.message.size() > ansekai::data::kMaxValueSize)
+        {
+            return id ? json{{"id", *id}, {"reply", {{"status", 400}, {"body", {{"error", "invalid_message"}}}}}}.dump() : "";
+        }
+    }
+
+    auto room = host().find(target->first);
+
+    if (!room || room->finished)
+    {
+        return id ? json{{"id", *id}, {"reply", {{"status", 404}, {"body", {{"error", "room_not_found"}}}}}}.dump() : "";
+    }
+
+    int status = note.type == "message" ? 202 : 200;
+
+    {
+        std::scoped_lock lock(room->inbox_mutex);
+
+        // A player that didn't say hello or was kicked hears why from the pool
+        if (!room->greeted.contains(note.player))
+        {
+            return std::nullopt;
+        }
+
+        // Twice what a room takes in one go, more than that only waits to be dropped
+        if (room->inbox.size() >= 2 * kMaxEvents)
+        {
+            return id ? json{{"id", *id}, {"reply", {{"status", 429}, {"body", {{"error", "room_busy"}}}}}}.dump() : "";
+        }
+
+        room->inbox.push_back(std::move(note));
+    }
+
+    room->count_bytes(0, static_cast<int64_t>(message.size()));
+
+    if (!id)
+    {
+        return "";
+    }
+
+    return json{{"id", *id}, {"reply", {{"status", status}, {"body", json::object()}}}}.dump();
+}
+
+/**
+ * Answer busy to a message that found no room
+ */
+std::string ansekai::rooms::socket_refusal(std::string_view message, bool binary)
+{
+    const json busy = {{"error", "busy"}};
+
+    if (binary)
+    {
+        ansekai::wire::Reader reader(message);
+        uint8_t kind = 0;
+        uint64_t id = 0;
+
+        if (!reader.byte(kind) || kind != ansekai::plugins::replica::kCall || !reader.varint(id))
+        {
+            return "";
+        }
+
+        ansekai::wire::Writer writer;
+
+        writer.byte(ansekai::plugins::replica::kReply);
+        writer.varint(id);
+        writer.varint(503);
+        writer.json(busy);
+
+        return writer.take();
+    }
+
+    json body = json::parse(message, nullptr, false);
+
+    if (!body.is_object() || !body.contains("id"))
+    {
+        return "";
+    }
+
+    return json{{"id", body["id"]}, {"reply", {{"status", 503}, {"body", busy}}}}.dump();
 }
 
 /**

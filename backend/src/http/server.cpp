@@ -329,7 +329,7 @@ namespace
         if (!accepted)
         {
             connection.busy = false;
-            respond(worker, id, ansekai::http::error_response(503, "busy"), false);
+            respond(worker, id, ansekai::http::busy_response(), false);
         }
     }
 
@@ -659,7 +659,7 @@ namespace
         {
             connection.busy = false;
             connection.body_left = 0;
-            respond(worker, id, ansekai::http::error_response(503, "busy"), false);
+            respond(worker, id, ansekai::http::busy_response(), false);
         }
     }
 
@@ -688,9 +688,79 @@ namespace
     }
 
     // The check needs the database, bytes that came after the upgrade wait for its answer
+    // The upgrade was decided: a refusal goes back as HTTP, a yes makes the connection a WebSocket
+    // later reads the frames on the next turn of the loop, after the caller took the bytes of the upgrade away
+    void finish_socket(Worker &worker, uint64_t id, const std::string &game_id, const Response &refused, const std::string &answer, const std::string &visitor, bool later)
+    {
+        auto found = worker.connections.find(id);
+
+        if (found == worker.connections.end())
+        {
+            return;
+        }
+
+        Connection &connection = found->second;
+
+        connection.busy = false;
+
+        if (refused.status != 0)
+        {
+            respond(worker, id, refused, false);
+            return;
+        }
+
+        // Every message of the socket comes from who opened it
+        connection.peer = visitor;
+        connection.game_id = game_id;
+        connection.channel = ansekai::realtime::hub().channel(game_id, [&worker, id](const std::string &text, bool binary)
+        {
+            worker.loop.post([&worker, id, text, binary] { send_socket(worker, id, binary ? Opcode::Binary : Opcode::Text, text); });
+        });
+
+        if (!send_bytes(worker, id, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + answer + "\r\n\r\n"))
+        {
+            return;
+        }
+
+        if (!later)
+        {
+            serve(worker, id);
+            return;
+        }
+
+        worker.loop.post([&worker, id]
+        {
+            if (worker.connections.contains(id))
+            {
+                serve(worker, id);
+            }
+        });
+    }
+
     void open_socket(Worker &worker, uint64_t id, std::string_view bytes)
     {
         Connection &connection = worker.connections.at(id);
+
+        // A ticket of a room is checked in memory, its socket opens here: a crowd that joins at once never waits for the pool
+        if (worker.sockets.accept_quick)
+        {
+            Request request;
+
+            ansekai::http::parse_request(bytes, request);
+            request.secure = connection.tls != nullptr;
+
+            std::string visitor = ansekai::http::visitor(connection.peer, request);
+            std::string game_id;
+
+            request.peer = visitor;
+
+            if (auto decided = request.header("Sec-WebSocket-Version") == kSocketVersion ? worker.sockets.accept_quick(request, game_id) : std::nullopt)
+            {
+                finish_socket(worker, id, game_id, *decided, ansekai::http::socket_accept_key(request.header("Sec-WebSocket-Key")), visitor, true);
+                return;
+            }
+        }
+
         auto copy = std::make_shared<std::string>(bytes);
 
         connection.busy = true;
@@ -707,44 +777,13 @@ namespace
             auto answer = std::make_shared<std::string>(ansekai::http::socket_accept_key(request.header("Sec-WebSocket-Key")));
             auto visitor = std::make_shared<std::string>(request.peer);
 
-            worker.loop.post([&worker, id, game_id, refused, answer, visitor]
-            {
-                auto found = worker.connections.find(id);
-
-                if (found == worker.connections.end())
-                {
-                    return;
-                }
-
-                Connection &connection = found->second;
-
-                connection.busy = false;
-
-                if (refused->status != 0)
-                {
-                    respond(worker, id, *refused, false);
-                    return;
-                }
-
-                // Every message of the socket comes from who opened it
-                connection.peer = *visitor;
-                connection.game_id = *game_id;
-                connection.channel = ansekai::realtime::hub().channel(*game_id, [&worker, id](const std::string &text, bool binary)
-                {
-                    worker.loop.post([&worker, id, text, binary] { send_socket(worker, id, binary ? Opcode::Binary : Opcode::Text, text); });
-                });
-
-                if (send_bytes(worker, id, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + *answer + "\r\n\r\n"))
-                {
-                    serve(worker, id);
-                }
-            });
+            worker.loop.post([&worker, id, game_id, refused, answer, visitor] { finish_socket(worker, id, *game_id, *refused, *answer, *visitor, false); });
         });
 
         if (!accepted)
         {
             connection.busy = false;
-            respond(worker, id, ansekai::http::error_response(503, "busy"), false);
+            respond(worker, id, ansekai::http::busy_response(), false);
         }
     }
 
@@ -755,9 +794,10 @@ namespace
 
         connection.busy = true;
 
-        bool accepted = worker.blocking.submit([&worker, id, game_id = connection.game_id, peer = connection.peer, channel = connection.channel, message = std::move(message), binary]
+        auto text = std::make_shared<std::string>(std::move(message));
+        bool accepted = worker.blocking.submit([&worker, id, game_id = connection.game_id, peer = connection.peer, channel = connection.channel, text, binary]
         {
-            auto answer = std::make_shared<std::string>(worker.sockets.message(game_id, peer, channel, message, binary));
+            auto answer = std::make_shared<std::string>(worker.sockets.message(game_id, peer, channel, *text, binary));
 
             worker.loop.post([&worker, id, answer]
             {
@@ -782,10 +822,25 @@ namespace
             });
         });
 
-        // The client sees a closed connection and comes back
+        // The pool is full: the message gets busy or is dropped, the player keeps its connection and the next message goes on
+        // Hundreds of players that join a room at once used to lose their connections here, all in the same moment
         if (!accepted)
         {
-            worker.connections.erase(id);
+            auto now = std::chrono::steady_clock::now();
+
+            connection.busy = false;
+
+            if (now >= worker.quiet_until)
+            {
+                std::cerr << "a message of a WebSocket found the thread pool full, it got busy and the connection stays" << std::endl;
+                worker.quiet_until = now + std::chrono::seconds(1);
+            }
+
+            // The loop of frames that called this goes on with the next message
+            if (std::string refusal = worker.sockets.refuse ? worker.sockets.refuse(connection.game_id, *text, binary) : ""; !refusal.empty())
+            {
+                send_socket(worker, id, static_cast<uint8_t>(refusal.front()) >= 0x80 ? Opcode::Binary : Opcode::Text, refusal);
+            }
         }
     }
 
@@ -1050,7 +1105,7 @@ namespace
         {
             connection.busy = false;
             connection.feeding = true;
-            file_answer(worker, id, ansekai::http::error_response(503, "busy"));
+            file_answer(worker, id, ansekai::http::busy_response());
         }
     }
 
@@ -1233,6 +1288,27 @@ namespace
 
             if (frame.last)
             {
+                // Inputs of rooms and the like go straight on, the pool stays for what needs the database
+                if (worker.sockets.quick)
+                {
+                    if (auto answer = worker.sockets.quick(connection.game_id, connection.message, connection.binary))
+                    {
+                        connection.message.clear();
+
+                        if (!answer->empty())
+                        {
+                            send_socket(worker, id, static_cast<uint8_t>(answer->front()) >= 0x80 ? Opcode::Binary : Opcode::Text, *answer);
+
+                            if (!worker.connections.contains(id))
+                            {
+                                return;
+                            }
+                        }
+
+                        continue;
+                    }
+                }
+
                 run_socket_message(worker, id, std::exchange(connection.message, {}), connection.binary);
 
                 if (!worker.connections.contains(id))

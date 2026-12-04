@@ -143,6 +143,17 @@ namespace ansekai::rooms
     http::Response socket_accept(const http::Request &request, std::string &socket_game);
     // A binary message is a packet of the binary format of rooms, its answer is binary too and empty when it has none
     std::string socket_message(const std::string &socket_game, const std::shared_ptr<realtime::Channel> &channel, std::string_view message, bool binary);
+
+    // The upgrade of a socket with the ticket of a room, checked in memory on the network thread; empty when it has no ticket
+    std::optional<http::Response> socket_accept_quick(const http::Request &request, std::string &socket_game);
+
+    // An input, an ack or a pong of a WebSocket goes to its room on the network thread, without the thread pool
+    // Empty means that the message needs the pool, like a hello or a call; an empty answer means nothing goes back
+    std::optional<std::string> socket_quick(const std::string &socket_game, std::string_view message, bool binary);
+
+    // Busy for a message of a WebSocket that the server had no room for: a reply with its id to a call, nothing to what needs no reply
+    // The text format is the one of every WebSocket of a game, the binary one is of rooms
+    std::string socket_refusal(std::string_view message, bool binary);
     bool socket_closed(const std::string &socket_game);
 
     // The same over WebTransport: the CONNECT shows the ticket to socket_accept, then the packets are binary and the state goes in datagrams

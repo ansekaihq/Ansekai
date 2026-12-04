@@ -177,7 +177,11 @@ int main()
                             },
                             [](const std::string &game_id)
                             { return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::socket_closed(game_id) : ansekai::players::clients_stopped(game_id); },
-                            ansekai::storage::open_tunnel});
+                            ansekai::storage::open_tunnel,
+                            [](const ansekai::http::Request &request, std::string &game_id) { return ansekai::rooms::socket_accept_quick(request, game_id); },
+                            [](const std::string &game_id, std::string_view message, bool binary)
+                            { return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::socket_quick(game_id, message, binary) : std::nullopt; },
+                            [](const std::string &, std::string_view message, bool binary) { return ansekai::rooms::socket_refusal(message, binary); }});
 
         ansekai::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
                                    sessions, [](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message)
