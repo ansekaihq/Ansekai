@@ -71,15 +71,20 @@ export function HeroVillage({ className }: { className?: string }) {
       return;
     }
 
-    void Promise.all([import("three"), import("three/examples/jsm/loaders/GLTFLoader.js"), import("three/examples/jsm/utils/SkeletonUtils.js")])
-      .then(async ([three, loader, skeleton]) => {
+    void Promise.all([
+      import("three"),
+      import("three/examples/jsm/loaders/GLTFLoader.js"),
+      import("three/examples/jsm/utils/SkeletonUtils.js"),
+      import("three/examples/jsm/utils/BufferGeometryUtils.js"),
+    ])
+      .then(async ([three, loader, skeleton, geometries]) => {
         const gltf = new loader.GLTFLoader();
         const names = Object.keys(models) as Model[];
         const loaded = await Promise.all(names.map((name) => gltf.loadAsync(`/models/village/${models[name]}.glb`)));
         const assets = Object.fromEntries(names.map((name, index) => [name, loaded[index]])) as Record<Model, GLTF>;
 
         if (!cancelled) {
-          stop = start(element, three, skeleton.clone, assets);
+          stop = start(element, three, skeleton.clone, geometries.mergeGeometries, assets);
           setReady(true);
         }
       })
@@ -94,13 +99,21 @@ export function HeroVillage({ className }: { className?: string }) {
   return <div ref={host} className={[styles.village, className].filter(Boolean).join(" ")} data-ready={ready} aria-hidden="true" />;
 }
 
-function start(element: HTMLDivElement, three: Three, clone: typeof import("three/examples/jsm/utils/SkeletonUtils.js").clone, assets: Record<Model, GLTF>) {
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const renderer = new three.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+type Merge = typeof import("three/examples/jsm/utils/BufferGeometryUtils.js").mergeGeometries;
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Frames a second: snow and a toy train move slowly, more would only warm the machine
+const frameMs = 1000 / 30;
+
+function start(element: HTMLDivElement, three: Three, clone: typeof import("three/examples/jsm/utils/SkeletonUtils.js").clone, merge: Merge, assets: Record<Model, GLTF>) {
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const renderer = new three.WebGLRenderer({ antialias: true });
+
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = three.VSMShadowMap;
+  // The village doesn't move, its shadows are drawn once
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = three.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1;
   element.appendChild(renderer.domElement);
@@ -115,7 +128,7 @@ function start(element: HTMLDivElement, three: Three, clone: typeof import("thre
 
   moon.position.set(-14, 20, 8);
   moon.castShadow = true;
-  moon.shadow.mapSize.set(2048, 2048);
+  moon.shadow.mapSize.set(1536, 1536);
   moon.shadow.radius = 8;
   moon.shadow.blurSamples = 12;
   // The moon comes in low across the gables, a normal bias keeps a face from shadowing itself in stripes
@@ -124,13 +137,14 @@ function start(element: HTMLDivElement, three: Three, clone: typeof import("thre
   Object.assign(moon.shadow.camera, { left: -30, right: 30, top: 20, bottom: -20, far: 80 });
   scene.add(moon);
 
-  const village = build(three, clone, assets, scene);
+  const village = build(three, clone, merge, assets, scene);
   const snow = snowfall(three, scene);
   // The nearest thing is twenty units away, a near plane close to it keeps the depth exact enough that touching pieces don't flicker
   const camera = new three.PerspectiveCamera(36, 1, 8, 140);
   const timer = new three.Timer();
   let frame = 0;
   let visible = true;
+  let drawn = 0;
 
   // A narrow screen steps back and looks a little higher so the houses stay in
   function resize() {
@@ -157,10 +171,11 @@ function start(element: HTMLDivElement, three: Three, clone: typeof import("thre
   function loop(stamp: number) {
     frame = requestAnimationFrame(loop);
 
-    if (!visible) {
+    if (!visible || stamp - drawn < frameMs) {
       return;
     }
 
+    drawn = stamp;
     timer.update(stamp);
     // The first frame can come before the timer started, time never runs backward here
     render(Math.max(timer.getElapsed(), 0), Math.min(Math.max(timer.getDelta(), 0), 0.1));
@@ -221,7 +236,7 @@ function gradient(three: Three) {
 
 // Flakes falling slowly with a little wind, the ones that reach the ground start again above
 function snowfall(three: Three, scene: ThreeModule.Scene) {
-  const count = 1400;
+  const count = 900;
   const positions = new Float32Array(count * 3);
   const speeds = new Float32Array(count);
 
@@ -280,7 +295,92 @@ function snowfall(three: Three, scene: ThreeModule.Scene) {
   };
 }
 
-function build(three: Three, clone: typeof import("three/examples/jsm/utils/SkeletonUtils.js").clone, assets: Record<Model, GLTF>, scene: ThreeModule.Scene) {
+// Every still piece of the village becomes one mesh for each material: a few hundred draws become a handful
+// What moves stays apart, and the ground that only takes shadows too
+function bake(three: Three, merge: Merge, scene: ThreeModule.Scene, apart: Set<Object3D>) {
+  const groups = new Map<ThreeModule.Material, ThreeModule.BufferGeometry[]>();
+  const done: ThreeModule.Mesh[] = [];
+  let atlas: ThreeModule.Material | null = null; // Every model of the kit paints from the same colormap, one material is enough
+
+  scene.updateMatrixWorld(true);
+  scene.traverse((node) => {
+    if (!(node instanceof three.Mesh) || Array.isArray(node.material)) {
+      return;
+    }
+
+    for (let parent: Object3D | null = node; parent; parent = parent.parent) {
+      if (apart.has(parent)) {
+        return;
+      }
+    }
+
+    const material = node.material as ThreeModule.MeshStandardMaterial;
+    const key = material.map ? (atlas ??= material) : material;
+    const geometry = node.geometry.index ? node.geometry.toNonIndexed() : node.geometry.clone();
+
+    geometry.applyMatrix4(node.matrixWorld);
+
+    // A mirrored piece turns its faces inside out, swapping two corners of every triangle turns them back
+    if (node.matrixWorld.determinant() < 0) {
+      for (const attribute of Object.values(geometry.attributes) as ThreeModule.BufferAttribute[]) {
+        const values = attribute.array;
+        const size = attribute.itemSize;
+
+        for (let corner = 0; corner + 2 < attribute.count; corner += 3) {
+          for (let part = 0; part < size; part += 1) {
+            const one = (corner + 1) * size + part;
+            const two = (corner + 2) * size + part;
+            const kept = values[one];
+
+            values[one] = values[two];
+            values[two] = kept;
+          }
+        }
+      }
+    }
+
+    // Only what every piece has, merged geometries must match
+    for (const name of Object.keys(geometry.attributes)) {
+      if (name !== "position" && name !== "normal" && name !== "uv") {
+        geometry.deleteAttribute(name);
+      }
+    }
+
+    if (!geometry.attributes.uv) {
+      geometry.setAttribute("uv", new three.BufferAttribute(new Float32Array(geometry.attributes.position.count * 2), 2));
+    }
+
+    if (!geometry.attributes.normal) {
+      geometry.computeVertexNormals();
+    }
+
+    const list = groups.get(key) ?? [];
+
+    list.push(geometry);
+    groups.set(key, list);
+    done.push(node);
+  });
+
+  for (const node of done) {
+    node.removeFromParent();
+  }
+
+  for (const [material, list] of groups) {
+    const merged = merge(list);
+
+    list.forEach((geometry) => geometry.dispose());
+
+    if (merged) {
+      const mesh = new three.Mesh(merged, material);
+
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
+  }
+}
+
+function build(three: Three, clone: typeof import("three/examples/jsm/utils/SkeletonUtils.js").clone, merge: Merge, assets: Record<Model, GLTF>, scene: ThreeModule.Scene) {
   const movers: ((time: number) => void)[] = [];
   const warmth = new three.MeshStandardMaterial({ color: 0xffb25e, emissive: 0xff9a3c, emissiveIntensity: 2.2 });
 
@@ -434,7 +534,7 @@ function build(three: Three, clone: typeof import("three/examples/jsm/utils/Skel
     [-19, 1.2],
   ];
 
-  for (let placed = 0; placed < 170; ) {
+  for (let placed = 0; placed < 110; ) {
     const x = (random() - 0.5) * 110;
     const z = 8 - random() * 70;
     const open = Math.abs(x) < 13 && z > -16;
@@ -530,8 +630,6 @@ function build(three: Three, clone: typeof import("three/examples/jsm/utils/Skel
   piece("fence", scene, -9.4, 0, 3, 0.35, 2);
   piece("lights", scene, 2.6, 0, 4.8, 0, 2);
 
-  const flames: ThreeModule.PointLight[] = [];
-
   for (const [x, z] of [
     [-2.2, 5],
     [4.2, 5.4],
@@ -539,18 +637,20 @@ function build(three: Three, clone: typeof import("three/examples/jsm/utils/Skel
     [-10, 4.6],
   ]) {
     piece("lantern", scene, x, 0, z, 0, 1.6);
-
-    const flame = new three.PointLight(0xffa24f, 6, 7, 1.6);
-
-    flame.position.set(x, 2.6, z);
-    scene.add(flame);
-    flames.push(flame);
   }
 
   movers.push((time) => {
-    flames.forEach((flame, index) => (flame.intensity = 5.4 + Math.sin(time * 7 + index * 2) * 0.5 + Math.sin(time * 13 + index) * 0.3));
     deer.rotation.y = -1.2 + Math.sin(time * 0.5) * 0.15;
   });
+
+  // The shadows are drawn once, what moves casts none or its shadow would stay behind
+  const apart = new Set<Object3D>([...train, deer, ground]);
+
+  for (const node of [...train, deer]) {
+    node.traverse((part) => (part.castShadow = false));
+  }
+
+  bake(three, merge, scene, apart);
 
   return {
     update(time: number) {

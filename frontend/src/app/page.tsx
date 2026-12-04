@@ -65,12 +65,6 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
           <Reveal className={styles.heroCopy}>
             <h1 className={styles.headline}>{c.hero.title}</h1>
             <p className={styles.heroText}>{c.hero.text}</p>
-            {docsUrl && (
-              <a className={styles.heroDocs} href={docsUrl}>
-                {c.nav.docs}
-                <Arrow to="right" />
-              </a>
-            )}
           </Reveal>
         </section>
       )}
