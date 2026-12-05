@@ -16,3 +16,17 @@
 .village[data-ready="true"] canvas {
   opacity: 1;
 }
+
+/* The still village under the canvas, there from the first paint until the 3D covers it */
+.poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.village canvas {
+  position: relative;
+}

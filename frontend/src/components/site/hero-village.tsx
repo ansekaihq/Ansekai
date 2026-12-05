@@ -1,16 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { preload } from "react-dom";
 
 import type * as ThreeModule from "three";
-import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import styles from "./hero-village.module.css";
 
 type Three = typeof ThreeModule;
 type Object3D = ThreeModule.Object3D;
 
-// Kenney Holiday Kit, CC0, under public/models/village
+// Kenney Holiday Kit, CC0: every model is a scene of one file, merged, deduplicated and compressed with gltf-transform (merge, dedup, prune, meshopt)
+// One request of about 280 KB instead of 38 files and 1.3 MB, the scenes keep the names of the files they came from
+const pack = "/models/village/village.glb";
+
+// The still village of the first frames, the 3D takes over once it is ready
+const posters = { desktop: "/landing/village-desktop.webp", phone: "/landing/village-phone.webp" };
+
 const models = {
   wall: "cabin-wall",
   corner: "cabin-corner",
@@ -54,6 +60,8 @@ const models = {
 
 type Model = keyof typeof models;
 
+type Asset = { scene: ThreeModule.Object3D };
+
 const sky = { top: "#8f94dc", middle: "#c4b4e6", horizon: "#e8cbe3" };
 const fog = 0xe8cbe3;
 
@@ -61,6 +69,9 @@ const fog = 0xe8cbe3;
 export function HeroVillage({ className }: { className?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
+
+  // The file starts coming with the page, before its scripts ask for it
+  preload(pack, { as: "fetch", crossOrigin: "anonymous", fetchPriority: "low" });
 
   useEffect(() => {
     const element = host.current;
@@ -76,12 +87,22 @@ export function HeroVillage({ className }: { className?: string }) {
       import("three/examples/jsm/loaders/GLTFLoader.js"),
       import("three/examples/jsm/utils/SkeletonUtils.js"),
       import("three/examples/jsm/utils/BufferGeometryUtils.js"),
+      import("three/examples/jsm/libs/meshopt_decoder.module.js"),
     ])
-      .then(async ([three, loader, skeleton, geometries]) => {
-        const gltf = new loader.GLTFLoader();
-        const names = Object.keys(models) as Model[];
-        const loaded = await Promise.all(names.map((name) => gltf.loadAsync(`/models/village/${models[name]}.glb`)));
-        const assets = Object.fromEntries(names.map((name, index) => [name, loaded[index]])) as Record<Model, GLTF>;
+      .then(async ([three, loader, skeleton, geometries, meshopt]) => {
+        const gltf = new loader.GLTFLoader().setMeshoptDecoder(meshopt.MeshoptDecoder);
+        const loaded = await gltf.loadAsync(pack);
+        const assets = {} as Record<Model, Asset>;
+
+        for (const name of Object.keys(models) as Model[]) {
+          const scene = loaded.scenes.find((item) => item.name === models[name]);
+
+          if (!scene) {
+            throw new Error(`the pack has no ${models[name]}`);
+          }
+
+          assets[name] = { scene };
+        }
 
         if (!cancelled) {
           stop = start(element, three, skeleton.clone, geometries.mergeGeometries, assets);
@@ -96,7 +117,15 @@ export function HeroVillage({ className }: { className?: string }) {
     };
   }, []);
 
-  return <div ref={host} className={[styles.village, className].filter(Boolean).join(" ")} data-ready={ready} aria-hidden="true" />;
+  return (
+    <div ref={host} className={[styles.village, className].filter(Boolean).join(" ")} data-ready={ready} aria-hidden="true">
+      <picture>
+        <source media="(max-aspect-ratio: 1/1)" srcSet={posters.phone} />
+        {/* A picture that is there before any script, the optimizer would only add a step */}
+        <img className={styles.poster} src={posters.desktop} alt="" fetchPriority="high" decoding="async" />
+      </picture>
+    </div>
+  );
 }
 
 type Merge = typeof import("three/examples/jsm/utils/BufferGeometryUtils.js").mergeGeometries;
@@ -104,7 +133,7 @@ type Merge = typeof import("three/examples/jsm/utils/BufferGeometryUtils.js").me
 // Frames a second: snow and a toy train move slowly, more would only warm the machine
 const frameMs = 1000 / 30;
 
-function start(element: HTMLDivElement, three: Three, clone: typeof import("three/examples/jsm/utils/SkeletonUtils.js").clone, merge: Merge, assets: Record<Model, GLTF>) {
+function start(element: HTMLDivElement, three: Three, clone: typeof import("three/examples/jsm/utils/SkeletonUtils.js").clone, merge: Merge, assets: Record<Model, Asset>) {
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const renderer = new three.WebGLRenderer({ antialias: true });
 
@@ -318,6 +347,23 @@ function bake(three: Three, merge: Merge, scene: ThreeModule.Scene, apart: Set<O
     const key = material.map ? (atlas ??= material) : material;
     const geometry = node.geometry.index ? node.geometry.toNonIndexed() : node.geometry.clone();
 
+    // The pack stores corners as small normalized integers, world coordinates don't fit in them
+    for (const name of ["position", "normal", "uv"]) {
+      const attribute = geometry.getAttribute(name) as ThreeModule.BufferAttribute | undefined;
+
+      if (attribute && !(attribute.array instanceof Float32Array)) {
+        const values = new Float32Array(attribute.count * attribute.itemSize);
+
+        for (let index = 0; index < attribute.count; index += 1) {
+          for (let part = 0; part < attribute.itemSize; part += 1) {
+            values[index * attribute.itemSize + part] = attribute.getComponent(index, part);
+          }
+        }
+
+        geometry.setAttribute(name, new three.BufferAttribute(values, attribute.itemSize));
+      }
+    }
+
     geometry.applyMatrix4(node.matrixWorld);
 
     // A mirrored piece turns its faces inside out, swapping two corners of every triangle turns them back
@@ -380,7 +426,7 @@ function bake(three: Three, merge: Merge, scene: ThreeModule.Scene, apart: Set<O
   }
 }
 
-function build(three: Three, clone: typeof import("three/examples/jsm/utils/SkeletonUtils.js").clone, merge: Merge, assets: Record<Model, GLTF>, scene: ThreeModule.Scene) {
+function build(three: Three, clone: typeof import("three/examples/jsm/utils/SkeletonUtils.js").clone, merge: Merge, assets: Record<Model, Asset>, scene: ThreeModule.Scene) {
   const movers: ((time: number) => void)[] = [];
   const warmth = new three.MeshStandardMaterial({ color: 0xffb25e, emissive: 0xff9a3c, emissiveIntensity: 2.2 });
 
