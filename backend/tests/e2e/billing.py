@@ -127,6 +127,10 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
         if path.startswith("/subscriptions/") and path.endswith("/cancel"):
             paddle["calls"].append(("cancel", path.split("/")[2]))
             sub = paddle["subscriptions"][path.split("/")[2]]
+            if body.get("effective_from") == "immediately":
+                sub.update(status="canceled", current_billing_period=None, scheduled_change=None, updated_at=stamp())
+                return self.answer(200, sub)
+
             sub.update(scheduled_change={"action": "cancel", "effective_at": sub["current_billing_period"]["ends_at"], "resume_at": None}, updated_at=stamp())
             return self.answer(200, sub)
 
@@ -392,3 +396,59 @@ def test_billing():
     wait_until(lambda: plan_of(replayed) == "live", "a notification Paddle gave up on is sent again")
     time.sleep(5)
     check(paddle["replays"] == ["ntf_lost"], f"and only once, its event was taken, got {paddle['replays']}")
+
+
+def test_plan_ends(admin, path):
+    head = {"X-Ansekai-Admin": path}
+
+    def me(cookie):
+        return json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
+
+    def subscribe(email, sub_id):
+        cookie = new_account(email)
+        customer = json.loads(call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=cookie)[2])["customerId"]
+        paddle["subscriptions"][sub_id] = subscription(sub_id, customer, "pri_studio_month")
+        send_event("subscription.created", paddle["subscriptions"][sub_id])
+        check(plan_of(cookie) == "studio", f"{email} pays for Studio")
+
+        for number in range(3):
+            check(create_game(cookie, f"Ends {number}")[0] == 201, "games under the plan")
+
+        return cookie
+
+    def locked_ids(cookie):
+        return [game["id"] for game in json.loads(call("GET", "/api/games", cookie=cookie)[2])["games"] if game["locked"]]
+
+    # A payment that fails and then ends the subscription: the plan goes down, the games above the free plan are locked and the notice says why
+    payer = subscribe("ends.payment@example.com", "sub_ends_pay")
+    send_event("subscription.past_due", dict(paddle["subscriptions"]["sub_ends_pay"], status="past_due", updated_at=stamp()))
+    state = me(payer)
+    check(state["paymentFailed"] and state["lockedGames"] == 0 and plan_of(payer) == "studio", "a failed payment only warns while Paddle tries again")
+    send_event("subscription.canceled", dict(paddle["subscriptions"]["sub_ends_pay"], status="canceled", current_billing_period=None, updated_at=stamp()))
+    state = me(payer)
+    check(state["plan"] == "solo" and state["lockedGames"] == 2 and state["lockedByPayment"] and not state["paymentFailed"], f"the subscription ended after a failed payment, got {state}")
+    locked = locked_ids(payer)
+    check(len(locked) == 2 and call("POST", "/api/game/loops/create", {"gameId": locked[0], "name": "x"}, cookie=payer)[0] == 423, "the locked games change nothing")
+
+    # The admin ends a plan that is paid through Paddle: the subscription is canceled at once, not at the end of its period
+    canceled = subscribe("ends.admin@example.com", "sub_ends_admin")
+    paddle["calls"].clear()
+    user_id = me(canceled)["id"]
+    status, _, text = call("POST", "/api/admin/users/cancel-plan", {"userId": user_id}, cookie=admin, extra=head)
+    check(status == 200 and json.loads(text)["user"]["plan"] == "solo", f"the admin ends the plan, got {status} {text}")
+    check(("cancel", "sub_ends_admin") in paddle["calls"] and paddle["subscriptions"]["sub_ends_admin"]["status"] == "canceled", "Paddle canceled it at once")
+    state = me(canceled)
+    check(state["lockedGames"] == 2 and not state["lockedByPayment"], f"the games are locked and the notice doesn't blame a payment, got {state}")
+
+    # A gift that runs out: the billing loop takes the plan back by itself
+    gifted = new_account("ends.gift@example.com")
+    gift_id = me(gifted)["id"]
+
+    check(call("POST", "/api/admin/users/gift", {"userId": gift_id, "plan": "live", "months": 1}, cookie=admin, extra=head)[0] == 200 and plan_of(gifted) == "live", "a month of Live is given")
+
+    for number in range(3):
+        check(create_game(gifted, f"Gift {number}")[0] == 201, "games the gift has room for")
+
+    main_sql(f"UPDATE plan_gifts SET starts_at = now() - interval '2 months', ends_at = now() - interval '1 minute' WHERE user_id = '{gift_id}'")
+    wait_until(lambda: plan_of(gifted) == "solo", "the gift ended and the plan went back", 30)
+    check(me(gifted)["lockedGames"] == 2 and not me(gifted)["lockedByPayment"], "and the games above the free plan are locked")
