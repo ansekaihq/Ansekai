@@ -322,7 +322,7 @@ namespace
     {
         return with_cors({.status = 204,
                           .headers = {{"Access-Control-Allow-Methods", "GET, POST, OPTIONS"},
-                                      {"Access-Control-Allow-Headers", "Content-Type, Authorization, X-Ansekai-Key, Range, If-None-Match"},
+                                      {"Access-Control-Allow-Headers", "Content-Type, Authorization, X-Ansekai-Key, X-Ansekai-SDK, Range, If-None-Match"},
                                       {"Access-Control-Max-Age", "86400"}}});
     }
 

@@ -372,7 +372,7 @@ def test_unity():
     owner = new_account("unity.owner@example.com")
     check(give_plan(owner, "live") == 200, "room for the games and their rooms")
     game_id, game_key = native_game(owner, "Unity Game")
-    check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["web", "unity"]}, cookie=owner)[0] == 200, "Unity on for its game")
+    check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["web", "unity", "unity-webgl"]}, cookie=owner)[0] == 200, "Unity and its WebGL builds on for its game")
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests for Unity")
     check(call("POST", "/api/game/realtime/rules", {"gameId": game_id, "defaultAccess": "public", "paths": {"unity": "shared"}}, cookie=owner)[0] == 200, "shared paths for Unity")
     plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "unity_sum",
@@ -421,7 +421,13 @@ end)
     off_id, off_key = native_game(owner, "Unity Off Game")
     check(call("POST", "/api/game/sdks", {"gameId": off_id, "sdks": ["web"]}, cookie=owner)[0] == 200, "Unity off for its game")
 
-    environment = {**os.environ, "ANSEKAI_LIB": os.path.abspath(library), "ANSEKAI_URL": BASE, "ANSEKAI_KEY": game_key, "ANSEKAI_KEY_OFF": off_key,
+    # A game with every SDK off refuses both roads, one with only the WebGL builds on refuses the native Unity road and lets the browser one in
+    none_id, none_key = native_game(owner, "Unity None Game")
+    check(call("POST", "/api/game/sdks", {"gameId": none_id, "sdks": []}, cookie=owner)[0] == 200, "every SDK off for its game")
+    webgl_id, webgl_key = native_game(owner, "Unity WebGL Only Game")
+    check(call("POST", "/api/game/sdks", {"gameId": webgl_id, "sdks": ["unity-webgl"]}, cookie=owner)[0] == 200, "only WebGL builds on for its game")
+
+    environment = {**os.environ, "ANSEKAI_KEY_NONE": none_key, "ANSEKAI_KEY_ONLY_WEBGL": webgl_key, "ANSEKAI_LIB": os.path.abspath(library), "ANSEKAI_URL": BASE, "ANSEKAI_KEY": game_key, "ANSEKAI_KEY_OFF": off_key,
                    "ANSEKAI_TLS_URL": f"https://localhost:{TLS_PORT}", "ANSEKAI_TLS_CA": server_environment["ANSEKAI_TLS_CERT"], "DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
     done = subprocess.run([dotnet, "test", project], capture_output=True, text=True, timeout=600, env=environment)
     output = (done.stdout + done.stderr).strip()

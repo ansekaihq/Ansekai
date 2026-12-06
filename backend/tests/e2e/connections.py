@@ -365,8 +365,8 @@ def test_exclusive_connections():
     game_id = json.loads(create_game(owner, "Only Game")[2])["game"]["id"]
     game_key = game_detail(owner, game_id)["apiKey"]
     key = {"X-Ansekai-Key": game_key}
-    check(game_detail(owner, game_id)["sdks"] == ["web", "godot"] and game_detail(owner, game_id)["modules"]["data"]["exclusive"] is False,
-          "a game starts with the Web SDK, Godot and open connections")
+    check(game_detail(owner, game_id)["sdks"] == ["web", "godot", "unity", "unity-webgl"] and game_detail(owner, game_id)["modules"]["data"]["exclusive"] is False,
+          "a game starts with the Web SDK, Godot, Unity and open connections")
 
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for connection tests")
     session = json.loads(call("POST", "/api/players/register", {"email": "only@example.com", "password": "a good password"}, extra=key)[2])
@@ -397,11 +397,15 @@ def test_exclusive_connections():
           "nor can it sign a player up")
     check(sdks(["web", "godot"]) == 200 and as_sdk("godot/1.0.1")[0] == 404, "and on again it answers")
 
-    # The package for Unity names itself the same way, it is off until the owner turns it on
+    # The package for Unity and its WebGL builds name themselves the same way, each has its own switch
+    check(sdks(["web", "godot", "unity", "unity-webgl"]) == 200 and as_sdk("unity/0.1.0")[0] == 404 and as_sdk("unity-webgl/1.0.2")[0] == 404, "Unity and its WebGL builds answer while they are on")
+    check(sdks(["web", "godot"]) == 200, "turn both off")
     status, _, text = as_sdk("unity/0.1.0")
     check(status == 403 and json.loads(text) == {"error": "sdk_off", "sdk": "unity"}, f"a call of the Unity package is refused while it is off, got {status} {text}")
-    check(sdks(["web", "godot", "unity"]) == 200 and as_sdk("unity/0.1.0")[0] == 404, "and on it answers")
-    check(sdks(["web", "godot"]) == 200, "back to the SDKs a game starts with")
+    status, _, text = as_sdk("unity-webgl/1.0.2")
+    check(status == 403 and json.loads(text) == {"error": "sdk_off", "sdk": "unity-webgl"}, f"and one of a WebGL build, got {status} {text}")
+    check(sdks(["web", "godot", "unity-webgl"]) == 200 and as_sdk("unity/0.1.0")[0] == 403 and as_sdk("unity-webgl/1.0.2")[0] == 404, "each switch is its own")
+    check(sdks(["web", "godot", "unity", "unity-webgl"]) == 200, "back to the SDKs a game starts with")
     check(call("POST", "/api/game/module", {"gameId": game_id, "module": "data", "mode": "udp", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305", "keyExchange": "tls", "exclusive": "yes"}, cookie=owner)[0] == 400, "exclusive is a switch")
 
     # Without the switch every connection answers

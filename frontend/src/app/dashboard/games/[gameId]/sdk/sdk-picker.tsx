@@ -6,7 +6,6 @@ import { useState } from "react";
 import styles from "../game.module.css";
 
 const engines = [
-  { id: "unity", label: "Unity", text: "C# for Unity games.", state: "In progress" },
   { id: "unreal", label: "Unreal", text: "C++ and Blueprints.", state: "Coming soon" },
 ];
 
@@ -29,9 +28,21 @@ const kinds = [
     on: "On: the plugin for Godot 4.5 and newer answers, in GDScript and C#.",
     off: "Off: every call of the Godot plugin is refused with sdk_off. The plugin names itself in each call, which keeps it out by mistake, not on purpose: the game key is what lets a client in.",
   },
+  {
+    id: "unity",
+    label: "Unity",
+    on: "On: the package for Unity 2021.3 and newer answers on Windows, macOS, Linux, Android and iOS.",
+    off: "Off: every call of the Unity package is refused with sdk_off. The package names itself in each call, which keeps it out by mistake, not on purpose: the game key is what lets a client in.",
+  },
+  {
+    id: "unity-webgl",
+    label: "Unity WebGL",
+    on: "On: WebGL builds of Unity answer. They run in a browser and start on HTTP like the Web SDK, so HTTP stays open in every module.",
+    off: "Off: every call of a WebGL build is refused with sdk_off, the other platforms of the Unity package go on. The build names itself in each HTTP call, the game key is what lets a client in.",
+  },
 ];
 
-// Which SDKs ship with the game, the Web SDK starts every client on HTTP so it keeps HTTP open everywhere
+// Which SDKs ship with the game, the Web SDK and WebGL builds of Unity start every client on HTTP so they keep HTTP open everywhere
 export function SdkPicker({ gameId, sdks }: { gameId: string; sdks: string[] }) {
   const router = useRouter();
   const [chosen, setChosen] = useState(sdks);
