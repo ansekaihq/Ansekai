@@ -374,6 +374,10 @@ def test_unity():
     game_id, game_key = native_game(owner, "Unity Game")
     check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["web", "unity"]}, cookie=owner)[0] == 200, "Unity on for its game")
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests for Unity")
+    check(call("POST", "/api/game/realtime/rules", {"gameId": game_id, "defaultAccess": "public", "paths": {"unity": "shared"}}, cookie=owner)[0] == 200, "shared paths for Unity")
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "unity_sum",
+                                                                  "source": "ansekai.rpc('unity_sum', function(ctx, params) return { total = params.a + params.b } end, { public = true })"}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "a plugin for Unity")
 
     # A game that has Unity off refuses the client by the name it says in every call
     off_id, off_key = native_game(owner, "Unity Off Game")
