@@ -6,6 +6,13 @@ const backendUrl = process.env.ANSEKAI_BACKEND_URL ?? "http://127.0.0.1:4000";
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  // Models and the pictures of the landing change rarely, a visitor who comes back doesn't fetch them again for a week
+  async headers() {
+    return ["/models/:path*", "/landing/:path*"].map((source) => ({
+      source,
+      headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }],
+    }));
+  },
   async rewrites() {
     return {
       // OAuth and the MCP server of AI assistants live on the backend too, before any page so the hidden admin path never takes them
