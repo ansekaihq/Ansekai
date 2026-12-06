@@ -3,7 +3,6 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/billing/billing.hpp"
-#include "ansekai/games/games.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
@@ -11,7 +10,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <cctype>
 #include <string_view>
 
 /**
@@ -39,7 +37,9 @@ constexpr std::size_t kMaxReason = 300;
     "CASE WHEN u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now()) THEN u.status ELSE 'active' END, "            \
     "COALESCE(" ANSEKAI_ISO("u.status_until") ", ''), u.status_reason, "                                                                \
     "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NULL), "                                                \
-    "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NOT NULL)"
+    "(SELECT count(*) FROM games g WHERE g.owner_id = u.id AND g.deleted_at IS NOT NULL), "                                            \
+    "COALESCE((SELECT x.plan || ' ' || " ANSEKAI_ISO("x.ends_at") " FROM plan_gifts x WHERE x.user_id = u.id AND x.starts_at <= now() AND x.ends_at > now() "     \
+    "ORDER BY x.ends_at DESC LIMIT 1), '')"
 
 namespace
 {
@@ -56,7 +56,8 @@ namespace
                 {"statusUntil", row[8]->empty() || *row[7] == "active" ? json(nullptr) : json(*row[8])},
                 {"statusReason", *row[7] == "active" ? "" : *row[9]},
                 {"games", std::stoll(*row[10])},
-                {"deletedGames", std::stoll(*row[11])}};
+                {"deletedGames", std::stoll(*row[11])},
+                {"gift", row[12]->empty() ? json(nullptr) : json{{"plan", row[12]->substr(0, row[12]->find(' '))}, {"endsAt", row[12]->substr(row[12]->find(' ') + 1)}}}};
     }
 
     // Every account with its games, newest first, a word looks in emails, names and usernames
@@ -173,8 +174,44 @@ namespace
         return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
     }
 
-    // The admin gives an account a plan without paying, until payments are connected this is how a plan grows
+    // The admin gives an account a paid plan for a number of months without payment, it ends by itself
     Response give_plan(const Request &request)
+    {
+        auto admin = ansekai::site::admin_of(request);
+
+        if (!admin)
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("plan") ||
+            !body["plan"].is_string() || !body.contains("months") || !body["months"].is_number_integer())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::string user = body["userId"].get<std::string>();
+        auto &database = ansekai::db::thread_connection();
+        auto months = body["months"].get<long long>();
+        auto result = ansekai::billing::give_plan(database, user, body["plan"].get<std::string>(), months < 1 || months > ansekai::billing::kMaxGiftMonths ? 0 : static_cast<int>(months), admin->id);
+
+        if (result == ansekai::billing::Gift::UnknownUser)
+        {
+            return error_response(404, "user_not_found");
+        }
+
+        if (result != ansekai::billing::Gift::Done)
+        {
+            return error_response(result == ansekai::billing::Gift::NotAbove ? 409 : 400, result == ansekai::billing::Gift::NotAbove ? "not_above" : "invalid_request");
+        }
+
+        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
+    }
+
+    // The admin ends the paid plan of an account before its time
+    Response cancel_plan(const Request &request)
     {
         if (!ansekai::site::admin_of(request))
         {
@@ -183,35 +220,24 @@ namespace
 
         json body = json::parse(request.body, nullptr, false);
 
-        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("plan") ||
-            !body["plan"].is_string() || !ansekai::auth::choosable_plan(body["plan"].get<std::string>()))
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string())
         {
             return error_response(400, "invalid_request");
         }
 
         std::string user = body["userId"].get<std::string>();
         auto &database = ansekai::db::thread_connection();
+        auto result = ansekai::billing::cancel_plan(database, user);
 
-        if (database.query("SELECT 1 FROM users WHERE id::text = $1", {user}).empty())
+        if (result == ansekai::billing::Cancel::UnknownUser)
         {
             return error_response(404, "user_not_found");
         }
 
-        auto result = ansekai::games::change_plan(database, user, body["plan"].get<std::string>());
-
-        if (result != ansekai::games::ChangePlan::Done)
+        if (result != ansekai::billing::Cancel::Done)
         {
-            return error_response(409, result == ansekai::games::ChangePlan::TooManyGames ? "too_many_games" : "too_much_data");
+            return error_response(result == ansekai::billing::Cancel::NothingToCancel ? 409 : 502, result == ansekai::billing::Cancel::NothingToCancel ? "nothing_to_cancel" : "paddle_failed");
         }
-
-        ansekai::loops::apply_plan(user);
-        ansekai::billing::refresh_limits(database, user);
-        ansekai::network::homes::push_user(database, user);
-
-        std::string plan = body["plan"].get<std::string>();
-
-        plan[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(plan[0])));
-        ansekai::mail::send_to_user(database, user, ansekai::mail::templates::kPlanChanged, {{"plan", plan}});
 
         return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
     }
@@ -224,5 +250,6 @@ void ansekai::site::add_user_routes(Router &router)
 {
     router.add("GET", "/api/admin/users", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/users/hold", [](const Request &request) { return hold(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/admin/users/plan", [](const Request &request) { return give_plan(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/users/gift", [](const Request &request) { return give_plan(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/users/cancel-plan", [](const Request &request) { return cancel_plan(request); }, RouteMode::Blocking);
 }

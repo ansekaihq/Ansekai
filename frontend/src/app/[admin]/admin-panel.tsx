@@ -63,6 +63,7 @@ type Account = {
   statusReason: string;
   games: number;
   deletedGames: number;
+  gift: { plan: string; endsAt: string } | null;
 };
 
 type AccountMenu = { account: Account; x: number; y: number };
@@ -70,11 +71,12 @@ type AccountMenu = { account: Account; x: number; y: number };
 const menuEdge = 8;
 
 // The menu of a row, like the menu of a player in a game: it opens at the pointer and stays inside the window
-function AccountActions({ menu, words, onClose, onPlan, onHold, onLift }: {
+function AccountActions({ menu, words, onClose, onGift, onCancelPlan, onHold, onLift }: {
   menu: AccountMenu;
   words: Words;
   onClose: () => void;
-  onPlan: (account: Account, plan: string) => void;
+  onGift: (account: Account) => void;
+  onCancelPlan: (account: Account) => void;
   onHold: (account: Account, status: "suspended" | "banned") => void;
   onLift: (account: Account) => void;
 }) {
@@ -119,25 +121,14 @@ function AccountActions({ menu, words, onClose, onPlan, onHold, onLift }: {
 
   return (
     <div ref={box} className={game.rowActions} role="menu" aria-label={words.actionsFor.replace("{name}", account.displayName || account.username)} style={{ left: menu.x, top: menu.y }}>
-      <small className={styles.menuLabel}>{words.planLabel}</small>
-      {plans.map((plan) => (
-        <button
-          key={plan.id}
-          className={styles.menuChoice}
-          type="button"
-          role="menuitemradio"
-          aria-checked={account.plan === plan.id}
-          onClick={() => {
-            onClose();
-            if (account.plan !== plan.id) {
-              onPlan(account, plan.id);
-            }
-          }}
-        >
-          {plan.name}
-          <span aria-hidden="true">{account.plan === plan.id ? "✓" : ""}</span>
+      <button type="button" role="menuitem" onClick={() => (onClose(), onGift(account))}>
+        {words.giftPlan}
+      </button>
+      {account.plan !== "solo" && (
+        <button className={game.danger} type="button" role="menuitem" onClick={() => (onClose(), onCancelPlan(account))}>
+          {words.cancelPlan}
         </button>
-      ))}
+      )}
       <hr />
       <button
         type="button"
@@ -511,7 +502,13 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
   const [days, setDays] = useState<number | null>(7);
   const [reason, setReason] = useState("");
   const [failed, setFailed] = useState(false);
-  const [planFailed, setPlanFailed] = useState(false);
+  const [cancelFailed, setCancelFailed] = useState(false);
+  const [gifting, setGifting] = useState<Account | null>(null);
+  const [giftPlanId, setGiftPlanId] = useState("studio");
+  const [giftAmount, setGiftAmount] = useState(1);
+  const [giftUnit, setGiftUnit] = useState<"month" | "year">("month");
+  const [giftProblem, setGiftProblem] = useState("");
+  const giftModal = useRef<HTMLDialogElement>(null);
   const [menu, setMenu] = useState<AccountMenu | null>(null);
 
   function openMenu(event: MouseEvent, account: Account) {
@@ -557,22 +554,60 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
     }
   }
 
-  // Payments aren't connected, the admin is the one who gives a bigger plan
-  async function givePlan(account: Account, plan: string) {
-    setPlanFailed(false);
+  // The admin gives a paid plan for a number of months or years, it ends by itself
+  async function giftPlan(account: Account) {
+    setGiftProblem("");
 
     try {
-      const response = await fetch("/api/admin/users/plan", {
+      const response = await fetch("/api/admin/users/gift", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ userId: account.id, plan }),
+        body: JSON.stringify({ userId: account.id, plan: giftPlanId, months: giftAmount * (giftUnit === "year" ? 12 : 1) }),
       });
 
-      setPlanFailed(!response.ok);
+      if (!response.ok) {
+        const code = ((await response.json().catch(() => ({}))) as { error?: string }).error;
+
+        setGiftProblem(code === "not_above" ? words.giftNotAbove : words.giftFailed);
+        return;
+      }
+
+      giftModal.current?.close();
       setVersion((known) => known + 1);
     } catch {
-      setPlanFailed(true);
+      setGiftProblem(words.giftFailed);
     }
+  }
+
+  // The paid plan ends now: gifts end, a subscription is canceled at once, games above the free plan are stopped
+  async function cancelPlan(account: Account) {
+    if (!window.confirm(words.cancelPlanConfirm.replace("{name}", account.displayName || account.email))) {
+      return;
+    }
+
+    setCancelFailed(false);
+
+    try {
+      const response = await fetch("/api/admin/users/cancel-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
+        body: JSON.stringify({ userId: account.id }),
+      });
+
+      setCancelFailed(!response.ok);
+      setVersion((known) => known + 1);
+    } catch {
+      setCancelFailed(true);
+    }
+  }
+
+  function startGift(account: Account) {
+    setGifting(account);
+    setGiftPlanId("studio");
+    setGiftAmount(1);
+    setGiftUnit("month");
+    setGiftProblem("");
+    giftModal.current?.showModal();
   }
 
   function startHold(account: Account, status: "suspended" | "banned") {
@@ -624,9 +659,9 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
           />
         </div>
 
-        {planFailed && (
+        {cancelFailed && (
           <p className={game.error} role="alert">
-            {words.planFailed}
+            {words.cancelPlanFailed}
           </p>
         )}
 
@@ -674,7 +709,10 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
                       {account.games === 1 ? words.gameOne : words.gamesCount.replace("{count}", String(account.games))}
                     </span>
 
-                    <span className={styles.planTag}>{plans.find((plan) => plan.id === account.plan)?.name ?? account.plan}</span>
+                    <span className={styles.planTag}>
+                      {plans.find((plan) => plan.id === account.plan)?.name ?? account.plan}
+                      {account.gift && ` · ${words.giftUntil.replace("{date}", new Date(account.gift.endsAt).toLocaleDateString(language))}`}
+                    </span>
 
                     <span className={`${game.status} ${held ? (account.status === "banned" ? styles.statusBanned : styles.statusHeld) : game.statusOn}`}>
                       <i aria-hidden="true" />
@@ -710,11 +748,67 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
           menu={menu}
           words={words}
           onClose={() => setMenu(null)}
-          onPlan={(account, plan) => void givePlan(account, plan)}
+          onGift={startGift}
+          onCancelPlan={(account) => void cancelPlan(account)}
           onHold={startHold}
           onLift={(account) => void change(account, "active", null, "")}
         />
       )}
+
+      <dialog ref={giftModal} className={styles.holdModal} aria-labelledby="gift-title">
+        {gifting && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void giftPlan(gifting);
+            }}
+          >
+            <h3 id="gift-title">{words.giftTitle.replace("{name}", gifting.displayName || gifting.email)}</h3>
+            <p className={styles.hint}>{words.giftText}</p>
+
+            <b>{words.planLabel}</b>
+            <Segmented
+              label={words.planLabel}
+              value={giftPlanId}
+              options={plans.filter((plan) => plan.id !== "solo").map((plan) => ({ id: plan.id, label: plan.name }))}
+              onChange={setGiftPlanId}
+            />
+
+            <b>{words.giftLength}</b>
+            <Segmented
+              label={words.giftLength}
+              value={giftUnit}
+              options={[
+                { id: "month", label: words.giftMonths },
+                { id: "year", label: words.giftYears },
+              ]}
+              onChange={(value) => setGiftUnit(value === "year" ? "year" : "month")}
+            />
+
+            <label className={styles.field}>
+              <span>{giftUnit === "year" ? words.giftYears : words.giftMonths}</span>
+              <input
+                type="number"
+                min={1}
+                max={giftUnit === "year" ? 10 : 120}
+                value={giftAmount}
+                onChange={(event) => setGiftAmount(Math.max(1, Math.min(giftUnit === "year" ? 10 : 120, Math.floor(Number(event.target.value)) || 1)))}
+              />
+            </label>
+
+            {giftProblem && <p className={styles.problem}>{giftProblem}</p>}
+
+            <div className={styles.saveRow}>
+              <button className={styles.add} type="button" onClick={() => giftModal.current?.close()}>
+                {words.cancel}
+              </button>
+              <button className="button" type="submit">
+                {words.giftPlan}
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
 
       <dialog ref={modal} className={styles.holdModal} aria-labelledby="hold-title">
         {holding && (

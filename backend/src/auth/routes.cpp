@@ -71,6 +71,18 @@ namespace
                      {"gameLimit", limit ? json(*limit) : json(nullptr)}, {"isAdmin", user.is_admin},
                      {"hold", user.hold.empty() ? json(nullptr) : json{{"status", user.hold}, {"until", user.hold_until.empty() ? json(nullptr) : json(user.hold_until)}}}};
 
+        // Games locked for the game limit of the plan and a payment that failed, the panel warns about both at the top
+        auto &database = ansekai::db::thread_connection();
+
+        body["lockedGames"] = std::stoll(*database.query("SELECT count(*) FROM games WHERE owner_id = $1 AND locked_at IS NOT NULL AND deleted_at IS NULL", {user.id}).front()[0]);
+        body["paymentFailed"] = !database.query("SELECT 1 FROM billing_subscriptions WHERE user_id = $1 AND status = 'past_due' LIMIT 1", {user.id}).empty();
+
+        // Why the games are locked: the last subscription ended after a payment that failed, or the plan ended some other way
+        body["lockedByPayment"] = !database.query("SELECT 1 FROM (SELECT status, was_past_due FROM billing_subscriptions WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1) s "
+                                                  "WHERE s.status = 'past_due' OR (s.was_past_due AND s.status NOT IN ('active', 'trialing'))",
+                                                  {user.id})
+                                           .empty();
+
         // Only the admin learns where its side is
         if (user.is_admin)
         {
@@ -907,10 +919,45 @@ std::optional<Response> ansekai::auth::refuse_held(const Request &request)
 
     auto user = request_user(request);
 
-    if (!user || user->hold != "suspended")
+    if (!user)
     {
         return std::nullopt;
     }
 
-    return Response{.status = 403, .body = json{{"error", "account_suspended"}, {"until", user->hold_until.empty() ? json(nullptr) : json(user->hold_until)}}.dump()};
+    if (user->hold == "suspended")
+    {
+        return Response{.status = 403, .body = json{{"error", "account_suspended"}, {"until", user->hold_until.empty() ? json(nullptr) : json(user->hold_until)}}.dump()};
+    }
+
+    // Nothing of a game over the game limit of the plan changes but deleting it, its owner picks which games stay open on /api/games/keep
+    // Deleting is the one thing it allows, that is how an owner makes room
+    if (request.path.starts_with("/api/game/") && request.path != "/api/game/delete")
+    {
+        json body = json::parse(request.body, nullptr, false);
+        std::string game = request.query_value("gameId");
+
+        if (game.empty() && body.is_object())
+        {
+            for (const char *name : {"gameId", "id"})
+            {
+                if (body.contains(name) && body[name].is_string())
+                {
+                    game = body[name].get<std::string>();
+                    break;
+                }
+            }
+        }
+
+        if (game.empty())
+        {
+            game = request.query_value("id");
+        }
+
+        if (game.size() == 36 && !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id::text = $1 AND owner_id = $2 AND locked_at IS NOT NULL AND deleted_at IS NULL", {game, user->id}).empty())
+        {
+            return Response{.status = 423, .body = json{{"error", "game_locked"}}.dump()};
+        }
+    }
+
+    return std::nullopt;
 }

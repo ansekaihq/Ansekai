@@ -165,14 +165,34 @@ def test_site():
     status, _, text = call("POST", "/api/plan", {"plan": "studio"}, cookie=user)
     check(status == 403 and json.loads(text)["error"] == "plans_off", "there is no plan to change")
     check(all(create_game(user, f"Free {index}")[0] == 201 for index in range(3)), "more games than a free plan has")
-    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "unlimited"}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 400,
+    check(call("POST", "/api/admin/users/gift", {"userId": me()["id"], "plan": "unlimited", "months": 1}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 400,
           "nobody gets the unlimited plan for good")
     check(settings() == 200 and me()["plan"] == "unlimited", "a setting left out stays as it is")
     check(settings(unlimited=False) == 200 and me()["plan"] == "solo", "plans again")
-    status, _, text = call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=admin, extra={"X-Ansekai-Admin": path})
-    check(status == 200 and json.loads(text)["user"]["plan"] == "live" and me()["plan"] == "live", "the admin gives a plan without paying")
-    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=user, extra={"X-Ansekai-Admin": path})[0] == 404, "only the admin gives plans")
+    gift = lambda body, cookie=admin: call("POST", "/api/admin/users/gift", {"userId": me()["id"], **body}, cookie=cookie, extra={"X-Ansekai-Admin": path})
+    check(gift({"plan": "live"})[0] == 400 and gift({"plan": "live", "months": 0})[0] == 400 and gift({"plan": "live", "months": 121})[0] == 400, "a gift needs its months")
+    check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 404, "no plan is set by hand anymore")
+    status, _, text = gift({"plan": "live", "months": 2})
+    user_row = json.loads(text)["user"]
+    check(status == 200 and user_row["plan"] == "live" and me()["plan"] == "live" and user_row["gift"]["plan"] == "live", "the admin gives a plan for some months")
+    check(gift({"plan": "studio", "months": 1})[0] == 409, "a plan the account has or is above gives nothing")
+    check(gift({"plan": "live", "months": 12})[0] == 200, "a gift of the plan that runs goes on after it")
+    check(gift({"plan": "live", "months": 1}, cookie=user)[0] == 404, "only the admin gives plans")
     check(call("POST", "/api/plan", {"plan": "solo"}, cookie=user)[0] == 409, "a cheaper plan changes by itself, when the games fit")
+    cancel = lambda cookie=admin: call("POST", "/api/admin/users/cancel-plan", {"userId": me()["id"]}, cookie=cookie, extra={"X-Ansekai-Admin": path})
+    games_before = len(json.loads(call("GET", "/api/games", cookie=user)[2])["games"])
+    check(cancel(user)[0] == 404, "only the admin cancels a plan")
+    status, _, text = cancel()
+    check(status == 200 and json.loads(text)["user"]["plan"] == "solo" and me()["plan"] == "solo", "the admin ends a plan before its time")
+    check(me()["lockedGames"] == games_before - 1, "every game above the free plan is locked, the oldest stays")
+    check(cancel()[0] == 409, "a free account has no plan to end")
+    locked = [game for game in json.loads(call("GET", "/api/games", cookie=user)[2])["games"] if game["locked"]]
+    check(len(locked) == games_before - 1 and call("POST", "/api/game/loops/create", {"gameId": locked[0]["id"], "name": "x"}, cookie=user)[0] == 423, "a locked game changes nothing")
+    check(call("POST", "/api/game/delete", {"gameId": locked[1]["id"], "name": locked[1]["name"]}, cookie=user)[0] == 200, "a locked game can still be deleted")
+    check(call("POST", "/api/games/keep", {"gameId": locked[0]["id"]}, cookie=user)[0] == 200, "the owner picks the game that stays open")
+    now_locked = [game["id"] for game in json.loads(call("GET", "/api/games", cookie=user)[2])["games"] if game["locked"]]
+    check(len(now_locked) == games_before - 2 and locked[0]["id"] not in now_locked, "the picked game is open and another one is locked instead")
+    check(call("POST", "/api/games/keep", {"gameId": locked[0]["id"]}, cookie=user)[0] == 404, "an open game needs no pick")
     check(settings(signIn=False, signUp=False) == 200, "close signing in and new accounts")
     status, _, text = call("POST", "/api/auth/login", {"email": "site.user@example.com", "password": "a good password"})
     check(status == 403 and json.loads(text)["error"] == "login_disabled", "nobody else signs in")
@@ -435,7 +455,7 @@ def test_pre_registration(admin, path):
 
     # The admin gives a plan and holds an account, the owner hears both
     user_id = login("wait.one@example.com")[1]["user"]["id"]
-    check(call("POST", "/api/admin/users/plan", {"userId": user_id, "plan": "studio"}, cookie=admin, extra=head)[0] == 200, "give a plan")
+    check(call("POST", "/api/admin/users/gift", {"userId": user_id, "plan": "studio", "months": 1}, cookie=admin, extra=head)[0] == 200, "give a plan")
     check(mail_to("wait.one@example.com", "plan_changed") is not None, "a new plan is told")
     check(call("POST", "/api/admin/users/hold", {"userId": user_id, "status": "suspended", "days": 3, "reason": "checking"}, cookie=admin, extra=head)[0] == 200, "hold it")
     held = mail_to("wait.one@example.com", "account_held")

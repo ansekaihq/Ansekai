@@ -213,6 +213,16 @@ namespace
     // The account as a node keeps it, without its password, nobody signs in on a node
     json user_json(Database &database, const std::string &user_id)
     {
+        auto locked_games = [](Database &database, const std::string &owner) {
+            json ids = json::array();
+
+            for (const auto &game : database.query("SELECT id FROM games WHERE owner_id = $1 AND locked_at IS NOT NULL AND deleted_at IS NULL", {owner}))
+            {
+                ids.push_back(*game[0]);
+            }
+
+            return ids;
+        };
         auto rows = database.query("SELECT id, email, display_name, username, plan, status, "
                                    "to_char(status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), status_reason, spend_rules::text FROM users WHERE id = $1",
                                    {user_id});
@@ -228,7 +238,7 @@ namespace
         // The hold goes along, a node stops the games of a held account by itself; so do the overage limits, a node holds back its games by itself
         return {{"id", *row[0]},         {"email", text(row[1])},       {"displayName", *row[2]}, {"username", text(row[3])},
                 {"plan", std::string(ansekai::auth::find_plan(*row[4])->id)}, {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]},
-                {"spendRules", json::parse(*row[8])}};
+                {"spendRules", json::parse(*row[8])}, {"lockedGames", locked_games(database, user_id)}};
     }
 
     void store_user(Database &database, const json &user)
@@ -343,6 +353,26 @@ namespace
 
         store_user(database, body);
         ansekai::loops::apply_plan(ticket->user);
+
+        // The games of the account that the main locked for the game limit of its plan, or let go
+        if (body.contains("lockedGames") && body["lockedGames"].is_array())
+        {
+            std::string locked;
+
+            for (const auto &id : body["lockedGames"])
+            {
+                locked += (locked.empty() ? "" : ",") + (id.is_string() ? id.get<std::string>() : "");
+            }
+
+            database.query("UPDATE games SET locked_at = CASE WHEN id::text = ANY(string_to_array($2, ',')) THEN COALESCE(locked_at, now()) END "
+                           "WHERE owner_id = $1 AND deleted_at IS NULL",
+                           {ticket->user, locked});
+
+            for (const auto &row : database.query("SELECT id FROM games WHERE owner_id = $1 AND locked_at IS NOT NULL AND deleted_at IS NULL", {ticket->user}))
+            {
+                ansekai::loops::stop_game(*row[0]);
+            }
+        }
 
         // A held account: new clients are refused by the access check, connected ones are cut and its loops stop here
         if (!database.query("SELECT 1 FROM users u WHERE u.id = $1 AND u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now())", {ticket->user}).empty())

@@ -15,12 +15,16 @@ export type User = {
   gameLimit: number | null; // Null means no limit
   isAdmin: boolean;
   adminPath?: string; // Only the admin gets it
+  lockedGames: number; // Games over the game limit of the plan, stopped until the plan has room again
+  lockedByPayment: boolean; // The last subscription ended after a payment that failed, not by a cancel
+  paymentFailed: boolean; // Paddle couldn't take the payment of a subscription
   hold: { status: "suspended" | "banned"; until: string | null } | null; // The admin held the account, until null means for good
 };
 
 export type Game = {
   id: string;
   name: string;
+  locked?: boolean; // Over the game limit: stopped, its settings can't change
   createdAt: string;
   region: string; // Picked once, the game stays on a server of it
   down: boolean; // The server that holds it stopped answering

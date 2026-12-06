@@ -1000,7 +1000,7 @@ def test_holds(admin, path, node, node_url):
 
     # A home that is down when the plan or the hold changes gets them when it is back, the main remembers what it missed
     stop_node(node)
-    status, _, _ = call("POST", "/api/admin/users/plan", {"userId": user, "plan": "studio"}, cookie=admin, extra={"X-Ansekai-Admin": path})
+    status, _, _ = call("POST", "/api/admin/users/gift", {"userId": user, "plan": "studio", "months": 1}, cookie=admin, extra={"X-Ansekai-Admin": path})
     check(status == 200, "a new plan from the admin while the home is down")
     check(hold(user, "suspended", 7)[0] == 200, "and a hold")
     node, _ = start_node_again(node, 0)

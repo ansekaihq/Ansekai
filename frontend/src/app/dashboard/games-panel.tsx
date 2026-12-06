@@ -230,6 +230,7 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
                 <span className={styles.gameName}>
                   <b>{game.name}</b>
                   <small>Created {createdOn(game.createdAt)}</small>
+                  {game.locked && <small className={styles.down}>Stopped: over the game limit of your plan.</small>}
                   {game.pending && <small>Opening on a server of {game.region}…</small>}
                   {game.down && !game.pending && <small className={styles.down}>This node has a problem, we are working on it.</small>}
                 </span>

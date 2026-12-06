@@ -3,6 +3,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/billing/paddle.hpp"
+#include "ansekai/games/games.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
@@ -239,10 +240,11 @@ namespace
     }
 
     // The plan the subscriptions of an account give it: the best one that runs in the environment in use, a dearer plan still paid for counts,
-    // none that runs means the free plan. An account that never had a subscription in any environment keeps what the admin gave it
+    // none that runs means the free plan, a gift that runs counts like a subscription. An account that never had a subscription in any environment
+    // nor a gift keeps its plan from before gifts
     std::optional<std::string> settle_account(Database &database, const std::string &user_id)
     {
-        if (database.query("SELECT 1 FROM billing_subscriptions WHERE user_id = $1 LIMIT 1", {user_id}).empty())
+        if (database.query("SELECT 1 FROM billing_subscriptions WHERE user_id = $1 UNION ALL SELECT 1 FROM plan_gifts WHERE user_id = $1 LIMIT 1", {user_id}).empty())
         {
             return std::nullopt;
         }
@@ -269,6 +271,14 @@ namespace
             }
         }
 
+        for (const auto &row : database.query("SELECT plan FROM plan_gifts WHERE user_id = $1 AND starts_at <= now() AND ends_at > now()", {user_id}))
+        {
+            if (rank(*row[0]) > rank(best))
+            {
+                best = *row[0];
+            }
+        }
+
         auto current = database.query("SELECT plan FROM users WHERE id = $1 FOR UPDATE", {user_id});
 
         // The admin gave this account everything, a subscription doesn't take it away
@@ -287,6 +297,8 @@ namespace
     {
         for (const auto &[user_id, plan] : changed)
         {
+            // Games above the game limit of the new plan are locked, or let go when the plan grew: before the homes hear the account
+            ansekai::games::enforce_game_limit(database, user_id);
             ansekai::loops::apply_plan(user_id);
             ansekai::network::homes::push_user(database, user_id);
             ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kPlanChanged, {{"plan", plan_name(plan)}});
@@ -347,7 +359,9 @@ namespace
                                      "VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9::timestamptz, $10::timestamptz, $11::timestamptz, $12) "
                                      "ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, plan = EXCLUDED.plan, billing_interval = EXCLUDED.billing_interval, "
                                      "period_ends_at = EXCLUDED.period_ends_at, cancel_at = EXCLUDED.cancel_at, updated_at = EXCLUDED.updated_at, "
-                                     "started_at = COALESCE(EXCLUDED.started_at, billing_subscriptions.started_at), period_starts_at = EXCLUDED.period_starts_at "
+                                     "started_at = COALESCE(EXCLUDED.started_at, billing_subscriptions.started_at), period_starts_at = EXCLUDED.period_starts_at, "
+                                     "was_past_due = EXCLUDED.status = 'past_due' OR (EXCLUDED.status NOT IN ('active', 'trialing') AND "
+                                     "(billing_subscriptions.status = 'past_due' OR billing_subscriptions.was_past_due)) "
                                      "WHERE billing_subscriptions.updated_at <= EXCLUDED.updated_at RETURNING user_id",
                                      {id, user_id, customer, status, price->plan, price->interval, nullable(text(period, "ends_at")), nullable(cancel_at), updated,
                                       nullable(text(subscription, "started_at")), nullable(text(period, "starts_at")), account().environment});
@@ -1363,6 +1377,33 @@ namespace
         }
     }
 
+    // Gifts that ran out: the account goes to what it pays for, with no payments on that is the free plan
+    void end_gifts(Database &database)
+    {
+        std::vector<std::pair<std::string, std::string>> changed;
+
+        for (const auto &row : database.query("SELECT DISTINCT user_id FROM plan_gifts WHERE NOT ended AND ends_at <= now()"))
+        {
+            Transaction transaction(database);
+
+            database.query("UPDATE plan_gifts SET ended = true WHERE user_id = $1 AND NOT ended AND ends_at <= now()", {*row[0]});
+
+            if (auto plan = settle_account(database, *row[0]))
+            {
+                changed.emplace_back(*row[0], *plan);
+            }
+
+            transaction.commit();
+        }
+
+        announce(database, changed);
+
+        for (const auto &[user_id, plan] : changed)
+        {
+            ansekai::billing::refresh_limits(database, user_id);
+        }
+    }
+
     void run_once(Database &database, std::chrono::steady_clock::time_point &next_usage, std::chrono::steady_clock::time_point &next_check)
     {
         std::vector<std::pair<std::string, std::string>> changed;
@@ -1540,6 +1581,116 @@ void ansekai::billing::refresh_limits(Database &database, const std::string &use
                    {user_id, rules_for(database, user_id).dump()});
 }
 
+ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by)
+{
+    if (!ansekai::auth::choosable_plan(plan) || rank(plan) <= 0 || months < 1 || months > kMaxGiftMonths)
+    {
+        return Gift::Invalid;
+    }
+
+    std::vector<std::pair<std::string, std::string>> changed;
+
+    {
+        Transaction transaction(database);
+        auto current = database.query("SELECT plan FROM users WHERE id::text = $1 FOR UPDATE", {user_id});
+
+        if (current.empty())
+        {
+            return Gift::UnknownUser;
+        }
+
+        // A gift of a plan the account has already, apart from one that runs and gets longer, gives it nothing
+        if (rank(plan) <= rank(*current.front()[0]) &&
+            database.query("SELECT 1 FROM plan_gifts WHERE user_id::text = $1 AND plan = $2 AND ends_at > now()", {user_id, plan}).empty())
+        {
+            return Gift::NotAbove;
+        }
+
+        // A gift of the plan that runs goes on after it, another plan runs beside it and the better one counts
+        database.query("INSERT INTO plan_gifts (user_id, plan, starts_at, ends_at, given_by) "
+                       "SELECT $1::uuid, $2, s, s + make_interval(months => $3::int), NULLIF($4, '')::uuid "
+                       "FROM (SELECT COALESCE(max(ends_at) FILTER (WHERE ends_at > now()), now()) AS s FROM plan_gifts WHERE user_id::text = $1 AND plan = $2) t",
+                       {user_id, plan, std::to_string(months), given_by});
+
+        if (auto settled = settle_account(database, user_id))
+        {
+            changed.emplace_back(user_id, *settled);
+        }
+
+        transaction.commit();
+    }
+
+    announce(database, changed);
+    refresh_limits(database, user_id);
+
+    return Gift::Done;
+}
+
+ansekai::billing::Cancel ansekai::billing::cancel_plan(Database &database, const std::string &user_id)
+{
+    auto current = database.query("SELECT plan FROM users WHERE id::text = $1", {user_id});
+
+    if (current.empty())
+    {
+        return Cancel::UnknownUser;
+    }
+
+    const std::string &id = user_id;
+    bool known = !database.query("SELECT 1 FROM billing_subscriptions WHERE user_id = $1 UNION ALL SELECT 1 FROM plan_gifts WHERE user_id = $1 LIMIT 1", {id}).empty();
+
+    if (rank(*current.front()[0]) <= 0 && !running_subscription(database, id))
+    {
+        return Cancel::NothingToCancel;
+    }
+
+    // A subscription is canceled at once, not at the end of its period, what is owed above the plan is charged first like in a cancel of the owner
+    if (enabled())
+    {
+        if (auto subscription = running_subscription(database, id))
+        {
+            if (auto charge = add_charge(database, id, "cancel"))
+            {
+                send_charge(database, *charge);
+            }
+
+            auto answer = paddle::call("POST", "/subscriptions/" + subscription->id + "/cancel", {{"effective_from", "immediately"}});
+
+            if (answer.status != 200)
+            {
+                return Cancel::PaddleFailed;
+            }
+
+            take_answer(database, answer.body);
+        }
+    }
+
+    std::vector<std::pair<std::string, std::string>> changed;
+
+    {
+        Transaction transaction(database);
+
+        database.query("UPDATE plan_gifts SET ends_at = now(), ended = true WHERE user_id = $1 AND ends_at > now()", {id});
+
+        if (auto settled = settle_account(database, id))
+        {
+            changed.emplace_back(id, *settled);
+        }
+        else if (!known && rank(*database.query("SELECT plan FROM users WHERE id = $1 FOR UPDATE", {id}).front()[0]) > 0)
+        {
+            // A plan from before gifts, nothing else holds it
+            database.query("UPDATE users SET plan = 'solo', account_revision = account_revision + 1 WHERE id = $1", {id});
+            changed.emplace_back(id, "solo");
+        }
+
+        transaction.commit();
+    }
+
+    announce(database, changed);
+    refresh_limits(database, id);
+
+    return Cancel::Done;
+}
+
 bool ansekai::billing::subscribed(Database &database, const std::string &user_id)
 {
     return enabled() && running_subscription(database, user_id).has_value();
@@ -1589,6 +1740,18 @@ void ansekai::billing::run(std::stop_token stop)
             catch (const std::exception &error)
             {
                 std::cerr << "writing the overage rules failed: " << error.what() << std::endl;
+            }
+        }
+
+        if (ansekai::site::settings()->role == "main")
+        {
+            try
+            {
+                end_gifts(ansekai::db::thread_connection());
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "ending the gifts of plans failed: " << error.what() << std::endl;
             }
         }
 

@@ -76,17 +76,24 @@ bool ansekai::players::clients_stopped(const std::string &game_id)
 }
 
 /**
- * Follow the hold of an account
+ * Follow the hold of an account and the locks of its games
  */
 void ansekai::players::follow_hold(db::Database &database, const std::string &owner_id)
 {
     auto rows = database.query("SELECT g.id, u.status <> 'active' AND (u.status_until IS NULL OR u.status_until > now()), "
-                               "COALESCE(extract(epoch FROM u.status_until)::bigint, 0) "
+                               "COALESCE(extract(epoch FROM u.status_until)::bigint, 0), g.locked_at IS NOT NULL "
                                "FROM games g JOIN users u ON u.id = g.owner_id WHERE g.owner_id = $1 AND g.deleted_at IS NULL",
                                {owner_id});
 
     for (const auto &row : rows)
     {
+        // A locked game stays cut for good, until its account has room for it
+        if (*row[3] == "t")
+        {
+            stop_clients(*row[0]);
+            continue;
+        }
+
         if (*row[1] != "t")
         {
             resume_clients(*row[0]);

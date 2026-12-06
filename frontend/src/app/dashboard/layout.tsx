@@ -49,6 +49,24 @@ async function HeldNotice() {
   );
 }
 
+// Games stopped for the game limit of the plan, or a payment that failed: the way to pay again is one click away
+async function PlanNotice() {
+  const [site, user] = await Promise.all([getSite(), getCurrentUser()]);
+
+  if (!user || user.hold || (!user.lockedGames && !user.paymentFailed)) {
+    return null;
+  }
+
+  const words = dictionaries[site.language].dashboard;
+
+  return (
+    <p className={styles.held} role="alert">
+      {(user.lockedGames ? (user.lockedByPayment ? words.gamesLockedPayment : words.gamesLocked) : words.paymentFailed).replace("{count}", String(user.lockedGames))}{" "}
+      {user.plan !== "unlimited" && <Link href="/dashboard/plans">{words.payAgain}</Link>}
+    </p>
+  );
+}
+
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
   return (
     <div className={styles.page}>
@@ -62,6 +80,7 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
       <main className={styles.main}>
         <Suspense fallback={null}>
           <HeldNotice />
+          <PlanNotice />
         </Suspense>
         {children}
       </main>

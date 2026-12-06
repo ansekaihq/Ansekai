@@ -59,7 +59,7 @@ namespace
         bool remote = !game.home.empty() && game.home != ansekai::site::settings()->node_name;
 
         return {{"id", game.id}, {"name", game.name}, {"createdAt", game.created_at}, {"region", game.region},
-                {"pending", game.state == "pending"}, {"down", remote && ansekai::network::homes::down(game.home)}};
+                {"pending", game.state == "pending"}, {"locked", game.locked}, {"down", remote && ansekai::network::homes::down(game.home)}};
     }
 
     // A bad id can't reach the database, it would fail as a wrong type there
@@ -234,6 +234,7 @@ namespace
                      {"name", game->name},
                      {"createdAt", game->created_at},
                      {"region", *ansekai::db::thread_connection().query("SELECT region FROM games WHERE id = $1", {game->id}).front()[0]},
+                     {"locked", !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id = $1 AND locked_at IS NOT NULL", {game->id}).empty()},
                      {"apiKey", game->api_key},
                      {"modules", {{"auth", auth}, {"data", ansekai::games::module_json(game->data)}, {"realtime", ansekai::games::module_json(game->realtime)}, {"plugins", ansekai::games::module_json(game->plugins)}, {"storage", ansekai::games::module_json(game->storage)}, {"cache", ansekai::games::module_json(game->cache)}}},
                      {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}}},
@@ -244,6 +245,42 @@ namespace
 
     // A deleted game stops at once: its clients are refused and its loops stop, on its home too
     // Its players, data and files go after 60 days, its record and its usage stay for the bills
+    // The owner picks a game of those the plan has no room for to stay open, the game that comes last among the open ones is locked instead
+    Response keep_open(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        if (user->hold == "suspended")
+        {
+            return error_response(403, "account_suspended");
+        }
+
+        std::string id = text_field(body, "gameId");
+        auto &database = ansekai::db::thread_connection();
+
+        if (!is_uuid(id) || database.query("SELECT 1 FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL AND locked_at IS NOT NULL", {id, user->id}).empty())
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        database.query("UPDATE games SET preferred_at = now() WHERE id = $1", {id});
+        ansekai::games::enforce_game_limit(database, user->id);
+
+        return {.body = "{}"};
+    }
+
     Response delete_game(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -293,6 +330,8 @@ namespace
             ansekai::cache::drop_game(id);
         }
 
+        // A place opened: the oldest locked game is let go
+        ansekai::games::enforce_game_limit(database, user->id);
         ansekai::mail::send_to_user(database, user->id, ansekai::mail::templates::kGameDeleted, {{"game", *rows.front()[0]}, {"purge", deleted.front()[1]->substr(0, 10)}});
 
         return {.body = json{{"deletedAt", *deleted.front()[0]}, {"purgeAt", *deleted.front()[1]}}.dump()};
@@ -737,6 +776,7 @@ void ansekai::games::add_routes(Router &router)
 {
     router.add("GET", "/api/games", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/games", [](const Request &request) { return create(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/games/keep", [](const Request &request) { return keep_open(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game", [](const Request &request) { return detail(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/players", [](const Request &request) { return player_list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/module", [](const Request &request) { return change_module(request); }, RouteMode::Blocking);

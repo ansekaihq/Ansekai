@@ -23,6 +23,32 @@ namespace ansekai::billing
     // Write again what an account may spend above its plan, after its plan changed; the caller tells the homes of its games
     void refresh_limits(db::Database &database, const std::string &user_id);
 
+    // The longest gift: ten years
+    constexpr int kMaxGiftMonths = 120;
+
+    enum class Gift
+    {
+        Done,
+        Invalid,
+        UnknownUser,
+        NotAbove // The account has this plan or a better one already
+    };
+
+    // The admin gives an account a paid plan for some months without payment, it ends by itself; a gift of the plan that runs goes on after it
+    Gift give_plan(db::Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by);
+
+    enum class Cancel
+    {
+        Done,
+        UnknownUser,
+        NothingToCancel, // The account is on the free plan already
+        PaddleFailed     // Paddle didn't cancel the subscription, nothing changed
+    };
+
+    // The admin ends the paid plan of an account now: its gifts end, a subscription is canceled at once, the account goes to the free plan
+    // and the games above its game limit are locked
+    Cancel cancel_plan(db::Database &database, const std::string &user_id);
+
     void add_routes(http::Router &router);
 
     // Plans paid until a time that passed go down, the use above a plan is charged every week, only the main does it

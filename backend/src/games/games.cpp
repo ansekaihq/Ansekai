@@ -22,13 +22,13 @@ using ansekai::games::Game;
 /**
  * Constants
  */
-#define ANSEKAI_GAME_COLUMNS "id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region, state"
+#define ANSEKAI_GAME_COLUMNS "id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region, state, locked_at IS NOT NULL"
 
 namespace
 {
     Game game_from(const Row &row)
     {
-        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5]};
+        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6] == "t"};
     }
 
     // Lock the account and count its games, two requests can't both take the last free place
@@ -130,6 +130,42 @@ ChangePlan ansekai::games::change_plan(Database &database, const std::string &ow
     transaction.commit();
 
     return ChangePlan::Done;
+}
+
+/**
+ * Lock the games above the game limit of the plan of an account
+ */
+bool ansekai::games::apply_game_limit(Database &database, const std::string &owner_id)
+{
+    Transaction transaction(database);
+
+    std::string plan_id;
+
+    locked_game_count(database, owner_id, plan_id);
+
+    auto limit = ansekai::auth::find_plan(plan_id)->game_limit;
+    bool changed = false;
+    int index = 0;
+
+    for (const auto &row : database.query("SELECT id, locked_at IS NOT NULL FROM games WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY preferred_at DESC NULLS LAST, created_at, id", {owner_id}))
+    {
+        bool locked = limit && index++ >= *limit;
+
+        if (locked != (*row[1] == "t"))
+        {
+            database.query(locked ? "UPDATE games SET locked_at = now() WHERE id = $1" : "UPDATE games SET locked_at = NULL WHERE id = $1", {*row[0]});
+            changed = true;
+        }
+    }
+
+    if (changed)
+    {
+        database.query("UPDATE users SET account_revision = account_revision + 1 WHERE id = $1", {owner_id});
+    }
+
+    transaction.commit();
+
+    return changed;
 }
 
 /**
