@@ -92,6 +92,7 @@ PLAN = [
     Step(native, native.test_native_files),
     Step(native, native.test_native_timeline),
     Step(native, native.test_godot),
+    Step(native, native.test_unity),
     Step(players, players.test_player_data),
     Step(realtime, realtime.test_realtime),
     Step(usage, usage.test_usage),

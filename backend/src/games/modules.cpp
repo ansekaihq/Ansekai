@@ -24,11 +24,11 @@ constexpr std::array<std::string_view, 6> kModules = {"auth", "data", "realtime"
 constexpr std::array<std::string_view, 2> kSafeDeliveries = {"reliable", "reliable_unordered"};
 
 constexpr std::array<std::string_view, 2> kAuthMethods = {"email_password", "guest"};
-// Only the SDKs that exist can be turned on, Unity and Unreal come later
+// Only the SDKs that exist can be turned on, Unreal comes later
 // The native SDK follows the connection of a module from its first answer, only the Web SDK keeps HTTP open
-constexpr std::array<std::string_view, 3> kSdks = {"web", "native", "godot"};
+constexpr std::array<std::string_view, 4> kSdks = {"web", "native", "godot", "unity"};
 // The plugins of engines say their name in every call, one that the owner turned off is refused
-constexpr std::array<std::string_view, 1> kEngineSdks = {"godot"};
+constexpr std::array<std::string_view, 2> kEngineSdks = {"godot", "unity"};
 constexpr std::array<std::string_view, 5> kModes = {"http", "websocket", "webtransport", "tcp", "udp"};
 constexpr std::array<std::string_view, 6> kEncryptions = {"chacha20_poly1305", "aes_256_gcm",     "aes_128_gcm",
                                                          "aes_256_gcm_siv",   "aes_128_gcm_siv", "aria_256_gcm"};

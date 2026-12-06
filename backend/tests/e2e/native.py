@@ -1,6 +1,7 @@
 """The native SDK: its C API runs a whole session, rooms and a subscription that outlives a cut against the server."""
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -354,6 +355,34 @@ end)
     output = (done.stdout + done.stderr).strip()
 
     check(done.returncode == 0 and "\nok" in "\n" + done.stdout, f"Godot plays, got {output[-2000:]}")
+
+
+def test_unity():
+    """The core of the Unity package, built with dotnet outside the editor, against the real native SDK and this server."""
+    dotnet = os.environ.get("ANSEKAI_E2E_DOTNET") or shutil.which("dotnet")
+    project = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "SDKs", "unity", "Tests~", "Core.Tests")
+    library = os.path.join(BUILT, "libansekai.so")
+
+    if not dotnet or not os.path.exists(project) or not os.path.exists(library):
+        # CI builds both, a missing one there is a failure and not a skip
+        check(not os.environ.get("ANSEKAI_E2E_REQUIRE_UNITY"), "dotnet, the Unity package and the native library are there")
+        print("skipped Unity: no dotnet, no package or libansekai isn't built")
+        return
+
+    owner = new_account("unity.owner@example.com")
+    check(give_plan(owner, "studio") == 200, "room for two games")
+    game_id, game_key = native_game(owner, "Unity Game")
+    check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["web", "unity"]}, cookie=owner)[0] == 200, "Unity on for its game")
+
+    # A game that has Unity off refuses the client by the name it says in every call
+    off_id, off_key = native_game(owner, "Unity Off Game")
+    check(call("POST", "/api/game/sdks", {"gameId": off_id, "sdks": ["web"]}, cookie=owner)[0] == 200, "Unity off for its game")
+
+    environment = {**os.environ, "ANSEKAI_LIB": os.path.abspath(library), "ANSEKAI_URL": BASE, "ANSEKAI_KEY": game_key, "ANSEKAI_KEY_OFF": off_key, "DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+    done = subprocess.run([dotnet, "test", project], capture_output=True, text=True, timeout=600, env=environment)
+    output = (done.stdout + done.stderr).strip()
+
+    check(done.returncode == 0 and "Failed:     0" in output and "Skipped:     0" in output, f"the Unity core passes, got {output[-2000:]}")
 
 
 def test_native_siv():

@@ -380,7 +380,7 @@ def test_exclusive_connections():
     def sdks(chosen, cookie=owner):
         return call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": chosen}, cookie=cookie)[0]
 
-    check(sdks(["unity"]) == 400 and sdks(["web", 3]) == 400 and sdks("web") == 400, "only known SDKs")
+    check(sdks(["unreal"]) == 400 and sdks(["web", 3]) == 400 and sdks("web") == 400, "only known SDKs")
     check(sdks([], stranger) == 404, "the SDKs of someone else")
 
     # The Godot plugin names itself in every call: while the owner has it off it is refused and told why, the others go on
@@ -396,6 +396,12 @@ def test_exclusive_connections():
     check(json.loads(call("POST", "/api/players/register", {"email": "godot.off@example.com", "password": "a good password"}, extra={**key, "X-Ansekai-SDK": "godot/1.0.1"})[2])["error"] == "sdk_off",
           "nor can it sign a player up")
     check(sdks(["web", "godot"]) == 200 and as_sdk("godot/1.0.1")[0] == 404, "and on again it answers")
+
+    # The package for Unity names itself the same way, it is off until the owner turns it on
+    status, _, text = as_sdk("unity/0.1.0")
+    check(status == 403 and json.loads(text) == {"error": "sdk_off", "sdk": "unity"}, f"a call of the Unity package is refused while it is off, got {status} {text}")
+    check(sdks(["web", "godot", "unity"]) == 200 and as_sdk("unity/0.1.0")[0] == 404, "and on it answers")
+    check(sdks(["web", "godot"]) == 200, "back to the SDKs a game starts with")
     check(call("POST", "/api/game/module", {"gameId": game_id, "module": "data", "mode": "udp", "delivery": "reliable_unordered", "encryption": "chacha20_poly1305", "keyExchange": "tls", "exclusive": "yes"}, cookie=owner)[0] == 400, "exclusive is a switch")
 
     # Without the switch every connection answers
