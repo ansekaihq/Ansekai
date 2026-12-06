@@ -4,7 +4,6 @@ import { getGame } from "@/lib/auth";
 import { dictionaries } from "@/lib/i18n";
 import { getSite } from "@/lib/site";
 
-import dashboard from "../../dashboard.module.css";
 import styles from "./game.module.css";
 import { GameMenu } from "./game-menu";
 import { DeleteGame } from "./delete-game";
@@ -46,10 +45,13 @@ async function Content({ params, children }: { params: Promise<{ gameId: string 
 
   return (
     <>
-      <p className={dashboard.held} role="alert">
-        {words.gameLocked} <KeepOpen gameId={gameId} label={words.keepOpen} failed={words.keepOpenFailed} />
-      </p>
-      <DeleteGame gameId={gameId} name={game.name} />
+      <div className={styles.lockedTop}>
+        <div className={styles.lockedNotice} role="alert">
+          <p>{words.gameLocked}</p>
+          <KeepOpen gameId={gameId} label={words.keepOpen} failed={words.keepOpenFailed} />
+        </div>
+        <DeleteGame gameId={gameId} name={game.name} />
+      </div>
       <fieldset className={styles.locked} disabled>
         {children}
       </fieldset>

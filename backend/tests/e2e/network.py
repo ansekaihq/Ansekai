@@ -1000,8 +1000,8 @@ def test_holds(admin, path, node, node_url):
 
     # A home that is down when the plan or the hold changes gets them when it is back, the main remembers what it missed
     stop_node(node)
-    status, _, _ = call("POST", "/api/admin/users/gift", {"userId": user, "plan": "studio", "months": 1}, cookie=admin, extra={"X-Ansekai-Admin": path})
-    check(status == 200, "a new plan from the admin while the home is down")
+    status, _, _ = call("POST", "/api/admin/users/cancel-plan", {"userId": user}, cookie=admin, extra={"X-Ansekai-Admin": path})
+    check(status == 200, "the admin ends the plan while the home is down")
     check(hold(user, "suspended", 7)[0] == 200, "and a hold")
     node, _ = start_node_again(node, 0)
     deadline = time.time() + 40
@@ -1010,7 +1010,7 @@ def test_holds(admin, path, node, node_url):
         time.sleep(0.5)
 
     check(player_login()[1].get("error") == "game_stopped", "the home that was down stops the game when it is back")
-    check(node_sql(f"SELECT plan FROM users WHERE id = '{user}'") == "studio", "and knows the new plan")
+    check(node_sql(f"SELECT plan FROM users WHERE id = '{user}'") == "solo", "and knows the new plan")
     check(hold(user, "active")[0] == 200 and player_login()[0] == 200, "lifting reaches it at once")
 
     # The observation page shows the network, the games and the accounts as the main sees them

@@ -3770,11 +3770,40 @@ p.ownSettings {
   font-size: 0.82rem;
 }
 
-/* A locked game: the fieldset turns off every button and field inside it */
+/* A locked game: the fieldset turns off every button and field inside it, and keeps the grid of the page */
 .locked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
   opacity: 0.6;
+}
+
+.lockedTop {
+  display: grid;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.lockedTop > section {
+  margin-top: 0;
+}
+
+.lockedNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.5rem;
+  padding: 1.1rem 1.4rem;
+  border-radius: 1.6rem;
+  background: #fbefd2;
+  color: #7a5308;
+  font-weight: 600;
+}
+
+.lockedNotice p {
+  flex: 1 1 22rem;
 }
