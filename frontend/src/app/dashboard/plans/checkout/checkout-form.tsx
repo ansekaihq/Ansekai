@@ -260,7 +260,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
         </section>
 
         <aside className={styles.summary} aria-label="Order">
-          <Image className={styles.hero} src="/characters/rpg.webp" width={720} height={900} alt="" priority />
+          <Image className={styles.hero} src="/characters/mage.webp" width={720} height={900} alt="" priority />
 
           <h2>{plan.name}</h2>
           <p className={styles.price}>

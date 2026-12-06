@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 function Lost({ words }: { words: Dictionary["lost"] }) {
   return (
-    <LostPage code="404" title={words.notFoundTitle} text={words.notFoundText} character={{ src: "/characters/adventure.webp", width: 720, height: 900 }}>
+    <LostPage code="404" title={words.notFoundTitle} text={words.notFoundText} character={{ src: "/characters/robot.webp", width: 720, height: 900 }}>
       <Link className="button" href="/">
         {words.home}
       </Link>

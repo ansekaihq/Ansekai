@@ -196,11 +196,11 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
 
   return (
     <div className={styles.wrap}>
-      {/* The engineer ducks behind the card while a password is being typed */}
+      {/* The mascot ducks behind the card while a password is being typed */}
       <Image
         className={`${styles.guide} ${typingPassword && !showPassword ? styles.ducked : ""} ${pending ? styles.hopping : ""}`}
-        src="/characters/login.webp"
-        width={745}
+        src="/characters/dragon.webp"
+        width={720}
         height={900}
         alt=""
         priority

@@ -1,10 +1,10 @@
 // Pictures and chart data of the landing page, its words live in landing.ts
 
 export const crew = [
-  { image: "/characters/action.webp", width: 703, height: 900, title: "Action", text: "Lobbies, invites and quick rounds with friends.", tone: "#ffe0d2" },
-  { image: "/characters/adventure.webp", width: 713, height: 900, title: "Adventure", text: "Saves and worlds that are still there tomorrow.", tone: "#d5e9f6" },
-  { image: "/characters/rpg.webp", width: 724, height: 900, title: "RPG", text: "Guilds, inventories and progress on every account.", tone: "#e4dff7" },
-  { image: "/characters/survival.webp", width: 710, height: 900, title: "Survival", text: "Shared bases, loot and wipes on your schedule.", tone: "#dbf3e0" },
+  { image: "/characters/dragon.webp", width: 720, height: 900, title: "Action", text: "Lobbies, invites and quick rounds with friends.", tone: "#ffe0d2" },
+  { image: "/characters/robot.webp", width: 720, height: 900, title: "Adventure", text: "Saves and worlds that are still there tomorrow.", tone: "#d5e9f6" },
+  { image: "/characters/mage.webp", width: 720, height: 900, title: "RPG", text: "Guilds, inventories and progress on every account.", tone: "#e4dff7" },
+  { image: "/characters/engineer.webp", width: 720, height: 900, title: "Survival", text: "Shared bases, loot and wipes on your schedule.", tone: "#dbf3e0" },
 ] as const;
 
 export const panelGames = [

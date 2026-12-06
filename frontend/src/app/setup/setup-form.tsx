@@ -198,7 +198,7 @@ export function SetupForm() {
 
   return (
     <div className={`${login.wrap} ${styles.wrap}`}>
-      <Image className={login.guide} src="/characters/login.webp" width={745} height={900} alt="" priority />
+      <Image className={login.guide} src="/characters/dragon.webp" width={720} height={900} alt="" priority />
 
       <div className={`${login.card} ${styles.card}`}>
         {step !== "welcome" && step !== "done" && (

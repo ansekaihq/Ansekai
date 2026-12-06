@@ -215,7 +215,7 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
 
       {games.length === 0 ? (
         <div className={styles.empty}>
-          <Image src="/characters/empty.webp" width={709} height={900} alt="" />
+          <Image src="/characters/engineer.webp" width={720} height={900} alt="" />
           <h3>No games yet</h3>
           <p>Create your first game and it will show up here.</p>
         </div>

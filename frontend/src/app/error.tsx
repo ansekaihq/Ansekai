@@ -14,7 +14,7 @@ export default function Error({ retry }: { error: unknown; retry: () => void }) 
       code="Oops"
       title={words.errorTitle}
       text={words.errorText}
-      character={{ src: "/characters/empty.webp", width: 709, height: 900 }}
+      character={{ src: "/characters/engineer.webp", width: 720, height: 900 }}
     >
       <button className="button" type="button" onClick={() => retry()}>
         {words.retry}

@@ -37,7 +37,7 @@ async function Overview() {
         <GamesPanel games={games} gameLimit={user.gameLimit} regions={regions.regions} defaultRegion={regions.default} />
 
         <aside className={styles.planCard}>
-          <Image className={styles.guide} src="/characters/dashboard.webp" width={720} height={900} alt="" priority />
+          <Image className={styles.guide} src="/characters/mage.webp" width={720} height={900} alt="" priority />
 
           <small>Your plan</small>
           <h2>{unlimited ? "Unlimited" : plan.name}</h2>
