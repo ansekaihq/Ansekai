@@ -370,7 +370,7 @@ def test_unity():
         return
 
     owner = new_account("unity.owner@example.com")
-    check(give_plan(owner, "studio") == 200, "room for two games")
+    check(give_plan(owner, "live") == 200, "room for the games and their rooms")
     game_id, game_key = native_game(owner, "Unity Game")
     check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["web", "unity"]}, cookie=owner)[0] == 200, "Unity on for its game")
     check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests for Unity")
@@ -378,12 +378,51 @@ def test_unity():
     plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "unity_sum",
                                                                   "source": "ansekai.rpc('unity_sum', function(ctx, params) return { total = params.a + params.b } end, { public = true })"}, cookie=owner)[2])["id"]
     check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "a plugin for Unity")
+    check(call("POST", "/api/game/storage/settings", {"gameId": game_id, "playerUploads": True, "maxFileSize": 100000000, "defaultAccess": "private", "maxFilesPerPlayer": 100},
+               cookie=owner)[0] == 200, "files for Unity")
+
+    # One player is a match at once, the other template waits for two, players may open both
+    room_source = """
+ansekai.on("join", function(ctx, player)
+  ansekai.room.state.set("players/" .. player, { hp = 100, at = vector.create(1, 2, 3) })
+end)
+
+ansekai.on("message", function(ctx, player, message)
+  if message.hit then
+    local key = "players/" .. player
+    local me = ansekai.room.state.get(key)
+    me.hp -= message.hit
+    ansekai.room.state.set(key, me)
+  end
+
+  if message.at then
+    ansekai.room.send(player, { echo = message.at })
+  end
+
+  if message.done then
+    ansekai.room.close({ over = true })
+  end
+end)
+"""
+
+    # The rest ask for the other connections a room can have, TCP and UDP and WebTransport take their keys over TLS
+    for template, size, wait, connection in (("unity_duel", 1, 0, {"mode": "websocket"}), ("unity_pair", 2, 600, {"mode": "websocket"}),
+                                             ("unity_duel_tcp", 1, 0, {"mode": "tcp"}), ("unity_duel_udp", 1, 0, {"mode": "udp"}),
+                                             ("unity_duel_kem", 1, 0, {"mode": "udp", "encryption": "aes_256_gcm_siv", "keyExchange": "ml_kem_768"}),
+                                             ("unity_duel_wt", 1, 0, {"mode": "webtransport"})):
+        status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": template, "source": room_source, "tickRate": 16, "matchSize": size, "matchWait": wait,
+                                                                         "connection": connection}, cookie=owner)
+        check(status == 201, f"template {template}, got {status} {text}")
+        template_id = json.loads(text)["id"]
+        check(call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": template_id}, cookie=owner)[0] == 200, f"publish {template}")
+        check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": template_id, "playersOpen": True}, cookie=owner)[0] == 200, f"players open {template}")
 
     # A game that has Unity off refuses the client by the name it says in every call
     off_id, off_key = native_game(owner, "Unity Off Game")
     check(call("POST", "/api/game/sdks", {"gameId": off_id, "sdks": ["web"]}, cookie=owner)[0] == 200, "Unity off for its game")
 
-    environment = {**os.environ, "ANSEKAI_LIB": os.path.abspath(library), "ANSEKAI_URL": BASE, "ANSEKAI_KEY": game_key, "ANSEKAI_KEY_OFF": off_key, "DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+    environment = {**os.environ, "ANSEKAI_LIB": os.path.abspath(library), "ANSEKAI_URL": BASE, "ANSEKAI_KEY": game_key, "ANSEKAI_KEY_OFF": off_key,
+                   "ANSEKAI_TLS_URL": f"https://localhost:{TLS_PORT}", "ANSEKAI_TLS_CA": server_environment["ANSEKAI_TLS_CERT"], "DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
     done = subprocess.run([dotnet, "test", project], capture_output=True, text=True, timeout=600, env=environment)
     output = (done.stdout + done.stderr).strip()
 
