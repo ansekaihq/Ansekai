@@ -332,8 +332,8 @@ const english: LandingContent = {
     items: [
       { name: "Web", status: "ready", state: "Ready", text: "Browser games and Node, in TypeScript with no dependencies. HTTP, WebSocket and WebTransport.", install: "npm install @ansekai/web", link: "npm", href: "https://www.npmjs.com/package/@ansekai/web" },
       { name: "Godot", status: "ready", state: "Ready", text: "A GDExtension for Godot 4.5 and newer, every call awaits and rooms talk in signals. Windows, macOS, Linux, Android and iOS.", install: "AssetLib: Ansekai", link: "GitHub", href: "https://github.com/ansekaihq/Ansekai-Godot" },
-      { name: "Unity", status: "progress", state: "In progress", text: "A package for C#, WebGL builds included. Until then the native SDK works in Unity through C.", install: "", link: "Native SDK", href: "https://github.com/ansekaihq/Ansekai-Native" },
-      { name: "Unreal", status: "soon", state: "Coming soon", text: "A plugin with C++ and Blueprints comes after Unity.", install: "", link: "", href: "" },
+      { name: "Unity", status: "ready", state: "Ready", text: "A package for Unity 2021.3 and newer, in C# with await on every call. Windows, macOS, Linux, Android, iOS and WebGL.", install: "Package Manager: Add package from git URL", link: "GitHub", href: "https://github.com/ansekaihq/Ansekai-Unity" },
+      { name: "Unreal", status: "soon", state: "Coming soon", text: "A plugin with C++ and Blueprints is next.", install: "", link: "", href: "" },
     ],
   },
   stories: {
@@ -599,8 +599,8 @@ const turkish: LandingContent = {
     items: [
       { name: "Web", status: "ready", state: "Hazır", text: "Tarayıcı oyunları ve Node için, bağımlılığı olmayan TypeScript. HTTP, WebSocket ve WebTransport.", install: "npm install @ansekai/web", link: "npm", href: "https://www.npmjs.com/package/@ansekai/web" },
       { name: "Godot", status: "ready", state: "Hazır", text: "Godot 4.5 ve sonrası için bir GDExtension. Her çağrı await ile beklenir, odalar sinyallerle konuşur. Windows, macOS, Linux, Android ve iOS.", install: "AssetLib: Ansekai", link: "GitHub", href: "https://github.com/ansekaihq/Ansekai-Godot" },
-      { name: "Unity", status: "progress", state: "Üzerinde çalışıyoruz", text: "C# için bir paket, WebGL dahil. O zamana kadar native SDK Unity'de C üzerinden çalışır.", install: "", link: "Native SDK", href: "https://github.com/ansekaihq/Ansekai-Native" },
-      { name: "Unreal", status: "soon", state: "Yakında", text: "C++ ve Blueprint destekli eklenti Unity'den sonra geliyor.", install: "", link: "", href: "" },
+      { name: "Unity", status: "ready", state: "Hazır", text: "Unity 2021.3 ve sonrası için bir paket, her çağrıda await ile C#. Windows, macOS, Linux, Android, iOS ve WebGL.", install: "Package Manager: Add package from git URL", link: "GitHub", href: "https://github.com/ansekaihq/Ansekai-Unity" },
+      { name: "Unreal", status: "soon", state: "Yakında", text: "C++ ve Blueprint destekli eklenti sırada.", install: "", link: "", href: "" },
     ],
   },
   stories: {

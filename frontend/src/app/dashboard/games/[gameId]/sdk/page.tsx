@@ -81,6 +81,30 @@ int main(void)
     ansekai_destroy(client);
 }`;
 
+  const unity = `using ansekai;
+using UnityEngine;
+
+public class Game : MonoBehaviour
+{
+    // An AnsekaiBehaviour on the same object, with the address of your site and the game key ${game.apiKey}
+    [SerializeField] AnsekaiBehaviour ansekai_;
+
+    async void Start()
+    {
+        var client = ansekai_.client;
+        var result = await client.auth.${game.authMethods.guest ? "guest_async()" : 'login_async("player@example.com", "a good password")'};
+
+        if (!result.ok)
+        {
+            Debug.Log(result.error);
+            return;
+        }
+
+        await client.data.set_async("hero", JsonValue.make_object().set("level", 3));
+        var matched = await client.rooms.match_async("duel");
+    }
+}`;
+
   const godot = `@onready var ansekai: AnsekaiClient = $Ansekai
 
 func _ready():
@@ -135,6 +159,18 @@ func _ready():
       </section>
 
       <section className={styles.card}>
+        <h2>Unity</h2>
+        <p className={styles.hint}>
+          {game.sdks.includes("unity") || game.sdks.includes("unity-webgl")
+            ? `For Unity 2021.3 and newer, on Windows, macOS, Linux, Android, iOS and WebGL. In the Package Manager choose Add package from git URL and enter github.com/ansekaihq/Ansekai-Unity.git#upm/v1.0.0, then put an AnsekaiBehaviour on an object. Every call has an await twin. ${game.sdks.includes("unity") ? "" : "Unity is off for this game, its calls are refused outside WebGL. "}${game.sdks.includes("unity-webgl") ? "" : "Unity WebGL is off, a WebGL build is refused."}`
+            : "Unity and Unity WebGL are off for this game, their calls are refused. Turn them on above when your game ships the package."}
+        </p>
+        <pre className={styles.snippet}>
+          <code>{unity}</code>
+        </pre>
+      </section>
+
+      <section className={styles.card}>
         <h2>Godot</h2>
         <p className={styles.hint}>
           {game.sdks.includes("godot")
@@ -150,8 +186,8 @@ func _ready():
         <h2>{overTls ? "Any other game" : "Open a session"}</h2>
         <p className={styles.hint}>
           {overTls
-            ? "The Unity plugin is on its way and Unreal comes after it, the native SDK works inside both through C meanwhile, and any game can call the API over HTTP."
-            : `The Unity plugin is on its way and Unreal comes after it, the native SDK works inside both through C meanwhile. Without it, this call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.${quantum ? " Open the ciphertext with your private key and join it to the key with HKDF-SHA256." : ""}`}
+            ? "Unreal comes next, the native SDK works inside it through C meanwhile, and any game can call the API over HTTP."
+            : `Unreal comes next, the native SDK works inside it through C meanwhile. Without it, this call gives a session id and a key, then the client talks to the ${mode.toUpperCase()} port with sealed messages.${quantum ? " Open the ciphertext with your private key and join it to the key with HKDF-SHA256." : ""}`}
         </p>
         <pre className={styles.snippet}>
           <code>{overTls ? login : link}</code>
