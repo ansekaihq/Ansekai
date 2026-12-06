@@ -373,6 +373,7 @@ def test_unity():
     check(give_plan(owner, "studio") == 200, "room for two games")
     game_id, game_key = native_game(owner, "Unity Game")
     check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["web", "unity"]}, cookie=owner)[0] == 200, "Unity on for its game")
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests for Unity")
 
     # A game that has Unity off refuses the client by the name it says in every call
     off_id, off_key = native_game(owner, "Unity Off Game")
