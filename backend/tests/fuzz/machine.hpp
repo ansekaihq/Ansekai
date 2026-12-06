@@ -18,7 +18,7 @@ namespace fuzz
     {
         static const bool configured = []
         {
-            ansekai::db::configure("postgresql:///fuzz?host=/nonexistent-fuzz-socket&connect_timeout=1");
+            ansekai::db::configure("postgresql:///fuzz?host=/nonexistent-fuzz-socket&connect_timeout=1", std::chrono::seconds(1));
             return true;
         }();
         (void)configured;
