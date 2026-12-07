@@ -85,7 +85,7 @@ jobs:
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The libraries, Node.js and ccache stay between runs, a run that changed little builds little
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .ci
           key: backend-e2e-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
@@ -129,7 +129,7 @@ jobs:
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The corpus of every night starts where the last one stopped
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .ci
           key: backend-fuzz-${{ github.run_id }}
@@ -182,7 +182,7 @@ jobs:
           path: Ansekai/SDKs/web
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .ci
           key: backend-${{ matrix.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
