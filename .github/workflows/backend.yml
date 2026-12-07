@@ -25,9 +25,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -48,44 +48,44 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: Ansekai
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Kura
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The native SDK is public, the plugin for Godot builds on it from SDKs/native
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Ansekai-Native
           path: Ansekai/SDKs/native
 
       # The plugin for Godot sits in SDKs/godot as on the machine of a developer, a Godot without a screen plays it against the server
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Ansekai-Godot
           path: Ansekai/SDKs/godot
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The Web SDK sits in SDKs/web the same way, the rooms, the files and the FPS example are played through it
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Ansekai-Web
           path: Ansekai/SDKs/web
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The libraries, Node.js and ccache stay between runs, a run that changed little builds little
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .ci
           key: backend-e2e-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
@@ -112,24 +112,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: Ansekai
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Kura
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The corpus of every night starts where the last one stopped
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .ci
           key: backend-fuzz-${{ github.run_id }}
@@ -142,7 +142,7 @@ jobs:
 
       - name: Keep what was found
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-findings
           path: findings/
@@ -159,30 +159,30 @@ jobs:
           - { mode: tsan, name: ThreadSanitizer }
           - { mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: Ansekai
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Kura
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The tests play rooms and files through the Web SDK, the script builds it from SDKs/web like in the job of the end to end tests
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Ansekai-Web
           path: Ansekai/SDKs/web
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .ci
           key: backend-${{ matrix.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
@@ -204,7 +204,7 @@ jobs:
 
       - name: Keep what was found
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.mode }}-findings
           path: findings/
