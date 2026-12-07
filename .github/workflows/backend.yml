@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:
@@ -48,37 +48,37 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: Ansekai
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Kura
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The native SDK is public, the plugin for Godot builds on it from SDKs/native
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Ansekai-Native
           path: Ansekai/SDKs/native
 
       # The plugin for Godot sits in SDKs/godot as on the machine of a developer, a Godot without a screen plays it against the server
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Ansekai-Godot
           path: Ansekai/SDKs/godot
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The Web SDK sits in SDKs/web the same way, the rooms, the files and the FPS example are played through it
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Ansekai-Web
           path: Ansekai/SDKs/web
@@ -112,17 +112,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: Ansekai
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Kura
           path: Kura
@@ -159,24 +159,24 @@ jobs:
           - { mode: tsan, name: ThreadSanitizer }
           - { mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: Ansekai
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Kura
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The tests play rooms and files through the Web SDK, the script builds it from SDKs/web like in the job of the end to end tests
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ansekaihq/Ansekai-Web
           path: Ansekai/SDKs/web
