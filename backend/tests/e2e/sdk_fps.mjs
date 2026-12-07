@@ -66,8 +66,8 @@ for (const bot of [shooter, target]) {
   await bot.room.send({ kind: "hello", name: bot.name });
 }
 
-await until(() => stateOf(shooter.room, shooter.id) && stateOf(shooter.room, target.id), "both players in the state");
-assert.equal(stateOf(shooter.room, target.id).name, "Rook", "the name of the other player");
+// A player is in the state from the join, its name comes later with its hello, a slow server like one under TSan shows the gap
+await until(() => stateOf(shooter.room, shooter.id) && stateOf(shooter.room, target.id)?.name === "Rook", "both players in the state with their names");
 assert.equal(stateOf(shooter.room, shooter.id).hp, 100);
 
 // A jump across the map in one message is ignored
