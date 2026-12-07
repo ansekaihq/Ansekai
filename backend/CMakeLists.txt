@@ -85,6 +85,12 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(jolt)
 
+# Jolt calls a SimShapeFilterWrapper on a plain ShapeFilter on purpose. A suppression can't hide that check while every descriptor
+# is in use, it needs a pipe to look at the memory and dies without one, so the check stays out of Jolt and in our code
+if(TSUNAGI_SANITIZE)
+    target_compile_options(Jolt PRIVATE -fno-sanitize=vptr)
+endif()
+
 # 2D physics, SSE2 only like Jolt keeps to old machines
 set(BOX2D_AVX2 OFF CACHE BOOL "" FORCE)
 set(BOX2D_SANITIZE OFF CACHE BOOL "" FORCE)

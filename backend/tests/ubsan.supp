@@ -1,7 +1,3 @@
-# Jolt places a plain ShapeFilter where a SimShapeFilterWrapper goes when a world has no filter of the simulation, and calls the wrapper on it
-# ("dirty trick" in SimShapeFilterWrapper.h): undefined by the letter, the memory is the size of the wrapper so nothing is read or written outside it
-vptr:JPH::PhysicsSystem::ProcessBodyPair
-vptr:JPH::SimShapeFilterWrapper::SetBody2
 # Luau reads a hex or binary number of 2^64 - 1 as the double 2^64 and turns it back to check the precision, the cast is out of range
 # but its result only picks a lint warning of the parser, the number itself is right
 float-cast-overflow:*/luau-src/Ast/src/Parser.cpp
