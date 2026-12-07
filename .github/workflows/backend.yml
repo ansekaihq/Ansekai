@@ -175,6 +175,13 @@ jobs:
           path: Kura
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
+      # The tests play rooms and files through the Web SDK, the script builds it from SDKs/web like in the job of the end to end tests
+      - uses: actions/checkout@v4
+        with:
+          repository: ansekaihq/Ansekai-Web
+          path: Ansekai/SDKs/web
+          token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
+
       - uses: actions/cache@v4
         with:
           path: .ci
