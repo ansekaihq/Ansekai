@@ -615,9 +615,17 @@ namespace
     {
         std::shared_ptr<World> world = shared_world(state, 1);
         double number = luaL_checknumber(state, 2);
+
+        // A number out of range, NaN among them, is no body and can't be turned into an id
+        if (!(number >= 0 && number <= 4294967295.0))
+        {
+            lua_pushnil(state);
+            return 1;
+        }
+
         JPH::BodyID id(static_cast<JPH::uint32>(number));
 
-        if (number < 0 || number > 4294967295.0 || !world->system.GetBodyInterface().IsAdded(id))
+        if (!world->system.GetBodyInterface().IsAdded(id))
         {
             lua_pushnil(state);
             return 1;
