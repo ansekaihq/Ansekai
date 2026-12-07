@@ -79,6 +79,10 @@ if [[ "$mode" == "fuzz" ]]; then
 
     # The corpus grows night by night, a finding goes to findings/ for the workflow to keep
     mkdir -p "$WORK/findings"
+
+    # Known findings of the libraries, the same lists the sanitizer builds use
+    export LSAN_OPTIONS="suppressions=$BACKEND/tests/lsan.supp"
+    export UBSAN_OPTIONS="suppressions=$BACKEND/tests/ubsan.supp print_stacktrace=1"
     failed=0
 
     for fuzzer in http_request_fuzz websocket_fuzz wire_fuzz physics_fuzz luau_fuzz; do
