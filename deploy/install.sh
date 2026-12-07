@@ -6,6 +6,7 @@
 #   install.sh --domain play.example.com --email admin@example.com [--docs docs.example.com | --no-docs] [--region Europe]
 #              [--panel-port 3000] [--docs-port 3001] [--server-port 4000] [--tls-port 4443] [--tcp-port 4001] [--udp-port 4002]
 #              [--no-firewall] [--take-ports] [--cloudflare --game-domain play.example.com | --no-cloudflare]
+#              [--members 203.0.113.20,198.51.100.7]
 
 set -euo pipefail
 
@@ -39,6 +40,9 @@ server_port=4000               # The server, Caddy sends /api to it
 tls_port=4443                  # Game clients: HTTPS on TCP, WebTransport on UDP, open to everyone
 tcp_port=4001
 udp_port=4002
+members=""                     # Addresses of the other servers of the network, only they reach gossip and the calls of members
+gossip_port=4004               # ANSEKAI_GOSSIP_PORT of the server, UDP
+peer_port=4006                 # ANSEKAI_PEER_PORT of the server, TCP and QUIC
 
 # shellcheck source=/dev/null
 [[ ! -f "$CONF" ]] || . "$CONF"
@@ -177,6 +181,7 @@ while [[ $# -gt 0 ]]; do
         --no-cloudflare) cloudflare=false; game_domain=""; shift ;;
         --game-domain) game_domain="$2"; shift 2 ;;
         --take-ports) take_ports=true; shift ;;
+        --members) members="$2"; shift 2 ;;
         *) fail "unknown option $1" ;;
     esac
 done
@@ -189,6 +194,11 @@ done
 for port in "$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port" "$udp_port"; do
     [[ "$port" =~ ^[0-9]+$ ]] && ((port >= 1 && port <= 65535)) || fail "$port isn't a port"
     [[ "$port" != 80 && "$port" != 443 ]] || fail "80 and 443 are for Caddy, pick another port"
+done
+
+# An address of a member is an IP of v4 or v6, with a range if it has one; a name would need DNS each time the firewall reads it
+for address in ${members//,/ }; do
+    [[ "$address" =~ ^[0-9a-fA-F.:]+(/[0-9]+)?$ ]] || fail "--members takes IP addresses split by commas, $address isn't one"
 done
 
 # TCP ports of their own, UDP may share the number of a TCP port
@@ -211,6 +221,7 @@ server_port=$server_port
 tls_port=$tls_port
 tcp_port=$tcp_port
 udp_port=$udp_port
+members=$members
 EOF
 
 # Run from a clone somewhere else, like a home folder: the code goes to SRC first, the services can't read a home folder
@@ -555,6 +566,18 @@ if $firewall; then
     ufw allow "$tls_port/udp"     # WebTransport
     ufw allow "$tcp_port/tcp"     # Game clients on TCP
     ufw allow "$udp_port/udp"     # Game clients on UDP
+
+    # The other servers of the network: gossip and the calls of members, from their addresses only, the list of this run replaces the one before
+    ufw status numbered | sed -n 's/^\[ *\([0-9]*\)\].*ansekai-member.*/\1/p' | sort -rn | while read -r rule; do
+        ufw --force delete "$rule" >/dev/null
+    done
+
+    for address in ${members//,/ }; do
+        ufw allow proto udp from "$address" to any port "$gossip_port" comment ansekai-member >/dev/null
+        ufw allow proto tcp from "$address" to any port "$peer_port" comment ansekai-member >/dev/null
+        ufw allow proto udp from "$address" to any port "$peer_port" comment ansekai-member >/dev/null
+    done
+
     ufw --force enable
 fi
 

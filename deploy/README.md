@@ -49,6 +49,8 @@ Open `http://localhost:3000`, pick **Main**, and keep the address of the admin s
 | `--tcp-port` | 4001 | Game clients on TCP |
 | `--udp-port` | 4002 | Game clients on UDP |
 
+Servers of a network also talk to each other: gossip on `4004/udp` and the calls of members on `4006` over TCP and UDP. They stay closed to everyone else. `--members` names the addresses of the other servers, split by commas, and opens those ports to them alone; give every server the addresses of all the others, and run `install.sh --members ...` again on each when a server joins. A firewall of the provider, like a security group of AWS, needs the same ports for the same addresses, and 80, 443 and the game ports for everyone.
+
 A port another program holds stops the run before it builds anything, with the option that moves it. The firewall follows the game ports and closes the old ones when they move.
 
 ## Updates
