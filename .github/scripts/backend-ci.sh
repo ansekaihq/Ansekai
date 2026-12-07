@@ -199,10 +199,16 @@ find "$WORK/findings" -mindepth 1 -delete
 export TSAN_OPTIONS="suppressions=$BACKEND/tests/tsan.supp log_path=$WORK/findings/tsan halt_on_error=0 second_deadlock_stack=1"
 export ASAN_OPTIONS="log_path=$WORK/findings/asan detect_leaks=1 halt_on_error=0"
 export LSAN_OPTIONS="suppressions=$BACKEND/tests/lsan.supp"
-export UBSAN_OPTIONS="suppressions=$BACKEND/tests/ubsan.supp log_path=$WORK/findings/ubsan print_stacktrace=1 halt_on_error=0"
+# UndefinedBehaviorSanitizer writes to the output: a log file is a new descriptor, a server with every descriptor in use
+# couldn't open it and died without telling what it saw. The reports go to findings/ from the output after the run
+export UBSAN_OPTIONS="suppressions=$BACKEND/tests/ubsan.supp print_stacktrace=1 halt_on_error=0"
 
 cd "$BACKEND"
-"$KEEP/venv/bin/python" tests/e2e "$build/ansekai"
+"$KEEP/venv/bin/python" tests/e2e "$build/ansekai" 2>&1 | tee "$WORK/e2e.log"
+
+if grep -q "runtime error:\|UndefinedBehaviorSanitizer" "$WORK/e2e.log"; then
+    grep -A20 "runtime error:\|UndefinedBehaviorSanitizer" "$WORK/e2e.log" > "$WORK/findings/ubsan" || true
+fi
 
 if [[ -n "$(ls -A "$WORK/findings")" ]]; then
     say "Findings"
