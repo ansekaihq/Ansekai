@@ -255,7 +255,7 @@ std::optional<GameDetail> ansekai::games::find_game(Database &database, const st
     }
 
     return GameDetail{*row[0], *row[1], *row[2], *row[3], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"), module_config(database, game_id, "storage"), module_config(database, game_id, "cache"),
-                      tokens.type, tokens.days, public_key, *row[4] == "t", list_of(*row[5]), *row[6] == "t"};
+                      tokens.type, tokens.days, public_key, *row[4] == "t", list_of(*row[5]), *row[6] == "t", tokens.guest_days};
 }
 
 /**
@@ -357,6 +357,34 @@ bool ansekai::games::set_token_settings(Database &database, const std::string &o
     ansekai::players::set_token_settings(database, game_id, type, days);
 
     return true;
+}
+
+/**
+ * Delete the guests not seen for this many days
+ */
+bool ansekai::games::set_guest_days(Database &database, const std::string &owner_id, const std::string &game_id, int days)
+{
+    if (!owns_game(database, owner_id, game_id))
+    {
+        return false;
+    }
+
+    ansekai::players::set_guest_days(database, game_id, days);
+
+    return true;
+}
+
+/**
+ * Count the guests a cleanup would delete now
+ */
+std::optional<int> ansekai::games::count_idle_guests(Database &database, const std::string &owner_id, const std::string &game_id, int days)
+{
+    if (!owns_game(database, owner_id, game_id))
+    {
+        return std::nullopt;
+    }
+
+    return ansekai::players::count_idle_guests(database, game_id, days);
 }
 
 /**

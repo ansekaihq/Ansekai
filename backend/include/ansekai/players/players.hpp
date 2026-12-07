@@ -46,6 +46,7 @@ namespace ansekai::players
         std::string type;
         int days = 0;
         TokenKeys keys;
+        int guest_days = 0; // Guests not seen for this long go, 0 keeps them
     };
 
     // A new session, the game client keeps the token
@@ -114,6 +115,15 @@ namespace ansekai::players
 
     // Set the type and the life of new tokens
     void set_token_settings(db::Database &database, const std::string &game_id, const std::string &type, int days);
+
+    // Delete the guests not seen for this many days, 0 turns it off
+    void set_guest_days(db::Database &database, const std::string &game_id, int days);
+
+    // How many guests are not seen for this many days now, what a cleanup with these days would delete
+    int count_idle_guests(db::Database &database, const std::string &game_id, int days);
+
+    // Delete the guests of every game that turned it on, with their data, it returns how many went
+    int delete_idle_guests(db::Database &database);
 
     // Get a page of the players of a game from the newest, search looks inside the emails
     PlayerPage list_players(db::Database &database, const std::string &game_id, const std::string &search, int offset, int limit);

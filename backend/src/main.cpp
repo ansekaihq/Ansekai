@@ -22,6 +22,7 @@
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/oauth/oauth.hpp"
+#include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/players/stopped.hpp"
 #include "ansekai/plugins/routes.hpp"
@@ -320,11 +321,13 @@ int main()
         std::jthread watch_thread([](std::stop_token stop) { ansekai::rooms::watch::run(stop); });
 
         // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
-        std::jthread ticker_thread([](std::stop_token stop)
+        std::jthread ticker_thread([&config](std::stop_token stop)
         {
             std::mutex mutex;
             std::condition_variable_any wake;
             std::unique_lock lock(mutex);
+            std::chrono::seconds guest_sweep(config.guest_sweep_seconds);
+            auto guests_swept = std::chrono::steady_clock::now() - guest_sweep;
 
             while (!wake.wait_for(lock, stop, kTickPeriod, [] { return false; }))
             {
@@ -336,6 +339,13 @@ int main()
                     write_waiting();
                     ansekai::storage::sweep(ansekai::db::thread_connection());
                     ansekai::cache::sweep();
+
+                    // Every server deletes the guests of the games it holds, the games that turned it on
+                    if (std::chrono::steady_clock::now() - guests_swept >= guest_sweep)
+                    {
+                        guests_swept = std::chrono::steady_clock::now();
+                        ansekai::players::delete_idle_guests(ansekai::db::thread_connection());
+                    }
                 }
                 catch (const std::exception &error)
                 {

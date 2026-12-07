@@ -43,6 +43,8 @@ using json = nlohmann::json;
  */
 constexpr std::size_t kMaxNameSize = 60;
 constexpr int kMaxTokenDays = 3650;
+constexpr int kMinGuestDays = 30;
+constexpr int kMaxGuestDays = 3650;
 constexpr int kPlayersPerPage = 25;
 constexpr std::size_t kMinPlayerPassword = 8;
 constexpr std::size_t kMaxPlayerPassword = 128;
@@ -237,7 +239,7 @@ namespace
                      {"locked", !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id = $1 AND locked_at IS NOT NULL", {game->id}).empty()},
                      {"apiKey", game->api_key},
                      {"modules", {{"auth", auth}, {"data", ansekai::games::module_json(game->data)}, {"realtime", ansekai::games::module_json(game->realtime)}, {"plugins", ansekai::games::module_json(game->plugins)}, {"storage", ansekai::games::module_json(game->storage)}, {"cache", ansekai::games::module_json(game->cache)}}},
-                     {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}}},
+                     {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}, {"guestDays", game->guest_days}}},
                      {"sdks", game->sdks}};
 
         return {.body = json{{"game", body}}.dump()};
@@ -613,6 +615,76 @@ namespace
         return {.body = "{}"};
     }
 
+    // 0 turns the cleanup off, a short time would delete players that only paused
+    bool guest_days_valid(int days)
+    {
+        return days == 0 || (days >= kMinGuestDays && days <= kMaxGuestDays);
+    }
+
+    Response change_guest_cleanup(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = text_field(body, "gameId");
+        auto days = body.find("days");
+
+        if (days == body.end() || !days->is_number_integer() || !guest_days_valid(days->get<int>()))
+        {
+            return error_response(400, "invalid_guest_days");
+        }
+
+        if (!is_uuid(id) || !ansekai::games::set_guest_days(ansekai::db::thread_connection(), user->id, id, days->get<int>()))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        tell_security_change(user->id, id, {{"change", "guest_cleanup"}, {"days", days->get<int>()}});
+
+        return {.body = "{}"};
+    }
+
+    // What a cleanup with these days would delete now, the panel shows it before it is turned on
+    Response idle_guests(const Request &request)
+    {
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = request.query_value("id");
+        std::string days_text = request.query_value("days");
+        int days = 0;
+        auto parsed = std::from_chars(days_text.data(), days_text.data() + days_text.size(), days);
+
+        if (parsed.ec != std::errc() || parsed.ptr != days_text.data() + days_text.size() || days == 0 || !guest_days_valid(days))
+        {
+            return error_response(400, "invalid_guest_days");
+        }
+
+        auto count = is_uuid(id) ? ansekai::games::count_idle_guests(ansekai::db::thread_connection(), user->id, id, days) : std::nullopt;
+
+        if (!count)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        return {.body = json{{"guests", *count}}.dump()};
+    }
+
     Response change_auth_method(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -799,6 +871,8 @@ void ansekai::games::add_routes(Router &router)
     }, RouteMode::Blocking);
     router.add("POST", "/api/game/player/reset-password", [](const Request &request) { return change_player_password(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/tokens", [](const Request &request) { return change_tokens(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/guest-cleanup", [](const Request &request) { return change_guest_cleanup(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/game/idle-guests", [](const Request &request) { return idle_guests(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/auth-method", [](const Request &request) { return change_auth_method(request); }, RouteMode::Blocking);
     router.add("POST", "/api/plan", [](const Request &request) { return set_plan(request); }, RouteMode::Blocking);
 }

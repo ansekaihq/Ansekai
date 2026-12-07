@@ -43,6 +43,7 @@ namespace ansekai::games
         bool email_password = false;
         std::vector<std::string> sdks;
         bool guest = false; // Players can start without an account
+        int guest_days = 0; // Guests not seen for this long go, 0 keeps them
     };
 
     // Check a module against the list of modules
@@ -93,6 +94,12 @@ namespace ansekai::games
 
     // Set how the tokens of a game work, false means that the account has no such game
     bool set_token_settings(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &type, int days);
+
+    // Delete the guests not seen for this many days, 0 turns it off, false means that the account has no such game
+    bool set_guest_days(db::Database &database, const std::string &owner_id, const std::string &game_id, int days);
+
+    // How many guests a cleanup with these days would delete now, empty means that the account has no such game
+    std::optional<int> count_idle_guests(db::Database &database, const std::string &owner_id, const std::string &game_id, int days);
 
     // Is this an SDK that a game can turn on
     bool known_sdk(std::string_view sdk);

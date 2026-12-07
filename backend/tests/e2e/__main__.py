@@ -81,6 +81,7 @@ PLAN = [
     Step(players, players.test_tokens),
     Step(players, players.test_player_list),
     Step(players, players.test_guests),
+    Step(players, players.test_guest_cleanup),
     Step(players, players.test_player_actions),
     Step(games, games.test_sdk_access),
     Step(native, native.test_native_siv),
@@ -233,6 +234,7 @@ def main():
         "ANSEKAI_MAIL_FROM": "Ansekai <no-reply@ansekai.test>",
         "ANSEKAI_MAIL_REPLY_TO": "support@ansekai.test",
         "ANSEKAI_STATUS_MINUTE": "1",  # The status counts every second, the tests can't wait for minutes
+        "ANSEKAI_GUEST_SWEEP": "1",  # Idle guests go at every tick, not once an hour
         **billing.environment(),  # Payments go to the Paddle of the tests
         **alerts.environment(),  # Alerts go to the Discord and the Telegram of the tests
         **metrics.environment(),  # A minute of the graphs is a second

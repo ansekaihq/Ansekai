@@ -38,6 +38,10 @@ constexpr std::size_t kTokenSize = 32;
 constexpr std::size_t kSessionIdSize = 16;
 constexpr int64_t kSecondsInDay = 24 * 60 * 60;
 constexpr const char *kExpiredLife = "30 days";
+constexpr std::size_t kGuestBatch = 500; // Guests deleted in one statement, a big game doesn't hold the table long
+
+// Guests of a game with cleanup on that nobody saw for its days, counted from when the game last stopped too
+#define ANSEKAI_IDLE_GUEST(days) "p.email IS NULL AND GREATEST(p.last_seen_at, p.created_at, t.guests_from) < now() - make_interval(days => " days ")"
 
 constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, false), COALESCE(m.mode, 'http'), "
                                           "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
@@ -221,7 +225,7 @@ std::optional<Player> ansekai::players::verify_player(Database &database, const 
  */
 TokenSettings ansekai::players::token_settings(Database &database, const std::string &game_id)
 {
-    auto rows = database.query("SELECT type, days, secret, private_key, public_key FROM game_tokens WHERE game_id = $1", {game_id});
+    auto rows = database.query("SELECT type, days, secret, private_key, public_key, guest_days FROM game_tokens WHERE game_id = $1", {game_id});
 
     if (rows.empty())
     {
@@ -232,12 +236,63 @@ TokenSettings ansekai::players::token_settings(Database &database, const std::st
                        "ON CONFLICT (game_id) DO NOTHING",
                        {game_id, to_hex(keys.secret), to_hex(keys.private_key), to_hex(keys.public_key)});
 
-        rows = database.query("SELECT type, days, secret, private_key, public_key FROM game_tokens WHERE game_id = $1", {game_id});
+        rows = database.query("SELECT type, days, secret, private_key, public_key, guest_days FROM game_tokens WHERE game_id = $1", {game_id});
     }
 
     const Row &row = rows.front();
 
-    return {*row[0], std::stoi(*row[1]), {from_hex(*row[2]), from_hex(*row[3]), from_hex(*row[4])}};
+    return {*row[0], std::stoi(*row[1]), {from_hex(*row[2]), from_hex(*row[3]), from_hex(*row[4])}, std::stoi(*row[5])};
+}
+
+/**
+ * Delete the guests not seen for this many days
+ */
+void ansekai::players::set_guest_days(Database &database, const std::string &game_id, int days)
+{
+    token_settings(database, game_id);
+
+    database.query("UPDATE game_tokens SET guest_days = $1 WHERE game_id = $2", {std::to_string(days), game_id});
+}
+
+/**
+ * Count the guests a cleanup would delete now
+ */
+int ansekai::players::count_idle_guests(Database &database, const std::string &game_id, int days)
+{
+    token_settings(database, game_id);
+
+    auto rows = database.query("SELECT count(*) FROM players p JOIN game_tokens t ON t.game_id = p.game_id "
+                               "WHERE p.game_id = $1 AND " ANSEKAI_IDLE_GUEST("$2::int"),
+                               {game_id, std::to_string(days)});
+
+    return std::stoi(*rows.front()[0]);
+}
+
+/**
+ * Delete the guests nobody saw for the days of their game
+ */
+int ansekai::players::delete_idle_guests(Database &database)
+{
+    // A stopped game keeps its guests: nobody could see them, their days start again when it comes back
+    database.query("UPDATE game_tokens t SET guests_from = now() FROM games g JOIN users u ON u.id = g.owner_id "
+                   "WHERE g.id = t.game_id AND t.guest_days > 0 AND " ANSEKAI_GAME_STOPPED("g", "u"));
+
+    int deleted = 0;
+
+    // Sessions, saves, files and seats in rooms go with the row, the triggers give the bytes back to the plan
+    for (;;)
+    {
+        auto rows = database.query("DELETE FROM players WHERE id IN (SELECT p.id FROM game_tokens t JOIN players p ON p.game_id = t.game_id "
+                                   "WHERE t.guest_days > 0 AND " ANSEKAI_IDLE_GUEST("t.guest_days") " LIMIT $1) RETURNING id",
+                                   {std::to_string(kGuestBatch)});
+
+        deleted += static_cast<int>(rows.size());
+
+        if (rows.size() < kGuestBatch)
+        {
+            return deleted;
+        }
+    }
 }
 
 /**
@@ -364,7 +419,7 @@ NewSession ansekai::players::create_session(Database &database, const Player &pl
                                "RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
                                {sha256_hex(token), player.id, expires == 0 ? std::nullopt : ansekai::db::Value(std::to_string(expires))});
 
-    database.query("UPDATE players SET last_sign_in_at = now() WHERE id = $1", {player.id});
+    database.query("UPDATE players SET last_sign_in_at = now(), last_seen_at = now() WHERE id = $1", {player.id});
 
     return {token, rows.front()[0]};
 }
@@ -398,7 +453,8 @@ SessionState ansekai::players::session_player(Database &database, const std::str
         }
     }
 
-    auto rows = database.query("SELECT p.id, p.game_id, p.email, s.expires_at IS NULL OR s.expires_at > now() FROM player_sessions s "
+    auto rows = database.query("SELECT p.id, p.game_id, p.email, s.expires_at IS NULL OR s.expires_at > now(), "
+                               "p.last_seen_at IS NULL OR p.last_seen_at < now() - interval '1 day' FROM player_sessions s "
                                "JOIN players p ON p.id = s.player_id "
                                "WHERE s.token_hash = $1 AND p.game_id = $2",
                                {sha256_hex(token), game_id});
@@ -414,6 +470,12 @@ SessionState ansekai::players::session_player(Database &database, const std::str
     }
 
     player = player_from(rows.front());
+
+    // Seen once a day is enough for a cleanup counted in days, and it keeps a write off every call
+    if (*rows.front()[4] == "t")
+    {
+        database.query("UPDATE players SET last_seen_at = now() WHERE id = $1", {player.id});
+    }
 
     return SessionState::Active;
 }

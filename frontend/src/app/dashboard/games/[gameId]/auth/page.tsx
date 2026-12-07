@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { getGame } from "@/lib/auth";
 
+import { GuestCleanup } from "./guest-cleanup";
 import { SignInMethods } from "./sign-in-methods";
 
 export const metadata: Metadata = {
@@ -18,7 +19,12 @@ async function Auth({ params }: { params: Promise<{ gameId: string }> }) {
     redirect("/dashboard");
   }
 
-  return <SignInMethods gameId={game.id} methods={game.authMethods} />;
+  return (
+    <>
+      <SignInMethods gameId={game.id} methods={game.authMethods} />
+      {(game.authMethods.guest || game.authMethods.guestDays > 0) && <GuestCleanup gameId={game.id} days={game.authMethods.guestDays} />}
+    </>
+  );
 }
 
 export default function AuthPage({ params }: PageProps<"/dashboard/games/[gameId]/auth">) {

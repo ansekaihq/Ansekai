@@ -193,7 +193,7 @@ def test_guests():
 
     status, body = player("guest", {})
     check(status == 403 and body["error"] == "method_disabled", "guests are off by default")
-    check(game_detail(owner, game_id)["authMethods"] == {"emailPassword": False, "guest": False}, "the panel sees both methods")
+    check(game_detail(owner, game_id)["authMethods"] == {"emailPassword": False, "guest": False, "guestDays": 0}, "the panel sees both methods, guests stay for good")
 
     method("guest", True)
     check(game_detail(owner, game_id)["authMethods"]["guest"] is True, "guests on")
@@ -243,6 +243,86 @@ def test_guests():
     method("guest", False)
     check(player("guest", {})[0] == 403, "guests off again")
     check(player("me", who=signed, verb="GET")[0] == 200, "players that came as guests stay")
+
+
+def test_guest_cleanup():
+    owner = new_account("cleanup.owner@example.com")
+    stranger = new_account("cleanup.stranger@example.com")
+    game_id = json.loads(create_game(owner, "Cleanup Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+
+    for name in ["guest", "email_password"]:
+        check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": name, "enabled": True}, cookie=owner)[0] == 200, f"{name} on")
+
+    def new_guest():
+        body = json.loads(call("POST", "/api/players/guest", {}, extra=key)[2])
+        token = {**key, "Authorization": f"Bearer {body['token']}"}
+        check(call("POST", "/api/data/set", {"key": "level", "value": 3}, extra=token)[0] == 200, "a guest saves")
+        return body["player"]["id"], token
+
+    def players_left():
+        return {row["id"] for row in json.loads(call("GET", f"/api/game/players?id={game_id}", cookie=owner)[2])["players"]}
+
+    def age(player_id, days):
+        main_sql(f"UPDATE players SET created_at = now() - interval '{days} days', last_seen_at = now() - interval '{days} days', "
+                 f"last_sign_in_at = now() - interval '{days} days' WHERE id = '{player_id}'")
+
+    def idle(days, cookie=owner):
+        status, _, text = call("GET", f"/api/game/idle-guests?id={game_id}&days={days}", cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def cleanup(days, cookie=owner):
+        return call("POST", "/api/game/guest-cleanup", {"gameId": game_id, "days": days}, cookie=cookie)[0]
+
+    gone, _ = new_guest()
+    seen, seen_token = new_guest()
+    fresh, _ = new_guest()
+    account = json.loads(call("POST", "/api/players/register", {"email": "kept@example.com", "password": "a good password"}, extra=key)[2])["player"]["id"]
+
+    for player_id in [gone, seen, account]:
+        age(player_id, 100)
+
+    # A guest that plays is seen again, a session that never ends doesn't sign in again
+    check(call("GET", "/api/players/me", extra=seen_token)[0] == 200, "the old guest plays")
+    check(main_sql(f"SELECT last_seen_at > now() - interval '1 minute' FROM players WHERE id = '{seen}'") == "t", "a call marks the guest seen")
+
+    # Only guests nobody saw count, an account with an email never goes
+    check(idle(90) == (200, {"guests": 1}), f"one guest would go, got {idle(90)}")
+    check(idle(120) == (200, {"guests": 0}), "none after more days")
+    check(idle(0)[0] == 400 and idle(29)[0] == 400 and idle(3651)[0] == 400 and idle("x")[0] == 400, "days are 30 to 3650")
+    check(idle(90, stranger)[0] == 404, "the count of another account's game")
+    check(cleanup(29) == 400 and cleanup(3651) == 400, "a cleanup takes 30 to 3650 days")
+    check(cleanup(90, stranger) == 404, "a cleanup of another account's game")
+
+    # Nothing goes while it is off, a sweep runs at every tick of five seconds
+    time.sleep(6)
+    check(players_left() == {gone, seen, fresh, account}, "guests stay while the cleanup is off")
+
+    # A locked game keeps its guests and their days start again when it comes back, a locked game takes no settings so the days go in by hand
+    check(cleanup(3650) == 200 and game_detail(owner, game_id)["authMethods"]["guestDays"] == 3650, "the cleanup is on")
+    main_sql(f"UPDATE games SET locked_at = now() WHERE id = '{game_id}'")
+    main_sql(f"UPDATE game_tokens SET guest_days = 90 WHERE game_id = '{game_id}'")
+    time.sleep(6)
+    main_sql(f"UPDATE games SET locked_at = NULL WHERE id = '{game_id}'")
+    check(gone in players_left(), "a locked game keeps its guests")
+    check(idle(90) == (200, {"guests": 0}), "and their days count from the lock")
+
+    # Once the lock is far behind the idle guest goes with its saves, the others stay
+    main_sql(f"UPDATE game_tokens SET guests_from = now() - interval '100 days' WHERE game_id = '{game_id}'")
+
+    for _ in range(40):
+        if gone not in players_left():
+            break
+
+        time.sleep(0.25)
+
+    check(players_left() == {seen, fresh, account}, f"only the idle guest went, left {players_left()}")
+    check(main_sql(f"SELECT count(*) FROM player_data WHERE player_id = '{gone}'") == "0", "its saves went with it")
+
+    check(cleanup(0) == 200 and game_detail(owner, game_id)["authMethods"]["guestDays"] == 0, "the cleanup is off again")
+    age(fresh, 100)
+    time.sleep(6)
+    check(fresh in players_left(), "nothing goes once it is off")
 
 
 def test_player_list():
