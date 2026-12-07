@@ -5,6 +5,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/games/games.hpp"
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/network/homes.hpp"
@@ -376,8 +377,10 @@ namespace
         if (everyone != was_unlimited)
         {
             // Every account has another plan now: the loops here follow it, the homes hear it from the jobs that deliver accounts
+            // Games above the limit of a plan that came back are locked, and the ones of a site that lifted every limit let go, like after any change of a plan
             for (const auto &row : database.query("UPDATE users SET account_revision = account_revision + 1 RETURNING id::text"))
             {
+                ansekai::games::enforce_game_limit(database, *row[0]);
                 ansekai::loops::apply_plan(*row[0]);
             }
         }

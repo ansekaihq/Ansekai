@@ -169,6 +169,7 @@ def test_site():
           "nobody gets the unlimited plan for good")
     check(settings() == 200 and me()["plan"] == "unlimited", "a setting left out stays as it is")
     check(settings(unlimited=False) == 200 and me()["plan"] == "solo", "plans again")
+    check(me()["lockedGames"] == 2, "the games above the free plan are locked when the limits come back")
     gift = lambda body, cookie=admin: call("POST", "/api/admin/users/gift", {"userId": me()["id"], **body}, cookie=cookie, extra={"X-Ansekai-Admin": path})
     check(gift({"plan": "live"})[0] == 400 and gift({"plan": "live", "months": 0})[0] == 400 and gift({"plan": "live", "months": 121})[0] == 400, "a gift needs its months")
     check(call("POST", "/api/admin/users/plan", {"userId": me()["id"], "plan": "live"}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 404, "no plan is set by hand anymore")
