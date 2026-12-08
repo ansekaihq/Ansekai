@@ -42,27 +42,30 @@ export function ServerBrowser({ labels }: { labels: Labels }) {
 
   return (
     <>
-      <ul className={styles.list}>
-        {regions.map((region, index) => (
-          <li key={region.name} className={measured && index === 0 ? styles.closest : ""}>
-            <span className={styles.place}>
-              <b>{region.name}</b>
-              <small>
-                {[measured && index === 0 ? labels.closest : null, `${region.healthy} ${region.healthy === 1 ? labels.server : labels.servers}`].filter(Boolean).join(" · ")}
-              </small>
-            </span>
-
-            <span className={styles.ping}>
-              {region.ping === null ? labels.measuring : `${region.ping} ms`}
-              <span className={styles.signal} aria-hidden="true">
-                {Array.from({ length: signalBars }, (_, bar) => (
-                  <i key={bar} className={region.ping !== null && bar < strength(region.ping) ? styles.lit : ""} />
-                ))}
+      {/* The regions scroll inside the card, a network with many doesn't make the cards beside it taller */}
+      <div className={styles.scroll}>
+        <ul className={styles.list}>
+          {regions.map((region, index) => (
+            <li key={region.name} className={measured && index === 0 ? styles.closest : ""}>
+              <span className={styles.place}>
+                <b>{region.name}</b>
+                <small>
+                  {[measured && index === 0 ? labels.closest : null, `${region.healthy} ${region.healthy === 1 ? labels.server : labels.servers}`].filter(Boolean).join(" · ")}
+                </small>
               </span>
-            </span>
-          </li>
-        ))}
-      </ul>
+
+              <span className={styles.ping}>
+                {region.ping === null ? labels.measuring : `${region.ping} ms`}
+                <span className={styles.signal} aria-hidden="true">
+                  {Array.from({ length: signalBars }, (_, bar) => (
+                    <i key={bar} className={region.ping !== null && bar < strength(region.ping) ? styles.lit : ""} />
+                  ))}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
 
       {/* What this browser has, like the network page of a game */}
       <h4 className={styles.heading}>{labels.connection}</h4>

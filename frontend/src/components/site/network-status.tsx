@@ -98,14 +98,15 @@ export function NetworkStatus({ labels }: { labels: Labels }) {
       <div className={styles.card}>
         <h3>{labels.pingTitle}</h3>
 
+        {/* A name and its ping on one line, the bar under them; many regions scroll inside the card */}
         <ul className={styles.regions}>
           {regions.map((region) => (
             <li key={region.name}>
               <span>{region.name}</span>
+              <b>{region.ping === null ? "…" : `${region.ping} ms`}</b>
               <div className={styles.lane}>
                 <i style={{ width: `${region.ping === null ? 0 : Math.max(4, (region.ping / slowest) * 100)}%` }} />
               </div>
-              <b>{region.ping === null ? "…" : `${region.ping} ms`}</b>
             </li>
           ))}
         </ul>

@@ -101,6 +101,32 @@
   }
 }
 
+/* The regions take what the card has left and scroll in it, the edge fades when more are below */
+.scroll {
+  flex: 1 1 0;
+  min-height: 7rem;
+  margin: 0 -0.4rem 1.25rem;
+  padding: 0 0.4rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink-soft) transparent;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent);
+}
+
+.scroll .list {
+  margin-bottom: 0;
+  padding-bottom: 1rem;
+}
+
+/* One column on a phone: the card has no row to fill, the list gets a height of its own */
+@media (max-width: 960px) {
+  .scroll {
+    flex: none;
+    max-height: 17rem;
+  }
+}
+
 /* A row while the regions come */
 .list .waiting {
   height: 3.1rem;

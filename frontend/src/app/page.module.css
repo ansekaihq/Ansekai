@@ -222,6 +222,7 @@
 .radarCell {
   grid-column: span 2;
   grid-row: span 2;
+  contain: size; /* The rows come from the cards beside it, its list of regions scrolls instead of stretching them */
 }
 
 .potionCell {
@@ -1150,6 +1151,10 @@
   .seasonCell {
     grid-column: auto;
     grid-row: auto;
+  }
+
+  .radarCell {
+    contain: none;
   }
 
   .track {
