@@ -110,9 +110,10 @@ health() {
     local server=${1:-$(port server_port)} panel=${2:-$(port panel_port)}
 
     for _ in $(seq 1 45); do
-        # Any answer of the server counts, a 503 of a database or Scylla that is away is a server that runs, like the watchdog says
-        if [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${server:-4000}/api/health")" =~ ^[2345] ]] &&
-            [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${panel:-3000}/")" =~ ^[23] ]]; then
+        # Any answer counts, like for the watchdog: a 503 of a database that is away is a server that runs, and a node answers 404
+        # to the site and the panel it doesn't show; only a server that takes no connection is down
+        if [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${server:-4000}/api/health")" =~ ^[1-5] ]] &&
+            [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${panel:-3000}/")" =~ ^[1-5] ]]; then
             return 0
         fi
 
