@@ -544,6 +544,17 @@ done
 
 systemctl daemon-reload
 systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard
+
+# Security updates stay on, at night: an update of PostgreSQL or a library restarts the database and the server, in the morning that
+# was a minute of every game down at the busiest hour
+mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d
+cat >/etc/systemd/system/apt-daily-upgrade.timer.d/ansekai.conf <<EOF
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 03:00
+RandomizedDelaySec=30m
+EOF
+systemctl daemon-reload
 command -v nft >/dev/null || apt-get install -y -q nftables
 systemctl restart ansekai-guard
 

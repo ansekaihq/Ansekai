@@ -278,6 +278,7 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `ansekai-certs.timer` | Gives the certificate of Caddy to the game ports, every hour. The server restarts only when it changed |
 | `ansekai-backup.timer` | The nightly copy of the database |
 | `ansekai-guard` | The limits for one address, an nftables table of its own beside the firewall |
+| `apt-daily-upgrade.timer` | Security updates of the system, moved to 03:00 of the server: an update of PostgreSQL or a library restarts the database and the server |
 
 Logs: `journalctl -u ansekai-backend -f`.
 
