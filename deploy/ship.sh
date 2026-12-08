@@ -61,10 +61,12 @@ ship() {
     # The names in the heredoc are of this server and filled in here on purpose
     # shellcheck disable=SC2087
     {
-        ssh "${ssh_options[@]}" "$server" "rm -rf $stage && mkdir -p $stage" &&
+        # A run before this one unpacked there as root, the user only makes the folder again so that scp can write into it
+        ssh "${ssh_options[@]}" "$server" "$sudo rm -rf $stage && mkdir -p $stage" &&
             scp -q "${ssh_options[@]}" "$package" "$manifest" "$manifest.sig" "$ETC/release-keys.json" "$ETC/release-keys.json.sig" "$ETC/root.pub" "$server:$stage/" &&
             ssh "${ssh_options[@]}" "$server" "$sudo bash -s" <<EOF
 set -euo pipefail
+trap 'rm -rf $stage' EXIT
 mkdir -p $RELEASES $ETC
 mv $stage/$name $stage/$manifest_name $stage/$manifest_name.sig $RELEASES/
 install -m 644 $stage/release-keys.json $stage/release-keys.json.sig $ETC/
