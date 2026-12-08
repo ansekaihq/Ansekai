@@ -110,7 +110,7 @@ health() {
     local server=${1:-$(port server_port)} panel=${2:-$(port panel_port)}
 
     for _ in $(seq 1 45); do
-        if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${server:-4000}/api/health" &&
+        if curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:${server:-4000}/api/health" &&
             [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${panel:-3000}/")" =~ ^[23] ]]; then
             return 0
         fi
@@ -163,6 +163,8 @@ apply() {
         rm -rf "$target.part"
         mkdir -p "$target.part"
         tar -xzf "$folder/$(field "$manifest" package)" -C "$target.part"
+        # The services run as ansekai and walk through this folder, a package packed from a folder of mktemp says 700
+        chmod 755 "$target.part"
         echo "$version" >"$target.part/version"
 
         # The pages write their own cache while they run
@@ -312,6 +314,7 @@ build() {
     [[ ! -d $WORK/src/Docs ]] || site "$WORK/src/Docs" "$stage/src/Docs"
 
     package=$RELEASES/ansekai-$version.tar.gz
+    chmod 755 "$stage"
     tar -czf "$package" -C "$stage" .
     mv "$WORK/src/.glibc" "${package%.tar.gz}.glibc"
     rm -rf "$stage"
