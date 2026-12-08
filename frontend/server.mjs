@@ -1,6 +1,7 @@
 // Starts the panel and tells every request which address it really came from
 // The header is always overwritten here, so a visitor can't claim to be this machine by sending it
 
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 import next from "next";
@@ -28,9 +29,25 @@ function clientOf(request) {
   return socket;
 }
 
+// The settings of the last build, none before the first one
+function readBuiltConfig() {
+  try {
+    return JSON.parse(readFileSync(new URL("./.next/required-server-files.json", import.meta.url), "utf8")).config;
+  } catch {
+    return null;
+  }
+}
+
+// A release runs the standalone build: it has the settings the build used but not what reads next.config, so they are given here
+const built = dev ? null : readBuiltConfig();
+
+if (built) {
+  process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(built);
+}
+
 // Behind Caddy a production server takes the host of each request, given hostname and port it thinks the site is 127.0.0.1
 // and fetches its own rewrites and redirects from there as if another site, which fails with EPROTO over https
-const app = next(dev ? { dev, hostname, port } : { dev });
+const app = next(dev ? { dev, hostname, port } : { dev, ...(built ? { conf: built } : {}) });
 const handle = app.getRequestHandler();
 
 await app.prepare();

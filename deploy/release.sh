@@ -110,7 +110,8 @@ health() {
     local server=${1:-$(port server_port)} panel=${2:-$(port panel_port)}
 
     for _ in $(seq 1 45); do
-        if curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:${server:-4000}/api/health" &&
+        # Any answer of the server counts, a 503 of a database or Scylla that is away is a server that runs, like the watchdog says
+        if [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${server:-4000}/api/health")" =~ ^[2345] ]] &&
             [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${panel:-3000}/")" =~ ^[23] ]]; then
             return 0
         fi
@@ -304,6 +305,7 @@ build() {
     # A site is its standalone build with the server that starts it, its static files and its public folder
     site() {
         local from=$1 to=$2
+        [[ -d $from/.next/standalone ]] || fail "$from wasn't built standalone, its next.config.ts needs output: \"standalone\": git pull that repository"
         mkdir -p "$to"
         cp -a "$from/.next/standalone/." "$to/"
         cp -a "$from/.next/static" "$to/.next/static"
