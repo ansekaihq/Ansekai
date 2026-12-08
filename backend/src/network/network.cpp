@@ -106,7 +106,7 @@ namespace
     // The build of this server and the formats it reads, both sides of a join check that they share one
     json protocol_json()
     {
-        return {{"software", ansekai::network::protocol::kSoftware}, {"oldest", ansekai::network::protocol::kOldest}, {"newest", ansekai::network::protocol::kNewest}};
+        return {{"software", ansekai::network::protocol::software()}, {"oldest", ansekai::network::protocol::kOldest}, {"newest", ansekai::network::protocol::kNewest}};
     }
 
     // A side that says nothing is from before formats had numbers and reads the first one
@@ -450,7 +450,7 @@ namespace
 
         // This server answers, so it is alive, then what gossip heard now, a member it hasn't heard of yet waits as unknown
         health[settings->node_name] = {"alive", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(),
-                                       std::string(ansekai::network::protocol::kSoftware), ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest};
+                                       ansekai::network::protocol::software(), ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest};
 
         for (auto &member : members)
         {

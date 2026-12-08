@@ -297,7 +297,7 @@ namespace
 
     Update self_update(const State &state, uint16_t port)
     {
-        return {state.name,        state.role, state.region, port, Status::Alive, state.incarnation, state.certificate, std::string(ansekai::network::protocol::kSoftware),
+        return {state.name,        state.role, state.region, port, Status::Alive, state.incarnation, state.certificate, ansekai::network::protocol::software(),
                 ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest, state.peer};
     }
 
@@ -459,7 +459,7 @@ namespace
             health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest, member.peer};
         }
 
-        health[state.name] = {"alive", now_ms(), std::string(ansekai::network::protocol::kSoftware), ansekai::network::protocol::kOldest,
+        health[state.name] = {"alive", now_ms(), ansekai::network::protocol::software(), ansekai::network::protocol::kOldest,
                               ansekai::network::protocol::kNewest, state.peer};
 
         std::scoped_lock lock(shared_mutex);

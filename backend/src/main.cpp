@@ -22,6 +22,7 @@
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/releases.hpp"
 #include "ansekai/network/peers.hpp"
+#include "ansekai/network/protocol.hpp"
 #include "ansekai/oauth/oauth.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
@@ -89,6 +90,7 @@ int main()
         ansekai::core::load_env_file(ANSEKAI_SOURCE_DIR "/.env");
 
         ansekai::core::Config config = ansekai::core::load_config();
+        ansekai::network::protocol::read_release(config.release_state_path);
 
         // Must run before any thread touches curl
         curl_global_init(CURL_GLOBAL_DEFAULT);

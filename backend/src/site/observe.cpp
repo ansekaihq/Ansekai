@@ -73,7 +73,7 @@ namespace
              {{"name", settings->node_name},
               {"role", settings->role},
               {"region", settings->region},
-              {"software", ansekai::network::protocol::kSoftware},
+              {"software", ansekai::network::protocol::software()},
               {"format", ansekai::network::protocol::sending()},
               {"uptime", std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count()}}},
             {"games",

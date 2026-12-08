@@ -2,6 +2,7 @@
 
 #include "ansekai/http/request.hpp"
 
+#include <string>
 #include <string_view>
 
 // What servers send each other has a format with a number: gossip packets, calls between servers, tickets and certificates
@@ -14,7 +15,6 @@ namespace ansekai::network::protocol
     inline constexpr int kNewest = 1; // The newest format this build reads and can send
 
     inline constexpr std::string_view kHeader = "X-Ansekai-Protocol";
-    inline constexpr std::string_view kSoftware = ANSEKAI_VERSION;
 
     // Can this build read the format
     constexpr bool readable(int format)
@@ -30,6 +30,12 @@ namespace ansekai::network::protocol
 
     // The format to send in: the newest that this server and every member it heard of read
     int sending();
+
+    // The build this server runs: the version, and the number of the release when it was installed from one
+    const std::string &software();
+
+    // Read the release this server was installed from, once at the start before any thread asks for software
+    void read_release(const std::string &state_path);
 
     // The format a call between servers says it is in, a call without one is from before formats had numbers and is 1
     int of(const http::Request &request);
