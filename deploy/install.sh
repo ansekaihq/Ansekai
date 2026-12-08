@@ -372,8 +372,9 @@ node_version=${node_version%%-linux*}
 if [[ "$("$NODE/bin/node" --version 2>/dev/null)" != "$node_version" ]]; then
     curl -fsSL "https://nodejs.org/dist/$NODE_LINE/$node_file" -o "/opt/ansekai/downloads/$node_file"
     (cd /opt/ansekai/downloads && grep " $node_file\$" <<<"$sums" | sha256sum -c -)
-    rm -rf "$NODE"
+    # The folder is emptied, not removed: in the container of release.sh it is a mount of the main and can't go
     mkdir -p "$NODE"
+    find "$NODE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     tar -xJf "/opt/ansekai/downloads/$node_file" -C "$NODE" --strip-components=1
 fi
 
