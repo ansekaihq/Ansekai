@@ -543,7 +543,7 @@ for unit in "$DEPLOY"/systemd/*; do
 done
 
 systemctl daemon-reload
-systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard
+systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check
 
 # Security updates stay on, at night: an update of PostgreSQL or a library restarts the database and the server, in the morning that
 # was a minute of every game down at the busiest hour

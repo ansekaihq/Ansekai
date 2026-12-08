@@ -124,6 +124,7 @@ PLAN = [
     Step(metrics, metrics.test_metrics, needs="admin"),  # Before the network tests leave members that new games could go to
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
+    Step(network, network.test_releases, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
     Step(alerts, alerts.test_watchdog),
     Step(security, security.test_second_factor, needs="admin"),
@@ -241,6 +242,11 @@ def main():
         **metrics.environment(),  # A minute of the graphs is a second
         **faults.environment(),  # A query gives up after a few seconds
     }
+
+    # The releases the main gives its members, the test of releases writes them
+    releases = tempfile.TemporaryDirectory()
+    environment.update({"ANSEKAI_RELEASES_PATH": releases.name, "ANSEKAI_RELEASE_STATE": f"{releases.name}/state",
+                        "ANSEKAI_RELEASE_KEYS": f"{releases.name}/release-keys.json"})
 
     certificate = tempfile.TemporaryDirectory()
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",

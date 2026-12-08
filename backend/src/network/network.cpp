@@ -1114,6 +1114,17 @@ Response ansekai::network::setup_node(const json &body, const Config &config)
 }
 
 /**
+ * Is it the key of this network
+ */
+bool ansekai::network::is_network_key(std::string_view text)
+{
+    auto settings = ansekai::site::settings();
+    auto key = parse_key(text);
+
+    return key && !settings->network_id.empty() && same(key->id, settings->network_id) && same(key->secret, settings->network_secret);
+}
+
+/**
  * Add the routes of /api/network
  */
 void ansekai::network::add_routes(Router &router, const Config &config)

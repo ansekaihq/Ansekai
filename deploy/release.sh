@@ -8,6 +8,7 @@
 #   release.sh apply <manifest> [--no-restart]                        on any server: install a release, the last one comes back if it fails
 #   release.sh rollback                                               on any server: back to the release before
 #   release.sh health                                                 on any server: whether the server and the panel answer
+#   release.sh update [--boot]                                        on a node: take the release of the network, from the main or a member
 #
 # Trust has two levels. The root key stays on the computer of the owner (release-keys.sh), it only signs the list of release keys.
 # The release key stays on the main and signs every manifest. A server only holds root.pub: it checks the list with it, then the
@@ -185,6 +186,7 @@ apply() {
     field "$manifest" sequence >"$STATE/release"
     field "$ETC/release-keys.json" sequence >"$STATE/keys"
     cp "$manifest" "$STATE/manifest.json"
+    cp "$manifest.sig" "$STATE/manifest.json.sig"
 
     if [[ $restart == yes ]]; then
         restart
@@ -336,7 +338,117 @@ announce() {
     sign_manifest "$version" "$RELEASES/ansekai-$version.tar.gz"
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,12p' "$0"; exit 2; }
+# What the database of this server knows of its network: the key, the role, its own name, the main and the other members
+network() {
+    runuser -u postgres -- psql -d ansekai -tAF '|' -c "$1" 2>/dev/null
+}
+
+url_of() { [[ $1 == *://* ]] && echo "$1" || echo "https://$1"; }
+
+# Ask one member for the release it has, the answer is written as the files release.sh reads; nothing of it is trusted before verify
+ask() {
+    local url=$1 key=$2 into=$3
+    curl -fsS --connect-timeout 3 --max-time 10 -H "X-Ansekai-Network-Key: $key" "$url/api/network/release" -o "$into/answer.json" 2>/dev/null || return 1
+    python3 - "$into" <<'EOF'
+import json, sys
+folder = sys.argv[1]
+answer = json.load(open(f"{folder}/answer.json"))
+open(f"{folder}/manifest.json", "w").write(answer["manifest"])
+open(f"{folder}/manifest.json.sig", "wb").write(bytes.fromhex(answer["signature"]))
+open(f"{folder}/release-keys.json", "w").write(answer["keys"])
+open(f"{folder}/release-keys.json.sig", "wb").write(bytes.fromhex(answer["keysSignature"]))
+EOF
+}
+
+# A node takes the release of its network before it starts and when asked: the main first, members when the main doesn't answer,
+# the highest sequence of what they say; signatures decide what is installed, so it doesn't matter who gave it
+update() {
+    local boot=$1 settings key role name main source best="" best_sequence=-1 work answered=0
+    [[ ! -f $ETC/hold-release ]] || { echo "$ETC/hold-release is there, this server keeps its release"; return 0; }
+
+    settings=$(network "SELECT network_id, network_secret, role, node_name FROM site_settings LIMIT 1") || true
+    IFS='|' read -r key_id key_secret role name <<<"$settings"
+    [[ $role == node && -n $key_id ]] || { echo "not a node of a network, nothing to take"; return 0; }
+    key="ansekai-net:$key_id:$key_secret"
+
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' RETURN
+    main=$(network "SELECT name FROM network_members WHERE role = 'main' LIMIT 1")
+
+    local -a sources=()
+    [[ -z $main ]] || sources+=("$main")
+    # The members seen last are the likeliest to answer, this server itself isn't asked
+    mapfile -t -O "${#sources[@]}" sources < <(network "SELECT name FROM network_members WHERE role = 'node' ORDER BY last_seen DESC LIMIT 9" | grep -vxF -- "$name" | head -8)
+
+    for source in "${sources[@]}"; do
+        [[ -n $source ]] || continue
+        mkdir -p "$work/$answered"
+
+        if ask "$(url_of "$source")" "$key" "$work/$answered"; then
+            local sequence
+            sequence=$(field "$work/$answered/manifest.json" sequence 2>/dev/null || echo -1)
+
+            if ((sequence > best_sequence)); then
+                best_sequence=$sequence
+                best=$answered
+                echo "$source has release $(field "$work/$answered/manifest.json" version), sequence $sequence" >&2
+            fi
+
+            # The main is the one that names the release, members only stand in for it
+            [[ $source != "$main" ]] || break
+        else
+            echo "$source didn't answer" >&2
+        fi
+
+        answered=$((answered + 1))
+    done
+
+    [[ -n $best ]] || { echo "no member answered, this server keeps release $(cat "$RELEASES/../current/version" 2>/dev/null || echo none)"; return 0; }
+
+    local version installed
+    version=$(field "$work/$best/manifest.json" version)
+    installed=$(field "$STATE/manifest.json" version 2>/dev/null || true)
+    [[ $version != "$installed" ]] || { echo "release $version, nothing to take"; return 0; }
+    # Members that are behind while the main is away have nothing newer for this server
+    ((best_sequence > $(seen release))) || { echo "release $installed, the members have nothing newer"; return 0; }
+
+    # A newer list of release keys comes first, it may be what lets the new release in
+    if (($(field "$work/$best/release-keys.json" sequence) > $(field "$ETC/release-keys.json" sequence 2>/dev/null || echo 0))); then
+        keys "$work/$best/release-keys.json" "$work/$best/release-keys.json.sig"
+    fi
+
+    local package source_url manifest
+    package=$(field "$work/$best/manifest.json" package)
+    manifest=$RELEASES/release-$best_sequence.json
+    mkdir -p "$RELEASES"
+    cp "$work/$best/manifest.json" "$manifest"
+    cp "$work/$best/manifest.json.sig" "$manifest.sig"
+
+    if [[ ! -f $RELEASES/$package ]]; then
+        for source in "${sources[@]}"; do
+            source_url=$(url_of "$source")
+            echo "taking $package from $source"
+            curl -fsS --connect-timeout 3 --max-time 600 -H "X-Ansekai-Network-Key: $key" -G --data-urlencode "name=$package" \
+                "$source_url/api/network/release/package" -o "$RELEASES/$package.part" && mv "$RELEASES/$package.part" "$RELEASES/$package" && break
+            rm -f "$RELEASES/$package.part"
+        done
+    fi
+
+    [[ -f $RELEASES/$package ]] || fail "no member gave $package"
+    verify "$manifest" >/dev/null
+
+    if [[ $boot == yes ]]; then
+        # Before the services start: only the files, they start on them
+        apply "$manifest" no
+    else
+        # A running server: the install.sh of the release itself, for the system it may change too, then a health check
+        rm -rf "$work/deploy" && mkdir -p "$work/deploy"
+        tar -xzf "$RELEASES/$package" -C "$work/deploy" ./src/Ansekai/deploy
+        bash "$work/deploy/src/Ansekai/deploy/install.sh" --package "$manifest"
+    fi
+}
+
+[[ $# -ge 1 ]] || { sed -n '2,13p' "$0"; exit 2; }
 command=$1
 shift
 
@@ -348,5 +460,6 @@ case "$command" in
     apply) [[ $EUID -eq 0 ]] || fail "run as root"; apply "${1:?a manifest}" "$([[ ${2:-} == --no-restart ]] && echo no || echo yes)" ;;
     rollback) [[ $EUID -eq 0 ]] || fail "run as root"; rollback ;;
     health) health ;;
+    update) [[ $EUID -eq 0 ]] || fail "run as root"; update "$([[ ${1:-} == --boot ]] && echo yes || echo no)" ;;
     *) fail "unknown command $command" ;;
 esac

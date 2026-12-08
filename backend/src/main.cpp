@@ -20,6 +20,7 @@
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
+#include "ansekai/network/releases.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/oauth/oauth.hpp"
 #include "ansekai/players/players.hpp"
@@ -138,6 +139,7 @@ int main()
         ansekai::site::add_numbers_routes(server.router());
         ansekai::site::add_observe_routes(server.router());
         ansekai::network::add_routes(server.router(), config);
+        ansekai::network::releases::add_routes(server.router(), config);
         ansekai::network::homes::add_routes(server.router());
 
         // The panel of the main reaches games on other servers through their homes

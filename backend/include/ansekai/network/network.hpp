@@ -44,6 +44,9 @@ namespace ansekai::network
     // The setup of a node: join through a seed and keep what it tells, the body is the one of the setup page
     http::Response setup_node(const nlohmann::json &body, const core::Config &config);
 
+    // Is it the key of this network, every member knows it and the admin can turn it
+    bool is_network_key(std::string_view text);
+
     // Add the routes of /api/network and of the network page of the admin side, the config must live as long as the router
     void add_routes(http::Router &router, const core::Config &config);
 } // namespace ansekai::network

@@ -1033,3 +1033,50 @@ def test_holds(admin, path, node, node_url):
     check(call("GET", "/api/admin/observe", cookie=held, extra={"X-Ansekai-Admin": path})[0] == 404, "only for the admin")
 
     return node
+
+
+def test_releases(admin, path):
+    # A node takes the release of its network from the main or a member: only with the key of the network, and the files byte for byte as
+    # they were signed, release.sh checks the signatures itself
+    key = json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["key"]
+    folder = server_environment["ANSEKAI_RELEASES_PATH"]
+    keys_path = server_environment["ANSEKAI_RELEASE_KEYS"]
+
+    def release(given=None):
+        return call("GET", "/api/network/release", extra={} if given is None else {"X-Ansekai-Network-Key": given})
+
+    def package(name, given=key):
+        request = urllib.request.Request(f"{BASE}/api/network/release/package?{urllib.parse.urlencode({'name': name})}", headers={"X-Ansekai-Network-Key": given})
+
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
+    check(release()[0] == 403 and release("ansekai-net:" + "0" * 32 + ":" + "0" * 64)[0] == 403, "no release without the key of the network")
+    check(release(key)[0] == 404, "a server without a release says so")
+
+    manifest = '{\n  "version": "20261208-120000",\n  "sequence": 3,\n  "package": "ansekai-20261208-120000.tar.gz"\n}'
+    signature, keys, keys_signature = os.urandom(64), '{"sequence": 2, "keys": [], "revoked": []}', os.urandom(64)
+    open(f"{folder}/latest.json", "w").write(manifest)
+    open(f"{folder}/latest.json.sig", "wb").write(signature)
+    open(keys_path, "w").write(keys)
+    open(keys_path + ".sig", "wb").write(keys_signature)
+
+    status, _, text = release(key)
+    body = json.loads(text) if status == 200 else {}
+    check(status == 200 and body["manifest"] == manifest and bytes.fromhex(body["signature"]) == signature and body["keys"] == keys
+          and bytes.fromhex(body["keysSignature"]) == keys_signature, f"the release and its keys as they were signed, got {status} {text[:200]}")
+
+    # More than a few pieces of the stream, and a size that isn't a whole number of them
+    content = os.urandom(900 * 1024 + 17)
+    open(f"{folder}/ansekai-20261208-120000.tar.gz", "wb").write(content)
+    status, given = package("ansekai-20261208-120000.tar.gz")
+    check(status == 200 and given == content, f"the package comes whole, got {status} and {len(given)} of {len(content)} bytes")
+
+    check(package("ansekai-20261208-120000.tar.gz", "wrong")[0] == 403, "and only with the key")
+    check(package("../release-keys.json")[0] == 400 and package("ansekai-..%2f..%2fetc.tar.gz")[0] == 400 and package("ansekai-x.tar.gz.sig")[0] == 400,
+          "a name can't reach another file")
+    check(package("ansekai-19990101-000000.tar.gz")[0] == 404, "a package that isn't here")
+

@@ -103,7 +103,9 @@ sudo Ansekai/deploy/install.sh --release
 sudo Ansekai/deploy/ship.sh root@203.0.113.20 root@203.0.113.21 ...
 ```
 
-`install.sh --release` builds, signs and installs the release on the main first. `ship.sh` sends it to the others: one server first, then the rest five at a time (`--wave` changes that). A server that doesn't answer after its update goes back to the release before by itself, and ship.sh stops there. A server that was off gets the release when it is shipped to again.
+`install.sh --release` builds, signs and installs the release on the main first. `ship.sh` sends it to the others: one server first, then the rest five at a time (`--wave` changes that). A server that doesn't answer after its update goes back to the release before by itself, and ship.sh stops there.
+
+A node that was off, or joins later, takes the release of its network before it starts: `ansekai-release-check` runs before the server, asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. The signatures decide what is installed, so it doesn't matter which member gave it. A network that doesn't answer at all leaves the release that is there, the server always starts. `ansekai-release update` does the same on a running node, with a restart and a health check.
 
 A new server is set up from the release, nothing is built on it:
 
