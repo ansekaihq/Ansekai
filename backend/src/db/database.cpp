@@ -9,7 +9,9 @@
 #include <chrono>
 #include <exception>
 #include <format>
+#include <iostream>
 #include <memory>
+#include <thread>
 #include <utility>
 
 /**
@@ -398,6 +400,43 @@ void Transaction::commit()
     database_.execute(depth_ == 0 ? "COMMIT" : std::format("RELEASE SAVEPOINT ansekai_{}", depth_));
     database_.transaction_depth--;
     finished_ = true;
+}
+
+/**
+ * Wait for the database at the start of the server
+ */
+void ansekai::db::wait_for_database(std::chrono::seconds at_most)
+{
+    auto deadline = std::chrono::steady_clock::now() + at_most;
+    auto told = std::chrono::steady_clock::time_point{};
+
+    while (true)
+    {
+        try
+        {
+            thread_connection();
+            return;
+        }
+        catch (const DatabaseError &error)
+        {
+            auto now = std::chrono::steady_clock::now();
+
+            if (now >= deadline)
+            {
+                throw;
+            }
+
+            // Once every ten seconds is enough to say why the start waits
+            if (now - told >= std::chrono::seconds(10))
+            {
+                told = now;
+                std::cerr << "waiting for the database: " << error.what() << std::endl;
+            }
+
+            // A failed connection makes every thread fail at once for a second, the next try comes after it
+            std::this_thread::sleep_for(kAwayFor);
+        }
+    }
 }
 
 /**

@@ -399,8 +399,8 @@ def stop_nodes():
     nodes.clear()
 
 
-def start_node(index, **values):
-    # Another server on its own ports and database, the main of the tests is the seed
+def start_node(index, wait=True, **values):
+    # Another server on its own ports and database, the main of the tests is the seed; wait=False gives it back while it starts
     port = PORT + 10 * (index + 1)
     files = tempfile.TemporaryDirectory()
     subprocess.run(["dropdb", *ADMIN, "--if-exists", NODE_DATABASES[index]], check=True, stdout=subprocess.DEVNULL)
@@ -421,7 +421,9 @@ def start_node(index, **values):
     process.files = files
     process.environment = environment
     nodes.append(process)
-    wait_for_node(port)
+
+    if wait:
+        wait_for_node(port)
 
     return process, f"http://127.0.0.1:{port}"
 

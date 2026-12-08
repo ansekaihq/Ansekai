@@ -9,6 +9,7 @@ namespace ansekai::core
     {
         std::string database_url;
         int database_timeout_seconds = 30; // A query that takes longer gives up, a database that hangs can't hold the workers for ever
+        int database_wait_seconds = 60;    // A start waits this long for a database that restarts with it, like after an update of PostgreSQL
         std::string address;
         uint16_t port;
         std::string public_url;

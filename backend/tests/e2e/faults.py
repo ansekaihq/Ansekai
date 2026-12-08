@@ -284,6 +284,44 @@ def cpu_seconds(pid):
     return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
 
 
+START_PROXY_PORT = 4138  # The database of a server that starts before PostgreSQL is back
+
+
+def test_start_waits_for_database():
+    # An update of PostgreSQL restarts the database and the server together: the start waits for the database instead of failing,
+    # and a start that gives up ends at once and says why, under the watchdog of systemd too
+    import tempfile
+    from faultproxy import FaultProxy
+
+    proxy = FaultProxy(START_PROXY_PORT, 5432)
+    proxy.set("down")
+    process, url = start_node(0, wait=False, DATABASE_URL=f"postgresql://postgres@127.0.0.1:{START_PROXY_PORT}/{NODE_DATABASES[0]}")
+
+    try:
+        time.sleep(3)
+        check(process.poll() is None, "a server whose database is away waits for it")
+        proxy.set("up")
+        wait_for_node(int(url.rsplit(":", 1)[1]))
+        print("    it started once the database came back")
+    finally:
+        stop_node(process)
+
+    proxy.set("down")
+
+    with tempfile.TemporaryDirectory() as folder:
+        environment = {**process.environment, "ANSEKAI_DATABASE_WAIT": "2", "WATCHDOG_USEC": "60000000", "NOTIFY_SOCKET": f"{folder}/notify"}
+        started = time.monotonic()
+
+        try:
+            done = subprocess.run([sys.argv[1]], env=environment, capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            check(False, "a start that gives up ends instead of hanging on its watchdog")
+
+        took = time.monotonic() - started
+        check(done.returncode != 0 and "startup failed" in done.stderr and took < 20,
+              f"a start that gives up ends at once and says why, got {done.returncode} in {took:.1f} s: {done.stderr[-300:]}")
+
+
 def test_file_limit():
     # A server out of file descriptors, from a flood of connections: it waits instead of spinning and takes connections again once they close
     import socket

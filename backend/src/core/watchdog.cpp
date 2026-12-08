@@ -114,5 +114,6 @@ void ansekai::core::watchdog::run(std::stop_token stop, const Config &config)
         {
             std::cerr << "the server didn't answer its own /api/health, systemd restarts it if this holds" << std::endl;
         }
-    } while (!wake.wait_for(lock, stop, every, [] { return false; }));
+        // wait_for gives back the predicate: the stop of the server ends the watchdog, a time that passed asks again
+    } while (!wake.wait_for(lock, stop, every, [&stop] { return stop.stop_requested(); }));
 }

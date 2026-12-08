@@ -71,6 +71,7 @@ ansekai::core::Config ansekai::core::load_config()
 
     config.database_url = env_or("DATABASE_URL", "");
     config.database_timeout_seconds = std::max(1, std::stoi(env_or("ANSEKAI_DATABASE_TIMEOUT", "30")));
+    config.database_wait_seconds = std::max(0, std::stoi(env_or("ANSEKAI_DATABASE_WAIT", "60")));
     config.address = env_or("ANSEKAI_ADDRESS", "127.0.0.1");
     config.port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_PORT", "4000")));
     config.public_url = env_or("ANSEKAI_PUBLIC_URL", "http://localhost:3000");

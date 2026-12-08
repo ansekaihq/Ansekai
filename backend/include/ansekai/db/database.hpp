@@ -96,4 +96,7 @@ namespace ansekai::db
 
     // Get the connection of this thread, it connects again if the old one is broken
     Database &thread_connection();
+
+    // Wait until the database takes a connection, the error of the last try once the time is up
+    void wait_for_database(std::chrono::seconds at_most);
 } // namespace ansekai::db

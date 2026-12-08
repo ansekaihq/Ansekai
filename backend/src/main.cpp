@@ -96,6 +96,8 @@ int main()
         std::jthread watchdog_thread([&config](std::stop_token stop) { ansekai::core::watchdog::run(stop, config); });
 
         ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
+        // PostgreSQL may restart with the server, like after an update of it, the start waits for it instead of failing at once
+        ansekai::db::wait_for_database(std::chrono::seconds(config.database_wait_seconds));
         ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations");
         ansekai::site::load(ansekai::db::thread_connection());
         ansekai::network::start(ansekai::db::thread_connection(), config);
