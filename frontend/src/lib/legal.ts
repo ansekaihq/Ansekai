@@ -4,7 +4,7 @@ import type { Language } from "@/lib/i18n";
 // Who sells is set on the admin side and fills {name}, {address}, {email} and {country}, {site} is the domain of this site
 // The version is the day of the last change, the backend keeps it with every acceptance and has the same one
 
-export const legalVersion = "2026-11-27";
+export const legalVersion = "2026-12-08";
 
 export type LegalDocument = "terms" | "privacy" | "refunds";
 
@@ -30,6 +30,7 @@ const english: Record<LegalDocument, Text> = {
         paragraphs: [
           "Ansekai is a backend for games: accounts and players, data, realtime, rooms, server code, files and the tools around them. You use it through the panel, the API and the SDKs.",
           "We work to keep the service available and your data safe, but it is provided as it is. We may change, improve or stop parts of it; a change that takes away something you pay for is told in advance.",
+          "Rooms run in the memory of our servers and live 24 hours at most. A room also ends when its server restarts for an update or maintenance, or fails, and then its code may not get to run before it ends. What a room holds only in its memory ends with it and can't be brought back: keep what must last in Player Data, the realtime database or the cache, as the documentation explains.",
         ],
       },
       {
@@ -190,6 +191,7 @@ const turkish: Record<LegalDocument, Text> = {
         paragraphs: [
           "Ansekai oyunlar için bir backend hizmetidir: hesaplar ve oyuncular, veri, realtime, odalar, sunucu kodu, dosyalar ve bunların araçları. Hizmeti panel, API ve SDK'lar üzerinden kullanırsın.",
           "Hizmetin ayakta ve verilerinin güvende olması için çalışırız, ancak hizmet olduğu gibi sunulur. Hizmetin bölümlerini değiştirebilir, geliştirebilir ya da durdurabiliriz; ücretini ödediğin bir özelliği kaldıran bir değişiklik önceden bildirilir.",
+          "Odalar sunucularımızın belleğinde çalışır ve en fazla 24 saat yaşar. Bir oda, sunucusu güncelleme ya da bakım için yeniden başladığında ya da arıza verdiğinde de sona erer; bu durumda kodu, oda bitmeden çalışamayabilir. Bir odanın yalnızca belleğinde tuttuğu veri onunla birlikte sona erer ve geri getirilemez: kalıcı olması gerekeni, belgelerde anlatıldığı gibi Player Data'da, gerçek zamanlı veritabanında ya da önbellekte sakla.",
         ],
       },
       {

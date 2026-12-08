@@ -11,7 +11,7 @@
 namespace ansekai::site
 {
     // The day the legal pages last changed, an acceptance keeps the version it took
-    inline constexpr std::string_view kTermsVersion = "2026-11-27";
+    inline constexpr std::string_view kTermsVersion = "2026-12-08";
 
     // Did the request tick the box of the terms, only a true counts
     bool accepted_terms(const nlohmann::json &body);
