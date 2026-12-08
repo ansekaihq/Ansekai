@@ -270,7 +270,7 @@ def test_native_files():
     certificate = server_environment["ANSEKAI_TLS_CERT"]
 
     check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["native"]}, cookie=owner)[0] == 200, "the game ships only the native sdk")
-    check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["unity"]}, cookie=owner)[0] == 400, "an sdk that doesn't exist yet can't be turned on")
+    check(call("POST", "/api/game/sdks", {"gameId": game_id, "sdks": ["unreal"]}, cookie=owner)[0] == 400, "an sdk that doesn't exist yet can't be turned on")
     check(game_detail(owner, game_id)["sdks"] == ["native"], "the sdks of the game")
 
     settings = {"gameId": game_id, "playerUploads": True, "maxFileSize": 10000000, "defaultAccess": "private", "maxFilesPerPlayer": 100}
