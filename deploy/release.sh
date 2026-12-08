@@ -202,7 +202,7 @@ apply() {
 
     # Three releases stay: this one, the one before and one more, and as many packages
     find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name '*.part' -printf '%T@ %f\n' | sort -rn | cut -d' ' -f2 |
-        grep -vxE "${version}|${previous:-.}" | tail -n +2 | while read -r old; do rm -rf "${RELEASES:?}/$old"; done
+        { grep -vxE "${version}|${previous:-.}" || true; } | tail -n +2 | while read -r old; do rm -rf "${RELEASES:?}/$old"; done
     find "$RELEASES" -maxdepth 1 -name 'ansekai-*.tar.gz' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2 | tail -n +4 | xargs -r rm -f
 
     echo "release $version is installed"
