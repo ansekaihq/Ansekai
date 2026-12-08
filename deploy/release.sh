@@ -1,0 +1,352 @@
+#!/usr/bin/env bash
+# Releases of Ansekai: the main builds once in a Debian 13 container, signs the package, and every server installs it without building
+#
+#   release.sh build <folder with Ansekai, Tsunagi, Kura and Docs>   on the main: build in the container and pack a signed release
+#   release.sh keys <keys.json> <keys.json.sig>                       on the main: take a list of release keys signed with the root key
+#   release.sh announce [version]                                     on the main: a new manifest for a release that is there, a rollback
+#   release.sh verify <manifest>                                      on any server: check a release before it is installed
+#   release.sh apply <manifest> [--no-restart]                        on any server: install a release, the last one comes back if it fails
+#   release.sh rollback                                               on any server: back to the release before
+#   release.sh health                                                 on any server: whether the server and the panel answer
+#
+# Trust has two levels. The root key stays on the computer of the owner (release-keys.sh), it only signs the list of release keys.
+# The release key stays on the main and signs every manifest. A server only holds root.pub: it checks the list with it, then the
+# manifest with a key of the list, then the package with the sha256 of the manifest. Sequences only go up, so an old list or an old
+# release signed when its key was still good can't be brought back; a rollback is a new manifest with a higher sequence.
+
+set -euo pipefail
+
+ROOT=/opt/ansekai
+RELEASES=$ROOT/releases
+WORK=$ROOT/build             # The tree the container builds in, with its caches
+ETC=/etc/ansekai
+STATE=/var/lib/ansekai/release
+CONF=$ETC/install.conf
+IMAGE=docker.io/library/debian:13
+
+say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# A field of a JSON file, empty when it isn't there
+field() { python3 -c 'import json, sys; value = json.load(open(sys.argv[1])).get(sys.argv[2], ""); print(value)' "$1" "$2"; }
+
+key_id() { openssl pkey -pubin -in "$1" -outform DER | sha256sum | cut -c1-16; }
+
+seen() { cat "$STATE/$1" 2>/dev/null || echo 0; }
+
+# The list of release keys, checked with the root key: the ids it lets sign, one per line
+valid_keys() {
+    local list=$ETC/release-keys.json
+    [[ -f $ETC/root.pub ]] || fail "$ETC/root.pub is missing, the first install of a server puts it there"
+    [[ -f $list && -f $list.sig ]] || fail "$list and its signature are missing"
+    openssl pkeyutl -verify -pubin -inkey "$ETC/root.pub" -rawin -in "$list" -sigfile "$list.sig" >/dev/null 2>&1 || fail "the list of release keys isn't signed by the root key"
+
+    local sequence
+    sequence=$(field "$list" sequence)
+    ((sequence >= $(seen keys))) || fail "the list of release keys is older than one this server saw ($sequence < $(seen keys))"
+
+    python3 - "$list" <<'EOF'
+import json, sys
+keys = json.load(open(sys.argv[1]))
+revoked = set(keys.get("revoked", []))
+for key in keys.get("keys", []):
+    if key["id"] not in revoked:
+        print(key["id"])
+EOF
+}
+
+# The public key of a release key of the list as a PEM file
+key_file() {
+    python3 - "$ETC/release-keys.json" "$1" "$2" <<'EOF'
+import json, sys
+keys = json.load(open(sys.argv[1]))
+key = next(key for key in keys["keys"] if key["id"] == sys.argv[2])
+open(sys.argv[3], "w").write("-----BEGIN PUBLIC KEY-----\n" + key["public"] + "\n-----END PUBLIC KEY-----\n")
+EOF
+}
+
+glibc() { ldd --version | head -1 | grep -oE '[0-9]+\.[0-9]+$'; }
+
+# Everything a manifest promises: its signer, its signature, its sequence, the package and this machine
+verify() {
+    local manifest=$1 folder signer package sequence temporary
+    [[ -f $manifest && -f $manifest.sig ]] || fail "$manifest or its signature is missing"
+    folder=$(dirname "$manifest")
+
+    local allowed
+    signer=$(field "$manifest" key)
+    allowed=$(valid_keys)
+    grep -qx "$signer" <<<"$allowed" || fail "the release is signed by $signer, which the list of release keys doesn't allow"
+
+    temporary=$(mktemp)
+    key_file "$signer" "$temporary"
+    if ! openssl pkeyutl -verify -pubin -inkey "$temporary" -rawin -in "$manifest" -sigfile "$manifest.sig" >/dev/null 2>&1; then
+        rm -f "$temporary"
+        fail "the signature of $manifest doesn't match"
+    fi
+    rm -f "$temporary"
+
+    sequence=$(field "$manifest" sequence)
+    ((sequence >= $(seen release))) || fail "the release is older than one this server saw ($sequence < $(seen release))"
+
+    package=$folder/$(field "$manifest" package)
+    [[ -f $package ]] || fail "$package is missing"
+    [[ "$(sha256sum "$package" | cut -d' ' -f1)" == "$(field "$manifest" sha256)" ]] || fail "$package isn't the one the manifest names"
+
+    [[ "$(field "$manifest" arch)" == "$(uname -m)" ]] || fail "the release is for $(field "$manifest" arch), this is $(uname -m)"
+
+    # Built against an older glibc runs on a newer one, not the other way
+    local needed
+    needed=$(field "$manifest" glibc)
+    [[ $(printf '%s\n%s\n' "$needed" "$(glibc)" | sort -V | head -1) == "$needed" ]] || fail "the release needs glibc $needed, this has $(glibc)"
+
+    echo "release $(field "$manifest" version), sequence $sequence, signed by $signer: good"
+}
+
+port() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -1; }
+
+health() {
+    local server=${1:-$(port server_port)} panel=${2:-$(port panel_port)}
+
+    for _ in $(seq 1 45); do
+        if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${server:-4000}/api/health" &&
+            [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${panel:-3000}/")" =~ ^[23] ]]; then
+            return 0
+        fi
+
+        sleep 2
+    done
+
+    return 1
+}
+
+restart() {
+    systemctl daemon-reload
+    systemctl restart ansekai-backend ansekai-panel
+    ! systemctl is-enabled --quiet ansekai-docs 2>/dev/null || systemctl restart ansekai-docs
+}
+
+# The first package on a server that was built in place: its tree becomes a release of its own, the one a failure goes back to
+adopt() {
+    local name
+    [[ ! -L $ROOT/current ]] || return 0
+    # A new server has nothing to keep
+    [[ -d $ROOT/src && ! -L $ROOT/src ]] || return 0
+    name=built-$(date -u +%Y%m%d%H%M%S)
+    mkdir -p "$RELEASES/$name"
+
+    [[ ! -d $ROOT/src || -L $ROOT/src ]] || mv "$ROOT/src" "$RELEASES/$name/src"
+    [[ ! -d $ROOT/deps || -L $ROOT/deps ]] || mv "$ROOT/deps" "$RELEASES/$name/deps"
+    ln -sfn "releases/$name" "$ROOT/current"
+    echo "$name" >"$RELEASES/$name/version"
+}
+
+# Point current at a release, the switch is one rename so a server never sees half of two releases
+switch() {
+    ln -sfn "releases/$1" "$ROOT/current.next"
+    mv -T "$ROOT/current.next" "$ROOT/current"
+    [[ -L $ROOT/src ]] || ln -sfn current/src "$ROOT/src"
+    [[ -L $ROOT/deps ]] || ln -sfn current/deps "$ROOT/deps"
+}
+
+apply() {
+    local manifest=$1 restart=${2:-yes} version folder target previous
+    verify "$manifest"
+    [[ ! -f $ETC/hold-release ]] || { echo "$ETC/hold-release is there, this server keeps its release"; return 0; }
+
+    version=$(field "$manifest" version)
+    folder=$(dirname "$manifest")
+    target=$RELEASES/$version
+
+    if [[ ! -d $target ]]; then
+        rm -rf "$target.part"
+        mkdir -p "$target.part"
+        tar -xzf "$folder/$(field "$manifest" package)" -C "$target.part"
+        echo "$version" >"$target.part/version"
+
+        # The pages write their own cache while they run
+        chown -R ansekai:ansekai "$target.part/src/Ansekai/frontend/.next"
+        [[ ! -d $target.part/src/Docs ]] || chown -R ansekai:ansekai "$target.part/src/Docs/.next"
+        mv "$target.part" "$target"
+    fi
+
+    mkdir -p "$RELEASES" "$STATE"
+    adopt
+    previous=$(readlink "$ROOT/current" 2>/dev/null || true)
+    previous=${previous#releases/}
+
+    # A release without the docs keeps the docs this server runs
+    if [[ ! -d $target/src/Docs && -n $previous && -d $RELEASES/$previous/src/Docs ]]; then
+        cp -a "$RELEASES/$previous/src/Docs" "$target/src/Docs"
+    fi
+
+    [[ -z $previous || "$previous" == "$version" ]] || echo "$previous" >"$STATE/previous"
+    switch "$version"
+    field "$manifest" sequence >"$STATE/release"
+    field "$ETC/release-keys.json" sequence >"$STATE/keys"
+    cp "$manifest" "$STATE/manifest.json"
+
+    if [[ $restart == yes ]]; then
+        restart
+
+        if ! health; then
+            [[ -n $previous ]] || fail "release $version doesn't answer and this server had none before it"
+            echo "release $version doesn't answer, going back to $previous" >&2
+            switch "$previous"
+            restart
+            fail "release $version failed its health check, $previous runs again"
+        fi
+    fi
+
+    # Three releases stay: this one, the one before and one more, and as many packages
+    find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name '*.part' -printf '%T@ %f\n' | sort -rn | cut -d' ' -f2 |
+        grep -vxE "${version}|${previous:-.}" | tail -n +2 | while read -r old; do rm -rf "${RELEASES:?}/$old"; done
+    find "$RELEASES" -maxdepth 1 -name 'ansekai-*.tar.gz' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2 | tail -n +4 | xargs -r rm -f
+
+    echo "release $version is installed"
+}
+
+rollback() {
+    local previous
+    previous=$(cat "$STATE/previous" 2>/dev/null || true)
+    [[ -n $previous && -d $RELEASES/$previous ]] || fail "there is no release before this one"
+    switch "$previous"
+    restart
+    health || fail "the release before doesn't answer either, look at journalctl -u ansekai-backend"
+    echo "back on $previous"
+}
+
+# The release key of the main, made the first time and never sent anywhere
+release_key() {
+    if [[ ! -f $ETC/release.key ]]; then
+        (umask 077 && openssl genpkey -algorithm ed25519 -out "$ETC/release.key")
+        openssl pkey -in "$ETC/release.key" -pubout -out "$ETC/release.pub"
+        echo
+        echo "A release key was made: $(key_id "$ETC/release.pub")"
+        echo "Sign it with the root key on your computer, then give the list to this server:"
+        echo "  Ansekai/deploy/release-keys.sh sign release.pub     (copy $ETC/release.pub there first)"
+        echo "  scp release-keys.json release-keys.json.sig root@<this server>:/tmp/"
+        echo "  $0 keys /tmp/release-keys.json /tmp/release-keys.json.sig"
+    fi
+}
+
+# A manifest names a package and signs it; its sequence is one more than any before it
+sign_manifest() {
+    local version=$1 package=$2 sequence manifest
+    sequence=$(($(cat "$ETC/release.sequence" 2>/dev/null || echo 0) + 1))
+    manifest=$RELEASES/release-$sequence.json
+
+    python3 - "$manifest" "$version" "$sequence" "$(basename "$package")" "$(sha256sum "$package" | cut -d' ' -f1)" \
+        "$(uname -m)" "$(cat "${package%.tar.gz}.glibc")" "$(key_id "$ETC/release.pub")" <<'EOF'
+import json, sys, datetime
+path, version, sequence, package, sha256, arch, glibc, key = sys.argv[1:]
+json.dump({"version": version, "sequence": int(sequence), "package": package, "sha256": sha256, "arch": arch, "glibc": glibc, "key": key,
+           "made": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, open(path, "w"), indent=2)
+EOF
+    openssl pkeyutl -sign -inkey "$ETC/release.key" -rawin -in "$manifest" -out "$manifest.sig"
+    echo "$sequence" >"$ETC/release.sequence"
+    ln -sfn "$(basename "$manifest")" "$RELEASES/latest.json"
+    ln -sfn "$(basename "$manifest").sig" "$RELEASES/latest.json.sig"
+    echo "$manifest"
+}
+
+build() {
+    local from=$1 version stage package
+    [[ -d $from/Ansekai && -d $from/Tsunagi && -d $from/Kura ]] || fail "$from needs Ansekai, Tsunagi and Kura side by side"
+    release_key
+    [[ -f $ETC/release-keys.json ]] || fail "no list of release keys yet, sign the release key first (see above)"
+    local allowed
+    allowed=$(valid_keys)
+    grep -qx "$(key_id "$ETC/release.pub")" <<<"$allowed" || fail "the list of release keys doesn't allow the release key of this server"
+
+    command -v podman >/dev/null || { apt-get update -q && apt-get install -y -q podman; }
+
+    say "Sources"
+    mkdir -p "$WORK/src" "$WORK/deps" "$WORK/node" "$WORK/cache" "$RELEASES"
+
+    for repository in Ansekai Tsunagi Kura Docs:Docs Ansekai-Docs:Docs; do
+        local name=${repository%%:*} to=${repository##*:}
+        [[ -d $from/$name ]] || continue
+        rsync -a --delete --exclude=.git/ --exclude=build/ --exclude=node_modules/ --exclude=.next/ --exclude=.env --exclude=.env.local \
+            --exclude=automation/ --exclude=build.sh --exclude=/SDKs/ --exclude=/backend/storage/ --exclude=/backend/cache/ \
+            --exclude=tsconfig.tsbuildinfo "$from/$name/" "$WORK/src/$to/"
+    done
+
+    # The docs are built only when this server runs them, their pages name the address of the site
+    local docs
+    docs=$(sed -n 's/^docs=//p' "$CONF" 2>/dev/null | tail -1)
+    [[ -n $docs ]] || rm -rf "$WORK/src/Docs"
+
+    say "Build in Debian 13"
+    # The same paths as on the servers, the RPATH of the server and the folders it reads are written into it
+    podman run --rm --network host \
+        -v "$WORK/src:/opt/ansekai/src" -v "$WORK/deps:/opt/ansekai/deps" -v "$WORK/node:/opt/ansekai/node" -v "$WORK/cache:/root/.cache" \
+        -e "ANSEKAI_SITE_URL=$(sed -n 's/^ANSEKAI_SITE_URL=//p' "$ETC/docs.env" 2>/dev/null)" \
+        -e "ANSEKAI_BACKEND_URL=http://127.0.0.1:$(port server_port)" \
+        "$IMAGE" bash -c 'bash /opt/ansekai/src/Ansekai/deploy/install.sh --build-only && ldd --version | head -1 | grep -oE "[0-9]+\.[0-9]+$" >/opt/ansekai/src/.glibc'
+
+    say "Package"
+    version=$(date -u +%Y%m%d-%H%M%S)
+    stage=$(mktemp -d)
+    mkdir -p "$stage/src/Ansekai/backend/build" "$stage/src/Ansekai/frontend" "$stage/deps"
+
+    cp "$WORK/src/Ansekai/backend/build/ansekai" "$stage/src/Ansekai/backend/build/"
+    for folder in migrations cql mail; do
+        [[ ! -d $WORK/src/Ansekai/backend/$folder ]] || cp -a "$WORK/src/Ansekai/backend/$folder" "$stage/src/Ansekai/backend/"
+    done
+    cp -a "$WORK/src/Ansekai/deploy" "$stage/src/Ansekai/"
+    cp -a "$WORK/deps/lib" "$stage/deps/"
+
+    # A site is its standalone build with the server that starts it, its static files and its public folder
+    site() {
+        local from=$1 to=$2
+        mkdir -p "$to"
+        cp -a "$from/.next/standalone/." "$to/"
+        cp -a "$from/.next/static" "$to/.next/static"
+        cp -a "$from/public" "$to/public"
+        cp "$from/server.mjs" "$to/"
+    }
+    site "$WORK/src/Ansekai/frontend" "$stage/src/Ansekai/frontend"
+    [[ ! -d $WORK/src/Docs ]] || site "$WORK/src/Docs" "$stage/src/Docs"
+
+    package=$RELEASES/ansekai-$version.tar.gz
+    tar -czf "$package" -C "$stage" .
+    mv "$WORK/src/.glibc" "${package%.tar.gz}.glibc"
+    rm -rf "$stage"
+    echo "$package, $(du -h "$package" | cut -f1)"
+
+    sign_manifest "$version" "$package"
+}
+
+# A list of release keys signed on the computer of the owner, the main keeps it and gives it with every release
+keys() {
+    local list=$1 signature=$2
+    [[ -f $ETC/root.pub ]] || fail "$ETC/root.pub is missing: copy root.pub of your computer there first"
+    openssl pkeyutl -verify -pubin -inkey "$ETC/root.pub" -rawin -in "$list" -sigfile "$signature" >/dev/null 2>&1 || fail "$list isn't signed by the root key"
+    [[ ! -f $ETC/release-keys.json ]] || (($(field "$list" sequence) > $(field "$ETC/release-keys.json" sequence))) || fail "the list isn't newer than the one here"
+    install -m 644 "$list" "$ETC/release-keys.json"
+    install -m 644 "$signature" "$ETC/release-keys.json.sig"
+    echo "the list of release keys $(field "$list" sequence) is here: $(valid_keys | tr '\n' ' ')"
+}
+
+# A new manifest for a release this main has, with a higher sequence: how a rollback reaches the servers
+announce() {
+    local version=${1:-$(cat "$STATE/previous" 2>/dev/null || true)}
+    [[ -n $version && -f $RELEASES/ansekai-$version.tar.gz ]] || fail "there is no package of ${version:-a release before} here"
+    sign_manifest "$version" "$RELEASES/ansekai-$version.tar.gz"
+}
+
+[[ $# -ge 1 ]] || { sed -n '2,12p' "$0"; exit 2; }
+command=$1
+shift
+
+case "$command" in
+    build) [[ $EUID -eq 0 ]] || fail "run as root"; build "${1:?the folder of the code}" ;;
+    keys) [[ $EUID -eq 0 ]] || fail "run as root"; keys "${1:?the list}" "${2:?its signature}" ;;
+    announce) [[ $EUID -eq 0 ]] || fail "run as root"; announce "${1:-}" ;;
+    verify) verify "${1:?a manifest}" ;;
+    apply) [[ $EUID -eq 0 ]] || fail "run as root"; apply "${1:?a manifest}" "$([[ ${2:-} == --no-restart ]] && echo no || echo yes)" ;;
+    rollback) [[ $EUID -eq 0 ]] || fail "run as root"; rollback ;;
+    health) health ;;
+    *) fail "unknown command $command" ;;
+esac

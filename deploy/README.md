@@ -57,6 +57,85 @@ A port another program holds stops the run before it builds anything, with the o
 
 `install.sh` remembers its options in `/etc/ansekai/install.conf`, a run without options takes them. From your computer the same `push.sh` command again, on the server `install.sh` alone. It copies what changed, builds again and restarts. An option given again replaces the remembered one, `--no-docs` takes the docs away. `/etc/ansekai/ansekai.env` keeps what you wrote in it, only the address of the site and the ports follow the options.
 
+## Releases for many servers
+
+With more than one server the main builds once and the others only install. The main builds in a Debian 13 container, so one release runs on Debian 13 and Ubuntu 26.04, x86-64 or arm64 like the main. A release is the server, its libraries, the panel and the docs as standalone builds, about 60 MB; it is signed and every server checks it before it installs it.
+
+Two keys sign releases:
+
+| Key | Where | Signs |
+| --- | --- | --- |
+| Root key | Your computer only, with a password and a copy away from it | The list of the release keys servers trust |
+| Release key | The main, `/etc/ansekai/release.key` | Every release |
+
+Every server keeps the public root key in `/etc/ansekai/root.pub`. It checks the list with it, the release with a key of the list, and the package with the hash of the release. A list and a release each have a sequence that only goes up: a server takes nothing older than what it saw, so an old release can't be brought back even with a good signature.
+
+### The first time
+
+On your computer, from the folder that has Ansekai (macOS needs `brew install openssl@3`):
+
+```sh
+Ansekai/deploy/release-keys.sh init
+scp ~/.ansekai/release-keys/root.pub root@<main>:/etc/ansekai/root.pub
+```
+
+On the main, from the clone, the first release stops after it made the release key and tells what to do with it:
+
+```sh
+sudo Ansekai/deploy/install.sh --release
+```
+
+Sign that key on your computer and give the list to the main, then run the release again:
+
+```sh
+scp root@<main>:/etc/ansekai/release.pub .
+Ansekai/deploy/release-keys.sh sign release.pub
+scp release-keys.json release-keys.json.sig root@<main>:/tmp/
+ssh root@<main> ansekai-release keys /tmp/release-keys.json /tmp/release-keys.json.sig
+```
+
+### A new release
+
+On the main, after `git pull` in the clone:
+
+```sh
+sudo Ansekai/deploy/install.sh --release
+sudo Ansekai/deploy/ship.sh root@203.0.113.20 root@203.0.113.21 ...
+```
+
+`install.sh --release` builds, signs and installs the release on the main first. `ship.sh` sends it to the others: one server first, then the rest five at a time (`--wave` changes that). A server that doesn't answer after its update goes back to the release before by itself, and ship.sh stops there. A server that was off gets the release when it is shipped to again.
+
+A new server is set up from the release, nothing is built on it:
+
+```sh
+sudo Ansekai/deploy/ship.sh --new root@203.0.113.30 -- --domain node.example.com --email you@example.com --region Asia --members ...
+```
+
+A server that installs releases can't build in place anymore, `push.sh` and a plain `install.sh` stop with a message.
+
+### Going back
+
+On one server, `ansekai-release rollback` goes back to the release before. For every server, give the release before a new sequence on the main and ship it like a new one:
+
+```sh
+ansekai-release announce                 # the release before, or name one: ansekai-release announce 20261208-101500
+sudo Ansekai/deploy/ship.sh root@...
+```
+
+The main keeps three releases. `touch /etc/ansekai/hold-release` keeps a server on its release while you look into it.
+
+### When the release key leaks
+
+The main was broken into, or its release key was copied. The root key is enough to take it back:
+
+1. Clean the main or set up a new one, then make a new release key there: `mv /etc/ansekai/release.key /etc/ansekai/release.key.old` and run `install.sh --release`, which makes one and stops.
+2. On your computer stop the old key and let the new one sign: `release-keys.sh sign release.pub --revoke <id of the old key>`. `release-keys.sh show` lists the ids.
+3. Give the list to the main with `ansekai-release keys`, run `install.sh --release` and ship it to every server.
+4. Turn the network key in the admin side (Network, Rotate), the old one was on the main too.
+5. Look at what ran on the servers while the key was out: `/var/lib/ansekai/release/manifest.json` names the release each one installed.
+
+From step 3 a server takes nothing the old key signed and no list older than the new one. If the root key leaks or is lost, every server needs a new `root.pub` by hand, keep it and its password safe.
+
 ## Payments
 
 Plans are sold through Paddle, which takes the cards, handles the taxes and sends the invoices. Without its settings payments stay off and the admin gives plans by hand. Paddle has two separate accounts: the sandbox, to try with test cards, and production, to sell. Do the steps below on each, both stay in the env file and the admin side switches between them.

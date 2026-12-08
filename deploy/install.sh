@@ -7,6 +7,11 @@
 #              [--panel-port 3000] [--docs-port 3001] [--server-port 4000] [--tls-port 4443] [--tcp-port 4001] [--udp-port 4002]
 #              [--no-firewall] [--take-ports] [--cloudflare --game-domain play.example.com | --no-cloudflare]
 #              [--members 203.0.113.20,198.51.100.7]
+#
+# Releases, so that one server builds and the others only install (see release.sh):
+#   install.sh --release                   on the main, from a clone: builds in a Debian 13 container, signs and installs the release
+#   install.sh --package <manifest>        on any server: installs a signed release, nothing is built; ship.sh runs it for you
+#   install.sh --build-only                inside the container of release.sh: builds the libraries, the server and the sites, nothing else
 
 set -euo pipefail
 
@@ -48,6 +53,8 @@ peer_port=4006                 # ANSEKAI_PEER_PORT of the server, TCP and QUIC
 [[ ! -f "$CONF" ]] || . "$CONF"
 
 take_ports=false               # Stop a web server that holds 80 and 443, only when asked, never remembered
+mode=source                    # source builds here, release builds once and installs the package, package installs one, build only builds
+manifest=""
 
 # The game ports of the last run, the firewall closes them when they move
 old_tls_port=$tls_port
@@ -182,12 +189,15 @@ while [[ $# -gt 0 ]]; do
         --game-domain) game_domain="$2"; shift 2 ;;
         --take-ports) take_ports=true; shift ;;
         --members) members="$2"; shift 2 ;;
+        --release) mode=release; shift ;;
+        --package) mode=package; manifest=$(readlink -f "$2"); shift 2 ;;
+        --build-only) mode=build; shift ;;
         *) fail "unknown option $1" ;;
     esac
 done
 
 [[ $EUID -eq 0 ]] || fail "run as root"
-[[ -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed the first time"
+[[ $mode == build || -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed the first time"
 # Cloudflare carries only HTTPS on 443: game ports, WebTransport and the calls of members need a name that isn't proxied
 ! $cloudflare || [[ -n "$game_domain" && "$game_domain" != "$domain" ]] || fail "--cloudflare needs --game-domain, a name of this server that Cloudflare doesn't proxy"
 
@@ -205,6 +215,13 @@ done
 [[ $(printf '%s\n' "$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port" | sort -u | wc -l) -eq 5 ]] || fail "the panel, the docs, the server, --tls-port and --tcp-port need a TCP port each"
 [[ "$udp_port" != "$tls_port" ]] || fail "--udp-port and --tls-port can't share a number, WebTransport is on UDP of the TLS port"
 
+# The release tools next to this script, the copy of the release about to be installed when ship.sh runs it
+RELEASE="$(dirname "$(readlink -f "$0")")/release.sh"
+
+# A server that installs releases has its code in a release folder, building in place would write into that release
+[[ $mode != source || ! -L "$SRC" ]] || fail "this server installs releases, update it with ship.sh from the main or install.sh --package"
+
+if [[ $mode != build ]]; then
 mkdir -p "$ETC"
 cat >"$CONF" <<EOF
 # The options of the last run of install.sh, the next run without options takes them
@@ -223,11 +240,12 @@ tcp_port=$tcp_port
 udp_port=$udp_port
 members=$members
 EOF
+fi
 
 # Run from a clone somewhere else, like a home folder: the code goes to SRC first, the services can't read a home folder
 here=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 
-if [[ "$here" != "$SRC" ]]; then
+if [[ $mode == source && "$here" != "$SRC" ]]; then
     command -v rsync >/dev/null || { apt-get update -q && apt-get install -y -q rsync; }
     mkdir -p "$SRC"
 
@@ -242,12 +260,18 @@ if [[ "$here" != "$SRC" ]]; then
             --exclude=tsconfig.tsbuildinfo "$here/$from/" "$SRC/$to/"
     done
 fi
-[[ -d "$SRC/Ansekai" && -d "$SRC/Tsunagi" && -d "$SRC/Kura" ]] || fail "$SRC needs Ansekai, Tsunagi and Kura, push.sh copies them"
-[[ -z "$docs" || -d "$SRC/Docs" ]] || fail "--docs needs the docs next to Ansekai, as Docs or Ansekai-Docs"
+if [[ $mode == source || $mode == build ]]; then
+    [[ -d "$SRC/Ansekai" && -d "$SRC/Tsunagi" && -d "$SRC/Kura" ]] || fail "$SRC needs Ansekai, Tsunagi and Kura, push.sh copies them"
+fi
+
+[[ $mode != source || -z "$docs" || -d "$SRC/Docs" ]] || fail "--docs needs the docs next to Ansekai, as Docs or Ansekai-Docs"
+[[ $mode != release || -z "$docs" || -d "$here/Docs" || -d "$here/Ansekai-Docs" ]] || fail "--docs needs the docs next to Ansekai, as Docs or Ansekai-Docs"
 
 # The ports before anything is built, a taken one would only show after the long builds
-check_ports
-check_own_ports
+if [[ $mode != build ]]; then
+    check_ports
+    check_own_ports
+fi
 
 # The machine
 . /etc/os-release
@@ -261,16 +285,23 @@ kernel=$(uname -r | cut -d. -f1-2)
 say "Packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg rsync xz-utils python3 \
-    libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev \
-    postgresql caddy
+case "$mode" in
+    # Only what builds, the container is thrown away after
+    build) apt-get install -y -q build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg xz-utils python3 \
+        libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev ;;
+    # Only what runs, the release brings what was built; the development packages pull the libraries the server links with
+    package | release) apt-get install -y -q curl ca-certificates gnupg rsync xz-utils python3 \
+        libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql caddy ;;
+    *) apt-get install -y -q build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg rsync xz-utils python3 \
+        libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql caddy ;;
+esac
 
 # Argon2 needs OpenSSL 3.2, QUIC of OpenSSL itself came in 3.5
 openssl_version=$(pkg-config --modversion openssl)
 [[ $(printf '%s\n3.5\n' "$openssl_version" | sort -V | head -1) == "3.5" ]] || fail "OpenSSL 3.5 or newer is needed, this is $openssl_version: use Debian 13 or Ubuntu 26.04"
 
 # apt.llvm.org has a new release of the distribution some months after it came out, until then its own clang builds
-if ! command -v "clang++-$CLANG" >/dev/null; then
+if [[ $mode == source || $mode == build ]] && ! command -v "clang++-$CLANG" >/dev/null; then
     if curl -fsI "https://apt.llvm.org/$codename/dists/llvm-toolchain-$codename-$CLANG/Release" >/dev/null; then
         curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/llvm.gpg
         echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$CLANG main" >/etc/apt/sources.list.d/llvm.list
@@ -283,6 +314,7 @@ if ! command -v "clang++-$CLANG" >/dev/null; then
     fi
 fi
 
+if [[ $mode == source || $mode == build ]]; then
 say "Libraries"
 mkdir -p "$DEPS" /opt/ansekai/downloads
 export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
@@ -323,6 +355,7 @@ build_library cassandra "$CASSANDRA" "https://codeload.github.com/datastax/cpp-d
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_CXX_FLAGS=-Wno-error -DCASS_BUILD_STATIC=OFF
 
 pkg-config --exists libngtcp2_crypto_ossl || fail "ngtcp2 was built without its OpenSSL backend"
+fi
 
 say "Node.js"
 case "$(uname -m)" in
@@ -347,6 +380,43 @@ fi
 export PATH="$NODE/bin:$PATH"
 echo "node $(node --version)"
 
+# The server and the sites, built here or in the container of release.sh; a site is built standalone, a release takes only what runs
+build_code() {
+    say "Server"
+    # The linker is named, a build folder of an earlier run would keep the one it named
+    cmake -S "$SRC/Ansekai/backend" -B "$SRC/Ansekai/backend/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER="clang-$CLANG" -DCMAKE_CXX_COMPILER="clang++-$CLANG" -DCMAKE_LINKER_TYPE=SYSTEM -DCMAKE_BUILD_RPATH="$DEPS/lib"
+    cmake --build "$SRC/Ansekai/backend/build" --target ansekai
+
+    say "Panel"
+    build_site "$SRC/Ansekai/frontend" "$ETC/panel.env"
+
+    if [[ -n "$docs" || ( $mode == build && -d "$SRC/Docs" ) ]]; then
+        say "Docs"
+        build_site "$SRC/Docs" "$ETC/docs.env"
+    fi
+}
+
+# Next.js reads its settings while it builds, a file that isn't there leaves the ones the container was given
+build_site() {
+    local folder=$1 settings=$2
+
+    (
+        cd "$folder"
+        set -a
+        # shellcheck source=/dev/null
+        [[ ! -f "$settings" ]] || . "$settings"
+        set +a
+        npm ci --no-audit --no-fund
+        npm run build
+    )
+}
+
+if [[ $mode == build ]]; then
+    build_code
+    exit 0
+fi
+
 say "Account and folders"
 id ansekai >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin ansekai
 mkdir -p "$DATA/storage" "$DATA/cache" "$DATA/backups" "$ETC/tls"
@@ -354,6 +424,17 @@ chown -R ansekai:ansekai "$DATA"
 chmod 750 "$DATA"
 chown root:ansekai "$ETC" "$ETC/tls"
 chmod 750 "$ETC" "$ETC/tls"
+
+if [[ $mode == release ]]; then
+    say "Release"
+    "$RELEASE" build "$here"
+    manifest=/opt/ansekai/releases/latest.json
+fi
+
+if [[ $mode == release || $mode == package ]]; then
+    say "Install the release"
+    "$RELEASE" apply "$manifest" --no-restart
+fi
 
 say "PostgreSQL"
 systemctl enable --now postgresql
@@ -397,13 +478,11 @@ set_env ANSEKAI_TCP_PORT "$tcp_port"
 set_env ANSEKAI_UDP_PORT "$udp_port"
 
 # The panel and the docs only know addresses, they are written again every time
-docs_url=${docs:+https://$docs}
 cat >"$ETC/panel.env" <<EOF
 PORT=$panel_port
 HOSTNAME=127.0.0.1
 ANSEKAI_BACKEND_URL=http://127.0.0.1:$server_port
 ANSEKAI_TRUST_PROXY=true
-NEXT_PUBLIC_DOCS_URL=$docs_url
 EOF
 cat >"$ETC/docs.env" <<EOF
 PORT=$docs_port
@@ -413,41 +492,18 @@ ANSEKAI_TRUST_PROXY=true
 ANSEKAI_SITE_URL=https://$domain
 EOF
 
-say "Server"
-# The linker is named, a build folder of an earlier run would keep the one it named
-cmake -S "$SRC/Ansekai/backend" -B "$SRC/Ansekai/backend/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_C_COMPILER="clang-$CLANG" -DCMAKE_CXX_COMPILER="clang++-$CLANG" -DCMAKE_LINKER_TYPE=SYSTEM -DCMAKE_BUILD_RPATH="$DEPS/lib"
-cmake --build "$SRC/Ansekai/backend/build" --target ansekai
+if [[ $mode == source ]]; then
+    build_code
 
-# Next.js reads its settings while it builds, NEXT_PUBLIC ones end up in the pages
-build_site() {
-    local folder=$1 settings=$2
-
-    (
-        cd "$folder"
-        set -a
-        . "$settings"
-        set +a
-        npm ci --no-audit --no-fund
-        npm run build
-    )
-}
-
-say "Panel"
-build_site "$SRC/Ansekai/frontend" "$ETC/panel.env"
-
-if [[ -n "$docs" ]]; then
-    say "Docs"
-    build_site "$SRC/Docs" "$ETC/docs.env"
+    # The pages write their own cache while they run
+    chown -R ansekai:ansekai "$SRC/Ansekai/frontend/.next"
+    [[ -z "$docs" ]] || chown -R ansekai:ansekai "$SRC/Docs/.next"
 fi
-
-# The pages write their own cache while they run
-chown -R ansekai:ansekai "$SRC/Ansekai/frontend/.next"
-[[ -z "$docs" ]] || chown -R ansekai:ansekai "$SRC/Docs/.next"
 
 say "Services"
 install -m 755 "$DEPLOY/scripts/sync-certs.sh" /usr/local/sbin/ansekai-sync-certs
 install -m 755 "$DEPLOY/scripts/backup.sh" /usr/local/sbin/ansekai-backup
+[[ ! -f "$DEPLOY/release.sh" ]] || install -m 755 "$DEPLOY/release.sh" /usr/local/sbin/ansekai-release
 echo "$domain" >"$ETC/domain"
 
 # The certificate of the game ports is the one of the name game clients reach them on
@@ -594,6 +650,16 @@ systemctl restart ansekai-backend
 systemctl restart ansekai-panel
 [[ -z "$docs" ]] || systemctl restart ansekai-docs
 systemctl start ansekai-certs.timer ansekai-backup.timer
+
+# A release that doesn't answer goes back to the one before, the server never stays down on a bad release
+if [[ $mode == release || $mode == package ]]; then
+    say "Health"
+    if ! "$RELEASE" health; then
+        "$RELEASE" rollback || true
+        fail "the new release didn't answer and the one before runs again, look at journalctl -u ansekai-backend"
+    fi
+    echo "the release answers"
+fi
 
 say "Done"
 cat <<EOF

@@ -1103,7 +1103,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
 
             {tab !== "setup" && <AdminEmailMissing words={words} adminPath={state.adminPath} />}
 
-            {tab === "docs" && <DocsEditor adminPath={state.adminPath} words={words.docsWords} language={settings.language} />}
+            {tab === "docs" && <DocsEditor adminPath={state.adminPath} docsUrl={settings.docsUrl} words={words.docsWords} language={settings.language} />}
             {tab === "pre-registrations" && <PreRegistrations adminPath={state.adminPath} words={words.preWords} language={settings.language} open={settings.preRegistration} />}
             {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}

@@ -4,6 +4,8 @@ import type { NextConfig } from "next";
 const backendUrl = process.env.ANSEKAI_BACKEND_URL ?? "http://127.0.0.1:4000";
 
 const nextConfig: NextConfig = {
+  // A release takes the standalone build, the server and only the packages it runs with
+  output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
   // Models and the pictures of the landing change rarely, a visitor who comes back doesn't fetch them again for a week

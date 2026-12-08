@@ -16,9 +16,6 @@ type DocSummary = { id: string; slug: string; title: string; section: string; po
 type Doc = DocSummary & { body: string };
 type View = "write" | "split" | "preview";
 
-// Where the docs site runs, the link of a page opens it there
-const docsUrl = (process.env.NEXT_PUBLIC_DOCS_URL ?? "http://localhost:3001").replace(/\/+$/, "");
-
 // The address of a new page follows its title until it is changed by hand
 function slugOf(title: string) {
   return title
@@ -58,7 +55,10 @@ function ArrowIcon({ down }: { down?: boolean }) {
 }
 
 // The pages of the docs, a page opens in an editor that takes the whole screen like the editor of a plugin
-export function DocsEditor({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
+// docsUrl is the address of the docs site from the settings of the site, the link of a page opens it there
+export function DocsEditor({ adminPath, docsUrl: given, words, language }: { adminPath: string; docsUrl: string; words: Words; language: Language }) {
+  const docsUrl = (given || "http://localhost:3001").replace(/\/+$/, "");
+
   const [docs, setDocs] = useState<DocSummary[] | null>(null);
   const [doc, setDoc] = useState<Doc | null>(null);
   const [changed, setChanged] = useState(false);
