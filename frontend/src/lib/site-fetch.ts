@@ -73,6 +73,8 @@ export type NetworkMember = {
   software: string;
   protocol: [number, number] | null;
   peerPort: number | null;
+  // A member that takes a new release: no new rooms, the rooms it has end by the deadline, in milliseconds
+  update: { deadline: number; rooms: number } | null;
 };
 
 export type PeerTransport = "http" | "tcp" | "quic";

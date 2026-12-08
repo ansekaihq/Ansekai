@@ -8,7 +8,12 @@
 #   release.sh apply <manifest> [--no-restart]                        on any server: install a release, the last one comes back if it fails
 #   release.sh rollback                                               on any server: back to the release before
 #   release.sh health                                                 on any server: whether the server and the panel answer
-#   release.sh update [--boot]                                        on a node: take the release of the network, from the main or a member
+#   release.sh update [--boot | --now]                                on a node: take the release of the network, from the main or a member
+#   release.sh install <manifest> [--now] [-- options of install.sh]  on any server: let its rooms end, then install the release; ship.sh runs it
+#   release.sh drain [hours] / undrain                                on any server: no new rooms and wait until its rooms ended, 24 hours at most
+#
+# A server that runs lets its rooms end before it installs: it takes no new rooms, empty ones close after ten minutes with their stop,
+# the rest at the deadline, which the admin can bring closer. --now installs at once, for a fix that can't wait; the rooms still run stop.
 #
 # Trust has two levels. The root key stays on the computer of the owner (release-keys.sh), it only signs the list of release keys.
 # The release key stays on the main and signs every manifest. A server only holds root.pub: it checks the list with it, then the
@@ -22,6 +27,7 @@ RELEASES=$ROOT/releases
 WORK=$ROOT/build             # The tree the container builds in, with its caches
 ETC=/etc/ansekai
 STATE=/var/lib/ansekai/release
+UPDATE=/var/lib/ansekai/update    # The server reads a request for an update here and tells how many rooms it has left
 CONF=$ETC/install.conf
 IMAGE=docker.io/library/debian:13
 
@@ -236,6 +242,71 @@ release_key() {
     fi
 }
 
+# Ask the server to take no new rooms and wait until its rooms ended: empty ones close after ten minutes, the rest at the deadline
+# A server that doesn't run, or runs a build from before updates, has nothing to wait for
+drain() {
+    local hours=${1:-24} waited=0 rooms at deadline now told=0
+    [[ $hours =~ ^[0-9]+$ ]] || fail "drain takes a number of hours"
+    systemctl is-active --quiet ansekai-backend || { echo "the server doesn't run, its rooms ended already"; return 0; }
+
+    mkdir -p "$UPDATE"
+    chown ansekai:ansekai "$UPDATE"
+
+    # An update that was asked before keeps its deadline, the admin may have brought it closer
+    if [[ ! -f $UPDATE/request.json ]]; then
+        printf '{"deadline": %s}\n' "$((($(date +%s) + hours * 3600) * 1000))" >"$UPDATE/request.json.part"
+        chown ansekai:ansekai "$UPDATE/request.json.part"
+        mv "$UPDATE/request.json.part" "$UPDATE/request.json"
+    fi
+
+    echo "the server takes no new rooms, its rooms end by $(date -d "@$(($(field "$UPDATE/request.json" deadline) / 1000))")"
+
+    while true; do
+        sleep 10
+        waited=$((waited + 10))
+
+        if [[ ! -f $UPDATE/status.json ]]; then
+            ((waited >= 30)) || continue
+            echo "the server doesn't tell its rooms, a build from before updates: it installs now"
+            return 0
+        fi
+
+        IFS=' ' read -r rooms at deadline < <(python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); print(s["rooms"], s["at"], s["deadline"])' "$UPDATE/status.json")
+        now=$(($(date +%s) * 1000))
+
+        ((now - at < 60000)) || { echo "the server stopped telling its rooms, it installs now"; return 0; }
+        # Homes hear in a few seconds that this server takes no rooms, one that opened a room just before must not be cut
+        ((rooms > 0 || waited < 30)) || { echo "no room is left"; return 0; }
+        # The server closes what is left at the deadline itself, this only waits for it a little
+        ((now < deadline + 120000)) || { echo "the deadline passed with $rooms rooms, it installs now"; return 0; }
+
+        if ((waited - told >= 300)); then
+            told=$waited
+            echo "$rooms rooms left, the last ones end by $(date -d "@$((deadline / 1000))" '+%F %T')"
+        fi
+    done
+}
+
+# The server takes rooms again, after the install or when it failed
+undrain() {
+    rm -f "$UPDATE/request.json"
+}
+
+# A server that runs: its rooms end, then the install.sh of the release itself, it may change the system too, with a health check
+install_release() {
+    local manifest=$1 now=$2 work
+    shift 2
+    verify "$manifest" >/dev/null
+    work=$(mktemp -d)
+    # Whatever happens the server takes rooms again, a failed install left the release it had
+    trap 'undrain' EXIT
+    tar -xzf "$(dirname "$manifest")/$(field "$manifest" package)" -C "$work" ./src/Ansekai/deploy
+
+    [[ $now == yes ]] || drain
+    bash "$work/src/Ansekai/deploy/install.sh" --package "$manifest" "$@"
+    rm -rf "$work"
+}
+
 # A manifest names a package and signs it; its sequence is one more than any before it
 sign_manifest() {
     local version=$1 package=$2 sequence manifest
@@ -369,7 +440,9 @@ EOF
 # A node takes the release of its network before it starts and when asked: the main first, members when the main doesn't answer,
 # the highest sequence of what they say; signatures decide what is installed, so it doesn't matter who gave it
 update() {
-    local boot=$1 settings key role name main source best="" best_sequence=-1 work answered=0
+    local boot=$1 now=$2 settings key role name main source best="" best_sequence=-1 work answered=0
+    # A server that starts has no rooms, a request for an update from before it stopped is over
+    [[ $boot != yes ]] || undrain
     [[ ! -f $ETC/hold-release ]] || { echo "$ETC/hold-release is there, this server keeps its release"; return 0; }
 
     settings=$(network "SELECT network_id, network_secret, role, node_name FROM site_settings LIMIT 1") || true
@@ -447,14 +520,11 @@ update() {
         # Before the services start: only the files, they start on them
         apply "$manifest" no
     else
-        # A running server: the install.sh of the release itself, for the system it may change too, then a health check
-        rm -rf "$work/deploy" && mkdir -p "$work/deploy"
-        tar -xzf "$RELEASES/$package" -C "$work/deploy" ./src/Ansekai/deploy
-        bash "$work/deploy/src/Ansekai/deploy/install.sh" --package "$manifest"
+        install_release "$manifest" "$now"
     fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,13p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,18p' "$0"; exit 2; }
 command=$1
 shift
 
@@ -466,6 +536,18 @@ case "$command" in
     apply) [[ $EUID -eq 0 ]] || fail "run as root"; apply "${1:?a manifest}" "$([[ ${2:-} == --no-restart ]] && echo no || echo yes)" ;;
     rollback) [[ $EUID -eq 0 ]] || fail "run as root"; rollback ;;
     health) health ;;
-    update) [[ $EUID -eq 0 ]] || fail "run as root"; update "$([[ ${1:-} == --boot ]] && echo yes || echo no)" ;;
+    update) [[ $EUID -eq 0 ]] || fail "run as root"; update "$([[ ${1:-} == --boot ]] && echo yes || echo no)" "$([[ ${1:-} == --now ]] && echo yes || echo no)" ;;
+    install)
+        [[ $EUID -eq 0 ]] || fail "run as root"
+        manifest=${1:?a manifest}
+        shift
+        now=no
+        [[ ${1:-} != --now ]] || { now=yes; shift; }
+        [[ ${1:-} != -- ]] || shift
+        install_release "$manifest" "$now" "$@"
+        ;;
+    # By hand, like before a reboot: the server stays without new rooms until undrain or its next start
+    drain) [[ $EUID -eq 0 ]] || fail "run as root"; drain "${1:-24}"; echo "no new rooms until release.sh undrain or the next start" ;;
+    undrain) [[ $EUID -eq 0 ]] || fail "run as root"; undrain ;;
     *) fail "unknown command $command" ;;
 esac

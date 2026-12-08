@@ -416,6 +416,8 @@ def start_node(index, wait=True, **values):
                    "ANSEKAI_PEER_PORT": str(port + 6),
                    "ANSEKAI_STORAGE_PATH": files.name,
                    "ANSEKAI_CACHE_PATH": f"{files.name}/cache",
+                   "ANSEKAI_UPDATE_PATH": f"{files.name}/update",
+                   "ANSEKAI_UPDATE_EMPTY": "2",
                    **values}
     process = subprocess.Popen([sys.argv[1]], env=environment)
     process.files = files

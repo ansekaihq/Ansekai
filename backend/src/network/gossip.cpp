@@ -3,6 +3,7 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/protocol.hpp"
+#include "ansekai/network/updating.hpp"
 #include "ansekai/site/site.hpp"
 
 #include "tsunagi/tsunagi.hpp"
@@ -87,6 +88,8 @@ namespace
         int oldest = 0;
         int newest = 0;
         uint16_t peer = 0;                                  // Where it takes calls of members over TCP and QUIC, as it told
+        int64_t update = 0;                                 // The deadline of its update, 0 when it isn't updating, as it told
+        int64_t rooms = 0;
     };
 
     // One fact about a member, the newest one wins
@@ -103,6 +106,8 @@ namespace
         int oldest = 0;
         int newest = 0;
         uint16_t peer = 0;            // And its port for calls of members
+        int64_t update = 0;           // And whether it updates, with the rooms it has left
+        int64_t rooms = 0;
     };
 
     struct Broadcast
@@ -255,6 +260,13 @@ namespace
         if (update.newest != 0)
         {
             value["v"] = {{"software", update.software}, {"oldest", update.oldest}, {"newest", update.newest}, {"peer", update.peer}};
+
+            // A member from before updates says nothing and reads past it
+            if (update.update != 0)
+            {
+                value["v"]["update"] = update.update;
+                value["v"]["rooms"] = update.rooms;
+            }
         }
 
         return value;
@@ -290,6 +302,8 @@ namespace
             update.oldest = build.contains("oldest") && build["oldest"].is_number_integer() ? build["oldest"].get<int>() : 0;
             update.newest = build.contains("newest") && build["newest"].is_number_integer() ? build["newest"].get<int>() : 0;
             update.peer = build.contains("peer") && build["peer"].is_number_unsigned() && build["peer"].get<uint64_t>() <= 65535 ? build["peer"].get<uint16_t>() : 0;
+            update.update = build.contains("update") && build["update"].is_number_integer() ? build["update"].get<int64_t>() : 0;
+            update.rooms = build.contains("rooms") && build["rooms"].is_number_integer() ? build["rooms"].get<int64_t>() : 0;
         }
 
         return update;
@@ -297,8 +311,10 @@ namespace
 
     Update self_update(const State &state, uint16_t port)
     {
+        auto updating = ansekai::network::updating::state();
+
         return {state.name,        state.role, state.region, port, Status::Alive, state.incarnation, state.certificate, ansekai::network::protocol::software(),
-                ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest, state.peer};
+                ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest, state.peer, updating.active ? updating.deadline : 0, updating.rooms};
     }
 
     // The host part of a name like n1.example.com, http://10.0.0.5:4000 or https://[::1]:4000
@@ -456,11 +472,13 @@ namespace
 
         for (const auto &[name, member] : state.members)
         {
-            health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest, member.peer};
+            health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest, member.peer, member.update, member.rooms};
         }
 
+        auto updating = ansekai::network::updating::state();
+
         health[state.name] = {"alive", now_ms(), ansekai::network::protocol::software(), ansekai::network::protocol::kOldest,
-                              ansekai::network::protocol::kNewest, state.peer};
+                              ansekai::network::protocol::kNewest, state.peer, updating.active ? updating.deadline : 0, updating.rooms};
 
         std::scoped_lock lock(shared_mutex);
 
@@ -601,6 +619,8 @@ namespace
             member.oldest = update.oldest;
             member.newest = update.newest;
             member.peer = update.peer;
+            member.update = update.update;
+            member.rooms = update.rooms;
         }
 
         if (!added)

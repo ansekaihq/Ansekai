@@ -9,7 +9,8 @@
 #              [--members 203.0.113.20,198.51.100.7]
 #
 # Releases, so that one server builds and the others only install (see release.sh):
-#   install.sh --release                   on the main, from a clone: builds in a Debian 13 container, signs and installs the release
+#   install.sh --release [--now]           on the main, from a clone: builds in a Debian 13 container, signs and installs the release;
+#                                          its rooms end first like on every server (see release.sh), --now installs at once
 #   install.sh --package <manifest>        on any server: installs a signed release, nothing is built; ship.sh runs it for you
 #   install.sh --build-only                inside the container of release.sh: builds the libraries, the server and the sites, nothing else
 
@@ -53,6 +54,7 @@ peer_port=4006                 # ANSEKAI_PEER_PORT of the server, TCP and QUIC
 [[ ! -f "$CONF" ]] || . "$CONF"
 
 take_ports=false               # Stop a web server that holds 80 and 443, only when asked, never remembered
+now=false                      # A release installs without letting the rooms end first, only when asked, never remembered
 mode=source                    # source builds here, release builds once and installs the package, package installs one, build only builds
 manifest=""
 
@@ -188,6 +190,7 @@ while [[ $# -gt 0 ]]; do
         --no-cloudflare) cloudflare=false; game_domain=""; shift ;;
         --game-domain) game_domain="$2"; shift 2 ;;
         --take-ports) take_ports=true; shift ;;
+        --now) now=true; shift ;;
         --members) members="$2"; shift 2 ;;
         --release) mode=release; shift ;;
         --package) mode=package; manifest=$(readlink -f "$2"); shift 2 ;;
@@ -432,6 +435,20 @@ if [[ $mode == release ]]; then
     say "Release"
     "$RELEASE" build "$here"
     manifest=/opt/ansekai/releases/latest.json
+
+    # The rooms of the main end before it installs like on any server, it takes rooms again whatever happens next
+    if [[ $now == false ]]; then
+        say "Rooms"
+        trap '"$RELEASE" undrain' EXIT
+        "$RELEASE" drain
+    fi
+fi
+
+# The system takes its updates now, the rooms ended and everything restarts after this anyway; nothing restarts on its own
+if [[ $mode != build ]]; then
+    say "Updates of the system"
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -y -q -o Dpkg::Options::=--force-confold upgrade
+    ! command -v /usr/local/sbin/ansekai-os-check >/dev/null || /usr/local/sbin/ansekai-os-check || true
 fi
 
 if [[ $mode == release || $mode == package ]]; then
@@ -548,16 +565,14 @@ done
 systemctl daemon-reload
 systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check
 
-# Security updates stay on, at night: an update of PostgreSQL or a library restarts the database and the server, in the morning that
-# was a minute of every game down at the busiest hour
-mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d
-cat >/etc/systemd/system/apt-daily-upgrade.timer.d/ansekai.conf <<EOF
-[Timer]
-OnCalendar=
-OnCalendar=*-*-* 03:00
-RandomizedDelaySec=30m
-EOF
+# Updates of the system go in with a release, after the rooms ended: unattended-upgrades restarted PostgreSQL and the server
+# under every game at once. apt-daily.timer still fetches the lists, ansekai-os-check counts the security updates that wait
+# and the server alerts the admins when one waits a week
+rm -f /etc/systemd/system/apt-daily-upgrade.timer.d/ansekai.conf
+systemctl disable --now apt-daily-upgrade.timer 2>/dev/null || true
+install -m 755 "$DEPLOY/scripts/os-check.sh" /usr/local/sbin/ansekai-os-check
 systemctl daemon-reload
+systemctl enable --now ansekai-os-check.timer
 command -v nft >/dev/null || apt-get install -y -q nftables
 systemctl restart ansekai-guard
 
@@ -685,7 +700,11 @@ Until the setup is done the site only answers this machine. From your computer:
 then open http://localhost:$panel_port, pick Main and keep the address of the admin side it shows.
 
 Game clients reach HTTPS and WebTransport on ${game_domain:-$domain}:$tls_port, TCP on $tcp_port and UDP on $udp_port.
-An update is: $0
+An update is: $(case $mode in
+    release) echo "git pull here, then $0 --release; the other servers: ship.sh" ;;
+    package) echo "ship.sh on the main, or ansekai-release update here" ;;
+    *) echo "$0" ;;
+esac)
 
 Signing in sends a code by mail: put the mail server in $ETC/ansekai.env, then
   systemctl restart ansekai-backend

@@ -10,6 +10,7 @@
 
 #include <array>
 #include <map>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -106,6 +107,12 @@ namespace ansekai::rooms
 
     // Rooms live in memory, the records of the ones that were open when this server stopped say so at start
     void forget_lost(db::Database &database);
+
+    // The rooms that run on this server now, the ones of games of other servers too
+    int64_t running();
+
+    // A server that stops ends its rooms first: each runs stop of its code and tells its home, for at most this long
+    void stop_all(std::chrono::milliseconds at_most);
 
     // Where a player connects to a room: the ticket, and the address of the server of the room when it isn't this one
     struct Entry

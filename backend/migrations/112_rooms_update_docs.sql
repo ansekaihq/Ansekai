@@ -1,0 +1,5 @@
+-- A server that updates lets its rooms end with stop, and a stop of the server runs it too; only a server that dies skips it
+UPDATE docs SET body = replace(body,
+    E'A server also ends its rooms when it restarts for an update or maintenance, or when it dies. Its rooms end at once then and `stop` can''t run.\n',
+    E'A server that takes a new release lets its rooms end first. It opens no new rooms: matching sends players to another server of the region, or to the next region the game picked; a game that picked only that region waits, and opening a room answers `region_updating` until the server is back. An empty room closes after ten minutes and the rest by a deadline of a day at most. These rooms run `stop`, and their players get `room.closed` with the reason `update`.\n\nA server that stops for maintenance runs `stop` of every room before it goes, for a few seconds at most, with the reason `the server stopped`. Only a server that dies ends its rooms at once, without `stop`.\n')
+WHERE slug = 'rooms';

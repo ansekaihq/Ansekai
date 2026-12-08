@@ -701,7 +701,7 @@ namespace
         return code == "template_not_found" || code == "player_not_found" ? 404
                : code == "too_many_rooms" || code == "region_not_allowed" || code == "players_cant_open" ? 403
                : code == "template_not_published" ? 409
-               : code == "region_unavailable" ? 503
+               : code == "region_unavailable" || code == "region_updating" ? 503
                : 400;
     }
 
@@ -976,7 +976,8 @@ namespace
 
         for (json region : ansekai::rooms::network::regions(database))
         {
-            if (std::ranges::find(allowed, region.value("name", std::string())) != allowed.end() && region.value("healthy", 0) > 0)
+            // A region whose servers all update is left out, the SDK pings the rest and takes the nearest of them
+            if (std::ranges::find(allowed, region.value("name", std::string())) != allowed.end() && region.value("open", 0) > 0)
             {
                 regions.push_back({{"name", region["name"]}, {"probe", region["probe"]}});
             }

@@ -5,6 +5,8 @@ A Discord and a Telegram of the tests answer on ALERTS_PORT and keep every messa
 
 import http.server
 import json
+import os
+import tempfile
 import threading
 import time
 
@@ -12,6 +14,7 @@ from harness import *  # noqa: F401,F403
 
 ALERTS_PORT = 4109
 TOKEN = "123456789:AAtestTOKENtestTOKENtestTOKENtest123"
+OS_UPDATES = os.path.join(tempfile.mkdtemp(), "os-updates.json")  # What ansekai-os-check would count on the main
 received = []
 
 
@@ -36,7 +39,7 @@ def start_receiver():
 
 
 def environment():
-    return {"ANSEKAI_TELEGRAM_API": f"http://127.0.0.1:{ALERTS_PORT}/telegram", "ANSEKAI_ALERTS_EVERY": "2"}
+    return {"ANSEKAI_TELEGRAM_API": f"http://127.0.0.1:{ALERTS_PORT}/telegram", "ANSEKAI_ALERTS_EVERY": "2", "ANSEKAI_OS_UPDATES": OS_UPDATES}
 
 
 def waited(channel, words, seconds=30):
@@ -78,6 +81,19 @@ def test_alerts(admin, path):
     telegram = waited("telegram", "Test")
     check(telegram is not None and telegram["chat"] == "-100123" and waited("discord", "Test") is not None, "both got it")
     check(mail_to("new@ansekai.test", "alert", seconds=15) is not None, "and the admin by email")
+
+    # Security updates of the system go in with releases, one that waits a week is a problem until a release installs it
+    def counted(security, days):
+        with open(OS_UPDATES, "w") as file:
+            json.dump({"security": security, "since": int(time.time()) - days * 86400 if security else 0}, file)
+
+    counted(3, 6)
+    time.sleep(5)
+    check(not any("security updates wait" in message["text"] for message in received), "updates that wait less than a week are fine")
+    counted(3, 8)
+    check(waited("discord", "Problem: 3 security updates wait on") is not None, f"a week is told, got {[message['text'] for message in received]}")
+    counted(0, 0)
+    check(waited("discord", "Resolved: 3 security updates wait on") is not None, "and the release that installed them")
 
     # A node that stops is down until it comes back, the admins hear both
     status, _, text = call("GET", "/api/admin/network", cookie=admin, extra=head)

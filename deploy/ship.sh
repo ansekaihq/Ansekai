@@ -2,9 +2,13 @@
 # Sends the last release of the main to other servers and installs it there, one server first and then the rest in waves
 # Run on the main as root, it needs SSH as root to every server, or as a user with sudo like admin on AWS; nothing is built on them
 #
-#   ship.sh [--wave 5] root@203.0.113.20 root@203.0.113.21 ...        update servers that already run Ansekai
+#   ship.sh [--wave 5] [--now] root@203.0.113.20 root@203.0.113.21 ...  update servers that already run Ansekai
 #   ship.sh --new root@203.0.113.30 -- --domain node.example.com --email you@example.com [other options of install.sh]
-#                                                                     set up a new server from the release, in minutes
+#                                                                       set up a new server from the release, in minutes
+#
+# A server lets its rooms end before it installs: no new rooms, empty ones close after ten minutes, the rest by a deadline of
+# 24 hours that the admin can bring closer on the network page. --now installs at once, for a fix that can't wait.
+# The install runs on the server by itself, a lost SSH doesn't stop it.
 #
 # The first server is a canary: if it doesn't answer after the update it went back to its release and nothing else is touched.
 # A wave that has a server failing stops the ones after it. A server that was off gets the release when it is shipped to again.
@@ -13,11 +17,13 @@ set -euo pipefail
 
 RELEASES=/opt/ansekai/releases
 ETC=/etc/ansekai
+UPDATE=/var/lib/ansekai/update
 
 fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 wave=5
 new=false
+now=""
 servers=()
 options=()
 
@@ -25,13 +31,14 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --wave) wave="$2"; shift 2 ;;
         --new) new=true; shift ;;
+        --now) now=--now; shift ;;
         --) shift; options=("$@"); break ;;
         -*) fail "unknown option $1" ;;
         *) servers+=("$1"); shift ;;
     esac
 done
 
-[[ ${#servers[@]} -gt 0 ]] || { sed -n '2,10p' "$0"; exit 2; }
+[[ ${#servers[@]} -gt 0 ]] || { sed -n '2,14p' "$0"; exit 2; }
 [[ $wave =~ ^[1-9][0-9]*$ ]] || fail "--wave takes a number of servers"
 ! $new || [[ ${#servers[@]} -eq 1 && ${#options[@]} -gt 0 ]] || fail "--new sets up one server and needs the options of install.sh after --"
 $new || [[ ${#options[@]} -eq 0 ]] || fail "options of install.sh only go with --new, an update takes the ones the server remembers"
@@ -44,7 +51,7 @@ package=$RELEASES/$(python3 -c 'import json, sys; print(json.load(open(sys.argv[
 echo "release $(basename "$package" .tar.gz), $(du -h "$package" | cut -f1), to ${#servers[@]} servers"
 logs=$(mktemp -d)
 
-# One server: copy the release and its keys, then run the install.sh of the release itself, so the tools match what they install
+# One server: copy the release and its keys, then the release.sh of the release itself installs it, so the tools match what they install
 # A user other than root, like admin on AWS, copies into /tmp and installs with sudo; every step needs the one before it
 ship() {
     local server=$1 log=$logs/${1//[^a-zA-Z0-9.]/_}.log sudo="" given="" stage=/tmp/ansekai-ship
@@ -56,9 +63,10 @@ ship() {
     manifest_name=$(basename "$manifest")
 
     # A server seen for the first time is trusted like root.pub is: once, over SSH
-    local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new)
+    local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
 
     # The names in the heredoc are of this server and filled in here on purpose
+    # The install runs as a unit of systemd: it waits for the rooms for hours, a lost SSH must not stop it halfway
     # shellcheck disable=SC2087
     {
         # A run before this one unpacked there as root, the user only makes the folder again so that scp can write into it
@@ -67,15 +75,48 @@ ship() {
             ssh "${ssh_options[@]}" "$server" "$sudo bash -s" <<EOF
 set -euo pipefail
 trap 'rm -rf $stage' EXIT
-mkdir -p $RELEASES $ETC
+! systemctl is-active --quiet ansekai-ship || { echo "an install runs there already, ship again later to watch it"; exit 1; }
+mkdir -p $RELEASES $ETC $UPDATE
 mv $stage/$name $stage/$manifest_name $stage/$manifest_name.sig $RELEASES/
 install -m 644 $stage/release-keys.json $stage/release-keys.json.sig $ETC/
 # root.pub is given once; after that only the root key can change what a server trusts
 test -f $ETC/root.pub || install -m 644 $stage/root.pub $ETC/root.pub
-tar -xzf $RELEASES/$name -C $stage ./src/Ansekai/deploy
-bash $stage/src/Ansekai/deploy/install.sh --package $RELEASES/$manifest_name $given
+rm -rf $RELEASES/.ship && mkdir -p $RELEASES/.ship
+tar -xzf $RELEASES/$name -C $RELEASES/.ship ./src/Ansekai/deploy
+echo "bash $RELEASES/.ship/src/Ansekai/deploy/release.sh install $RELEASES/$manifest_name $now -- $given" >$UPDATE/ship.run
+rm -f $UPDATE/ship.exit $UPDATE/ship.log
+systemctl reset-failed ansekai-ship 2>/dev/null || true
+systemd-run --unit=ansekai-ship --collect --quiet bash -c "bash $UPDATE/ship.run >$UPDATE/ship.log 2>&1; echo \\\$? >$UPDATE/ship.exit"
 EOF
-    } >"$log" 2>&1
+    } >"$log" 2>&1 || return 1
+
+    # Watch it: the rooms left now and then, the end with the exit of the install
+    local answer code rooms lost=0 told=0 started=$SECONDS
+
+    while true; do
+        sleep 15
+
+        if ! answer=$(ssh "${ssh_options[@]}" "$server" "$sudo cat $UPDATE/ship.exit 2>/dev/null || echo running; $sudo cat $UPDATE/status.json 2>/dev/null || true" 2>>"$log"); then
+            lost=$((lost + 1))
+            ((lost < 20)) || { echo "  $server: no answer over SSH for five minutes, the install goes on there: ship again to watch it" >&2; return 1; }
+            continue
+        fi
+
+        lost=0
+        code=$(head -1 <<<"$answer")
+
+        if [[ $code != running ]]; then
+            ssh "${ssh_options[@]}" "$server" "$sudo cat $UPDATE/ship.log" >>"$log" 2>&1 || true
+            [[ $code == 0 ]]
+            return
+        fi
+
+        if ((SECONDS - told >= 300)); then
+            told=$SECONDS
+            rooms=$(sed -n '2p' <<<"$answer" | python3 -c 'import json, sys; print(json.loads(sys.stdin.read() or "{}").get("rooms", "?"))' 2>/dev/null || echo "?")
+            echo "  $server: waiting for its rooms, $rooms left after $(((SECONDS - started) / 60)) minutes"
+        fi
+    done
 }
 
 failed=()

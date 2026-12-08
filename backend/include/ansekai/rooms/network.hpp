@@ -44,6 +44,9 @@ namespace ansekai::rooms::network
     // Beats, lost rooms and matching on the current thread until the stop
     void run(std::stop_token stop);
 
+    // Send the beats now, a server that stops tells the homes of its rooms that they ended
+    void send_beats_now();
+
     // Add the routes that members call on each other for rooms
     void add_routes(http::Router &router);
 } // namespace ansekai::rooms::network

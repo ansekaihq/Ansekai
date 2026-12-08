@@ -44,6 +44,7 @@ using Clock = std::chrono::steady_clock;
 constexpr std::chrono::seconds kSendEvery(5);
 constexpr std::chrono::minutes kRemindEvery(30); // A problem that holds is told again this often
 constexpr double kDiskFull = 0.85;
+constexpr int64_t kSecurityWaits = 7 * 24 * 3600; // A security update of the system that waited this long for a release is a problem
 constexpr double kDiskBroken = 0.95; // The health of the server fails above this
 constexpr uint64_t kFailedRequests = 10;  // 5xx in half a minute that make a problem, when they are 5 % of the requests or more
 constexpr uint64_t kSlowRequests = 15;    // Requests over a second in half a minute
@@ -78,6 +79,7 @@ namespace
     std::chrono::seconds check_every(30); // The tests look every few seconds
     std::vector<std::filesystem::path> folders;
     std::filesystem::path marker;
+    std::filesystem::path os_updates; // What ansekai-os-check counted: the security updates that wait and since when
 
     std::string server_name()
     {
@@ -331,6 +333,23 @@ namespace
             {
                 ansekai::site::alerts::clear(key);
             }
+        }
+
+        // Updates of the system go in with releases, a server that gets none keeps its holes
+        std::ifstream counted(os_updates);
+        json waiting = counted ? json::parse(counted, nullptr, false) : json();
+        int64_t security = waiting.is_object() ? waiting.value("security", int64_t(0)) : 0;
+        int64_t since = waiting.is_object() ? waiting.value("since", int64_t(0)) : 0;
+        int64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+
+        if (security > 0 && since > 0 && now - since >= kSecurityWaits)
+        {
+            ansekai::site::alerts::raise("security updates", std::to_string(security) + " security updates wait on " + self,
+                                         "The oldest waits " + std::to_string((now - since) / 86400) + " days, a release installs them: install.sh --release and ship.sh");
+        }
+        else
+        {
+            ansekai::site::alerts::clear("security updates");
         }
 
         if (database_answers())
@@ -592,6 +611,7 @@ void ansekai::site::alerts::configure(const core::Config &config)
     }
 
     marker = (folders.empty() ? std::filesystem::path(".") : folders.front()) / ".running";
+    os_updates = config.os_updates_path;
 
     if (const char *api = std::getenv("ANSEKAI_TELEGRAM_API"); api != nullptr && *api != '\0')
     {

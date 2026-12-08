@@ -23,6 +23,7 @@
 #include "ansekai/network/releases.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
+#include "ansekai/network/updating.hpp"
 #include "ansekai/oauth/oauth.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
@@ -60,6 +61,7 @@ using ansekai::http::Response;
 
 constexpr std::chrono::seconds kTickPeriod(5);
 constexpr int kLastWriteTries = 4; // The writes at the stop, each a second apart
+constexpr std::chrono::seconds kRoomsStopFor(20); // systemd waits 90 seconds for a stop, the last writes come after the rooms
 
 // A build with a sanitizer has it, a normal build leaves it out
 extern "C" int __lsan_do_recoverable_leak_check() __attribute__((weak));
@@ -91,6 +93,7 @@ int main()
 
         ansekai::core::Config config = ansekai::core::load_config();
         ansekai::network::protocol::read_release(config.release_state_path);
+        ansekai::network::updating::configure(config);
 
         // Must run before any thread touches curl
         curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -342,6 +345,7 @@ int main()
                     ansekai::plugins::run_due_jobs();
                     ansekai::loops::meter_memory();
                     ansekai::rooms::meter_memory();
+                    ansekai::network::updating::refresh(ansekai::rooms::running());
                     write_waiting();
                     ansekai::storage::sweep(ansekai::db::thread_connection());
                     ansekai::cache::sweep();
@@ -373,6 +377,10 @@ int main()
 
             sigwait(&stop_signals, &received);
             std::cerr << "stopping on " << (received == SIGTERM ? "SIGTERM" : "SIGINT") << std::endl;
+
+            // Rooms end like they would on their own: their code saves what it holds in stop, the homes hear that they ended
+            ansekai::rooms::stop_all(kRoomsStopFor);
+            ansekai::rooms::network::send_beats_now();
 
             ticker_thread.request_stop();
             ticker_thread.join();

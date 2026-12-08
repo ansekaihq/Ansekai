@@ -6,6 +6,7 @@
 #include "ansekai/data/data.hpp"
 #include "ansekai/link/sessions.hpp"
 #include "ansekai/logs/logs.hpp"
+#include "ansekai/network/updating.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/plugins/history.hpp"
@@ -1218,6 +1219,12 @@ namespace
                 {
                     reason = "empty";
                 }
+                else if (auto updating = ansekai::network::updating::state(); updating.active &&
+                         (wall_seconds() * 1000 >= static_cast<double>(updating.deadline) || Clock::now() - room->empty_since >= ansekai::network::updating::empty_close()))
+                {
+                    // The server takes a new release: an empty room ends after a while, the rest at the deadline
+                    reason = "update";
+                }
             }
 
             if (!reason.empty())
@@ -1341,6 +1348,56 @@ namespace
         return std::pair(rest.substr(0, split), rest.substr(split + 1));
     }
 
+    // The server of a region that opens a room now: this one when it is of the region, a member of it otherwise
+    std::optional<std::string> server_in(Database &database, const std::string &region)
+    {
+        auto settings = ansekai::site::settings();
+
+        if (region == settings->region && !ansekai::network::updating::state().active)
+        {
+            return settings->node_name;
+        }
+
+        return ansekai::rooms::network::pick(database, region);
+    }
+
+    // Where a room runs and in which region: a region whose servers all update hands it to the next region the game picked,
+    // never to one it didn't pick; a region that is down keeps its players waiting like before
+    std::expected<std::pair<std::string, std::string>, std::string> place(Database &database, const std::vector<std::string> &regions, const std::string &region)
+    {
+        if (auto server = server_in(database, region))
+        {
+            return std::pair(*server, region);
+        }
+
+        bool updating = false;
+
+        for (const json &listed : ansekai::rooms::network::regions(database))
+        {
+            updating = updating || (listed.value("name", std::string()) == region && listed.value("healthy", 0) > 0 && listed.value("open", 0) == 0);
+        }
+
+        if (!updating)
+        {
+            return std::unexpected("region_unavailable");
+        }
+
+        for (const std::string &other : regions)
+        {
+            if (other == region)
+            {
+                continue;
+            }
+
+            if (auto server = server_in(database, other))
+            {
+                return std::pair(*server, other);
+            }
+        }
+
+        return std::unexpected("region_updating");
+    }
+
 } // namespace
 
 /**
@@ -1429,19 +1486,15 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     }
 
     // The room runs here when the region is the one of this server, on a server of that region otherwise
-    std::string node = settings->node_name;
+    auto placed = place(database, regions, region);
 
-    if (region != settings->region)
+    if (!placed)
     {
-        auto member = ansekai::rooms::network::pick(database, region);
-
-        if (!member)
-        {
-            return std::unexpected("region_unavailable");
-        }
-
-        node = *member;
+        return std::unexpected(placed.error());
     }
+
+    std::string node = placed->first;
+    region = placed->second;
 
     int version = std::stoi(*row[1]);
     auto bytecode = node == settings->node_name ? compiled(database, *row[0], version) : std::make_shared<const std::string>();
@@ -1856,6 +1909,46 @@ void ansekai::rooms::forget_lost(Database &database)
 {
     database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server stopped', players = 0 WHERE open AND node = $1",
                    {ansekai::site::settings()->node_name});
+}
+
+/**
+ * The rooms that run here
+ */
+int64_t ansekai::rooms::running()
+{
+    return static_cast<int64_t>(host().all().size());
+}
+
+/**
+ * End every room before the server stops
+ */
+void ansekai::rooms::stop_all(std::chrono::milliseconds at_most)
+{
+    auto rooms = host().all();
+
+    for (const auto &room : rooms)
+    {
+        std::scoped_lock lock(room->mutex);
+
+        if (!room->closing)
+        {
+            room->closing = true;
+            room->close_reason = "the server stopped";
+        }
+    }
+
+    // The rooms end on their own threads like any close, stop runs there with its usual budget
+    auto until = Clock::now() + at_most;
+
+    while (!host().all().empty() && Clock::now() < until)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+
+    if (!rooms.empty())
+    {
+        std::cerr << "rooms ended for the stop: " << rooms.size() - host().all().size() << " of " << rooms.size() << std::endl;
+    }
 }
 
 /**

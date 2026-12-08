@@ -1,0 +1,7 @@
+[Unit]
+Description=Count the security updates that wait for a release
+After=apt-daily.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ansekai-os-check

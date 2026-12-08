@@ -6,6 +6,7 @@
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/peers.hpp"
+#include "ansekai/network/updating.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/plugins/vm.hpp"
 #include "ansekai/realtime/routes.hpp"
@@ -804,6 +805,12 @@ std::optional<std::string> ansekai::rooms::network::pick(Database &database, con
         int64_t count = std::stoll(*row[1]);
         std::string status = found != health.end() ? found->second.status : "";
 
+        // A member that updates lets its rooms end and takes no new ones
+        if (found != health.end() && found->second.update != 0)
+        {
+            continue;
+        }
+
         if (status == "alive" && (!best || count < fewest))
         {
             best = *row[0];
@@ -832,12 +839,16 @@ json ansekai::rooms::network::regions(Database &database)
         auto found = health.find(*row[0]);
         bool self = *row[0] == settings->node_name;
         bool healthy = self || (found != health.end() && found->second.status == "alive");
+        // A healthy server that updates still runs its rooms but opens no new ones
+        bool open = healthy && (self ? !ansekai::network::updating::state().active : found->second.update == 0);
         json &region = regions[*row[1]];
 
         if (region.is_null())
         {
-            region = {{"name", *row[1]}, {"servers", 0}, {"healthy", 0}, {"probe", nullptr}};
+            region = {{"name", *row[1]}, {"servers", 0}, {"healthy", 0}, {"open", 0}, {"probe", nullptr}};
         }
+
+        region["open"] = region["open"].get<int>() + (open ? 1 : 0);
 
         region["servers"] = region["servers"].get<int>() + 1;
         region["healthy"] = region["healthy"].get<int>() + (healthy ? 1 : 0);
@@ -852,7 +863,7 @@ json ansekai::rooms::network::regions(Database &database)
     // A server outside of a network still has its own region, even one without a name
     if (!regions.contains(settings->region))
     {
-        regions[settings->region] = {{"name", settings->region}, {"servers", 1}, {"healthy", 1}, {"probe", ""}};
+        regions[settings->region] = {{"name", settings->region}, {"servers", 1}, {"healthy", 1}, {"open", ansekai::network::updating::state().active ? 0 : 1}, {"probe", ""}};
     }
 
     json list = json::array();
@@ -863,6 +874,14 @@ json ansekai::rooms::network::regions(Database &database)
     }
 
     return list;
+}
+
+/**
+ * Send the beats now
+ */
+void ansekai::rooms::network::send_beats_now()
+{
+    send_beats();
 }
 
 /**

@@ -43,6 +43,9 @@ namespace ansekai::core
         std::string releases_path;     // The packages of releases this server has, members take them from here
         std::string release_state_path; // What release.sh installed here: its manifest and the sequences it saw
         std::string release_keys_path;  // The list of release keys, signed with the root key
+        std::string update_path;        // release.sh asks for an update here and this server tells how many rooms are left
+        int update_empty_seconds;       // An empty room of a server that updates closes after this, ten minutes, the tests make it shorter
+        std::string os_updates_path;    // ansekai-os-check counts the security updates of the system that wait here
         std::string metrics_token;  // A Prometheus on another machine sends it as a bearer token to /metrics, empty lets only this machine in
         std::string region; // Where this server is, a new game picks a region and stays on a server of it
         bool insecure_network; // Lets members talk over plain HTTP, only for a machine of a developer

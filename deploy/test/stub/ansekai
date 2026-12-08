@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+# A stand-in for the server in the test of the deploy: it answers health, keeps systemd's watchdog fed and plays the part of
+# an update like the real one: with a request it counts its rooms down and writes the status release.sh waits for
+import http.server, json, os, socket, threading, time
+
+PORT = int(os.environ.get("ANSEKAI_PORT", "4000"))
+UPDATE = os.environ.get("ANSEKAI_UPDATE_PATH", "/var/lib/ansekai/update")
+ROOMS = int(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rooms")).read()) if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rooms")) else 0
+HEALTHY = not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "broken"))
+
+
+def notify(message):
+    path = os.environ.get("NOTIFY_SOCKET")
+
+    if path:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.sendto(message.encode(), "\0" + path[1:] if path.startswith("@") else path)
+
+
+def update_loop():
+    rooms, active = ROOMS, False
+
+    while True:
+        notify("WATCHDOG=1")
+        request = os.path.join(UPDATE, "request.json")
+
+        if os.path.exists(request):
+            deadline = json.load(open(request))["deadline"]
+            rooms = 0 if time.time() * 1000 >= deadline else rooms
+            # A room ends every ten seconds, like players leaving
+            rooms = max(0, rooms - 1) if active and int(time.time()) % 10 == 0 else rooms
+            active = True
+            with open(os.path.join(UPDATE, "status.json.part"), "w") as file:
+                json.dump({"rooms": rooms, "deadline": deadline, "at": int(time.time() * 1000)}, file)
+            os.replace(os.path.join(UPDATE, "status.json.part"), os.path.join(UPDATE, "status.json"))
+        elif active:
+            active = False
+            try:
+                os.remove(os.path.join(UPDATE, "status.json"))
+            except FileNotFoundError:
+                pass
+
+        time.sleep(1)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if HEALTHY else 500)
+        self.end_headers()
+        self.wfile.write(b'{"ok":true}')
+
+    def log_message(self, *args):
+        pass
+
+
+if HEALTHY:
+    threading.Thread(target=update_loop, daemon=True).start()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    notify("READY=1")
+    print(f"stub listening on {PORT}, {ROOMS} rooms", flush=True)
+    server.serve_forever()
+else:
+    # A broken release: it never answers, the health check sends the server back
+    print("stub of a broken release", flush=True)
+    while True:
+        notify("WATCHDOG=1")
+        time.sleep(5)

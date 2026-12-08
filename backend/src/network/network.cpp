@@ -6,6 +6,7 @@
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
+#include "ansekai/network/updating.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
@@ -449,8 +450,11 @@ namespace
         json members = members_json(ansekai::db::thread_connection());
 
         // This server answers, so it is alive, then what gossip heard now, a member it hasn't heard of yet waits as unknown
+        auto updating = ansekai::network::updating::state();
+
         health[settings->node_name] = {"alive", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(),
-                                       ansekai::network::protocol::software(), ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest};
+                                       ansekai::network::protocol::software(), ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest, 0,
+                                       updating.active ? updating.deadline : 0, updating.rooms};
 
         for (auto &member : members)
         {
@@ -461,6 +465,8 @@ namespace
             member["software"] = found != health.end() ? found->second.software : "";
             member["protocol"] = found != health.end() && found->second.newest != 0 ? json::array({found->second.oldest, found->second.newest}) : json(nullptr);
             member["peerPort"] = found != health.end() && found->second.peer != 0 ? json(found->second.peer) : json(nullptr);
+            // A member that updates takes no new rooms, its rooms end by the deadline and then it installs
+            member["update"] = found != health.end() && found->second.update != 0 ? json{{"deadline", found->second.update}, {"rooms", found->second.rooms}} : json(nullptr);
             member.erase("gossipPort");
             member.erase("certificate");
         }
@@ -644,6 +650,30 @@ namespace
         return {.body = "{}"};
     }
 
+    // The main moves the deadline of the update of this node, the admin asked for it
+    Response node_update(const Request &request)
+    {
+        auto ticket = ansekai::network::homes::read_ticket(request);
+        json body = json::parse(request.body, nullptr, false);
+
+        if (ansekai::site::settings()->role != "node" || !ticket || ticket->user != "-" || ticket->game != "-")
+        {
+            return error_response(404, "not_found");
+        }
+
+        if (!body.is_object() || !body.contains("deadline") || !body["deadline"].is_number_integer())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        if (!ansekai::network::updating::set_deadline(body["deadline"].get<int64_t>()))
+        {
+            return error_response(409, "not_updating");
+        }
+
+        return {.body = "{}"};
+    }
+
     // A member asks the main for the key of gossip, it proves who it is with the secret it got when it joined
     Response member_key(const Request &request)
     {
@@ -680,6 +710,45 @@ namespace
     }
 
     // The admin takes a member out: its name is never admitted again and everyone else gets a new key of gossip
+    // The admin ends the update of a server sooner: its rooms close at the new deadline, now ends them at once
+    Response admin_update(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+        std::string name = body.is_object() ? text_field(body, "name") : "";
+
+        if (name.empty() || !body.contains("deadline") || !body["deadline"].is_number_integer())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        int64_t deadline = body["deadline"].get<int64_t>();
+
+        if (name == ansekai::site::settings()->node_name)
+        {
+            return ansekai::network::updating::set_deadline(deadline) ? Response{.body = "{}"} : error_response(409, "not_updating");
+        }
+
+        if (ansekai::db::thread_connection().query("SELECT 1 FROM network_members WHERE name = $1", {name}).empty())
+        {
+            return error_response(404, "member_not_found");
+        }
+
+        auto answer = ansekai::network::homes::call_member(name, "POST", "/api/network/update", json{{"deadline", deadline}}.dump(), "application/json",
+                                                           ansekai::network::homes::ticket("-", "-", name, std::chrono::seconds(60)));
+
+        if (!answer)
+        {
+            return error_response(502, "member_unreachable");
+        }
+
+        return answer->status == 200 ? Response{.body = "{}"} : error_response(answer->status == 409 ? 409 : 502, answer->status == 409 ? "not_updating" : "member_failed");
+    }
+
     Response admin_remove(const Request &request)
     {
         if (!ansekai::site::admin_of(request))
@@ -1133,6 +1202,8 @@ void ansekai::network::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/network/key", [](const Request &request) { return member_key(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/rekey", [](const Request &request) { return node_rekey(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/remove", [](const Request &request) { return admin_remove(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/update", [](const Request &request) { return admin_update(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/network/update", [](const Request &request) { return node_update(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/network", [](const Request &request) { return admin_network(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/rotate", [](const Request &request) { return admin_rotate(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/transport", [](const Request &request) { return admin_transport(request); }, RouteMode::Blocking);

@@ -306,7 +306,26 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState<"saving" | "failed" | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ kind: "remove"; name: string } | { kind: "rotate" } | null>(null);
+  const [asking, setAsking] = useState<{ kind: "remove"; name: string } | { kind: "rotate" } | { kind: "end"; name: string } | null>(null);
+
+  // The rooms of a server that updates end sooner, the deadline only moves closer
+  async function endUpdate(name: string, deadline: number) {
+    setAsking(null);
+
+    try {
+      const response = await fetch("/api/admin/network/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
+        body: JSON.stringify({ name, deadline }),
+      });
+
+      if (!response.ok) {
+        setNote(words.failed);
+      }
+    } catch {
+      setNote(words.failed);
+    }
+  }
 
   // A node taken out never comes back under its name, the others get a new key of gossip that it never sees
   async function remove(name: string) {
@@ -459,12 +478,29 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
                   {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
                 </small>
                 {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
+                {member.update && (
+                  <small className={styles.updating}>
+                    {words.updating
+                      .replace("{rooms}", String(member.update.rooms))
+                      .replace("{time}", new Date(member.update.deadline).toLocaleString(language, { dateStyle: "short", timeStyle: "short" }))}
+                  </small>
+                )}
               </div>
               <span className={styles.badges}>
                 <span className={styles.health} data-status={member.status}>
                   {words.statuses[member.status] ?? member.status}
                 </span>
                 <span className={member.role === "main" ? styles.roleMain : styles.roleNode}>{words.roles[member.role] ?? member.role}</span>
+                {member.update && member.update.deadline > now + 3600000 && (
+                  <button className={styles.removeMember} type="button" onClick={() => void endUpdate(member.name, now + 3600000)}>
+                    {words.endHour}
+                  </button>
+                )}
+                {member.update && (
+                  <button className={styles.removeMember} type="button" onClick={() => setAsking({ kind: "end", name: member.name })}>
+                    {words.endNow}
+                  </button>
+                )}
                 {member.name !== network.name && (
                   <button className={styles.removeMember} type="button" onClick={() => setAsking({ kind: "remove", name: member.name })}>
                     {words.remove}
@@ -478,13 +514,13 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
 
       {asking && (
         <ConfirmDialog
-          title={asking.kind === "remove" ? words.removeTitle : words.rotateTitle}
-          subject={asking.kind === "remove" ? asking.name : undefined}
-          text={asking.kind === "remove" ? words.removeText : words.rotateText}
-          action={asking.kind === "remove" ? words.remove : words.rotate}
+          title={asking.kind === "remove" ? words.removeTitle : asking.kind === "end" ? words.endNowTitle : words.rotateTitle}
+          subject={asking.kind === "rotate" ? undefined : asking.name}
+          text={asking.kind === "remove" ? words.removeText : asking.kind === "end" ? words.endNowText : words.rotateText}
+          action={asking.kind === "remove" ? words.remove : asking.kind === "end" ? words.endNow : words.rotate}
           cancel={words.cancel}
           onClose={() => setAsking(null)}
-          onConfirm={() => void (asking.kind === "remove" ? remove(asking.name) : rotate())}
+          onConfirm={() => void (asking.kind === "remove" ? remove(asking.name) : asking.kind === "end" ? endUpdate(asking.name, Date.now()) : rotate())}
         />
       )}
     </>

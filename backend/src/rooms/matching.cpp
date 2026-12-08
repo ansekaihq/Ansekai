@@ -224,8 +224,8 @@ void ansekai::rooms::matching::run(Database &database)
             continue;
         }
 
-        // A server that didn't answer or a full plan can change soon, the players keep their places until they give up
-        if (opened.error() == "region_unavailable" || opened.error() == "too_many_rooms")
+        // A server that didn't answer, a region that updates or a full plan can change soon, the players keep their places until they give up
+        if (opened.error() == "region_unavailable" || opened.error() == "region_updating" || opened.error() == "too_many_rooms")
         {
             std::scoped_lock lock(mutex);
             auto &line = lines[group.key];

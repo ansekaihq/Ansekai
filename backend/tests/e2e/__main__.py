@@ -246,7 +246,7 @@ def main():
     # The releases the main gives its members, the test of releases writes them
     releases = tempfile.TemporaryDirectory()
     environment.update({"ANSEKAI_RELEASES_PATH": releases.name, "ANSEKAI_RELEASE_STATE": f"{releases.name}/state",
-                        "ANSEKAI_RELEASE_KEYS": f"{releases.name}/release-keys.json"})
+                        "ANSEKAI_RELEASE_KEYS": f"{releases.name}/release-keys.json", "ANSEKAI_UPDATE_PATH": f"{releases.name}/update"})
 
     certificate = tempfile.TemporaryDirectory()
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",

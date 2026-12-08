@@ -17,6 +17,8 @@ namespace ansekai::network::gossip
         int oldest = 0;            // The formats it reads, 0 until it said so
         int newest = 0;
         uint16_t peer = 0;         // Its port for calls of members over TCP and QUIC, 0 until it said so
+        int64_t update = 0;        // The deadline of the update it is in, 0 when it isn't updating: it takes no new rooms
+        int64_t rooms = 0;         // The rooms it still runs while it updates
     };
 
     // Watch the members on the current thread, it waits until this server is in a network

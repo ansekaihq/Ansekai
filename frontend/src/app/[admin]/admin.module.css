@@ -389,6 +389,12 @@
   margin-top: 0;
 }
 
+/* A member that takes a new release, its rooms end before it installs */
+.updating {
+  color: var(--brand);
+  font-weight: 600;
+}
+
 .removeMember {
   padding: 0.25rem 0.7rem;
   border: 0;

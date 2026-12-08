@@ -127,6 +127,7 @@ def test_network(admin, path):
         test_quotas(admin, node_url, homes)
         test_delete_games(admin, node_url)
         node = test_holds(admin, path, node, node_url)
+        node = test_updates(admin, path, node, node_url)
 
         # The node remembers what it is after a restart
         stop_node(node)
@@ -284,6 +285,130 @@ def test_network(admin, path):
     check(status == 201 and json.loads(text)["game"].get("home", MAIN_NAME) in (MAIN_NAME, ""), f"a new game stays on a server that answers, got {status} {text}")
     status, _, text = call("GET", f"/api/game?id={json.loads(text)['game']['id']}", cookie=owner)
     check(status == 200, f"and opens, got {status} {text}")
+
+
+def test_updates(admin, path, node, node_url):
+    # A node that takes a new release opens no new rooms, lets its rooms end with stop and installs once they are gone
+    owner = new_account("rooms.update@example.com")
+    check(give_plan(owner, "live") == 200, "plan for updates")
+    game_id = json.loads(create_game(owner, "Update Rooms")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for updates")
+    node_port = int(node_url.rsplit(":", 1)[1])
+    folder = f"{node.files.name}/update"
+    head = {"X-Ansekai-Admin": path}
+    session = json.loads(call("POST", "/api/players/register", {"email": "update.alice@example.com", "password": "a good password"}, extra=key)[2])
+    alice = {**key, "Authorization": f"Bearer {session['token']}"}
+
+    def panel(route, body):
+        status, _, text = call("POST", f"/api/game/rooms/{route}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    def read(name):
+        status, _, text = call("POST", "/api/realtime/get", {"path": name}, extra=key)
+        return json.loads(text)["node"]["value"] if status == 200 else None
+
+    def wait_for(condition, what, seconds=10):
+        ending = time.time() + seconds
+
+        while time.time() < ending:
+            if condition():
+                return
+
+            time.sleep(0.2)
+
+        check(False, what)
+
+    def reason(room):
+        return main_sql(f"SELECT coalesce(close_reason, '') FROM rooms WHERE id = '{room}'")
+
+    def member():
+        members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra=head)[2])["members"]
+        return next(item for item in members if item["name"] == node_url)
+
+    def ask(deadline):
+        os.makedirs(folder, exist_ok=True)
+
+        with open(f"{folder}/request.json", "w") as file:
+            json.dump({"deadline": deadline}, file)
+
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "upd", "tickRate": 16, "playersOpen": True, "source": """
+-- stop runs when the room ends for any reason, the data it keeps goes to the home
+ansekai.stop(function(ctx)
+  local seen = ansekai.realtime.get("upd/stopped") or 0
+  ansekai.realtime.set("upd/stopped", seen + 1)
+end)
+"""}, cookie=owner)
+    check(status == 201, f"a template for updates, got {status} {text}")
+    status, body = panel("templates/publish", {"templateId": json.loads(text)["id"]})
+    check(status == 200, f"it publishes, got {status} {body}")
+    check(panel("regions", {"regions": ["Europe", "Default"]})[1]["active"] == ["Europe", "Default"], "the game picks Europe first and Default after it")
+
+    # Two rooms on the node: one stays empty, one has a player in it
+    empty = panel("open", {"template": "upd", "region": "Europe"})[1]["id"]
+    busy = panel("open", {"template": "upd", "region": "Europe"})[1]["id"]
+    body = json.loads(call("POST", "/api/rooms/join", {"room": busy}, extra=alice)[2])
+    sock = Socket(None, port=node_port, ticket=body["ticket"])
+    check(sock.status == 101, "a player reaches the busy room")
+    sock.socket.sendall(sock.frame(1, json.dumps({"id": 1, "type": "hello", "data": None}).encode()))
+    said = sock.read_text()
+
+    while "event" in said:
+        sock.events.append(said)
+        said = sock.read_text()
+
+    check(said["reply"]["body"]["players"] == [session["player"]["id"]], f"and is in it, got {said}")
+    check(member()["update"] is None, "the node isn't updating yet")
+    check(call("POST", "/api/admin/network/update", {"name": node_url, "deadline": 0}, cookie=admin, extra=head)[0] == 409, "nothing to move on a node that doesn't update")
+
+    # release.sh asks for an update: gossip tells the main, the SDK stops seeing the region and new rooms go to the next one the game picked
+    ask(int(time.time() * 1000) + 600_000)
+    wait_for(lambda: member()["update"] is not None, "gossip tells the main that the node updates")
+    wait_for(lambda: json.load(open(f"{folder}/status.json")).get("rooms") == 2 if os.path.exists(f"{folder}/status.json") else False, "the node tells release.sh its rooms")
+    regions = json.loads(call("POST", "/api/rooms/regions", {}, extra=alice)[2])
+    check([region["name"] for region in regions["regions"]] == ["Default"], f"the SDK only pings the regions that take rooms, got {regions}")
+    status, body = panel("open", {"template": "upd", "region": "Europe"})
+    check(status == 201 and main_sql(f"SELECT region || ' ' || node FROM rooms WHERE id = '{body['id']}'") == f"Default {MAIN_NAME}",
+          f"a new room of Europe goes to the next region of the game, got {status} {body}")
+    check(panel("close", {"roomId": body["id"]})[0] == 200, "it closes")
+
+    # A game that picked only Europe waits instead of going somewhere its owner didn't pick
+    check(panel("regions", {"regions": ["Europe"]})[1]["active"] == ["Europe"], "the game keeps only Europe")
+    status, body = panel("open", {"template": "upd", "region": "Europe"})
+    check(status == 503 and body["error"] == "region_updating", f"no room in a region the game didn't pick, got {status} {body}")
+
+    # The empty room ends after a while with stop, the room with a player goes on
+    wait_for(lambda: reason(empty) == "update", "the empty room ends for the update")
+    wait_for(lambda: (read("upd/stopped") or 0) >= 1, "its stop ran and its data reached the home")
+    check(reason(busy) == "", "the room with a player goes on")
+
+    # The admin ends the update now: the last room closes, its player hears why
+    status, _, text = call("POST", "/api/admin/network/update", {"name": node_url, "deadline": int(time.time() * 1000)}, cookie=admin, extra=head)
+    check(status == 200, f"the admin moves the deadline, got {status} {text}")
+    closed = sock.wait_event()
+
+    while closed["event"] != "room.closed":
+        closed = sock.wait_event()
+
+    check(closed["reason"] == "update", f"the player hears that the server updates, got {closed}")
+    wait_for(lambda: reason(busy) == "update", "the last room ends")
+    wait_for(lambda: json.load(open(f"{folder}/status.json")).get("rooms") == 0, "release.sh sees that no room is left")
+
+    # release.sh installed and took the request back, the node takes rooms again
+    os.remove(f"{folder}/request.json")
+    wait_for(lambda: member()["update"] is None, "the node takes rooms again")
+    check(not os.path.exists(f"{folder}/status.json"), "and its status is gone")
+    status, body = panel("open", {"template": "upd", "region": "Europe"})
+    check(status == 201 and main_sql(f"SELECT node FROM rooms WHERE id = '{body['id']}'") == node_url, f"rooms of Europe run on the node again, got {status} {body}")
+
+    # A server that stops ends its rooms like they would end: stop runs and the home hears it at once, not after the room is lost
+    stopped = read("upd/stopped")
+    stop_node(node)
+    check(reason(body["id"]) == "the server stopped", f"the home hears that the room ended, got {reason(body['id'])}")
+    wait_for(lambda: read("upd/stopped") == stopped + 1, "its stop ran before the server went")
+    node, _ = start_node_again(node, 0)
+
+    return node
 
 
 def test_peer_transports(admin, path, node_url, remote_game):

@@ -1,0 +1,9 @@
+[Unit]
+Description=Count the security updates that wait, every few hours
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target
