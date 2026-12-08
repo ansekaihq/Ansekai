@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+# A stand-in for the main in the test of the deploy: it gives its newest release and the packages like the server does, for the key of the network
+import http.server, json, os, urllib.parse
+
+RELEASES = "/opt/ansekai/releases"
+KEYS = "/etc/ansekai/release-keys.json"
+KEY = "ansekai-net:test:secret"
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+
+        if self.headers.get("X-Ansekai-Network-Key") != KEY:
+            return self.answer(403, b"{}")
+
+        if url.path == "/api/network/release":
+            manifest = os.path.realpath(f"{RELEASES}/latest.json")
+            return self.answer(200, json.dumps({"manifest": open(manifest).read(), "signature": open(f"{manifest}.sig", "rb").read().hex(),
+                                                "keys": open(KEYS).read(), "keysSignature": open(f"{KEYS}.sig", "rb").read().hex()}).encode())
+
+        if url.path == "/api/network/release/package":
+            name = os.path.basename(urllib.parse.parse_qs(url.query).get("name", [""])[0])
+
+            if name and os.path.exists(f"{RELEASES}/{name}"):
+                return self.answer(200, open(f"{RELEASES}/{name}", "rb").read())
+
+        self.answer(404, b"{}")
+
+    def answer(self, status, body):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

@@ -25,6 +25,7 @@ import { AdminAlerts } from "./admin-alerts";
 import { AdminMetrics } from "./admin-metrics";
 import { AdminSecurity } from "./admin-security";
 import { AdminPayments } from "./admin-payments";
+import { AdminRollout } from "./admin-rollout";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
 import { AdminPathContext, GamePicker } from "./game-picker";
@@ -511,6 +512,8 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
           ))}
         </ul>
       </section>
+
+      <AdminRollout words={words} adminPath={adminPath} language={language} />
 
       {asking && (
         <ConfirmDialog

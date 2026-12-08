@@ -44,7 +44,8 @@ if $purge && ! $yes; then
 fi
 
 say "Services"
-for unit in ansekai-backend.service ansekai-panel.service ansekai-docs.service ansekai-guard.service ansekai-certs.timer ansekai-backup.timer ansekai-certs.service ansekai-backup.service; do
+for unit in ansekai-backend.service ansekai-panel.service ansekai-docs.service ansekai-guard.service ansekai-certs.timer ansekai-backup.timer ansekai-certs.service ansekai-backup.service \
+    ansekai-release-check.service ansekai-release-take.path ansekai-release-take.service ansekai-os-check.timer ansekai-os-check.service; do
     systemctl disable --now "$unit" 2>/dev/null || true
     rm -f "/etc/systemd/system/$unit"
 done

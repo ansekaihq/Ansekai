@@ -100,10 +100,17 @@ On the main, after `git pull` in the clone:
 
 ```sh
 sudo Ansekai/deploy/install.sh --release
-sudo Ansekai/deploy/ship.sh root@203.0.113.20 root@203.0.113.21 ...
 ```
 
-`install.sh --release` builds, signs and installs the release on the main first. `ship.sh` sends it to the others: one server first, then the rest five at a time (`--wave` changes that). A server that doesn't answer after its update goes back to the release before by itself, and ship.sh stops there.
+`install.sh --release` builds, signs and installs the release on the main first. Then the main takes it to the nodes by itself, a rollout: the node with the fewest games first, the canary, and once it ran the release for 30 minutes the rest five at a time. The network page of the admin shows every node of the rollout, pauses it, changes both numbers, tries a failed node again or skips one. A node that doesn't answer after its update goes back to the release before by itself, and the rollout stops there until the admin decides. A newer release replaces a rollout that still goes on, a node that waits for its rooms takes the newest once they ended.
+
+The main asks a node with a call, the node writes `/var/lib/ansekai/update/take.json`, and `ansekai-release-take.path` runs `ansekai-release take` as root: the server itself can't install anything. Its log is `/var/lib/ansekai/update/take.log`.
+
+A node on a build from before rollouts (before 1.2.0) has no route for it and fails with "a build from before rollouts": take the release there once with ship.sh, from the main, one server first and then the rest five at a time:
+
+```sh
+sudo Ansekai/deploy/ship.sh root@203.0.113.20 root@203.0.113.21 ...
+```
 
 A server lets its rooms end before it installs, so no player is cut off. It takes no new rooms and tells the network: matching sends players to another server of the region, or to the next region the game picked, never to one it didn't pick. Its empty rooms close after ten minutes, the rest by a deadline of 24 hours, and each runs its `stop`. The network page of the admin shows how many rooms are left and ends them in an hour or now. Then the release installs and the server takes rooms again, also when the install failed.
 
@@ -123,11 +130,10 @@ A server that installs releases can't build in place anymore, `push.sh` and a pl
 
 ### Going back
 
-On one server, `ansekai-release rollback` goes back to the release before. For every server, give the release before a new sequence on the main and ship it like a new one:
+On one server, `ansekai-release rollback` goes back to the release before. For every server, give the release before a new sequence on the main, it goes out in a rollout like a new one:
 
 ```sh
 ansekai-release announce                 # the release before, or name one: ansekai-release announce 20261208-101500
-sudo Ansekai/deploy/ship.sh root@...
 ```
 
 The main keeps three releases. `touch /etc/ansekai/hold-release` keeps a server on its release while you look into it.
@@ -287,6 +293,8 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `ansekai-backup.timer` | The nightly copy of the database |
 | `ansekai-guard` | The limits for one address, an nftables table of its own beside the firewall |
 | `apt-daily-upgrade.timer` | Off: updates of the system go in with a release, after the rooms ended, instead of restarting PostgreSQL and the server under the games |
+| `ansekai-release-check` | Takes the release of the network before the server starts, on a node |
+| `ansekai-release-take.path` | Takes a release when the rollout of the main asks, on a node |
 | `ansekai-os-check.timer` | Counts the security updates that wait, every six hours; one that waits a week is an alert to the admins, a release installs it |
 
 Logs: `journalctl -u ansekai-backend -f`.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Ansekai takes the release of its network, its rooms end first
+# Not part of the server: the install restarts it, and this must go on through that
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ansekai-release take
+# The rooms may take a day to end, the deadline of the drain ends it before this
+TimeoutStartSec=infinity

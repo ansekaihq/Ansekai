@@ -91,6 +91,7 @@ ansekai::core::Config ansekai::core::load_config()
     config.update_path = env_or("ANSEKAI_UPDATE_PATH", "/var/lib/ansekai/update");
     config.update_empty_seconds = std::max(1, std::stoi(env_or("ANSEKAI_UPDATE_EMPTY", "600")));
     config.os_updates_path = env_or("ANSEKAI_OS_UPDATES", "/var/lib/ansekai/os-updates.json");
+    config.rollout_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_ROLLOUT_CHECK", "15")));
     config.metrics_token = env_or("ANSEKAI_METRICS_TOKEN", "");
     config.peer_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_PEER_PORT", "4006")));
     config.webtransport_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_WEBTRANSPORT_PORT", std::to_string(config.tls_port).c_str())));

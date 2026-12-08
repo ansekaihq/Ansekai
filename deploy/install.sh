@@ -425,7 +425,7 @@ fi
 
 say "Account and folders"
 id ansekai >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin ansekai
-mkdir -p "$DATA/storage" "$DATA/cache" "$DATA/backups" "$ETC/tls"
+mkdir -p "$DATA/storage" "$DATA/cache" "$DATA/backups" "$DATA/update" "$ETC/tls"
 chown -R ansekai:ansekai "$DATA"
 chmod 750 "$DATA"
 chown root:ansekai "$ETC" "$ETC/tls"
@@ -564,6 +564,8 @@ done
 
 systemctl daemon-reload
 systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check
+# The rollout of the main asks a node for its release through a file, a unit of root takes it
+systemctl enable --now ansekai-release-take.path
 
 # Updates of the system go in with a release, after the rooms ended: unattended-upgrades restarted PostgreSQL and the server
 # under every game at once. apt-daily.timer still fetches the lists, ansekai-os-check counts the security updates that wait

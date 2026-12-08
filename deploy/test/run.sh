@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The deploy on real machines in small: two Debian 13 containers with systemd, a main and a node, SSH between them as a user with sudo
 # like admin on AWS. The server and the panel are stand-ins (stub/), everything else is the real release.sh, ship.sh and install.sh:
-# a new server from nothing, an update that waits for its rooms, --now, a broken release that goes back, a restart, and a second run.
+# a new server from nothing, an update that waits for its rooms, --now, a broken release that goes back, a restart, a second run, and a rollout.
 #
 #   deploy/test/run.sh          needs docker on this machine and the internet for apt and Node.js; the containers stay for a look, keep=no removes them
 
@@ -126,6 +126,34 @@ release 20260101-000005 0
 on main 'bash /opt/deploy/ship.sh admin@node' || fail "an update failed"
 on main 'bash /opt/deploy/ship.sh admin@node' || fail "shipping the same release again failed"
 [[ $(current) == releases/20260101-000005 ]] || fail "the node runs $(current)"
+
+say "A rollout of the main: the node takes the newest release once its rooms ended"
+# The node knows its network like the server keeps it, the stand-in of the main gives the release like the server does
+on node "runuser -u postgres -- psql -q -d ansekai -c \"CREATE TABLE site_settings (network_id TEXT, network_secret TEXT, role TEXT, node_name TEXT);
+INSERT INTO site_settings VALUES ('test', 'secret', 'node', 'node.test');
+CREATE TABLE network_members (name TEXT, role TEXT, last_seen TIMESTAMPTZ DEFAULT now());
+INSERT INTO network_members (name, role) VALUES ('http://main:8080', 'main');\""
+docker exec -d main python3 /opt/deploy/test/stub/main.py
+# The restart checks the release of the network before the server starts, there is nothing newer yet
+on node 'echo 2 >/opt/ansekai/current/src/Ansekai/backend/build/rooms && systemctl restart ansekai-backend'
+release 20260101-000006 0
+# What the server writes when the main asks, ansekai-release-take.path starts the take as root
+on node 'echo "{\"sequence\": 6, \"id\": 77}" >/var/lib/ansekai/update/take.json'
+for _ in $(seq 1 30); do on node 'grep -q draining /var/lib/ansekai/update/take-state.json 2>/dev/null' && break; sleep 1; done
+on node 'grep -q draining /var/lib/ansekai/update/take-state.json' || fail "the take didn't start: $(on node 'cat /var/lib/ansekai/update/take-state.json; journalctl -u ansekai-release-take -n 20' 2>&1)"
+# A newer release comes out while the rooms end, the node takes that one
+release 20260101-000007 0
+
+# Not by the time: install.sh waits for Caddy three minutes on every run
+for _ in $(seq 1 120); do on node 'grep -qE "\"(done|failed)\"" /var/lib/ansekai/update/take-state.json' && break; sleep 5; done
+state=$(on node 'cat /var/lib/ansekai/update/take-state.json')
+python3 -c 'import json, sys; s = json.loads(sys.argv[1]); sys.exit(0 if s["id"] == 77 and s["state"] == "done" and s["sequence"] == 7 else 1)' "$state" || {
+    on node 'tail -20 /var/lib/ansekai/update/take.log' || true
+    fail "the take didn't install the newest release: $state"
+}
+[[ $(current) == releases/20260101-000007 ]] || fail "the node runs $(current)"
+on node 'grep -q "no room is left" /var/lib/ansekai/update/take.log' || fail "the take didn't wait for the rooms"
+on node 'test ! -e /var/lib/ansekai/update/request.json -a ! -e /var/lib/ansekai/update/take.json' || fail "the node still takes no rooms after the take"
 
 printf '\n\033[32mok\033[0m, the deploy works on Debian 13 with systemd and sudo\n'
 [[ ${keep:-yes} == yes ]] || docker rm -f main node >/dev/null

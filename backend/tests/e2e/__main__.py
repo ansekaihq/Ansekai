@@ -125,6 +125,7 @@ PLAN = [
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
     Step(network, network.test_releases, needs="admin"),
+    Step(network, network.test_rollouts, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
     Step(alerts, alerts.test_watchdog),
     Step(security, security.test_second_factor, needs="admin"),
@@ -246,7 +247,8 @@ def main():
     # The releases the main gives its members, the test of releases writes them
     releases = tempfile.TemporaryDirectory()
     environment.update({"ANSEKAI_RELEASES_PATH": releases.name, "ANSEKAI_RELEASE_STATE": f"{releases.name}/state",
-                        "ANSEKAI_RELEASE_KEYS": f"{releases.name}/release-keys.json", "ANSEKAI_UPDATE_PATH": f"{releases.name}/update"})
+                        "ANSEKAI_RELEASE_KEYS": f"{releases.name}/release-keys.json", "ANSEKAI_UPDATE_PATH": f"{releases.name}/update",
+                        "ANSEKAI_ROLLOUT_CHECK": "1"})
 
     certificate = tempfile.TemporaryDirectory()
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",

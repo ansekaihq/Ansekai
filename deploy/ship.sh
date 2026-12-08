@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Sends the last release of the main to other servers and installs it there, one server first and then the rest in waves
+# Since 1.2.0 the main takes a release to its nodes by itself in a rollout: this is for a new server, and once for a node on a build from before it
 # Run on the main as root, it needs SSH as root to every server, or as a user with sudo like admin on AWS; nothing is built on them
 #
 #   ship.sh [--wave 5] [--now] root@203.0.113.20 root@203.0.113.21 ...  update servers that already run Ansekai
@@ -38,7 +39,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-[[ ${#servers[@]} -gt 0 ]] || { sed -n '2,14p' "$0"; exit 2; }
+[[ ${#servers[@]} -gt 0 ]] || { sed -n '2,15p' "$0"; exit 2; }
 [[ $wave =~ ^[1-9][0-9]*$ ]] || fail "--wave takes a number of servers"
 ! $new || [[ ${#servers[@]} -eq 1 && ${#options[@]} -gt 0 ]] || fail "--new sets up one server and needs the options of install.sh after --"
 $new || [[ ${#options[@]} -eq 0 ]] || fail "options of install.sh only go with --new, an update takes the ones the server remembers"

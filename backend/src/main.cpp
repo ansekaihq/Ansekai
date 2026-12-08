@@ -21,6 +21,7 @@
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/releases.hpp"
+#include "ansekai/network/rollouts.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/network/updating.hpp"
@@ -145,6 +146,7 @@ int main()
         ansekai::site::add_observe_routes(server.router());
         ansekai::network::add_routes(server.router(), config);
         ansekai::network::releases::add_routes(server.router(), config);
+        ansekai::network::rollouts::add_routes(server.router());
         ansekai::network::homes::add_routes(server.router());
 
         // The panel of the main reaches games on other servers through their homes
@@ -286,6 +288,9 @@ int main()
 
         // The main finishes games whose home didn't answer at once
         std::jthread network_jobs([](std::stop_token stop) { ansekai::network::homes::run(stop); });
+
+        // The main takes every release it signs to its nodes
+        std::jthread rollouts_thread([&config](std::stop_token stop) { ansekai::network::rollouts::run(stop, config); });
 
         // Members of the network watch each other, a server that isn't in one yet waits inside
         std::jthread gossip_thread([&config]

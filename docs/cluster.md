@@ -213,6 +213,8 @@ A change of a format takes **two releases**:
 
 Update the nodes first and the main last: the main is the one that starts sending a new ticket or certificate.
 
+A release goes out in a **rollout** from the main (`network/rollouts.cpp`). The main signs it, installs it on itself and opens a rollout with every node: the node with the fewest games first, the canary, then the rest a few at a time once the canary ran it for a while (5 and 30 minutes, the admin changes both). The main asks a node with `POST /api/network/release/take`, the node writes a file, and a unit of root takes the newest release of the network once its rooms ended. A node is done when gossip shows it on the release, however it got there, so one that was off and took it on its own start counts too. A node that fails stops the rollout until the admin tries it again or skips it; a newer release replaces the rollout. Two builds run side by side for days this way, which is why migrations only add.
+
 ScyllaDB is shared, two builds read and write the same tables. A change there follows the same rule: add a column that both read, stop using the old one, drop it only when no server uses it.
 
 ## Order of work

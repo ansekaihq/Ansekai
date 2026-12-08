@@ -2,7 +2,9 @@
 
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/http/stream.hpp"
+#include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
+#include "ansekai/site/site.hpp"
 
 #include "tsunagi/tsunagi.hpp"
 
@@ -164,6 +166,73 @@ namespace
 
         return std::make_shared<Package>(context, path, size);
     }
+
+    // Only the main asks a node to take a release, with a ticket of its own
+    bool from_main(const Request &request)
+    {
+        auto ticket = ansekai::network::homes::read_ticket(request);
+
+        return ansekai::site::settings()->role == "node" && ticket && ticket->user == "-" && ticket->game == "-";
+    }
+
+    // The rollout of the main asks for its release: the file starts ansekai-release take as root, which takes the newest release of the network
+    // The server itself can't install anything, at most it makes a node take a release that is signed already
+    Response take(const Request &request, const ansekai::core::Config &config)
+    {
+        if (!from_main(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!body.is_object() || !body.contains("sequence") || !body["sequence"].is_number_integer() || !body.contains("id") || !body["id"].is_number_integer())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        std::filesystem::path folder = config.update_path;
+        std::filesystem::path part = folder / "take.json.part";
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+
+        {
+            std::ofstream file(part, std::ios::trunc);
+            file << json{{"sequence", body["sequence"]}, {"id", body["id"]}}.dump();
+
+            if (!file)
+            {
+                return error_response(500, "not_written");
+            }
+        }
+
+        std::filesystem::rename(part, folder / "take.json", error);
+
+        return error ? error_response(500, "not_written") : Response{.body = "{}"};
+    }
+
+    // What ansekai-release take did last: its state, the release it took and the line it ended with
+    Response take_state(const Request &request, const ansekai::core::Config &config)
+    {
+        if (!from_main(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto text = file_text(std::filesystem::path(config.update_path) / "take-state.json");
+        json state = text ? json::parse(*text, nullptr, false) : json::object();
+        std::error_code error;
+
+        if (!state.is_object())
+        {
+            state = json::object();
+        }
+
+        // Asked and not started yet, the unit of systemd starts it in a moment
+        state["asked"] = std::filesystem::exists(std::filesystem::path(config.update_path) / "take.json", error);
+
+        return {.body = state.dump()};
+    }
 } // namespace
 
 /**
@@ -172,5 +241,7 @@ namespace
 void ansekai::network::releases::add_routes(http::Router &router, const core::Config &config)
 {
     router.add("GET", "/api/network/release", [&config](const Request &request) { return release(request, config); }, http::RouteMode::Blocking);
+    router.add("POST", "/api/network/release/take", [&config](const Request &request) { return take(request, config); }, http::RouteMode::Blocking);
+    router.add("GET", "/api/network/release/take", [&config](const Request &request) { return take_state(request, config); }, http::RouteMode::Blocking);
     router.add_stream("GET", "/api/network/release/package", [&config](const Request &request, uint64_t, StreamContext context) { return package(request, context, config); });
 }

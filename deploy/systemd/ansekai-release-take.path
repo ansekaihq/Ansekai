@@ -1,0 +1,10 @@
+[Unit]
+Description=Ansekai takes a release when the rollout of the main asks for it
+# The server writes take.json when the main asks, it runs as ansekai and can't install anything itself
+
+[Path]
+PathExists=/var/lib/ansekai/update/take.json
+Unit=ansekai-release-take.service
+
+[Install]
+WantedBy=multi-user.target

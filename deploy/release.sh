@@ -10,6 +10,7 @@
 #   release.sh health                                                 on any server: whether the server and the panel answer
 #   release.sh update [--boot | --now]                                on a node: take the release of the network, from the main or a member
 #   release.sh install <manifest> [--now] [-- options of install.sh]  on any server: let its rooms end, then install the release; ship.sh runs it
+#   release.sh take                                                   on a node: take the release the rollout of the main asked for
 #   release.sh drain [hours] / undrain                                on any server: no new rooms and wait until its rooms ended, 24 hours at most
 #
 # A server that runs lets its rooms end before it installs: it takes no new rooms, empty ones close after ten minutes with their stop,
@@ -437,21 +438,18 @@ open(f"{folder}/release-keys.json.sig", "wb").write(bytes.fromhex(answer["keysSi
 EOF
 }
 
-# A node takes the release of its network before it starts and when asked: the main first, members when the main doesn't answer,
-# the highest sequence of what they say; signatures decide what is installed, so it doesn't matter who gave it
-update() {
-    local boot=$1 now=$2 settings key role name main source best="" best_sequence=-1 work answered=0
-    # A server that starts has no rooms, a request for an update from before it stopped is over
-    [[ $boot != yes ]] || undrain
-    [[ ! -f $ETC/hold-release ]] || { echo "$ETC/hold-release is there, this server keeps its release"; return 0; }
+# The newest release of the network, written into the releases of this server with its package: the main first, members when the main
+# doesn't answer, the highest sequence of what they say; signatures decide what is installed, so it doesn't matter who gave it
+# It prints the manifest, nothing when there is nothing newer; a subshell, so its folder goes whatever happens
+find_release() (
+    local settings key key_id key_secret role name main source best="" best_sequence=-1 work answered=0
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
 
     settings=$(network "SELECT network_id, network_secret, role, node_name FROM site_settings LIMIT 1") || true
     IFS='|' read -r key_id key_secret role name <<<"$settings"
-    [[ $role == node && -n $key_id ]] || { echo "not a node of a network, nothing to take"; return 0; }
+    [[ $role == node && -n $key_id ]] || { echo "not a node of a network, nothing to take" >&2; exit 0; }
     key="ansekai-net:$key_id:$key_secret"
-
-    work=$(mktemp -d)
-    trap 'rm -rf "$work"' RETURN
     main=$(network "SELECT name FROM network_members WHERE role = 'main' LIMIT 1")
 
     local -a sources=()
@@ -482,18 +480,18 @@ update() {
         answered=$((answered + 1))
     done
 
-    [[ -n $best ]] || { echo "no member answered, this server keeps release $(cat "$RELEASES/../current/version" 2>/dev/null || echo none)"; return 0; }
+    [[ -n $best ]] || { echo "no member answered, this server keeps release $(cat "$RELEASES/../current/version" 2>/dev/null || echo none)" >&2; exit 0; }
 
     local version installed
     version=$(field "$work/$best/manifest.json" version)
     installed=$(field "$STATE/manifest.json" version 2>/dev/null || true)
-    [[ $version != "$installed" ]] || { echo "release $version, nothing to take"; return 0; }
+    [[ $version != "$installed" ]] || { echo "release $version, nothing to take" >&2; exit 0; }
     # Members that are behind while the main is away have nothing newer for this server
-    ((best_sequence > $(seen release))) || { echo "release $installed, the members have nothing newer"; return 0; }
+    ((best_sequence > $(seen release))) || { echo "release $installed, the members have nothing newer" >&2; exit 0; }
 
     # A newer list of release keys comes first, it may be what lets the new release in
     if (($(field "$work/$best/release-keys.json" sequence) > $(field "$ETC/release-keys.json" sequence 2>/dev/null || echo 0))); then
-        keys "$work/$best/release-keys.json" "$work/$best/release-keys.json.sig"
+        keys "$work/$best/release-keys.json" "$work/$best/release-keys.json.sig" >&2
     fi
 
     local package source_url manifest
@@ -506,7 +504,7 @@ update() {
     if [[ ! -f $RELEASES/$package ]]; then
         for source in "${sources[@]}"; do
             source_url=$(url_of "$source")
-            echo "taking $package from $source"
+            echo "taking $package from $source" >&2
             curl -fsS --connect-timeout 3 --max-time 600 -H "X-Ansekai-Network-Key: $key" -G --data-urlencode "name=$package" \
                 "$source_url/api/network/release/package" -o "$RELEASES/$package.part" && mv "$RELEASES/$package.part" "$RELEASES/$package" && break
             rm -f "$RELEASES/$package.part"
@@ -515,16 +513,72 @@ update() {
 
     [[ -f $RELEASES/$package ]] || fail "no member gave $package"
     verify "$manifest" >/dev/null
+    echo "$manifest"
+)
 
+# What a take of the rollout of the main is doing, the id is the one of its request; without one nothing is written
+report() {
+    [[ -n ${TAKE_ID:-} ]] || return 0
+    python3 - "$UPDATE/take-state.json" "$TAKE_ID" "$1" "${2:-}" "${3:-0}" <<'EOF'
+import json, os, sys, time
+path, take, state, message, sequence = sys.argv[1:]
+json.dump({"id": int(take), "state": state, "message": message, "sequence": int(sequence), "at": int(time.time() * 1000)}, open(path + ".part", "w"))
+os.replace(path + ".part", path)
+EOF
+}
+
+# A node takes the release of its network before it starts and when asked
+update() {
+    local boot=$1 now=$2 manifest newer
+    # A server that starts has no rooms, a request for an update from before it stopped is over
+    [[ $boot != yes ]] || undrain
+    [[ ! -f $ETC/hold-release ]] || { echo "$ETC/hold-release is there, this server keeps its release"; report held "$ETC/hold-release is there"; return 0; }
+
+    manifest=$(find_release)
+    [[ -n $manifest ]] || { report nothing "no newer release in the network"; return 0; }
+
+    # Before the services start: only the files, they start on them
     if [[ $boot == yes ]]; then
-        # Before the services start: only the files, they start on them
         apply "$manifest" no
-    else
-        install_release "$manifest" "$now"
+        return
+    fi
+
+    # A rollout may go on for days: once the rooms ended, a release that came out meanwhile goes in instead
+    if [[ $now != yes ]]; then
+        report draining "" "$(field "$manifest" sequence)"
+        trap 'undrain' EXIT
+        drain
+        newer=$(find_release || true)
+        [[ -z $newer ]] || manifest=$newer
+    fi
+
+    report installing "" "$(field "$manifest" sequence)"
+    install_release "$manifest" yes
+    report done "" "$(field "$manifest" sequence)"
+}
+
+# The rollout of the main asked for the release with take.json, a unit of systemd runs this as root
+# A copy of this script does the work: the install puts a new ansekai-release in place, and this one must not read a changed file
+take() {
+    local id copy code=0
+    id=$(field "$UPDATE/take.json" id 2>/dev/null || echo 0)
+    rm -f "$UPDATE/take.json"
+    [[ $id =~ ^[0-9]+$ ]] || id=0
+    copy=$(mktemp)
+    cp "$0" "$copy"
+
+    TAKE_ID=$id report checking
+    TAKE_ID=$id bash "$copy" update >"$UPDATE/take.log" 2>&1 || code=$?
+    rm -f "$copy"
+    cat "$UPDATE/take.log"
+
+    if ((code != 0)); then
+        TAKE_ID=$id report failed "$(grep -v '^\s*$' "$UPDATE/take.log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g')"
+        return "$code"
     fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,18p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,19p' "$0"; exit 2; }
 command=$1
 shift
 
@@ -537,6 +591,7 @@ case "$command" in
     rollback) [[ $EUID -eq 0 ]] || fail "run as root"; rollback ;;
     health) health ;;
     update) [[ $EUID -eq 0 ]] || fail "run as root"; update "$([[ ${1:-} == --boot ]] && echo yes || echo no)" "$([[ ${1:-} == --now ]] && echo yes || echo no)" ;;
+    take) [[ $EUID -eq 0 ]] || fail "run as root"; take ;;
     install)
         [[ $EUID -eq 0 ]] || fail "run as root"
         manifest=${1:?a manifest}
