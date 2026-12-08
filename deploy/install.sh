@@ -370,6 +370,8 @@ node_version=${node_file#node-}
 node_version=${node_version%%-linux*}
 
 if [[ "$("$NODE/bin/node" --version 2>/dev/null)" != "$node_version" ]]; then
+    # A new server installed from a package has no folder of downloads, only a build makes it before this
+    mkdir -p /opt/ansekai/downloads
     curl -fsSL "https://nodejs.org/dist/$NODE_LINE/$node_file" -o "/opt/ansekai/downloads/$node_file"
     (cd /opt/ansekai/downloads && grep " $node_file\$" <<<"$sums" | sha256sum -c -)
     # The folder is emptied, not removed: in the container of release.sh it is a mount of the main and can't go
