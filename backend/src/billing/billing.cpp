@@ -1643,17 +1643,25 @@ ansekai::billing::Cancel ansekai::billing::cancel_plan(Database &database, const
         return Cancel::NothingToCancel;
     }
 
-    // A subscription is canceled at once, not at the end of its period, what is owed above the plan is charged first like in a cancel of the owner
+    // Every subscription that runs is canceled at once, not at the end of its period: a second one, like from a checkout made twice, would keep
+    // the plan. What is owed above the plan is charged first like in a cancel of the owner
     if (enabled())
     {
-        if (auto subscription = running_subscription(database, id))
+        auto running = database.query("SELECT id FROM billing_subscriptions WHERE user_id = $1 AND environment = $2 AND status IN " ANSEKAI_RUNNING
+                                      " ORDER BY updated_at DESC",
+                                      {id, account().environment});
+
+        if (!running.empty())
         {
             if (auto charge = add_charge(database, id, "cancel"))
             {
                 send_charge(database, *charge);
             }
+        }
 
-            auto answer = paddle::call("POST", "/subscriptions/" + subscription->id + "/cancel", {{"effective_from", "immediately"}});
+        for (const auto &row : running)
+        {
+            auto answer = paddle::call("POST", "/subscriptions/" + *row[0] + "/cancel", {{"effective_from", "immediately"}});
 
             if (answer.status != 200)
             {
@@ -1661,6 +1669,12 @@ ansekai::billing::Cancel ansekai::billing::cancel_plan(Database &database, const
             }
 
             take_answer(database, answer.body);
+
+            // Paddle ended it: an answer this server couldn't keep, like one of a price it sells no more, mustn't leave it running here,
+            // and an older event that comes late can't start it again
+            database.query("UPDATE billing_subscriptions SET status = 'canceled', paid_plan = NULL, paid_until = NULL, updated_at = GREATEST(updated_at, now()) "
+                           "WHERE id = $1 AND status IN " ANSEKAI_RUNNING,
+                           {*row[0]});
         }
     }
 

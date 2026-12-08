@@ -440,6 +440,25 @@ def test_plan_ends(admin, path):
     state = me(canceled)
     check(state["lockedGames"] == 2 and not state["lockedByPayment"], f"the games are locked and the notice doesn't blame a payment, got {state}")
 
+    # Two subscriptions of one account, like a checkout made twice: the admin ends both, the second one doesn't keep the plan
+    twice = subscribe("ends.twice@example.com", "sub_ends_twice_a")
+    customer = paddle["subscriptions"]["sub_ends_twice_a"]["customer_id"]
+    paddle["subscriptions"]["sub_ends_twice_b"] = subscription("sub_ends_twice_b", customer, "pri_live_month")
+    send_event("subscription.created", paddle["subscriptions"]["sub_ends_twice_b"])
+    check(plan_of(twice) == "live", "the second subscription gives Live")
+
+    # Paddle answers the cancel of one with a price this server sells no more, the answer can't be kept but the subscription still ends here
+    paddle["subscriptions"]["sub_ends_twice_b"]["items"][0]["price"]["id"] = "pri_gone"
+    paddle["calls"].clear()
+    status, _, text = call("POST", "/api/admin/users/cancel-plan", {"userId": me(twice)["id"]}, cookie=admin, extra=head)
+    check(status == 200 and json.loads(text)["user"]["plan"] == "solo", f"the admin ends the plan of both, got {status} {text}")
+    check(("cancel", "sub_ends_twice_a") in paddle["calls"] and ("cancel", "sub_ends_twice_b") in paddle["calls"], f"Paddle canceled both, got {paddle['calls']}")
+
+    # An older event of the second one that comes late doesn't start it again
+    late = dict(subscription("sub_ends_twice_b", customer, "pri_live_month"), updated_at=stamp(datetime.now(timezone.utc) - timedelta(minutes=5)))
+    send_event("subscription.updated", late)
+    check(plan_of(twice) == "solo", "a late event of before the cancel leaves the plan down")
+
     # A gift that runs out: the billing loop takes the plan back by itself
     gifted = new_account("ends.gift@example.com")
     gift_id = me(gifted)["id"]
