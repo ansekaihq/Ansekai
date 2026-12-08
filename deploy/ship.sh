@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sends the last release of the main to other servers and installs it there, one server first and then the rest in waves
-# Run on the main as root, it needs SSH as root to every server; nothing is built on them
+# Run on the main as root, it needs SSH as root to every server, or as a user with sudo like admin on AWS; nothing is built on them
 #
 #   ship.sh [--wave 5] root@203.0.113.20 root@203.0.113.21 ...        update servers that already run Ansekai
 #   ship.sh --new root@203.0.113.30 -- --domain node.example.com --email you@example.com [other options of install.sh]
@@ -45,18 +45,34 @@ echo "release $(basename "$package" .tar.gz), $(du -h "$package" | cut -f1), to 
 logs=$(mktemp -d)
 
 # One server: copy the release and its keys, then run the install.sh of the release itself, so the tools match what they install
+# A user other than root, like admin on AWS, copies into /tmp and installs with sudo; every step needs the one before it
 ship() {
-    local server=$1 log=$logs/${1//[^a-zA-Z0-9.]/_}.log
+    local server=$1 log=$logs/${1//[^a-zA-Z0-9.]/_}.log sudo="" given="" stage=/tmp/ansekai-ship
+    [[ $server == root@* || $server != *@* ]] || sudo=sudo
+    [[ ${#options[@]} -eq 0 ]] || given=$(printf '%q ' "${options[@]}")
+
+    local name manifest_name
+    name=$(basename "$package")
+    manifest_name=$(basename "$manifest")
+
+    # A server seen for the first time is trusted like root.pub is: once, over SSH
+    local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new)
+
+    # The names in the heredoc are of this server and filled in here on purpose
+    # shellcheck disable=SC2087
     {
-        ssh -o BatchMode=yes "$server" "mkdir -p $RELEASES $ETC /tmp/ansekai-ship"
-        scp -q "$package" "$manifest" "$manifest.sig" "$server:$RELEASES/"
-        scp -q "$ETC/release-keys.json" "$ETC/release-keys.json.sig" "$server:$ETC/"
-        # root.pub is given once, over SSH as root; after that only the root key can change what a server trusts
-        ssh "$server" "test -f $ETC/root.pub" || scp -q "$ETC/root.pub" "$server:$ETC/root.pub"
-        ssh "$server" "rm -rf /tmp/ansekai-ship/* && tar -xzf $RELEASES/$(basename "$package") -C /tmp/ansekai-ship ./src/Ansekai/deploy"
-        local given=""
-        [[ ${#options[@]} -eq 0 ]] || given=$(printf '%q ' "${options[@]}")
-        ssh "$server" "bash /tmp/ansekai-ship/src/Ansekai/deploy/install.sh --package $RELEASES/$(basename "$manifest") $given"
+        ssh "${ssh_options[@]}" "$server" "rm -rf $stage && mkdir -p $stage" &&
+            scp -q "${ssh_options[@]}" "$package" "$manifest" "$manifest.sig" "$ETC/release-keys.json" "$ETC/release-keys.json.sig" "$ETC/root.pub" "$server:$stage/" &&
+            ssh "${ssh_options[@]}" "$server" "$sudo bash -s" <<EOF
+set -euo pipefail
+mkdir -p $RELEASES $ETC
+mv $stage/$name $stage/$manifest_name $stage/$manifest_name.sig $RELEASES/
+install -m 644 $stage/release-keys.json $stage/release-keys.json.sig $ETC/
+# root.pub is given once; after that only the root key can change what a server trusts
+test -f $ETC/root.pub || install -m 644 $stage/root.pub $ETC/root.pub
+tar -xzf $RELEASES/$name -C $stage ./src/Ansekai/deploy
+bash $stage/src/Ansekai/deploy/install.sh --package $RELEASES/$manifest_name $given
+EOF
     } >"$log" 2>&1
 }
 
