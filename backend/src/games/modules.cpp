@@ -23,7 +23,7 @@ constexpr std::array<std::string_view, 6> kModules = {"auth", "data", "realtime"
 // A lost login or save can't be fixed by the next message, so these modules only take the guarantees that always arrive
 constexpr std::array<std::string_view, 2> kSafeDeliveries = {"reliable", "reliable_unordered"};
 
-constexpr std::array<std::string_view, 2> kAuthMethods = {"email_password", "guest"};
+constexpr std::array<std::string_view, 3> kAuthMethods = {"email_password", "google", "guest"};
 // Only the SDKs that exist can be turned on, Unreal comes later
 // The native SDK follows the connection of a module from its first answer, only the Web SDK keeps HTTP open
 constexpr std::array<std::string_view, 5> kSdks = {"web", "native", "godot", "unity", "unity-webgl"};
@@ -232,10 +232,12 @@ bool ansekai::games::known_auth_method(std::string_view method)
 std::optional<GameDetail> ansekai::games::find_game(Database &database, const std::string &owner_id, const std::string &game_id)
 {
     auto rows = database.query("SELECT g.id, g.name, to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), g.api_key, "
-                               "COALESCE(a.enabled, false), array_to_string(g.sdks, ','), COALESCE(guest.enabled, false) "
+                               "COALESCE(a.enabled, false), array_to_string(g.sdks, ','), COALESCE(guest.enabled, false), "
+                               "COALESCE(google.enabled, false), array_to_string(COALESCE(google.client_ids, '{}'), ',') "
                                "FROM games g "
                                "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
                                "LEFT JOIN game_auth_methods guest ON guest.game_id = g.id AND guest.method = 'guest' "
+                               "LEFT JOIN game_auth_methods google ON google.game_id = g.id AND google.method = 'google' "
                                "WHERE g.id = $1 AND g.owner_id = $2 AND g.deleted_at IS NULL",
                                {game_id, owner_id});
 
@@ -255,7 +257,7 @@ std::optional<GameDetail> ansekai::games::find_game(Database &database, const st
     }
 
     return GameDetail{*row[0], *row[1], *row[2], *row[3], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"), module_config(database, game_id, "storage"), module_config(database, game_id, "cache"),
-                      tokens.type, tokens.days, public_key, *row[4] == "t", list_of(*row[5]), *row[6] == "t", tokens.guest_days};
+                      tokens.type, tokens.days, public_key, *row[4] == "t", list_of(*row[5]), *row[6] == "t", tokens.guest_days, *row[7] == "t", list_of(*row[8])};
 }
 
 /**
@@ -385,6 +387,32 @@ std::optional<int> ansekai::games::count_idle_guests(Database &database, const s
     }
 
     return ansekai::players::count_idle_guests(database, game_id, days);
+}
+
+/**
+ * Set the OAuth clients of Google whose tokens count
+ */
+bool ansekai::games::set_google_clients(Database &database, const std::string &owner_id, const std::string &game_id, const std::vector<std::string> &client_ids)
+{
+    if (!owns_game(database, owner_id, game_id))
+    {
+        return false;
+    }
+
+    std::string array = "{";
+
+    for (const auto &id : client_ids)
+    {
+        array += (array.size() > 1 ? "," : "") + id;
+    }
+
+    array += "}";
+
+    database.query("INSERT INTO game_auth_methods (game_id, method, enabled, client_ids) VALUES ($1, 'google', false, $2::text[]) "
+                   "ON CONFLICT (game_id, method) DO UPDATE SET client_ids = EXCLUDED.client_ids",
+                   {game_id, array});
+
+    return true;
 }
 
 /**

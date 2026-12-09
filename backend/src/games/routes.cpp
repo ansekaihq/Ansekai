@@ -23,6 +23,8 @@
 #include <charconv>
 #include <functional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 /**
  * Usings
@@ -48,6 +50,9 @@ constexpr int kMaxGuestDays = 3650;
 constexpr int kPlayersPerPage = 25;
 constexpr std::size_t kMinPlayerPassword = 8;
 constexpr std::size_t kMaxPlayerPassword = 128;
+constexpr std::size_t kMaxGoogleClients = 10; // Web, Android, iOS and a few more, each platform has its own client
+constexpr std::size_t kMaxGoogleClientSize = 200;
+constexpr std::string_view kGoogleClientEnd = ".apps.googleusercontent.com";
 constexpr int kMaxPlayerPage = 1000000;
 constexpr std::size_t kMaxSearchSize = 254;
 
@@ -239,7 +244,7 @@ namespace
                      {"locked", !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id = $1 AND locked_at IS NOT NULL", {game->id}).empty()},
                      {"apiKey", game->api_key},
                      {"modules", {{"auth", auth}, {"data", ansekai::games::module_json(game->data)}, {"realtime", ansekai::games::module_json(game->realtime)}, {"plugins", ansekai::games::module_json(game->plugins)}, {"storage", ansekai::games::module_json(game->storage)}, {"cache", ansekai::games::module_json(game->cache)}}},
-                     {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}, {"guestDays", game->guest_days}}},
+                     {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}, {"guestDays", game->guest_days}, {"google", game->google}, {"googleClients", game->google_clients}}},
                      {"sdks", game->sdks}};
 
         return {.body = json{{"game", body}}.dump()};
@@ -517,6 +522,7 @@ namespace
             rows.push_back({{"id", row.id},
                             {"email", row.email.empty() ? json(nullptr) : json(row.email)},
                             {"guest", row.email.empty()},
+                            {"google", row.google},
                             {"createdAt", row.created_at},
                             {"lastSignInAt", row.last_sign_in_at.empty() ? json(nullptr) : json(row.last_sign_in_at)},
                             {"activeSessions", row.active_sessions}});
@@ -683,6 +689,65 @@ namespace
         }
 
         return {.body = json{{"guests", *count}}.dump()};
+    }
+
+    // A client id of Google, like 1234-abcd.apps.googleusercontent.com, it goes into an array so nothing else may pass
+    bool google_client_valid(const std::string &id)
+    {
+        if (id.size() > kMaxGoogleClientSize || !id.ends_with(kGoogleClientEnd) || id.size() == kGoogleClientEnd.size())
+        {
+            return false;
+        }
+
+        return std::ranges::all_of(id, [](unsigned char letter) { return std::isalnum(letter) || letter == '-' || letter == '.' || letter == '_'; });
+    }
+
+    Response change_google_clients(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        std::string id = text_field(body, "gameId");
+        auto clients = body.find("clientIds");
+        std::vector<std::string> ids;
+
+        if (clients == body.end() || !clients->is_array() || clients->size() > kMaxGoogleClients)
+        {
+            return error_response(400, "invalid_google_clients");
+        }
+
+        for (const auto &client : *clients)
+        {
+            if (!client.is_string() || !google_client_valid(client.get<std::string>()))
+            {
+                return error_response(400, "invalid_google_clients");
+            }
+
+            if (!std::ranges::contains(ids, client.get<std::string>()))
+            {
+                ids.push_back(client.get<std::string>());
+            }
+        }
+
+        if (!is_uuid(id) || !ansekai::games::set_google_clients(ansekai::db::thread_connection(), user->id, id, ids))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        tell_security_change(user->id, id, {{"change", "google_clients"}, {"clientIds", ids}});
+
+        return {.body = "{}"};
     }
 
     Response change_auth_method(const Request &request)
@@ -874,5 +939,6 @@ void ansekai::games::add_routes(Router &router)
     router.add("POST", "/api/game/guest-cleanup", [](const Request &request) { return change_guest_cleanup(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/idle-guests", [](const Request &request) { return idle_guests(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/auth-method", [](const Request &request) { return change_auth_method(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/google-clients", [](const Request &request) { return change_google_clients(request); }, RouteMode::Blocking);
     router.add("POST", "/api/plan", [](const Request &request) { return set_plan(request); }, RouteMode::Blocking);
 }

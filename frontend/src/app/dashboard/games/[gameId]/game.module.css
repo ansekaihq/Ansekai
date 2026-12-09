@@ -3807,3 +3807,33 @@ p.ownSettings {
 .lockedNotice p {
   flex: 1 1 22rem;
 }
+
+.clientAdd {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.clientAdd input {
+  flex: 1;
+  min-width: 0;
+  height: 2.5rem;
+  padding: 0 0.8rem;
+  border: 2px solid transparent;
+  border-radius: 0.85rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  font-size: 0.92rem;
+}
+
+.clientAdd input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.clientId {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.88rem;
+}

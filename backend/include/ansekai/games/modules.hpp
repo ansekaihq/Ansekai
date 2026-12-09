@@ -44,6 +44,8 @@ namespace ansekai::games
         std::vector<std::string> sdks;
         bool guest = false; // Players can start without an account
         int guest_days = 0; // Guests not seen for this long go, 0 keeps them
+        bool google = false;
+        std::vector<std::string> google_clients; // The OAuth clients of Google whose tokens count
     };
 
     // Check a module against the list of modules
@@ -113,6 +115,10 @@ namespace ansekai::games
     // Set what only this module has, false means that the account has no such game
     bool set_module_settings(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::string &module,
                              const std::string &settings);
+
+    // Set the OAuth clients of Google whose tokens count, false means that the account has no such game
+    // The caller checks the ids, they go into an array as they are
+    bool set_google_clients(db::Database &database, const std::string &owner_id, const std::string &game_id, const std::vector<std::string> &client_ids);
 
     // Turn a sign in method on or off, false means that the account has no such game
     bool set_auth_method(db::Database &database, const std::string &owner_id, const std::string &game_id,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ansekai/db/database.hpp"
+#include "ansekai/players/google.hpp"
 #include "ansekai/players/tokens.hpp"
 
 #include <optional>
@@ -35,6 +36,8 @@ namespace ansekai::players
         bool web_sdk = true;    // The game ships the Web SDK, which needs HTTP
         bool stopped = false;   // Deleted, or its account is held, every client is refused
         bool guest = false;     // Players can start without an account
+        bool google = false;    // Players sign in with Google
+        std::vector<std::string> google_clients; // The OAuth clients whose tokens count
         std::vector<std::string> browser_modes{"webtransport", "websocket"}; // What a browser takes while the module is on TCP or UDP
         std::vector<std::string> sdks;   // The SDKs the owner turned on
         std::string client_sdk;          // The one the caller names in X-Ansekai-SDK, empty when it names none like a browser
@@ -61,6 +64,7 @@ namespace ansekai::players
     {
         std::string id;
         std::string email; // Empty for a guest
+        bool google = false; // Signs in with Google
         std::string created_at;
         std::string last_sign_in_at; // Empty if the player never signed in
         int active_sessions = 0;
@@ -105,6 +109,14 @@ namespace ansekai::players
     // Give a guest an email and a password, its id and everything it kept stay
     Upgrade upgrade_guest(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &email,
                           const std::string &password, Player &player);
+
+    // Sign in with a Google account, a new one becomes a player and a player with its email gets it
+    // Empty means that the email belongs to a player with another Google account, created tells if the player is new
+    std::optional<Player> google_player(db::Database &database, const std::string &game_id, const GoogleAccount &account, bool &created);
+
+    // Give a guest a Google account, EmailTaken means that the account or its email is a player already
+    Upgrade upgrade_guest_google(db::Database &database, const std::string &game_id, const std::string &player_id, const GoogleAccount &account,
+                                 Player &player);
 
     // Check a password, empty means that the email or the password is wrong
     std::optional<Player> verify_player(db::Database &database, const std::string &game_id, const std::string &email,

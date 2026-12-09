@@ -193,7 +193,8 @@ def test_guests():
 
     status, body = player("guest", {})
     check(status == 403 and body["error"] == "method_disabled", "guests are off by default")
-    check(game_detail(owner, game_id)["authMethods"] == {"emailPassword": False, "guest": False, "guestDays": 0}, "the panel sees both methods, guests stay for good")
+    check(game_detail(owner, game_id)["authMethods"] == {"emailPassword": False, "guest": False, "guestDays": 0, "google": False, "googleClients": []},
+          "the panel sees every method, guests stay for good")
 
     method("guest", True)
     check(game_detail(owner, game_id)["authMethods"]["guest"] is True, "guests on")
@@ -243,6 +244,111 @@ def test_guests():
     method("guest", False)
     check(player("guest", {})[0] == 403, "guests off again")
     check(player("me", who=signed, verb="GET")[0] == 200, "players that came as guests stay")
+
+
+def test_google_players():
+    owner = new_account("google.owner@example.com")
+    game_id = json.loads(create_game(owner, "Google Game")[2])["game"]["id"]
+    game_key = game_detail(owner, game_id)["apiKey"]
+    key = {"X-Ansekai-Key": game_key}
+    client = "1234-abcd.apps.googleusercontent.com"
+
+    def method(name, enabled):
+        check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": name, "enabled": enabled}, cookie=owner)[0] == 200, f"{name} {enabled}")
+
+    def clients(ids):
+        return call("POST", "/api/game/google-clients", {"gameId": game_id, "clientIds": ids}, cookie=owner)[0]
+
+    def player(path, body=None, who=key, verb="POST"):
+        status, _, text = call(verb, f"/api/players/{path}", body if verb == "POST" else None, extra=who)
+        return status, json.loads(text) if text else {}
+
+    def claims(**changes):
+        base = {"iss": "https://accounts.google.com", "aud": client, "sub": "google-1", "email": "Ada@Example.com", "email_verified": True,
+                "iat": int(time.time()), "exp": int(time.time()) + 3600}
+        return {**base, **changes}
+
+    def google(token, who=key):
+        return player("google", {"idToken": token}, who)
+
+    good = google_id_token(claims())
+    status, body = google(good)
+    check(status == 403 and body["error"] == "method_disabled", "Google is off by default")
+
+    method("google", True)
+    check(google(good)[1].get("error") == "invalid_google_token", "a game without clients takes no token")
+
+    check(clients(["not a client"]) == 400, "a client id must look like one of Google")
+    check(clients([client + "'}"]) == 400, "nothing else goes into the array")
+    check(clients([f"{index}-x.apps.googleusercontent.com" for index in range(11)]) == 400, "ten clients at most")
+    check(clients([client, client]) == 200, "the clients are saved")
+    check(game_detail(owner, game_id)["authMethods"]["googleClients"] == [client], "once each")
+
+    status, body = google(good)
+    check(status == 201 and body["player"]["email"] == "ada@example.com" and body["player"]["guest"] is False and body["token"], f"a new Google player, got {status} {body}")
+    ada = body["player"]["id"]
+    status, body = google(google_id_token(claims(email="ada.new@example.com")))
+    check(status == 200 and body["player"]["id"] == ada, "the subject finds the player again, even with another email")
+    check(player("me", who={**key, "Authorization": f"Bearer {body['token']}"}, verb="GET")[1]["player"]["id"] == ada, "its token works")
+
+    # Tokens that must not pass
+    other = google_key("other")
+    bad = {
+        "for another client": google_id_token(claims(aud="9999-zzzz.apps.googleusercontent.com")),
+        "old": google_id_token(claims(exp=int(time.time()) - 10)),
+        "from another issuer": google_id_token(claims(iss="https://evil.example.com")),
+        "with an unverified email": google_id_token(claims(email_verified=False)),
+        "without an email": google_id_token({name: value for name, value in claims().items() if name != "email"}),
+        "signed by another key": google_id_token(claims(), signer=other),
+        "with an unknown key": google_id_token(claims(), kid="unknown", signer=other),
+        "that names HS256": google_id_token(claims(), alg="HS256"),
+        "with a changed payload": good.split(".")[0] + "." + b64url_encode(json.dumps(claims(sub="google-2")).encode()) + "." + good.split(".")[2],
+        "that is not a JWT": "nonsense",
+    }
+
+    for name, token in bad.items():
+        status, body = google(token)
+        check(status == 401 and body["error"] == "invalid_google_token", f"a token {name} is refused, got {status} {body}")
+
+    fetches = len(google_key_fetches)
+    google(google_id_token(claims(), kid="unknown-2", signer=other))
+    check(len(google_key_fetches) == fetches, "an unknown key doesn't fetch again within a minute")
+
+    # A player who registered the email gets the Google account
+    method("email_password", True)
+    status, body = player("register", {"email": "grace@example.com", "password": "a good password"})
+    grace = body["player"]["id"]
+    status, body = google(google_id_token(claims(sub="google-grace", email="Grace@example.com")))
+    check(status == 200 and body["player"]["id"] == grace, f"Google signs in the player of its email, got {status} {body}")
+    check(player("login", {"email": "grace@example.com", "password": "a good password"})[0] == 200, "the password still works")
+    status, body = google(google_id_token(claims(sub="google-other", email="grace@example.com")))
+    check(status == 409 and body["error"] == "email_taken", "another Google account with the same email is refused")
+    status, body = player("login", {"email": "ada@example.com", "password": "a good password"})
+    check(status == 401 and body["error"] == "invalid_credentials", "a Google player has no password")
+
+    # A guest keeps its id when it adds Google
+    method("guest", True)
+    guest = player("guest", {})[1]
+    guest_key = {**key, "Authorization": f"Bearer {guest['token']}"}
+    status, body = player("upgrade", {"idToken": good}, guest_key)
+    check(status == 409 and body["error"] == "google_taken", "an account of another player can't be added")
+    status, body = player("upgrade", {"idToken": google_id_token(claims(sub="google-guest", email="guest@example.com"))}, guest_key)
+    check(status == 200 and body["player"] == {"id": guest["player"]["id"], "email": "guest@example.com", "guest": False}, f"the guest has Google now, got {status} {body}")
+    status, body = google(google_id_token(claims(sub="google-guest", email="guest@example.com")))
+    check(status == 200 and body["player"]["id"] == guest["player"]["id"], "and signs in with it")
+    check(player("upgrade", {"idToken": "nonsense"}, guest_key)[1]["error"] == "invalid_google_token", "a wrong token is refused")
+
+    listing = json.loads(call("GET", f"/api/game/players?id={game_id}", cookie=owner)[2])
+    marked = sorted(row["email"] for row in listing["players"] if row["google"])
+    check(marked == ["ada@example.com", "grace@example.com", "guest@example.com"], f"the panel marks Google players, got {marked}")
+
+    socket_client = Socket(game_key, module="auth")
+    reply = socket_client.call("auth.google", {"idToken": good})
+    check(reply["status"] == 200 and reply["body"]["player"]["id"] == ada, f"Google over a WebSocket, got {reply}")
+    socket_client.socket.close()
+
+    method("google", False)
+    check(google(good)[0] == 403, "Google off again")
 
 
 def test_guest_cleanup():
@@ -363,7 +469,7 @@ def test_player_list():
     check(listing("&page=3")["players"] == [], "past the end")
 
     row = listing("&search=ALPHA")["players"][0]
-    check(sorted(row) == ["activeSessions", "createdAt", "email", "guest", "id", "lastSignInAt"], "a row has only these fields")
+    check(sorted(row) == ["activeSessions", "createdAt", "email", "google", "guest", "id", "lastSignInAt"], "a row has only these fields")
     check(row["activeSessions"] == 1 and row["lastSignInAt"].endswith("Z"), "register counts as a sign in")
 
     check(listing("&search=beta_")["total"] == 1, "underscore is a letter in a search")

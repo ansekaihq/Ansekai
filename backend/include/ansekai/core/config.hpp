@@ -17,6 +17,7 @@ namespace ansekai::core
         std::string google_client_id;
         std::string google_client_secret;
         std::string google_token_url;
+        std::string google_keys_url; // Where the ID tokens of players are checked against
         std::string tls_certificate; // Empty keeps the TLS port closed
         std::string tls_key;
         uint16_t tls_port;

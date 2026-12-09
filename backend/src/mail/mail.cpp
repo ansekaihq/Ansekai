@@ -358,10 +358,29 @@ namespace
             {
                 std::string method = text_of(values, "method");
                 bool on = values.value("enabled", false);
-                std::string label = method == "email_password" ? (tr ? "E-posta ve şifre" : "Email and password") : method == "guest" ? (tr ? "Misafir" : "Guest") : method;
+                std::string label = method == "email_password" ? (tr ? "E-posta ve şifre" : "Email and password") : method == "guest" ? (tr ? "Misafir" : "Guest") : method == "google" ? "Google" : method;
 
                 content.facts = {{tr ? "Giriş yöntemi" : "Sign in method", label}, {tr ? "Durum" : "Now", on ? (tr ? "Açık" : "On") : (tr ? "Kapalı" : "Off")}};
                 change = tr ? label + " giriş yöntemi " + (on ? "açıldı." : "kapatıldı.") : "The sign in method " + label + " was turned " + (on ? "on." : "off.");
+            }
+            else if (text_of(values, "change") == "google_clients")
+            {
+                std::string clients;
+
+                for (const auto &client : values.value("clientIds", json::array()))
+                {
+                    clients += (clients.empty() ? "" : ", ") + (client.is_string() ? client.get<std::string>() : "");
+                }
+
+                content.facts = {{tr ? "Client ID'ler" : "Client IDs", clients.empty() ? (tr ? "Yok" : "None") : clients}};
+                change = tr ? "Google girişinin kabul ettiği client ID'ler değişti." : "The client IDs that Google sign in accepts changed.";
+            }
+            else if (text_of(values, "change") == "guest_cleanup")
+            {
+                int days = values.value("days", 0);
+
+                content.facts = {{tr ? "Silinme" : "Deleted after", days == 0 ? (tr ? "Kapalı" : "Off") : std::to_string(days) + (tr ? " gün görünmeyince" : " days unseen")}};
+                change = tr ? "Misafir temizliği değişti." : "The guest cleanup changed.";
             }
             else
             {

@@ -81,6 +81,7 @@ PLAN = [
     Step(players, players.test_tokens),
     Step(players, players.test_player_list),
     Step(players, players.test_guests),
+    Step(players, players.test_google_players),
     Step(players, players.test_guest_cleanup),
     Step(players, players.test_player_actions),
     Step(games, games.test_sdk_access),
@@ -227,6 +228,7 @@ def main():
         "GOOGLE_CLIENT_ID": CLIENT_ID,
         "GOOGLE_CLIENT_SECRET": "test-secret",
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
+        "GOOGLE_KEYS_URL": f"http://127.0.0.1:{GOOGLE_PORT}/certs",
         "ANSEKAI_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
         # Mails go to the server of the tests, never to the real one a developer put in .env
         "ANSEKAI_SMTP_HOST": "127.0.0.1",

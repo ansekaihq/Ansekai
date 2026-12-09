@@ -44,6 +44,7 @@ using ansekai::http::RouteMode;
 using ansekai::http::Router;
 using ansekai::link::SessionTable;
 using ansekai::players::GameAccess;
+using ansekai::players::GoogleAccount;
 using ansekai::players::Player;
 using json = nlohmann::json;
 
@@ -53,6 +54,7 @@ using json = nlohmann::json;
 constexpr std::string_view kBearer = "Bearer ";
 constexpr std::size_t kMinPasswordSize = 8;
 constexpr std::size_t kMaxPasswordSize = 128;
+constexpr std::size_t kMaxGoogleTokenSize = 4096; // ID tokens of Google are about 1 KB
 
 namespace
 {
@@ -223,6 +225,54 @@ namespace
         return signed_in(*player, 200);
     }
 
+    // The Google account of an ID token in the body, empty means that the token is wrong, old or for another game
+    std::optional<GoogleAccount> google_account(const GameAccess &access, const json &body)
+    {
+        std::string token = text_field(body, "idToken");
+
+        if (token.empty() || token.size() > kMaxGoogleTokenSize)
+        {
+            return std::nullopt;
+        }
+
+        auto account = ansekai::players::verify_google_token(token, access.google_clients);
+
+        if (account)
+        {
+            account->email = ansekai::auth::normalize_email(account->email);
+        }
+
+        return account;
+    }
+
+    // The client signs in to Google with the SDK of its platform and sends the ID token it got
+    Response google(const GameAccess &access, const json &body)
+    {
+        if (!access.google)
+        {
+            return error_response(403, "method_disabled");
+        }
+
+        auto account = google_account(access, body);
+
+        if (!account)
+        {
+            return error_response(401, "invalid_google_token");
+        }
+
+        bool created = false;
+        auto player = ansekai::players::google_player(ansekai::db::thread_connection(), access.game_id, *account, created);
+
+        if (!player)
+        {
+            return error_response(409, "email_taken");
+        }
+
+        ansekai::plugins::fire(access.game_id, created ? "player.registered" : "player.signed_in", player->id);
+
+        return signed_in(*player, created ? 201 : 200);
+    }
+
     // A player without an account, the client keeps the token and comes back with it
     Response guest(const GameAccess &access, const json &)
     {
@@ -238,10 +288,12 @@ namespace
         return signed_in(player, 201);
     }
 
-    // A guest adds an email and a password and keeps its id, its saves and its files
+    // A guest adds an email and a password, or a Google account, and keeps its id, its saves and its files
     Response upgrade(const GameAccess &access, const json &body, std::string_view token)
     {
-        if (!access.email_password)
+        bool with_google = body.contains("idToken");
+
+        if (with_google ? !access.google : !access.email_password)
         {
             return error_response(403, "method_disabled");
         }
@@ -256,6 +308,28 @@ namespace
             return error_response(401, "token_expired");
         case ansekai::players::SessionState::Active:
             break;
+        }
+
+        if (with_google)
+        {
+            auto account = google_account(access, body);
+
+            if (!account)
+            {
+                return error_response(401, "invalid_google_token");
+            }
+
+            switch (ansekai::players::upgrade_guest_google(ansekai::db::thread_connection(), access.game_id, player.id, *account, player))
+            {
+            case ansekai::players::Upgrade::EmailTaken:
+                return error_response(409, "google_taken");
+            case ansekai::players::Upgrade::NotGuest:
+                return error_response(409, "not_a_guest");
+            case ansekai::players::Upgrade::Done:
+                break;
+            }
+
+            return {.body = json{{"player", player_json(player)}}.dump()};
         }
 
         std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
@@ -638,6 +712,7 @@ Response ansekai::players::name_protocol(Response response, const GameAccess &ac
 void ansekai::players::add_routes(Router &router, const Config &config, SessionTable &sessions)
 {
     ansekai::players::watch_sessions(sessions);
+    ansekai::players::set_google_keys_url(config.google_keys_url);
 
     auto add = [&router](const char *method, const char *path, ansekai::http::Handler handler)
     {
@@ -647,6 +722,7 @@ void ansekai::players::add_routes(Router &router, const Config &config, SessionT
     add("POST", "/api/players/register", [](const Request &request) { return http_call(request, register_player); });
     add("POST", "/api/players/login", [](const Request &request) { return http_call(request, login); });
     add("POST", "/api/players/guest", [](const Request &request) { return http_call(request, guest); });
+    add("POST", "/api/players/google", [](const Request &request) { return http_call(request, google); });
     add("POST", "/api/players/upgrade", [](const Request &request)
     {
         return http_call(request, [&request](const GameAccess &access, const json &body) { return upgrade(access, body, bearer_token(request)); });
@@ -809,6 +885,11 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
         if (method == "auth.guest")
         {
             return reply(guest(*access, values));
+        }
+
+        if (method == "auth.google")
+        {
+            return reply(google(*access, values));
         }
 
         if (method == "auth.upgrade")

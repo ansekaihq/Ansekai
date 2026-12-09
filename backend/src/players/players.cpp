@@ -21,6 +21,7 @@ using ansekai::db::DatabaseError;
 using ansekai::db::Row;
 using ansekai::db::Transaction;
 using ansekai::players::GameAccess;
+using ansekai::players::GoogleAccount;
 using ansekai::players::NewSession;
 using ansekai::players::Player;
 using ansekai::players::PlayerPage;
@@ -47,10 +48,12 @@ constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, fals
                                           "COALESCE(m.delivery, 'reliable'), COALESCE(m.encryption, 'chacha20_poly1305'), "
                                           "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{{}}'), COALESCE(m.sdk_access, true), COALESCE(m.settings::text, '{{}}'), "
                                           "COALESCE(m.exclusive_from <= now(), false), ('web' = ANY(g.sdks) OR 'unity-webgl' = ANY(g.sdks)), " ANSEKAI_GAME_STOPPED("g", "u") ", COALESCE(guest.enabled, false), "
-                                          "array_to_string(COALESCE(m.browser_modes, '{{webtransport,websocket}}'), ','), array_to_string(g.sdks, ',') "
+                                          "array_to_string(COALESCE(m.browser_modes, '{{webtransport,websocket}}'), ','), array_to_string(g.sdks, ','), "
+                                          "COALESCE(google.enabled, false), array_to_string(COALESCE(google.client_ids, '{{}}'), ',') "
                                           "FROM games g JOIN users u ON u.id = g.owner_id "
                                           "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
                                           "LEFT JOIN game_auth_methods guest ON guest.game_id = g.id AND guest.method = 'guest' "
+                                          "LEFT JOIN game_auth_methods google ON google.game_id = g.id AND google.method = 'google' "
                                           "LEFT JOIN game_modules m ON m.game_id = g.id AND m.module = $2 "
                                           "WHERE {}";
 
@@ -111,6 +114,13 @@ namespace
         for (auto part : std::views::split(*row[14], ','))
         {
             access.sdks.emplace_back(std::string_view(part));
+        }
+
+        access.google = *row[15] == "t";
+
+        for (auto part : std::views::split(*row[16], ','))
+        {
+            access.google_clients.emplace_back(std::string_view(part));
         }
 
         return access;
@@ -198,6 +208,83 @@ ansekai::players::Upgrade ansekai::players::upgrade_guest(Database &database, co
 }
 
 /**
+ * Sign in with a Google account
+ */
+std::optional<Player> ansekai::players::google_player(Database &database, const std::string &game_id, const GoogleAccount &account, bool &created)
+{
+    created = false;
+
+    // Two first sign ins of one account can race, the one that loses finds the row of the other
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        auto rows = database.query("SELECT id, game_id, email FROM players WHERE game_id = $1 AND google_id = $2", {game_id, account.id});
+
+        if (!rows.empty())
+        {
+            return player_from(rows.front());
+        }
+
+        // Google checked the email, so the player who registered it is the same person
+        rows = database.query("UPDATE players SET google_id = $3 WHERE game_id = $1 AND email = $2 AND google_id IS NULL RETURNING id, game_id, email",
+                              {game_id, account.email, account.id});
+
+        if (!rows.empty())
+        {
+            return player_from(rows.front());
+        }
+
+        try
+        {
+            rows = database.query("INSERT INTO players (game_id, email, google_id) VALUES ($1, $2, $3) RETURNING id, game_id, email",
+                                  {game_id, account.email, account.id});
+            created = true;
+
+            return player_from(rows.front());
+        }
+        catch (const DatabaseError &error)
+        {
+            if (!error.unique_violation())
+            {
+                throw;
+            }
+        }
+    }
+
+    return std::nullopt;
+}
+
+/**
+ * Give a guest a Google account
+ */
+ansekai::players::Upgrade ansekai::players::upgrade_guest_google(Database &database, const std::string &game_id, const std::string &player_id,
+                                                                 const GoogleAccount &account, Player &player)
+{
+    try
+    {
+        auto rows = database.query("UPDATE players SET email = $3, google_id = $4 WHERE id = $1 AND game_id = $2 AND email IS NULL RETURNING id, game_id, email",
+                                   {player_id, game_id, account.email, account.id});
+
+        if (rows.empty())
+        {
+            return Upgrade::NotGuest;
+        }
+
+        player = player_from(rows.front());
+
+        return Upgrade::Done;
+    }
+    catch (const DatabaseError &error)
+    {
+        if (error.unique_violation())
+        {
+            return Upgrade::EmailTaken;
+        }
+
+        throw;
+    }
+}
+
+/**
  * Check a password
  */
 std::optional<Player> ansekai::players::verify_player(Database &database, const std::string &game_id, const std::string &email,
@@ -207,6 +294,13 @@ std::optional<Player> ansekai::players::verify_player(Database &database, const 
                                {game_id, email});
 
     if (rows.empty())
+    {
+        waste_password_check(password);
+        return std::nullopt;
+    }
+
+    // A player of Google has no password, the check costs the same so the time doesn't tell
+    if (!rows.front()[3])
     {
         waste_password_check(password);
         return std::nullopt;
@@ -340,14 +434,14 @@ PlayerPage ansekai::players::list_players(Database &database, const std::string 
     page.signed_in = std::stoi(*stats.front()[2]);
 
     auto rows = database.query("SELECT p.id, p.email, " ANSEKAI_ISO_TIME("p.created_at") ", " ANSEKAI_ISO_TIME("p.last_sign_in_at") ", "
-                               "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now())) "
+                               "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now())), p.google_id IS NOT NULL "
                                "FROM players p WHERE p.game_id = $1 AND COALESCE(p.email, '') ILIKE $2 "
                                "ORDER BY p.created_at DESC, p.id LIMIT $3 OFFSET $4",
                                {game_id, pattern, std::to_string(limit), std::to_string(offset)});
 
     for (const Row &row : rows)
     {
-        page.players.push_back({*row[0], row[1].value_or(""), *row[2], row[3].value_or(""), std::stoi(*row[4])});
+        page.players.push_back({*row[0], row[1].value_or(""), *row[5] == "t", *row[2], row[3].value_or(""), std::stoi(*row[4])});
     }
 
     return page;

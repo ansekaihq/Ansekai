@@ -110,6 +110,47 @@ def jwt(claims):
     return f"e30.{payload}.signature"
 
 
+def b64url_encode(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+# The key the fake Google signs the ID tokens of players with, made on the first use
+GOOGLE_KID = "test-key"
+google_keys = {}
+google_key_fetches = []
+
+
+def google_key(name=GOOGLE_KID):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    if name not in google_keys:
+        google_keys[name] = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    return google_keys[name]
+
+
+def google_id_token(claims, kid=GOOGLE_KID, signer=None, alg="RS256"):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    header = b64url_encode(json.dumps({"alg": alg, "kid": kid, "typ": "JWT"}).encode())
+    payload = b64url_encode(json.dumps(claims).encode())
+    signature = (signer or google_key()).sign(f"{header}.{payload}".encode(), padding.PKCS1v15(), hashes.SHA256())
+    return f"{header}.{payload}.{b64url_encode(signature)}"
+
+
+def google_certs():
+    keys = []
+
+    for name in [GOOGLE_KID]:
+        numbers = google_key(name).public_key().public_numbers()
+        keys.append({"kty": "RSA", "alg": "RS256", "use": "sig", "kid": name,
+                     "n": b64url_encode(numbers.n.to_bytes((numbers.n.bit_length() + 7) // 8, "big")),
+                     "e": b64url_encode(numbers.e.to_bytes(3, "big"))})
+
+    return json.dumps({"keys": keys}).encode()
+
+
 mails = []
 
 
@@ -189,6 +230,16 @@ class FakeGoogle(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/heartbeat"):
             heartbeats.append(self.path)
+
+        if self.path == "/certs":
+            google_key_fetches.append(time.time())
+            body = google_certs()
+            self.send_response(200)
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         self.send_response(200)
         self.send_header("Content-Length", "0")

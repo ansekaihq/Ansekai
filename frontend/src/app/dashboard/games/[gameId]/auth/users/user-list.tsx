@@ -13,6 +13,7 @@ export type Player = {
   id: string;
   email: string; // A guest gets a name made from its id here
   guest: boolean;
+  google: boolean; // Signs in with Google
   createdAt: string;
   lastSignInAt: string | null;
   activeSessions: number;
@@ -144,7 +145,10 @@ export function UserList({ gameId }: { gameId: string }) {
 
                     <span className={styles.userMain}>
                       <b>{player.email}</b>
-                      <small>Joined {shortDate(player.createdAt)}</small>
+                      <small>
+                        Joined {shortDate(player.createdAt)}
+                        {player.google && " · Google"}
+                      </small>
                     </span>
 
                     <span className={styles.userSeen} title={fullDate(player.lastSignInAt)}>
