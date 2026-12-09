@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Region } from "@/lib/auth";
-import { closestMargin, speedOf, timePing } from "@/lib/ping";
+import { speedOf, timePing } from "@/lib/ping";
 
 import panel from "../../../dashboard.module.css";
 import styles from "../game.module.css";
@@ -103,10 +103,6 @@ export function RoomRegions({ gameId }: { gameId: string }) {
     return problem ? <p className={styles.error}>{problem}</p> : null;
   }
 
-  const measured = Object.entries(pings)
-    .filter((entry): entry is [string, number] => entry[1] !== null)
-    .sort((first, second) => first[1] - second[1]);
-  const closest = measured.length > 1 && measured[1][1] - measured[0][1] >= closestMargin ? measured[0][0] : null;
   const full = picked.length >= regions.max;
 
   return (
@@ -148,7 +144,6 @@ export function RoomRegions({ gameId }: { gameId: string }) {
                       </em>
                     )}
                   </span>
-                  {closest === item.name && <span className={panel.closest}>Closest to you</span>}
                   <small>
                     <i className={panel.dot} aria-hidden="true" />
                     {item.name === regions.home && item.healthy > 0 ? "Home of the game" : serversOf(item)}

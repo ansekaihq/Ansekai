@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent, type MouseEvent } from "react";
 
 import type { Game, Region } from "@/lib/auth";
-import { closestMargin, speedOf, timePing } from "@/lib/ping";
+import { speedOf, timePing } from "@/lib/ping";
 
 import styles from "./dashboard.module.css";
 
@@ -76,11 +76,6 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
   const [pings, setPings] = useState<Record<string, number | null>>({});
 
   const full = gameLimit !== null && games.length >= gameLimit;
-  // A region is the closest only when it is clearly faster, a few milliseconds are noise
-  const measured = Object.entries(pings)
-    .filter((entry): entry is [string, number] => entry[1] !== null)
-    .sort((left, right) => left[1] - right[1]);
-  const closest = measured.length > 1 && measured[1][1] - measured[0][1] >= closestMargin ? measured[0][0] : null;
 
   function open() {
     setName("");
@@ -179,7 +174,6 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
                           </em>
                         )}
                       </span>
-                      {closest === item.name && <span className={styles.closest}>Closest to you</span>}
                       <small>
                         <i className={styles.dot} aria-hidden="true" />
                         {serversOf(item)}

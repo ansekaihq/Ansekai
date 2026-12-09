@@ -1,9 +1,6 @@
 // How long a ping takes from this browser to a server, the panel and the regions of rooms show it
 const pingRounds = 3; // The best of a few, after one that opens the connection
 
-// A region is the closest only when it is clearly faster, a few milliseconds are noise
-export const closestMargin = 10; // Milliseconds
-
 export async function timePing(probe: string): Promise<number | null> {
   const address = `${probe}/api/network/ping`;
 
