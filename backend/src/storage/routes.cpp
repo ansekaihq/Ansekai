@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <format>
@@ -354,8 +355,27 @@ namespace
         return encoded;
     }
 
+    // Only types a browser shows without running anything open in the tab, the uploader picks the type
+    // An HTML or SVG file opened on the site itself would run its script with the session of whoever opened it
+    bool shown_inline(std::string_view content_type)
+    {
+        std::string type(content_type.substr(0, content_type.find(';')));
+
+        while (!type.empty() && type.back() == ' ')
+        {
+            type.pop_back();
+        }
+
+        std::ranges::transform(type, type.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+
+        constexpr std::array<std::string_view, 10> kShown = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp",
+                                                             "image/x-icon", "image/vnd.microsoft.icon", "text/plain", "application/json"};
+
+        return type.starts_with("audio/") || type.starts_with("video/") || std::ranges::contains(kShown, type);
+    }
+
     // RFC 5987 lets a header carry a name in any language
-    std::string disposition(const std::string &name)
+    std::string disposition(const std::string &name, std::string_view content_type)
     {
         std::string ascii;
         std::string encoded;
@@ -366,7 +386,7 @@ namespace
             encoded += std::isalnum(letter) || std::string_view("-._~").find(static_cast<char>(letter)) != std::string_view::npos ? std::string(1, static_cast<char>(letter)) : std::format("%{:02X}", letter);
         }
 
-        return std::format("inline; filename=\"{}\"; filename*=UTF-8''{}", ascii, encoded);
+        return std::format("{}; filename=\"{}\"; filename*=UTF-8''{}", shown_inline(content_type) ? "inline" : "attachment", ascii, encoded);
     }
 
     // Takes the body of an upload into Kura, the file shows up only after its bytes are on the disk
@@ -541,8 +561,10 @@ namespace
             response.headers.emplace_back("ETag", "\"" + file_.etag + "\"");
             response.headers.emplace_back("Accept-Ranges", "bytes");
             response.headers.emplace_back("Cache-Control", file_.access == "public" ? "public, max-age=3600" : "private, max-age=0");
-            response.headers.emplace_back("Content-Disposition", disposition(file_.name));
+            response.headers.emplace_back("Content-Disposition", disposition(file_.name, file_.content_type));
             response.headers.emplace_back("X-Content-Type-Options", "nosniff");
+            // Whatever a file is, the browser opens it on an origin of its own and runs no script of it
+            response.headers.emplace_back("Content-Security-Policy", "sandbox");
 
             if (range_)
             {

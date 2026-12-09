@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Stored files open in the browser only when they are pictures, audio, video, plain text or JSON, anything else downloads. Every file comes with `Content-Security-Policy: sandbox`: an HTML or SVG file someone uploaded could run its script on the site with the session of whoever opened its link.
+
 ## 1.3.0
 
 - Google sign in for players: a game turns on Google in Authentication and adds the OAuth client IDs of its platforms. The client sends the ID token it got from Google to `/api/players/google` or `auth.google`, the server checks it with the public keys of Google. A player who registered the same email gets the Google account, and a guest can add one with `auth.upgrade` and keep its id.

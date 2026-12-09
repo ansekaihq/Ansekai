@@ -87,7 +87,16 @@ def test_storage():
     check(file["size"] == len(big) and file["etag"] == hashlib.sha256(big).hexdigest() and file["access"] == "private" and file["ownerId"] == alice_id, "the file as it was sent")
     status, headers, data = download(file["id"])
     check(status == 200 and data == big and headers["Content-Length"] == str(len(big)) and headers["ETag"] == f"\"{file['etag']}\"", "download it back")
-    check(headers["Content-Disposition"].startswith('inline; filename="level.pak"'), "the name goes along")
+    check(headers["Content-Disposition"].startswith('attachment; filename="level.pak"'), "the name goes along")
+    check(headers["Content-Security-Policy"] == "sandbox", "a file never runs a script on the site")
+
+    # The uploader picks the type: a page or an SVG only downloads, a picture opens in the tab
+    for name, content_type, shown in [("page.html", "text/html", False), ("logo.svg", "image/svg+xml", False), ("face.png", "image/png", True), ("notes.txt", "Text/Plain; charset=utf-8", True)]:
+        status, body = upload(b"<script>alert(1)</script>", name, content_type=content_type)
+        check(status == 201, f"upload {name}, got {status} {body}")
+        headers = download(body["file"]["id"])[1]
+        check(headers["Content-Disposition"].startswith("inline;" if shown else "attachment;") and headers["Content-Security-Policy"] == "sandbox", f"{name} is {'shown' if shown else 'downloaded'}")
+        check(files("delete", {"id": body["file"]["id"]})[0] == 200, f"{name} goes away")
 
     status, headers, data = download(file["id"], headers={"Range": "bytes=100-199"})
     check(status == 206 and data == big[100:200] and headers["Content-Range"] == f"bytes 100-199/{len(big)}", "a range")
