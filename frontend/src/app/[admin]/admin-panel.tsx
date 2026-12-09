@@ -735,6 +735,12 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
                       <small>
                         {account.email || account.username} · {words.joinedOn.replace("{date}", new Date(account.createdAt).toLocaleDateString(language, { day: "numeric", month: "short", year: "numeric" }))}
                       </small>
+                      {/* The end of a gift goes under the email, in the plan column it broke the row */}
+                      {account.gift && (
+                        <small className={styles.giftNote}>
+                          {words.giftUntil.replace("{date}", new Date(account.gift.endsAt).toLocaleDateString(language, { day: "numeric", month: "short", year: "numeric" }))}
+                        </small>
+                      )}
                       {held && (
                         <small className={styles.holdNote}>
                           {account.statusUntil ? words.holdUntil.replace("{date}", new Date(account.statusUntil).toLocaleDateString(language)) : words.holdForGood}
@@ -750,7 +756,6 @@ function Users({ adminPath, words, language }: { adminPath: string; words: Words
 
                     <span className={styles.planTag}>
                       {plans.find((plan) => plan.id === account.plan)?.name ?? account.plan}
-                      {account.gift && ` · ${words.giftUntil.replace("{date}", new Date(account.gift.endsAt).toLocaleDateString(language))}`}
                     </span>
 
                     <span className={`${game.status} ${held ? (account.status === "banned" ? styles.statusBanned : styles.statusHeld) : game.statusOn}`}>

@@ -127,7 +127,7 @@ export function AdminRollout({ words, adminPath, language }: { words: Words; adm
       <h2>{words.rollout}</h2>
       <p className={styles.hint}>{words.rolloutText}</p>
 
-      <p className={styles.hint}>
+      <p className={styles.rolloutLine}>
         <b>{words.rolloutRelease.replace("{version}", rollout.version).replace("{sequence}", String(rollout.sequence))}</b>
         {` · ${words.rolloutStates[rollout.state] ?? rollout.state} · ${words.rolloutStarted.replace("{time}", time(rollout.startedAt))}`}
         {othersWait ? ` · ${words.rolloutOthers.replace("{time}", time(othersAt))}` : ""}

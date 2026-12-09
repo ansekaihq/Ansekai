@@ -683,6 +683,10 @@
   color: #b5462f !important;
 }
 
+.giftNote {
+  color: var(--brand) !important;
+}
+
 .statusHeld {
   background: #fbeccb;
   color: #7a5200;
@@ -707,14 +711,25 @@
 
 /* The members of the network sit in a card like every list of the panel */
 .membersCard {
+  display: grid;
+  gap: 0.9rem;
   padding: 1.5rem;
   border-radius: 2rem;
   background: var(--card);
 }
 
 .membersCard h2 {
-  margin-bottom: 0.6rem;
   font-size: 1.4rem;
+}
+
+/* The release of a rollout and where it is, apart from the text above it */
+.rolloutLine {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.rolloutLine b {
+  color: var(--ink);
 }
 
 .membersCard .sections {
@@ -740,6 +755,7 @@
   color: var(--brand);
   font-size: 0.82rem;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 /* The plan part of the menu of a row: the plan of the account has a check */
