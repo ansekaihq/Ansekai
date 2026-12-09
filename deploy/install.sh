@@ -606,7 +606,12 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 check_ports
 systemctl enable caddy
 
-if ! systemctl reload-or-restart caddy; then
+# A reload can take Caddy down with it, it did once on the main, so a failed one gets a real restart
+if ! systemctl reload-or-restart caddy || ! systemctl is-active --quiet caddy; then
+    systemctl restart caddy || true
+fi
+
+if ! systemctl is-active --quiet caddy; then
     echo
     echo "Caddy didn't start, its last lines:"
     journalctl -u caddy --no-pager -n 15 -o cat
