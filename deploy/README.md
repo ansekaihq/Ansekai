@@ -118,6 +118,8 @@ A server lets its rooms end before it installs, so no player is cut off. It take
 
 A node that was off, or joins later, takes the release of its network before it starts: `ansekai-release-check` runs before the server, asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. The signatures decide what is installed, so it doesn't matter which member gave it. A network that doesn't answer at all leaves the release that is there, the server always starts. `ansekai-release update` does the same on a running node: its rooms end first (`--now` skips that), then a restart and a health check.
 
+Caddy of Debian and Ubuntu is too old for the keys of browsers that a quantum computer can't open later, X25519MLKEM768 came in Caddy 2.10. `install.sh --release --update-caddy` on the main removes it and installs the newest from the repository of Caddy, which keeps it up to date from then on through the updates of the system. Every release the main signs after that carries it, so each node switches the same way when it installs the next one, by a rollout or by `ship.sh`. `--update-caddy` without `--release` does it on one server alone.
+
 A new server is set up from the release, nothing is built on it:
 
 ```sh

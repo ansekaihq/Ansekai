@@ -5,6 +5,7 @@
 #include <openssl/ssl.h>
 
 #include <array>
+#include <iostream>
 #include <stdexcept>
 
 /**
@@ -32,7 +33,13 @@ Context::Context(const std::string &certificate, const std::string &private_key)
     }
 
     SSL_CTX_set_min_proto_version(context_, TLS1_2_VERSION);
-    SSL_CTX_set1_groups_list(context_, kGroups);
+
+    // An OpenSSL without the hybrid groups keeps its own list, the log tells it instead of a quiet classical key
+    if (SSL_CTX_set1_groups_list(context_, kGroups) != 1)
+    {
+        ERR_clear_error();
+        std::cerr << "tls: OpenSSL doesn't know the groups " << kGroups << ", its own list stays" << std::endl;
+    }
 
     if (SSL_CTX_use_certificate_chain_file(context_, certificate.c_str()) != 1 ||
         SSL_CTX_use_PrivateKey_file(context_, private_key.c_str(), SSL_FILETYPE_PEM) != 1 ||

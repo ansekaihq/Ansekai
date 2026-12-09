@@ -13,6 +13,10 @@
 #                                          its rooms end first like on every server (see release.sh), --now installs at once
 #   install.sh --package <manifest>        on any server: installs a signed release, nothing is built; ship.sh runs it for you
 #   install.sh --build-only                inside the container of release.sh: builds the libraries, the server and the sites, nothing else
+#
+# Caddy of the distribution is too old for keys a quantum computer can't open later (X25519MLKEM768 came in 2.10):
+#   install.sh [--release] --update-caddy  removes it and installs the newest from the repository of Caddy, which updates it from then on;
+#                                          the releases the main signs after it carry that, every server that installs one does the same
 
 set -euo pipefail
 
@@ -55,6 +59,7 @@ peer_port=4006                 # ANSEKAI_PEER_PORT of the server, TCP and QUIC
 
 take_ports=false               # Stop a web server that holds 80 and 443, only when asked, never remembered
 now=false                      # A release installs without letting the rooms end first, only when asked, never remembered
+update_caddy=false             # Caddy from its own repository, asked once: the repository stays and a release carries it to the others
 mode=source                    # source builds here, release builds once and installs the package, package installs one, build only builds
 manifest=""
 
@@ -191,6 +196,7 @@ while [[ $# -gt 0 ]]; do
         --game-domain) game_domain="$2"; shift 2 ;;
         --take-ports) take_ports=true; shift ;;
         --now) now=true; shift ;;
+        --update-caddy) update_caddy=true; shift ;;
         --members) members="$2"; shift 2 ;;
         --release) mode=release; shift ;;
         --package) mode=package; manifest=$(readlink -f "$2"); shift 2 ;;
@@ -302,6 +308,34 @@ esac
 # Argon2 needs OpenSSL 3.2, QUIC of OpenSSL itself came in 3.5
 openssl_version=$(pkg-config --modversion openssl)
 [[ $(printf '%s\n3.5\n' "$openssl_version" | sort -V | head -1) == "3.5" ]] || fail "OpenSSL 3.5 or newer is needed, this is $openssl_version: use Debian 13 or Ubuntu 26.04"
+
+# Caddy from its own repository once it was asked for here or in the release, removed and installed again only on the first switch
+CADDY_LIST=/etc/apt/sources.list.d/caddy-stable.list
+CADDY_KEY=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+
+if [[ $mode == package ]] && "$RELEASE" verify "$manifest" >/dev/null &&
+    [[ $(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("caddy", ""))' "$manifest") == upstream ]]; then
+    update_caddy=true
+fi
+
+if [[ $mode != build ]] && $update_caddy && [[ ! -f $CADDY_LIST ]]; then
+    say "Caddy"
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o "$CADDY_KEY"
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt >"$CADDY_LIST.part"
+    mv "$CADDY_LIST.part" "$CADDY_LIST"
+    apt-get update -q
+    # Downloaded first, a server without the network after the removal would stay without its site
+    apt-get install -y -q --download-only caddy
+    apt-get remove -y -q caddy
+    apt-get install -y -q -o Dpkg::Options::=--force-confold caddy
+elif [[ $mode != build ]] && $update_caddy; then
+    apt-get install -y -q -o Dpkg::Options::=--force-confold caddy
+fi
+
+if [[ $mode != build ]] && [[ -f $CADDY_LIST ]]; then
+    caddy_version=$(caddy version | grep -oE '^v[0-9]+\.[0-9]+' | tr -d v)
+    [[ $(printf '%s\n2.10\n' "$caddy_version" | sort -V | head -1) == "2.10" ]] || fail "Caddy 2.10 or newer is needed for X25519MLKEM768, this is $(caddy version)"
+fi
 
 # apt.llvm.org has a new release of the distribution some months after it came out, until then its own clang builds
 if [[ $mode == source || $mode == build ]] && ! command -v "clang++-$CLANG" >/dev/null; then

@@ -155,5 +155,21 @@ python3 -c 'import json, sys; s = json.loads(sys.argv[1]); sys.exit(0 if s["id"]
 on node 'grep -q "no room is left" /var/lib/ansekai/update/take.log' || fail "the take didn't wait for the rooms"
 on node 'test ! -e /var/lib/ansekai/update/request.json -a ! -e /var/lib/ansekai/update/take.json' || fail "the node still takes no rooms after the take"
 
+say "A main on the Caddy of its repository takes the node there with its next release"
+# The releases before kept the Caddy of Debian, too old for X25519MLKEM768
+on node 'test ! -e /etc/apt/sources.list.d/caddy-stable.list' || fail "the node took the repository of Caddy without being asked"
+caddy_before=$(on node 'caddy version')
+# What install.sh --update-caddy leaves on the main, the main of the test builds nothing and never runs apt
+on main 'mkdir -p /etc/apt/sources.list.d && echo "# install.sh --update-caddy" >/etc/apt/sources.list.d/caddy-stable.list'
+release 20260101-000008 0
+on main 'grep -q "\"caddy\": \"upstream\"" /opt/ansekai/releases/latest.json' || fail "the release doesn't carry the Caddy of the main: $(on main 'cat /opt/ansekai/releases/latest.json')"
+on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "the update to the Caddy of its repository failed"
+[[ $(current) == releases/20260101-000008 ]] || fail "the node runs $(current)"
+on node 'test -f /etc/apt/sources.list.d/caddy-stable.list' || fail "the node didn't take the repository of Caddy"
+caddy_after=$(on node 'caddy version')
+on node 'v=$(caddy version | grep -oE "^v[0-9]+\.[0-9]+" | tr -d v); [[ $(printf "%s\n2.10\n" "$v" | sort -V | head -1) == 2.10 ]]' || fail "the node runs Caddy $caddy_after"
+on node 'systemctl is-active --quiet caddy' || fail "Caddy doesn't run after the switch: $(on node 'journalctl -u caddy -n 15 -o cat')"
+echo "Caddy ${caddy_before%% *} → ${caddy_after%% *}"
+
 printf '\n\033[32mok\033[0m, the deploy works on Debian 13 with systemd and sudo\n'
 [[ ${keep:-yes} == yes ]] || docker rm -f main node >/dev/null

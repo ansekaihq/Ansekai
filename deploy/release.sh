@@ -310,16 +310,22 @@ install_release() {
 
 # A manifest names a package and signs it; its sequence is one more than any before it
 sign_manifest() {
-    local version=$1 package=$2 sequence manifest
+    local version=$1 package=$2 sequence manifest caddy
     sequence=$(($(cat "$ETC/release.sequence" 2>/dev/null || echo 0) + 1))
     manifest=$RELEASES/release-$sequence.json
 
+    # A main on the Caddy of its repository (install.sh --update-caddy) takes every server that installs this release there too
+    caddy=$([[ -f /etc/apt/sources.list.d/caddy-stable.list ]] && echo upstream || true)
+
     python3 - "$manifest" "$version" "$sequence" "$(basename "$package")" "$(sha256sum "$package" | cut -d' ' -f1)" \
-        "$(uname -m)" "$(cat "${package%.tar.gz}.glibc")" "$(key_id "$ETC/release.pub")" <<'EOF'
+        "$(uname -m)" "$(cat "${package%.tar.gz}.glibc")" "$(key_id "$ETC/release.pub")" "$caddy" <<'EOF'
 import json, sys, datetime
-path, version, sequence, package, sha256, arch, glibc, key = sys.argv[1:]
-json.dump({"version": version, "sequence": int(sequence), "package": package, "sha256": sha256, "arch": arch, "glibc": glibc, "key": key,
-           "made": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, open(path, "w"), indent=2)
+path, version, sequence, package, sha256, arch, glibc, key, caddy = sys.argv[1:]
+manifest = {"version": version, "sequence": int(sequence), "package": package, "sha256": sha256, "arch": arch, "glibc": glibc, "key": key,
+            "made": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+if caddy:
+    manifest["caddy"] = caddy
+json.dump(manifest, open(path, "w"), indent=2)
 EOF
     openssl pkeyutl -sign -inkey "$ETC/release.key" -rawin -in "$manifest" -out "$manifest.sig"
     echo "$sequence" >"$ETC/release.sequence"
