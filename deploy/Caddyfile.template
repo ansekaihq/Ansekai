@@ -16,6 +16,12 @@
 @DOMAIN@ {
 	encode zstd gzip
 
+	# A browser that came once only comes back over HTTPS, and the pages don't say what serves them
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-X-Powered-By
+	}
+
 	# The API goes straight to the server: the panel can't carry a WebSocket, a file streams without a stop in between
 	# The server sees every request from this machine, the header names the real visitor, a header the visitor sent is replaced
 	handle /api/* {

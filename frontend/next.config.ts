@@ -9,11 +9,22 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   // Models and the pictures of the landing change rarely, a visitor who comes back doesn't fetch them again for a week
+  poweredByHeader: false,
   async headers() {
-    return ["/models/:path*", "/landing/:path*"].map((source) => ({
-      source,
-      headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }],
-    }));
+    return [
+      // No other site may put a page in a frame: a hidden frame of the consent page or the admin side could take a click meant for something else
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        ],
+      },
+      ...["/models/:path*", "/landing/:path*"].map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }],
+      })),
+    ];
   },
   async rewrites() {
     return {

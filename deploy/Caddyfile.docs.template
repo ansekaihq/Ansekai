@@ -1,5 +1,8 @@
 
 @DOCS@ {
 	encode zstd gzip
+
+	# A browser that came once only comes back over HTTPS
+	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy 127.0.0.1:@DOCS_PORT@
 }

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Stored files open in the browser only when they are pictures, audio, video, plain text or JSON, anything else downloads. Every file comes with `Content-Security-Policy: sandbox`: an HTML or SVG file someone uploaded could run its script on the site with the session of whoever opened its link.
+- No other site can put the panel in a frame (`X-Frame-Options: DENY`, `frame-ancestors 'none'`): a hidden frame of the consent page of AI assistants could take a click meant for something else. Caddy sends HSTS on the site and the docs, and the panel no longer says it runs on Next.js.
 
 ## 1.3.0
 
