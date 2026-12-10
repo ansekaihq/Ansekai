@@ -71,6 +71,30 @@ namespace
         return address;
     }
 
+    // Whom a count of one address belongs to: an IPv6 line gets a whole /64, a new address of it for every try would never be counted
+    std::string counted_source(std::string_view ip)
+    {
+        auto address = parse_address(ip);
+
+        if (!address)
+        {
+            return std::string(ip);
+        }
+
+        char text[INET6_ADDRSTRLEN] = {};
+
+        if (address->family == AF_INET)
+        {
+            inet_ntop(AF_INET, address->bytes.data(), text, sizeof(text));
+            return text;
+        }
+
+        std::fill(address->bytes.begin() + 8, address->bytes.end(), 0);
+        inet_ntop(AF_INET6, address->bytes.data(), text, sizeof(text));
+
+        return std::string(text) + "/64";
+    }
+
     struct Network
     {
         Address address;
@@ -328,10 +352,11 @@ Verdict Limiter::check(std::string_view owner, const Policy &policy, std::string
     }
 
     Verdict worst;
+    std::string source = counted_source(ip);
 
     for (const Rule &rule : policy.rules)
     {
-        std::string key = std::format("{}|{}|{}|{}|{}", owner, rule.scope == Scope::SameIp ? ip : "*", rule.window_seconds,
+        std::string key = std::format("{}|{}|{}|{}|{}", owner, rule.scope == Scope::SameIp ? std::string_view(source) : "*", rule.window_seconds,
                                       rule.max_requests, rule.block_seconds);
 
         Verdict verdict = check_rule(key, rule, now);

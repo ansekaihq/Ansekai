@@ -97,6 +97,13 @@ namespace
 
         ANSEKAI_CHECK(limiter.check("any", any, "1.1.1.1", at(100.0)).status == 0);
         ANSEKAI_CHECK(limiter.check("any", any, "2.2.2.2", at(100.0)).status == 429);
+
+        // A line of IPv6 has a whole /64, its addresses count as one; another /64 and IPv4 in IPv6 count apart
+        ANSEKAI_CHECK(limiter.check("six", same, "2001:db8:1:2::1", at(100.0)).status == 0);
+        ANSEKAI_CHECK(limiter.check("six", same, "2001:db8:1:2:ffff::9", at(100.0)).status == 429);
+        ANSEKAI_CHECK(limiter.check("six", same, "2001:db8:1:3::1", at(100.0)).status == 0);
+        ANSEKAI_CHECK(limiter.check("six", same, "::ffff:1.1.1.1", at(100.0)).status == 0);
+        ANSEKAI_CHECK(limiter.check("six", same, "1.1.1.1", at(100.0)).status == 429);
     }
 
     void games_do_not_share_counts()
