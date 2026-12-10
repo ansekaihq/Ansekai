@@ -8,7 +8,7 @@ file=/var/lib/ansekai/os-updates.json
 mapfile -t waiting < <(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst / && /-security/ { print $2 }' | sort -u)
 
 python3 - "$file" "${waiting[@]}" <<'EOF'
-import json, os, sys, time
+import json, os, sys, tempfile, time
 
 path, names = sys.argv[1], sys.argv[2:]
 
@@ -19,7 +19,10 @@ except (OSError, ValueError):
 
 now = int(time.time())
 packages = {name: seen.get(name, now) for name in names}
-json.dump({"security": len(packages), "since": min(packages.values()) if packages else 0, "packages": packages}, open(path + ".part", "w"))
-os.chmod(path + ".part", 0o644)
-os.replace(path + ".part", path)
+# A new file renamed over the old one: the folder is the server's, a fixed name could be a link it put there
+descriptor, part = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".part.")
+with os.fdopen(descriptor, "w") as file:
+    json.dump({"security": len(packages), "since": min(packages.values()) if packages else 0, "packages": packages}, file)
+os.chmod(part, 0o644)
+os.replace(part, path)
 EOF

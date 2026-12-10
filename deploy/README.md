@@ -104,7 +104,7 @@ sudo Ansekai/deploy/install.sh --release
 
 `install.sh --release` builds, signs and installs the release on the main first. Then the main takes it to the nodes by itself, a rollout: the node with the fewest games first, the canary, and once it ran the release for 30 minutes the rest five at a time. The network page of the admin shows every node of the rollout, pauses it, changes both numbers, tries a failed node again or skips one. A node that doesn't answer after its update goes back to the release before by itself, and the rollout stops there until the admin decides. A newer release replaces a rollout that still goes on, a node that waits for its rooms takes the newest once they ended.
 
-The main asks a node with a call, the node writes `/var/lib/ansekai/update/take.json`, and `ansekai-release-take.path` runs `ansekai-release take` as root: the server itself can't install anything. Its log is `/var/lib/ansekai/update/take.log`.
+The main asks a node with a call, the node writes `/var/lib/ansekai/update/take.json`, and `ansekai-release-take.path` runs `ansekai-release take` as root: the server itself can't install anything. Its log is `/var/lib/ansekai-release/take.log`.
 
 A node on a build from before rollouts (before 1.2.0) has no route for it and fails with "a build from before rollouts": take the release there once with ship.sh, from the main, one server first and then the rest five at a time:
 
@@ -148,7 +148,7 @@ The main was broken into, or its release key was copied. The root key is enough 
 2. On your computer stop the old key and let the new one sign: `release-keys.sh sign release.pub --revoke <id of the old key>`. `release-keys.sh show` lists the ids.
 3. Give the list to the main with `ansekai-release keys`, run `install.sh --release` and ship it to every server.
 4. Turn the network key in the admin side (Network, Rotate), the old one was on the main too.
-5. Look at what ran on the servers while the key was out: `/var/lib/ansekai/release/manifest.json` names the release each one installed.
+5. Look at what ran on the servers while the key was out: `/var/lib/ansekai-release/manifest.json` names the release each one installed.
 
 From step 3 a server takes nothing the old key signed and no list older than the new one. If the root key leaks or is lost, every server needs a new `root.pub` by hand, keep it and its password safe.
 

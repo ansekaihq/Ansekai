@@ -27,7 +27,8 @@ ROOT=/opt/ansekai
 RELEASES=$ROOT/releases
 WORK=$ROOT/build             # The tree the container builds in, with its caches
 ETC=/etc/ansekai
-STATE=/var/lib/ansekai/release
+STATE=/var/lib/ansekai-release   # Root keeps what it installed apart, the server can't write here or roll it back
+OLD_STATE=/var/lib/ansekai/release
 UPDATE=/var/lib/ansekai/update    # The server reads a request for an update here and tells how many rooms it has left
 CONF=$ETC/install.conf
 IMAGE=docker.io/library/debian:13
@@ -41,6 +42,35 @@ field() { python3 -c 'import json, sys; value = json.load(open(sys.argv[1])).get
 key_id() { openssl pkey -pubin -in "$1" -outform DER | sha256sum | cut -c1-16; }
 
 seen() { cat "$STATE/$1" 2>/dev/null || echo 0; }
+
+# The folder of the release state is root's: in /var/lib/ansekai the server could swap a file for a link and have root write through it
+own_state() {
+    mkdir -p "$STATE"
+    chown root:root "$STATE"
+    chmod 755 "$STATE"
+
+    # A server from before keeps what it saw, once
+    if [[ -d $OLD_STATE && ! -L $OLD_STATE && ! -f $STATE/release ]]; then
+        local name
+        for name in previous release keys manifest.json manifest.json.sig; do
+            [[ ! -f $OLD_STATE/$name || -L $OLD_STATE/$name ]] || cp "$OLD_STATE/$name" "$STATE/$name"
+        done
+    fi
+
+    rm -rf "$OLD_STATE"
+}
+
+# Write stdin to a file of the server's folder: a new file renamed over it, never through a link the server could have put there
+put() {
+    local path=$1 owner=${2:-root:root} folder part
+    folder=$(dirname "$path")
+    [[ -d $folder && ! -L $folder ]] || fail "$folder isn't a folder"
+    part=$(mktemp "$folder/.part.XXXXXX")
+    cat >"$part"
+    chmod 644 "$part"
+    chown "$owner" "$part"
+    mv -fT "$part" "$path"
+}
 
 # The list of release keys, checked with the root key: the ids it lets sign, one per line
 valid_keys() {
@@ -182,7 +212,8 @@ apply() {
         mv "$target.part" "$target"
     fi
 
-    mkdir -p "$RELEASES" "$STATE"
+    mkdir -p "$RELEASES"
+    own_state
     adopt
     previous=$(readlink "$ROOT/current" 2>/dev/null || true)
     previous=${previous#releases/}
@@ -250,14 +281,13 @@ drain() {
     [[ $hours =~ ^[0-9]+$ ]] || fail "drain takes a number of hours"
     systemctl is-active --quiet ansekai-backend || { echo "the server doesn't run, its rooms ended already"; return 0; }
 
+    [[ ! -L $UPDATE ]] || rm -f "$UPDATE"
     mkdir -p "$UPDATE"
-    chown ansekai:ansekai "$UPDATE"
+    chown -h ansekai:ansekai "$UPDATE"
 
     # An update that was asked before keeps its deadline, the admin may have brought it closer
     if [[ ! -f $UPDATE/request.json ]]; then
-        printf '{"deadline": %s}\n' "$((($(date +%s) + hours * 3600) * 1000))" >"$UPDATE/request.json.part"
-        chown ansekai:ansekai "$UPDATE/request.json.part"
-        mv "$UPDATE/request.json.part" "$UPDATE/request.json"
+        printf '{"deadline": %s}\n' "$((($(date +%s) + hours * 3600) * 1000))" | put "$UPDATE/request.json" ansekai:ansekai
     fi
 
     echo "the server takes no new rooms, its rooms end by $(date -d "@$(($(field "$UPDATE/request.json" deadline) / 1000))")"
@@ -525,12 +555,8 @@ find_release() (
 # What a take of the rollout of the main is doing, the id is the one of its request; without one nothing is written
 report() {
     [[ -n ${TAKE_ID:-} ]] || return 0
-    python3 - "$UPDATE/take-state.json" "$TAKE_ID" "$1" "${2:-}" "${3:-0}" <<'EOF'
-import json, os, sys, time
-path, take, state, message, sequence = sys.argv[1:]
-json.dump({"id": int(take), "state": state, "message": message, "sequence": int(sequence), "at": int(time.time() * 1000)}, open(path + ".part", "w"))
-os.replace(path + ".part", path)
-EOF
+    python3 -c 'import json, sys, time; take, state, message, sequence = sys.argv[1:]; print(json.dumps({"id": int(take), "state": state, "message": message, "sequence": int(sequence), "at": int(time.time() * 1000)}))' \
+        "$TAKE_ID" "$1" "${2:-}" "${3:-0}" | put "$UPDATE/take-state.json"
 }
 
 # A node takes the release of its network before it starts and when asked
@@ -574,12 +600,13 @@ take() {
     cp "$0" "$copy"
 
     TAKE_ID=$id report checking
-    TAKE_ID=$id bash "$copy" update >"$UPDATE/take.log" 2>&1 || code=$?
+    own_state
+    TAKE_ID=$id bash "$copy" update >"$STATE/take.log" 2>&1 || code=$?
     rm -f "$copy"
-    cat "$UPDATE/take.log"
+    cat "$STATE/take.log"
 
     if ((code != 0)); then
-        TAKE_ID=$id report failed "$(grep -v '^\s*$' "$UPDATE/take.log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g')"
+        TAKE_ID=$id report failed "$(grep -v '^\s*$' "$STATE/take.log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g')"
         return "$code"
     fi
 }
@@ -587,6 +614,7 @@ take() {
 [[ $# -ge 1 ]] || { sed -n '2,19p' "$0"; exit 2; }
 command=$1
 shift
+[[ $EUID -ne 0 ]] || own_state
 
 case "$command" in
     build) [[ $EUID -eq 0 ]] || fail "run as root"; build "${1:?the folder of the code}" ;;

@@ -148,11 +148,11 @@ release 20260101-000007 0
 for _ in $(seq 1 120); do on node 'grep -qE "\"(done|failed)\"" /var/lib/ansekai/update/take-state.json' && break; sleep 5; done
 state=$(on node 'cat /var/lib/ansekai/update/take-state.json')
 python3 -c 'import json, sys; s = json.loads(sys.argv[1]); sys.exit(0 if s["id"] == 77 and s["state"] == "done" and s["sequence"] == 7 else 1)' "$state" || {
-    on node 'tail -20 /var/lib/ansekai/update/take.log' || true
+    on node 'tail -20 /var/lib/ansekai-release/take.log' || true
     fail "the take didn't install the newest release: $state"
 }
 [[ $(current) == releases/20260101-000007 ]] || fail "the node runs $(current)"
-on node 'grep -q "no room is left" /var/lib/ansekai/update/take.log' || fail "the take didn't wait for the rooms"
+on node 'grep -q "no room is left" /var/lib/ansekai-release/take.log' || fail "the take didn't wait for the rooms"
 on node 'test ! -e /var/lib/ansekai/update/request.json -a ! -e /var/lib/ansekai/update/take.json' || fail "the node still takes no rooms after the take"
 
 say "A main on the Caddy of its repository takes the node there with its next release"
