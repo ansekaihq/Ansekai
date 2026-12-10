@@ -6,6 +6,12 @@
 - No other site can put the panel in a frame (`X-Frame-Options: DENY`, `frame-ancestors 'none'`): a hidden frame of the consent page of AI assistants could take a click meant for something else. Caddy sends HSTS on the site and the docs, and the panel no longer says it runs on Next.js.
 - Limits that count per address count an IPv6 client by its /64: a line of IPv6 has billions of addresses, a new one for each sign in try was never limited.
 - The release state of root moved to `/var/lib/ansekai-release`, the log of a take is there too. Root writes its files in `/var/lib/ansekai` by renaming a new file over the old one: the server owns that folder and could have put a link there to take a write of root. A server moves its old state over on its next install.
+- One account takes 10 sign in tries from one address and 50 from all in a quarter of an hour, then it waits as long (`too_many_logins`): the limit of one address never stopped a guess at a password from many. An email without an account counts the same.
+- At most a few password hashes run at once, a request that finds no room for a second answers `busy`: a flood of sign ins took the memory and every worker of the server.
+- A request with the session cookie that a page of another origin sent is refused (`foreign_origin`): SameSite lets a site under the same domain through, like a node.
+- A ticket of a node in the address of a request only reads, an upload of the panel sends it in `X-Ansekai-Ticket`. A stored file comes with `Referrer-Policy: no-referrer`, and the panel takes a new ticket before the old one runs out. A node refuses the ticket of a banned account at once.
+- A refused webhook of Paddle raises its alert only when Paddle has notifications it tries again: anyone could send five fakes.
+- Behind Cloudflare the panel saw the address of Cloudflare as its visitor, Caddy now gives it only the visitor.
 
 ## 1.3.0
 

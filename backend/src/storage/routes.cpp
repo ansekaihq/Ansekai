@@ -565,6 +565,8 @@ namespace
             response.headers.emplace_back("X-Content-Type-Options", "nosniff");
             // Whatever a file is, the browser opens it on an origin of its own and runs no script of it
             response.headers.emplace_back("Content-Security-Policy", "sandbox");
+            // The address of a file of the panel holds its ticket, no page it leads to learns it
+            response.headers.emplace_back("Referrer-Policy", "no-referrer");
 
             if (range_)
             {

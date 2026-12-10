@@ -611,7 +611,8 @@ std::optional<Ticket> ansekai::network::homes::read_ticket(const Request &reques
     auto settings = ansekai::site::settings();
     std::string ticket(request.header(kTicketHeader));
 
-    if (ticket.empty())
+    // A picture or a download of the panel can't send a header, only these read a ticket in the address; it may end up in a log, it opens nothing that changes
+    if (ticket.empty() && (request.method == "GET" || request.method == "HEAD"))
     {
         ticket = request.query_value("ticket");
     }

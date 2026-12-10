@@ -72,6 +72,10 @@ Response Router::handle(const Request &request) const
 
             return route->handler(request);
         }
+        catch (const ansekai::http::Busy &)
+        {
+            return busy_response();
+        }
         catch (const ansekai::db::DatabaseError &error)
         {
             // PostgreSQL away or hung is no bug of the handler, the client may try again

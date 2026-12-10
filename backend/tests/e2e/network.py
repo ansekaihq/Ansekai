@@ -842,9 +842,11 @@ def test_homes(admin, node_url):
     check(call("GET", f"/api/game/storage?{query}", base=node_url)[0] == 200, "the home takes the ticket")
     check(call("GET", f"/api/game/storage?id={remote}", base=node_url)[0] == 404, "and nothing without one")
     check(call("POST", f"/api/storage/upload?gameId={remote}&name=a.txt", None, cookie=admin, content_type="text/plain")[0] == 421, "the main keeps no file of it")
-    status, _, text = call("POST", f"/api/storage/upload?{urllib.parse.urlencode({'gameId': remote, 'name': 'a.txt', 'ticket': ticket['ticket']})}", None,
-                           content_type="text/plain", base=node_url)
-    check(status == 201 and json.loads(text)["file"]["name"] == "a.txt", "the panel uploads to the home with its ticket")
+    check(call("POST", f"/api/storage/upload?{urllib.parse.urlencode({'gameId': remote, 'name': 'a.txt', 'ticket': ticket['ticket']})}", None,
+               content_type="text/plain", base=node_url)[0] in (401, 404), "a ticket in the address only reads")
+    status, _, text = call("POST", f"/api/storage/upload?{urllib.parse.urlencode({'gameId': remote, 'name': 'a.txt'})}", None,
+                           content_type="text/plain", extra={"X-Ansekai-Ticket": ticket["ticket"]}, base=node_url)
+    check(status == 201 and json.loads(text)["file"]["name"] == "a.txt", "the panel uploads to the home with its ticket in a header")
     forged = ticket["ticket"][:-1] + ("0" if ticket["ticket"][-1] != "0" else "1")
     check(call("GET", f"/api/game/storage?{urllib.parse.urlencode({'id': remote, 'ticket': forged})}", base=node_url)[0] == 404, "nor with a forged one")
 
@@ -853,8 +855,8 @@ def test_homes(admin, node_url):
     other = body["game"]["id"]
     check(status == 201, "a second game in the region")
     check(call("GET", f"/api/game/storage?{urllib.parse.urlencode({'id': other, 'ticket': ticket['ticket']})}", base=node_url)[0] == 404, "a ticket opens only its game")
-    check(call("POST", f"/api/storage/upload?{urllib.parse.urlencode({'gameId': other, 'name': 'b.txt', 'ticket': ticket['ticket']})}", None,
-               content_type="text/plain", base=node_url)[0] == 404, "its files too")
+    check(call("POST", f"/api/storage/upload?{urllib.parse.urlencode({'gameId': other, 'name': 'b.txt'})}", None,
+               content_type="text/plain", extra={"X-Ansekai-Ticket": ticket["ticket"]}, base=node_url)[0] == 404, "its files too")
 
     return {"local": local, "remote": remote}
 

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,6 +27,12 @@ namespace ansekai::http
 
     // The server has no room for the request now, it didn't run and a client can send it again after Retry-After
     Response busy_response();
+
+    // Thrown by work that has no room now, the router answers busy_response for it
+    struct Busy : std::runtime_error
+    {
+        using std::runtime_error::runtime_error;
+    };
 
     // Get the reason text of a status
     std::string_view status_text(int status);

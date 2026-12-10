@@ -76,12 +76,18 @@ function closeOnBackdrop(event: MouseEvent<HTMLDialogElement>) {
 }
 
 // Fetch can't tell how far an upload is, a request can
-function send(url: string, file: Blob, onProgress: (loaded: number) => void): Promise<{ status: number; body: { file?: StoredFile; error?: string } }> {
+function send(url: string, ticket: string, file: Blob, onProgress: (loaded: number) => void): Promise<{ status: number; body: { file?: StoredFile; error?: string } }> {
   return new Promise((resolve) => {
     const request = new XMLHttpRequest();
 
     request.open("POST", url);
     request.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+
+    // An upload changes files, its ticket stays out of the address
+    if (ticket) {
+      request.setRequestHeader("X-Ansekai-Ticket", ticket);
+    }
+
     request.upload.onprogress = (event) => onProgress(event.loaded);
     request.onload = () => {
       let body = {};
@@ -111,12 +117,13 @@ function Search({ value, onChange }: { value: string; onChange: (value: string) 
 
 type Home = {
   origin: string; // The server of the game, empty when it is the main itself
-  link: (path: string, params: Record<string, string>) => string;
+  ticket: string;
+  link: (path: string, params: Record<string, string>) => string; // A picture or a download can't send a header, its address holds the ticket
 };
 
-const HomeContext = createContext<Home>({ origin: "", link: (path, params) => `${path}?${new URLSearchParams(params)}` });
+const HomeContext = createContext<Home>({ origin: "", ticket: "", link: (path, params) => `${path}?${new URLSearchParams(params)}` });
 
-const ticketRefresh = 10 * 60 * 1000; // A ticket lives for 15 minutes
+const ticketRefresh = 4 * 60 * 1000; // A ticket lives for 5 minutes
 
 // Files move straight between the browser and the server of the game, the main can't carry a stream on to it
 function useHome(gameId: string): Home | null {
@@ -151,6 +158,7 @@ function useHome(gameId: string): Home | null {
 
   return {
     origin: home.url,
+    ticket: home.ticket,
     link: (path, params) => `${home.url}${path}?${new URLSearchParams(home.ticket ? { ...params, ticket: home.ticket } : params)}`,
   };
 }
@@ -230,7 +238,7 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
     setReplacing({ loaded: 0, total: chosen.size });
     setProblem(null);
 
-    const result = await send(home.link("/api/storage/upload", { gameId, id: file.id, name: "" }), chosen, (loaded) => setReplacing({ loaded, total: chosen.size }));
+    const result = await send(`${home.origin}/api/storage/upload?${new URLSearchParams({ gameId, id: file.id, name: "" })}`, home.ticket, chosen, (loaded) => setReplacing({ loaded, total: chosen.size }));
 
     setReplacing(null);
 
@@ -589,7 +597,7 @@ function Files({ gameId, defaultAccess }: { gameId: string; defaultAccess: Stora
 
     for (const [index, file] of files.entries()) {
       const key = started[index].key;
-      const result = await send(home.link("/api/storage/upload", { gameId, name: file.name, access, folder: into }), file, (loaded) => changeUpload(key, { loaded }));
+      const result = await send(`${home.origin}/api/storage/upload?${new URLSearchParams({ gameId, name: file.name, access, folder: into })}`, home.ticket, file, (loaded) => changeUpload(key, { loaded }));
       const added = result.body.file;
 
       if (result.status === 201 && added) {

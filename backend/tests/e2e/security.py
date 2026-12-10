@@ -82,7 +82,8 @@ def test_site_limits():
     other = {"X-Ansekai-Client": "203.0.113.8"}
     wrong = {"email": "nobody@ansekai.test", "password": "not the password"}
 
-    statuses = [call("POST", "/api/auth/login", wrong, extra=stranger)[0] for _ in range(31)]
+    # Every try on another account, one account has a smaller limit of its own
+    statuses = [call("POST", "/api/auth/login", {**wrong, "email": f"nobody{index}@ansekai.test"}, extra=stranger)[0] for index in range(31)]
     # The minute slides, so the limit lands a request or two early
     check(all(status != 429 for status in statuses[:25]) and statuses[30] == 429, f"about thirty sign ins a minute from one address, got {statuses}")
 
@@ -95,6 +96,35 @@ def test_site_limits():
     # The frontend asks /api/site before every page, a refusal would show a closed site: it never counts, however often a page is opened
     refresher = {"X-Ansekai-Client": "203.0.113.9"}
     check(all(call("GET", "/api/site", extra=refresher)[0] == 200 for _ in range(3500)), "the site answers a visitor that opens pages again and again")
+
+
+def test_account_limits():
+    # Many addresses on one account: ten tries from one, fifty from all, then the account waits; an account that doesn't exist counts the same
+    wrong = {"email": "nobody-limited@ansekai.test", "password": "not the password"}
+    first = {"X-Ansekai-Client": "198.51.100.1"}
+    statuses = [call("POST", "/api/auth/login", wrong, extra=first)[0] for _ in range(11)]
+    check(all(status == 401 for status in statuses[:10]) and statuses[10] == 429, f"ten tries from one address, got {statuses}")
+
+    status, headers, text = call("POST", "/api/auth/login", wrong, extra=first)
+    check(json.loads(text)["error"] == "too_many_logins" and int(headers.get("Retry-After", "0")) > 600, "then a quarter of an hour")
+    check(call("POST", "/api/auth/login", {**wrong, "email": "other-limited@ansekai.test"}, extra=first)[0] == 401, "another account goes on")
+
+    # Twelve of the fifty are spent, each address stays under its ten
+    others = [call("POST", "/api/auth/login", wrong, extra={"X-Ansekai-Client": f"198.51.100.{2 + index // 10}"})[0] for index in range(40)]
+    check(429 not in others[:35] and others[-1] == 429, f"fifty from all addresses, got {others}")
+
+
+def test_foreign_origin():
+    # SameSite lets a page under the same domain send the session, a game on a node or a stored file: the browser names that page in Origin
+    owner = new_account("origin@ansekai.test")
+    body = {"displayName": "Renamed"}
+
+    check(call("POST", "/api/account/name", body, cookie=owner, extra={"Origin": "https://sg-1.public.test"})[0] == 403, "another origin with the session is refused")
+    check(call("POST", "/api/account/name", body, cookie=owner, extra={"Origin": "null"})[0] == 403, "and a sandboxed page")
+    check(call("POST", "/api/account/name", body, cookie=owner, extra={"Origin": PUBLIC})[0] == 200, "the panel itself goes on")
+    check(call("POST", "/api/account/name", body, cookie=owner)[0] == 200, "and a program that names no page")
+    check(call("POST", "/api/auth/login", {"email": "nobody@ansekai.test", "password": "x" * 8}, extra={"Origin": "https://elsewhere.test"})[0] == 401,
+          "without a session another origin is no matter")
 
 
 def test_slow_clients():

@@ -131,6 +131,8 @@ PLAN = [
     Step(alerts, alerts.test_watchdog),
     Step(security, security.test_second_factor, needs="admin"),
     Step(security, security.test_site_limits),
+    Step(security, security.test_account_limits),
+    Step(security, security.test_foreign_origin),
     Step(security, security.test_slow_clients),
     Step(faults, faults.test_database_outage, needs="admin"),
     Step(faults, faults.test_scylla_outage, needs="admin"),

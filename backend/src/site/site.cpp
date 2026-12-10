@@ -41,6 +41,7 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr std::string_view kClientHeader = "X-Ansekai-Client"; // The frontend puts the address of its own client here
+constexpr std::string_view kSessionCookie = "ansekai_session";
 constexpr std::string_view kAdminHeader = "X-Ansekai-Admin";   // The admin side sends its path, a guess of the routes alone gets nowhere
 constexpr std::size_t kMinUsername = 3;
 constexpr std::size_t kMaxUsername = 32;
@@ -419,6 +420,33 @@ namespace
 
     std::atomic<int> site_limit{3000};
     std::atomic<int> auth_limit{30};
+    std::string public_origin; // Set once before the server answers
+
+    // https://example.com of https://example.com/panel
+    std::string origin_of(std::string_view url)
+    {
+        std::size_t scheme = url.find("://");
+        std::size_t path = scheme == std::string_view::npos ? std::string_view::npos : url.find('/', scheme + 3);
+        std::string origin(url.substr(0, path));
+
+        std::ranges::transform(origin, origin.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+
+        return origin;
+    }
+
+    // A request with the session that another site started: SameSite lets a site under the same domain through, a game on a node of it or a page
+    // that came as a file. A browser names the page that sent it, a program without one names none and has no session either
+    bool foreign_session(const Request &request)
+    {
+        if (request.method == "GET" || request.method == "HEAD" || request.method == "OPTIONS" || request.cookie(kSessionCookie).empty())
+        {
+            return false;
+        }
+
+        std::string_view origin = request.header("Origin");
+
+        return !origin.empty() && origin_of(origin) != public_origin;
+    }
 
     // A minute of one address: a sign in hashes a password or mails a code, so it has a limit of its own and waits longer
     // The panel loads pages ahead and its graphs ask again and again, a person never reaches the limit of the site, only a flood does
@@ -546,6 +574,11 @@ std::optional<Response> ansekai::site::gate(const Request &request)
         return std::nullopt;
     }
 
+    if (foreign_session(request))
+    {
+        return error_response(403, "foreign_origin");
+    }
+
     // One address can't flood the site: games follow the limits their developers set, members sign their calls, the panel on this machine is itself
     // The frontend asks /api/site before every page it shows, a refusal there would show a visitor the page of a closed site
     if (!game && !network && !is_local(request) && request.path != "/api/site")
@@ -612,6 +645,7 @@ void ansekai::site::add_routes(Router &router, const Config &config)
 {
     site_limit = config.site_limit;
     auth_limit = config.auth_limit;
+    public_origin = origin_of(config.public_url);
 
     router.add("GET", "/api/site", [](const Request &request) { return site_info(request); });
     router.add("GET", "/api/site/regions", [](const Request &request) { return regions(request); }, RouteMode::Blocking);

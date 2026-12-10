@@ -92,6 +92,24 @@ namespace
 
     Settings settings;
     std::atomic<int> refused_webhooks{0};
+    std::atomic<int64_t> refusals_checked_at{0};
+
+    // Anyone can send five webhooks that are refused, only a secret that is really wrong leaves Paddle with notifications it tries again.
+    // Paddle is asked at most every ten minutes, a flood of fakes doesn't become a flood of calls
+    bool paddle_is_waiting(int64_t now)
+    {
+        constexpr int64_t kCheckEvery = 600;
+        int64_t last = refusals_checked_at.load();
+
+        if (now - last < kCheckEvery || !refusals_checked_at.compare_exchange_strong(last, now))
+        {
+            return false;
+        }
+
+        auto waiting = paddle::call("GET", "/notifications?status=needs_retry&per_page=1");
+
+        return waiting.status == 200 && waiting.body.is_array() && !waiting.body.empty();
+    }
 
     // The account of the environment in use, the admin switches it on the admin side
     const Account &account()
@@ -998,8 +1016,8 @@ namespace
 
             std::cerr << "a webhook of Paddle was refused: " << why << std::endl;
 
-            // A few can be anyone, many in a row mean the secret of the webhook is wrong
-            if (++refused_webhooks >= 5)
+            // A few can be anyone, many in a row with notifications that Paddle tries again mean the secret of the webhook is wrong
+            if (++refused_webhooks >= 5 && paddle_is_waiting(now))
             {
                 ansekai::site::alerts::raise("paddle webhook", "Paddle's notifications are refused", "The last one: " + why + ". Check the webhook secret of " +
                                                                                                           account().environment + " in the env file");

@@ -10,12 +10,14 @@
 #include "ansekai/oauth/oauth.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/limits/limits.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/site/legal.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <format>
@@ -49,6 +51,9 @@ constexpr std::size_t kMaxPasswordSize = 128;
 constexpr std::size_t kMaxNameSize = 80;
 constexpr std::size_t kMaxAvatarSize = 256 * 1024; // The panel sends 256 pixels a side, far below this
 constexpr std::size_t kStateSize = 32;
+constexpr int kLoginWindow = 15 * 60;   // Sign ins of one account: 10 from one address or 50 from all in this window, then it waits as long
+constexpr int kLoginsFromOne = 10;
+constexpr int kLoginsFromAll = 50;
 
 namespace
 {
@@ -497,6 +502,38 @@ namespace
         return {.body = json{{"email", result.ticket.email}}.dump()};
     }
 
+    // The limit of one address doesn't stop many addresses on one account, this one counts the account.
+    // An account that doesn't exist counts the same, so a wait tells nothing about who has one
+    std::optional<Response> too_many_logins(const Request &request, const std::string &name)
+    {
+        static ansekai::limits::Limiter limiter;
+        static const ansekai::limits::Policy policy{.rules = {{ansekai::limits::Scope::SameIp, kLoginWindow, kLoginsFromOne, kLoginWindow},
+                                                              {ansekai::limits::Scope::AnyIp, kLoginWindow, kLoginsFromAll, kLoginWindow}},
+                                                    .allow = {},
+                                                    .block = {}};
+
+        // The panel on this machine is its admin, the limit of the site doesn't count it either
+        if (ansekai::site::is_local(request))
+        {
+            return std::nullopt;
+        }
+
+        std::string key = name;
+
+        std::ranges::transform(key, key.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+
+        auto verdict = limiter.check("login:" + key, policy, request.peer);
+
+        if (verdict.status == 0)
+        {
+            return std::nullopt;
+        }
+
+        return Response{.status = 429,
+                        .body = json{{"error", "too_many_logins"}, {"retryAfter", verdict.retry_after}}.dump(),
+                        .headers = {{"Retry-After", std::to_string(verdict.retry_after)}}};
+    }
+
     Response login(const Config &config, const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -515,6 +552,11 @@ namespace
         if (password.size() > kMaxPasswordSize)
         {
             return error_response(401, "invalid_credentials");
+        }
+
+        if (auto refused = too_many_logins(request, email))
+        {
+            return *refused;
         }
 
         auto user = ansekai::auth::verify_login(ansekai::db::thread_connection(), email, password);
@@ -851,7 +893,8 @@ std::optional<User> ansekai::auth::request_user(const Request &request)
     {
         auto ticket = ansekai::network::homes::read_ticket(request);
         auto rows = ticket && ticket->user != "-"
-                        ? ansekai::db::thread_connection().query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), false FROM users WHERE id = $1",
+                        ? ansekai::db::thread_connection().query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), false FROM users WHERE id = $1 "
+                                                                 "AND NOT (status = 'banned' AND (status_until IS NULL OR status_until > now()))",
                                                                  {ticket->user})
                         : ansekai::db::Rows{};
 
@@ -862,7 +905,7 @@ std::optional<User> ansekai::auth::request_user(const Request &request)
 
         const auto &row = rows.front();
 
-        // The main already turned away what a held account may not do, the node only needs who it is
+        // The main already turned away what a held account may not do, the node only needs who it is; a ban the main sent ends a ticket before it runs out
         return User{*row[0], *row[1], *row[2], *row[3], *row[4], false, "", ""};
     }
 

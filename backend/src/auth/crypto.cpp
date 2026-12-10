@@ -1,5 +1,7 @@
 #include "ansekai/auth/crypto.hpp"
 
+#include "ansekai/http/response.hpp"
+
 #include <openssl/core_names.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -7,13 +9,17 @@
 #include <openssl/params.h>
 #include <openssl/rand.h>
 
+#include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <memory>
 #include <optional>
+#include <semaphore>
 #include <cstdint>
 #include <format>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 /**
@@ -24,6 +30,7 @@ constexpr uint32_t kIterations = 3;
 constexpr uint32_t kLanes = 1;
 constexpr std::size_t kSaltSize = 16;
 constexpr std::size_t kHashSize = 32;
+constexpr std::chrono::seconds kHashWait(1); // A hash that finds no room this long answers busy, it doesn't hold a worker longer
 
 namespace
 {
@@ -96,9 +103,32 @@ namespace
         return true;
     }
 
+    // Hashes at once: each takes its memory and a core, a flood of sign ins leaves the rest of the server its workers and memory
+    std::ptrdiff_t hash_slots()
+    {
+        return std::clamp<std::ptrdiff_t>(std::thread::hardware_concurrency() / 2, 1, 4);
+    }
+
     std::vector<unsigned char> argon2(std::string_view password, const std::vector<unsigned char> &salt, uint32_t memory,
                                       uint32_t iterations, uint32_t lanes, std::size_t size)
     {
+        static std::counting_semaphore<> slots(hash_slots());
+
+        if (!slots.try_acquire_for(kHashWait))
+        {
+            throw ansekai::http::Busy("no room for a password hash");
+        }
+
+        struct Release
+        {
+            std::counting_semaphore<> &slots;
+
+            ~Release()
+            {
+                slots.release();
+            }
+        } release{slots};
+
         std::vector<unsigned char> output(size);
         uint32_t threads = 1;
 
