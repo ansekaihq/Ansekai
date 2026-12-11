@@ -1471,10 +1471,52 @@ namespace
         }
 
         return {.body = json{{"environment", paddle::environment()},
+                             {"enabled", ansekai::site::settings()->payments_enabled},
                              {"sandbox", settings.sandbox.configured},
                              {"production", settings.production.configured},
                              {"adminEmail", !admin->email.empty()}}
                             .dump()};
+    }
+
+    // Turning payments off and on: off, the environment that runs sells nothing and Paddle isn't heard, the plans people have stay.
+    // Told to the admin email like a switch of the environment
+    Response turn_payments(const Request &request, const ansekai::auth::User &admin, const json &wanted)
+    {
+        if (!wanted.is_boolean())
+        {
+            return error_response(400, "invalid_enabled");
+        }
+
+        if (admin.email.empty())
+        {
+            return error_response(409, "admin_email_required");
+        }
+
+        bool enabled = wanted.get<bool>();
+
+        if (enabled && !account().configured)
+        {
+            return error_response(409, "payments_not_configured");
+        }
+
+        if (ansekai::site::settings()->payments_enabled == enabled)
+        {
+            return admin_payments(request);
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        database.query("UPDATE site_settings SET payments_enabled = $1", {enabled ? "true" : "false"});
+        ansekai::site::load(database);
+        refresh_everyone(database);
+
+        auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+
+        ansekai::mail::send_to_user(database, admin.id, ansekai::mail::templates::kPaymentsChanged,
+                                    {{"enabled", enabled ? "on" : "off"}, {"time", std::format("{:%Y-%m-%d %H:%M}", now)}, {"address", request.peer}});
+        std::cerr << "payments turned " << (enabled ? "on" : "off") << " by the admin from " << request.peer << std::endl;
+
+        return admin_payments(request);
     }
 
     // Moving payments between the sandbox and production: only an admin with an email does it and that email hears of it,
@@ -1489,6 +1531,12 @@ namespace
         }
 
         json body = json::parse(request.body, nullptr, false);
+
+        if (ansekai::auth::is_json(request) && body.is_object() && body.contains("enabled"))
+        {
+            return turn_payments(request, *admin, body["enabled"]);
+        }
+
         std::string environment = text(body, "environment");
 
         if (!ansekai::auth::is_json(request) || (environment != "sandbox" && environment != "production"))
@@ -1590,7 +1638,7 @@ void ansekai::billing::configure(const core::Config &config)
 
 bool ansekai::billing::enabled()
 {
-    return account().configured;
+    return account().configured && ansekai::site::settings()->payments_enabled;
 }
 
 void ansekai::billing::refresh_limits(Database &database, const std::string &user_id)

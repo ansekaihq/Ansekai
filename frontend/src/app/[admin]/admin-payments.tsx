@@ -9,12 +9,12 @@ import styles from "./admin.module.css";
 
 type Words = (typeof dictionaries)["en"]["admin"];
 
-type Payments = { environment: "sandbox" | "production"; sandbox: boolean; production: boolean; adminEmail: boolean };
+type Payments = { environment: "sandbox" | "production"; enabled: boolean; sandbox: boolean; production: boolean; adminEmail: boolean };
 
-// Where payments run: the sandbox of Paddle to try, production to sell. Only an admin with an email moves them, and the email hears of it
+// Where payments run: the sandbox of Paddle to try, production to sell, or off in both. Only an admin with an email moves them, and the email hears of it
 export function AdminPayments({ words, adminPath }: { words: Words; adminPath: string }) {
   const [payments, setPayments] = useState<Payments | null>(null);
-  const [asking, setAsking] = useState<"sandbox" | "production" | null>(null);
+  const [asking, setAsking] = useState<"sandbox" | "production" | "on" | "off" | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; problem: boolean } | null>(null);
 
@@ -24,7 +24,7 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
       .then((body: Payments | null) => setPayments(body));
   }, [adminPath]);
 
-  async function move(environment: "sandbox" | "production") {
+  async function move(change: "sandbox" | "production" | "on" | "off") {
     setPending(true);
     setMessage(null);
 
@@ -32,13 +32,13 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
       const response = await fetch("/api/admin/payments", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ environment }),
+        body: JSON.stringify(change === "on" || change === "off" ? { enabled: change === "on" } : { environment: change }),
       });
       const body = (await response.json().catch(() => ({}))) as Payments & { error?: string };
 
       if (response.ok) {
         setPayments(body);
-        setMessage({ text: words.paymentsMoved, problem: false });
+        setMessage({ text: change === "on" || change === "off" ? words.paymentsTurned : words.paymentsMoved, problem: false });
       } else {
         setMessage({
           text: body.error === "admin_email_required" ? words.paymentsNeedEmail : body.error === "payments_not_configured" ? words.paymentsNotSet : words.failed,
@@ -57,8 +57,16 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
     return null;
   }
 
+  const dialog = {
+    production: { action: words.paymentsGoLive, text: words.paymentsLiveText },
+    sandbox: { action: words.paymentsUseSandbox, text: words.paymentsSandboxText },
+    on: { action: words.paymentsTurnOn, text: words.paymentsOnText },
+    off: { action: words.paymentsTurnOff, text: words.paymentsOffText },
+  };
+
   const other = payments.environment === "production" ? "sandbox" : "production";
   const ready = payments[other];
+  const runningSet = payments[payments.environment];
 
   return (
     <section className={styles.card}>
@@ -66,7 +74,7 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
       <p className={styles.hint}>{words.paymentsText}</p>
 
       <div className={styles.address}>
-        <b>{payments.environment === "production" ? words.paymentsLive : words.paymentsSandbox}</b>
+        <b>{payments.enabled ? (payments.environment === "production" ? words.paymentsLive : words.paymentsSandbox) : words.paymentsOff}</b>
         <p className={styles.hint}>
           {words.paymentsSandboxSet}: {payments.sandbox ? "✓" : "✗"} · {words.paymentsProductionSet}: {payments.production ? "✓" : "✗"}
         </p>
@@ -76,6 +84,14 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
       {payments.adminEmail && !ready && <p className={styles.hint}>{words.paymentsNotSet}</p>}
 
       <div className={styles.saveRow}>
+        <button
+          className="button"
+          type="button"
+          disabled={pending || !payments.adminEmail || (!payments.enabled && !runningSet)}
+          onClick={() => setAsking(payments.enabled ? "off" : "on")}
+        >
+          {payments.enabled ? words.paymentsTurnOff : words.paymentsTurnOn}
+        </button>
         <button className="button" type="button" disabled={pending || !payments.adminEmail || !ready} onClick={() => setAsking(other)}>
           {other === "production" ? words.paymentsGoLive : words.paymentsUseSandbox}
         </button>
@@ -86,9 +102,9 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
 
       {asking && (
         <ConfirmDialog
-          title={asking === "production" ? words.paymentsGoLive : words.paymentsUseSandbox}
-          text={asking === "production" ? words.paymentsLiveText : words.paymentsSandboxText}
-          action={asking === "production" ? words.paymentsGoLive : words.paymentsUseSandbox}
+          title={dialog[asking].action}
+          text={dialog[asking].text}
+          action={dialog[asking].action}
           cancel={words.cancel}
           pending={pending}
           onClose={() => setAsking(null)}

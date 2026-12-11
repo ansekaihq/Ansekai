@@ -219,6 +219,17 @@ namespace
             content.button = tr ? "Panele git" : "Open the panel";
             content.link = dashboard;
         }
+        else if (template_name == ansekai::mail::templates::kPaymentsChanged && !text_of(values, "enabled").empty())
+        {
+            bool on = text_of(values, "enabled") == "on";
+
+            content.subject = tr ? (on ? "Ödemeler açıldı" : "Ödemeler kapatıldı") : (on ? "Payments are on" : "Payments are off");
+            content.title = content.subject;
+            content.lines.push_back(tr ? (on ? "Bu sitede planlar yeniden satın alınabiliyor." : "Bu sitede artık plan satılmıyor, mevcut planlar olduğu gibi kalıyor.")
+                                       : (on ? "Plans can be bought on this site again." : "Nothing is sold on this site anymore, the plans people have stay."));
+            content.facts = {{tr ? "Zaman" : "When", text_of(values, "time") + " UTC"}, {tr ? "Adres" : "Address", text_of(values, "address")}};
+            content.note = tr ? "Bunu sen yapmadıysan hemen admin şifresini değiştir ve geri al." : "If this wasn't you, change the password of the admin right away and switch it back.";
+        }
         else if (template_name == ansekai::mail::templates::kPaymentsChanged)
         {
             bool live = text_of(values, "environment") == "production";

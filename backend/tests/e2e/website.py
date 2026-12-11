@@ -110,7 +110,7 @@ def test_site():
     check(email_code({"ticket": ticket, "code": code})[0] == 200 and me()["email"] == "new@ansekai.test", "the admin moves to a new email")
 
     status, body = payments()
-    check(status == 200 and body == {"environment": "sandbox", "sandbox": True, "production": True, "adminEmail": True}, f"the admin sees where payments run, got {body}")
+    check(status == 200 and body == {"environment": "sandbox", "enabled": True, "sandbox": True, "production": True, "adminEmail": True}, f"the admin sees where payments run, got {body}")
     check(payments("moon")[0] == 400 and call("GET", "/api/admin/payments", cookie=admin)[0] == 404, "a known environment, on the admin side only")
 
     # A subscription of the sandbox gives no plan in production, back in the sandbox it does again
@@ -127,6 +127,28 @@ def test_site():
 
     if buyer:
         check(sql_count(f"SELECT plan FROM users WHERE id = '{buyer}'") == "studio", "where the subscription gives its plan again")
+
+    # Off, nothing is sold in either environment, on again it sells where it ran
+    def turn(enabled):
+        status, _, text = call("POST", "/api/admin/payments", {"enabled": enabled}, cookie=admin, extra={"X-Ansekai-Admin": path})
+        return status, json.loads(text) if text else {}
+
+    check(turn("yes")[0] == 400, "on or off is a boolean")
+    status, body = turn(False)
+    check(status == 200 and body["enabled"] is False and body["environment"] == "sandbox", f"payments turn off, got {status} {body}")
+    told = time.time() + 10
+    turned_off = lambda: any(mail["subject"] in ("Ödemeler kapatıldı", "Payments are off") for mail in code_mails("new@ansekai.test", "payments_changed"))
+
+    while not turned_off() and time.time() < told:
+        time.sleep(0.2)
+
+    check(turned_off(), "and the admin is told")
+    check(json.loads(call("GET", "/api/billing/offers")[2]) == {"enabled": False}, "off, the pricing sells nothing")
+    check(payments("production")[1]["environment"] == "production" and json.loads(call("GET", "/api/billing/offers")[2]) == {"enabled": False},
+          "in production neither")
+    payments("sandbox")
+    status, body = turn(True)
+    check(status == 200 and body["enabled"] is True and json.loads(call("GET", "/api/billing/offers")[2])["enabled"] is True, f"and on again, got {status} {body}")
 
     status, body = site()
     check(body["setup"] is True and body["language"] == "tr" and body["public"] is False and body["landing"] is False, "the choices of the setup")
