@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { MetricChart, type MetricLine } from "@/components/metric-chart";
+import { Select } from "@/components/ui/select";
 import type { dictionaries } from "@/lib/i18n";
 import { bytes, count, milliseconds, percent, type MetricRange, type MetricSeries } from "@/lib/metrics";
 
@@ -87,16 +88,10 @@ export function AdminMetrics({ adminPath, words, language }: { adminPath: string
         </div>
 
         {nodes.length > 1 && (
-          <label className={styles.metricsNode}>
+          <div className={styles.metricsNode}>
             <span>{words.metricsNode}</span>
-            <select value={node} onChange={(event) => setNode(event.target.value)}>
-              {nodes.map((name, index) => (
-                <option key={name} value={index === 0 ? "" : name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
+            <Select small label={words.metricsNode} value={node} options={nodes.map((name, index) => ({ value: index === 0 ? "" : name, label: name }))} onChange={setNode} />
+          </div>
         )}
       </div>
 

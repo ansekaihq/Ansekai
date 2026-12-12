@@ -1,0 +1,41 @@
+.tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 4.5rem;
+  height: 4.5rem;
+  overflow: hidden;
+  border-radius: 1.45rem;
+  background: var(--card);
+  color: #fff;
+  box-shadow: 0 12px 28px rgb(23 21 31 / 0.16);
+}
+
+.tile svg {
+  width: 48%;
+  height: 48%;
+}
+
+.tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.small {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.9rem;
+  box-shadow: none;
+}
+
+.letter {
+  background: linear-gradient(140deg, #8f7bff, #5b4bff);
+  font-family: var(--display);
+  font-size: 2rem;
+  font-weight: 600;
+}
+
+.small.letter {
+  font-size: 1.2rem;
+}

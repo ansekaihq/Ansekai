@@ -4,6 +4,8 @@
 
 - While payments are off, the checkout shows a note the admin writes in the Payments card (`{plan}` is the name of the plan). Empty, it says online purchases are paused and to contact the site.
 - A form to apply for a plan instead of paying, as an individual or a company (company name, the plan, what it is for and a note; the email comes from the account and the name comes filled in). The admin opens and closes it in the Payments card, the checkout shows the button only while it is open, with payments on or off. Requests land on a new Plan requests page: approving gives the plan for the months the admin picks, rejecting mails the account. The admins hear of every new request.
+- Connected apps on the account page show the mark of each app like the consent page does: its own logo, or the icon of 52 known AI assistants, editors and agents (ChatGPT, Codex, Gemini CLI, Copilot, Cursor, Windsurf, Cline, Roo Code, Kiro, Lovable, Perplexity, Grok and more, from Lobe Icons and Simple Icons), else its first letter.
+- The server picker of Stats is the select of the site instead of the browser's own.
 
 ## 1.5.0
 

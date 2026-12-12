@@ -1205,7 +1205,7 @@ namespace
 
         for (const Row &row : database.query("SELECT c.id, c.name, COALESCE(c.uri, ''), g.scopes::text, g.games::text, "
                                              "to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), "
-                                             "to_char(g.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
+                                             "to_char(g.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(c.logo_uri, '') "
                                              "FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id WHERE g.user_id::text = $1 ORDER BY g.created_at DESC",
                                              {user->id}))
         {
@@ -1229,6 +1229,7 @@ namespace
             list.push_back({{"client", *row[0]},
                             {"name", *row[1]},
                             {"uri", *row[2]},
+                            {"logo", *row[7]},
                             {"scopes", array_of(row[3])},
                             {"games", games},
                             {"createdAt", *row[5]},

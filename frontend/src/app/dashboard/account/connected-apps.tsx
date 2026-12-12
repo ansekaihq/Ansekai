@@ -2,12 +2,15 @@
 
 import { useEffect, useState } from "react";
 
+import { AppMark } from "@/components/ui/app-mark";
+
 import styles from "./account.module.css";
 
 type App = {
   client: string;
   name: string;
   uri: string;
+  logo: string; // What the program sent when it registered, empty for most
   scopes: string[];
   games: { id: string; name: string }[] | null;
   createdAt: string;
@@ -57,7 +60,8 @@ export function ConnectedApps() {
         <div className={styles.apps}>
           {apps.map((app) => (
             <div key={app.client} className={styles.row}>
-              <span>
+              <AppMark name={app.name} logo={app.logo} size="small" />
+              <span className={styles.app}>
                 <b>{app.name}</b>
                 <small>
                   {app.games ? app.games.map((game) => game.name).join(", ") || "No games" : "Every game"} · {app.scopes.join(", ")}

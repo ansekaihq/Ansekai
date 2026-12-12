@@ -900,7 +900,7 @@
   font-size: 0.85rem;
 }
 
-.metricsNode select {
+.metricsNode > :last-child {
   max-width: 260px;
 }
 

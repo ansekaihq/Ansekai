@@ -47,20 +47,6 @@
   box-shadow: 0 12px 28px rgb(23 21 31 / 0.16);
 }
 
-.tile img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.letter {
-  background: linear-gradient(140deg, #8f7bff, #5b4bff);
-  color: #fff;
-  font-family: var(--display);
-  font-size: 2rem;
-  font-weight: 600;
-}
-
 .ansekai {
   border: 1px solid var(--line);
 }

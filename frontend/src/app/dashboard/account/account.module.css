@@ -216,6 +216,10 @@
   min-width: 0;
 }
 
+.row .app {
+  flex: 1;
+}
+
 .row b {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -2,9 +2,9 @@
 
 import { useState, type ReactNode } from "react";
 
+import { AppMark } from "@/components/ui/app-mark";
 import type { OAuthRequest } from "@/lib/auth";
 import type { Dictionary } from "@/lib/i18n";
-import { knownApp } from "@/lib/known-apps";
 
 import styles from "./connect.module.css";
 
@@ -35,31 +35,6 @@ function splitName(name: string) {
   const match = /^(.*?)\s*\(([^)]+)\)\s*$/.exec(name);
 
   return match ? { main: match[1], tag: match[2] } : { main: name, tag: "" };
-}
-
-function AppMark({ name, logo }: { name: string; logo: string }) {
-  const known = knownApp(name);
-
-  if (logo) {
-    return (
-      <span className={styles.tile}>
-        {/* eslint-disable-next-line @next/next/no-img-element -- the address is the program's own, the optimizer would fetch any site */}
-        <img src={logo} alt="" width={44} height={44} referrerPolicy="no-referrer" />
-      </span>
-    );
-  }
-
-  if (known) {
-    return (
-      <span className={styles.tile} style={{ background: known.color }}>
-        <svg viewBox="0 0 24 24" width={34} height={34} fill="#fff" aria-hidden="true">
-          <path d={known.path} />
-        </svg>
-      </span>
-    );
-  }
-
-  return <span className={`${styles.tile} ${styles.letter}`}>{name.trim().slice(0, 1).toUpperCase() || "?"}</span>;
 }
 
 // Every scope the program asked for starts on, or what the user gave it the last time
