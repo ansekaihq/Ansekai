@@ -62,7 +62,7 @@ def test_network(admin, path):
     status, _, text = call("POST", "/api/network/join", {"key": key, "name": "n7.example.com"}, extra={"X-Ansekai-Protocol": "9"})
     check(status == 426 and json.loads(text)["error"] == "protocol_unsupported", "a call in a format this build doesn't read is refused")
     status, body = network()
-    check(body["format"] == 1 and body["newestFormat"] == 1 and body["members"][0]["software"] == "1.6.1" and body["members"][0]["protocol"] == [1, 1],
+    check(body["format"] == 1 and body["newestFormat"] == 1 and body["members"][0]["software"] == "1.7.0" and body["members"][0]["protocol"] == [1, 1],
           "the network page shows the build and the formats of every member")
 
     # The join carries the keys of the network, a server outside a machine of a developer refuses plain HTTP
@@ -782,6 +782,16 @@ end)
 def test_homes(admin, node_url):
     check(give_plan(admin, "live") == 200, "room for games")
 
+    # The main writes where the other members are once a minute, ansekai-firewall of root opens their ports from it
+    members = server_environment["ANSEKAI_MEMBERS_FILE"]
+    read_members = lambda: open(members).read().splitlines() if os.path.exists(members) else []
+    deadline = time.time() + 70
+
+    while time.time() < deadline and "127.0.0.1" not in read_members():
+        time.sleep(1)
+
+    check(read_members()[0].startswith("#") and read_members()[1:] == ["127.0.0.1"], f"the main lists the address of its node, got {read_members()}")
+
     status, _, text = call("GET", "/api/regions", cookie=admin)
     body = json.loads(text)
     check(status == 200 and body["default"] == "Default" and {region["name"]: region["servers"] for region in body["regions"]} == {"Default": 1, "Europe": 1},
@@ -1159,7 +1169,7 @@ def test_holds(admin, path, node, node_url):
             break
 
         time.sleep(0.5)
-    check(status == 200 and seen["server"]["software"] == "1.6.1" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
+    check(status == 200 and seen["server"]["software"] == "1.7.0" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
           "the observation page shows this server and ScyllaDB")
     check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, f"and every member with the calls of the main to it, got {home}")
     check(seen["games"]["purged"] >= 1 and seen["accounts"]["total"] >= 3, "and the games and accounts")

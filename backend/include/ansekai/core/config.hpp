@@ -47,6 +47,7 @@ namespace ansekai::core
         std::string update_path;        // release.sh asks for an update here and this server tells how many rooms are left
         int update_empty_seconds;       // An empty room of a server that updates closes after this, ten minutes, the tests make it shorter
         std::string os_updates_path;    // ansekai-os-check counts the security updates of the system that wait here
+        std::string members_path;       // The addresses of the other members, ansekai-firewall opens gossip and the calls of members to them alone
         int rollout_check_seconds;      // How often the main looks at its rollout, the tests make it shorter
         std::string metrics_token;  // A Prometheus on another machine sends it as a bearer token to /metrics, empty lets only this machine in
         std::string region; // Where this server is, a new game picks a region and stays on a server of it

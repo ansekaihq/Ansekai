@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.7.0
 
+- The firewall of every server opens gossip and the calls of members (`4004/udp`, `4006` over TCP and UDP) to the other servers of the network by itself. The server writes their addresses to `/var/lib/ansekai/members` every minute, `ansekai-firewall` of root follows it and closes the ports to a server that left; `--members` of `install.sh` adds addresses on top. Before, a network installed without `--members` had these ports closed: calls between members waited and went over HTTP, and rooms in other regions could fail.
+- The label of the server picker of Stats stays on one line.
+- The arrow of Apply for a plan on the checkout points ahead.
 - A game whose home is a node takes the calls of its players to rooms and to the cache on that node. Before, the node answered `not_found` to them: players of such a game could sign in and save, but couldn't join a room or use the cache.
 
 ## 1.6.1

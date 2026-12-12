@@ -900,7 +900,13 @@
   font-size: 0.85rem;
 }
 
+.metricsNode > span {
+  flex: none;
+  white-space: nowrap;
+}
+
 .metricsNode > :last-child {
+  min-width: 180px;
   max-width: 260px;
 }
 

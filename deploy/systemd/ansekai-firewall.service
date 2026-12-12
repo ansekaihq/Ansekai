@@ -1,0 +1,7 @@
+[Unit]
+Description=Open the ports of members to the servers of the network
+After=ufw.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ansekai-firewall

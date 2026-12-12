@@ -96,6 +96,7 @@ int main()
         ansekai::core::Config config = ansekai::core::load_config();
         ansekai::network::protocol::read_release(config.release_state_path);
         ansekai::network::updating::configure(config);
+        ansekai::network::configure(config);
 
         // Must run before any thread touches curl
         curl_global_init(CURL_GLOBAL_DEFAULT);

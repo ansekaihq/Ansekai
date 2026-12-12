@@ -224,7 +224,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
               {asking.open && (
                 <Link className={`${styles.pay} ${styles.spaced}`} href={`/dashboard/plans/apply?plan=${plan.id}`}>
                   Apply for {plan.name}
-                  <Arrow />
+                  <Arrow to="right" />
                 </Link>
               )}
             </>

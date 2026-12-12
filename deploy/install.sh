@@ -51,8 +51,6 @@ tls_port=4443                  # Game clients: HTTPS on TCP, WebTransport on UDP
 tcp_port=4001
 udp_port=4002
 members=""                     # Addresses of the other servers of the network, only they reach gossip and the calls of members
-gossip_port=4004               # ANSEKAI_GOSSIP_PORT of the server, UDP
-peer_port=4006                 # ANSEKAI_PEER_PORT of the server, TCP and QUIC
 
 # shellcheck source=/dev/null
 [[ ! -f "$CONF" ]] || . "$CONF"
@@ -607,8 +605,9 @@ systemctl enable --now ansekai-release-take.path
 rm -f /etc/systemd/system/apt-daily-upgrade.timer.d/ansekai.conf
 systemctl disable --now apt-daily-upgrade.timer 2>/dev/null || true
 install -m 755 "$DEPLOY/scripts/os-check.sh" /usr/local/sbin/ansekai-os-check
+install -m 755 "$DEPLOY/scripts/firewall.sh" /usr/local/sbin/ansekai-firewall
 systemctl daemon-reload
-systemctl enable --now ansekai-os-check.timer
+systemctl enable --now ansekai-os-check.timer ansekai-firewall.timer
 command -v nft >/dev/null || apt-get install -y -q nftables
 systemctl restart ansekai-guard
 
@@ -693,18 +692,11 @@ if $firewall; then
     ufw allow "$tcp_port/tcp"     # Game clients on TCP
     ufw allow "$udp_port/udp"     # Game clients on UDP
 
-    # The other servers of the network: gossip and the calls of members, from their addresses only, the list of this run replaces the one before
-    ufw status numbered | sed -n 's/^\[ *\([0-9]*\)\].*ansekai-member.*/\1/p' | sort -rn | while read -r rule; do
-        ufw --force delete "$rule" >/dev/null
-    done
-
-    for address in ${members//,/ }; do
-        ufw allow proto udp from "$address" to any port "$gossip_port" comment ansekai-member >/dev/null
-        ufw allow proto tcp from "$address" to any port "$peer_port" comment ansekai-member >/dev/null
-        ufw allow proto udp from "$address" to any port "$peer_port" comment ansekai-member >/dev/null
-    done
-
     ufw --force enable
+
+    # The other servers of the network: gossip and the calls of members, from their addresses only. The server writes where the
+    # members are and ansekai-firewall follows it every minute, --members adds addresses on top; this run opens what is known now
+    /usr/local/sbin/ansekai-firewall
 fi
 
 say "Certificate"

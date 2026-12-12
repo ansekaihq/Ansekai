@@ -10,6 +10,7 @@
 #include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
+#include <netdb.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -19,6 +20,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <expected>
+#include <filesystem>
+#include <fstream>
+#include <set>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -828,6 +832,109 @@ std::string ansekai::network::url_of(const std::string &name)
 {
     // A bare name is a domain behind TLS, a test or a machine without a domain writes the whole address
     return name.contains("://") ? name : "https://" + name;
+}
+
+namespace
+{
+    std::filesystem::path members_file;
+
+    // Every address a member name points to, v4 and v6: the firewall must know the one the member calls from
+    void addresses_of(const std::string &name, std::set<std::string> &into)
+    {
+        std::string_view host = name;
+
+        if (std::size_t scheme = host.find("://"); scheme != std::string_view::npos)
+        {
+            host.remove_prefix(scheme + 3);
+        }
+
+        host = host.substr(0, host.find('/'));
+        host = host.starts_with('[') ? host.substr(1, host.find(']') - 1) : host.substr(0, host.find(':'));
+
+        addrinfo hints{};
+        addrinfo *found = nullptr;
+
+        hints.ai_socktype = SOCK_DGRAM;
+
+        if (getaddrinfo(std::string(host).c_str(), nullptr, &hints, &found) != 0)
+        {
+            return;
+        }
+
+        std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> guard(found, freeaddrinfo);
+
+        for (addrinfo *entry = found; entry != nullptr; entry = entry->ai_next)
+        {
+            char text[NI_MAXHOST];
+
+            if (getnameinfo(entry->ai_addr, entry->ai_addrlen, text, sizeof(text), nullptr, 0, NI_NUMERICHOST) == 0)
+            {
+                into.insert(text);
+            }
+        }
+    }
+} // namespace
+
+/**
+ * Configure
+ */
+void ansekai::network::configure(const core::Config &config)
+{
+    members_file = config.members_path;
+}
+
+/**
+ * Write the addresses of the other members
+ */
+void ansekai::network::write_members(Database &database)
+{
+    auto settings = ansekai::site::settings();
+
+    if (members_file.empty() || settings->network_id.empty())
+    {
+        return;
+    }
+
+    std::set<std::string> addresses;
+
+    for (const auto &row : database.query("SELECT name FROM network_members WHERE name <> $1", {settings->node_name}))
+    {
+        addresses_of(*row[0], addresses);
+    }
+
+    std::string text = "# The addresses of the other members of the network, the server writes them and ansekai-firewall opens its ports to them\n";
+
+    for (const std::string &address : addresses)
+    {
+        text += address + "\n";
+    }
+
+    // Most minutes nothing changed, the file and its time stay
+    if (std::ifstream current(members_file); current)
+    {
+        std::string before((std::istreambuf_iterator<char>(current)), std::istreambuf_iterator<char>());
+
+        if (before == text)
+        {
+            return;
+        }
+    }
+
+    // A file is replaced in one rename, root never reads half of it
+    std::filesystem::path part = members_file.string() + ".part";
+    std::error_code error;
+
+    {
+        std::ofstream file(part, std::ios::trunc);
+        file << text;
+
+        if (!file)
+        {
+            return;
+        }
+    }
+
+    std::filesystem::rename(part, members_file, error);
 }
 
 /**

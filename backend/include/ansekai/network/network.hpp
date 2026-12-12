@@ -11,6 +11,13 @@
 
 namespace ansekai::network
 {
+    // Remember where the addresses of the members go
+    void configure(const core::Config &config);
+
+    // Write the addresses of every other member, ansekai-firewall of root opens gossip and the calls of members to them.
+    // A server that joins later is let in within a minute on every member, nobody lists addresses by hand
+    void write_members(db::Database &database);
+
     // Run at start, after the settings are loaded
     // A main from before networks gets one, a new server with a key in .env joins without the setup page
     void start(db::Database &database, const core::Config &config);

@@ -127,6 +127,26 @@ on main 'bash /opt/deploy/ship.sh admin@node' || fail "an update failed"
 on main 'bash /opt/deploy/ship.sh admin@node' || fail "shipping the same release again failed"
 [[ $(current) == releases/20260101-000005 ]] || fail "the node runs $(current)"
 
+say "The firewall follows the members the server writes"
+# The node was installed without a firewall, ufw comes here: ansekai-firewall does nothing while ufw is off
+on node 'systemctl is-enabled ansekai-firewall.timer >/dev/null' || fail "install.sh didn't turn on the timer of the firewall"
+on node 'DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw >/dev/null && ufw allow 22/tcp >/dev/null && ufw --force enable >/dev/null' || fail "no ufw"
+main_ip=$(on main "hostname -I | cut -d' ' -f1")
+rules() { on node 'ufw status' | grep ansekai-member || true; }
+on node "printf '# written by the server\n%s\n2001:db8::7\nnot an address\n1.2.3.4; rm -rf /\n' $main_ip >/var/lib/ansekai/members && /usr/local/sbin/ansekai-firewall" >/dev/null ||
+    fail "ansekai-firewall failed"
+[[ $(rules | grep -c "$main_ip ") -eq 3 ]] || fail "the main didn't get gossip and both ports of members: $(rules)"
+[[ $(rules | grep -c "2001:db8::7") -eq 3 ]] || fail "an address of v6 wasn't opened: $(rules)"
+! rules | grep -qE "1\.2\.3\.4|not" || fail "a line that isn't an address reached ufw: $(rules)"
+on node '/usr/local/sbin/ansekai-firewall' | grep -q opened && fail "a second run opened the same ports again"
+on node "printf '%s\n' $main_ip >/var/lib/ansekai/members && /usr/local/sbin/ansekai-firewall" | grep -q "closed the ports of members to 2001:db8::7" ||
+    fail "a member that left wasn't closed"
+[[ $(rules | grep -c "2001:db8::7") -eq 0 && $(rules | grep -c "$main_ip ") -eq 3 ]] || fail "after a member left: $(rules)"
+# Root follows no link the server could put there
+on node "mv /var/lib/ansekai/members /var/lib/ansekai/real && ln -s /var/lib/ansekai/real /var/lib/ansekai/members && /usr/local/sbin/ansekai-firewall" >/dev/null
+[[ $(rules | grep -c "$main_ip ") -eq 0 ]] || fail "a link was read: $(rules)"
+on node 'rm -f /var/lib/ansekai/members /var/lib/ansekai/real && ufw --force disable >/dev/null'
+
 say "A rollout of the main: the node takes the newest release once its rooms ended"
 # The node knows its network like the server keeps it, the stand-in of the main gives the release like the server does
 on node "runuser -u postgres -- psql -q -d ansekai -c \"CREATE TABLE site_settings (network_id TEXT, network_secret TEXT, role TEXT, node_name TEXT);

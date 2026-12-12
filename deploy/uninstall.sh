@@ -45,13 +45,14 @@ fi
 
 say "Services"
 for unit in ansekai-backend.service ansekai-panel.service ansekai-docs.service ansekai-guard.service ansekai-certs.timer ansekai-backup.timer ansekai-certs.service ansekai-backup.service \
-    ansekai-release-check.service ansekai-release-take.path ansekai-release-take.service ansekai-os-check.timer ansekai-os-check.service; do
+    ansekai-release-check.service ansekai-release-take.path ansekai-release-take.service ansekai-os-check.timer ansekai-os-check.service \
+    ansekai-firewall.timer ansekai-firewall.service; do
     systemctl disable --now "$unit" 2>/dev/null || true
     rm -f "/etc/systemd/system/$unit"
 done
 
 systemctl daemon-reload
-rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup /etc/sysctl.d/90-ansekai.conf
+rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup /usr/local/sbin/ansekai-firewall /etc/sysctl.d/90-ansekai.conf
 
 say "Caddy"
 # Only the file install.sh wrote, Caddy of other sites stays as it is
@@ -68,6 +69,11 @@ say "Firewall"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
     for rule in "$tls_port/tcp" "$tls_port/udp" "$tcp_port/tcp" "$udp_port/udp"; do
         ufw delete allow "$rule" >/dev/null 2>&1 && echo "closed $rule" || true
+    done
+
+    # The ports of the other servers of the network close with it
+    ufw status numbered | sed -n 's/^\[ *\([0-9]*\)\].*ansekai-member.*/\1/p' | sort -rn | while read -r rule; do
+        ufw --force delete "$rule" >/dev/null
     done
 
     # 443 only for Cloudflare opens to everyone again, as it was before

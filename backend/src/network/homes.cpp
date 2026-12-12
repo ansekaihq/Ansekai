@@ -1001,10 +1001,16 @@ void ansekai::network::homes::run(std::stop_token stop)
                 purge_deleted(ansekai::db::thread_connection());
             }
 
-            // A node that was away when the main changed the key of gossip asks for it, once a minute
-            if (ansekai::site::settings()->role == "node" && ++rounds % kKeyRounds == 0)
+            // A node that was away when the main changed the key of gossip asks for it, at start and once a minute,
+            // and every member writes where the others are for its firewall
+            if (rounds++ % kKeyRounds == 0)
             {
-                ansekai::network::refresh_key(ansekai::db::thread_connection());
+                if (ansekai::site::settings()->role == "node")
+                {
+                    ansekai::network::refresh_key(ansekai::db::thread_connection());
+                }
+
+                ansekai::network::write_members(ansekai::db::thread_connection());
             }
         }
         catch (const std::exception &error)
