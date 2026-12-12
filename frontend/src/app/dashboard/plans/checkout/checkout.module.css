@@ -126,6 +126,7 @@
   font-family: var(--display);
   font-size: 1.1rem;
   font-weight: 700;
+  text-decoration: none;
   cursor: pointer;
   transition: transform 200ms var(--ease-out), box-shadow 200ms ease;
 }
@@ -283,4 +284,17 @@
   .pay {
     transition: none;
   }
+}
+
+.apply {
+  display: inline-block;
+  margin-top: 1rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.apply:hover {
+  color: var(--brand);
 }

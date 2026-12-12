@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { getBilling, getCurrentUser, getGames } from "@/lib/auth";
+import { getBilling, getCurrentUser, getGames, getPlanRequest } from "@/lib/auth";
 import type { Interval } from "@/lib/billing";
 import { plans } from "@/lib/site-data";
 
@@ -30,9 +30,9 @@ async function Checkout({ searchParams }: { searchParams: Promise<{ plan?: strin
     redirect(user.plan === "unlimited" ? "/dashboard" : "/dashboard/plans");
   }
 
-  const games = await getGames();
+  const [games, asking] = await Promise.all([getGames(), getPlanRequest()]);
 
-  return <CheckoutForm plan={plan} interval={interval} current={current} gameCount={games.length} billing={billing} />;
+  return <CheckoutForm plan={plan} interval={interval} current={current} gameCount={games.length} billing={billing} asking={asking} />;
 }
 
 export default function CheckoutPage({ searchParams }: PageProps<"/dashboard/plans/checkout">) {

@@ -1474,6 +1474,7 @@ namespace
         return {.body = json{{"environment", paddle::environment()},
                              {"enabled", ansekai::site::settings()->payments_enabled},
                              {"note", ansekai::site::settings()->payments_note},
+                             {"requests", ansekai::site::settings()->plan_requests},
                              {"sandbox", settings.sandbox.configured},
                              {"production", settings.production.configured},
                              {"adminEmail", !admin->email.empty()}}
@@ -1537,6 +1538,22 @@ namespace
         return admin_payments(request);
     }
 
+    // Opening and closing the form that asks the admin for a plan, it works with payments on or off
+    Response open_plan_requests(const Request &request, const json &wanted)
+    {
+        if (!wanted.is_boolean())
+        {
+            return error_response(400, "invalid_requests");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        database.query("UPDATE site_settings SET plan_requests = $1", {wanted.get<bool>() ? "true" : "false"});
+        ansekai::site::load(database);
+
+        return admin_payments(request);
+    }
+
     // Moving payments between the sandbox and production: only an admin with an email does it and that email hears of it,
     // a switch nobody is told about would be the quietest way to take the money of a site
     Response switch_payments(const Request &request)
@@ -1558,6 +1575,11 @@ namespace
         if (ansekai::auth::is_json(request) && body.is_object() && body.contains("note"))
         {
             return set_payments_note(request, body["note"]);
+        }
+
+        if (ansekai::auth::is_json(request) && body.is_object() && body.contains("requests"))
+        {
+            return open_plan_requests(request, body["requests"]);
         }
 
         std::string environment = text(body, "environment");

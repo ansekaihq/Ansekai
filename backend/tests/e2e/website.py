@@ -110,7 +110,7 @@ def test_site():
     check(email_code({"ticket": ticket, "code": code})[0] == 200 and me()["email"] == "new@ansekai.test", "the admin moves to a new email")
 
     status, body = payments()
-    check(status == 200 and body == {"environment": "sandbox", "enabled": True, "note": "", "sandbox": True, "production": True, "adminEmail": True}, f"the admin sees where payments run, got {body}")
+    check(status == 200 and body == {"environment": "sandbox", "enabled": True, "note": "", "requests": False, "sandbox": True, "production": True, "adminEmail": True}, f"the admin sees where payments run, got {body}")
     check(payments("moon")[0] == 400 and call("GET", "/api/admin/payments", cookie=admin)[0] == 404, "a known environment, on the admin side only")
 
     # A subscription of the sandbox gives no plan in production, back in the sandbox it does again
@@ -144,6 +144,45 @@ def test_site():
     check(write("Write to sales@ansekai.test for {plan}.") == 200 and payments()[1]["note"] == "Write to sales@ansekai.test for {plan}.", "the admin writes the note")
     check(json.loads(call("GET", "/api/billing", cookie=admin)[2]) == {"enabled": False, "note": "Write to sales@ansekai.test for {plan}."}, "and the checkout gets it")
     write("")
+
+    # With the form open an account asks for a plan, the admin gives it as a gift or turns it away
+    asker = new_account("asker@ansekai.test")
+    ask = lambda body, cookie=asker: call("POST", "/api/plan-requests", body, cookie=cookie)
+    decide = lambda body, cookie=admin: call("POST", "/api/admin/plan-requests/decide", body, cookie=cookie, extra={"X-Ansekai-Admin": path})
+    listed = lambda status="pending": json.loads(call("GET", f"/api/admin/plan-requests?status={status}", cookie=admin, extra={"X-Ansekai-Admin": path})[2])
+    wanted = {"kind": "company", "name": " Ada Lovelace ", "company": "Engine Works", "plan": "studio", "purpose": "A co-op game in early access", "message": ""}
+
+    check(json.loads(call("GET", "/api/plan-requests", cookie=asker)[2]) == {"open": False, "request": None}, "the form starts closed")
+    check(ask(wanted)[0] == 403 and call("GET", "/api/plan-requests")[0] == 401, "closed, nothing is asked, and only an account asks")
+    check(call("POST", "/api/admin/payments", {"requests": True}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 200 and payments()[1]["requests"] is True, "the admin opens the form")
+    check(ask({**wanted, "kind": "team"})[0] == 400 and ask({**wanted, "company": ""})[0] == 400 and ask({**wanted, "plan": "solo"})[0] == 400 and ask({**wanted, "plan": "unlimited"})[0] == 400
+          and ask({**wanted, "purpose": " "})[0] == 400, "a kind, a company for a company, a paid plan and a purpose")
+    status, _, text = ask(wanted)
+    check(status == 201 and json.loads(text)["request"]["name"] == "Ada Lovelace" and json.loads(text)["request"]["status"] == "pending", f"the account asks, got {status} {text}")
+    status, _, text = ask({**wanted, "kind": "individual", "plan": "live"})
+    check(status == 200 and json.loads(text)["request"]["company"] == "" and json.loads(text)["request"]["plan"] == "live", "asking again while it waits changes it")
+    requests = listed()["requests"]
+    check(len(requests) == 1 and requests[0]["email"] == "asker@ansekai.test" and requests[0]["currentPlan"] == "solo", "the admin sees one request with its account")
+    told = time.time() + 10
+
+    while not code_mails("new@ansekai.test", "plan_requested") and time.time() < told:
+        time.sleep(0.2)
+
+    check(len(code_mails("new@ansekai.test", "plan_requested")) == 1, "the admin hears of a new request once")
+    check(call("GET", "/api/admin/plan-requests", cookie=asker)[0] == 404 and decide({"id": requests[0]["id"], "decision": "approve", "months": 1}, cookie=asker)[0] == 404, "only the admin decides")
+    check(decide({"id": requests[0]["id"], "decision": "approve", "months": 0})[0] == 400, "a gift of some months")
+    check(decide({"id": requests[0]["id"], "decision": "approve", "plan": "studio", "months": 2})[0] == 200
+          and json.loads(call("GET", "/api/auth/me", cookie=asker)[2])["user"]["plan"] == "studio", "approving gives the plan the admin picked")
+    check(decide({"id": requests[0]["id"], "decision": "reject"})[0] == 409 and listed("approved")["requests"][0]["plan"] == "studio", "a decided request stays decided")
+    status, _, text = ask({**wanted, "plan": "live"})
+    check(status == 201 and decide({"id": json.loads(text)["request"]["id"], "decision": "reject"})[0] == 200, "a new request after it, turned away")
+    told = time.time() + 10
+
+    while not code_mails("asker@ansekai.test", "plan_request_rejected") and time.time() < told:
+        time.sleep(0.2)
+
+    check(code_mails("asker@ansekai.test", "plan_request_rejected"), "and the account hears of it")
+    call("POST", "/api/admin/payments", {"requests": False}, cookie=admin, extra={"X-Ansekai-Admin": path})
     told = time.time() + 10
     turned_off = lambda: any(mail["subject"] in ("Ödemeler kapatıldı", "Payments are off") for mail in code_mails("new@ansekai.test", "payments_changed"))
 

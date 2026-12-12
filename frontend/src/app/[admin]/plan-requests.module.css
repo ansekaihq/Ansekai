@@ -1,0 +1,63 @@
+.list {
+  display: grid;
+  gap: 0.6rem;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+}
+
+.top {
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr) auto auto;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.purpose {
+  font-weight: 600;
+}
+
+.message {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  white-space: pre-wrap;
+}
+
+.gift {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.months {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.months input {
+  width: 4.5rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+
+@media (max-width: 640px) {
+  .top {
+    grid-template-columns: 2.75rem minmax(0, 1fr);
+  }
+}

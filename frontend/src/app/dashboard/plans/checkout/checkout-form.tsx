@@ -7,10 +7,11 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } f
 
 import { LegalLinks } from "@/components/legal/legal-links";
 import { Arrow } from "@/components/ui/arrow";
+import type { PlanRequest } from "@/lib/auth";
 import { dollarsOf, everyText, pausedNote, money, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
 import { guessCountry } from "@/lib/countries";
 import { loadPaddle, onPaddleEvent, type CheckoutTotals } from "@/lib/paddle";
-import { planStats, type plans } from "@/lib/site-data";
+import { plans, planStats } from "@/lib/site-data";
 
 import styles from "./checkout.module.css";
 
@@ -22,6 +23,7 @@ type CheckoutFormProps = {
   current: Plan;
   gameCount: number;
   billing: Billing;
+  asking: { open: boolean; request: PlanRequest | null }; // The form that asks the admin for the plan instead of paying
 };
 
 const frame = "paddle-checkout";
@@ -32,7 +34,7 @@ const subscribeNever = () => () => {};
 const legalNames = { terms: "Terms of Service", privacy: "Privacy Policy", refunds: "Refund Policy" };
 
 // The payment page of an account without a subscription: a paid plan opens the checkout of Paddle in the page, a cheaper one is taken at once
-export function CheckoutForm({ plan, interval, current, gameCount, billing }: CheckoutFormProps) {
+export function CheckoutForm({ plan, interval, current, gameCount, billing, asking }: CheckoutFormProps) {
   const router = useRouter();
   const free = plan.id === "solo";
   const up = dollarsOf(plan.id) > dollarsOf(current.id);
@@ -210,10 +212,22 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
           <h1>{title}</h1>
           <p className={styles.lead}>{lead}</p>
 
-          {needsCheckout && !billing.enabled ? (
+          {needsCheckout && asking.request?.status === "pending" ? (
             <p className={`${styles.notice} ${styles.spaced}`} role="status">
-              {(billing.note?.trim() || pausedNote).replaceAll("{plan}", plan.name)}
+              Your request for {plans.find((item) => item.id === asking.request?.plan)?.name ?? plan.name} is being reviewed. We&apos;ll email you once it&apos;s decided.
             </p>
+          ) : needsCheckout && !billing.enabled ? (
+            <>
+              <p className={`${styles.notice} ${styles.spaced}`} role="status">
+                {(billing.note?.trim() || pausedNote).replaceAll("{plan}", plan.name)}
+              </p>
+              {asking.open && (
+                <Link className={`${styles.pay} ${styles.spaced}`} href={`/dashboard/plans/apply?plan=${plan.id}`}>
+                  Apply for {plan.name}
+                  <Arrow />
+                </Link>
+              )}
+            </>
           ) : needsCheckout ? (
             <div className={styles.form}>
               {paid ? (
@@ -256,6 +270,12 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
                 {pending ? "One moment..." : `Move to ${plan.name}`}
               </button>
             </div>
+          )}
+
+          {needsCheckout && billing.enabled && asking.open && asking.request?.status !== "pending" && (
+            <Link className={styles.apply} href={`/dashboard/plans/apply?plan=${plan.id}`}>
+              Can&apos;t pay online? Apply for {plan.name} instead
+            </Link>
           )}
         </section>
 

@@ -43,6 +43,7 @@ namespace ansekai::site
         std::string paddle_environment = "";  // sandbox or production as the admin picked it, empty keeps the one of the env file
         bool payments_enabled = true;         // Off, nothing is sold in either environment, the admin turns it on
         std::string payments_note = "";       // What the checkout says while payments are off, empty keeps the text of the panel
+        bool plan_requests = false;           // Accounts may ask the admin for a plan with a form, with payments on or off
         std::string alerts = "{}";            // JSON: email, telegramToken, telegramChat, discordWebhook
     };
 
@@ -76,6 +77,9 @@ namespace ansekai::site
 
     // Add the routes of the pre-registrations on the admin side: the list, letting someone in and turning someone away
     void add_pre_registration_routes(http::Router &router);
+
+    // Add the routes of the plan requests: asking for a plan with the form, and the list and the decisions on the admin side
+    void add_plan_request_routes(http::Router &router);
 
     // Add the routes of the docs: the published ones for the docs site, and writing them on the admin side
     void add_doc_routes(http::Router &router);

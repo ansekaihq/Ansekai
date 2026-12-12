@@ -420,6 +420,25 @@ namespace
             content.button = tr ? "Panele git" : "Open the panel";
             content.link = dashboard;
         }
+        else if (template_name == ansekai::mail::templates::kPlanRequested)
+        {
+            std::string plan = text_of(values, "plan");
+
+            content.subject = tr ? "Yeni plan başvurusu: " + plan : "New plan request: " + plan;
+            content.title = content.subject;
+            content.lines.push_back(tr ? "Bir hesap ödeme yapmadan plan istedi. Başvuruyu admin panelinde Plan başvuruları sayfasında onaylayabilir ya da reddedebilirsin."
+                                       : "An account asked for a plan without paying. Approve or reject it on the Plan requests page of the admin side.");
+            content.facts = {{tr ? "Başvuran" : "From", text_of(values, "name")}, {tr ? "Tür" : "Kind", text_of(values, "kind")}, {"Plan", plan}};
+        }
+        else if (template_name == ansekai::mail::templates::kPlanRequestRejected)
+        {
+            content.subject = tr ? "Plan başvurun hakkında" : "About your plan request";
+            content.title = tr ? "Bu sefer olmadı" : "Not this time";
+            content.lines.push_back(tr ? "Üzgünüz, " + text_of(values, "plan") + " başvurun şu an için onaylanmadı. Hesabın ve oyunların olduğu gibi duruyor."
+                                       : "We're sorry, your request for " + text_of(values, "plan") + " wasn't approved for now. Your account and games stay as they are.");
+            content.button = tr ? "Panele git" : "Open the panel";
+            content.link = dashboard;
+        }
         else if (template_name == ansekai::mail::templates::kAccountHeld)
         {
             bool banned = text_of(values, "status") == "banned";

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { SwitchRow } from "@/components/ui/switch";
 import { pausedNote } from "@/lib/billing";
 import type { dictionaries } from "@/lib/i18n";
 
@@ -10,7 +11,7 @@ import styles from "./admin.module.css";
 
 type Words = (typeof dictionaries)["en"]["admin"];
 
-type Payments = { environment: "sandbox" | "production"; enabled: boolean; note: string; sandbox: boolean; production: boolean; adminEmail: boolean };
+type Payments = { environment: "sandbox" | "production"; enabled: boolean; note: string; requests: boolean; sandbox: boolean; production: boolean; adminEmail: boolean };
 
 // Where payments run: the sandbox of Paddle to try, production to sell, or off in both. Only an admin with an email moves them, and the email hears of it
 export function AdminPayments({ words, adminPath }: { words: Words; adminPath: string }) {
@@ -75,6 +76,26 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
     }
   }
 
+  // The form works with payments on or off, so turning it needs no admin email
+  async function openRequests(requests: boolean) {
+    setPayments((known) => (known ? { ...known, requests } : known));
+
+    try {
+      const response = await fetch("/api/admin/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
+        body: JSON.stringify({ requests }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Saving failed with ${response.status}`);
+      }
+    } catch {
+      setPayments((known) => (known ? { ...known, requests: !requests } : known));
+      setMessage({ text: words.failed, problem: true });
+    }
+  }
+
   if (!payments) {
     return null;
   }
@@ -121,6 +142,8 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
           {message?.text ?? ""}
         </span>
       </div>
+
+      <SwitchRow label={words.planRequestsSwitch} text={words.planRequestsSwitchText} checked={payments.requests} onChange={(checked) => void openRequests(checked)} />
 
       <label className={styles.field}>
         <span>{words.paymentsNote}</span>

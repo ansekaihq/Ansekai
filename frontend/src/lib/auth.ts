@@ -146,6 +146,32 @@ export async function getBilling(): Promise<Billing> {
   }
 }
 
+export type PlanRequest = {
+  id: string;
+  kind: "individual" | "company";
+  name: string;
+  company: string;
+  plan: PlanId;
+  purpose: string;
+  message: string;
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+  decidedAt: string | null;
+};
+
+// Whether the form that asks the admin for a plan is open, and the latest request of the account
+export async function getPlanRequest(): Promise<{ open: boolean; request: PlanRequest | null }> {
+  const cookie = (await cookies()).toString();
+
+  try {
+    const response = await fetch(`${backendUrl}/api/plan-requests`, { headers: { cookie }, cache: "no-store" });
+
+    return response.ok ? ((await response.json()) as { open: boolean; request: PlanRequest | null }) : { open: false, request: null };
+  } catch {
+    return { open: false, request: null };
+  }
+}
+
 // Gets the games of the account that owns the cookie of this request
 export async function getGames(): Promise<Game[]> {
   const cookie = (await cookies()).toString();

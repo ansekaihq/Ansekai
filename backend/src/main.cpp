@@ -143,6 +143,7 @@ int main()
         ansekai::site::add_user_routes(server.router());
         ansekai::site::add_doc_routes(server.router());
         ansekai::site::add_pre_registration_routes(server.router());
+        ansekai::site::add_plan_request_routes(server.router());
         ansekai::site::add_status_routes(server.router());
         ansekai::site::add_numbers_routes(server.router());
         ansekai::site::add_observe_routes(server.router());
