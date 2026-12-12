@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } f
 
 import { LegalLinks } from "@/components/legal/legal-links";
 import { Arrow } from "@/components/ui/arrow";
-import { dollarsOf, everyText, money, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
+import { dollarsOf, everyText, pausedNote, money, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
 import { guessCountry } from "@/lib/countries";
 import { loadPaddle, onPaddleEvent, type CheckoutTotals } from "@/lib/paddle";
 import { planStats, type plans } from "@/lib/site-data";
@@ -212,7 +212,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing }: Ch
 
           {needsCheckout && !billing.enabled ? (
             <p className={`${styles.notice} ${styles.spaced}`} role="status">
-              Payments aren&apos;t set up on this server, so plans can&apos;t be bought here. The admin of the server can give you {plan.name}.
+              {(billing.note?.trim() || pausedNote).replaceAll("{plan}", plan.name)}
             </p>
           ) : needsCheckout ? (
             <div className={styles.form}>

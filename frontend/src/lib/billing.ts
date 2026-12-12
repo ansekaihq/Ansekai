@@ -53,8 +53,11 @@ export function centsOf(text: string) {
   return Number.isFinite(value) && value >= 0 && value <= 100000 ? Math.round(value * 100) : null;
 }
 
+// What the checkout says while payments are off and the admin wrote nothing, {plan} is the name of the plan
+export const pausedNote = "Online purchases are paused for now. Contact us and we will set up {plan} for your account.";
+
 export type Billing =
-  | { enabled: false }
+  | { enabled: false; note?: string } // The note the admin wrote for the checkout, empty or missing keeps the text of the panel
   | {
       enabled: true;
       environment: "sandbox" | "production";

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- While payments are off, the checkout shows a note the admin writes in the Payments card (`{plan}` is the name of the plan). Empty, it says online purchases are paused and to contact the site.
+
 ## 1.5.0
 
 - An Operations page on the admin side. The stores of the SDKs (npm, the Godot Asset Library, the Godot Asset Store and the Unity Asset Store) are compared with the latest release on GitHub every six hours, a store behind for a day is an alert on the channels of the admin and every admin page warns of it. Unity has no API for it, the admin types its version.

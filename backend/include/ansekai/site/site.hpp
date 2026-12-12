@@ -42,6 +42,7 @@ namespace ansekai::site
         std::string legal = "{}";           // JSON: name, address, email and country of who sells through this site, the legal pages name it
         std::string paddle_environment = "";  // sandbox or production as the admin picked it, empty keeps the one of the env file
         bool payments_enabled = true;         // Off, nothing is sold in either environment, the admin turns it on
+        std::string payments_note = "";       // What the checkout says while payments are off, empty keeps the text of the panel
         std::string alerts = "{}";            // JSON: email, telegramToken, telegramChat, discordWebhook
     };
 

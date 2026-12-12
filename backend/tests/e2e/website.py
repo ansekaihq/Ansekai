@@ -110,7 +110,7 @@ def test_site():
     check(email_code({"ticket": ticket, "code": code})[0] == 200 and me()["email"] == "new@ansekai.test", "the admin moves to a new email")
 
     status, body = payments()
-    check(status == 200 and body == {"environment": "sandbox", "enabled": True, "sandbox": True, "production": True, "adminEmail": True}, f"the admin sees where payments run, got {body}")
+    check(status == 200 and body == {"environment": "sandbox", "enabled": True, "note": "", "sandbox": True, "production": True, "adminEmail": True}, f"the admin sees where payments run, got {body}")
     check(payments("moon")[0] == 400 and call("GET", "/api/admin/payments", cookie=admin)[0] == 404, "a known environment, on the admin side only")
 
     # A subscription of the sandbox gives no plan in production, back in the sandbox it does again
@@ -136,6 +136,14 @@ def test_site():
     check(turn("yes")[0] == 400, "on or off is a boolean")
     status, body = turn(False)
     check(status == 200 and body["enabled"] is False and body["environment"] == "sandbox", f"payments turn off, got {status} {body}")
+
+    def write(note):
+        return call("POST", "/api/admin/payments", {"note": note}, cookie=admin, extra={"X-Ansekai-Admin": path})[0]
+
+    check(write(5) == 400 and write("x" * 501) == 400, "the note of the checkout is a short text")
+    check(write("Write to sales@ansekai.test for {plan}.") == 200 and payments()[1]["note"] == "Write to sales@ansekai.test for {plan}.", "the admin writes the note")
+    check(json.loads(call("GET", "/api/billing", cookie=admin)[2]) == {"enabled": False, "note": "Write to sales@ansekai.test for {plan}."}, "and the checkout gets it")
+    write("")
     told = time.time() + 10
     turned_off = lambda: any(mail["subject"] in ("Ödemeler kapatıldı", "Payments are off") for mail in code_mails("new@ansekai.test", "payments_changed"))
 

@@ -49,6 +49,7 @@ namespace paddle = ansekai::billing::paddle;
  */
 constexpr int64_t kMinimumCents = 100; // Less waits for the next week, a charge of a few cents costs more than it brings
 constexpr int kMaxChargeAttempts = 6;
+constexpr size_t kPaymentsNoteMax = 500; // The note of the checkout while payments are off, a few sentences
 constexpr std::chrono::minutes kOffersFor(10); // Prices and trials are read from Paddle, a change there shows on the site after this
 constexpr std::chrono::seconds kRunEvery(5);
 constexpr std::array<std::string_view, 12> kMonthNames = {"January", "February", "March", "April", "May", "June",
@@ -764,7 +765,7 @@ namespace
 
         if (!ansekai::billing::enabled())
         {
-            return {.body = json{{"enabled", false}}.dump()};
+            return {.body = json{{"enabled", false}, {"note", ansekai::site::settings()->payments_note}}.dump()};
         }
 
         auto &database = ansekai::db::thread_connection();
@@ -1472,6 +1473,7 @@ namespace
 
         return {.body = json{{"environment", paddle::environment()},
                              {"enabled", ansekai::site::settings()->payments_enabled},
+                             {"note", ansekai::site::settings()->payments_note},
                              {"sandbox", settings.sandbox.configured},
                              {"production", settings.production.configured},
                              {"adminEmail", !admin->email.empty()}}
@@ -1519,6 +1521,22 @@ namespace
         return admin_payments(request);
     }
 
+    // The text the checkout shows while payments are off: it sells nothing, so no admin email is needed for it
+    Response set_payments_note(const Request &request, const json &wanted)
+    {
+        if (!wanted.is_string() || wanted.get<std::string>().size() > kPaymentsNoteMax)
+        {
+            return error_response(400, "invalid_note");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        database.query("UPDATE site_settings SET payments_note = $1", {wanted.get<std::string>()});
+        ansekai::site::load(database);
+
+        return admin_payments(request);
+    }
+
     // Moving payments between the sandbox and production: only an admin with an email does it and that email hears of it,
     // a switch nobody is told about would be the quietest way to take the money of a site
     Response switch_payments(const Request &request)
@@ -1535,6 +1553,11 @@ namespace
         if (ansekai::auth::is_json(request) && body.is_object() && body.contains("enabled"))
         {
             return turn_payments(request, *admin, body["enabled"]);
+        }
+
+        if (ansekai::auth::is_json(request) && body.is_object() && body.contains("note"))
+        {
+            return set_payments_note(request, body["note"]);
         }
 
         std::string environment = text(body, "environment");

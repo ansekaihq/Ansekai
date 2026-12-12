@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { pausedNote } from "@/lib/billing";
 import type { dictionaries } from "@/lib/i18n";
 
 import styles from "./admin.module.css";
 
 type Words = (typeof dictionaries)["en"]["admin"];
 
-type Payments = { environment: "sandbox" | "production"; enabled: boolean; sandbox: boolean; production: boolean; adminEmail: boolean };
+type Payments = { environment: "sandbox" | "production"; enabled: boolean; note: string; sandbox: boolean; production: boolean; adminEmail: boolean };
 
 // Where payments run: the sandbox of Paddle to try, production to sell, or off in both. Only an admin with an email moves them, and the email hears of it
 export function AdminPayments({ words, adminPath }: { words: Words; adminPath: string }) {
@@ -17,11 +18,16 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
   const [asking, setAsking] = useState<"sandbox" | "production" | "on" | "off" | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; problem: boolean } | null>(null);
+  const [note, setNote] = useState("");
+  const [noteStatus, setNoteStatus] = useState("");
 
   useEffect(() => {
     void fetch("/api/admin/payments", { headers: { "X-Ansekai-Admin": adminPath }, cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
-      .then((body: Payments | null) => setPayments(body));
+      .then((body: Payments | null) => {
+        setPayments(body);
+        setNote(body?.note ?? "");
+      });
   }, [adminPath]);
 
   async function move(change: "sandbox" | "production" | "on" | "off") {
@@ -51,6 +57,22 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
 
     setPending(false);
     setAsking(null);
+  }
+
+  async function saveNote() {
+    setNoteStatus(words.saving);
+
+    try {
+      const response = await fetch("/api/admin/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
+        body: JSON.stringify({ note: note.trim() }),
+      });
+
+      setNoteStatus(response.ok ? words.saved : words.failed);
+    } catch {
+      setNoteStatus(words.failed);
+    }
   }
 
   if (!payments) {
@@ -98,6 +120,19 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
         <span role={message?.problem ? "alert" : "status"} className={message?.problem ? styles.problem : undefined}>
           {message?.text ?? ""}
         </span>
+      </div>
+
+      <label className={styles.field}>
+        <span>{words.paymentsNote}</span>
+        <textarea value={note} maxLength={500} rows={2} placeholder={pausedNote} onChange={(event) => setNote(event.target.value)} />
+        <small className={styles.hint}>{words.paymentsNoteHint}</small>
+      </label>
+
+      <div className={styles.saveRow}>
+        <button className="button" type="button" disabled={noteStatus === words.saving} onClick={() => void saveNote()}>
+          {words.save}
+        </button>
+        <span role="status">{noteStatus}</span>
       </div>
 
       {asking && (
