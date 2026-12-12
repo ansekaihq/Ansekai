@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - The admin can turn payments off and on in the Payments card, in the sandbox and in production alike. Off, nothing is sold, the pricing shows no prices and Paddle's events aren't taken; the plans people have stay. The admin email is told of it.
 - Stored files open in the browser only when they are pictures, audio, video, plain text or JSON, anything else downloads. Every file comes with `Content-Security-Policy: sandbox`: an HTML or SVG file someone uploaded could run its script on the site with the session of whoever opened its link.
