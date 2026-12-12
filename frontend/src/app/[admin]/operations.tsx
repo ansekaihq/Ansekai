@@ -65,7 +65,7 @@ export function StoresBehind({ words, adminPath }: { words: Words; adminPath: st
   );
 }
 
-// The stores the SDKs are on against GitHub, what EC2 costs and every server the admin pays for
+// The stores the SDKs are on against GitHub, what AWS costs and every server the admin pays for
 export function Operations({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [listing, setListing] = useState<ListingDraft>(emptyListing);
@@ -138,7 +138,7 @@ export function Operations({ adminPath, words, language }: { adminPath: string; 
   const costs = overview?.costs;
   const lastDay = costs?.days.at(-1);
 
-  // What the servers cost a month in each currency, EC2 as much as it went this month
+  // What the servers cost a month in each currency, AWS as much as it went this month
   const totals = new Map<string, number>();
 
   for (const item of overview?.servers ?? []) {

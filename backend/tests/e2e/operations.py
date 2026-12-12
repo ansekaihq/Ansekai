@@ -81,10 +81,10 @@ def test_operations(admin, path):
 
     check(call("GET", "/api/admin/operations", cookie=admin)[0] == 404, "the operations are on the admin side only")
 
-    # The costs of EC2 came once at the start, signed with the key of AWS
+    # The costs of AWS came once at the start, signed with the key of AWS
     status, body = overview()
     check(status == 200 and body["costs"]["configured"] and body["costs"]["problem"] == "", f"the costs are set, got {status} {body.get('costs')}")
-    check(fake["costs"] and fake["costs"][0]["Filter"]["Dimensions"]["Values"] == ["Amazon Elastic Compute Cloud - Compute", "EC2 - Other"], "only EC2 is asked")
+    check(fake["costs"] and "Filter" not in fake["costs"][0] and fake["costs"][0]["GroupBy"] == [{"Type": "DIMENSION", "Key": "REGION"}], "every service of the account is asked, by region")
     check(abs(body["costs"]["month"] - 2.0) < 0.001 and {r["region"] for r in body["costs"]["regions"]} == {"eu-central-1", "us-east-1"},
           f"this month by region, got {body['costs']}")
     asked = len(fake["costs"])

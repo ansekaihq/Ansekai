@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1
+
+- The costs on the Operations page are those of the whole AWS account, not only EC2: public IPv4 addresses (VPC), S3, Secrets Manager and the rest count too, so the total matches the bill. Services without a region show as global.
+
 ## 1.6.0
 
 - While payments are off, the checkout shows a note the admin writes in the Payments card (`{plan}` is the name of the plan). Empty, it says online purchases are paused and to contact the site.

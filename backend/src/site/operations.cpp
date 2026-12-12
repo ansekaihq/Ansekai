@@ -468,7 +468,8 @@ namespace
                      &body);
     }
 
-    // What EC2 cost each day of this month and the last one, by region; the days of the answer replace the ones kept
+    // What the whole AWS account cost each day of this month and the last one, by region; the days of the answer replace the ones kept.
+    // Services without a region, like the tax, come as global or NoRegion
     void check_costs(Database &database)
     {
         std::lock_guard lock(checking);
@@ -479,7 +480,6 @@ namespace
         json request = {{"TimePeriod", {{"Start", std::format("{:%F}", std::chrono::sys_days(start))}, {"End", std::format("{:%F}", today)}}},
                         {"Granularity", "DAILY"},
                         {"Metrics", {"UnblendedCost"}},
-                        {"Filter", {{"Dimensions", {{"Key", "SERVICE"}, {"Values", {"Amazon Elastic Compute Cloud - Compute", "EC2 - Other"}}}}}},
                         {"GroupBy", {{{"Type", "DIMENSION"}, {"Key", "REGION"}}}}};
         std::vector<std::vector<std::string>> rows;
         std::string problem;
@@ -538,7 +538,7 @@ namespace
         }
         else
         {
-            std::cerr << "the costs of EC2: " << problem << std::endl;
+            std::cerr << "the costs of AWS: " << problem << std::endl;
         }
 
         database.query("UPDATE site_settings SET aws_costs_checked_at = now(), aws_costs_problem = $1", {problem});

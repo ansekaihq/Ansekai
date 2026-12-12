@@ -214,7 +214,7 @@ A node tells the main, the main tells the admins. A server that is down can't sa
 The **Operations** page of the admin side keeps what runs outside the code in one place:
 
 - **Stores:** add the page of each SDK on npm, the Godot Asset Library, the Godot Asset Store and the Unity Asset Store with its repository on GitHub. Every six hours the main compares what each store shows with the latest release on GitHub; a store behind for a day is an alert on your channels until it catches up, and every page of the admin side warns of it. Unity has no API for it, so you type the version its page shows after a review.
-- **EC2 costs:** make an IAM user with only this policy and put its key in `ANSEKAI_AWS_ACCESS_KEY_ID` and `ANSEKAI_AWS_SECRET_ACCESS_KEY`. Cost Explorer is asked once a day (a cent each time) for the cost of EC2 by region, this month and the last.
+- **AWS costs:** make an IAM user with only this policy and put its key in `ANSEKAI_AWS_ACCESS_KEY_ID` and `ANSEKAI_AWS_SECRET_ACCESS_KEY`. Cost Explorer is asked once a day (a cent each time) for the cost of every service of the account by region, this month and the last. Cost Explorer fills its data up to a day after it is turned on for the first time, the page shows little until then.
 
   ```json
   {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "ce:GetCostAndUsage", "Resource": "*"}]}
