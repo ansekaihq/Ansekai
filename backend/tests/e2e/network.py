@@ -824,7 +824,13 @@ def test_homes(admin, node_url):
     account = {"email": "far@example.com", "password": "a good password"}
     status, _, text = call("POST", "/api/players/register", account, extra=key)
     check(status == 421 and json.loads(text) == {"error": "wrong_home", "home": node_url}, "the main sends a player to the home")
-    check(call("POST", "/api/players/register", account, extra=key, base=node_url)[0] == 201, "the home takes the player")
+    status, headers, _ = call("POST", "/api/players/register", account, extra=key, base=node_url)
+    check(status == 201, "the home takes the player")
+    # Rooms and the cache answer on a node like the other modules, before they were missing there for every game it holds
+    far = {**key, "Authorization": "Bearer " + json.loads(call("POST", "/api/players/login", account, extra=key, base=node_url)[2])["token"]}
+    check(call("POST", "/api/rooms/regions", {}, extra=far, base=node_url)[0] == 200, "the home answers rooms of its players")
+    check(call("POST", "/api/cache/set", {"key": "x", "value": 1}, extra=far, base=node_url)[0] == 200
+          and call("POST", "/api/cache/get", {"key": "x"}, extra=far, base=node_url)[0] == 200, "and their cache")
     check(json.loads(call("GET", "/api/network/home", extra=key)[2]) == {"home": node_url, "region": "Europe"}, "the main tells the SDK the home")
     check(json.loads(call("GET", "/api/network/home", extra=key, base=node_url)[2])["home"] == node_url, "so does the home")
     local_key = {"X-Ansekai-Key": json.loads(call("GET", f"/api/game?id={local}", cookie=admin)[2])["game"]["apiKey"]}

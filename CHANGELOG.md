@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A game whose home is a node takes the calls of its players to rooms and to the cache on that node. Before, the node answered `not_found` to them: players of such a game could sign in and save, but couldn't join a room or use the cache.
+
 ## 1.6.1
 
 - The costs on the Operations page are those of the whole AWS account, not only EC2: public IPv4 addresses (VPC), S3, Secrets Manager and the rest count too, so the total matches the bill. Services without a region show as global.
