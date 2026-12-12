@@ -28,6 +28,7 @@ const icons: Record<string, ReactNode> = {
   waitlist: <path d="M8.5 4.5h7M9 3h6v3H9zM6 5h-.5a1.5 1.5 0 00-1.5 1.5v13A1.5 1.5 0 005.5 21h13a1.5 1.5 0 001.5-1.5v-13A1.5 1.5 0 0018.5 5H18M8 11l1.5 1.5L12 10M8 16.5l1.5 1.5L12 15.5M14 11.5h3M14 17h3" />,
   incidents: <path d="M3 13h3.5l2-5 3.5 10 2.5-7 1.5 2H21" />,
   stats: <path d="M4 20h16M7 16.5v-5M12 16.5V6.5M17 16.5v-8" />,
+  operations: <path d="M4 5.5h16v5H4zM4 13.5h16v5H4zM7.5 8h.01M7.5 16h.01M11 8h5M11 16h5" />,
   observe: <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 100-6 3 3 0 000 6z" />,
 };
 

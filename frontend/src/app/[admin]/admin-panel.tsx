@@ -30,9 +30,10 @@ import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
 import { AdminPathContext, GamePicker } from "./game-picker";
 import { Incidents } from "./incidents";
+import { Operations, StoresBehind } from "./operations";
 import { PreRegistrations } from "./pre-registrations";
 
-type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "incidents" | "observe" | "stats";
+type Tab = "setup" | "site" | "landing" | "docs" | "network" | "users" | "pre-registrations" | "incidents" | "operations" | "observe" | "stats";
 
 type Observed = {
   server: { name: string; role: string; region: string; software: string; format: number; uptime: number };
@@ -1134,6 +1135,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
                   { href: `/${state.adminPath}/users`, icon: "users", label: words.users },
                   { href: `/${state.adminPath}/pre-registrations`, icon: "waitlist", label: words.preRegistrations },
                   { href: `/${state.adminPath}/incidents`, icon: "incidents", label: words.incidents },
+                  { href: `/${state.adminPath}/operations`, icon: "operations", label: words.operations },
                   { href: `/${state.adminPath}/observe`, icon: "observe", label: words.observe },
                   { href: `/${state.adminPath}/stats`, icon: "stats", label: words.stats },
                 ],
@@ -1142,14 +1144,16 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
           />
 
           <div className={styles.content}>
-            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "stats" ? words.stats : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "incidents" ? words.incidents : words.site}</h1>
-            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "stats" ? words.statsText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "incidents" ? words.incidentsText : words.text}</p>
+            <h1 className={styles.title}>{tab === "network" ? words.network : tab === "setup" ? words.setup : tab === "users" ? words.users : tab === "observe" ? words.observe : tab === "stats" ? words.stats : tab === "landing" ? words.landing : tab === "docs" ? words.docs : tab === "pre-registrations" ? words.preRegistrations : tab === "incidents" ? words.incidents : tab === "operations" ? words.operations : words.site}</h1>
+            <p className={styles.lead}>{tab === "network" ? words.networkText : tab === "setup" ? words.setupText : tab === "users" ? words.usersText : tab === "observe" ? words.observeText : tab === "stats" ? words.statsText : tab === "docs" ? words.docsText : tab === "pre-registrations" ? words.preRegistrationsText : tab === "incidents" ? words.incidentsText : tab === "operations" ? words.operationsText : words.text}</p>
 
             {tab !== "setup" && <AdminEmailMissing words={words} adminPath={state.adminPath} />}
+            {tab !== "operations" && <StoresBehind words={words.operationWords} adminPath={state.adminPath} />}
 
             {tab === "docs" && <DocsEditor adminPath={state.adminPath} docsUrl={settings.docsUrl} words={words.docsWords} language={settings.language} />}
             {tab === "pre-registrations" && <PreRegistrations adminPath={state.adminPath} words={words.preWords} language={settings.language} open={settings.preRegistration} />}
             {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
+            {tab === "operations" && <Operations adminPath={state.adminPath} words={words.operationWords} language={settings.language} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "stats" && <AdminMetrics adminPath={state.adminPath} words={words} language={settings.language} />}

@@ -37,6 +37,7 @@
 #include "ansekai/rooms/watch.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/alerts.hpp"
+#include "ansekai/site/operations.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/storage/routes.hpp"
 #include "ansekai/storage/storage.hpp"
@@ -111,6 +112,7 @@ int main()
         ansekai::network::homes::load(ansekai::db::thread_connection());
         ansekai::billing::configure(config);
         ansekai::site::alerts::configure(config);
+        ansekai::site::operations::configure(config);
         ansekai::metrics::configure(config);
         ansekai::site::alerts::started();
 
@@ -165,6 +167,7 @@ int main()
         ansekai::mcp::add_routes(server.router());
         ansekai::billing::add_routes(server.router());
         ansekai::site::alerts::add_routes(server.router());
+        ansekai::site::operations::add_routes(server.router());
         ansekai::metrics::add_routes(server.router());
         ansekai::auth::second_factor::add_routes(server.router(), config);
         ansekai::games::add_routes(server.router());
@@ -311,6 +314,7 @@ int main()
 
         // Plans paid through Paddle, the main keeps them right and charges the use of a month that ended
         std::jthread billing_thread([](std::stop_token stop) { ansekai::billing::run(stop); });
+        std::jthread operations_thread([](std::stop_token stop) { ansekai::site::operations::run(stop); });
 
         // Mails to accounts go out in the background, none while the mail server isn't set
         ansekai::mail::configure(config);

@@ -149,6 +149,12 @@ ansekai::core::Config ansekai::core::load_config()
     config.billing_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_CHECK_EVERY", "3600")));
     config.billing_week_seconds = std::max(1, std::stoi(env_or("ANSEKAI_BILLING_WEEK", "604800")));
     config.spend_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_SPEND_CHECK_EVERY", "30")));
+    config.aws_access_key_id = env_or("ANSEKAI_AWS_ACCESS_KEY_ID", "");
+    config.aws_secret_access_key = env_or("ANSEKAI_AWS_SECRET_ACCESS_KEY", "");
+    config.operations_url = env_or("ANSEKAI_OPERATIONS_URL", "");
+    config.operations_seconds = std::max(1, std::stoi(env_or("ANSEKAI_OPERATIONS_EVERY", "21600")));
+    config.costs_seconds = std::max(1, std::stoi(env_or("ANSEKAI_COSTS_EVERY", "86400")));
+    config.store_grace_seconds = std::max(0, std::stoi(env_or("ANSEKAI_STORE_GRACE", "86400")));
 
     if (config.smtp_security != "starttls" && config.smtp_security != "tls" && config.smtp_security != "none")
     {

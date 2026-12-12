@@ -209,6 +209,19 @@ The main tells the admins when something goes wrong, on the Setup page of the ad
 
 A node tells the main, the main tells the admins. A server that is down can't say so itself: [ansekai-watch](watch/README.md), a Worker on Cloudflare, asks `https://your.domain/api/health` of every server each minute and tells you on its own channels; a service like UptimeRobot does it too. A server that hangs is restarted by systemd, which kills it when it stops answering its own `/api/health` for a minute. `/api/health` answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
 
+## Operations
+
+The **Operations** page of the admin side keeps what runs outside the code in one place:
+
+- **Stores:** add the page of each SDK on npm, the Godot Asset Library, the Godot Asset Store and the Unity Asset Store with its repository on GitHub. Every six hours the main compares what each store shows with the latest release on GitHub; a store behind for a day is an alert on your channels until it catches up, and every page of the admin side warns of it. Unity has no API for it, so you type the version its page shows after a review.
+- **EC2 costs:** make an IAM user with only this policy and put its key in `ANSEKAI_AWS_ACCESS_KEY_ID` and `ANSEKAI_AWS_SECRET_ACCESS_KEY`. Cost Explorer is asked once a day (a cent each time) for the cost of EC2 by region, this month and the last.
+
+  ```json
+  {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "ce:GetCostAndUsage", "Resource": "*"}]}
+  ```
+
+- **Servers:** every server you pay for, from any provider: where it comes from, its address, its monthly price, when it renews and the address of its panel. A server on EC2 gets its AWS region and shows the cost of that region this month.
+
 ## Graphs
 
 The **Observe** page of the admin side draws what each server did: requests and errors, response time, live connections, rooms, the bytes of their players and late ticks, CPU, memory, the database and the disk. A point every minute stays for two days, a point every hour for three months; every server keeps its own and the main asks them. The owner of a game sees its calls, players, rooms and traffic on the Home page of the game, rooms that run on other servers included: their beats bring their numbers to the home of the game.

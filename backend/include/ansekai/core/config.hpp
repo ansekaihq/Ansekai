@@ -81,6 +81,12 @@ namespace ansekai::core
         int billing_usage_seconds = 600;   // How often the main looks for a month to charge, the tests can't wait ten minutes
         int billing_check_seconds = 3600;
         int billing_week_seconds = 7 * 24 * 3600; // How often the use above a plan is charged, the tests make a week short
+        std::string aws_access_key_id;     // A key that only reads costs (ce:GetCostAndUsage), empty leaves the costs of EC2 off
+        std::string aws_secret_access_key;
+        std::string operations_url;        // Empty reaches GitHub, the stores and AWS, the tests give one fake server for all
+        int operations_seconds = 6 * 3600; // How often the main looks at the stores
+        int costs_seconds = 24 * 3600;     // How often it asks AWS, every ask costs a cent
+        int store_grace_seconds = 24 * 3600; // A store behind longer than this is an alert, a review takes a while
         int spend_check_seconds = 30;             // How often every server compares the use of its games with their overage limits  // How often it asks Paddle itself: notifications that never arrived, subscriptions past their period
     };
 

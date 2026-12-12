@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+
+- An Operations page on the admin side. The stores of the SDKs (npm, the Godot Asset Library, the Godot Asset Store and the Unity Asset Store) are compared with the latest release on GitHub every six hours, a store behind for a day is an alert on the channels of the admin and every admin page warns of it. Unity has no API for it, the admin types its version.
+- The cost of EC2 by region, this month and the last, from Cost Explorer once a day with a key that only reads costs (`ANSEKAI_AWS_ACCESS_KEY_ID`, `ANSEKAI_AWS_SECRET_ACCESS_KEY`).
+- A list of every server the admin pays for, from any provider: where it comes from, its address, monthly price, renewal date and panel. A server on EC2 shows the cost of its region.
+
 ## 1.4.0
 
 - The admin can turn payments off and on in the Payments card, in the sandbox and in production alike. Off, nothing is sold, the pricing shows no prices and Paddle's events aren't taken; the plans people have stay. The admin email is told of it.

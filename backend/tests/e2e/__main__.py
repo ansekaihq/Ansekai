@@ -24,6 +24,7 @@ import accounts
 import oauth
 import security
 import alerts
+import operations
 import metrics
 import billing
 import connections
@@ -129,6 +130,7 @@ PLAN = [
     Step(network, network.test_rollouts, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
     Step(alerts, alerts.test_watchdog),
+    Step(operations, operations.test_operations, needs="admin"),
     Step(security, security.test_second_factor, needs="admin"),
     Step(security, security.test_site_limits),
     Step(security, security.test_account_limits),
@@ -213,6 +215,7 @@ def main():
     socketserver.ThreadingTCPServer.allow_reuse_address = True
     paddle = billing.start_paddle()
     alerts.start_receiver()
+    operations.start_fake()
     smtp = socketserver.ThreadingTCPServer(("127.0.0.1", SMTP_PORT), FakeSmtp)
     smtp.daemon_threads = True
     threading.Thread(target=smtp.serve_forever, daemon=True).start()
@@ -244,6 +247,7 @@ def main():
         "ANSEKAI_GUEST_SWEEP": "1",  # Idle guests go at every tick, not once an hour
         **billing.environment(),  # Payments go to the Paddle of the tests
         **alerts.environment(),  # Alerts go to the Discord and the Telegram of the tests
+        **operations.environment(),  # GitHub, the stores and AWS are fakes of the tests
         **metrics.environment(),  # A minute of the graphs is a second
         **faults.environment(),  # A query gives up after a few seconds
     }
