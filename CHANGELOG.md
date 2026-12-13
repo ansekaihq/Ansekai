@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
 
 - A Demo games section on the landing: Inkpop, a draw-and-guess game for Android made with Godot on Ansekai, with its APK to download from the files of its game and Google Play coming soon. The admin edits it like every other section.
 
