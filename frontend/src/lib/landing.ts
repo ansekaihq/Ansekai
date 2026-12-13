@@ -87,6 +87,7 @@ export type LandingContent = {
   developers: { visible: boolean; title: string; text: string; docs: string };
   // status is ready, progress or soon and picks the colour of the tag, an empty href shows no link
   engines: { visible: boolean; title: string; text: string; items: Item<"name" | "status" | "state" | "text" | "install" | "link" | "href">[] };
+  demos: { visible: boolean; title: string; text: string; items: Item<"name" | "tags" | "text" | "uses" | "download" | "href" | "store">[] };
   stories: { visible: boolean; title: string; items: Item<"quote" | "name" | "role" | "studio">[] };
   // Prices and trials come from Paddle when payments are on, the words of the plans stay those of the admin
   pricing: {
@@ -334,6 +335,22 @@ const english: LandingContent = {
       { name: "Godot", status: "ready", state: "Ready", text: "A GDExtension for Godot 4.5 and newer, every call awaits and rooms talk in signals. Windows, macOS, Linux, Android and iOS.", install: "AssetLib: Ansekai", link: "GitHub", href: "https://github.com/ansekaihq/Ansekai-Godot" },
       { name: "Unity", status: "ready", state: "Ready", text: "A package for Unity 2021.3 and newer, in C# with await on every call. Windows, macOS, Linux, Android, iOS and WebGL.", install: "Package Manager: Add package from git URL", link: "GitHub", href: "https://github.com/ansekaihq/Ansekai-Unity" },
       { name: "Unreal", status: "soon", state: "Coming soon", text: "A plugin with C++ and Blueprints is next.", install: "", link: "", href: "" },
+    ],
+  },
+  demos: {
+    visible: true,
+    title: "Made with Ansekai, play it today",
+    text: "Games we build on Ansekai ourselves, every room, word and season of them runs on the same servers you get.",
+    items: [
+      {
+        name: "Inkpop",
+        tags: "Android · Godot · 2 to 8 players",
+        text: "One player draws, the others guess. Pick a server, open a room for friends with a code or a password, and climb the board of the season.",
+        uses: "Rooms in 5 regions · Guesses checked on the server · Monthly seasons · Words from TDK",
+        download: "Download the APK",
+        href: "https://ansekai.dev/api/storage/file?id=7ae5991f-3b35-4c9c-8fa7-56c471a3c40d&key=57e440895f8f4c958b7008e8d63161e2",
+        store: "Google Play · Coming soon",
+      },
     ],
   },
   stories: {
@@ -603,6 +620,22 @@ const turkish: LandingContent = {
       { name: "Unreal", status: "soon", state: "Yakında", text: "C++ ve Blueprint destekli eklenti sırada.", install: "", link: "", href: "" },
     ],
   },
+  demos: {
+    visible: true,
+    title: "Ansekai ile yapıldı, hemen oyna",
+    text: "Ansekai üzerinde kendi yaptığımız oyunlar. Her odası, kelimesi ve sezonu sana açılan sunucularda çalışıyor.",
+    items: [
+      {
+        name: "Inkpop",
+        tags: "Android · Godot · 2-8 oyuncu",
+        text: "Bir oyuncu çizer, diğerleri tahmin eder. Sunucunu seç, arkadaşların için kodlu ya da şifreli bir oda aç ve sezonun tablosunda yüksel.",
+        uses: "5 bölgede odalar · Tahminler sunucuda kontrol edilir · Aylık sezonlar · Kelimeler TDK'dan",
+        download: "APK'yı indir",
+        href: "https://ansekai.dev/api/storage/file?id=7ae5991f-3b35-4c9c-8fa7-56c471a3c40d&key=57e440895f8f4c958b7008e8d63161e2",
+        store: "Google Play · Yakında",
+      },
+    ],
+  },
   stories: {
     visible: true,
     title: "Sunucu bekçiliğini bırakan stüdyolar",
@@ -653,7 +686,7 @@ const turkish: LandingContent = {
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "quickstart", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "quickstart", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "demos", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

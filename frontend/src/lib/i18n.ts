@@ -666,6 +666,7 @@ const english = {
       modes: "Connections", browsers: "In browsers", lost: "Lost packet", waits: "Waits", drops: "Drops", security: "Security", ciphers: "Ciphers",
       numbers: "Numbers",
       code: "Code", status: "Status (ready, progress or soon)", state: "Status text", install: "Install line", link: "Link text", href: "Link address",
+      tags: "Tags", uses: "What it uses", download: "Download button", store: "Store badge",
     } as Record<string, string>,
     sections: {
       seo: "Search and sharing",
@@ -689,6 +690,7 @@ const english = {
       testing: "Testing",
       developers: "Developers",
       engines: "Engines",
+      demos: "Demo games",
       stories: "Stories",
       pricing: "Pricing",
       faq: "Questions",
@@ -1429,6 +1431,7 @@ const turkish: Dictionary = {
       modes: "Bağlantılar", browsers: "Tarayıcıda", lost: "Kaybolan paket", waits: "Bekletir", drops: "Kaybeder", security: "Güvenlik", ciphers: "Şifreler",
       numbers: "Rakamlar",
       code: "Kod", status: "Durum (ready, progress ya da soon)", state: "Durum yazısı", install: "Kurulum satırı", link: "Link yazısı", href: "Link adresi",
+      tags: "Etiketler", uses: "Kullandıkları", download: "İndirme düğmesi", store: "Mağaza rozeti",
     },
     sections: {
       seo: "Arama ve paylaşım",
@@ -1452,6 +1455,7 @@ const turkish: Dictionary = {
       testing: "Testler",
       developers: "Geliştiriciler",
       engines: "Motorlar",
+      demos: "Demo oyunlar",
       stories: "Hikâyeler",
       pricing: "Fiyatlar",
       faq: "Sorular",

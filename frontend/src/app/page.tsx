@@ -488,6 +488,45 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
           </section>
         )}
 
+        {c.demos.visible && c.demos.items.length > 0 && (
+          <section id="demos" className={styles.section}>
+            <Reveal>
+              <h2 className={styles.title}>{c.demos.title}</h2>
+              <p className={styles.splitText}>{c.demos.text}</p>
+            </Reveal>
+
+            {c.demos.items.map((demo, index) => (
+              <Reveal key={index} delay={100}>
+                <article className={styles.demo}>
+                  <div className={styles.demoArt} aria-hidden="true">
+                    <Image src="/landing/inkpop.svg" alt="" width={220} height={220} className={styles.demoPop} unoptimized />
+                    <span className={styles.demoLogo}>
+                      {demo.name.slice(0, 3)}
+                      <em>{demo.name.slice(3)}</em>
+                    </span>
+                  </div>
+
+                  <div className={styles.demoText}>
+                    <span className={styles.demoTags}>{demo.tags}</span>
+                    <h3>{demo.name}</h3>
+                    <p>{demo.text}</p>
+                    <p className={styles.demoUses}>{demo.uses}</p>
+                    <div className={styles.demoActions}>
+                      {demo.href && (
+                        <a className={styles.docs} href={demo.href} download>
+                          {demo.download}
+                          <Arrow to="right" />
+                        </a>
+                      )}
+                      {demo.store && <span className={styles.demoStore}>{demo.store}</span>}
+                    </div>
+                  </div>
+                </article>
+              </Reveal>
+            ))}
+          </section>
+        )}
+
         {c.stories.visible && (
           <section id="stories" className={styles.section}>
             <Reveal>

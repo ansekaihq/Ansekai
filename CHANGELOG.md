@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A Demo games section on the landing: Inkpop, a draw-and-guess game for Android made with Godot on Ansekai, with its APK to download from the files of its game and Google Play coming soon. The admin edits it like every other section.
+
 ## 1.7.0
 
 - The firewall of every server opens gossip and the calls of members (`4004/udp`, `4006` over TCP and UDP) to the other servers of the network by itself. The server writes their addresses to `/var/lib/ansekai/members` every minute, `ansekai-firewall` of root follows it and closes the ports to a server that left; `--members` of `install.sh` adds addresses on top. Before, a network installed without `--members` had these ports closed: calls between members waited and went over HTTP, and rooms in other regions could fail.

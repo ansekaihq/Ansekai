@@ -1420,3 +1420,127 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* A game made on Ansekai: its own look on the left, what it is and where to get it on the right */
+.demo {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 2rem;
+  align-items: center;
+  margin-top: 2rem;
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.demoArt {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 0.25rem;
+  min-height: 20rem;
+  overflow: hidden;
+  border-radius: 1.5rem;
+  background:
+    radial-gradient(circle at 18% 30%, #ffd8cf 0 22%, transparent 23%),
+    radial-gradient(circle at 85% 70%, #d9f6ea 0 20%, transparent 21%),
+    radial-gradient(rgb(31 26 61 / 0.07) 1px, transparent 1px) 0 0 / 7px 7px,
+    #fff7ea;
+}
+
+.demoPop {
+  width: 11rem;
+  height: auto;
+  animation: demoSway 3.6s ease-in-out infinite;
+  transform-origin: 70% 90%;
+}
+
+.demoLogo {
+  color: #1f1a3d;
+  font-family: var(--display);
+  font-size: 3.2rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.demoLogo em {
+  color: #ff6b5b;
+  font-style: normal;
+}
+
+.demoText {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.demoText h3 {
+  font-family: var(--display);
+  font-size: 2rem;
+}
+
+.demoText p {
+  color: var(--ink-soft);
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
+.demoTags {
+  color: var(--brand);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.demoText .demoUses {
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.demoActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.demoActions .docs {
+  margin-top: 0;
+}
+
+.demoStore {
+  padding: 0.85rem 1.2rem;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+@keyframes demoSway {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+@media (max-width: 820px) {
+  .demo {
+    grid-template-columns: 1fr;
+  }
+
+  .demoArt {
+    min-height: 16rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .demoPop {
+    animation: none;
+  }
+}
