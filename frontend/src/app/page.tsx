@@ -510,7 +510,7 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
                     <span className={styles.demoTags}>{demo.tags}</span>
                     <h3>{demo.name}</h3>
                     <p>{demo.text}</p>
-                    <p className={styles.demoUses}>{demo.uses}</p>
+                    {demo.uses && <p className={styles.demoUses}>{demo.uses}</p>}
                     <div className={styles.demoActions}>
                       {demo.href && (
                         <a className={styles.docs} href={demo.href} download>

@@ -1453,8 +1453,6 @@
 .demoPop {
   width: 11rem;
   height: auto;
-  animation: demoSway 3.6s ease-in-out infinite;
-  transform-origin: 70% 90%;
 }
 
 .demoLogo {
@@ -1516,17 +1514,6 @@
   border-radius: 999px;
   color: var(--ink-soft);
   font-weight: 600;
-}
-
-@keyframes demoSway {
-  0%,
-  100% {
-    transform: rotate(-4deg);
-  }
-
-  50% {
-    transform: rotate(4deg);
-  }
 }
 
 @media (max-width: 820px) {
