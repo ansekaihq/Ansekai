@@ -18,6 +18,7 @@
 #include "ansekai/rooms/remote_data.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/webtransport/server.hpp"
 #include "ansekai/wire/wire.hpp"
@@ -1405,7 +1406,7 @@ namespace
  */
 std::vector<std::string> ansekai::rooms::regions_of(Database &database, const std::string &game_id)
 {
-    auto rows = database.query("SELECT array_to_json(g.room_regions)::text, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id});
+    auto rows = database.query("SELECT array_to_json(g.room_regions)::text, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id});
 
     if (rows.empty())
     {
@@ -1414,12 +1415,13 @@ std::vector<std::string> ansekai::rooms::regions_of(Database &database, const st
 
     json picked = json::parse(*rows.front()[0], nullptr, false);
     auto plan = *ansekai::auth::find_plan(*rows.front()[1]);
+    bool every = ansekai::usage::rules_of(database, *rows.front()[2]).extra_regions.contains(game_id);
     std::vector<std::string> regions;
 
     // A plan that went down keeps the first regions it still allows
     for (const json &region : picked.is_array() ? picked : json::array())
     {
-        if (region.is_string() && static_cast<int>(regions.size()) < plan.max_room_regions)
+        if (region.is_string() && (every || static_cast<int>(regions.size()) < plan.max_room_regions))
         {
             regions.push_back(region.get<std::string>());
         }
@@ -1431,6 +1433,16 @@ std::vector<std::string> ansekai::rooms::regions_of(Database &database, const st
     }
 
     return regions;
+}
+
+/**
+ * Does a Solo game open rooms in every region
+ */
+bool ansekai::rooms::extra_regions(Database &database, const std::string &game_id)
+{
+    auto owner = database.query("SELECT owner_id FROM games WHERE id = $1", {game_id});
+
+    return !owner.empty() && ansekai::usage::rules_of(database, *owner.front()[0]).extra_regions.contains(game_id);
 }
 
 /**
@@ -1465,7 +1477,10 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
         return std::unexpected("region_not_allowed");
     }
 
-    if (std::stoi(*database.query("SELECT count(*) FROM rooms WHERE game_id = $1 AND open", {game_id}).front()[0]) >= plan.max_rooms)
+    // Every region of a game that opens rooms everywhere has the rooms of the plan
+    int max_rooms = plan.max_rooms * (extra_regions(database, game_id) ? static_cast<int>(regions.size()) : 1);
+
+    if (std::stoi(*database.query("SELECT count(*) FROM rooms WHERE game_id = $1 AND open", {game_id}).front()[0]) >= max_rooms)
     {
         return std::unexpected("too_many_rooms");
     }

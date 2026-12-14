@@ -74,7 +74,8 @@ export type Billing =
 // Money paid ahead, Solo games spend it on regions above their plan
 export type Balance = {
   cents: number; // Under zero once use went past it
-  floorCents: number; // How far under zero it may go
+  stopRegionsCents: number; // Solo: regions above the free ones take no new rooms once it is down to this
+  stopGameCents: number; // Solo: the game takes nothing new once it is down to this, what runs ends with the rest
   amounts: number[]; // What it can be topped up with
   topups: { at: string; cents: number; refundedCents: number }[];
 };

@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- A balance paid ahead: a Solo account tops it up with $10, $25 or $50 on the Plan page through Paddle, it never expires. Every top-up is kept on its own with the tax, the fee and the earnings Paddle told, a refund or chargeback of one comes off the balance and a chargeback won puts it back. On a plan the weekly charge of use above the plan takes the balance first, the oldest top-up first, and only what is left goes to the card; the panel marks those charges as paid from the balance. Regions above Solo spend it in a later step.
+- A balance paid ahead: a Solo account tops it up with $10, $25 or $50 on the Plan page through Paddle, it never expires. Every top-up is kept on its own with the tax, the fee and the earnings Paddle told, a refund or chargeback of one comes off the balance and a chargeback won puts it back. On a plan the weekly charge of use above the plan takes the balance first, the oldest top-up first, and only what is left goes to the card; the panel marks those charges as paid from the balance. Plan credit and the balance show as one: the credit of the plan starts again every month and goes first, what was added never expires and comes after it.
+- Solo goes on above its $2 credit from the balance at the same prices, it used to stop there. Every 10 minutes the main takes the use above the credit from the balance.
+- A Solo game can open rooms in every region from the balance, a switch in Room regions. Its first region and the region it lives in stay on the plan, use on the servers of the other regions counts 2× with two regions, a tenth more for each region after, 3× at most. Each region gets the rooms of the plan.
+- Two stops for Solo on the Plan page, $2 and $0.50 by default: down to the first, regions above the free ones open no new rooms and the game moves to its own; down to the second, the game takes nothing new. Rooms that run end by themselves, paid from what is left, and only stop at zero. The regions keep $1 at least and the game $0.50, regions never stop after the game.
+- A game over its limit now takes nothing new and keeps its rooms and loops running up to a hard limit; plans have the two at the same place, so for them nothing changes.
 - The self-signed certificate of WebTransport for local use builds with OpenSSL 4 too.
 - The Inkpop card of the landing no longer sways its mascot, and its default list of features is gone; the line shows only when the admin writes one.
 

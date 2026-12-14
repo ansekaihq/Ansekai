@@ -767,7 +767,8 @@ namespace
                              {"active", ansekai::rooms::regions_of(database, *game)},
                              {"available", ansekai::rooms::network::regions(database)},
                              {"home", ansekai::site::settings()->region},
-                             {"max", plan_of(database, *game).max_room_regions}}
+                             {"max", ansekai::rooms::extra_regions(database, *game) ? static_cast<int>(ansekai::rooms::network::regions(database).size()) : plan_of(database, *game).max_room_regions},
+                             {"extraRegions", ansekai::rooms::extra_regions(database, *game)}}
                             .dump()};
     }
 
@@ -805,7 +806,7 @@ namespace
             }
         }
 
-        if (static_cast<int>(regions.size()) > plan_of(database, call.game).max_room_regions)
+        if (!ansekai::rooms::extra_regions(database, call.game) && static_cast<int>(regions.size()) > plan_of(database, call.game).max_room_regions)
         {
             return error_response(403, "too_many_regions");
         }

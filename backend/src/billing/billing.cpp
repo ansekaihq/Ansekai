@@ -4,6 +4,7 @@
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/billing/paddle.hpp"
 #include "ansekai/games/games.hpp"
+#include "ansekai/games/modules.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -773,10 +775,11 @@ namespace
             topups.push_back({{"at", *row[0]}, {"cents", std::stoll(*row[1])}, {"refundedCents", std::stoll(*row[2])}});
         }
 
-        auto floor = database.query("SELECT balance_floor_cents FROM users WHERE id = $1", {user_id});
+        auto stops = database.query("SELECT stop_regions_cents, stop_game_cents FROM users WHERE id = $1", {user_id});
 
         return {{"cents", balance_of(database, user_id)},
-                {"floorCents", floor.empty() ? 0 : std::stoll(*floor.front()[0])},
+                {"stopRegionsCents", stops.empty() ? 0 : std::stoll(*stops.front()[0])},
+                {"stopGameCents", stops.empty() ? 0 : std::stoll(*stops.front()[1])},
                 {"amounts", kTopups},
                 {"topups", topups}};
     }
@@ -854,6 +857,93 @@ namespace
         ansekai::site::record_acceptance(database, user->id, user->email, "purchase", "balance:" + std::to_string(cents), request.peer);
 
         return {.body = json{{"transactionId", id}, {"customerId", *customer}}.dump()};
+    }
+
+    // A Solo game opens rooms in every region, the regions above the free ones count at the multiplier
+    // It needs a balance to start, turned off it keeps the first region it picked
+    Response set_extra_regions(const Request &request)
+    {
+        if (!ansekai::billing::enabled())
+        {
+            return error_response(404, "payments_off");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+        auto user = ansekai::auth::request_user(request);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("on") || !body["on"].is_boolean())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        std::string game = text(body, "gameId");
+        bool on = body["on"].get<bool>();
+
+        if (game.size() != 36 || !ansekai::games::find_game(database, user->id, game))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        if (user->plan != "solo")
+        {
+            return error_response(409, "has_plan");
+        }
+
+        // Starting takes more than where the regions stop, they would stop again at once
+        if (on && balance_of(database, user->id) <= std::stoll(*database.query("SELECT stop_regions_cents FROM users WHERE id = $1", {user->id}).front()[0]))
+        {
+            return error_response(409, "balance_low");
+        }
+
+        database.query("UPDATE games SET extra_regions = $2 WHERE id = $1", {game, on ? "true" : "false"});
+        refresh_rules(database, user->id);
+
+        return {.body = json{{"extraRegions", on}}.dump()};
+    }
+
+    // Where Solo stops spending its balance: the regions above the free ones, then the game
+    // Both keep some of it for a smooth stop, so they have a floor
+    Response set_stops(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+        auto user = ansekai::auth::request_user(request);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("regionsCents") || !body["regionsCents"].is_number_integer() ||
+            !body.contains("gameCents") || !body["gameCents"].is_number_integer())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        int64_t regions = body["regionsCents"].get<int64_t>();
+        int64_t game = body["gameCents"].get<int64_t>();
+
+        if (regions < 100 || game < 50 || regions > 100000 || game > 100000)
+        {
+            return error_response(400, "invalid_amount");
+        }
+
+        if (regions < game)
+        {
+            return error_response(400, "regions_below_game");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        database.query("UPDATE users SET stop_regions_cents = $2, stop_game_cents = $3 WHERE id = $1", {user->id, std::to_string(regions), std::to_string(game)});
+        refresh_rules(database, user->id);
+
+        return {.body = json{{"balance", balance_json(database, user->id)}}.dump()};
     }
 
     Response state(const Request &request)
@@ -1228,6 +1318,17 @@ namespace
             refresh_rules(database, *owner);
         }
 
+        // So does a top-up paid or given back
+        if (type == "transaction.completed" || type.starts_with("adjustment."))
+        {
+            std::string transaction_id = text(event["data"], type == "transaction.completed" ? "id" : "transaction_id");
+
+            for (const auto &row : database.query("SELECT user_id FROM balance_topups WHERE transaction_id = $1", {transaction_id}))
+            {
+                refresh_rules(database, *row[0]);
+            }
+        }
+
         announce(database, changed);
 
         return {.body = "{}"};
@@ -1249,6 +1350,51 @@ namespace
         if (!ansekai::billing::enabled() || !plan || plan->id == ansekai::auth::kUnlimited)
         {
             return json{{"enforced", false}};
+        }
+
+        // Solo has no card: above its credit it spends the balance, what it took of it this month and what is left
+        // A game that opens rooms everywhere makes the use outside its free regions count at the multiplier
+        if (plan->id == "solo")
+        {
+            json extra = json::array();
+            int regions = 0;
+            json games = json::object();
+            auto stops = database.query("SELECT stop_regions_cents, stop_game_cents FROM users WHERE id = $1", {user_id}).front();
+            int64_t balance = balance_of(database, user_id);
+            bool switched = false;
+
+            // Down at the stop of the regions they open no new rooms, the ones that run end by themselves and still count at the multiplier
+            for (const auto &row : database.query("SELECT id, COALESCE(cardinality(room_regions), 0) FROM games WHERE owner_id = $1 AND deleted_at IS NULL AND extra_regions", {user_id}))
+            {
+                switched = true;
+                regions = std::max(regions, std::stoi(*row[1]));
+
+                if (balance > std::stoll(*stops[0]))
+                {
+                    extra.push_back(*row[0]);
+                }
+            }
+
+            int64_t taken = std::stoll(*database.query("SELECT COALESCE(sum((months ->> to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'))::bigint), 0) FROM overage_charges "
+                                                       "WHERE user_id = $1 AND environment = $2 AND transaction_id LIKE 'balance:%'",
+                                                       {user_id, account().environment})
+                                            .front()[0]);
+            // Down at the stop of the game nothing new starts, what runs ends with what is left; at zero that stops too
+            int64_t allowed = taken + std::max<int64_t>(balance - std::stoll(*stops[1]), 0);
+            int64_t hard = taken + std::max<int64_t>(balance, 0);
+
+            for (const auto &row : database.query("SELECT id FROM games WHERE owner_id = $1 AND deleted_at IS NULL", {user_id}))
+            {
+                games[*row[0]] = allowed;
+            }
+
+            return json{{"enforced", true},
+                        {"credit", plan->included_cents},
+                        {"account", allowed},
+                        {"hard", hard},
+                        {"games", games},
+                        {"multiplier", switched ? ansekai::usage::region_multiplier(regions) : 1.0},
+                        {"extraRegions", extra}};
         }
 
         auto subscription = running_subscription(database, user_id);
@@ -1300,7 +1446,9 @@ namespace
         }
 
         auto plan = ansekai::auth::find_plan(*rows.front()[0]);
-        int64_t limit = std::stoll(*rows.front()[1]);
+        // Solo only ever pays from its balance, which its rules already keep it within
+        int64_t limit = plan && plan->id == "solo" ? std::numeric_limits<int32_t>::max() : std::stoll(*rows.front()[1]);
+        double multiplier = ansekai::usage::rules_of(database, user_id).multiplier;
         std::map<std::string, int64_t> charged;
 
         if (!plan || plan->id == ansekai::auth::kUnlimited)
@@ -1315,7 +1463,7 @@ namespace
 
         for (const std::string &month : open_months(database))
         {
-            int64_t used = std::llround(ansekai::usage::month_spend(database, user_id, month, plan->included_runs).total * 100.0);
+            int64_t used = std::llround(ansekai::usage::month_spend(database, user_id, month, plan->included_runs, multiplier).total * 100.0);
             int64_t over = std::min(std::max<int64_t>(used - plan->included_cents, 0), limit) - charged[month];
 
             if (over > 0)
@@ -1497,6 +1645,19 @@ namespace
         return done;
     }
 
+    // Solo pays the use above its credit from the balance as it goes, a part it couldn't pay waits for a top-up
+    // Its rules follow: a new month starts its credit again and a top-up or a refund changes what it may spend
+    void charge_solo(Database &database)
+    {
+        for (const auto &row : database.query("SELECT u.id FROM users u WHERE u.plan = 'solo' AND (EXISTS (SELECT 1 FROM balance_entries e WHERE e.user_id = u.id AND e.environment = $1) "
+                                              "OR EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND g.extra_regions))",
+                                              {account().environment}))
+        {
+            pay_from_balance(database, *row[0], "hour");
+            refresh_rules(database, *row[0]);
+        }
+    }
+
     // Use above the plan is charged every week from when the main first saw the subscription, and once more on the last day before a cancel;
     // a week under a dollar waits for the next one. A charge Paddle refused is tried again, an hour later each time
     void charge_usage(Database &database)
@@ -1672,6 +1833,7 @@ namespace
         {
             next_usage = std::chrono::steady_clock::now() + settings.usage_every;
             charge_usage(database);
+            charge_solo(database);
         }
 
         if (std::chrono::steady_clock::now() >= next_check)
@@ -2057,6 +2219,8 @@ void ansekai::billing::add_routes(Router &router)
     router.add("POST", "/api/billing/resume", [](const Request &request) { return cancel(request, false); }, RouteMode::Blocking);
     router.add("POST", "/api/billing/portal", portal, RouteMode::Blocking);
     router.add("POST", "/api/billing/topup", topup, RouteMode::Blocking);
+    router.add("POST", "/api/billing/extra-regions", set_extra_regions, RouteMode::Blocking);
+    router.add("POST", "/api/billing/stops", set_stops, RouteMode::Blocking);
     router.add("POST", "/api/billing/paddle", webhook, RouteMode::Blocking);
     router.add("GET", "/api/admin/payments", admin_payments, RouteMode::Blocking);
     router.add("POST", "/api/billing/limit", set_account_limit, RouteMode::Blocking);

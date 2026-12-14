@@ -56,6 +56,9 @@ namespace ansekai::rooms
     // The regions a game opens rooms in, the ones it picked as far as its plan allows, or the region of the game
     std::vector<std::string> regions_of(db::Database &database, const std::string &game_id);
 
+    // Does a Solo game open rooms in every region, its owner pays for the ones above the plan from the balance
+    bool extra_regions(db::Database &database, const std::string &game_id);
+
     // Open a room from the live version of a template, the error is a code for the caller
     std::expected<std::string, std::string> open(db::Database &database, const std::string &game_id, const std::string &template_name, const Options &options);
 

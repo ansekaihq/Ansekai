@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { LegalLinks } from "@/components/legal/legal-links";
-import { dayText, type Balance } from "@/lib/billing";
+import { dayText, type Balance, type Overage } from "@/lib/billing";
 import { loadPaddle, onPaddleEvent } from "@/lib/paddle";
 
 import styles from "./plans.module.css";
@@ -16,13 +16,28 @@ function dollars(cents: number) {
 }
 
 // Money paid ahead: Solo games spend it on regions above the plan, a plan pays its use above it from it before the card; Paddle takes the payment in its overlay
-export function BalanceCard({ balance, environment, clientToken }: { balance: Balance; environment: "sandbox" | "production"; clientToken: string }) {
+export function BalanceCard({
+  balance,
+  overage,
+  solo,
+  environment,
+  clientToken,
+}: {
+  balance: Balance;
+  overage: Overage;
+  solo: boolean;
+  environment: "sandbox" | "production";
+  clientToken: string;
+}) {
   const router = useRouter();
   const [accepted, setAccepted] = useState(false);
   const [pending, setPending] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const before = useRef(balance.cents);
+  const [stops, setStops] = useState({ regions: (balance.stopRegionsCents / 100).toFixed(2), game: (balance.stopGameCents / 100).toFixed(2) });
+  const [stopsNote, setStopsNote] = useState<string | null>(null);
+  const creditLeft = Math.max(overage.credit - overage.used, 0);
 
   // The webhook puts the payment on the balance, the card looks again until it shows
   useEffect(
@@ -52,6 +67,32 @@ export function BalanceCard({ balance, environment, clientToken }: { balance: Ba
       }),
     [router],
   );
+
+  // Where Solo stops spending: both keep a little of the balance so what runs can end by itself
+  async function saveStops() {
+    setStopsNote(null);
+
+    const response = await fetch("/api/billing/stops", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ regionsCents: Math.round(Number(stops.regions) * 100), gameCents: Math.round(Number(stops.game) * 100) }),
+    }).catch(() => null);
+    const answer = (await response?.json().catch(() => ({}))) as { error?: string } | undefined;
+
+    setStopsNote(
+      response?.ok
+        ? "Saved."
+        : answer?.error === "regions_below_game"
+          ? "Regions have to stop at the same balance as the game or before it."
+          : answer?.error === "invalid_amount"
+            ? "Regions keep $1.00 at least and the game $0.50, so what runs can end by itself."
+            : "Couldn't save that. Try again.",
+    );
+
+    if (response?.ok) {
+      router.refresh();
+    }
+  }
 
   async function topUp(cents: number) {
     setPending(cents);
@@ -86,8 +127,11 @@ export function BalanceCard({ balance, environment, clientToken }: { balance: Ba
     <section className={styles.subscription} aria-label="Balance">
       <div className={styles.subscriptionHead}>
         <div>
-          <h2>Balance: {dollars(balance.cents)}</h2>
-          <p>Paid ahead, it never expires. On Solo it pays for rooms in more regions, on a plan it pays the use above the plan before your card.</p>
+          <h2>Balance: {dollars(creditLeft + balance.cents)}</h2>
+          <p>
+            {dollars(creditLeft)} of plan credit left this month, it starts again on the 1st. {dollars(balance.cents)} you added, it never expires. Plan credit goes first,{" "}
+            {solo ? "then what you added. Without it Solo stops at its credit." : "then what you added, then your card."}
+          </p>
         </div>
 
         <div className={styles.subscriptionActions}>
@@ -103,6 +147,26 @@ export function BalanceCard({ balance, environment, clientToken }: { balance: Ba
         <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />{" "}
         <LegalLinks text="I have read and accept the {terms}, the {refunds} and the {privacy}." names={legalNames} />
       </label>
+
+      {solo && (
+        <div className={styles.fine}>
+          <label>
+            Stop rooms in more regions at ${" "}
+            <input type="number" min="1" step="0.5" value={stops.regions} onChange={(event) => setStops({ ...stops, regions: event.target.value })} />
+          </label>{" "}
+          <label>
+            Stop the game at ${" "}
+            <input type="number" min="0.5" step="0.5" value={stops.game} onChange={(event) => setStops({ ...stops, game: event.target.value })} />
+          </label>{" "}
+          <button type="button" className={styles.quiet} onClick={() => void saveStops()}>
+            Save
+          </button>
+          <p>
+            When what you added drops to these, more regions open no new rooms and then the game takes nothing new. Rooms that run end by themselves, paid from what is left.
+            {stopsNote && ` ${stopsNote}`}
+          </p>
+        </div>
+      )}
 
       {waiting && (
         <p className={styles.fine} role="status">

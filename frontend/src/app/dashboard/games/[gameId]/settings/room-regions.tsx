@@ -8,7 +8,13 @@ import { speedOf, timePing } from "@/lib/ping";
 import panel from "../../../dashboard.module.css";
 import styles from "../game.module.css";
 
-type Regions = { selected: string[]; active: string[]; available: Region[]; home: string; max: number };
+type Regions = { selected: string[]; active: string[]; available: Region[]; home: string; max: number; extraRegions: boolean };
+type Paid = { enabled: boolean; balance?: { cents: number; stopRegionsCents: number } };
+
+// What use in regions after the first counts for, the server counts it the same way
+function multiplierOf(regions: number) {
+  return Math.min(2 + 0.1 * Math.max(regions - 2, 0), 3);
+}
 
 const problems: Record<string, string> = {
   too_many_regions: "Your plan can't pick more regions.",
@@ -34,6 +40,7 @@ export function RoomRegions({ gameId }: { gameId: string }) {
   const [pings, setPings] = useState<Record<string, number | null>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [paid, setPaid] = useState<Paid | null>(null);
   const saving = useRef(Promise.resolve());
   const saved = useRef<string[]>([]);
 
@@ -46,7 +53,9 @@ export function RoomRegions({ gameId }: { gameId: string }) {
     }
 
     const body = (await response.json()) as Regions;
+    const billing = await fetch("/api/billing", { cache: "no-store" }).catch(() => null);
 
+    setPaid(billing?.ok ? ((await billing.json()) as Paid) : null);
     setRegions(body);
     setPicked(body.active);
     saved.current = body.active;
@@ -97,6 +106,25 @@ export function RoomRegions({ gameId }: { gameId: string }) {
         setProblem(problems[(error as Error).message] ?? "Couldn't save that. Try again.");
       }
     });
+  }
+
+  // Solo opens rooms in every region from its balance, the switch saves at once
+  async function switchEvery(on: boolean) {
+    setProblem(null);
+
+    const response = await fetch("/api/billing/extra-regions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gameId, on }) }).catch(() => null);
+    const body = (await response?.json().catch(() => null)) as { error?: string } | null;
+
+    if (!response?.ok) {
+      setProblem(
+        body?.error === "balance_low"
+          ? `Add balance on the Plan page first, it has to be above $${((paid?.balance?.stopRegionsCents ?? 0) / 100).toFixed(2)} where more regions stop.`
+          : "Couldn't change that. Try again.",
+      );
+      return;
+    }
+
+    await load();
   }
 
   if (!regions) {
@@ -159,6 +187,14 @@ export function RoomRegions({ gameId }: { gameId: string }) {
           })}
         </div>
       </div>
+
+      {paid?.enabled && (regions.max <= 1 || regions.extraRegions) && (
+        <label className={styles.hint}>
+          <input type="checkbox" checked={regions.extraRegions} onChange={(event) => void switchEvery(event.target.checked)} /> Every region, paid from your balance. Use in
+          regions after the first counts {multiplierOf(Math.max(picked.length, 2)).toFixed(1)}× with {Math.max(picked.length, 2)} regions: 2× with two, a tenth more for each
+          one after, 3× at most. Your first region and the home of the game stay on the plan.
+        </label>
+      )}
 
       {problem && <p className={styles.error}>{problem}</p>}
     </section>

@@ -27,6 +27,7 @@ namespace
     // Games of this server that are over their limits, every request of a client asks
     std::shared_mutex blocked_mutex;
     std::set<std::string> blocked;
+    std::set<std::string> stopped; // Past the hard limit, their loops and rooms were stopped
 
     int64_t cents_of(double dollars)
     {
@@ -46,6 +47,19 @@ namespace
         rules.enforced = read.value("enforced", false);
         rules.credit = read.value("credit", int64_t(0));
         rules.account = read.value("account", int64_t(0));
+        rules.hard = std::max(read.value("hard", int64_t(-1)), rules.account);
+        rules.multiplier = std::max(read.value("multiplier", 1.0), 1.0);
+
+        if (read.contains("extraRegions") && read["extraRegions"].is_array())
+        {
+            for (const auto &game : read["extraRegions"])
+            {
+                if (game.is_string())
+                {
+                    rules.extra_regions.insert(game.get<std::string>());
+                }
+            }
+        }
 
         if (read.contains("games") && read["games"].is_object())
         {
@@ -97,6 +111,7 @@ void ansekai::usage::check_limits(Database &database)
     std::string self = ansekai::site::settings()->node_name;
     std::string month = this_month(database);
     std::set<std::string> now_blocked;
+    std::set<std::string> now_stopped;
 
     for (const auto &owner : database.query("SELECT DISTINCT u.id, u.plan, u.spend_rules::text FROM games g JOIN users u ON u.id = g.owner_id "
                                             "WHERE g.deleted_at IS NULL AND (g.home = '' OR g.home = $1) AND u.spend_rules @> '{\"enforced\": true}'",
@@ -105,7 +120,7 @@ void ansekai::usage::check_limits(Database &database)
         const std::string &user_id = *owner[0];
         SpendRules rules = parse_rules(*owner[2]);
         auto plan = ansekai::auth::find_plan(*owner[1]);
-        auto spend = ansekai::usage::month_spend(database, user_id, month, plan ? plan->included_runs : 0);
+        auto spend = ansekai::usage::month_spend(database, user_id, month, plan ? plan->included_runs : 0, rules.multiplier);
         int64_t used = cents_of(spend.total);
         int64_t overage = std::max<int64_t>(used - rules.credit, 0);
 
@@ -115,6 +130,7 @@ void ansekai::usage::check_limits(Database &database)
         }
 
         bool account_reached = overage >= rules.account;
+        bool account_stopped = overage >= rules.hard;
         double weights = 0;
 
         for (const auto &[game, dollars] : spend.games)
@@ -137,6 +153,12 @@ void ansekai::usage::check_limits(Database &database)
             {
                 now_blocked.insert(game_id);
             }
+
+            // Between the limit and the hard one nothing new starts and what runs ends by itself, past it that stops too
+            if (account_stopped || share >= (limit == rules.games.end() ? 0 : limit->second) + rules.hard - rules.account)
+            {
+                now_stopped.insert(game_id);
+            }
         }
 
         if (account_reached)
@@ -146,19 +168,25 @@ void ansekai::usage::check_limits(Database &database)
     }
 
     std::set<std::string> started;
+    std::set<std::string> ended;
 
     {
         std::unique_lock lock(blocked_mutex);
 
         std::ranges::set_difference(now_blocked, blocked, std::inserter(started, started.end()));
+        std::ranges::set_difference(now_stopped, stopped, std::inserter(ended, ended.end()));
         blocked = std::move(now_blocked);
+        stopped = std::move(now_stopped);
     }
 
-    // Loops and rooms of a game that reached its limit stop, the developer starts them again after a limit goes up
-    for (const auto &game_id : started)
+    // Loops and rooms of a game past its hard limit stop, the developer starts them again after a limit goes up
+    for (const auto &game_id : ended)
     {
         ansekai::loops::stop_game(game_id, "the overage limit is reached");
+    }
 
+    for (const auto &game_id : started)
+    {
         auto owner = database.query("SELECT owner_id FROM games WHERE id = $1", {game_id});
 
         if (!owner.empty())
@@ -166,6 +194,14 @@ void ansekai::usage::check_limits(Database &database)
             tell_once(database, *owner.front()[0], game_id, month);
         }
     }
+}
+
+/**
+ * What use in regions above the free ones counts for
+ */
+double ansekai::usage::region_multiplier(int regions)
+{
+    return std::min(2.0 + 0.1 * std::max(regions - 2, 0), 3.0);
 }
 
 /**
@@ -194,7 +230,7 @@ Standing ansekai::usage::standing_of(Database &database, const std::string &user
     SpendRules rules = parse_rules(*rows.front()[1]);
     auto plan = ansekai::auth::find_plan(*rows.front()[0]);
 
-    standing.used = cents_of(month_spend(database, user_id, this_month(database), plan ? plan->included_runs : 0).total);
+    standing.used = cents_of(month_spend(database, user_id, this_month(database), plan ? plan->included_runs : 0, rules.multiplier).total);
     standing.credit = rules.credit;
     standing.overage = rules.enforced ? std::max<int64_t>(standing.used - rules.credit, 0) : 0;
     standing.reached = rules.enforced && standing.overage > 0 && standing.overage >= rules.account;

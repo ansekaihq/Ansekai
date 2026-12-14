@@ -91,11 +91,13 @@ namespace ansekai::usage
     struct MonthSpend
     {
         double total = 0;                     // Every game on every server, deleted ones too
+        double extra = 0;                     // The part of it from regions above the free ones, at the multiplier
         std::map<std::string, double> games; // Games of this server, what each used without the runs the plan includes, to share the overage by
     };
 
     // The month is like 2026-11, games on other servers count with what they told ScyllaDB, the month that runs with what is still in the meter
-    MonthSpend month_spend(db::Database &database, const std::string &account, const std::string &month, int64_t included_runs);
+    // A multiplier above 1 counts the use of servers outside the free regions at it: the first region each game picked, where it lives and this server
+    MonthSpend month_spend(db::Database &database, const std::string &account, const std::string &month, int64_t included_runs, double multiplier = 1);
 
     // Does a write fit the plan, it runs after the write inside its transaction, a write that makes things smaller always fits
     bool fits_plan(db::Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes);

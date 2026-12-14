@@ -483,7 +483,7 @@ def test_balance():
     def balance():
         return billing()[1]["balance"]
 
-    check(balance()["cents"] == 0 and balance()["floorCents"] == 200 and balance()["amounts"] == [1000, 2500, 5000], f"a new account has nothing paid ahead, got {balance()}")
+    check(balance()["cents"] == 0 and balance()["stopRegionsCents"] == 200 and balance()["stopGameCents"] == 50 and balance()["amounts"] == [1000, 2500, 5000], f"a new account has nothing paid ahead, got {balance()}")
     check(billing("/topup", {"cents": 1234, "acceptTerms": True})[1].get("error") == "invalid_amount", "only the amounts of the panel are sold")
     check(billing("/topup", {"cents": 1000})[1].get("error") == "terms_required", "a top-up takes the terms")
 
@@ -536,3 +536,49 @@ def test_balance():
     check(main_sql("SELECT sum(cents) || ' ' || count(*) FILTER (WHERE topup_id IS NULL) FROM balance_entries WHERE kind = 'use' "
                    "AND user_id = (SELECT id FROM users WHERE email = 'balance.buyer@example.com')") == "-1500 0",
           "every cent spent is taken from the top-up it came from, what is left of it after the refund")
+
+
+def test_solo_balance():
+    solo = new_account("balance.solo@example.com")
+
+    def billing(path="", body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + path, body, cookie=solo)
+        return status, json.loads(text) if text else {}
+
+    def rules():
+        return json.loads(main_sql("SELECT spend_rules::text FROM users WHERE email = 'balance.solo@example.com'"))
+
+    game = json.loads(create_game(solo, "Solo Balance")[2])["game"]["id"]
+
+    # Where the balance stops: never under the floors, the regions never under the game
+    check(billing("/stops", {"regionsCents": 50, "gameCents": 50})[1].get("error") == "invalid_amount", "the regions keep a dollar at least")
+    check(billing("/stops", {"regionsCents": 100, "gameCents": 20})[1].get("error") == "invalid_amount", "the game keeps 50 cents at least")
+    check(billing("/stops", {"regionsCents": 100, "gameCents": 200})[1].get("error") == "regions_below_game", "the regions stop before the game")
+    check(billing("/stops", {"regionsCents": 300, "gameCents": 100})[1]["balance"]["stopRegionsCents"] == 300, "the stops are saved")
+
+    # Every region needs more balance than where they stop
+    check(billing("/extra-regions", {"gameId": game, "on": True})[1].get("error") == "balance_low", "no regions without a balance")
+    customer = billing("/topup", {"cents": 1000, "acceptTerms": True})[1]
+    send_event("transaction.completed", {"id": customer["transactionId"], "status": "completed", "origin": "web", "customer_id": customer["customerId"],
+                                         "details": {"totals": {"subtotal": "1000", "currency_code": "USD"}}})
+    check(rules()["account"] == 900 and rules()["hard"] == 1000, f"Solo may spend its balance less the stop of the game, got {rules()}")
+    check(billing("/extra-regions", {"gameId": game, "on": True})[0] == 200, "with a balance the game opens rooms everywhere")
+    check(rules()["extraRegions"] == [game] and rules()["multiplier"] == 2, f"the servers hear of it with the multiplier, got {rules()}")
+    status, _, text = call("GET", f"/api/game/rooms/regions?id={game}", cookie=solo)
+    check(json.loads(text)["extraRegions"], f"the regions of the game show it, got {text}")
+
+    # Above the credit of 2 dollars Solo goes on from the balance: 31 million runs are 6 dollars, 4 above
+    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 31000000)")
+    wait_until(lambda: billing()[1]["balance"]["cents"] == 600, f"the use above the credit is taken from the balance, got {billing()[1]['balance']}")
+    check(not billing()[1]["overage"]["reached"] and rules()["account"] == 900, f"and the game goes on, got {billing()[1]['overage']}")
+
+    # Down at the stop of the regions only the free region takes rooms
+    main_sql(f"UPDATE plugin_usage SET runs = runs + 15000000 WHERE game_id = '{game}'")
+    wait_until(lambda: billing()[1]["balance"]["cents"] == 300, f"3 dollars more are taken, got {billing()[1]['balance']}")
+    wait_until(lambda: rules()["extraRegions"] == [], f"at the stop of the regions they open nothing new, got {rules()}")
+    check(rules()["multiplier"] == 2, "what still runs there counts at the multiplier")
+
+    # Down at the stop of the game nothing new starts, past the balance what runs stops too
+    main_sql(f"UPDATE plugin_usage SET runs = runs + 11000000 WHERE game_id = '{game}'")
+    wait_until(lambda: billing()[1]["overage"]["reached"], f"at the stop of the game it takes nothing new, got {billing()[1]['overage']}")
+    check(rules()["hard"] > rules()["account"], f"what is left pays for a smooth stop, got {rules()}")

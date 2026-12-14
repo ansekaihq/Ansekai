@@ -31,7 +31,9 @@ async function Plans() {
   return (
     <>
       {billing.enabled && <SubscriptionCard subscription={subscription} charges={billing.charges} offers={billing.offers} />}
-      {billing.enabled && <BalanceCard balance={billing.balance} environment={billing.environment} clientToken={billing.clientToken} />}
+      {billing.enabled && (
+        <BalanceCard balance={billing.balance} overage={billing.overage} solo={user.plan === "solo"} environment={billing.environment} clientToken={billing.clientToken} />
+      )}
       <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} />
     </>
   );

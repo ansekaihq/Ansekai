@@ -101,6 +101,7 @@ PLAN = [
     Step(usage, usage.test_usage),
     Step(billing, billing.test_billing),
     Step(billing, billing.test_balance),
+    Step(billing, billing.test_solo_balance),
     Step(server_code, server_code.test_plugins),
     Step(server_code, server_code.test_deploy_keys),
     Step(oauth, oauth.test_oauth),

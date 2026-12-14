@@ -17,6 +17,7 @@
 #include <format>
 #include <optional>
 #include <cctype>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -181,7 +182,8 @@ namespace
     }
 
     // What the other servers of the network told ScyllaDB, a server alone has nobody to ask
-    Month remote_month(const std::string &account, const std::string &month_name)
+    // The use of the servers in paid goes to extra instead
+    Month remote_month(const std::string &account, const std::string &month_name, const std::set<std::string> &paid = {}, Month *extra = nullptr)
     {
         Month month;
         std::string self = ansekai::site::settings()->node_name;
@@ -199,7 +201,10 @@ namespace
         {
             if (*row[0] != self)
             {
-                month = month + Month{.read = number(row[2]), .write = number(row[3]), .downloads = number(row[4]), .runs = number(row[1]), .loop_byte_seconds = number(row[5])};
+                Month node{.read = number(row[2]), .write = number(row[3]), .downloads = number(row[4]), .runs = number(row[1]), .loop_byte_seconds = number(row[5])};
+                Month &into = extra != nullptr && paid.contains(*row[0]) ? *extra : month;
+
+                into = into + node;
             }
         }
 
@@ -208,7 +213,10 @@ namespace
         {
             if (*row[0] != self)
             {
-                month = month + Month{.plugin_cpu_micros = number(row[3]), .plugin_byte_seconds = number(row[4]), .ticks = number(row[1]), .loop_cpu_micros = number(row[2])};
+                Month node{.plugin_cpu_micros = number(row[3]), .plugin_byte_seconds = number(row[4]), .ticks = number(row[1]), .loop_cpu_micros = number(row[2])};
+                Month &into = extra != nullptr && paid.contains(*row[0]) ? *extra : month;
+
+                into = into + node;
             }
         }
 
@@ -575,7 +583,7 @@ Meter &ansekai::usage::meter()
 /**
  * What the use of a month that is over cost
  */
-ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const std::string &account, const std::string &month, int64_t included_runs)
+ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const std::string &account, const std::string &month, int64_t included_runs, double multiplier)
 {
     MonthSpend spend;
     Month used;
@@ -591,7 +599,36 @@ ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const
         spend.games[*row[0]] = costs_of(game, 0).total();
     }
 
-    spend.total = costs_of(used + remote_month(account, month), included_runs).total();
+    if (multiplier <= 1)
+    {
+        spend.total = costs_of(used + remote_month(account, month), included_runs).total();
+        return spend;
+    }
+
+    // The free regions: the first each game picked and where it lives, this server's own use is counted above already
+    std::set<std::string> free = {ansekai::site::settings()->region};
+    std::set<std::string> paid;
+    Month extra;
+
+    for (const auto &row : database.query("SELECT COALESCE(g.room_regions[1], ''), COALESCE(m.region, '') FROM games g LEFT JOIN network_members m ON m.name = g.home WHERE g.owner_id = $1",
+                                          {account}))
+    {
+        free.insert(*row[0]);
+        free.insert(*row[1]);
+    }
+
+    for (const auto &row : database.query("SELECT name, region FROM network_members"))
+    {
+        if (!free.contains(*row[1]))
+        {
+            paid.insert(*row[0]);
+        }
+    }
+
+    Month base = used + remote_month(account, month, paid, &extra);
+
+    spend.extra = costs_of(extra, 0).total() * multiplier;
+    spend.total = costs_of(base, included_runs).total() + spend.extra;
 
     return spend;
 }
