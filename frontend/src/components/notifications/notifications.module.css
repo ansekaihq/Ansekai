@@ -25,6 +25,39 @@
   box-shadow: 0 0 0 2px var(--brand) inset;
 }
 
+/* The same, as a row of a card of the Account page */
+.row {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border: 0;
+  border-radius: 1.1rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row span {
+  display: inline-flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.row b {
+  color: var(--brand);
+  font-size: 0.88rem;
+}
+
+.row:hover:not(:disabled) {
+  box-shadow: 0 0 0 2px var(--brand) inset;
+}
+
 .layer {
   position: fixed;
   z-index: 100;

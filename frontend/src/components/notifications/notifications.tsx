@@ -54,7 +54,8 @@ function Toggle({ on, label, children, onFlip }: { on: boolean; label: string; c
 
 // The button of a page and the drawer it opens: the notifications of the account without leaving the page.
 // What changes saves by itself a moment later, Telegram links from here too
-export function Notifications({ solo, email }: { solo: boolean; email: string }) {
+// On a card it is a row of the card, on a page a button of its own
+export function Notifications({ solo, email, row = false }: { solo: boolean; email: string; row?: boolean }) {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [telegram, setTelegram] = useState<Telegram | null>(null);
@@ -192,14 +193,27 @@ export function Notifications({ solo, email }: { solo: boolean; email: string })
 
   return (
     <>
-      <button type="button" className={styles.open} onClick={() => setOpen(true)} disabled={!settings}>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" />
-          <path d="M10 20a2 2 0 0 0 4 0" />
-        </svg>
-        Notifications
-        {settings && <small>· {count} on</small>}
-      </button>
+      {row ? (
+        <button type="button" className={styles.row} onClick={() => setOpen(true)} disabled={!settings}>
+          <span>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" />
+              <path d="M10 20a2 2 0 0 0 4 0" />
+            </svg>
+            {settings ? (count === 0 ? "None on" : `${count} on`) : "Loading"}
+          </span>
+          <b>Manage</b>
+        </button>
+      ) : (
+        <button type="button" className={styles.open} onClick={() => setOpen(true)} disabled={!settings}>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" />
+            <path d="M10 20a2 2 0 0 0 4 0" />
+          </svg>
+          Notifications
+          {settings && <small>· {count} on</small>}
+        </button>
+      )}
 
       {open && settings && (
         <div className={styles.layer} data-closing={closing}>

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Notifications on the Account page are a row of their card with how many are on and Manage, the button was the color of the card and read like a second title.
+
 ## 1.9.1
 
 - A top-up puts on the balance only what was paid: a discount in the checkout of Paddle no longer adds the whole amount, and the transaction is asked in USD.

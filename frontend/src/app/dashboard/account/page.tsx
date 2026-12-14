@@ -36,7 +36,7 @@ async function Account() {
       <section className={styles.card} aria-label="Notifications">
         <h2>Notifications</h2>
         <p className={styles.note}>What your account tells you, by email or Telegram.</p>
-        <Notifications solo={user.plan === "solo"} email={user.email} />
+        <Notifications solo={user.plan === "solo"} email={user.email} row />
       </section>
       <ConnectedApps />
 
