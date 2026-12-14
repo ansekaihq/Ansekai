@@ -6,7 +6,6 @@ import { getBilling, getCurrentUser } from "@/lib/auth";
 
 import { PlanPicker } from "./plan-picker";
 import styles from "./plans.module.css";
-import { BalanceCard } from "./balance-card";
 import { SubscriptionCard } from "./subscription-card";
 
 export const metadata: Metadata = {
@@ -31,9 +30,6 @@ async function Plans() {
   return (
     <>
       {billing.enabled && <SubscriptionCard subscription={subscription} charges={billing.charges} offers={billing.offers} />}
-      {billing.enabled && (
-        <BalanceCard balance={billing.balance} overage={billing.overage} solo={user.plan === "solo"} environment={billing.environment} clientToken={billing.clientToken} />
-      )}
       <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} />
     </>
   );

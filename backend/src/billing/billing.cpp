@@ -10,6 +10,7 @@
 #include "ansekai/network/homes.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/legal.hpp"
+#include "ansekai/site/notify.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
@@ -50,7 +51,9 @@ namespace paddle = ansekai::billing::paddle;
  * Constants
  */
 constexpr int64_t kMinimumCents = 100; // Less waits for the next week, a charge of a few cents costs more than it brings
-constexpr std::array<int64_t, 3> kTopups = {1000, 2500, 5000}; // What a balance can be topped up with, in cents
+constexpr std::array<int64_t, 3> kTopups = {1000, 2500, 5000}; // The amounts the panel offers to pick, any other in the range goes too
+constexpr int64_t kMinTopup = 500;                             // Less costs more in fees than it brings
+constexpr int64_t kMaxTopup = 1000000;                         // A stolen card can't put a fortune in at once
 constexpr int kMaxChargeAttempts = 6;
 constexpr size_t kPaymentsNoteMax = 500; // The note of the checkout while payments are off, a few sentences
 constexpr std::chrono::minutes kOffersFor(10); // Prices and trials are read from Paddle, a change there shows on the site after this
@@ -656,6 +659,8 @@ namespace
     void refresh_rules(Database &database, const std::string &user_id);
     std::optional<int64_t> add_charge(Database &database, const std::string &user_id, const char *reason);
     bool send_charge(Database &database, int64_t charge_id);
+    int64_t last_month_cents(Database &database, const std::string &user_id);
+    std::vector<int64_t> curve_of(Database &database, const std::string &user_id, const json &drawn);
 
     // The overage limit of the account: never under the limits of its games together
     Response set_account_limit(const Request &request)
@@ -781,6 +786,8 @@ namespace
                 {"stopRegionsCents", stops.empty() ? 0 : std::stoll(*stops.front()[0])},
                 {"stopGameCents", stops.empty() ? 0 : std::stoll(*stops.front()[1])},
                 {"amounts", kTopups},
+                {"minCents", kMinTopup},
+                {"maxCents", kMaxTopup},
                 {"topups", topups}};
     }
 
@@ -809,7 +816,7 @@ namespace
 
         int64_t cents = body.contains("cents") && body["cents"].is_number_integer() ? body["cents"].get<int64_t>() : 0;
 
-        if (std::ranges::find(kTopups, cents) == kTopups.end())
+        if (cents < kMinTopup || cents > kMaxTopup)
         {
             return error_response(400, "invalid_amount");
         }
@@ -944,6 +951,41 @@ namespace
         refresh_rules(database, user->id);
 
         return {.body = json{{"balance", balance_json(database, user->id)}}.dump()};
+    }
+
+    // The month of the account for the curve of the panel: what it had used each hour, where it stands now, the month before and the curve it follows
+    Response spend(const Request &request)
+    {
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        json samples = json::array();
+
+        for (const auto &row : database.query("SELECT to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), used_cents FROM spend_samples "
+                                              "WHERE user_id = $1 AND month = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM') ORDER BY at",
+                                              {user->id}))
+        {
+            samples.push_back({{"at", *row[0]}, {"cents", std::stoll(*row[1])}});
+        }
+
+        auto month = database.query("SELECT to_char(date_trunc('month', now() AT TIME ZONE 'UTC'), 'YYYY-MM-DD'), "
+                                    "EXTRACT(DAY FROM date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month' - interval '1 day')::int")
+                         .front();
+        json drawn = ansekai::site::notify::settings_of(database, user->id)[ansekai::site::notify::kSpendFast]["curve"];
+
+        return {.body = json{{"monthStart", *month[0]},
+                             {"days", std::stoi(*month[1])},
+                             {"samples", samples},
+                             {"usedCents", ansekai::usage::standing_of(database, user->id).used},
+                             {"lastMonthCents", last_month_cents(database, user->id)},
+                             {"curve", curve_of(database, user->id, drawn)},
+                             {"drawn", drawn.size() == 5}}
+                            .dump()};
     }
 
     Response state(const Request &request)
@@ -1135,6 +1177,30 @@ namespace
                        {transaction_id});
     }
 
+    // Every completed payment is kept with what it was for and what it brought: Paddle pays out in one currency and tells it in payout_totals
+    void keep_transaction(Database &database, const json &transaction)
+    {
+        std::string id = text(transaction, "id");
+        const json details = transaction.value("details", json::object());
+        const json payout = details.value("payout_totals", json(nullptr));
+        const json totals = payout.is_object() ? payout : details.value("totals", json::object());
+        bool topup = !database.query("SELECT 1 FROM balance_topups WHERE transaction_id = $1", {id}).empty();
+        std::string kind = topup ? "balance" : text(transaction, "origin") == "subscription_charge" ? "overage" : !text(transaction, "subscription_id").empty() ? "plan" : "other";
+
+        if (id.empty())
+        {
+            return;
+        }
+
+        database.query("INSERT INTO billing_transactions (id, environment, user_id, kind, currency, subtotal_cents, tax_cents, fee_cents, earnings_cents) "
+                       "VALUES ($1, $2, (SELECT user_id FROM billing_customers WHERE customer_id = $3 LIMIT 1), $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING",
+                       {id, account().environment, text(transaction, "customer_id"), kind, text(totals, "currency_code"), std::to_string(amount_of(totals, "subtotal")),
+                        std::to_string(amount_of(totals, "tax")), std::to_string(amount_of(totals, "fee")), std::to_string(amount_of(totals, "earnings"))});
+    }
+
+    // Top-ups paid by the event that runs, told once its transaction is committed
+    thread_local std::vector<std::pair<std::string, int64_t>> paid_topups;
+
     // A top-up was paid: its amount goes on the balance once, with what Paddle took of it
     // Answers whether the transaction was a top-up, a charge of use is not
     bool take_topup(Database &database, const json &transaction)
@@ -1153,6 +1219,7 @@ namespace
 
         database.query("INSERT INTO balance_entries (user_id, environment, kind, cents, topup_id, source) VALUES ($1, $2, 'topup', $3, $4, $5) ON CONFLICT (source) DO NOTHING",
                        {*paid.front()[1], *paid.front()[2], *paid.front()[3], *paid.front()[0], "topup:" + id});
+        paid_topups.emplace_back(*paid.front()[1], std::stoll(*paid.front()[3]));
 
         return true;
     }
@@ -1179,6 +1246,8 @@ namespace
     // Paddle doesn't give the transaction when it takes the charge, it is the oldest charge of the subscription with that amount and no transaction yet
     void take_transaction(Database &database, const json &transaction)
     {
+        keep_transaction(database, transaction);
+
         if (take_topup(database, transaction))
         {
             return;
@@ -1317,6 +1386,14 @@ namespace
         {
             refresh_rules(database, *owner);
         }
+
+        for (const auto &[user_id, cents] : paid_topups)
+        {
+            ansekai::site::notify::tell(database, user_id, ansekai::site::notify::kTopup, std::format("${:.2f} was added to your balance", static_cast<double>(cents) / 100.0),
+                                        std::format("Your balance is ${:.2f} now.", static_cast<double>(balance_of(database, user_id)) / 100.0));
+        }
+
+        paid_topups.clear();
 
         // So does a top-up paid or given back
         if (type == "transaction.completed" || type.starts_with("adjustment."))
@@ -1658,6 +1735,137 @@ namespace
         }
     }
 
+    std::string dollars(int64_t cents)
+    {
+        return std::format("${:.2f}", static_cast<double>(cents) / 100.0);
+    }
+
+    // What the month before cost, the curve of an account that drew none goes a quarter above it
+    int64_t last_month_cents(Database &database, const std::string &user_id)
+    {
+        auto rows = database.query("SELECT u.plan, to_char(date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month', 'YYYY-MM') FROM users u WHERE u.id = $1", {user_id});
+
+        if (rows.empty())
+        {
+            return 0;
+        }
+
+        auto plan = ansekai::auth::find_plan(*rows.front()[0]);
+
+        return std::llround(ansekai::usage::month_spend(database, user_id, *rows.front()[1], plan ? plan->included_runs : 0, ansekai::usage::rules_of(database, user_id).multiplier).total * 100.0);
+    }
+
+    // The points of a curve over the month: its start, its quarters and its end; none drawn goes straight to the month before and a quarter, $10 at least
+    std::vector<int64_t> curve_of(Database &database, const std::string &user_id, const json &drawn)
+    {
+        std::vector<int64_t> points;
+
+        for (const auto &point : drawn.is_array() ? drawn : json::array())
+        {
+            points.push_back(point.get<int64_t>());
+        }
+
+        if (points.size() == 5)
+        {
+            return points;
+        }
+
+        int64_t end = std::max<int64_t>(last_month_cents(database, user_id) * 5 / 4, 1000);
+
+        return {0, end / 4, end / 2, end * 3 / 4, end};
+    }
+
+    // Where the curve is now, between the two points around this moment of the month
+    double spend_curve_at(Database &database, const std::string &user_id, const json &drawn)
+    {
+        auto points = curve_of(database, user_id, drawn);
+        double share = std::stod(*database.query("SELECT EXTRACT(EPOCH FROM now() - date_trunc('month', now() AT TIME ZONE 'UTC')) / "
+                                                 "EXTRACT(EPOCH FROM interval '1 month' + date_trunc('month', now() AT TIME ZONE 'UTC') - date_trunc('month', now() AT TIME ZONE 'UTC'))")
+                                      .front()[0]);
+        double at = std::clamp(share, 0.0, 1.0) * 4;
+        auto low = std::min<std::size_t>(static_cast<std::size_t>(at), 3);
+
+        return static_cast<double>(points[low]) + (static_cast<double>(points[low + 1] - points[low]) * (at - static_cast<double>(low)));
+    }
+
+    // Tell what a developer asked to hear of: a balance that runs low, the stops of Solo reached, use that runs faster than it used to
+    // Each is told once and again only after it cleared
+    void check_notices(Database &database)
+    {
+        namespace notify = ansekai::site::notify;
+
+        for (const auto &row : database.query("SELECT u.id, u.plan, u.stop_regions_cents, u.stop_game_cents, "
+                                              "EXISTS (SELECT 1 FROM games g WHERE g.owner_id = u.id AND g.extra_regions AND g.deleted_at IS NULL) FROM users u "
+                                              "WHERE EXISTS (SELECT 1 FROM balance_entries e WHERE e.user_id = u.id AND e.environment = $1) "
+                                              "OR EXISTS (SELECT 1 FROM billing_subscriptions s WHERE s.user_id = u.id AND s.environment = $1 AND s.status IN ('active', 'past_due'))",
+                                              {account().environment}))
+        {
+            const std::string &user_id = *row[0];
+            bool solo = *row[1] == "solo";
+            int64_t balance = balance_of(database, user_id);
+            json settings = notify::settings_of(database, user_id);
+            int64_t low = settings[notify::kBalanceLow]["cents"].get<int64_t>();
+            int64_t stop_regions = std::stoll(*row[2]);
+            int64_t stop_game = std::stoll(*row[3]);
+
+            if (balance <= low)
+            {
+                notify::tell(database, user_id, notify::kBalanceLow, "Your balance is down to " + dollars(balance),
+                             solo ? "More regions stop at " + dollars(stop_regions) + " and the game at " + dollars(stop_game) + ". Add balance to go on."
+                                  : "Use above your plan goes to your card once it is gone.",
+                             true);
+            }
+            else
+            {
+                notify::clear(database, user_id, notify::kBalanceLow);
+            }
+
+            if (solo && *row[4] == "t" && balance <= stop_regions)
+            {
+                notify::tell(database, user_id, notify::kRegionsStopped, "More regions stopped",
+                             "Your balance reached " + dollars(stop_regions) + ", so new rooms open only in the first region and the home of the game. Rooms that run end by themselves.", true);
+            }
+            else if (balance > stop_regions)
+            {
+                notify::clear(database, user_id, notify::kRegionsStopped);
+            }
+
+            auto standing = ansekai::usage::standing_of(database, user_id);
+
+            // Told when the servers really hold the game back, not for a balance that was never needed
+            if (solo && standing.reached)
+            {
+                notify::tell(database, user_id, notify::kGameStopped, "Your game stopped",
+                             "Your balance reached " + dollars(stop_game) + ", so nothing new starts above the credit of Solo. Rooms that run end with what is left. Add balance to go on.", true);
+            }
+            else if (!standing.reached)
+            {
+                notify::clear(database, user_id, notify::kGameStopped);
+            }
+
+            // Once an hour what the month used so far, the last hour against the hours of the week before it
+            std::string month = *database.query("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')").front()[0];
+
+            database.query("INSERT INTO spend_samples (user_id, month, used_cents) SELECT $1, $2, $3 "
+                           "WHERE NOT EXISTS (SELECT 1 FROM spend_samples WHERE user_id = $1 AND at > now() - interval '1 hour')",
+                           {user_id, month, std::to_string(standing.used)});
+            database.query("DELETE FROM spend_samples WHERE user_id = $1 AND at < now() - interval '40 days'", {user_id});
+
+            // The month so far against the curve the developer drew, or the month before going a quarter further
+            double limit = spend_curve_at(database, user_id, settings[notify::kSpendFast]["curve"]);
+
+            if (standing.used >= 100 && static_cast<double>(standing.used) > limit)
+            {
+                notify::tell(database, user_id, notify::kSpendFast, "Your games spend faster than your curve",
+                             "The month cost " + dollars(standing.used) + " so far, your curve allows " + dollars(std::llround(limit)) + " by now.", true);
+            }
+            else
+            {
+                notify::clear(database, user_id, notify::kSpendFast);
+            }
+        }
+    }
+
     // Use above the plan is charged every week from when the main first saw the subscription, and once more on the last day before a cancel;
     // a week under a dollar waits for the next one. A charge Paddle refused is tried again, an hour later each time
     void charge_usage(Database &database)
@@ -1834,6 +2042,7 @@ namespace
             next_usage = std::chrono::steady_clock::now() + settings.usage_every;
             charge_usage(database);
             charge_solo(database);
+            check_notices(database);
         }
 
         if (std::chrono::steady_clock::now() >= next_check)
@@ -1848,6 +2057,83 @@ namespace
 namespace
 {
     // The environment of payments on the admin side: which one runs and which ones are set in the env file
+    // What came in: since the start and this month, by what it was for, less refunds; what the month still expects;
+    // and the balance: what was added, spent, given back and what is still held, money that isn't ours to take out yet
+    Response admin_revenue(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        const std::string environment = account().environment;
+
+        // Refunds and chargebacks of a transaction, less chargebacks won back
+        const std::string refunded = "COALESCE((SELECT sum(CASE WHEN a.action = 'chargeback_reverse' THEN -a.cents ELSE a.cents END) FROM billing_adjustments a "
+                                     "WHERE a.transaction_id = t.id AND ((a.action = 'refund' AND a.status = 'approved') OR a.action IN ('chargeback', 'chargeback_reverse'))), 0)";
+
+        auto sums = [&](const std::string &when) {
+            json kinds = json::object();
+
+            for (const auto &row : database.query("SELECT t.kind, t.currency, count(*), sum(t.subtotal_cents), sum(t.fee_cents), sum(t.earnings_cents), sum(" + refunded + ") "
+                                                  "FROM billing_transactions t WHERE t.environment = $1 " + when + " GROUP BY t.kind, t.currency ORDER BY t.kind, t.currency",
+                                                  {environment}))
+            {
+                kinds[*row[0]].push_back({{"currency", *row[1]},
+                                          {"payments", std::stoll(*row[2])},
+                                          {"grossCents", std::stoll(*row[3])},
+                                          {"feeCents", std::stoll(*row[4])},
+                                          {"earningsCents", std::stoll(*row[5])},
+                                          {"refundedCents", std::stoll(*row[6])}});
+            }
+
+            return kinds;
+        };
+
+        // Subscriptions that renew before the month ends at the price Paddle sells them for now, and the use above plans not charged yet
+        int64_t renewals = 0;
+        json offers = current_offers();
+
+        for (const auto &row : database.query("SELECT plan, billing_interval FROM billing_subscriptions WHERE environment = $1 AND status = 'active' "
+                                              "AND period_ends_at < date_trunc('month', now()) + interval '1 month' AND (cancel_at IS NULL OR cancel_at > period_ends_at)",
+                                              {environment}))
+        {
+            if (offers.is_object() && offers.contains(*row[0]) && offers[*row[0]].contains(*row[1]))
+            {
+                renewals += offers[*row[0]][*row[1]].value("cents", int64_t(0));
+            }
+        }
+
+        int64_t usage = 0;
+
+        for (const auto &row : database.query("SELECT DISTINCT user_id FROM billing_subscriptions WHERE environment = $1 AND status IN ('active', 'past_due')", {environment}))
+        {
+            for (const auto &[month, cents] : owed(database, *row[0]))
+            {
+                usage += cents;
+            }
+        }
+
+        auto balance = database.query("SELECT COALESCE(sum(cents) FILTER (WHERE kind = 'topup'), 0), COALESCE(-sum(cents) FILTER (WHERE kind = 'use'), 0), "
+                                      "COALESCE(-sum(cents) FILTER (WHERE kind = 'refund'), 0), COALESCE(sum(cents), 0), count(DISTINCT user_id) FROM balance_entries WHERE environment = $1",
+                                      {environment})
+                           .front();
+        auto first = database.query("SELECT to_char(min(completed_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM billing_transactions WHERE environment = $1", {environment});
+
+        return {.body = json{{"environment", environment},
+                             {"since", first.front()[0] ? json(*first.front()[0]) : json(nullptr)},
+                             {"total", sums("")},
+                             {"month", sums("AND t.completed_at >= date_trunc('month', now())")},
+                             {"expected", {{"renewalsCents", renewals}, {"usageCents", usage}}},
+                             {"balance", {{"addedCents", std::stoll(*balance[0])},
+                                          {"spentCents", std::stoll(*balance[1])},
+                                          {"refundedCents", std::stoll(*balance[2])},
+                                          {"heldCents", std::stoll(*balance[3])},
+                                          {"accounts", std::stoll(*balance[4])}}}}
+                            .dump()};
+    }
+
     Response admin_payments(const Request &request)
     {
         auto admin = ansekai::site::admin_of(request);
@@ -2221,8 +2507,10 @@ void ansekai::billing::add_routes(Router &router)
     router.add("POST", "/api/billing/topup", topup, RouteMode::Blocking);
     router.add("POST", "/api/billing/extra-regions", set_extra_regions, RouteMode::Blocking);
     router.add("POST", "/api/billing/stops", set_stops, RouteMode::Blocking);
+    router.add("GET", "/api/billing/spend", spend, RouteMode::Blocking);
     router.add("POST", "/api/billing/paddle", webhook, RouteMode::Blocking);
     router.add("GET", "/api/admin/payments", admin_payments, RouteMode::Blocking);
+    router.add("GET", "/api/admin/revenue", admin_revenue, RouteMode::Blocking);
     router.add("POST", "/api/billing/limit", set_account_limit, RouteMode::Blocking);
     router.add("POST", "/api/billing/game-limit", set_game_limit, RouteMode::Blocking);
     router.add("POST", "/api/admin/payments", switch_payments, RouteMode::Blocking);

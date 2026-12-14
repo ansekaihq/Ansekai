@@ -37,6 +37,7 @@
 #include "ansekai/rooms/watch.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/alerts.hpp"
+#include "ansekai/site/notify.hpp"
 #include "ansekai/site/operations.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/storage/routes.hpp"
@@ -169,6 +170,7 @@ int main()
         ansekai::mcp::add_routes(server.router());
         ansekai::billing::add_routes(server.router());
         ansekai::site::alerts::add_routes(server.router());
+        ansekai::site::notify::add_routes(server.router());
         ansekai::site::operations::add_routes(server.router());
         ansekai::metrics::add_routes(server.router());
         ansekai::auth::second_factor::add_routes(server.router(), config);
@@ -330,6 +332,9 @@ int main()
 
         // The main counts the minutes of every region for the status of the landing
         std::jthread status_thread([&config](std::stop_token stop) { ansekai::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); });
+
+        // The bot of the alerts links the Telegram of developers
+        std::jthread telegram_thread([](std::stop_token stop) { ansekai::site::notify::run_telegram(stop); });
 
         // Matching, and rooms that run on other servers than their games
         std::jthread rooms_thread([](std::stop_token stop) { ansekai::rooms::network::run(stop); });

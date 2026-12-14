@@ -12,7 +12,7 @@ export function DashboardNav({ words, adminPath, plans = true }: { words: Dictio
   const pathname = usePathname();
   const links = [
     { href: "/dashboard", label: words.games },
-    ...(plans ? [{ href: "/dashboard/plans", label: words.plan }] : []),
+    ...(plans ? [{ href: "/dashboard/plans", label: words.plan }, { href: "/dashboard/balance", label: words.balance }] : []),
     { href: "/dashboard/account", label: words.account },
     ...(adminPath ? [{ href: `/${adminPath}`, label: words.admin }] : []),
   ];

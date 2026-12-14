@@ -484,7 +484,8 @@ def test_balance():
         return billing()[1]["balance"]
 
     check(balance()["cents"] == 0 and balance()["stopRegionsCents"] == 200 and balance()["stopGameCents"] == 50 and balance()["amounts"] == [1000, 2500, 5000], f"a new account has nothing paid ahead, got {balance()}")
-    check(billing("/topup", {"cents": 1234, "acceptTerms": True})[1].get("error") == "invalid_amount", "only the amounts of the panel are sold")
+    check(billing("/topup", {"cents": 499, "acceptTerms": True})[1].get("error") == "invalid_amount" and billing("/topup", {"cents": 1000001, "acceptTerms": True})[1].get("error") == "invalid_amount",
+          "a top-up is 5 dollars at least and 10 thousand at most")
     check(billing("/topup", {"cents": 1000})[1].get("error") == "terms_required", "a top-up takes the terms")
 
     status, answer = billing("/topup", {"cents": 2500, "acceptTerms": True})
@@ -582,3 +583,31 @@ def test_solo_balance():
     main_sql(f"UPDATE plugin_usage SET runs = runs + 11000000 WHERE game_id = '{game}'")
     wait_until(lambda: billing()[1]["overage"]["reached"], f"at the stop of the game it takes nothing new, got {billing()[1]['overage']}")
     check(rules()["hard"] > rules()["account"], f"what is left pays for a smooth stop, got {rules()}")
+
+    # What the developer hears of: the balance low, more regions and the game stopped, each once until it clears
+    def told():
+        return main_sql("SELECT string_agg(event, ',' ORDER BY event) FROM notices_told WHERE user_id = (SELECT id FROM users WHERE email = 'balance.solo@example.com')")
+
+    # The month cost more than $10 with no month before, so it is above the curve of an account that drew none too
+    wait_until(lambda: told() == "balance_low,game_stopped,regions_stopped,spend_fast", f"each stop is told, got {told()}")
+    check(main_sql("SELECT count(*) FROM mail_outbox WHERE template = 'notice' AND to_address = 'balance.solo@example.com'") == "4", "by mail, as the defaults want")
+
+
+def test_revenue(admin, path):
+    head = {"X-Ansekai-Admin": path}
+
+    check(call("GET", "/api/admin/revenue", cookie=admin)[0] == 404, "the revenue is on the admin side only")
+    status, _, text = call("GET", "/api/admin/revenue", cookie=admin, extra=head)
+    body = json.loads(text)
+    check(status == 200 and body["environment"] == "sandbox" and body["since"], f"the revenue answers, got {status} {text}")
+
+    # The tests before paid a 10 dollar charge of use with 4 given back, and top-ups of 25 and 10 dollars with 10 given back
+    overage = body["total"]["overage"][0]
+    check(overage["grossCents"] == 1000 and overage["refundedCents"] == 400, f"the use above plans, got {overage}")
+    added = body["total"]["balance"][0]
+    check(added["grossCents"] == 3500 and added["feeCents"] == 200 and added["earningsCents"] == 2300 and added["refundedCents"] == 1000, f"the top-ups with what Paddle kept, got {added}")
+    check(body["month"]["balance"][0]["grossCents"] == 3500, "all of them this month")
+
+    held = body["balance"]
+    check(held["addedCents"] == 3500 and held["refundedCents"] == 1000 and held["heldCents"] == held["addedCents"] - held["refundedCents"] - held["spentCents"] and held["accounts"] == 2,
+          f"the balance: added, spent, given back and what is held, got {held}")

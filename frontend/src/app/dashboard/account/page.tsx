@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { SpendLimit } from "@/components/billing/spend-limit";
+import { Notifications } from "@/components/notifications/notifications";
 import { getBilling, getCurrentUser, getGames } from "@/lib/auth";
 import { plans } from "@/lib/site-data";
 
@@ -11,6 +12,7 @@ import styles from "./account.module.css";
 import { ConnectedApps } from "./connected-apps";
 import { EmailCard } from "./email-card";
 import { ProfileCard } from "./profile-card";
+import { TelegramCard } from "./telegram-card";
 
 export const metadata: Metadata = {
   title: "Account · Ansekai",
@@ -29,6 +31,13 @@ async function Account() {
     <>
       <ProfileCard email={user.email} displayName={user.displayName} avatar={user.avatar} />
       <EmailCard email={user.email} />
+      <TelegramCard />
+
+      <section className={styles.card} aria-label="Notifications">
+        <h2>Notifications</h2>
+        <p className={styles.note}>What your account tells you, by email or Telegram.</p>
+        <Notifications solo={user.plan === "solo"} email={user.email} />
+      </section>
       <ConnectedApps />
 
       <section className={styles.card} aria-label="Plan">

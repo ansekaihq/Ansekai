@@ -16,6 +16,7 @@ ALERTS_PORT = 4109
 TOKEN = "123456789:AAtestTOKENtestTOKENtestTOKENtest123"
 OS_UPDATES = os.path.join(tempfile.mkdtemp(), "os-updates.json")  # What ansekai-os-check would count on the main
 received = []
+updates = []  # What chats send the bot, the server reads them with getUpdates
 
 
 class Receiver(http.server.BaseHTTPRequestHandler):
@@ -24,6 +25,17 @@ class Receiver(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+
+        # The bot answers like Telegram: its name, and the messages that wait once each
+        if self.path.endswith("/getMe") or self.path.endswith("/getUpdates"):
+            result = {"username": "ansekai_test_bot"} if self.path.endswith("/getMe") else [update for update in updates if update["update_id"] >= body.get("offset", 0)]
+            answer = json.dumps({"ok": True, "result": result}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+            return
+
         channel = "discord" if self.path.startswith("/discord") else "telegram" if self.path.startswith(f"/telegram/bot{TOKEN}/") else "other"
         received.append({"channel": channel, "text": body.get("content") or body.get("text") or "", "chat": body.get("chat_id")})
         self.send_response(204 if channel == "discord" else 200)
@@ -161,3 +173,44 @@ def test_watchdog():
         stop_node(node)
         listener.close()
         folder.cleanup()
+
+
+def test_telegram(admin, path):
+    head = {"X-Ansekai-Admin": path}
+    developer = new_account("telegram.developer@example.com")
+    call("POST", "/api/admin/alerts", {"telegramToken": TOKEN, "telegramChat": "-100123"}, cookie=admin, extra=head)
+
+    def account(path_, body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/account" + path_, body, cookie=developer)
+        return status, json.loads(text) if text else {}
+
+    check(account("/telegram")[1] == {"available": True, "linked": False, "username": "", "linkedAt": None}, f"the bot is there and nothing is linked, got {account('/telegram')[1]}")
+    status, link = account("/telegram/link", {})
+    check(status == 200 and link["url"].startswith("https://t.me/ansekai_test_bot?start="), f"a link opens the bot with a code, got {status} {link}")
+    code = link["url"].split("start=")[1]
+
+    # A wrong code links nothing, the right one links the chat that sent it
+    updates.append({"update_id": 1, "message": {"chat": {"id": 555}, "from": {"username": "dev"}, "text": "/start wrong"}})
+    check(waited("telegram", "old or was used") is not None, "a wrong code is answered")
+    updates.append({"update_id": 2, "message": {"chat": {"id": 555}, "from": {"username": "dev"}, "text": f"/start {code}"}})
+    check(waited("telegram", "Linked.") is not None, "the bot says it linked")
+    check(account("/telegram")[1]["linked"] and account("/telegram")[1]["username"] == "dev", "the Account page shows the chat")
+    updates.append({"update_id": 3, "message": {"chat": {"id": 556}, "text": f"/start {code}"}})
+    check(waited("telegram", "old or was used", 5) is not None and main_sql("SELECT chat_id FROM user_telegram") == "555", "a code links once")
+
+    # What to hear of: the defaults, then a change; numbers out of their range are refused
+    status, body = account("/notifications")
+    check(body["notifications"]["balance_low"] == {"email": True, "telegram": True, "cents": 500}, f"the defaults, got {body}")
+    wanted = body["notifications"]
+    wanted["topup"]["telegram"] = False
+    wanted["spend_fast"]["curve"] = [0, 500, 400, 800, 1000]
+    check(account("/notifications", {"notifications": wanted})[1].get("error") == "invalid_curve", "a curve never goes down")
+    wanted["spend_fast"]["curve"] = [0, 250, 500, 750, 1000]
+    saved = account("/notifications", {"notifications": wanted})[1]["notifications"]
+    check(saved["topup"]["telegram"] is False and saved["spend_fast"]["curve"] == [0, 250, 500, 750, 1000], f"the change is saved, got {saved}")
+    status, _, text = call("GET", "/api/billing/spend", cookie=developer)
+    check(status == 200 and json.loads(text)["curve"] == [0, 250, 500, 750, 1000] and json.loads(text)["drawn"], f"the panel gets the curve with the month, got {text}")
+
+    # Unlinked from the panel, the chat hears of it
+    check(account("/telegram/unlink", {})[0] == 200 and not account("/telegram")[1]["linked"], "the Account page unlinks")
+    check(waited("telegram", "Unlinked from the Account page") is not None, "and the chat is told")

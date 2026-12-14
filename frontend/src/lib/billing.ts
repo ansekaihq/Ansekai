@@ -76,7 +76,9 @@ export type Balance = {
   cents: number; // Under zero once use went past it
   stopRegionsCents: number; // Solo: regions above the free ones take no new rooms once it is down to this
   stopGameCents: number; // Solo: the game takes nothing new once it is down to this, what runs ends with the rest
-  amounts: number[]; // What it can be topped up with
+  amounts: number[]; // The amounts offered to pick
+  minCents: number; // Any amount between these can be typed
+  maxCents: number;
   topups: { at: string; cents: number; refundedCents: number }[];
 };
 

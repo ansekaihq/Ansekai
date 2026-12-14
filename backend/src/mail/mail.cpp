@@ -466,6 +466,15 @@ namespace
             content.button = tr ? "Panele git" : "Open the panel";
             content.link = dashboard;
         }
+        else if (template_name == ansekai::mail::templates::kNotice)
+        {
+            content.subject = text_of(values, "title");
+            content.title = content.subject;
+            content.lines.push_back(text_of(values, "text"));
+            content.button = tr ? "Bakiyeye git" : "Open the balance";
+            content.link = dashboard + "/balance";
+            content.note = tr ? "Hangi bildirimlerin geleceği Bakiye sayfasında." : "What you hear of is set on the Balance page.";
+        }
         else
         {
             content.subject = template_name;

@@ -37,6 +37,7 @@ namespace ansekai::mail
         inline constexpr const char *kAlert = "alert"; // A problem of the servers, to the admins // A game or the account used what its overage limit allows // The admin moved payments between the sandbox and production
         inline constexpr const char *kAccountHeld = "account_held";
         inline constexpr const char *kAccountReleased = "account_released";
+        inline constexpr const char *kNotice = "notice"; // An event of the account the developer asked to hear of, like a balance that runs low
     } // namespace templates
 
     // Remember the mail server, no mail goes out while its host is empty

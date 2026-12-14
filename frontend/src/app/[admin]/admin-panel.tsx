@@ -25,6 +25,7 @@ import { AdminAlerts } from "./admin-alerts";
 import { AdminMetrics } from "./admin-metrics";
 import { AdminSecurity } from "./admin-security";
 import { AdminPayments } from "./admin-payments";
+import { Revenue } from "./revenue";
 import { AdminRollout } from "./admin-rollout";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
@@ -1156,6 +1157,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
             {tab === "pre-registrations" && <PreRegistrations adminPath={state.adminPath} words={words.preWords} language={settings.language} open={settings.preRegistration} />}
             {tab === "plan-requests" && <PlanRequests adminPath={state.adminPath} words={words.planRequestWords} language={settings.language} open={state.planRequests ?? false} />}
             {tab === "incidents" && <Incidents adminPath={state.adminPath} words={words.incidentWords} language={settings.language} />}
+            {tab === "operations" && <Revenue adminPath={state.adminPath} words={words.revenueWords} language={settings.language} />}
             {tab === "operations" && <Operations adminPath={state.adminPath} words={words.operationWords} language={settings.language} />}
             {tab === "users" && <Users adminPath={state.adminPath} words={words} language={settings.language} />}
             {tab === "observe" && <Observe adminPath={state.adminPath} words={words} language={settings.language} />}
