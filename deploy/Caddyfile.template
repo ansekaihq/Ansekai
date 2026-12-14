@@ -1,6 +1,7 @@
 # Written by install.sh, it writes it again on every run
 {
 	email @EMAIL@
+	@LOCAL_CERTS@
 
 	servers {
 		@TRUSTED@

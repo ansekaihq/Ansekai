@@ -5,6 +5,7 @@
 - A top-up puts on the balance only what was paid: a discount in the checkout of Paddle no longer adds the whole amount, and the transaction is asked in USD.
 - An account makes at most 10 top-ups an hour, each one is a transaction in Paddle.
 - A balance notice at an amount that isn't whole cents is refused, it used to be saved.
+- install.sh no longer hangs on a Caddy reload that waits for a certificate: it gives up after two minutes and restarts Caddy. --local-certs takes the certificates of Caddy's own CA, the deploy test uses it and reaches no ACME.
 - e2e: payment attacks, no account, a foreign origin, amounts of every kind, games and the admin side of others, forged webhooks, a discount, a chargeback after spending and a flood of top-ups.
 
 ## 1.9.0

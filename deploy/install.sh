@@ -6,7 +6,7 @@
 #   install.sh --domain play.example.com --email admin@example.com [--docs docs.example.com | --no-docs] [--region Europe]
 #              [--panel-port 3000] [--docs-port 3001] [--server-port 4000] [--tls-port 4443] [--tcp-port 4001] [--udp-port 4002]
 #              [--no-firewall] [--take-ports] [--cloudflare --game-domain play.example.com | --no-cloudflare]
-#              [--members 203.0.113.20,198.51.100.7]
+#              [--members 203.0.113.20,198.51.100.7] [--local-certs]
 #
 # Releases, so that one server builds and the others only install (see release.sh):
 #   install.sh --release [--now]           on the main, from a clone: builds in a Debian 13 container, signs and installs the release;
@@ -51,6 +51,7 @@ tls_port=4443                  # Game clients: HTTPS on TCP, WebTransport on UDP
 tcp_port=4001
 udp_port=4002
 members=""                     # Addresses of the other servers of the network, only they reach gossip and the calls of members
+local_certs=false              # Certificates of Caddy's own CA instead of Let's Encrypt, for a test or a private network where no ACME can reach
 
 # shellcheck source=/dev/null
 [[ ! -f "$CONF" ]] || . "$CONF"
@@ -196,6 +197,7 @@ while [[ $# -gt 0 ]]; do
         --now) now=true; shift ;;
         --update-caddy) update_caddy=true; shift ;;
         --members) members="$2"; shift 2 ;;
+        --local-certs) local_certs=true; shift ;;
         --release) mode=release; shift ;;
         --package) mode=package; manifest=$(readlink -f "$2"); shift 2 ;;
         --build-only) mode=build; shift ;;
@@ -246,6 +248,7 @@ tls_port=$tls_port
 tcp_port=$tcp_port
 udp_port=$udp_port
 members=$members
+local_certs=$local_certs
 EOF
 fi
 
@@ -629,7 +632,7 @@ sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" >/opt/a
     trusted=""
     ! $cloudflare || trusted="trusted_proxies static $(cloudflare_ranges)\n\t\tclient_ip_headers CF-Connecting-IP"
 
-    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" -e "s|@TRUSTED@|$trusted|" "$DEPLOY/Caddyfile.template"
+    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" -e "s|@TRUSTED@|$trusted|" -e "s|@LOCAL_CERTS@|$($local_certs && echo local_certs)|" "$DEPLOY/Caddyfile.template"
 
     # Only for its certificate, game clients reach this name on the game ports
     if [[ -n "$game_domain" ]]; then
@@ -645,8 +648,10 @@ check_ports
 systemctl enable caddy
 
 # A reload can take Caddy down with it, it did once on the main, so a failed one gets a real restart
-if ! systemctl reload-or-restart caddy || ! systemctl is-active --quiet caddy; then
-    systemctl restart caddy || true
+# Neither may hang the install: a reload waited forever on a certificate ACME kept refusing
+if ! timeout 120 systemctl reload-or-restart caddy || ! systemctl is-active --quiet caddy; then
+    echo "Caddy didn't reload in time, it restarts"
+    timeout 120 systemctl restart caddy || true
 fi
 
 if ! systemctl is-active --quiet caddy; then

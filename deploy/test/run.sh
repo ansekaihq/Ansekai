@@ -80,7 +80,7 @@ current() { on node 'readlink /opt/ansekai/current'; }
 
 say "A new server from nothing, as a user with sudo"
 release 20260101-000001 0
-on main 'bash /opt/deploy/ship.sh --new admin@node -- --domain node.test --email test@example.com --no-firewall --region Test' || {
+on main 'bash /opt/deploy/ship.sh --new admin@node -- --domain node.test --email test@example.com --no-firewall --local-certs --region Test' || {
     on node 'tail -30 /var/lib/ansekai/update/ship.log' || true
     fail "the new server wasn't set up"
 }
