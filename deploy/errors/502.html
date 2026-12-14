@@ -1,0 +1,118 @@
+<!doctype html>
+<!-- Caddy shows this page when the panel or the server doesn't answer, so it needs nothing of them: one file, it tries again by itself -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Back in a moment · Ansekai</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--page:#f6f3ee;--card:#fff;--ink:#17151f;--soft:#5d5966;--brand:#5b4bff}
+*{box-sizing:border-box;margin:0;padding:0}
+body{position:relative;display:flex;flex-direction:column;min-height:100svh;overflow-x:hidden;background:var(--page);color:var(--ink);font-family:"DM Sans",system-ui,sans-serif}
+body::before{position:fixed;inset:0;background:radial-gradient(60% 50% at 50% 0%,#fff1d6 0,transparent 70%),radial-gradient(40% 40% at 90% 90%,#ffe3ec 0,transparent 70%);content:"";pointer-events:none}
+header{position:relative;display:flex;align-items:center;justify-content:space-between;padding:1.6rem clamp(1rem,4vw,3rem)}
+header svg{width:1.9rem;height:1.9rem}
+header span{color:var(--soft);font-size:.9rem;font-weight:600}
+main{position:relative;display:grid;flex:1;gap:1.1rem;align-content:center;justify-items:center;width:min(calc(100% - 2rem),52rem);margin:0 auto;padding-bottom:6rem;text-align:center}
+h1{font-family:Fredoka,system-ui,sans-serif;font-size:clamp(2.2rem,5vw,3.5rem);font-weight:700;line-height:1.1;text-wrap:balance}
+p{max-width:35rem;color:var(--soft);font-size:1.1rem;line-height:1.5;text-wrap:balance}
+nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,17rem));gap:1rem;justify-content:center;width:100%;margin-top:1.4rem}
+.card{display:flex;gap:1rem;align-items:center;justify-content:space-between;padding:1rem 1rem 1rem 1.1rem;border:0;border-radius:1.5rem;background:var(--card);box-shadow:0 12px 30px rgb(23 21 31/.06);color:var(--ink);font:inherit;text-align:left;text-decoration:none;cursor:pointer;transition:box-shadow .2s,transform .2s}
+.card:hover{box-shadow:0 16px 36px rgb(23 21 31/.1);transform:translateY(-2px)}
+.top{display:flex;gap:.75rem;align-items:center}
+.top>span{display:grid}
+.top b{font-size:1.05rem}
+.top small{color:var(--soft);font-size:.82rem}
+.icon{display:grid;flex:none;width:2.75rem;height:2.75rem;place-items:center;border-radius:.9rem;background:var(--brand);color:#fff}
+.icon.pink{background:#ff5d8f}
+.go{display:grid;flex:none;width:2.1rem;height:2.1rem;place-items:center;border-radius:50%;background:color-mix(in srgb,var(--brand) 10%,var(--card));color:var(--brand);transition:background .2s,color .2s}
+.card:hover .go{background:var(--brand);color:#fff}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 24 24" fill="none" stroke="#5b4bff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-label="Ansekai"><path d="M5 20 12 5l7 15"/></svg>
+  <span data-text="code">Error 502</span>
+</header>
+<main>
+  <h1 data-text="title">The server stepped out for a moment</h1>
+  <p data-text="text">It is restarting or busy. Your games and data are safe, this page tries again by itself.</p>
+  <nav>
+    <button class="card" type="button" id="retry">
+      <span class="top">
+        <i class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg></i>
+        <span><b data-text="retry">Try again</b><small id="next">Next try in 10 s</small></span>
+      </span>
+      <span class="go" aria-label="Go"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13.5M13 5.5l6.5 6.5-6.5 6.5"/></svg></span>
+    </button>
+    <a class="card" id="docs" href="@DOCS_URL@" hidden>
+      <span class="top">
+        <i class="icon pink"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM4 21V5M9 8h5"/></svg></i>
+        <span><b data-text="docs">Docs</b><small data-text="docsText">Guides and SDKs</small></span>
+      </span>
+      <span class="go" aria-label="Go"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13.5M13 5.5l6.5 6.5-6.5 6.5"/></svg></span>
+    </a>
+  </nav>
+</main>
+<script>
+  // Turkish for a Turkish browser, English for the rest
+  const words = {
+    tr: {
+      code: "Hata 502",
+      title: "Sunucu bir anlığına ayrıldı",
+      text: "Yeniden başlıyor ya da meşgul. Oyunların ve verilerin güvende, bu sayfa kendi kendine tekrar dener.",
+      retry: "Tekrar dene",
+      docs: "Dokümanlar",
+      docsText: "Rehberler ve SDK'lar",
+      next: (seconds) => `Sonraki deneme ${seconds} sn sonra`,
+    },
+    en: { next: (seconds) => `Next try in ${seconds} s` },
+  };
+  const language = navigator.language.toLowerCase().startsWith("tr") ? "tr" : "en";
+
+  if (language === "tr") {
+    document.documentElement.lang = "tr";
+    document.title = "Birazdan döner · Ansekai";
+    document.querySelectorAll("[data-text]").forEach((element) => (element.textContent = words.tr[element.dataset.text]));
+  }
+
+  // The docs live elsewhere and still answer, the card shows only on a network that has them
+  const docs = document.getElementById("docs");
+
+  if (docs.getAttribute("href").startsWith("http")) {
+    docs.hidden = false;
+  }
+
+  // Every try waits a little longer, up to a minute, so a long restart isn't asked every few seconds
+  let wait = 10;
+  let left = wait;
+  const next = document.getElementById("next");
+  const retry = () => location.reload();
+
+  document.getElementById("retry").addEventListener("click", retry);
+  setInterval(() => {
+    left -= 1;
+
+    if (left <= 0) {
+      try {
+        sessionStorage.setItem("ansekai-wait", String(Math.min(wait * 2, 60)));
+      } catch {}
+      retry();
+      return;
+    }
+
+    next.textContent = words[language].next(left);
+  }, 1000);
+
+  try {
+    wait = Number(sessionStorage.getItem("ansekai-wait")) || 10;
+    left = wait;
+    next.textContent = words[language].next(left);
+  } catch {}
+</script>
+</body>
+</html>

@@ -619,6 +619,11 @@ else
 fi
 
 say "Caddy"
+
+# The page Caddy shows while the panel or the server is away, with the docs when this server has them
+mkdir -p /opt/ansekai/errors
+sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" >/opt/ansekai/errors/502.html
+
 {
     # Behind Cloudflare the visitor is in CF-Connecting-IP, only an address of Cloudflare may say so
     trusted=""

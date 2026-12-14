@@ -39,6 +39,20 @@
 		}
 	}
 
+	# When the panel or the server doesn't answer, a page of its own says so and tries again by itself
+	# The API and OAuth keep their plain answer, an SDK reads the status and not a page
+	handle_errors {
+		@away {
+			expression `{err.status_code} in [502, 503, 504]`
+			not path /api/* /oauth/* /mcp /.well-known/*
+		}
+		handle @away {
+			root * /opt/ansekai/errors
+			rewrite * /502.html
+			file_server
+		}
+	}
+
 	# The panel takes the last address of X-Forwarded-For, behind Cloudflare that would be Cloudflare itself: it gets only the visitor
 	handle {
 		reverse_proxy 127.0.0.1:@PANEL_PORT@ {

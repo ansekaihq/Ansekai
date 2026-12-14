@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { Arrow } from "@/components/ui/arrow";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { toneOf } from "@/lib/format";
@@ -165,7 +166,7 @@ export function PlanRequests({ adminPath, words, language, open }: { adminPath: 
 
                     <span className={pre.method}>{request.kind === "company" ? words.company : words.individual}</span>
                     <span className={pre.method}>
-                      {planName(request.currentPlan)} → {planName(request.plan)}
+                      {planName(request.currentPlan)} <Arrow to="right" /> {planName(request.plan)}
                     </span>
                   </div>
 

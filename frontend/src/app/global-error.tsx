@@ -1,10 +1,7 @@
 "use client";
 
-import Link from "next/link";
-
 import { LostPage } from "@/components/site/lost-page";
 import { useWords } from "@/components/site/use-language";
-import styles from "@/components/site/lost-page.module.css";
 
 import "./globals.css";
 
@@ -18,18 +15,17 @@ export default function GlobalError({ retry }: { error: unknown; retry: () => vo
         <title>Something went wrong · Ansekai</title>
 
         <LostPage
-          code="Oops"
+          code={words.errorCode}
           title={words.errorTitle}
           text={words.errorText}
-          character={{ src: "/characters/engineer.webp", width: 720, height: 900 }}
-        >
-          <button className="button" type="button" onClick={() => retry()}>
-            {words.retry}
-          </button>
-          <Link className={styles.quiet} href="/">
-            {words.home}
-          </Link>
-        </LostPage>
+          go={words.go}
+          warm
+          ways={[
+            { title: words.retry, text: words.retryText, icon: "retry", tone: "brand", onClick: () => retry() },
+            { title: words.home, text: words.homeText, icon: "home", tone: "green", href: "/" },
+            { title: words.panel, text: words.panelText, icon: "panel", tone: "pink", href: "/dashboard" },
+          ]}
+        />
       </body>
     </html>
   );
