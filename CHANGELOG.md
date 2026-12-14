@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The notifications drawer looks as it did again, the new row of the Account page took the name of its rows; the row sits a little below its note.
+
 ## 1.10.0
 
 - Every minute a region doesn't answer opens an incident: a short one stays hidden from the status page, the admin sees it with a Hidden label, and any incident can be hidden or shown. Days the status counted down that no incident explains show on the Incidents page, the admin writes one for them or clears the minutes.

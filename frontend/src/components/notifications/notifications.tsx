@@ -194,7 +194,7 @@ export function Notifications({ solo, email, row = false }: { solo: boolean; ema
   return (
     <>
       {row ? (
-        <button type="button" className={styles.row} onClick={() => setOpen(true)} disabled={!settings}>
+        <button type="button" className={styles.summary} onClick={() => setOpen(true)} disabled={!settings}>
           <span>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" />
