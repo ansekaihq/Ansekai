@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
 - New pages for a missing page and for errors: a title, a sentence and cards to go on, Home, Panel and Docs when the site has them, the code only small in the corner; cool light for a missing page, warm for an error, in English and Turkish.
 - Caddy shows a page of its own while the panel or the server doesn't answer (502, 503, 504): one static file from /opt/ansekai/errors that install.sh writes, with the docs of the server when it has them. It tries again by itself, waiting longer each time up to a minute, in English and Turkish. /api, OAuth and MCP keep their plain answer.
