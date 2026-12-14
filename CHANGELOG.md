@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A balance paid ahead: a Solo account tops it up with $10, $25 or $50 on the Plan page through Paddle, it never expires. Every top-up is kept on its own with the tax, the fee and the earnings Paddle told, a refund or chargeback of one comes off the balance and a chargeback won puts it back. On a plan the weekly charge of use above the plan takes the balance first, the oldest top-up first, and only what is left goes to the card; the panel marks those charges as paid from the balance. Regions above Solo spend it in a later step.
+- The self-signed certificate of WebTransport for local use builds with OpenSSL 4 too.
 - The Inkpop card of the landing no longer sways its mascot, and its default list of features is gone; the line shows only when the admin writes one.
 
 ## 1.8.0

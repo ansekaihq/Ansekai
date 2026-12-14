@@ -471,3 +471,68 @@ def test_plan_ends(admin, path):
     main_sql(f"UPDATE plan_gifts SET starts_at = now() - interval '2 months', ends_at = now() - interval '1 minute' WHERE user_id = '{gift_id}'")
     wait_until(lambda: plan_of(gifted) == "solo", "the gift ended and the plan went back", 30)
     check(me(gifted)["lockedGames"] == 2 and not me(gifted)["lockedByPayment"], "and the games above the free plan are locked")
+
+
+def test_balance():
+    buyer = new_account("balance.buyer@example.com")
+
+    def billing(path="", body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + path, body, cookie=buyer)
+        return status, json.loads(text) if text else {}
+
+    def balance():
+        return billing()[1]["balance"]
+
+    check(balance()["cents"] == 0 and balance()["floorCents"] == 200 and balance()["amounts"] == [1000, 2500, 5000], f"a new account has nothing paid ahead, got {balance()}")
+    check(billing("/topup", {"cents": 1234, "acceptTerms": True})[1].get("error") == "invalid_amount", "only the amounts of the panel are sold")
+    check(billing("/topup", {"cents": 1000})[1].get("error") == "terms_required", "a top-up takes the terms")
+
+    status, answer = billing("/topup", {"cents": 2500, "acceptTerms": True})
+    check(status == 200 and answer["transactionId"].startswith("txn_") and answer["customerId"].startswith("ctm_"), f"a top-up gives a transaction for the checkout, got {status} {answer}")
+    sent = next(item for item in paddle["transactions"] if item["id"] == answer["transactionId"])
+    price = sent["items"][0]["price"]
+    check(price["unit_price"] == {"amount": "2500", "currency_code": "USD"} and price["product_id"] == USAGE_PRODUCT and sent["customer_id"] == answer["customerId"],
+          f"25 dollars under the product of usage for the customer, got {sent}")
+    check(balance()["cents"] == 0, "nothing is on the balance before it is paid")
+
+    paid = {"id": answer["transactionId"], "status": "completed", "origin": "web", "customer_id": answer["customerId"],
+            "details": {"totals": {"subtotal": "2500", "tax": "500", "total": "3000", "fee": "200", "earnings": "2300", "currency_code": "USD"}}}
+    send_event("transaction.completed", paid)
+    send_event("transaction.completed", paid)
+    check(balance()["cents"] == 2500 and len(balance()["topups"]) == 1, f"once paid it is on the balance once, got {balance()}")
+    check(main_sql(f"SELECT fee_cents || ' ' || earnings_cents FROM balance_topups WHERE transaction_id = '{answer['transactionId']}'") == "200 2300",
+          "what Paddle kept of it is known")
+
+    # A refund of a part comes off the balance when it is approved, a chargeback reversed puts it back
+    refund = {"id": "adj_balance", "action": "refund", "status": "pending_approval", "transaction_id": answer["transactionId"], "customer_id": answer["customerId"],
+              "reason": "asked", "totals": {"subtotal": "1000", "total": "1200", "currency_code": "USD"}, "created_at": stamp(), "updated_at": stamp()}
+    send_event("adjustment.created", refund)
+    check(balance()["cents"] == 2500, "a refund that waits takes nothing yet")
+    send_event("adjustment.updated", {**refund, "status": "approved", "updated_at": stamp()})
+    check(balance()["cents"] == 1500 and balance()["topups"][0]["refundedCents"] == 1000, f"an approved refund comes off, got {balance()}")
+    send_event("adjustment.created", {**refund, "id": "adj_balance_back", "action": "chargeback", "status": "approved", "totals": {"subtotal": "1500", "currency_code": "USD"}})
+    check(balance()["cents"] == 0, f"a chargeback takes the rest, got {balance()}")
+    send_event("adjustment.created", {**refund, "id": "adj_balance_won", "action": "chargeback_reverse", "status": "approved", "totals": {"subtotal": "1500", "currency_code": "USD"}})
+    check(balance()["cents"] == 1500, f"and a chargeback won gives it back, got {balance()}")
+
+    # On a plan the balance pays the use above it first, the card only what the balance doesn't cover
+    game = json.loads(create_game(buyer, "Balance Game")[2])["game"]["id"]
+    sub_customer = billing("/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[1]["customerId"]
+    paddle["subscriptions"]["sub_balance"] = subscription("sub_balance", sub_customer, "pri_studio_month")
+    send_event("subscription.created", paddle["subscriptions"]["sub_balance"])
+    check(billing("/limit", {"cents": 2500})[0] == 200 and billing("/game-limit", {"gameId": game, "cents": 2500})[0] == 200, "the plan allows use above it")
+
+    # 160 million runs are 10 dollars above the credit: 15 on the balance pay all of it, the card nothing
+    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 160000000)")
+    wait_until(lambda: balance()["cents"] == 500, f"a week later the balance paid the 10 dollars, got {balance()}")
+    check(not [charge for charge in paddle["charges"] if charge["subscription"] == "sub_balance"], "and nothing went to the card")
+    check(billing()[1]["charges"][0]["fromBalance"] and billing()[1]["charges"][0]["cents"] == 1000, f"the panel shows it paid from the balance, got {billing()[1]['charges']}")
+
+    # 40 million more are 8 dollars: 5 from the balance, 3 on the card
+    main_sql(f"UPDATE plugin_usage SET runs = runs + 40000000 WHERE game_id = '{game}'")
+    wait_until(lambda: [charge for charge in paddle["charges"] if charge["subscription"] == "sub_balance"], "the rest goes to the card")
+    price = [charge for charge in paddle["charges"] if charge["subscription"] == "sub_balance"][0]["items"][0]["price"]
+    check(balance()["cents"] == 0 and price["unit_price"]["amount"] == "300", f"the balance gave all it had and the card the 3 dollars left, got {balance()['cents']} {price}")
+    check(main_sql("SELECT sum(cents) || ' ' || count(*) FILTER (WHERE topup_id IS NULL) FROM balance_entries WHERE kind = 'use' "
+                   "AND user_id = (SELECT id FROM users WHERE email = 'balance.buyer@example.com')") == "-1500 0",
+          "every cent spent is taken from the top-up it came from, what is left of it after the refund")

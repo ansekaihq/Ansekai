@@ -10,12 +10,15 @@ export type PaddleEvent = {
 };
 
 // The customer is made by the backend, the page gives its country and postal code so Paddle opens straight at the payment
-export type CheckoutOptions = {
-  items: { priceId: string; quantity: number }[];
-  customer: { id: string; address: { countryCode: string; postalCode?: string } };
-  customData: Record<string, string>;
-  settings: Record<string, string | boolean>;
-};
+// A balance opens with the transaction the backend made instead, its amount and customer are in it
+export type CheckoutOptions =
+  | {
+      items: { priceId: string; quantity: number }[];
+      customer: { id: string; address: { countryCode: string; postalCode?: string } };
+      customData: Record<string, string>;
+      settings: Record<string, string | boolean>;
+    }
+  | { transactionId: string; settings: Record<string, string | boolean> };
 
 type Paddle = {
   Environment: { set(environment: "sandbox" | "production"): void };

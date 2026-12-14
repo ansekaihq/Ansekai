@@ -48,6 +48,7 @@ namespace paddle = ansekai::billing::paddle;
  * Constants
  */
 constexpr int64_t kMinimumCents = 100; // Less waits for the next week, a charge of a few cents costs more than it brings
+constexpr std::array<int64_t, 3> kTopups = {1000, 2500, 5000}; // What a balance can be topped up with, in cents
 constexpr int kMaxChargeAttempts = 6;
 constexpr size_t kPaymentsNoteMax = 500; // The note of the checkout while payments are off, a few sentences
 constexpr std::chrono::minutes kOffersFor(10); // Prices and trials are read from Paddle, a change there shows on the site after this
@@ -754,6 +755,107 @@ namespace
         return {.body = json{{"overage", overage_json(database, user->id)}}.dump()};
     }
 
+    // The balance an account paid ahead, in cents, under zero once its use went past it
+    int64_t balance_of(Database &database, const std::string &user_id)
+    {
+        return std::stoll(*database.query("SELECT COALESCE(sum(cents), 0) FROM balance_entries WHERE user_id = $1 AND environment = $2", {user_id, account().environment})
+                               .front()[0]);
+    }
+
+    json balance_json(Database &database, const std::string &user_id)
+    {
+        json topups = json::array();
+
+        for (const auto &row : database.query("SELECT to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), cents, refunded_cents FROM balance_topups "
+                                              "WHERE user_id = $1 AND environment = $2 AND status = 'paid' ORDER BY paid_at DESC LIMIT 20",
+                                              {user_id, account().environment}))
+        {
+            topups.push_back({{"at", *row[0]}, {"cents", std::stoll(*row[1])}, {"refundedCents", std::stoll(*row[2])}});
+        }
+
+        auto floor = database.query("SELECT balance_floor_cents FROM users WHERE id = $1", {user_id});
+
+        return {{"cents", balance_of(database, user_id)},
+                {"floorCents", floor.empty() ? 0 : std::stoll(*floor.front()[0])},
+                {"amounts", kTopups},
+                {"topups", topups}};
+    }
+
+    // Money paid ahead: Paddle gets a transaction of the amount and Paddle.js opens its checkout with it,
+    // the webhook puts it on the balance once it is paid
+    Response topup(const Request &request)
+    {
+        if (!ansekai::billing::enabled())
+        {
+            return error_response(404, "payments_off");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto user = ansekai::auth::request_user(request);
+
+        if (!user)
+        {
+            return error_response(401, "not_signed_in");
+        }
+
+        int64_t cents = body.contains("cents") && body["cents"].is_number_integer() ? body["cents"].get<int64_t>() : 0;
+
+        if (std::ranges::find(kTopups, cents) == kTopups.end())
+        {
+            return error_response(400, "invalid_amount");
+        }
+
+        if (!ansekai::site::accepted_terms(body))
+        {
+            return error_response(400, "terms_required");
+        }
+
+        if (user->email.empty())
+        {
+            return error_response(409, "email_required");
+        }
+
+        // The balance is sold under the product of usage, nothing can be sold without it
+        if (account().usage_product.empty())
+        {
+            return error_response(503, "balance_unavailable");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        auto customer = customer_of(database, *user);
+
+        if (!customer)
+        {
+            return error_response(502, "paddle_error");
+        }
+
+        json item = {{"quantity", 1},
+                     {"price", {{"description", "Balance for Ansekai"},
+                                {"name", "Balance"},
+                                {"product_id", account().usage_product},
+                                {"tax_mode", "account_setting"},
+                                {"unit_price", {{"amount", std::to_string(cents)}, {"currency_code", "USD"}}}}}};
+        auto answer = paddle::call("POST", "/transactions", {{"customer_id", *customer}, {"items", json::array({item})}, {"custom_data", {{"user_id", user->id}, {"kind", "balance"}}}});
+        std::string id = answer.body.is_object() ? text(answer.body, "id") : "";
+
+        if ((answer.status != 200 && answer.status != 201) || id.empty())
+        {
+            return paddle_failed(answer);
+        }
+
+        database.query("INSERT INTO balance_topups (user_id, environment, transaction_id, cents) VALUES ($1, $2, $3, $4)",
+                       {user->id, account().environment, id, std::to_string(cents)});
+        ansekai::site::record_acceptance(database, user->id, user->email, "purchase", "balance:" + std::to_string(cents), request.peer);
+
+        return {.body = json{{"transactionId", id}, {"customerId", *customer}}.dump()};
+    }
+
     Response state(const Request &request)
     {
         auto user = ansekai::auth::request_user(request);
@@ -778,12 +880,13 @@ namespace
             intervals[price.plan].push_back(price.interval);
         }
 
-        for (const auto &row : database.query("SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), cents, status, reason, months::text, refunded_cents FROM overage_charges "
+        for (const auto &row : database.query("SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), cents, status, reason, months::text, refunded_cents, "
+                                              "transaction_id LIKE 'balance:%' FROM overage_charges "
                                               "WHERE user_id = $1 AND environment = $2 ORDER BY created_at DESC LIMIT 20",
                                               {user->id, account().environment}))
         {
             charges.push_back({{"at", *row[0]}, {"cents", std::stoll(*row[1])}, {"status", *row[2]}, {"reason", *row[3]}, {"months", json::parse(*row[4])},
-                               {"refundedCents", std::stoll(*row[5])}});
+                               {"refundedCents", std::stoll(*row[5])}, {"fromBalance", *row[6] == "t"}});
         }
 
         return {.body = json{{"enabled", true},
@@ -793,7 +896,8 @@ namespace
                              {"offers", current_offers()},
                              {"subscription", subscription ? subscription_json(*subscription) : json(nullptr)},
                              {"charges", charges},
-                             {"overage", overage_json(database, user->id)}}
+                             {"overage", overage_json(database, user->id)},
+                             {"balance", balance_json(database, user->id)}}
                             .dump()};
     }
 
@@ -941,10 +1045,55 @@ namespace
                        {transaction_id});
     }
 
+    // A top-up was paid: its amount goes on the balance once, with what Paddle took of it
+    // Answers whether the transaction was a top-up, a charge of use is not
+    bool take_topup(Database &database, const json &transaction)
+    {
+        std::string id = text(transaction, "id");
+        const json totals = transaction.value("details", json::object()).value("totals", json::object());
+        auto paid = database.query("UPDATE balance_topups SET status = 'paid', paid_at = now(), currency = $2, tax_cents = $3, fee_cents = $4, earnings_cents = $5 "
+                                   "WHERE transaction_id = $1 AND status = 'pending' RETURNING id, user_id, environment, cents",
+                                   {id, text(totals, "currency_code"), std::to_string(amount_of(totals, "tax")), std::to_string(amount_of(totals, "fee")),
+                                    std::to_string(amount_of(totals, "earnings"))});
+
+        if (paid.empty())
+        {
+            return !database.query("SELECT 1 FROM balance_topups WHERE transaction_id = $1", {id}).empty();
+        }
+
+        database.query("INSERT INTO balance_entries (user_id, environment, kind, cents, topup_id, source) VALUES ($1, $2, 'topup', $3, $4, $5) ON CONFLICT (source) DO NOTHING",
+                       {*paid.front()[1], *paid.front()[2], *paid.front()[3], *paid.front()[0], "topup:" + id});
+
+        return true;
+    }
+
+    // A refund or a chargeback of a top-up takes it back off the balance: one entry for each top-up, it follows the adjustments of it
+    void refund_topup(Database &database, const std::string &transaction_id)
+    {
+        auto rows = database.query("UPDATE balance_topups SET refunded_cents = (SELECT COALESCE(sum(CASE WHEN action = 'chargeback_reverse' THEN -cents ELSE cents END), 0) "
+                                   "FROM billing_adjustments WHERE transaction_id = $1 AND ((action = 'refund' AND status = 'approved') OR action IN ('chargeback', 'chargeback_reverse'))) "
+                                   "WHERE transaction_id = $1 AND status = 'paid' RETURNING id, user_id, environment, refunded_cents",
+                                   {transaction_id});
+
+        if (rows.empty())
+        {
+            return;
+        }
+
+        database.query("INSERT INTO balance_entries (user_id, environment, kind, cents, topup_id, source) VALUES ($1, $2, 'refund', $3, $4, $5) "
+                       "ON CONFLICT (source) DO UPDATE SET cents = EXCLUDED.cents",
+                       {*rows.front()[1], *rows.front()[2], std::to_string(-std::stoll(*rows.front()[3])), *rows.front()[0], "refund:" + transaction_id});
+    }
+
     // A charge of use above the plan went through: its transaction is kept with the charge, a refund of it names that transaction
     // Paddle doesn't give the transaction when it takes the charge, it is the oldest charge of the subscription with that amount and no transaction yet
     void take_transaction(Database &database, const json &transaction)
     {
+        if (take_topup(database, transaction))
+        {
+            return;
+        }
+
         if (text(transaction, "origin") != "subscription_charge" || text(transaction, "subscription_id").empty())
         {
             return;
@@ -985,6 +1134,7 @@ namespace
                        {id, account().environment, transaction_id, subscription_id, owner.empty() ? ansekai::db::Value() : owner.front()[0], text(adjustment, "action"),
                         text(adjustment, "status"), std::to_string(amount_of(totals, "subtotal")), text(totals, "currency_code"), text(adjustment, "reason"), updated});
         refund_of(database, transaction_id);
+        refund_topup(database, transaction_id);
 
         if (text(adjustment, "action") == "chargeback")
         {
@@ -1177,11 +1327,85 @@ namespace
         return months;
     }
 
-    // Charge what an account owes in one go, nothing while it is under a dollar: it waits for the next week
+    // Use above the plan is paid from the balance first, the oldest months and the oldest top-ups first, and what is left goes on to the card
+    // It is kept as a charge already made, so it is never owed again; the account is locked meanwhile so a balance is never spent twice
+    // Gives what is still owed by month
+    std::map<std::string, int64_t> pay_from_balance(Database &database, const std::string &user_id, const char *reason)
+    {
+        Transaction transaction(database);
+
+        database.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", {user_id});
+
+        auto months = owed(database, user_id);
+        int64_t left = balance_of(database, user_id);
+        std::map<std::string, int64_t> paid;
+        int64_t used = 0;
+
+        for (auto &[month, part] : months)
+        {
+            int64_t take = std::min(part, std::max<int64_t>(left - used, 0));
+
+            if (take > 0)
+            {
+                paid[month] = take;
+                part -= take;
+                used += take;
+            }
+        }
+
+        if (used == 0)
+        {
+            return months;
+        }
+
+        std::erase_if(months, [](const auto &item) { return item.second == 0; });
+
+        std::string charge = *database.query("INSERT INTO overage_charges (user_id, environment, months, cents, reason, status, detail) "
+                                             "VALUES ($1, $2, $3::jsonb, $4, $5, 'charged', 'paid from the balance') RETURNING id",
+                                             {user_id, account().environment, json(paid).dump(), std::to_string(used), reason})
+                                  .front()[0];
+
+        // Never taken for a transaction of Paddle, those match a charge without one
+        database.query("UPDATE overage_charges SET transaction_id = $2 WHERE id = $1", {charge, "balance:" + charge});
+
+        int64_t rest = used;
+
+        for (const auto &row : database.query("SELECT t.id, t.cents - t.refunded_cents + COALESCE((SELECT sum(e.cents) FROM balance_entries e WHERE e.topup_id = t.id AND e.kind = 'use'), 0) "
+                                              "FROM balance_topups t WHERE t.user_id = $1 AND t.environment = $2 AND t.status = 'paid' ORDER BY t.paid_at, t.id",
+                                              {user_id, account().environment}))
+        {
+            int64_t take = std::min(rest, std::max<int64_t>(std::stoll(*row[1]), 0));
+
+            if (take > 0)
+            {
+                database.query("INSERT INTO balance_entries (user_id, environment, kind, cents, topup_id, source) VALUES ($1, $2, 'use', $3, $4, $5)",
+                               {user_id, account().environment, std::to_string(-take), *row[0], "use:" + charge + ":" + *row[0]});
+                rest -= take;
+            }
+
+            if (rest == 0)
+            {
+                break;
+            }
+        }
+
+        // A balance that came from no top-up left, like a chargeback won back
+        if (rest > 0)
+        {
+            database.query("INSERT INTO balance_entries (user_id, environment, kind, cents, source) VALUES ($1, $2, 'use', $3, $4)",
+                           {user_id, account().environment, std::to_string(-rest), "use:" + charge});
+        }
+
+        transaction.commit();
+
+        return months;
+    }
+
+    // Charge what an account owes in one go, the balance pays first; what is left waits for the next week while it is under a dollar
     // Gives the charge that was made for it, empty when there was nothing to charge
     std::optional<int64_t> add_charge(Database &database, const std::string &user_id, const char *reason)
     {
-        auto months = owed(database, user_id);
+        auto months = pay_from_balance(database, user_id, reason);
         int64_t cents = 0;
 
         for (const auto &[month, part] : months)
@@ -1832,6 +2056,7 @@ void ansekai::billing::add_routes(Router &router)
     router.add("POST", "/api/billing/cancel", [](const Request &request) { return cancel(request, true); }, RouteMode::Blocking);
     router.add("POST", "/api/billing/resume", [](const Request &request) { return cancel(request, false); }, RouteMode::Blocking);
     router.add("POST", "/api/billing/portal", portal, RouteMode::Blocking);
+    router.add("POST", "/api/billing/topup", topup, RouteMode::Blocking);
     router.add("POST", "/api/billing/paddle", webhook, RouteMode::Blocking);
     router.add("GET", "/api/admin/payments", admin_payments, RouteMode::Blocking);
     router.add("POST", "/api/billing/limit", set_account_limit, RouteMode::Blocking);

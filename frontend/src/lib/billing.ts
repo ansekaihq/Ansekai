@@ -28,6 +28,7 @@ export type UsageCharge = {
   reason: "week" | "cancel" | "end";
   months: Record<string, number>;
   refundedCents: number; // Refunds and chargebacks of it in Paddle
+  fromBalance: boolean; // Paid from the balance, not the card
 };
 
 // Where the account stands this month, in cents: its plan pays the credit, above it only what the overage limits allow
@@ -67,7 +68,16 @@ export type Billing =
       subscription: Subscription | null;
       charges: UsageCharge[];
       overage: Overage;
+      balance: Balance;
     };
+
+// Money paid ahead, Solo games spend it on regions above their plan
+export type Balance = {
+  cents: number; // Under zero once use went past it
+  floorCents: number; // How far under zero it may go
+  amounts: number[]; // What it can be topped up with
+  topups: { at: string; cents: number; refundedCents: number }[];
+};
 
 // A year costs ten months, two months come free
 export const monthsInYear = 10;
