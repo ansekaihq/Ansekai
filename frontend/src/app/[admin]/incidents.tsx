@@ -19,9 +19,13 @@ export type Incident = {
   region: string;
   startedAt: string;
   endedAt: string | null;
+  hidden: boolean; // Not on the status of the landing, a short one the server opened starts so
 };
 
-type Draft = { id: string | null; kind: Kind; title: string; body: string; region: string; startedAt: string; endedAt: string };
+// A day counted down on the status that no incident explains
+type Unexplained = { region: string; day: string; minutes: number };
+
+type Draft = { id: string | null; kind: Kind; title: string; body: string; region: string; startedAt: string; endedAt: string; hidden: boolean };
 
 // The value of a datetime-local field in the time of this browser, and back to a moment for the server
 function localValue(iso: string) {
@@ -34,7 +38,18 @@ function isoValue(local: string) {
   return local ? new Date(local).toISOString() : "";
 }
 
-const empty = (): Draft => ({ id: null, kind: "outage", title: "", body: "", region: "", startedAt: localValue(new Date().toISOString()), endedAt: "" });
+const empty = (): Draft => ({ id: null, kind: "outage", title: "", body: "", region: "", startedAt: localValue(new Date().toISOString()), endedAt: "", hidden: false });
+
+const draftOf = (incident: Incident): Draft => ({
+  id: incident.id,
+  kind: incident.kind,
+  title: incident.title,
+  body: incident.body,
+  region: incident.region,
+  startedAt: localValue(incident.startedAt),
+  endedAt: incident.endedAt ? localValue(incident.endedAt) : "",
+  hidden: incident.hidden,
+});
 
 // What the server writes for an incident it opened itself, the admin can give it a title of its own
 export function causeText(words: { regionDown: string; stopped: string }, incident: Pick<Incident, "cause" | "region">) {
@@ -44,6 +59,7 @@ export function causeText(words: { regionDown: string; stopped: string }, incide
 // Outages, maintenance and notices of the status of the landing, the ones the server opened itself only take words
 export function Incidents({ adminPath, words, language }: { adminPath: string; words: Words; language: Language }) {
   const [incidents, setIncidents] = useState<Incident[] | null>(null);
+  const [unexplained, setUnexplained] = useState<Unexplained[]>([]);
   const [draft, setDraft] = useState<Draft>(empty);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -55,7 +71,10 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
       throw new Error(`Loading failed with ${response.status}`);
     }
 
-    setIncidents(((await response.json()) as { incidents: Incident[] }).incidents);
+    const answer = (await response.json()) as { incidents: Incident[]; unexplained?: Unexplained[] };
+
+    setIncidents(answer.incidents);
+    setUnexplained(answer.unexplained ?? []);
   }, [adminPath]);
 
   useEffect(() => {
@@ -92,20 +111,31 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
     }
   }
 
-  async function save() {
-    const saved = await send("save", {
-      ...(draft.id ? { id: draft.id } : {}),
-      kind: draft.kind,
-      title: draft.title,
-      body: draft.body,
-      region: draft.region,
-      startedAt: isoValue(draft.startedAt),
-      endedAt: draft.endedAt ? isoValue(draft.endedAt) : null,
-    });
+  function body(of: Draft) {
+    return {
+      ...(of.id ? { id: of.id } : {}),
+      kind: of.kind,
+      title: of.title,
+      body: of.body,
+      region: of.region,
+      startedAt: isoValue(of.startedAt),
+      endedAt: of.endedAt ? isoValue(of.endedAt) : null,
+      hidden: of.hidden,
+    };
+  }
 
-    if (saved) {
+  async function save() {
+    if (await send("save", body(draft))) {
       setDraft(empty());
     }
+  }
+
+  // A day without an incident: the form starts an outage of that region on that day, the admin writes what happened
+  function explain(day: Unexplained) {
+    const start = Date.parse(`${day.day}T00:00:00Z`);
+
+    setDraft({ ...empty(), region: day.region, startedAt: localValue(new Date(start).toISOString()), endedAt: localValue(new Date(start + day.minutes * 60000).toISOString()) });
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   const when = (iso: string) => new Date(iso).toLocaleString(language === "tr" ? "tr-TR" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -151,6 +181,11 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
           </label>
         </div>
 
+        <label className={styles.check}>
+          <input type="checkbox" checked={draft.hidden} onChange={(event) => setDraft({ ...draft, hidden: event.target.checked })} />
+          <span>{words.hiddenField}</span>
+        </label>
+
         <p className={styles.hint}>{automatic ? words.automaticHint : words.endedHint}</p>
 
         <div className={styles.actions}>
@@ -170,6 +205,31 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
         </div>
       </section>
 
+      {unexplained.length > 0 && (
+        <section className={styles.card}>
+          <h2>{words.unexplained}</h2>
+          <p className={styles.hint}>{words.unexplainedHint}</p>
+
+          <ul className={styles.list}>
+            {unexplained.map((day) => (
+              <li key={`${day.region}:${day.day}`} className={styles.item}>
+                <b>{[day.region, new Date(`${day.day}T12:00:00Z`).toLocaleDateString(language === "tr" ? "tr-TR" : "en-US", { day: "numeric", month: "short", year: "numeric" })].join(" · ")}</b>
+                <small>{words.minutesDown.replace("{minutes}", String(day.minutes))}</small>
+
+                <div className={styles.actions}>
+                  <button className={styles.plain} type="button" onClick={() => explain(day)}>
+                    {words.explain}
+                  </button>
+                  <button className={styles.danger} type="button" disabled={busy} onClick={() => void send("clear-day", { region: day.region, day: day.day })}>
+                    {words.clearDay}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className={styles.card}>
         <h2>{words.list}</h2>
 
@@ -184,6 +244,7 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
                 </span>
                 {!incident.endedAt && <span className={styles.open}>{words.ongoing}</span>}
                 {incident.cause && <span className={styles.auto}>{words.automatic}</span>}
+                {incident.hidden && <span className={styles.auto}>{words.hiddenBadge}</span>}
               </div>
 
               <b>{incident.title || causeText(words, incident)}</b>
@@ -196,19 +257,12 @@ export function Incidents({ adminPath, words, language }: { adminPath: string; w
                 <button
                   className={styles.plain}
                   type="button"
-                  onClick={() =>
-                    setDraft({
-                      id: incident.id,
-                      kind: incident.kind,
-                      title: incident.title,
-                      body: incident.body,
-                      region: incident.region,
-                      startedAt: localValue(incident.startedAt),
-                      endedAt: incident.endedAt ? localValue(incident.endedAt) : "",
-                    })
-                  }
+                  onClick={() => setDraft(draftOf(incident))}
                 >
                   {words.editOne}
+                </button>
+                <button className={styles.plain} type="button" disabled={busy} onClick={() => void send("save", body({ ...draftOf(incident), hidden: !incident.hidden }))}>
+                  {incident.hidden ? words.show : words.hide}
                 </button>
                 {!incident.endedAt && (
                   <button className={styles.plain} type="button" disabled={busy} onClick={() => void send("close", { id: incident.id })}>

@@ -443,6 +443,26 @@ def test_status(admin, path):
     listed = json.loads(call("GET", "/api/admin/incidents", cookie=admin, extra=head)[2])["incidents"]
     check(any(item["id"] == outage for item in listed), "the admin lists the incidents")
 
+    # A hidden incident is the admin's only: the status doesn't show it nor counts it, shown again it is back
+    status_code, body = save({"kind": "outage", "title": "A blip", "startedAt": started, "hidden": True})
+    blip = body["id"]
+    check(status_code == 201 and status()["operational"] is True and all(item["id"] != blip for item in status()["incidents"]), "a hidden outage stays off the status")
+    listed = json.loads(call("GET", "/api/admin/incidents", cookie=admin, extra=head)[2])["incidents"]
+    check(next(item for item in listed if item["id"] == blip)["hidden"] is True, "the admin sees it as hidden")
+    check(save({"id": blip, "kind": "outage", "title": "A blip", "startedAt": started, "hidden": False})[0] == 200 and status()["operational"] is False, "shown it counts again")
+    check(change("delete", blip) == 200, "and it goes")
+
+    # Minutes counted down that no incident explains: the admin sees the day and writes one, or clears them
+    main_sql("INSERT INTO status_days (region, day, checked, down) VALUES ('Moon', (now() AT TIME ZONE 'UTC')::date - 3, 1440, 4)")
+    answer = json.loads(call("GET", "/api/admin/incidents", cookie=admin, extra=head)[2])
+    check({"region": "Moon", "day": main_sql("SELECT to_char((now() AT TIME ZONE 'UTC')::date - 3, 'YYYY-MM-DD')"), "minutes": 4} in answer["unexplained"],
+          f"the admin sees the day nobody explained, got {answer['unexplained']}")
+    clear = lambda body, cookie=admin: call("POST", "/api/admin/incidents/clear-day", body, cookie=cookie, extra=head)[0]
+    moon = next(item for item in answer["unexplained"] if item["region"] == "Moon")
+    check(clear({"region": "Moon", "day": moon["day"]}, cookie=None) == 404 and clear({"region": "Moon", "day": "someday!!!"}) == 400, "only the admin, a real day")
+    check(clear({"region": "Moon", "day": moon["day"]}) == 200 and clear({"region": "Moon", "day": moon["day"]}) == 404, "the minutes are cleared once")
+    check(main_sql(f"SELECT down FROM status_days WHERE region = 'Moon' AND day = '{moon['day']}'") == "0", "and the day counts as up")
+
     # The heartbeat goes to an outside service every minute, only the admin sees its address
     heartbeat = f"http://127.0.0.1:{GOOGLE_PORT}/heartbeat?token=secret"
     now = json.loads(call("GET", "/api/site")[2])
