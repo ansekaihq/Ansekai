@@ -62,7 +62,7 @@ def test_network(admin, path):
     status, _, text = call("POST", "/api/network/join", {"key": key, "name": "n7.example.com"}, extra={"X-Ansekai-Protocol": "9"})
     check(status == 426 and json.loads(text)["error"] == "protocol_unsupported", "a call in a format this build doesn't read is refused")
     status, body = network()
-    check(body["format"] == 1 and body["newestFormat"] == 1 and body["members"][0]["software"] == "1.9.1" and body["members"][0]["protocol"] == [1, 1],
+    check(body["format"] == 1 and body["newestFormat"] == 1 and body["members"][0]["software"] == "1.10.0" and body["members"][0]["protocol"] == [1, 1],
           "the network page shows the build and the formats of every member")
 
     # The join carries the keys of the network, a server outside a machine of a developer refuses plain HTTP
@@ -1169,7 +1169,7 @@ def test_holds(admin, path, node, node_url):
             break
 
         time.sleep(0.5)
-    check(status == 200 and seen["server"]["software"] == "1.9.1" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
+    check(status == 200 and seen["server"]["software"] == "1.10.0" and seen["scylla"]["connected"] is True and seen["scylla"]["lastShared"] > 0,
           "the observation page shows this server and ScyllaDB")
     check(home["status"] == "alive" and home["calls"]["total"] > 0 and home["games"] >= 1, f"and every member with the calls of the main to it, got {home}")
     check(seen["games"]["purged"] >= 1 and seen["accounts"]["total"] >= 3, "and the games and accounts")

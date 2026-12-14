@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.10.0
 
 - Every minute a region doesn't answer opens an incident: a short one stays hidden from the status page, the admin sees it with a Hidden label, and any incident can be hidden or shown. Days the status counted down that no incident explains show on the Incidents page, the admin writes one for them or clears the minutes.
 - Notifications on the Account page are a row of their card with how many are on and Manage, the button was the color of the card and read like a second title.
