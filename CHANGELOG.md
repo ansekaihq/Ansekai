@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.10.1
 
 - The notifications drawer looks as it did again, the new row of the Account page took the name of its rows; the row sits a little below its note.
 
