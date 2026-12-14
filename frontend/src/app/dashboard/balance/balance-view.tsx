@@ -96,7 +96,9 @@ export function BalanceView({ balance, overage, charges, plan, environment, clie
             ? "Your account has no email yet, Paddle sends the invoices to one. The admin adds it on the Setup page of the admin side."
             : answer.error === "balance_unavailable"
               ? "Balances can't be bought on this server yet."
-              : (answer.message ?? "Something went wrong. Try again."),
+              : answer.error === "too_many_topups"
+                ? "That was many top-ups in an hour. Finish an open one or try again later."
+                : (answer.message ?? "Something went wrong. Try again."),
         );
       } else {
         const paddle = await loadPaddle(environment, clientToken);

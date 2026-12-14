@@ -611,3 +611,82 @@ def test_revenue(admin, path):
     held = body["balance"]
     check(held["addedCents"] == 3500 and held["refundedCents"] == 1000 and held["heldCents"] == held["addedCents"] - held["refundedCents"] - held["spentCents"] and held["accounts"] == 2,
           f"the balance: added, spent, given back and what is held, got {held}")
+
+
+def test_payment_attacks(admin, path):
+    attacker = new_account("pay.attacker@example.com")
+    victim = new_account("pay.victim@example.com")
+    victim_game = json.loads(create_game(victim, "Victim Game")[2])["game"]["id"]
+
+    def billing(cookie, route="", body=None, extra=None, content_type="application/json"):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + route, body, cookie=cookie, extra=extra, content_type=content_type)
+        return status, json.loads(text) if text.startswith("{") else {}
+
+    def balance(cookie):
+        return billing(cookie)[1]["balance"]["cents"]
+
+    # Nothing of payments answers without an account
+    for route, body in (("", None), ("/spend", None), ("/topup", {"cents": 1000, "acceptTerms": True}), ("/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}),
+                        ("/cancel", {}), ("/portal", {}), ("/extra-regions", {"gameId": victim_game, "on": True}), ("/stops", {"regionsCents": 200, "gameCents": 50}),
+                        ("/limit", {"cents": 100}), ("/game-limit", {"gameId": victim_game, "cents": 100})):
+        check(billing(None, route, body)[0] == 401, f"{route or '/'} wants an account")
+
+    # A page of another site can't spend with the cookie of the developer, nor a form post
+    check(billing(attacker, "/topup", {"cents": 1000, "acceptTerms": True}, extra={"Origin": "https://evil.example"})[0] == 403, "a foreign origin is refused")
+    check(billing(attacker, "/topup", {"cents": 1000, "acceptTerms": True}, content_type="text/plain")[0] == 400, "a body that isn't JSON is refused")
+
+    # Amounts that aren't whole cents in the range
+    for cents in (2500.5, "2500", True, -1000, 0, 2**63 - 1, None, [2500], {"cents": 2500}):
+        status, answer = billing(attacker, "/topup", {"cents": cents, "acceptTerms": True})
+        check(status == 400 and answer.get("error") == "invalid_amount", f"a top-up of {cents!r} is refused, got {status} {answer}")
+
+    for regions, game in ((200.5, 50), ("200", 50), (200, -50), (2**62, 50), (None, 50)):
+        check(billing(attacker, "/stops", {"regionsCents": regions, "gameCents": game})[0] == 400, f"stops of {regions!r}/{game!r} are refused")
+
+    # The game of another account is not the attacker's to change
+    check(billing(attacker, "/extra-regions", {"gameId": victim_game, "on": False})[0] == 404, "regions of another game")
+    check(billing(attacker, "/game-limit", {"gameId": victim_game, "cents": 0})[0] == 404, "the limit of another game")
+    check(billing(attacker, "/extra-regions", {"gameId": victim_game.upper(), "on": False})[0] == 404, "nor written another way")
+
+    # The admin side only for the admin, the path alone isn't enough
+    for method, route, body in (("GET", "/api/admin/revenue", None), ("GET", "/api/admin/payments", None), ("POST", "/api/admin/payments", {"enabled": False})):
+        check(call(method, route, body, cookie=attacker, extra={"X-Ansekai-Admin": path})[0] == 404, f"{method} {route} refuses a developer")
+
+    # A transaction of the victim only goes on the balance by a webhook Paddle signed, never by one the attacker made
+    made = billing(victim, "/topup", {"cents": 5000, "acceptTerms": True})[1]
+    paid = {"id": made["transactionId"], "status": "completed", "origin": "web", "customer_id": made["customerId"],
+            "details": {"totals": {"subtotal": "5000", "discount": "0", "tax": "0", "total": "5000", "currency_code": "USD"}}}
+    check(send_event("transaction.completed", paid, secret="guessed") == 401, "a webhook with another secret is refused")
+    check(send_event("transaction.completed", paid, when=time.time() - 3600) == 401, "an old signature is refused")
+    status, _, _ = call("POST", "/api/billing/paddle", {"event_id": "evt_forged", "event_type": "transaction.completed", "occurred_at": stamp(), "data": paid})
+    check(status == 401 and balance(victim) == 0, "an unsigned one too, and nothing was added")
+
+    # Paid for less than asked, a discount in the checkout: only what was paid goes on the balance
+    discounted = billing(attacker, "/topup", {"cents": 5000, "acceptTerms": True})[1]
+    send_event("transaction.completed", {"id": discounted["transactionId"], "status": "completed", "origin": "web", "customer_id": discounted["customerId"],
+                                         "details": {"totals": {"subtotal": "5000", "discount": "4000", "tax": "0", "total": "1000", "currency_code": "USD"}}})
+    check(balance(attacker) == 1000, f"a discount of 40 dollars puts 10 on the balance, got {balance(attacker)}")
+
+    # Settings of notices that aren't whole cents are refused, not a failure of the server
+    for low in (5.5, 1e30, -1):
+        status, _, _ = call("POST", "/api/account/notifications", {"notifications": {"balance_low": {"cents": low}}}, cookie=attacker)
+        check(status == 400, f"a balance notice at {low!r} is refused, got {status}")
+
+    # A chargeback after the balance was spent leaves it under zero: nothing more is allowed until a top-up fills it
+    solo = new_account("pay.chargeback@example.com")
+    game = json.loads(create_game(solo, "Chargeback Game")[2])["game"]["id"]
+    bought = billing(solo, "/topup", {"cents": 1000, "acceptTerms": True})[1]
+    send_event("transaction.completed", {"id": bought["transactionId"], "status": "completed", "origin": "web", "customer_id": bought["customerId"],
+                                         "details": {"totals": {"subtotal": "1000", "currency_code": "USD"}}})
+    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 31000000)")
+    wait_until(lambda: balance(solo) == 600, f"4 dollars are spent, got {balance(solo)}")
+    send_event("adjustment.created", {"id": "adj_attack_cb", "action": "chargeback", "status": "approved", "transaction_id": bought["transactionId"], "customer_id": bought["customerId"],
+                                      "reason": "fraud", "totals": {"subtotal": "1000", "currency_code": "USD"}, "created_at": stamp(), "updated_at": stamp()})
+    check(balance(solo) == -400, f"the chargeback leaves 4 dollars owed, got {balance(solo)}")
+    rules = json.loads(main_sql("SELECT spend_rules::text FROM users WHERE email = 'pay.chargeback@example.com'"))
+    check(rules["hard"] == rules["account"] and billing(solo, "/extra-regions", {"gameId": game, "on": True})[1].get("error") == "balance_low",
+          f"nothing above the credit and no regions, got {rules}")
+
+    # Many top-ups in a row are many transactions in Paddle: an account can't flood it
+    statuses = [billing(attacker, "/topup", {"cents": 500, "acceptTerms": True})[0] for _ in range(30)]
+    check(429 in statuses, f"30 top-ups in a row are held back, got {statuses}")

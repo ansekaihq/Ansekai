@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A top-up puts on the balance only what was paid: a discount in the checkout of Paddle no longer adds the whole amount, and the transaction is asked in USD.
+- An account makes at most 10 top-ups an hour, each one is a transaction in Paddle.
+- A balance notice at an amount that isn't whole cents is refused, it used to be saved.
+- e2e: payment attacks, no account, a foreign origin, amounts of every kind, games and the admin side of others, forged webhooks, a discount, a chargeback after spending and a flood of top-ups.
+
 ## 1.9.0
 
 - New pages for a missing page and for errors: a title, a sentence and cards to go on, Home, Panel and Docs when the site has them, the code only small in the corner; cool light for a missing page, warm for an error, in English and Turkish.

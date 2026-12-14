@@ -175,7 +175,7 @@ namespace
             {
                 const json &given = stored[event].contains(field) ? stored[event][field] : json(nullptr);
 
-                if ((value.is_boolean() && given.is_boolean()) || (value.is_number() && given.is_number()) || (value.is_array() && given.is_array()))
+                if ((value.is_boolean() && given.is_boolean()) || (value.is_number_integer() && given.is_number_integer()) || (value.is_array() && given.is_array()))
                 {
                     settings[event][field] = given;
                 }
@@ -288,6 +288,14 @@ namespace
         if (!user)
         {
             return error_response(401, "not_signed_in");
+        }
+
+        // An amount that isn't whole cents is refused, not left at the default
+        const json &low = body["notifications"].value(ansekai::site::notify::kBalanceLow, json::object());
+
+        if (low.is_object() && low.contains("cents") && !low["cents"].is_number_integer())
+        {
+            return error_response(400, "invalid_amount");
         }
 
         json settings = merged(body["notifications"]);

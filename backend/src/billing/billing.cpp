@@ -54,6 +54,7 @@ constexpr int64_t kMinimumCents = 100; // Less waits for the next week, a charge
 constexpr std::array<int64_t, 3> kTopups = {1000, 2500, 5000}; // The amounts the panel offers to pick, any other in the range goes too
 constexpr int64_t kMinTopup = 500;                             // Less costs more in fees than it brings
 constexpr int64_t kMaxTopup = 1000000;                         // A stolen card can't put a fortune in at once
+constexpr int kTopupsPerHour = 10;                             // Each is a transaction in Paddle, one account can't flood it
 constexpr int kMaxChargeAttempts = 6;
 constexpr size_t kPaymentsNoteMax = 500; // The note of the checkout while payments are off, a few sentences
 constexpr std::chrono::minutes kOffersFor(10); // Prices and trials are read from Paddle, a change there shows on the site after this
@@ -838,6 +839,12 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
+
+        if (std::stoll(*database.query("SELECT count(*) FROM balance_topups WHERE user_id = $1 AND created_at > now() - interval '1 hour'", {user->id}).front()[0]) >= kTopupsPerHour)
+        {
+            return error_response(429, "too_many_topups");
+        }
+
         auto customer = customer_of(database, *user);
 
         if (!customer)
@@ -851,7 +858,7 @@ namespace
                                 {"product_id", account().usage_product},
                                 {"tax_mode", "account_setting"},
                                 {"unit_price", {{"amount", std::to_string(cents)}, {"currency_code", "USD"}}}}}};
-        auto answer = paddle::call("POST", "/transactions", {{"customer_id", *customer}, {"items", json::array({item})}, {"custom_data", {{"user_id", user->id}, {"kind", "balance"}}}});
+        auto answer = paddle::call("POST", "/transactions", {{"customer_id", *customer}, {"currency_code", "USD"}, {"items", json::array({item})}, {"custom_data", {{"user_id", user->id}, {"kind", "balance"}}}});
         std::string id = answer.body.is_object() ? text(answer.body, "id") : "";
 
         if ((answer.status != 200 && answer.status != 201) || id.empty())
@@ -1201,20 +1208,29 @@ namespace
     // Top-ups paid by the event that runs, told once its transaction is committed
     thread_local std::vector<std::pair<std::string, int64_t>> paid_topups;
 
-    // A top-up was paid: its amount goes on the balance once, with what Paddle took of it
+    // A top-up was paid: what was paid of its amount goes on the balance once, with what Paddle took of it
+    // A discount in the checkout pays less than was asked, only what was paid counts
     // Answers whether the transaction was a top-up, a charge of use is not
     bool take_topup(Database &database, const json &transaction)
     {
         std::string id = text(transaction, "id");
         const json totals = transaction.value("details", json::object()).value("totals", json::object());
-        auto paid = database.query("UPDATE balance_topups SET status = 'paid', paid_at = now(), currency = $2, tax_cents = $3, fee_cents = $4, earnings_cents = $5 "
-                                   "WHERE transaction_id = $1 AND status = 'pending' RETURNING id, user_id, environment, cents",
+        int64_t paid_cents = text(totals, "currency_code") == "USD" ? amount_of(totals, "subtotal") - amount_of(totals, "discount") : 0;
+        auto paid = database.query("UPDATE balance_topups SET status = 'paid', paid_at = now(), currency = $2, tax_cents = $3, fee_cents = $4, earnings_cents = $5, "
+                                   "cents = LEAST(cents, $6) WHERE transaction_id = $1 AND status = 'pending' AND $6 > 0 RETURNING id, user_id, environment, cents",
                                    {id, text(totals, "currency_code"), std::to_string(amount_of(totals, "tax")), std::to_string(amount_of(totals, "fee")),
-                                    std::to_string(amount_of(totals, "earnings"))});
+                                    std::to_string(amount_of(totals, "earnings")), std::to_string(paid_cents)});
 
         if (paid.empty())
         {
-            return !database.query("SELECT 1 FROM balance_topups WHERE transaction_id = $1", {id}).empty();
+            bool topup = !database.query("SELECT 1 FROM balance_topups WHERE transaction_id = $1", {id}).empty();
+
+            if (topup && paid_cents <= 0)
+            {
+                std::cerr << "top-up " << id << " was paid with nothing to add: " << text(totals, "currency_code") << " " << paid_cents << std::endl;
+            }
+
+            return topup;
         }
 
         database.query("INSERT INTO balance_entries (user_id, environment, kind, cents, topup_id, source) VALUES ($1, $2, 'topup', $3, $4, $5) ON CONFLICT (source) DO NOTHING",

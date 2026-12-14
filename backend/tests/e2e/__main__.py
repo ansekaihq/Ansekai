@@ -126,6 +126,7 @@ PLAN = [
     Step(website, website.test_numbers, needs="admin"),
     Step(billing, billing.test_plan_ends, needs="admin"),
     Step(billing, billing.test_revenue, needs="admin"),
+    Step(billing, billing.test_payment_attacks, needs="admin"),
     Step(metrics, metrics.test_metrics, needs="admin"),  # Before the network tests leave members that new games could go to
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
