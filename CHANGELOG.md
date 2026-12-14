@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.1
 
 - A top-up puts on the balance only what was paid: a discount in the checkout of Paddle no longer adds the whole amount, and the transaction is asked in USD.
 - An account makes at most 10 top-ups an hour, each one is a transaction in Paddle.
