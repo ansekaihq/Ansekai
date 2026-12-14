@@ -2014,8 +2014,13 @@ namespace
             X509_gmtime_adj(X509_getm_notBefore(certificate), -60);
             X509_gmtime_adj(X509_getm_notAfter(certificate), 60L * 60 * 24 * 14);
             X509_set_pubkey(certificate, key);
-            X509_NAME_add_entry_by_txt(X509_get_subject_name(certificate), "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("ansekai"), -1, -1, 0);
-            X509_set_issuer_name(certificate, X509_get_subject_name(certificate));
+            // A name of its own, OpenSSL 4 gives the name of a certificate only to read
+            X509_NAME *name = X509_NAME_new();
+
+            X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("ansekai"), -1, -1, 0);
+            X509_set_subject_name(certificate, name);
+            X509_set_issuer_name(certificate, name);
+            X509_NAME_free(name);
             made = X509_sign(certificate, key, EVP_sha256()) > 0 && SSL_CTX_use_certificate(context, certificate) == 1 && SSL_CTX_use_PrivateKey(context, key) == 1;
         }
 
