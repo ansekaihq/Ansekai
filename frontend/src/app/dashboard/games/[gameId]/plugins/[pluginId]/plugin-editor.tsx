@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Select } from "@/components/ui/select";
 import type { ModuleConfig } from "@/lib/auth";
 import { playerName, timeAgo } from "@/lib/format";
 import { readGraph, type Graph } from "@/lib/kumi/graph";
@@ -308,14 +309,7 @@ export function PluginEditor({ gameId, pluginId }: { gameId: string; pluginId: s
 
             <label>
               Player
-              <select value={playerId} onChange={(event) => setPlayerId(event.target.value)}>
-                <option value="">No player</option>
-                {players.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.email}
-                  </option>
-                ))}
-              </select>
+              <Select small label="Player" value={playerId} options={[{ value: "", label: "No player" }, ...players.map((item) => ({ value: item.id, label: item.email }))]} onChange={setPlayerId} />
             </label>
 
             <label>

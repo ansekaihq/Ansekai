@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 
+import { Select } from "@/components/ui/select";
+
 import styles from "./game.module.css";
 
 type AccessOption<Access> = { id: Access; label: string; text: string };
@@ -91,13 +93,7 @@ export function AccessRules<Access extends string>({ gameId, endpoint, field, op
             <li key={index} className={styles.keyRule}>
               <input aria-label="Name" placeholder={placeholder} maxLength={256} spellCheck={false} value={rule.name} onChange={(event) => change(index, { name: event.target.value })} />
 
-              <select aria-label="Access" value={rule.access} onChange={(event) => change(index, { access: event.target.value as Access })}>
-                {options.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+              <Select small label="Access" value={rule.access} options={options.map((item) => ({ value: item.id, label: item.label }))} onChange={(access) => change(index, { access: access as Access })} />
 
               <button
                 className={styles.ruleRemove}

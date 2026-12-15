@@ -407,21 +407,11 @@
   outline: none;
 }
 
-.smallModal select {
-  width: 100%;
+.smallModal [role="combobox"] {
   height: 2.75rem;
   margin-top: 0.3rem;
-  padding: 0 0.9rem;
-  border: 2px solid transparent;
   border-radius: 1rem;
-  background: var(--page);
-  color: inherit;
-  font: inherit;
-}
-
-.smallModal select:focus {
-  border-color: var(--brand);
-  outline: none;
+  font-size: 0.95rem;
 }
 
 .smallModal .rateChips {
@@ -696,8 +686,7 @@
   font-size: 0.9rem;
 }
 
-.exclusiveWhen input,
-.exclusiveWhen select {
+.exclusiveWhen input {
   height: 2.4rem;
   padding: 0 0.6rem;
   border: 2px solid transparent;
@@ -711,10 +700,15 @@
   width: 4.5rem;
 }
 
-.exclusiveWhen input:focus,
-.exclusiveWhen select:focus {
+.exclusiveWhen input:focus {
   border-color: var(--brand);
   outline: none;
+}
+
+.exclusiveWhen [role="combobox"] {
+  width: auto;
+  height: 2.4rem;
+  background: var(--card);
 }
 
 .exclusiveNote {
@@ -1844,8 +1838,7 @@ a.pluginCard:hover {
   font-weight: 600;
 }
 
-.testGrid input,
-.testGrid select {
+.testGrid input {
   width: 100%;
   height: 2.6rem;
   padding: 0 0.8rem;
@@ -1857,10 +1850,14 @@ a.pluginCard:hover {
   font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
 }
 
-.testGrid input:focus,
-.testGrid select:focus {
+.testGrid input:focus {
   border-color: var(--brand);
   outline: none;
+}
+
+.testGrid [role="combobox"] {
+  height: 2.6rem;
+  border-radius: 0.9rem;
 }
 
 .testResult {
@@ -2103,12 +2100,6 @@ a.pluginCard:hover {
 .roomCheck + .hint,
 .roomField + .hint {
   margin-top: 0.85rem;
-}
-
-.roomCheck input {
-  width: 1.05rem;
-  height: 1.05rem;
-  accent-color: var(--brand);
 }
 
 @media (max-width: 1000px) {
@@ -2640,7 +2631,6 @@ a.pluginCard:hover {
   color: var(--ink-soft);
 }
 
-.rules select,
 .rules input {
   height: 2.2rem;
   padding: 0 0.55rem;
@@ -2655,11 +2645,17 @@ a.pluginCard:hover {
   width: 4.6rem;
 }
 
-.rules select:focus,
 .rules input:focus,
 .lists textarea:focus {
   border-color: var(--brand);
   outline: none;
+}
+
+.rules [role="combobox"] {
+  flex: none;
+  width: auto;
+  height: 2.2rem;
+  background: var(--card);
 }
 
 .ruleRemove {
@@ -2959,7 +2955,6 @@ a.pluginCard:hover {
   white-space: nowrap;
 }
 
-.fileAccessPick select,
 .fileLimits input {
   height: 2.5rem;
   padding: 0 0.8rem;
@@ -2970,10 +2965,15 @@ a.pluginCard:hover {
   font: inherit;
 }
 
-.fileAccessPick select:focus,
 .fileLimits input:focus {
   border-color: var(--brand);
   outline: none;
+}
+
+.fileAccessPick [role="combobox"] {
+  width: auto;
+  height: 2.5rem;
+  border-radius: 999px;
 }
 
 .uploadList {

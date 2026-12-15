@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { Select } from "@/components/ui/select";
 import type { ModuleConfig } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
 import { modes } from "@/lib/modules";
@@ -119,13 +120,7 @@ export function ExclusiveSwitch({ gameId, module, config, webSdk, onSaved }: Exc
 
               <span>or in</span>
               <input aria-label="How long to wait" type="number" min={1} value={amount} onChange={(event) => setAmount(event.target.valueAsNumber)} />
-              <select aria-label="Unit" value={unit} onChange={(event) => setUnit(event.target.value)}>
-                {units.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+              <Select small label="Unit" value={unit} options={units.map((item) => ({ value: item.id, label: item.label }))} onChange={setUnit} />
               <button className={styles.quietButton} type="button" disabled={pending || tooLong} onClick={() => void send(true, seconds)}>
                 Turn on later
               </button>

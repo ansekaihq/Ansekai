@@ -2,6 +2,8 @@
 
 import { createContext, use, useEffect, useState } from "react";
 
+import { Select } from "@/components/ui/select";
+
 import styles from "./admin.module.css";
 
 // The admin path for the fields of the landing editor that ask the server something
@@ -53,19 +55,14 @@ export function GamePicker({ label, value, words, onChange }: { label: string; v
       {games?.length === 0 && <p className={styles.hint}>{words.noGames}</p>}
 
       {left.length > 0 && (
-        <select
+        <Select
           className={styles.pick}
-          aria-label={words.pickGame}
+          label={words.pickGame}
           value=""
-          onChange={(event) => event.target.value && onChange([...value, { name: event.target.value, genre: "" }])}
-        >
-          <option value="">+ {words.pickGame}</option>
-          {left.map((game) => (
-            <option key={game.id} value={game.name}>
-              {game.name}
-            </option>
-          ))}
-        </select>
+          placeholder={`+ ${words.pickGame}`}
+          options={left.map((game) => ({ value: game.name, label: game.name }))}
+          onChange={(name) => onChange([...value, { name, genre: "" }])}
+        />
       )}
     </fieldset>
   );

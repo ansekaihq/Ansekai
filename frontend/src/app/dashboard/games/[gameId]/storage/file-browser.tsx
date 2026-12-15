@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Select } from "@/components/ui/select";
 import type { StorageAccess } from "@/lib/auth";
 import { bytes, timeAgo, toneOf } from "@/lib/format";
 import { storageAccess } from "@/lib/modules";
@@ -708,13 +709,7 @@ function Files({ gameId, defaultAccess }: { gameId: string; defaultAccess: Stora
 
         <label className={styles.fileAccessPick}>
           <span>New files are</span>
-          <select value={access} onChange={(event) => setAccess(event.target.value as StorageAccess)}>
-            {storageAccess.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+          <Select small label="New files are" value={access} options={storageAccess.map((item) => ({ value: item.id, label: item.label }))} onChange={(picked) => setAccess(picked as StorageAccess)} />
         </label>
 
         <button className={styles.quietButton} type="button" onClick={() => setEditing("new")}>

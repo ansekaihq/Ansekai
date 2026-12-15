@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Select } from "@/components/ui/select";
 import { timeAgo, toneOf } from "@/lib/format";
 import { roomStarter } from "@/lib/starter-code";
 
@@ -414,22 +415,8 @@ export function RoomList({ gameId }: { gameId: string }) {
         <h3>Open a room</h3>
 
         <form onSubmit={openRoom}>
-          <select aria-label="Template" value={chosen} onChange={(event) => setChosen(event.target.value)}>
-            {published.map((item) => (
-              <option key={item.id} value={item.name}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          {regions.length > 1 && (
-            <select aria-label="Region" value={region} onChange={(event) => setRegion(event.target.value)}>
-              {regions.map((item) => (
-                <option key={item} value={item}>
-                  {item || "This server"}
-                </option>
-              ))}
-            </select>
-          )}
+          <Select label="Template" value={chosen} options={published.map((item) => ({ value: item.name, label: item.name }))} onChange={setChosen} />
+          {regions.length > 1 && <Select label="Region" value={region} options={regions.map((item) => ({ value: item, label: item || "This server" }))} onChange={setRegion} />}
           <input
             aria-label="Lifetime in minutes"
             type="number"

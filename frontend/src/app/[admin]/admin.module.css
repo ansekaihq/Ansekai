@@ -619,6 +619,7 @@
 
 .pick {
   justify-self: start;
+  width: auto;
   padding: 0.45rem 0.9rem;
   border: 0;
   border-radius: 999px;

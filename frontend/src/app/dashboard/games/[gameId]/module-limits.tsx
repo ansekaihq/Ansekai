@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { Select } from "@/components/ui/select";
 import type { ModuleLimits, RateRule } from "@/lib/auth";
 
 import styles from "./game.module.css";
@@ -74,10 +75,16 @@ export function ModuleLimitsEditor({ gameId, module, limits, view, onSaved }: Mo
           <ul className={styles.rules}>
             {rules.map((rule, index) => (
               <li key={index}>
-                <select aria-label="Who is counted" value={rule.scope} onChange={(event) => change(index, { scope: event.target.value as RateRule["scope"] })}>
-                  <option value="ip">Same IP</option>
-                  <option value="any">All IPs together</option>
-                </select>
+                <Select
+                  small
+                  label="Who is counted"
+                  value={rule.scope}
+                  options={[
+                    { value: "ip", label: "Same IP" },
+                    { value: "any", label: "All IPs together" },
+                  ]}
+                  onChange={(scope) => change(index, { scope: scope as RateRule["scope"] })}
+                />
 
                 <input aria-label="Requests" type="number" min={1} value={rule.maxRequests} onChange={(event) => change(index, { maxRequests: event.target.valueAsNumber })} />
                 <span>requests in</span>
