@@ -6,6 +6,7 @@
 - Content with many languages: each language is a chip with its name and how much of it is translated, the table shows the default language next to the one picked, every language at once on request, a filter for missing texts, and the key stays in sight while it scrolls. Adding a language suggests common ones by name.
 - Every checkbox of the site is the round check of the room regions.
 - Every select of the site is the one of the panel: opening a room, rate limits, access rules, Only this connection, new files, testing a plugin and the games of the landing. A bool of config is a true or false switch, and an empty list of texts or config says what goes there and gives a first step.
+- Docs: Content is in every page that lists the modules, in the pages of the Web, Godot, Unity and native SDKs, `no_content` is in the codes, the Content page tells the panel as it is now, and llms.txt names it.
 
 ## 1.11.0
 
