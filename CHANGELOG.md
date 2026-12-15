@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.12.1
 
 - Content is a module with settings like the others: SDK access, rate limits and lists of addresses, with the same defaults. It only answers over HTTP, its connection can't be changed and no socket or link opens for it, its route had no limit at all before.
 - Docs: why Content uses HTTP, its settings and that it is public with the game key, on its page, in Connections, Rate limits and access and in llms.txt.
