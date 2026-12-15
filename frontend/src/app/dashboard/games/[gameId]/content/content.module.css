@@ -5,6 +5,43 @@
   list-style: none;
 }
 
+/* Every version shows in a box of its own height, the card doesn't grow with them */
+.versionsOpen {
+  max-height: 22rem;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.versionActions {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.versionActions > button:first-child {
+  padding: 0.4rem 0.9rem;
+  background: var(--card);
+  font-size: 0.85rem;
+}
+
+.more {
+  display: block;
+  margin: 0.6rem auto 0;
+  padding: 0.35rem 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--brand);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.more:hover {
+  background: var(--page);
+}
+
 .versions li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -43,76 +80,123 @@
   font-size: 0.92rem;
 }
 
-/* Languages */
+/* Languages: one chip each, the picked one is translated next to the default */
 .languages {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  list-style: none;
+  gap: 0.4rem;
+  max-height: 11rem;
+  overflow-y: auto;
 }
 
-.languages li {
+.languages button,
+.defaultLanguage {
   display: flex;
   gap: 0.4rem;
   align-items: center;
-  padding: 0.35rem 0.4rem 0.35rem 0.85rem;
+  padding: 0.4rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    color 160ms ease;
+}
+
+.languages button:hover {
+  background: color-mix(in srgb, var(--brand) 10%, var(--page));
+}
+
+.languages button[aria-pressed="true"] {
+  background: var(--brand);
+  color: #fff;
+}
+
+.defaultLanguage {
+  background: var(--ink);
+  color: #fff;
+  cursor: default;
+}
+
+.languages code {
+  font-weight: 700;
+}
+
+.languages small {
+  opacity: 0.7;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.languages small.complete {
+  color: #2f9e6a;
+  opacity: 1;
+}
+
+.languages button[aria-pressed="true"] small.complete {
+  color: #fff;
+}
+
+.languageBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-radius: 1.1rem;
+  background: var(--page);
+}
+
+.languageBar > span {
+  flex: 1;
+  min-width: 12rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.languageBar b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.languageBar button {
+  padding: 0.4rem 0.9rem;
+  background: var(--card);
+  font-size: 0.85rem;
+}
+
+.languagesHead {
+  flex-wrap: wrap;
+}
+
+.addLanguage {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.25rem 0.25rem 0.25rem 0.9rem;
   border-radius: 999px;
   background: var(--page);
 }
 
-.languages li.defaultLanguage {
-  padding-right: 0.85rem;
-  background: var(--ink);
-  color: #fff;
-}
-
-.languages code {
-  font-weight: 600;
-}
-
-.languages small {
-  opacity: 0.75;
-  font-size: 0.8rem;
-}
-
-.languages li > button:not(.remove) {
-  padding: 0.2rem 0.6rem;
-  border: 0;
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--ink-soft);
-  font: inherit;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.languages li > button:not(.remove):hover {
-  color: var(--ink);
-}
-
-.languages li.addLanguage {
-  padding: 0.25rem 0.25rem 0.25rem 0.85rem;
-}
-
-.addLanguage form {
-  display: flex;
-  gap: 0.35rem;
-  align-items: center;
-}
-
 .addLanguage input {
-  width: 4.5rem;
+  width: 11rem;
+  min-width: 0;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
+  font-size: 0.9rem;
   outline: none;
 }
 
-.addLanguage .remove,
 .addLanguage button {
-  padding: 0.35rem 0.8rem;
+  padding: 0.4rem 0.9rem;
+  background: var(--card);
   font-size: 0.85rem;
 }
 
@@ -125,9 +209,43 @@
   margin-bottom: 1rem;
 }
 
+/* One height for everything in the bar, the search box of other pages brings a margin of its own */
+.toolbar > * {
+  height: 2.6rem;
+  margin: 0;
+}
+
+.toolbar > [role="group"] button {
+  height: 100%;
+  padding: 0 0.9rem;
+}
+
 .toolbar > div:nth-child(2) {
   flex: 1;
   min-width: 12rem;
+  font-size: 0.92rem;
+}
+
+.toolbar > button {
+  padding: 0 1rem;
+  font-size: 0.88rem;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  margin: -0.25rem 0 0.75rem 0.25rem;
+}
+
+.filters label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .tableScroll {
@@ -153,6 +271,20 @@
 .table td {
   padding: 0 0.25rem;
   vertical-align: top;
+}
+
+.table th code {
+  margin-left: 0.2rem;
+  opacity: 0.7;
+}
+
+/* The key stays in sight while many languages scroll */
+.table th:first-child,
+.table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--card);
 }
 
 .table td:first-child {
@@ -220,12 +352,6 @@
   color: #c2334d;
 }
 
-.defaultLanguage .remove,
-.languages .remove {
-  width: 1.6rem;
-  height: 1.6rem;
-}
-
 .configList {
   display: grid;
   gap: 0.25rem;
@@ -247,14 +373,79 @@
   white-space: nowrap;
 }
 
-.configRow select:first-of-type {
-  padding: 0.5rem 0.6rem;
-  border: 0;
-  border-radius: 0.75rem;
-  background: var(--page);
+.boolValue {
+  justify-self: start;
+}
+
+/* What an empty list shows: what goes here, how it looks and the first step */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 0.6rem;
+  padding: 1.5rem 1rem 0.75rem;
+  text-align: center;
+}
+
+.emptyIcon {
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 1.2rem;
+  background: color-mix(in srgb, var(--brand) 12%, var(--card));
+  color: var(--brand);
+}
+
+.empty h3 {
+  margin-top: 0.25rem;
+  font-size: 1.15rem;
+}
+
+.empty p {
+  max-width: 30rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  margin-top: 0.25rem;
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: center;
+  margin-top: 0.25rem;
+}
+
+.suggestions button {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  padding: 0.45rem 0.85rem;
+  border: 1px dashed color-mix(in srgb, var(--brand) 40%, transparent);
+  border-radius: 999px;
+  background: none;
   color: inherit;
   font: inherit;
   font-size: 0.88rem;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.suggestions button:hover {
+  background: color-mix(in srgb, var(--brand) 8%, var(--card));
+}
+
+.suggestions small {
+  color: var(--brand);
+  font-size: 0.75rem;
+  font-weight: 700;
 }
 
 .addKey {
@@ -275,6 +466,19 @@
 }
 
 @media (max-width: 640px) {
+  .addLanguage {
+    flex: 1 1 100%;
+  }
+
+  .addLanguage input {
+    flex: 1;
+    width: auto;
+  }
+
+  .table td:first-child {
+    width: 8rem;
+    max-width: 8rem;
+  }
   .configRow {
     grid-template-columns: minmax(0, 1fr) 5.5rem 2.25rem;
   }

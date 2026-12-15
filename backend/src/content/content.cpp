@@ -446,7 +446,7 @@ Publish ansekai::content::publish(Database &database, const std::string &game_id
         parsed.push_back(json::parse(*row[1]));
     }
 
-    version = std::stoi(*database.query("SELECT COALESCE(max(version), 0) + 1 FROM content_versions WHERE game_id = $1", {game_id}).front()[0]);
+    version = std::stoi(*database.query("UPDATE content_settings SET last_version = last_version + 1 WHERE game_id = $1 RETURNING last_version", {game_id}).front()[0]);
 
     database.query("INSERT INTO content_versions (game_id, version, default_language, texts, config) VALUES ($1, $2, $3, $4, $5)",
                    {game_id, std::to_string(version), fallback, std::to_string(texts.size()), std::to_string(values.size())});
@@ -505,6 +505,30 @@ Publish ansekai::content::rollback(Database &database, const std::string &game_i
 
     // The draft stays as it was, it now differs from what is live
     database.query("UPDATE content_settings SET live_version = $2, changed = true WHERE game_id = $1", {game_id, std::to_string(version)});
+    transaction.commit();
+
+    return Publish::Done;
+}
+
+/**
+ * Delete a version that isn't live
+ */
+Publish ansekai::content::delete_version(Database &database, const std::string &game_id, int version)
+{
+    Transaction transaction(database);
+
+    lock_settings(database, game_id);
+
+    if (database.query("SELECT 1 FROM content_settings WHERE game_id = $1 AND live_version = $2", {game_id, std::to_string(version)}).size() == 1)
+    {
+        return Publish::Live;
+    }
+
+    if (database.query("DELETE FROM content_versions WHERE game_id = $1 AND version = $2 RETURNING 1", {game_id, std::to_string(version)}).empty())
+    {
+        return Publish::NoSuchVersion;
+    }
+
     transaction.commit();
 
     return Publish::Done;

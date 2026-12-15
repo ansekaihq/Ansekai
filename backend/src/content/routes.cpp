@@ -218,6 +218,8 @@ namespace
             return error_response(413, "content_too_large");
         case Publish::NoSuchVersion:
             return error_response(404, "version_not_found");
+        case Publish::Live:
+            return error_response(409, "version_live");
         case Publish::Done:
             break;
         }
@@ -243,7 +245,21 @@ namespace
         return result == Publish::Done ? Response{.body = ansekai::content::draft(database, game).dump()} : publish_answer(result);
     }
 
-    Response panel_rollback(const Request &request)
+    // The version of a body of the panel, empty when it isn't one
+    std::optional<int> version_of(const json &body)
+    {
+        auto version = body.find("version");
+
+        if (version == body.end() || !version->is_number_integer() || version->get<int64_t>() < 1 || version->get<int64_t>() > INT32_MAX)
+        {
+            return std::nullopt;
+        }
+
+        return static_cast<int>(version->get<int64_t>());
+    }
+
+    // Rollback and delete take a version and answer the draft again
+    Response panel_version(const Request &request, Publish (*change)(ansekai::db::Database &, const std::string &, int))
     {
         Response refused;
         auto body = panel_body(request, refused);
@@ -253,18 +269,28 @@ namespace
             return refused;
         }
 
-        auto version = body->find("version");
+        auto version = version_of(*body);
 
-        if (version == body->end() || !version->is_number_integer() || version->get<int64_t>() < 1 || version->get<int64_t>() > INT32_MAX)
+        if (!version)
         {
             return error_response(400, "invalid_version");
         }
 
         std::string game = text_field(*body, "gameId");
         auto &database = ansekai::db::thread_connection();
-        Publish result = ansekai::content::rollback(database, game, static_cast<int>(version->get<int64_t>()));
+        Publish result = change(database, game, *version);
 
         return result == Publish::Done ? Response{.body = ansekai::content::draft(database, game).dump()} : publish_answer(result);
+    }
+
+    Response panel_rollback(const Request &request)
+    {
+        return panel_version(request, ansekai::content::rollback);
+    }
+
+    Response panel_delete_version(const Request &request)
+    {
+        return panel_version(request, ansekai::content::delete_version);
     }
 } // namespace
 
@@ -279,4 +305,5 @@ void ansekai::content::add_routes(Router &router)
     router.add("POST", "/api/game/content/save", [](const Request &request) { return panel_save(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/content/publish", [](const Request &request) { return panel_publish(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/content/rollback", [](const Request &request) { return panel_rollback(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/content/versions/delete", [](const Request &request) { return panel_delete_version(request); }, RouteMode::Blocking);
 }

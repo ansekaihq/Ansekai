@@ -36,7 +36,8 @@ namespace ansekai::content
         Done,
         Empty,    // Nothing to publish yet
         TooLarge, // A language came out bigger than kMaxBundleSize
-        NoSuchVersion
+        NoSuchVersion,
+        Live // The live version can't be deleted
     };
 
     // What a game client gets
@@ -70,6 +71,9 @@ namespace ansekai::content
 
     // Make an older version live again
     Publish rollback(db::Database &database, const std::string &game_id, int version);
+
+    // Delete a version that isn't live
+    Publish delete_version(db::Database &database, const std::string &game_id, int version);
 
     // The live version of a game in the language the client asked for: the same language, then its base like tr for tr-TR,
     // then any of the same base, then the default one. Empty while nothing was published

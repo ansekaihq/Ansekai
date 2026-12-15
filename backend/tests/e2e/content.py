@@ -99,6 +99,15 @@ def test_content():
     status, rolled, body = fetch("tr", new_etag)
     check(status == 200 and rolled == etag and body["version"] == 1, "the old version is live again")
 
+    # The live version stays, another one goes, and its number is never given again
+    check(post("versions/delete", {"version": 1})[0] == 409, "the live version can't be deleted")
+    check(post("versions/delete", {"version": 9})[0] == 404, "an unknown version can't be deleted")
+    check(post("versions/delete", {"version": 2}, cookie=stranger)[0] == 404, "a version of someone else")
+    status, draft = post("versions/delete", {"version": 2})
+    check(status == 200 and [item["version"] for item in draft["versions"]] == [1], f"delete a version, got {status} {draft}")
+    status, draft = post("publish", {})
+    check(status == 200 and draft["liveVersion"] == 3, f"a deleted number isn't used again, got {draft.get('liveVersion')}")
+
     # The default language follows the list when it leaves it
     status, draft = save({"languages": ["tr", "en"], "defaultLanguage": "tr"})
     check(status == 200 and draft["defaultLanguage"] == "tr", "change the default")
