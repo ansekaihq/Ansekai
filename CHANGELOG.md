@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.0
 
 - The description of link previews names every SDK and both ways to run Ansekai, hosted or on your own servers; a description the admin wrote stays.
 - Content: a page of a game for texts in every language and remote config. Languages with a default, a table of texts that saves as you leave a cell, CSV import and export, typed config values, publish and any of the last 50 versions live again. Games get the live version in the closest language with `GET /api/content` in one request, 304 when they have it; a text missing in a language holds the default one. MCP tools read_content, save_content and publish_content. A docs page for it.
