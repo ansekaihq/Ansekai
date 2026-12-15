@@ -37,6 +37,7 @@ namespace ansekai::games
         ModuleConfig plugins;
         ModuleConfig storage;
         ModuleConfig cache;
+        ModuleConfig content;
         std::string token_type;
         int token_days = 0;
         std::string token_public_key; // Hex
@@ -51,6 +52,9 @@ namespace ansekai::games
     // Check a module against the list of modules
     bool known_module(std::string_view module);
 
+    // A module that only answers over HTTP, a client opens no socket or link for it
+    bool http_only(std::string_view module);
+
     // Is this the key of the own settings of a plugin, like plugin:<id>
     bool plugin_key(std::string_view module);
 
@@ -64,6 +68,7 @@ namespace ansekai::games
     bool known_mode(std::string_view mode);
 
     // Files stream, so storage takes no TCP or UDP: their packets carry calls, and its bytes would need another road anyway
+    // Content only takes HTTP, its answer is cached with an etag
     bool allowed_mode(std::string_view module, std::string_view mode);
 
     // Check a delivery guarantee that a module can ask for

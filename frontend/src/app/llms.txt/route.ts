@@ -23,6 +23,8 @@ export async function GET() {
     "",
     "Ansekai is a backend for multiplayer games: accounts, player saves, a realtime database, files, a cache, texts in every language and remote config, Luau code on the server, rooms with lag compensation and physics, and a web panel. It runs on one server or on many servers in many regions, rooms open in the region of their players. Game clients reach it with the Web SDK, the native C API, Godot or any engine that opens a socket. The server is open source under the AGPL-3.0, the SDKs under MIT.",
     "",
+    "Content, the texts in every language and the remote config, only answers over HTTP: a game asks once at its start and the ETag of the answer turns an unchanged version into a 304 with nothing more, a cache that HTTP has by itself and a socket would have to build again. It has the settings of every module: SDK access, rate limits and lists of addresses. Players read it with the game key before signing in, so it holds nothing secret.",
+    "",
   ];
 
   if (docs) {

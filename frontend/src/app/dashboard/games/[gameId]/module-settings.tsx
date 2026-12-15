@@ -42,6 +42,7 @@ export function ModuleSettings({ gameId, module, config, webSdk, extra }: Module
   const overTls = selected.mode === "http" || selected.mode === "websocket" || selected.mode === "webtransport";
   const overLink = selected.mode === "tcp" || selected.mode === "udp";
   const streams = gameModules.find((item) => item.id === module)?.streams ?? false;
+  const httpOnly = gameModules.find((item) => item.id === module)?.httpOnly ?? false; // One request at start, cached by HTTP
   const browser = selected.browser ?? ["webtransport", "websocket"];
 
   // One of them stays on, with both a browser tries WebTransport first
@@ -140,6 +141,16 @@ export function ModuleSettings({ gameId, module, config, webSdk, extra }: Module
               </button>
             </div>
 
+            {httpOnly ? (
+              <>
+                <h3 className={styles.group}>Connection</h3>
+                <p className={styles.hint}>
+                  This module always answers over HTTPS. A game asks once at its start, and the answer carries an etag: when nothing changed the server says so with 304 and sends
+                  nothing more, the device keeps the version it has. That cache lives in HTTP itself, and a socket held open for one answer would only cost a connection.
+                </p>
+              </>
+            ) : (
+              <>
             <h3 className={styles.group}>Connection</h3>
             <p className={styles.hint}>Where this module wants its clients.</p>
 
@@ -197,6 +208,8 @@ export function ModuleSettings({ gameId, module, config, webSdk, extra }: Module
               </div>
             </div>
           </div>
+              </>
+            )}
 
           </div>
 

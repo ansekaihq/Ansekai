@@ -18,7 +18,7 @@ using ansekai::games::ModuleConfig;
 /**
  * Constants
  */
-constexpr std::array<std::string_view, 6> kModules = {"auth", "data", "realtime", "plugins", "storage", "cache"};
+constexpr std::array<std::string_view, 7> kModules = {"auth", "data", "realtime", "plugins", "storage", "cache", "content"};
 
 // A lost login or save can't be fixed by the next message, so these modules only take the guarantees that always arrive
 constexpr std::array<std::string_view, 2> kSafeDeliveries = {"reliable", "reliable_unordered"};
@@ -101,6 +101,14 @@ bool ansekai::games::known_module(std::string_view module)
 }
 
 /**
+ * A module that only answers over HTTP
+ */
+bool ansekai::games::http_only(std::string_view module)
+{
+    return module == "content";
+}
+
+/**
  * Check a connection mode
  */
 bool ansekai::games::known_mode(std::string_view mode)
@@ -113,6 +121,12 @@ bool ansekai::games::known_mode(std::string_view mode)
  */
 bool ansekai::games::allowed_mode(std::string_view module, std::string_view mode)
 {
+    // Content is one request at the start of a game that HTTP caches with its etag, no other connection carries that
+    if (http_only(module))
+    {
+        return mode == "http";
+    }
+
     return known_mode(mode) && (module != "storage" || (mode != "tcp" && mode != "udp"));
 }
 
@@ -256,7 +270,7 @@ std::optional<GameDetail> ansekai::games::find_game(Database &database, const st
         public_key += std::format("{:02x}", byte);
     }
 
-    return GameDetail{*row[0], *row[1], *row[2], *row[3], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"), module_config(database, game_id, "storage"), module_config(database, game_id, "cache"),
+    return GameDetail{*row[0], *row[1], *row[2], *row[3], module_config(database, game_id, "auth"), module_config(database, game_id, "data"), module_config(database, game_id, "realtime"), module_config(database, game_id, "plugins"), module_config(database, game_id, "storage"), module_config(database, game_id, "cache"), module_config(database, game_id, "content"),
                       tokens.type, tokens.days, public_key, *row[4] == "t", list_of(*row[5]), *row[6] == "t", tokens.guest_days, *row[7] == "t", list_of(*row[8])};
 }
 

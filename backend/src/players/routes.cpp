@@ -567,7 +567,7 @@ namespace
         json wanted = json::parse(request.body, nullptr, false);
         std::string module = wanted.is_object() && wanted.contains("module") ? text_field(wanted, "module") : "auth";
 
-        if (!ansekai::games::known_module(module) && !ansekai::games::plugin_key(module))
+        if ((!ansekai::games::known_module(module) && !ansekai::games::plugin_key(module)) || ansekai::games::http_only(module))
         {
             return error_response(400, "invalid_module");
         }
@@ -933,7 +933,7 @@ Response ansekai::players::socket_accept(const Request &request, std::string &ga
         module = "realtime";
     }
 
-    if (!ansekai::games::known_module(module) && !ansekai::games::plugin_key(module))
+    if ((!ansekai::games::known_module(module) && !ansekai::games::plugin_key(module)) || ansekai::games::http_only(module))
     {
         return error_response(400, "invalid_module");
     }

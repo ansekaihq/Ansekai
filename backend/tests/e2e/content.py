@@ -1,6 +1,7 @@
 """Content: texts in many languages and remote config that the panel publishes and games read at start."""
 
 import json
+import time
 
 from harness import *  # noqa: F401,F403
 
@@ -118,3 +119,58 @@ def test_content():
 def draft_texts(owner, game_id):
     draft = json.loads(call("GET", f"/api/game/content?id={game_id}", cookie=owner)[2])
     return {item["key"]: item["values"] for item in draft["texts"]}
+
+
+def test_content_module():
+    """Content is a module like the others: the same defaults, rate limits, address lists and SDK access, and only HTTP."""
+    owner = new_account("content.module@example.com")
+    game_id = json.loads(create_game(owner, "Content Module Game")[2])["game"]["id"]
+    game = game_detail(owner, game_id)
+    key = {"X-Ansekai-Key": game["apiKey"]}
+    module = {"gameId": game_id, "module": "content", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+
+    def limits(**values):
+        body = {"gameId": game_id, "module": "content", "limits": {"rules": [], "allow": [], "block": [], **values}}
+        check(call("POST", "/api/game/limits", body, cookie=owner)[0] == 200, f"limits of content {values}")
+
+    def fetch():
+        status, _, text = call("GET", "/api/content?language=en", extra=key)
+        return status, json.loads(text) if text else {}
+
+    settings = game["modules"]["content"]
+    check(settings["mode"] == "http" and settings["sdkAccess"] is True and settings["limits"] == {"rules": [], "allow": [], "block": []}, f"the defaults of every module, got {settings}")
+
+    check(call("POST", "/api/game/content/save", {"gameId": game_id, "texts": {"menu.play": {"en": "Play"}}}, cookie=owner)[0] == 200, "a text")
+    check(call("POST", "/api/game/content/publish", {"gameId": game_id}, cookie=owner)[0] == 200, "published")
+    check(fetch()[0] == 200, "open by default")
+
+    # HTTP only: no other connection is saved and no socket or link opens for it
+    for mode in ("websocket", "webtransport", "tcp", "udp"):
+        check(call("POST", "/api/game/module", {**module, "mode": mode}, cookie=owner)[0] == 400, f"content refuses {mode}")
+    check(call("POST", "/api/game/module", {**module, "mode": "http"}, cookie=owner)[0] == 200, "content keeps http")
+    check(call("POST", "/api/link/session", {"module": "content"}, extra=key)[0] == 400, "no link for content")
+
+    # A rule of the module stops a flood
+    limits(rules=[{"scope": "ip", "windowSeconds": 60, "maxRequests": 3, "blockSeconds": 2}])
+    check([fetch()[0] for _ in range(3)] == [200, 200, 200], "under the limit")
+    status, body = fetch()
+    check(status == 429 and body.get("error") == "rate_limited", f"over the limit, got {status} {body}")
+    time.sleep(2.2)
+    limits()
+    check(fetch()[0] == 200, "no rules, no limit")
+
+    # Address lists
+    limits(block=["127.0.0.1"])
+    status, body = fetch()
+    check(status == 403 and body.get("error") == "ip_blocked", f"a blocked address, got {status} {body}")
+    limits(allow=["10.0.0.0/8"])
+    check(fetch()[1].get("error") == "ip_blocked", "an allow list stops others")
+    limits()
+
+    # SDK access off: only the panel reads it
+    check(call("POST", "/api/game/module", {**module, "mode": "http", "sdkAccess": False}, cookie=owner)[0] == 200, "close content")
+    check(fetch()[1].get("error") == "sdk_disabled", "a closed module refuses")
+    check(call("GET", f"/api/game/content?id={game_id}", cookie=owner)[0] == 200, "the panel still reaches it")
+    check(call("POST", "/api/game/module", {**module, "mode": "http", "sdkAccess": True}, cookie=owner)[0] == 200, "open content")
+    check(fetch()[0] == 200, "open again")
+

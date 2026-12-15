@@ -100,7 +100,7 @@ export type StorageSettings = {
 
 export type GameDetail = Game & {
   apiKey: string;
-  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig; storage: ModuleConfig & { settings: StorageSettings }; cache: ModuleConfig };
+  modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig; storage: ModuleConfig & { settings: StorageSettings }; cache: ModuleConfig; content: ModuleConfig };
   authMethods: { emailPassword: boolean; guest: boolean; guestDays: number; google: boolean; googleClients: string[] }; // Guests not seen for guestDays go, 0 keeps them
   sdks: string[];
 };

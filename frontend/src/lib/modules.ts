@@ -8,14 +8,14 @@ export const moduleGroups = [
 ] as const;
 
 // The menu of a game, every new module adds a line here
-// A module that streams, like the bytes of files, takes no TCP or UDP
-export const gameModules: { id: string; label: string; path: string; group: (typeof moduleGroups)[number]["id"]; deliveries: ModuleDelivery[]; streams?: boolean }[] = [
+// A module that streams, like the bytes of files, takes no TCP or UDP, and one that is only HTTP shows no choice of connection
+export const gameModules: { id: string; label: string; path: string; group: (typeof moduleGroups)[number]["id"]; deliveries: ModuleDelivery[]; streams?: boolean; httpOnly?: boolean }[] = [
   { id: "auth", label: "Authentication", path: "/auth", group: "auth", deliveries: ["reliable", "reliable_unordered"] },
   { id: "data", label: "Player Data", path: "/data", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
   { id: "realtime", label: "Realtime Database", path: "/realtime", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
   { id: "storage", label: "Files", path: "/storage", group: "storage", deliveries: ["reliable", "reliable_unordered"], streams: true },
   { id: "cache", label: "Cache", path: "/cache", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
-  { id: "content", label: "Content", path: "/content", group: "storage", deliveries: [] },
+  { id: "content", label: "Content", path: "/content", group: "storage", deliveries: ["reliable"], httpOnly: true },
   { id: "plugins", label: "Plugins", path: "/plugins", group: "server", deliveries: ["reliable", "reliable_unordered"] },
   { id: "loops", label: "Loops", path: "/loops", group: "server", deliveries: [] },
   { id: "rooms", label: "Rooms", path: "/rooms", group: "server", deliveries: [] },

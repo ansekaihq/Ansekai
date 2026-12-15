@@ -243,7 +243,7 @@ namespace
                      {"region", *ansekai::db::thread_connection().query("SELECT region FROM games WHERE id = $1", {game->id}).front()[0]},
                      {"locked", !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id = $1 AND locked_at IS NOT NULL", {game->id}).empty()},
                      {"apiKey", game->api_key},
-                     {"modules", {{"auth", auth}, {"data", ansekai::games::module_json(game->data)}, {"realtime", ansekai::games::module_json(game->realtime)}, {"plugins", ansekai::games::module_json(game->plugins)}, {"storage", ansekai::games::module_json(game->storage)}, {"cache", ansekai::games::module_json(game->cache)}}},
+                     {"modules", {{"auth", auth}, {"data", ansekai::games::module_json(game->data)}, {"realtime", ansekai::games::module_json(game->realtime)}, {"plugins", ansekai::games::module_json(game->plugins)}, {"storage", ansekai::games::module_json(game->storage)}, {"cache", ansekai::games::module_json(game->cache)}, {"content", ansekai::games::module_json(game->content)}}},
                      {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}, {"guestDays", game->guest_days}, {"google", game->google}, {"googleClients", game->google_clients}}},
                      {"sdks", game->sdks}};
 
