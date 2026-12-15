@@ -63,7 +63,7 @@ namespace
 
     // Every route of the panel an access token reaches, and the scope it needs
     // Deleting a game, its secrets, the account and everything of the admin stay for a signed in owner
-    constexpr std::array<Route, 65> kRoutes = {{
+    constexpr std::array<Route, 69> kRoutes = {{
         {"GET", "/api/games", "games:read"},
         {"GET", "/api/game", "games:read"},
         {"GET", "/api/game/usage", "games:read"},
@@ -112,6 +112,7 @@ namespace
         {"GET", "/api/game/realtime", "data:read"},
         {"GET", "/api/game/cache", "data:read"},
         {"GET", "/api/game/storage", "data:read"},
+        {"GET", "/api/game/content", "data:read"},
         {"POST", "/api/game/storage/url", "data:read"},
         {"POST", "/api/game/data/set", "data:write"},
         {"POST", "/api/game/data/delete", "data:write"},
@@ -124,6 +125,9 @@ namespace
         {"POST", "/api/game/storage/folder", "data:write"},
         {"POST", "/api/game/storage/folder/delete", "data:write"},
         {"POST", "/api/game/storage/folder/move", "data:write"},
+        {"POST", "/api/game/content/save", "data:write"},
+        {"POST", "/api/game/content/publish", "data:write"},
+        {"POST", "/api/game/content/rollback", "data:write"},
         {"GET", "/api/game/players", "players:read"},
         {"POST", "/api/game/player/delete", "players:write"},
         {"POST", "/api/game/player/reset-password", "players:write"},

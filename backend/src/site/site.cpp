@@ -56,8 +56,8 @@ constexpr int kSiteWait = 10;   // Seconds a flood waits, long enough to stop it
 constexpr int kAuthWait = 120;  // Sign ins wait longer, a guess at passwords gets 30 tries every few minutes
 constexpr std::array<std::string_view, 9> kAuthPaths = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset", "/api/account/email",
                                                         "/api/setup",      "/api/admin/second-factor", "/api/admin/alerts/test", "/oauth/"};
-constexpr std::array<std::string_view, 9> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket",
-                                                        "/api/rooms/", "/api/cache/"};
+constexpr std::array<std::string_view, 10> kGamePaths = {"/api/players/", "/api/link/", "/api/data/", "/api/realtime/", "/api/plugins/call", "/api/storage/", "/api/socket",
+                                                         "/api/rooms/", "/api/cache/", "/api/content"};
 
 namespace
 {

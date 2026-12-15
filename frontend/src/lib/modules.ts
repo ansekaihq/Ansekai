@@ -15,6 +15,7 @@ export const gameModules: { id: string; label: string; path: string; group: (typ
   { id: "realtime", label: "Realtime Database", path: "/realtime", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
   { id: "storage", label: "Files", path: "/storage", group: "storage", deliveries: ["reliable", "reliable_unordered"], streams: true },
   { id: "cache", label: "Cache", path: "/cache", group: "storage", deliveries: ["reliable", "reliable_unordered"] },
+  { id: "content", label: "Content", path: "/content", group: "storage", deliveries: [] },
   { id: "plugins", label: "Plugins", path: "/plugins", group: "server", deliveries: ["reliable", "reliable_unordered"] },
   { id: "loops", label: "Loops", path: "/loops", group: "server", deliveries: [] },
   { id: "rooms", label: "Rooms", path: "/rooms", group: "server", deliveries: [] },

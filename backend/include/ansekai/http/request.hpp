@@ -16,10 +16,11 @@ namespace ansekai::http
     // Server code and its Kumi graph need more, only the routes under these paths take it: 64 KB of code and 512 KB of graph fit
     inline constexpr std::size_t kMaxLargeRequestSize = 640 * 1024;
     // Routes that take code or long text, a POST to them reaches the bigger limit
-    inline constexpr std::array<std::string_view, 7> kLargeRequestPaths = {
+    inline constexpr std::array<std::string_view, 8> kLargeRequestPaths = {
         "/api/game/plugins",
         "/api/game/loops",
         "/api/game/rooms",     // Room templates
+        "/api/game/content",   // Texts in many languages, a CSV comes at once
         "/api/admin/content",  // The whole landing page in two languages
         "/api/admin/docs",     // A page of the docs
         "/api/account/avatar", // The picture of an account, its route takes at most 256 KB

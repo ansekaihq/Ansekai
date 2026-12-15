@@ -307,6 +307,22 @@ def test_mcp():
     error, text = tool(setter, "read_code", {"gameId": game, "kind": "room", "id": room})
     check(json.loads(text)["template"]["tickRate"] == 16 and json.loads(text)["template"]["playersOpen"] is True, "a save changes only the settings it names")
 
+    # Content: an assistant translates the texts and publishes them when the user says so
+    tokens, _, _ = consent(owner, client, ["games:read", "data:read", "data:write"])
+    writer = tokens["access_token"]
+    error, text = tool(writer, "save_content", {"gameId": game, "languages": ["en", "tr"], "texts": {"menu.play": {"en": "Play", "tr": "Oyna"}},
+                                                "config": {"shop.gems": {"type": "int", "value": 120}}})
+    check(not error and json.loads(text)["changed"], f"save_content, got {text[:300]}")
+    error, text = tool(writer, "read_content", {"gameId": game})
+    check(not error and json.loads(text)["texts"][0]["values"]["tr"] == "Oyna", f"read_content, got {text[:300]}")
+    error, text = tool(writer, "publish_content", {"gameId": game})
+    check(not error and json.loads(text)["liveVersion"] == 1, f"publish_content, got {text[:300]}")
+    key = game_detail(owner, game)["apiKey"]
+    status, _, text = call("GET", "/api/content?language=tr", extra={"X-Ansekai-Key": key})
+    check(status == 200 and json.loads(text)["texts"]["menu.play"] == "Oyna", "the game gets what the assistant published")
+    error, text = tool(writer, "publish_content", {"gameId": game, "version": 9})
+    check(error, "an unknown version can't be made live")
+
     # A grant of one game: the assistant sees only that one
     other = json.loads(create_game(owner, "MCP Other")[2])["game"]["id"]
     tokens, _, _ = consent(owner, client, ["games:read", "logs:read"], games=[game])

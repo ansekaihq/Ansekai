@@ -622,6 +622,71 @@ namespace
                              return game.empty() ? missing("gameId") : call(request, "GET", "/api/game/data", query);
                          }});
 
+        tools.push_back({"read_content", "Read content",
+                         "The texts in every language and the remote config of a game: its draft, its languages and default language, its versions and which one is live.", "data:read", true, false,
+                         object_schema({{"gameId", kGameId}}, {"gameId"}),
+                         [](const Request &request, const Access &, const json &args)
+                         {
+                             std::string game = text_arg(args, "gameId");
+
+                             return game.empty() ? missing("gameId") : call(request, "GET", "/api/game/content", "id=" + escaped(game));
+                         }});
+
+        tools.push_back({"save_content", "Save content",
+                         "Change the draft of texts and remote config in one step, players see nothing until publish_content. texts is {key: {language: text}}, a language set to null deletes "
+                         "only that text and a key set to null deletes the key. config is {key: {type, value}} with type bool, int, float, string or json, or {key: null}. "
+                         "languages replaces the list, like [\"en\", \"tr\"], and defaultLanguage picks one of them. Keys use letters, digits, dots, dashes and underscores.",
+                         "data:write", false, false,
+                         object_schema({{"gameId", kGameId},
+                                        {"texts", {{"type", "object"}, {"description", "{key: {language: text or null}} or {key: null}"}}},
+                                        {"config", {{"type", "object"}, {"description", "{key: {type, value}} or {key: null}"}}},
+                                        {"languages", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Every language of the game, like en, tr or pt-BR"}}},
+                                        {"defaultLanguage", {{"type", "string"}, {"description", "What a player in another language gets"}}}},
+                                       {"gameId"}),
+                         [](const Request &request, const Access &, const json &args)
+                         {
+                             std::string game = text_arg(args, "gameId");
+
+                             if (game.empty())
+                             {
+                                 return missing("gameId");
+                             }
+
+                             json body = {{"gameId", game}};
+
+                             for (const char *name : {"texts", "config", "languages", "defaultLanguage"})
+                             {
+                                 if (auto field = args.find(name); field != args.end())
+                                 {
+                                     body[name] = *field;
+                                 }
+                             }
+
+                             return call(request, "POST", "/api/game/content/save", "", body);
+                         }});
+
+        tools.push_back({"publish_content", "Publish content",
+                         "Put the draft of texts and remote config live, or make an older version live again with version. Every player gets it at the next start. Ask the user first.",
+                         "data:write", false, true,
+                         object_schema({{"gameId", kGameId}, {"version", {{"type", "integer"}, {"description", "Only to roll back: the version to make live again"}}}}, {"gameId"}),
+                         [](const Request &request, const Access &, const json &args)
+                         {
+                             std::string game = text_arg(args, "gameId");
+                             auto version = args.find("version");
+
+                             if (game.empty())
+                             {
+                                 return missing("gameId");
+                             }
+
+                             if (version != args.end() && version->is_number_integer())
+                             {
+                                 return call(request, "POST", "/api/game/content/rollback", "", {{"gameId", game}, {"version", *version}});
+                             }
+
+                             return call(request, "POST", "/api/game/content/publish", "", {{"gameId", game}});
+                         }});
+
         tools.push_back({"get_metrics", "Get metrics", "Players, requests, rooms and errors of a game over time.", "metrics:read", true, false,
                          object_schema({{"gameId", kGameId}, {"range", {{"type", "string"}, {"enum", {"1h", "24h", "7d", "30d", "90d"}}}}}, {"gameId"}),
                          [](const Request &request, const Access &, const json &args)

@@ -4,6 +4,7 @@
 #include "ansekai/billing/billing.hpp"
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/cache/routes.hpp"
+#include "ansekai/content/routes.hpp"
 #include "ansekai/core/config.hpp"
 #include "ansekai/core/watchdog.hpp"
 #include "ansekai/data/leases.hpp"
@@ -180,6 +181,7 @@ int main()
         ansekai::realtime::add_routes(server.router());
         ansekai::storage::add_routes(server.router());
         ansekai::cache::add_routes(server.router());
+        ansekai::content::add_routes(server.router());
 
         ansekai::usage::add_routes(server.router());
         ansekai::plugins::add_routes(server.router());

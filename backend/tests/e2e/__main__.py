@@ -28,6 +28,7 @@ import operations
 import metrics
 import billing
 import connections
+import content
 import faults
 import fuzz
 import games
@@ -117,6 +118,7 @@ PLAN = [
     Step(storage, storage.test_storage),
     Step(storage, storage.test_file_tunnels),
     Step(storage, storage.test_cache),
+    Step(content, content.test_content),
     Step(server_code, server_code.test_plugin_settings),
     Step(kumi, kumi.test_kumi),
     Step(website, website.test_site, gives="admin"),

@@ -42,6 +42,10 @@ def test_native_sdk():
     module = {"gameId": game_id, "module": "data", "mode": "websocket", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
     check(call("POST", "/api/game/module", module, cookie=owner)[0] == 200, "data on a socket")
 
+    content = {"gameId": game_id, "languages": ["en", "tr"], "texts": {"menu.play": {"en": "Play", "tr": "Oyna"}}}
+    check(call("POST", "/api/game/content/save", content, cookie=owner)[0] == 200 and call("POST", "/api/game/content/publish", {"gameId": game_id}, cookie=owner)[0] == 200,
+          "content for the native sdk")
+
     certificate = server_environment["ANSEKAI_TLS_CERT"]
 
     def run(url, email, *extra):
@@ -349,6 +353,11 @@ end)
     check(status == 201, f"a room for Godot, got {status} {text}")
     check(call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": json.loads(text)["id"]}, cookie=owner)[0] == 200, "publish it")
 
+    content = {"gameId": game_id, "languages": ["en", "tr"], "texts": {"menu.play": {"en": "Play", "tr": "Oyna"}, "shop.buy": {"en": "Buy for {price}", "tr": "{price} altına al"}},
+               "config": {"shop.gems": {"type": "int", "value": 120}, "match.seconds": {"type": "float", "value": 90.0}}}
+    check(call("POST", "/api/game/content/save", content, cookie=owner)[0] == 200 and call("POST", "/api/game/content/publish", {"gameId": game_id}, cookie=owner)[0] == 200,
+          "content for Godot")
+
     # The first run imports the project, that is when Godot finds the plugin
     subprocess.run([godot, "--headless", "--path", demo, "--import"], capture_output=True, text=True, timeout=300)
     done = subprocess.run([godot, "--headless", "--path", demo, "--script", "res://test/e2e.gd", "--", BASE, game_key, "godot_room"], capture_output=True, text=True, timeout=180)
@@ -380,6 +389,10 @@ def test_unity():
     check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "a plugin for Unity")
     check(call("POST", "/api/game/storage/settings", {"gameId": game_id, "playerUploads": True, "maxFileSize": 100000000, "defaultAccess": "private", "maxFilesPerPlayer": 100},
                cookie=owner)[0] == 200, "files for Unity")
+    content = {"gameId": game_id, "languages": ["en", "tr"], "texts": {"menu.play": {"en": "Play", "tr": "Oyna"}, "shop.buy": {"en": "Buy for {price}", "tr": "{price} altına al"}},
+               "config": {"shop.gems": {"type": "int", "value": 120}, "match.seconds": {"type": "float", "value": 90.5}, "event.winter": {"type": "bool", "value": True}}}
+    check(call("POST", "/api/game/content/save", content, cookie=owner)[0] == 200 and call("POST", "/api/game/content/publish", {"gameId": game_id}, cookie=owner)[0] == 200,
+          "content for Unity")
 
     # One player is a match at once, the other template waits for two, players may open both
     room_source = """
