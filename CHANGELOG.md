@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Security: the release check of a node used what another member said before checking its signature, as root: a sequence went into bash arithmetic, where text like a[$(command)] runs, and the name of the package into a path. An answer is now checked for its shape first, numbers are read as whole numbers only, and the manifest is signed before its package or sequence names a file. drain reads the files of the server the same way, and ship.sh keeps the script it runs as root and its log in root's folder instead of the server's.
+
 ## 1.12.2
 
 - The landing editor saves only what differs from the default, it used to save every field, so a default that changed later never reached the site. The description of link previews that stayed old for that reason is the new one now, a description the admin wrote stays.

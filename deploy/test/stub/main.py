@@ -14,6 +14,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get("X-Ansekai-Network-Key") != KEY:
             return self.answer(403, b"{}")
 
+        # The test makes this member lie: it gives what the file holds instead of its release
+        if url.path == "/api/network/release" and os.path.exists("/tmp/lie.json"):
+            return self.answer(200, open("/tmp/lie.json", "rb").read())
+
         if url.path == "/api/network/release":
             manifest = os.path.realpath(f"{RELEASES}/latest.json")
             return self.answer(200, json.dumps({"manifest": open(manifest).read(), "signature": open(f"{manifest}.sig", "rb").read().hex(),

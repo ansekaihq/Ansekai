@@ -39,6 +39,9 @@ fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 # A field of a JSON file, empty when it isn't there
 field() { python3 -c 'import json, sys; value = json.load(open(sys.argv[1])).get(sys.argv[2], ""); print(value)' "$1" "$2"; }
 
+# A whole number of a JSON file, it fails on anything else: what goes into (( )) can't carry code like a[$(command)]
+count() { python3 -c 'import json, sys; value = json.load(open(sys.argv[1])).get(sys.argv[2]); whole = type(value) is int and value >= 0; whole and print(value); sys.exit(0 if whole else 1)' "$1" "$2"; }
+
 key_id() { openssl pkey -pubin -in "$1" -outform DER | sha256sum | cut -c1-16; }
 
 seen() { cat "$STATE/$1" 2>/dev/null || echo 0; }
@@ -80,7 +83,7 @@ valid_keys() {
     openssl pkeyutl -verify -pubin -inkey "$ETC/root.pub" -rawin -in "$list" -sigfile "$list.sig" >/dev/null 2>&1 || fail "the list of release keys isn't signed by the root key"
 
     local sequence
-    sequence=$(field "$list" sequence)
+    sequence=$(count "$list" sequence) || fail "the list of release keys has no sequence"
     ((sequence >= $(seen keys))) || fail "the list of release keys is older than one this server saw ($sequence < $(seen keys))"
 
     python3 - "$list" <<'EOF'
@@ -105,16 +108,14 @@ EOF
 
 glibc() { ldd --version | head -1 | grep -oE '[0-9]+\.[0-9]+$'; }
 
-# Everything a manifest promises: its signer, its signature, its sequence, the package and this machine
-verify() {
-    local manifest=$1 folder signer package sequence temporary
+# The signer and the signature of a manifest: nothing else of it is used before these hold
+signed() {
+    local manifest=$1 signer allowed temporary
     [[ -f $manifest && -f $manifest.sig ]] || fail "$manifest or its signature is missing"
-    folder=$(dirname "$manifest")
 
-    local allowed
     signer=$(field "$manifest" key)
     allowed=$(valid_keys)
-    grep -qx "$signer" <<<"$allowed" || fail "the release is signed by $signer, which the list of release keys doesn't allow"
+    grep -qxF -- "$signer" <<<"$allowed" || fail "the release is signed by $signer, which the list of release keys doesn't allow"
 
     temporary=$(mktemp)
     key_file "$signer" "$temporary"
@@ -123,8 +124,16 @@ verify() {
         fail "the signature of $manifest doesn't match"
     fi
     rm -f "$temporary"
+}
 
-    sequence=$(field "$manifest" sequence)
+# Everything a manifest promises: its signer, its signature, its sequence, the package and this machine
+verify() {
+    local manifest=$1 folder signer package sequence
+    signed "$manifest"
+    folder=$(dirname "$manifest")
+    signer=$(field "$manifest" key)
+
+    sequence=$(count "$manifest" sequence) || fail "$manifest has no sequence"
     ((sequence >= $(seen release))) || fail "the release is older than one this server saw ($sequence < $(seen release))"
 
     package=$folder/$(field "$manifest" package)
@@ -290,7 +299,9 @@ drain() {
         printf '{"deadline": %s}\n' "$((($(date +%s) + hours * 3600) * 1000))" | put "$UPDATE/request.json" ansekai:ansekai
     fi
 
-    echo "the server takes no new rooms, its rooms end by $(date -d "@$(($(field "$UPDATE/request.json" deadline) / 1000))")"
+    # The folder is the server's, so what it holds is read as whole numbers only
+    deadline=$(count "$UPDATE/request.json" deadline 2>/dev/null) || deadline=$((($(date +%s) + hours * 3600) * 1000))
+    echo "the server takes no new rooms, its rooms end by $(date -d "@$((deadline / 1000))")"
 
     while true; do
         sleep 10
@@ -302,7 +313,11 @@ drain() {
             return 0
         fi
 
-        IFS=' ' read -r rooms at deadline < <(python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); print(s["rooms"], s["at"], s["deadline"])' "$UPDATE/status.json")
+        if ! rooms=$(count "$UPDATE/status.json" rooms 2>/dev/null) || ! at=$(count "$UPDATE/status.json" at 2>/dev/null) ||
+            ! deadline=$(count "$UPDATE/status.json" deadline 2>/dev/null); then
+            echo "the server tells its rooms in a form this can't read, it installs now"
+            return 0
+        fi
         now=$(($(date +%s) * 1000))
 
         ((now - at < 60000)) || { echo "the server stopped telling its rooms, it installs now"; return 0; }
@@ -439,7 +454,7 @@ keys() {
     local list=$1 signature=$2
     [[ -f $ETC/root.pub ]] || fail "$ETC/root.pub is missing: copy root.pub of your computer there first"
     openssl pkeyutl -verify -pubin -inkey "$ETC/root.pub" -rawin -in "$list" -sigfile "$signature" >/dev/null 2>&1 || fail "$list isn't signed by the root key"
-    [[ ! -f $ETC/release-keys.json ]] || (($(field "$list" sequence) > $(field "$ETC/release-keys.json" sequence))) || fail "the list isn't newer than the one here"
+    [[ ! -f $ETC/release-keys.json ]] || (($(count "$list" sequence) > $(count "$ETC/release-keys.json" sequence || echo 0))) || fail "the list isn't newer than the one here"
     install -m 644 "$list" "$ETC/release-keys.json"
     install -m 644 "$signature" "$ETC/release-keys.json.sig"
     echo "the list of release keys $(field "$list" sequence) is here: $(valid_keys | tr '\n' ' ')"
@@ -459,14 +474,25 @@ network() {
 
 url_of() { [[ $1 == *://* ]] && echo "$1" || echo "https://$1"; }
 
-# Ask one member for the release it has, the answer is written as the files release.sh reads; nothing of it is trusted before verify
+# Ask one member for the release it has, the answer is written as the files release.sh reads
+# Its signature is only checked later, so its shape is checked here first: a member that lies gives numbers and names that can't run code or leave a folder
 ask() {
     local url=$1 key=$2 into=$3
     curl -fsS --connect-timeout 3 --max-time 10 -H "X-Ansekai-Network-Key: $key" "$url/api/network/release" -o "$into/answer.json" 2>/dev/null || return 1
-    python3 - "$into" <<'EOF'
-import json, sys
+    python3 - "$into" <<'EOF' || return 1
+import json, re, sys
 folder = sys.argv[1]
 answer = json.load(open(f"{folder}/answer.json"))
+manifest = json.loads(answer["manifest"])
+keys = json.loads(answer["keys"])
+whole = lambda value: type(value) is int and value >= 0
+version = manifest.get("version") if isinstance(manifest, dict) else None
+
+if not (isinstance(manifest, dict) and isinstance(keys, dict) and whole(manifest.get("sequence")) and whole(keys.get("sequence"))
+        and isinstance(version, str) and re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._+-]{0,63}", version) and ".." not in version
+        and manifest.get("package") == f"ansekai-{version}.tar.gz"):
+    sys.exit("the answer isn't a release")
+
 open(f"{folder}/manifest.json", "w").write(answer["manifest"])
 open(f"{folder}/manifest.json.sig", "wb").write(bytes.fromhex(answer["signature"]))
 open(f"{folder}/release-keys.json", "w").write(answer["keys"])
@@ -499,7 +525,7 @@ find_release() (
 
         if ask "$(url_of "$source")" "$key" "$work/$answered"; then
             local sequence
-            sequence=$(field "$work/$answered/manifest.json" sequence 2>/dev/null || echo -1)
+            sequence=$(count "$work/$answered/manifest.json" sequence 2>/dev/null || echo -1)
 
             if ((sequence > best_sequence)); then
                 best_sequence=$sequence
@@ -526,9 +552,12 @@ find_release() (
     ((best_sequence > $(seen release))) || { echo "release $installed, the members have nothing newer" >&2; exit 0; }
 
     # A newer list of release keys comes first, it may be what lets the new release in
-    if (($(field "$work/$best/release-keys.json" sequence) > $(field "$ETC/release-keys.json" sequence 2>/dev/null || echo 0))); then
+    if (($(count "$work/$best/release-keys.json" sequence) > $(count "$ETC/release-keys.json" sequence 2>/dev/null || echo 0))); then
         keys "$work/$best/release-keys.json" "$work/$best/release-keys.json.sig" >&2
     fi
+
+    # Signed before its package name names a file or its sequence a manifest here
+    signed "$work/$best/manifest.json" >&2
 
     local package source_url manifest
     package=$(field "$work/$best/manifest.json" package)

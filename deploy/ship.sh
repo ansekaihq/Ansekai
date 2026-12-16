@@ -18,7 +18,8 @@ set -euo pipefail
 
 RELEASES=/opt/ansekai/releases
 ETC=/etc/ansekai
-UPDATE=/var/lib/ansekai/update
+UPDATE=/var/lib/ansekai/update    # The server's own folder, root only reads it
+SHIP=/var/lib/ansekai-release     # Root's folder: the script it runs and its log can't be swapped by the server
 
 fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -77,17 +78,19 @@ ship() {
 set -euo pipefail
 trap 'rm -rf $stage' EXIT
 ! systemctl is-active --quiet ansekai-ship || { echo "an install runs there already, ship again later to watch it"; exit 1; }
-mkdir -p $RELEASES $ETC $UPDATE
+mkdir -p $RELEASES $ETC $SHIP
+chown root:root $SHIP
+chmod 755 $SHIP
 mv $stage/$name $stage/$manifest_name $stage/$manifest_name.sig $RELEASES/
 install -m 644 $stage/release-keys.json $stage/release-keys.json.sig $ETC/
 # root.pub is given once; after that only the root key can change what a server trusts
 test -f $ETC/root.pub || install -m 644 $stage/root.pub $ETC/root.pub
 rm -rf $RELEASES/.ship && mkdir -p $RELEASES/.ship
 tar -xzf $RELEASES/$name -C $RELEASES/.ship ./src/Ansekai/deploy
-echo "bash $RELEASES/.ship/src/Ansekai/deploy/release.sh install $RELEASES/$manifest_name $now -- $given" >$UPDATE/ship.run
-rm -f $UPDATE/ship.exit $UPDATE/ship.log
+echo "bash $RELEASES/.ship/src/Ansekai/deploy/release.sh install $RELEASES/$manifest_name $now -- $given" >$SHIP/ship.run
+rm -f $SHIP/ship.exit $SHIP/ship.log
 systemctl reset-failed ansekai-ship 2>/dev/null || true
-systemd-run --unit=ansekai-ship --collect --quiet bash -c "bash $UPDATE/ship.run >$UPDATE/ship.log 2>&1; echo \\\$? >$UPDATE/ship.exit"
+systemd-run --unit=ansekai-ship --collect --quiet bash -c "bash $SHIP/ship.run >$SHIP/ship.log 2>&1; echo \\\$? >$SHIP/ship.exit"
 EOF
     } >"$log" 2>&1 || return 1
 
@@ -97,7 +100,7 @@ EOF
     while true; do
         sleep 15
 
-        if ! answer=$(ssh "${ssh_options[@]}" "$server" "$sudo cat $UPDATE/ship.exit 2>/dev/null || echo running; $sudo cat $UPDATE/status.json 2>/dev/null || true" 2>>"$log"); then
+        if ! answer=$(ssh "${ssh_options[@]}" "$server" "$sudo cat $SHIP/ship.exit 2>/dev/null || echo running; $sudo cat $UPDATE/status.json 2>/dev/null || true" 2>>"$log"); then
             lost=$((lost + 1))
             ((lost < 20)) || { echo "  $server: no answer over SSH for five minutes, the install goes on there: ship again to watch it" >&2; return 1; }
             continue
@@ -107,7 +110,7 @@ EOF
         code=$(head -1 <<<"$answer")
 
         if [[ $code != running ]]; then
-            ssh "${ssh_options[@]}" "$server" "$sudo cat $UPDATE/ship.log" >>"$log" 2>&1 || true
+            ssh "${ssh_options[@]}" "$server" "$sudo cat $SHIP/ship.log" >>"$log" 2>&1 || true
             [[ $code == 0 ]]
             return
         fi

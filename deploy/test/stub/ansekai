@@ -30,8 +30,13 @@ def update_loop():
             # A room ends every ten seconds, like players leaving
             rooms = max(0, rooms - 1) if active and int(time.time()) % 10 == 0 else rooms
             active = True
+            # The test makes this server lie: it writes what the file holds as its status
+            lie = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lie-status")
             with open(os.path.join(UPDATE, "status.json.part"), "w") as file:
-                json.dump({"rooms": rooms, "deadline": deadline, "at": int(time.time() * 1000)}, file)
+                if os.path.exists(lie):
+                    file.write(open(lie).read())
+                else:
+                    json.dump({"rooms": rooms, "deadline": deadline, "at": int(time.time() * 1000)}, file)
             os.replace(os.path.join(UPDATE, "status.json.part"), os.path.join(UPDATE, "status.json"))
         elif active:
             active = False

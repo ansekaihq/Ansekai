@@ -81,7 +81,7 @@ current() { on node 'readlink /opt/ansekai/current'; }
 say "A new server from nothing, as a user with sudo"
 release 20260101-000001 0
 on main 'bash /opt/deploy/ship.sh --new admin@node -- --domain node.test --email test@example.com --no-firewall --local-certs --region Test' || {
-    on node 'tail -30 /var/lib/ansekai/update/ship.log' || true
+    on node 'tail -30 /var/lib/ansekai-release/ship.log' || true
     fail "the new server wasn't set up"
 }
 [[ $(current) == releases/20260101-000001 ]] || fail "the node runs $(current)"
@@ -97,14 +97,14 @@ on main 'bash /opt/deploy/ship.sh admin@node' || fail "the update failed"
 ((SECONDS - started >= 30)) || fail "the update didn't wait for the rooms, it took $((SECONDS - started)) seconds"
 [[ $(current) == releases/20260101-000002 ]] || fail "the node runs $(current)"
 on node 'test ! -e /var/lib/ansekai/update/request.json' || fail "the node still takes no rooms after the update"
-on node 'grep -q "no room is left" /var/lib/ansekai/update/ship.log' || fail "the log doesn't say the rooms ended"
+on node 'grep -q "no room is left" /var/lib/ansekai-release/ship.log' || fail "the log doesn't say the rooms ended"
 
 say "--now doesn't wait"
 release 20260101-000003 5
 on node 'echo 5 >/opt/ansekai/current/src/Ansekai/backend/build/rooms && systemctl restart ansekai-backend'
 on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "the update with --now failed"
 # Not by the time: the test has no certificate, install.sh waits for Caddy three minutes on every run
-on node 'grep -q "takes no new rooms" /var/lib/ansekai/update/ship.log' && fail "--now waited for the rooms"
+on node 'grep -q "takes no new rooms" /var/lib/ansekai-release/ship.log' && fail "--now waited for the rooms"
 [[ $(current) == releases/20260101-000003 ]] || fail "the node runs $(current)"
 
 say "A broken release goes back"
@@ -190,6 +190,41 @@ caddy_after=$(on node 'caddy version')
 on node 'v=$(caddy version | grep -oE "^v[0-9]+\.[0-9]+" | tr -d v); [[ $(printf "%s\n2.10\n" "$v" | sort -V | head -1) == 2.10 ]]' || fail "the node runs Caddy $caddy_after"
 on node 'systemctl is-active --quiet caddy' || fail "Caddy doesn't run after the switch: $(on node 'journalctl -u caddy -n 15 -o cat')"
 echo "Caddy ${caddy_before%% *} → ${caddy_after%% *}"
+
+say "A member that lies runs nothing as root and writes nowhere"
+# release.sh used what a member said before its signature: a sequence went into (( )), where a[$(command)] runs, and the name of the package into a path
+before=$(current)
+lie() {
+    on main "python3 - <<'EOF'
+import json
+keys = open('/etc/ansekai/release-keys.json').read()
+keys_signature = open('/etc/ansekai/release-keys.json.sig', 'rb').read().hex()
+manifest = $1
+# A lie that names a real release key gets as far as its signature
+manifest['key'] = json.loads(keys)['keys'][0]['id'] if manifest.get('key') == 'real' else manifest.get('key')
+answer = {'manifest': json.dumps(manifest), 'signature': '00' * 64, 'keys': $2 or keys, 'keysSignature': keys_signature}
+open('/tmp/lie.json', 'w').write(json.dumps(answer))
+EOF"
+    on node 'ansekai-release update >/tmp/lie.log 2>&1 || true'
+}
+good="{'version': '20990101-000001', 'sequence': 999, 'package': 'ansekai-20990101-000001.tar.gz', 'sha256': '0' * 64, 'arch': 'x86_64', 'glibc': '2.0', 'key': 'x'}"
+lie "{**$good, 'sequence': 'a[\$(touch /tmp/pwned-sequence)]'}" "None"
+lie "$good" "json.dumps({'sequence': 'a[\$(touch /tmp/pwned-keys)]', 'keys': []})"
+lie "{**$good, 'package': '../../../../etc/cron.d/pwned'}" "None"
+lie "{**$good, 'version': '../x', 'package': 'ansekai-../x.tar.gz'}" "None"
+lie "{**$good, 'key': 'real'}" "None"
+on node 'ls /tmp/pwned-* /etc/cron.d/pwned /opt/ansekai/releases/release-999.json /opt/ansekai/releases/ansekai-20990101-000001.tar.gz* 2>/dev/null' &&
+    fail "a lie of a member ran or wrote something: $(on node 'cat /tmp/lie.log')"
+on node 'grep -q "signature of .* doesn.t match" /tmp/lie.log' || fail "the unsigned release wasn't refused by its signature: $(on node 'cat /tmp/lie.log')"
+[[ $(current) == "$before" ]] || fail "the node runs $(current) after the lies"
+on main 'rm -f /tmp/lie.json'
+
+# The folder of updates is the server's: what it writes there is only read as whole numbers
+on node 'echo "{\"rooms\": \"a[\$(touch /tmp/pwned-status)]\", \"at\": 1, \"deadline\": 1}" >/opt/ansekai/current/src/Ansekai/backend/build/lie-status'
+on node 'timeout 120 ansekai-release drain 1 >/tmp/drain.log 2>&1; ansekai-release undrain >/dev/null 2>&1; rm -f /opt/ansekai/current/src/Ansekai/backend/build/lie-status'
+on node 'test ! -e /tmp/pwned-status' || fail "a status of the server ran something as root: $(on node 'cat /tmp/drain.log')"
+on node 'grep -q "can.t read" /tmp/drain.log' || fail "drain didn't refuse the status: $(on node 'cat /tmp/drain.log')"
+on node 'test ! -L /var/lib/ansekai-release -a "$(stat -c %U /var/lib/ansekai-release)" = root' || fail "the folder of ship.run isn't root's"
 
 printf '\n\033[32mok\033[0m, the deploy works on Debian 13 with systemd and sudo\n'
 [[ ${keep:-yes} == yes ]] || docker rm -f main node >/dev/null
