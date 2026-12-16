@@ -204,9 +204,21 @@ namespace
         return true;
     }
 
-    json read_json(lua_State *state, int index, int depth);
+    json read_json(lua_State *state, int index, int depth, std::size_t &left);
 
-    json read_table(lua_State *state, int index, int depth)
+    // A table can hold the same table many times, each one is copied again, so the size is counted while reading and not after
+    // What is counted is the least the JSON can come to, so a value under a limit is never refused for it
+    void spend(std::size_t &left, std::size_t size)
+    {
+        if (size > left)
+        {
+            throw ApiError("this value is too big");
+        }
+
+        left -= size;
+    }
+
+    json read_table(lua_State *state, int index, int depth, std::size_t &left)
     {
         if (depth > kMaxDepth)
         {
@@ -242,7 +254,8 @@ namespace
                 throw ApiError("only strings and numbers can be keys");
             }
 
-            object[key] = read_json(state, -1, depth + 1);
+            spend(left, key.size() + 3);
+            object[key] = read_json(state, -1, depth + 1, left);
             lua_pop(state, 1);
         }
 
@@ -262,8 +275,10 @@ namespace
         return list;
     }
 
-    json read_json(lua_State *state, int index, int depth)
+    json read_json(lua_State *state, int index, int depth, std::size_t &left)
     {
+        spend(left, 2);
+
         switch (lua_type(state, index))
         {
         case LUA_TNIL:
@@ -275,6 +290,7 @@ namespace
             std::size_t size = 0;
             const char *text = lua_tolstring(state, index, &size);
 
+            spend(left, size + 2);
             return std::string(text, size);
         }
         case LUA_TNUMBER:
@@ -294,12 +310,20 @@ namespace
             return number;
         }
         case LUA_TTABLE:
-            return read_table(state, index, depth);
+            return read_table(state, index, depth, left);
         case LUA_TVECTOR:
             throw ApiError("a vector can't be saved or sent as JSON, give it as a table of x, y and z");
         default:
             throw ApiError("functions and threads can't be saved");
         }
+    }
+
+    // Nothing server code gives as JSON is bigger than the result of a run, a call with a smaller limit gives it
+    json read_json(lua_State *state, int index, std::size_t limit = kMaxResultSize)
+    {
+        std::size_t left = limit;
+
+        return read_json(state, index, 0, left);
     }
 
     void push_json(lua_State *state, const json &value)
@@ -451,7 +475,7 @@ namespace
     {
         std::string player = player_argument(state, context, 1);
         std::string key = key_argument(state, 2);
-        json value = read_json(state, 3, 0);
+        json value = read_json(state, 3);
         std::string text = value.dump();
 
         if (!ansekai::data::storable(value) || text.size() > ansekai::data::kMaxValueSize)
@@ -518,7 +542,7 @@ namespace
 
     json options_argument(lua_State *state, int index)
     {
-        json options = lua_isnoneornil(state, index) ? json::object() : read_json(state, index, 0);
+        json options = lua_isnoneornil(state, index) ? json::object() : read_json(state, index);
 
         if (!options.is_object())
         {
@@ -565,7 +589,7 @@ namespace
 
     int cache_get(lua_State *state, Context &context)
     {
-        json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2, 0);
+        json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2);
         auto entry = ansekai::cache::get(cache_key(state, context, 1, player));
 
         if (!entry)
@@ -584,7 +608,7 @@ namespace
         json options = options_argument(state, 3);
         ansekai::cache::Key key = cache_key(state, context, 1, options.value("player", json(nullptr)));
         ansekai::cache::Write write = cache_write(options);
-        json value = read_json(state, 2, 0);
+        json value = read_json(state, 2);
 
         write.value = value.dump();
 
@@ -604,7 +628,7 @@ namespace
 
     int cache_delete(lua_State *state, Context &context)
     {
-        json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2, 0);
+        json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2);
 
         lua_pushboolean(state, ansekai::cache::remove(cache_key(state, context, 1, player)) ? 1 : 0);
 
@@ -654,7 +678,7 @@ namespace
 
     std::string message_argument(lua_State *state, int index)
     {
-        json value = read_json(state, index, 0);
+        json value = read_json(state, index);
         std::string text = value.dump();
 
         if (!ansekai::data::storable(value) || text.size() > ansekai::data::kMaxValueSize)
@@ -715,7 +739,7 @@ namespace
     int rooms_create(lua_State *state, Context &context)
     {
         std::string name = text_argument(state, 1);
-        json options = lua_isnoneornil(state, 2) ? json::object() : read_json(state, 2, 0);
+        json options = lua_isnoneornil(state, 2) ? json::object() : read_json(state, 2);
         ansekai::rooms::Options opening;
 
         if (!options.is_object())
@@ -783,7 +807,7 @@ namespace
     int rooms_close(lua_State *state, Context &context)
     {
         std::string room = text_argument(state, 1);
-        std::string result = lua_isnoneornil(state, 2) ? "null" : read_json(state, 2, 0).dump();
+        std::string result = lua_isnoneornil(state, 2) ? "null" : read_json(state, 2).dump();
 
         lua_pushboolean(state, ansekai::rooms::close(context.access->game_id, room, "code", result) ? 1 : 0);
 
@@ -864,7 +888,7 @@ namespace
 
     int realtime_set(lua_State *state, Context &context)
     {
-        json params = {{"path", text_argument(state, 1)}, {"value", read_json(state, 2, 0)}};
+        json params = {{"path", text_argument(state, 1)}, {"value", read_json(state, 2)}};
 
         if (auto version = version_argument(state, 3))
         {
@@ -1087,10 +1111,11 @@ namespace
         std::string name = lua_tostring(state, lua_upvalueindex(2));
         int count = lua_gettop(state);
         json arguments = json::array();
+        std::size_t left = kMaxResultSize;
 
         for (int index = 1; index <= count; index++)
         {
-            arguments.push_back(read_json(state, index, 0));
+            arguments.push_back(read_json(state, index, 0, left));
         }
 
         // In a handler that may wait, a call that needs a trip yields: the room goes on and the handler comes back with the answer
@@ -1950,7 +1975,7 @@ RunResult ansekai::plugins::run(const Run &request)
             }
             else
             {
-                result.value = read_json(thread, -1, 0);
+                result.value = read_json(thread, -1);
 
                 if (result.value.dump().size() > kMaxResultSize)
                 {

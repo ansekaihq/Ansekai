@@ -499,6 +499,64 @@ end)
     player2d.socket.close()
     check(panel("close", {"roomId": arcade})[0] == 200, "the 2D room ends")
 
+    # A value of the state that holds the same table many times, or goes deep, is refused on the way and not after
+    make("hostile", """
+local function doubled()
+  local value = {}
+  for i = 1, 30 do value = { value, value } end
+  return value
+end
+
+local function deep(inner)
+  for i = 1, 31 do inner = { inner = inner } end
+  return inner
+end
+
+local tries = {
+  doubled = function() ansekai.room.state.set("doubled", doubled()) end,
+  same = function()
+    local same, text = {}, string.rep("x", 100000)
+    for i = 1, 200 do same[i] = text end
+    ansekai.room.state.set("same", same)
+  end,
+  send = function(player) ansekai.room.send(player, doubled()) end,
+  deep = function() ansekai.room.state.set("deep", deep({ last = true })) end,
+  list = function()
+    local list = { 1 }
+    for i = 1, 31 do list = { list } end
+    ansekai.room.state.set("list", list)
+  end,
+}
+
+ansekai.on("message", function(ctx, player, message)
+  local ok, problem = pcall(tries[message.kind], player)
+  ansekai.room.send(player, { ok = ok, problem = tostring(problem) })
+end)
+""", tickRate=16)
+
+    status, body = panel("open", {"template": "hostile"})
+    check(status == 201, f"open a room for hostile state, got {status} {body}")
+    hostile = body["id"]
+    target = enter(alice, hostile)
+    check(say(target, "hello")["status"] == 200, "a player is in")
+
+    def attempt(kind):
+        started = time.time()
+        say(target, "message", {"kind": kind})
+        reply = event(target, "room.message")["data"]
+        check(time.time() - started < 1, f"{kind} is answered at once, logs {listing()['logs'][:2]}")
+        return reply
+
+    for kind, why in (("doubled", "KB at most"), ("same", "KB at most"), ("send", "too big")):
+        reply = attempt(kind)
+        check(not reply["ok"] and why in reply["problem"], f"a value too big is refused on the way: {kind}, got {reply}")
+
+    for kind in ("deep", "list"):
+        reply = attempt(kind)
+        check(reply["ok"], f"a value 32 tables deep is fine: {kind}, got {reply}")
+    target.socket.close()
+    check(panel("close", {"roomId": hostile})[0] == 200, "the hostile room ends")
+
     # The state of a room goes to its players, each one gets only what changed, in JSON or in the binary format
     make("board", """
 ansekai.on("join", function(ctx, player)

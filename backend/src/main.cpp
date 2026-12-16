@@ -72,12 +72,26 @@ extern "C" int __lsan_do_recoverable_leak_check() __attribute__((weak));
 
 namespace
 {
-    // Numbers and log lines that wait in memory for the next tick
+    // A step of a tick that fails doesn't stop the others, a log line the database refuses must not keep usage from being written
+    template <typename Step>
+    void tick_step(const char *name, Step step)
+    {
+        try
+        {
+            step();
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "tick failed at " << name << ": " << error.what() << std::endl;
+        }
+    }
+
+    // Numbers and log lines that wait in memory, at the stop they get a few tries; usage goes first, it is what bills
     void write_waiting()
     {
+        ansekai::usage::meter().flush(ansekai::db::thread_connection());
         ansekai::loops::flush_logs(ansekai::db::thread_connection());
         ansekai::rooms::flush_logs(ansekai::db::thread_connection());
-        ansekai::usage::meter().flush(ansekai::db::thread_connection());
     }
 } // namespace
 
@@ -358,26 +372,24 @@ int main()
 
             while (!wake.wait_for(lock, stop, kTickPeriod, [] { return false; }))
             {
-                try
+                tick_step("jobs", [] { ansekai::plugins::run_due_jobs(); });
+                tick_step("memory", []
                 {
-                    ansekai::plugins::run_due_jobs();
                     ansekai::loops::meter_memory();
                     ansekai::rooms::meter_memory();
-                    ansekai::network::updating::refresh(ansekai::rooms::running());
-                    write_waiting();
-                    ansekai::storage::sweep(ansekai::db::thread_connection());
-                    ansekai::cache::sweep();
+                });
+                tick_step("updating", [] { ansekai::network::updating::refresh(ansekai::rooms::running()); });
+                tick_step("usage", [] { ansekai::usage::meter().flush(ansekai::db::thread_connection()); });
+                tick_step("loop logs", [] { ansekai::loops::flush_logs(ansekai::db::thread_connection()); });
+                tick_step("room logs", [] { ansekai::rooms::flush_logs(ansekai::db::thread_connection()); });
+                tick_step("storage", [] { ansekai::storage::sweep(ansekai::db::thread_connection()); });
+                tick_step("cache", [] { ansekai::cache::sweep(); });
 
-                    // Every server deletes the guests of the games it holds, the games that turned it on
-                    if (std::chrono::steady_clock::now() - guests_swept >= guest_sweep)
-                    {
-                        guests_swept = std::chrono::steady_clock::now();
-                        ansekai::players::delete_idle_guests(ansekai::db::thread_connection());
-                    }
-                }
-                catch (const std::exception &error)
+                // Every server deletes the guests of the games it holds, the games that turned it on
+                if (std::chrono::steady_clock::now() - guests_swept >= guest_sweep)
                 {
-                    std::cerr << "tick failed: " << error.what() << std::endl;
+                    guests_swept = std::chrono::steady_clock::now();
+                    tick_step("guests", [] { ansekai::players::delete_idle_guests(ansekai::db::thread_connection()); });
                 }
 
                 if (stop.stop_requested())

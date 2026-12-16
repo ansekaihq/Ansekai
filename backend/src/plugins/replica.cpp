@@ -327,6 +327,15 @@ namespace
             luaL_errorL(state, "a value of the state goes %d tables deep at most", ansekai::wire::kMaxDepth);
         }
 
+        // A table can hold the same table many times and each one is written again, so the size is checked on the way and not only after
+        if (writer.bytes().size() > ansekai::plugins::replica::kMaxValueSize)
+        {
+            luaL_errorL(state, "a value of the state is %d KB at most", static_cast<int>(ansekai::plugins::replica::kMaxValueSize / 1024));
+        }
+
+        // Each table deeper holds a key and a value on the stack, which Luau only checks in a debug build
+        luaL_checkstack(state, 3, "a value of the state goes too deep");
+
         switch (lua_type(state, index))
         {
             case LUA_TNIL:
@@ -414,7 +423,10 @@ namespace
             return false;
         }
 
-        lua_checkstack(state, 3);
+        if (!lua_checkstack(state, 3))
+        {
+            return false;
+        }
 
         switch (static_cast<Tag>(tag))
         {

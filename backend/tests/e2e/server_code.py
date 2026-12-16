@@ -221,6 +221,9 @@ end)
         "function": ("plugin_error", "return print"),
         "yield": ("plugin_error", "coroutine.yield(1) return 2"),
         "calls": ("plugin_error", "for i = 1, 1000 do ansekai.realtime.get('x') end"),
+        "doubling": ("plugin_error", "local t = {} for i = 1, 30 do t = {t, t} end return t"),
+        "doubling_set": ("plugin_error", "local t = {} for i = 1, 30 do t = {t, t} end ansekai.realtime.set('bomb', t)"),
+        "same_text": ("plugin_error", "local s = string.rep('x', 100000) local t = {} for i = 1, 200 do t[i] = s end ansekai.realtime.set('bomb', t)"),
     }
 
     install("bombs", "\n".join(f'ansekai.rpc("bomb_{name}", function() {code} end)' for name, (_, code) in bombs.items()))
@@ -241,6 +244,13 @@ end)
 
     for thread in threads:
         thread.join()
+
+    # Bytes that aren't text in a line, and a line cut in half a letter, become the sign for them and the lines after them are kept
+    install("bytes", 'ansekai.rpc("bytes", function() print("bad \\xff byte", "zero \\0 here") ansekai.log("cut! " .. string.rep("ş", 300)) return 1 end)')
+    check(rpc("bytes")[0] == 200, "a line of any bytes")
+    check(any(line["message"] == "bad \ufffd byte zero \ufffd here" for line in logs()), f"bytes that aren't text become the sign, got {logs()[:3]}")
+    check(any(line["message"].startswith("cut! ") and line["message"].endswith("\ufffd") for line in logs()), "a letter cut in half too")
+    check(rpc("hello", {"n": 1})[0] == 200 and any("hello from" in line["message"] for line in logs()[:3]), "the lines after them are kept")
 
     # One run is one transaction
     bank = install("bank", """
@@ -639,6 +649,15 @@ end)
     lines = [line for line in logs() if line["loop"] == "noisy" and line["message"].startswith("tick")]
     check(0 < len(lines) <= 45, f"a second of logs has a limit, got {len(lines)}")
     check(any(line["message"] == "stopped" and line["loop"] == "noisy" for line in logs()), "the logs say what happened")
+
+    # A line the database would refuse came back on every flush and held up the lines and the usage after it
+    garbled = make("garbled", 'ansekai.tick(function(ctx) print("bad \\xff", ctx.tick) end)', 10)
+    panel("start", {"loopId": garbled})
+    time.sleep(0.5)
+    panel("stop", {"loopId": garbled})
+    time.sleep(5.2)
+    check(any(line["loop"] == "garbled" and line["message"].startswith("bad \ufffd") for line in logs()), "bytes that aren't text become the sign")
+    check(any(line["loop"] == "garbled" and line["message"] == "stopped" for line in logs()), "and the lines after them are kept")
 
     # Plans
     small = new_account("loop.small@example.com")
