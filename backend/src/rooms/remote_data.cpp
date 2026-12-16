@@ -121,12 +121,17 @@ namespace
     };
 
     std::mutex games_mutex;
-    std::map<std::string, std::shared_ptr<Game>> games;
+    std::map<std::string, std::shared_ptr<Game>> games; // By the home and the game, a member that says it is the home of a game shares nothing with the real one
+
+    std::string game_key(const std::string &home, const std::string &game_id)
+    {
+        return home + "\n" + game_id;
+    }
 
     std::shared_ptr<Game> game_of(const std::string &home, const std::string &game_id)
     {
         std::scoped_lock lock(games_mutex);
-        auto &game = games[game_id];
+        auto &game = games[game_key(home, game_id)];
 
         // The home of a game never changes, it is written once so a trip can read it without a lock
         if (!game)
@@ -1179,9 +1184,9 @@ void ansekai::rooms::remote_data::changed(const std::string &home, const std::st
 
     {
         std::scoped_lock lock(games_mutex);
-        auto found = games.find(game_id);
+        auto found = games.find(game_key(home, game_id));
 
-        if (found == games.end() || found->second->home != home)
+        if (found == games.end())
         {
             return;
         }
@@ -1289,7 +1294,7 @@ nlohmann::json ansekai::rooms::remote_data::take(const std::string &home, const 
 
     {
         std::scoped_lock lock(games_mutex);
-        auto found = games.find(game_id);
+        auto found = games.find(game_key(home, game_id));
 
         if (found == games.end())
         {
@@ -1366,7 +1371,7 @@ nlohmann::json ansekai::rooms::remote_data::apply(const std::string &home, const
 
     {
         std::scoped_lock lock(games_mutex);
-        auto found = games.find(game_id);
+        auto found = games.find(game_key(home, game_id));
 
         if (found == games.end())
         {

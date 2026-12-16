@@ -597,13 +597,85 @@ namespace
         return {.body = json{{"close", close}}.dump()};
     }
 
+    // The home of a game as the main knows it, empty when it knows no such game
+    std::string home_of_game(Database &database, const std::string &game)
+    {
+        try
+        {
+            auto rows = database.query("SELECT home FROM games WHERE id = $1::uuid", {game});
+
+            return rows.empty() ? "" : *rows.front()[0];
+        }
+        catch (const DatabaseError &)
+        {
+            return "";
+        }
+    }
+
+    // Is the member the home of the game: only the main knows the home of every game, it is asked once for each game, the home of a game never changes
+    // A member that only says it is the home would run its own code here for that game, and its calls would reach the data of the game on its real home
+    bool is_home_of(const std::string &member, const std::string &game)
+    {
+        static std::mutex mutex;
+        static std::map<std::string, std::string> homes;
+
+        {
+            std::scoped_lock lock(mutex);
+
+            if (auto found = homes.find(game); found != homes.end())
+            {
+                return found->second == member;
+            }
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        std::string home;
+
+        if (ansekai::site::settings()->role == "main")
+        {
+            home = home_of_game(database, game);
+        }
+        else if (auto main = database.query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1"); !main.empty())
+        {
+            auto answer = ansekai::rooms::network::call(*main.front()[0], "/api/network/rooms/home", {{"game", game}});
+
+            home = answer ? answer->value("home", std::string()) : "";
+        }
+
+        if (home.empty())
+        {
+            return false;
+        }
+
+        std::scoped_lock lock(mutex);
+
+        homes[game] = home;
+
+        return home == member;
+    }
+
+    // A member asks the main for the home of a game before it opens a room of it
+    Response game_home(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!ansekai::rooms::network::caller(request) || !body.is_object() || ansekai::site::settings()->role != "main")
+        {
+            return error_response(404, "not_found");
+        }
+
+        std::string home = home_of_game(ansekai::db::thread_connection(), text_field(body, "game"));
+
+        return home.empty() ? error_response(404, "game_not_found") : Response{.body = json{{"home", home}}.dump()};
+    }
+
     // The home of a game opens a room here
     Response room_start(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
         json body = json::parse(request.body, nullptr, false);
 
-        if (!member || !body.is_object())
+        if (!member || !body.is_object() || !is_home_of(*member, text_field(body, "game")))
         {
             return error_response(404, "not_found");
         }
@@ -972,6 +1044,7 @@ void ansekai::rooms::network::add_routes(Router &router)
     add("/api/network/data/apply", apply_data);
     add("/api/network/rooms/beat", home_beat);
     add("/api/network/rooms/start", room_start);
+    add("/api/network/rooms/home", game_home);
     add("/api/network/rooms/join", room_join);
     add("/api/network/rooms/add", room_add);
     add("/api/network/rooms/close", room_close);

@@ -24,6 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
@@ -655,6 +656,12 @@ end)
     check(member_call(node_url, "/api/network/rooms/close", {"room": room, "reason": "taken"}, node_url, node_key)[0] == 404, "nor closes it")
     status, text = member_call(node_url, "/api/network/rooms/join", join_body, MAIN_NAME, member_private(DATABASE))
     check(status == 200 and json.loads(text)["ticket"], f"the home does, got {status} {text}")
+
+    # A member that only says it is the home of a game opens no room of it: its code would run for that game and reach its data on the real home
+    status, text = member_call(BASE, "/api/network/rooms/home", {"game": game_id}, node_url, node_key)
+    check(status == 200 and json.loads(text)["home"] == MAIN_NAME, f"a member asks the main for the home of a game, got {status} {text}")
+    fake = {"id": str(uuid.uuid4()), "game": game_id, "template": "far", "region": "Europe", "source": "ansekai.tick(function() end)"}
+    check(member_call(node_url, "/api/network/rooms/start", fake, node_url, node_key)[0] == 404, "a member that isn't the home of a game opens no room of it")
 
     # A member reaches the data of a game only while it runs a room of it, a room it ran an hour ago opens nothing anymore
     main_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at, open, closed_at) "
