@@ -62,8 +62,18 @@ namespace ansekai::network::homes
     // A ticket for another member or an old one is no ticket, it doesn't block
     std::optional<Ticket> read_ticket(const http::Request &request);
 
-    // The game a request of the panel is about: the id or gameId of the query, or the gameId of a JSON body
+    // Sign a ticket for one call of the main on a member, like create or drop: the panel never gets one, so a ticket of the panel opens none of these
+    std::string member_ticket(std::string_view purpose, const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life);
+
+    // The ticket of a call of the main for exactly this purpose, empty for any other ticket
+    std::optional<Ticket> read_member_ticket(const http::Request &request, std::string_view purpose);
+
+    // The game a request of the panel is about: the id and the gameId of the query and the gameId of a JSON body
+    // Empty when it names none, or names two that differ: a check of one game must never let a handler work on another
     std::string request_game(const http::Request &request);
+
+    // Does a request name two different games, the id of its query and the gameId of its body for one
+    bool games_differ(const http::Request &request);
 
     // On the main: a request of the panel for a game on another member goes there, empty means that it runs here
     std::optional<http::Response> forward(const http::Request &request);

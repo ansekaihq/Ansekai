@@ -584,6 +584,12 @@ std::optional<Response> ansekai::site::gate(const Request &request)
         return error_response(403, "foreign_origin");
     }
 
+    // A request of the panel names its game once: a key or a ticket checked for one game never lets a handler work on another
+    if ((request.path == "/api/game" || request.path.starts_with("/api/game/")) && ansekai::network::homes::games_differ(request))
+    {
+        return error_response(400, "game_mismatch");
+    }
+
     // One address can't flood the site: games follow the limits their developers set, members sign their calls, the panel on this machine is itself
     // The frontend asks /api/site before every page it shows, a refusal there would show a visitor the page of a closed site
     if (!game && !network && !is_local(request) && request.path != "/api/site")

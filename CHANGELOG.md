@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Security: a ticket the panel got for its file browser also opened the calls the main makes on a node, so its owner could write their own plan and status there or drop a game at once. Those calls now take a ticket signed for that call alone.
+- Security: a deploy key, an OAuth grant of some games and the lock of a game were checked for the game of the query while the handler worked on the gameId of the body. A request of the panel that names two different games is refused with game_mismatch, every check reads the game the same way.
 - Security: the release check of a node used what another member said before checking its signature, as root: a sequence went into bash arithmetic, where text like a[$(command)] runs, and the name of the package into a path. An answer is now checked for its shape first, numbers are read as whole numbers only, and the manifest is signed before its package or sequence names a file. drain reads the files of the server the same way, and ship.sh keeps the script it runs as root and its log in root's folder instead of the server's.
 
 ## 1.12.2

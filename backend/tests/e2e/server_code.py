@@ -1047,6 +1047,14 @@ def test_deploy_keys():
 
     # Nothing else of the account or the game
     check(with_key(secret, "GET", f"/api/game/plugins?id={other_game}")[0] == 404, "another game of the same owner stays closed")
+    # The key was checked for the game of the query and the handler took the one of the body: a request names one game or none
+    status, sneaked = with_key(secret, "POST", f"/api/game/plugins/create?id={game_id}", {"gameId": other_game, "name": "sneak", "source": source})
+    check(status == 400 and sneaked.get("error") == "game_mismatch", f"a key can't name another game in the body, got {status} {sneaked}")
+    check(with_key(secret, "POST", f"/api/game/plugins/create?gameId={game_id}", {"gameId": other_game, "name": "sneak", "source": source})[0] == 400, "nor with gameId in the query")
+    check(with_key(secret, "POST", f"/api/game/plugins/create?id={game_id}", {"gameId": 7, "name": "sneak", "source": source})[0] == 400, "nor a game that isn't text")
+    check(main_sql(f"SELECT count(*) FROM plugins WHERE game_id = '{other_game}'") == "0", "nothing was made in the other game")
+    check(call("POST", f"/api/game/plugins/create?id={game_id}", {"gameId": other_game, "name": "sneak", "source": source}, cookie=owner)[0] == 400,
+          "the panel names one game too")
     check(with_key(secret, "GET", f"/api/game?id={game_id}")[0] == 401, "the rest of the game stays closed")
     check(with_key(secret, "GET", "/api/games")[0] == 401 and with_key(secret, "GET", "/api/auth/me")[0] == 401, "and so does the account")
     check(with_key(secret, "POST", "/api/game/delete", {"gameId": game_id, "name": "Deploy Game"})[0] in (401, 404), "a key can't delete the game")

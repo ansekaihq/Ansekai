@@ -874,6 +874,17 @@ def test_homes(admin, node_url):
     check(call("POST", f"/api/storage/upload?{urllib.parse.urlencode({'gameId': other, 'name': 'b.txt'})}", None,
                content_type="text/plain", extra={"X-Ansekai-Ticket": ticket["ticket"]}, base=node_url)[0] == 404, "its files too")
 
+    # The ticket of the panel is the developer's: what the main calls on a node takes a ticket made for that call alone
+    owner_id = json.loads(call("GET", "/api/auth/me", cookie=admin)[2])["user"]["id"]
+    held = {"X-Ansekai-Ticket": ticket["ticket"]}
+    raised = {"game": {"id": remote, "name": "Raised"}, "owner": {"id": owner_id, "plan": "unlimited", "status": "active"}}
+    check(call("POST", "/api/network/games", raised, extra=held, base=node_url)[0] == 404, "a ticket of the panel can't write the owner on the node")
+    check(node_sql(f"SELECT plan FROM users WHERE id = '{owner_id}'") != "unlimited", "the plan of the owner stays")
+    check(call("POST", "/api/network/games/drop", None, extra=held, base=node_url)[0] == 404, "nor drop the game")
+    check(call("POST", "/api/network/games/stop", None, extra=held, base=node_url)[0] == 404, "nor stop it")
+    check(call("POST", "/api/network/users", {"id": owner_id, "plan": "unlimited"}, extra=held, base=node_url)[0] == 404, "nor write the user")
+    check(node_sql(f"SELECT count(*) FROM games WHERE id = '{remote}' AND deleted_at IS NULL") == "1", "the game is still there")
+
     return {"local": local, "remote": remote}
 
 

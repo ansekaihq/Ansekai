@@ -46,7 +46,8 @@ using Clock = std::chrono::steady_clock;
  * Constants
  */
 constexpr std::string_view kTicketHeader = "X-Ansekai-Ticket";
-constexpr std::string_view kTicketPrefix = "t2";
+constexpr std::string_view kTicketPrefix = "t2";        // A ticket of the panel, the developer holds it
+constexpr std::string_view kMemberTicketPrefix = "t3";  // A ticket of the main for one call on a member, with its purpose
 constexpr std::string_view kMainTicket = "-";        // In place of a user or a game, the main itself asks
 constexpr std::size_t kNodeHashSize = 16;             // A ticket names its member by the start of a hash, a name can be long
 constexpr std::chrono::seconds kForwardTicket(60);
@@ -261,7 +262,7 @@ namespace
     Response node_create(const Request &request)
     {
         auto settings = ansekai::site::settings();
-        auto ticket = ansekai::network::homes::read_ticket(request);
+        auto ticket = ansekai::network::homes::read_member_ticket(request, "create");
         json body = json::parse(request.body, nullptr, false);
 
         if (settings->role != "node" || !ticket)
@@ -294,7 +295,7 @@ namespace
     // A game the main gave up on, nobody ever saw it ready
     Response node_drop(const Request &request)
     {
-        auto ticket = ansekai::network::homes::read_ticket(request);
+        auto ticket = ansekai::network::homes::read_member_ticket(request, "drop");
 
         if (ansekai::site::settings()->role != "node" || !ticket || !is_uuid(ticket->game))
         {
@@ -309,7 +310,7 @@ namespace
     // The main deleted a game of this node, its clients and loops stop now, what it kept goes after a while
     Response node_stop(const Request &request)
     {
-        auto ticket = ansekai::network::homes::read_ticket(request);
+        auto ticket = ansekai::network::homes::read_member_ticket(request, "stop");
 
         if (ansekai::site::settings()->role != "node" || !ticket || !is_uuid(ticket->game))
         {
@@ -336,7 +337,7 @@ namespace
 
     Response node_user(const Request &request)
     {
-        auto ticket = ansekai::network::homes::read_ticket(request);
+        auto ticket = ansekai::network::homes::read_member_ticket(request, "user");
         json body = json::parse(request.body, nullptr, false);
 
         if (ansekai::site::settings()->role != "node" || !ticket || ticket->game != kMainTicket)
@@ -511,7 +512,7 @@ namespace
                 forget_key(*row[2]);
 
                 // The home may have written it after all, then it goes there too
-                (void)ansekai::network::homes::call_member(*row[1], "POST", "/api/network/games/drop", "", "", ansekai::network::homes::ticket(*row[3], *row[0], *row[1], kForwardTicket));
+                (void)ansekai::network::homes::call_member(*row[1], "POST", "/api/network/games/drop", "", "", ansekai::network::homes::member_ticket("drop", *row[3], *row[0], *row[1], kForwardTicket));
                 std::cerr << "game " << *row[0] << " was dropped, " << *row[1] << " never took it" << std::endl;
             }
         }
@@ -604,6 +605,53 @@ std::string ansekai::network::homes::ticket(const std::string &user_id, const st
 }
 
 /**
+ * Sign a ticket for one call of the main on a member
+ */
+std::string ansekai::network::homes::member_ticket(std::string_view purpose, const std::string &user_id, const std::string &game_id, const std::string &home,
+                                                   std::chrono::seconds life)
+{
+    auto settings = ansekai::site::settings();
+
+    if (settings->ticket_private.empty())
+    {
+        throw std::runtime_error("only the main signs tickets");
+    }
+
+    std::string text = std::string(kMemberTicketPrefix) + "." + std::string(purpose) + "." + user_id + "." + game_id + "." + node_hash(home) + "." +
+                       std::to_string(now_seconds() + life.count());
+
+    return text + "." + ansekai::auth::sign(settings->ticket_private, text);
+}
+
+/**
+ * The ticket of a call of the main for this purpose
+ */
+std::optional<Ticket> ansekai::network::homes::read_member_ticket(const Request &request, std::string_view purpose)
+{
+    auto settings = ansekai::site::settings();
+    std::string ticket(request.header(kTicketHeader));
+    auto parts = split(ticket, '.');
+
+    if (parts.size() != 7 || parts[0] != kMemberTicketPrefix || parts[1] != purpose || settings->ticket_public.empty())
+    {
+        return std::nullopt;
+    }
+
+    auto who = [](std::string_view text) { return text == kMainTicket || is_uuid(text); };
+    int64_t until = 0;
+    std::string_view signed_part = std::string_view(ticket).substr(0, ticket.rfind('.'));
+
+    if (!who(parts[2]) || !who(parts[3]) || parts[4] != node_hash(settings->node_name) ||
+        std::from_chars(parts[5].data(), parts[5].data() + parts[5].size(), until).ec != std::errc{} || until < now_seconds() ||
+        !ansekai::auth::verify_signature(settings->ticket_public, signed_part, parts[6]))
+    {
+        return std::nullopt;
+    }
+
+    return Ticket{std::string(parts[2]), std::string(parts[3])};
+}
+
+/**
  * The ticket of a request
  */
 std::optional<Ticket> ansekai::network::homes::read_ticket(const Request &request)
@@ -643,6 +691,11 @@ std::optional<Ticket> ansekai::network::homes::read_ticket(const Request &reques
  */
 std::string ansekai::network::homes::request_game(const Request &request)
 {
+    if (games_differ(request))
+    {
+        return "";
+    }
+
     for (const char *name : {"id", "gameId"})
     {
         if (std::string game = request.query_value(name); !game.empty())
@@ -654,6 +707,36 @@ std::string ansekai::network::homes::request_game(const Request &request)
     json body = json::parse(request.body, nullptr, false);
 
     return body.is_object() ? text_field(body, "gameId") : "";
+}
+
+/**
+ * Does a request name two different games
+ */
+bool ansekai::network::homes::games_differ(const Request &request)
+{
+    std::string seen;
+    bool differ = false;
+
+    auto see = [&seen, &differ](const std::string &game)
+    {
+        if (!game.empty())
+        {
+            differ = differ || (!seen.empty() && game != seen);
+            seen = seen.empty() ? game : seen;
+        }
+    };
+
+    see(request.query_value("id"));
+    see(request.query_value("gameId"));
+
+    if (json body = json::parse(request.body, nullptr, false); body.is_object() && body.contains("gameId"))
+    {
+        // A gameId that isn't text is no game a check could have seen
+        differ = differ || !body["gameId"].is_string();
+        see(text_field(body, "gameId"));
+    }
+
+    return differ;
 }
 
 /**
@@ -847,7 +930,7 @@ std::optional<Response> ansekai::network::homes::open_remote(Database &database,
 
     json body = {{"game", {{"id", *row[0]}, {"name", *row[1]}, {"createdAt", *row[2]}, {"apiKey", *row[3]}, {"region", *row[4]}}},
                  {"owner", user_json(database, *row[5])}};
-    auto answer = call_member(home, "POST", "/api/network/games", body.dump(), "application/json", ticket(*row[5], game_id, home, kForwardTicket));
+    auto answer = call_member(home, "POST", "/api/network/games", body.dump(), "application/json", member_ticket("create", *row[5], game_id, home, kForwardTicket));
 
     if (!answer || answer->status != 201)
     {
@@ -894,7 +977,7 @@ std::map<std::string, ansekai::network::homes::CallStats> ansekai::network::home
  */
 bool ansekai::network::homes::stop_remote(Database &database, const std::string &home, const std::string &game_id, const std::string &owner_id)
 {
-    auto answer = call_member(home, "POST", "/api/network/games/stop", "", "", ticket(owner_id, game_id, home, kForwardTicket));
+    auto answer = call_member(home, "POST", "/api/network/games/stop", "", "", member_ticket("stop", owner_id, game_id, home, kForwardTicket));
 
     if (!answer || answer->status != 200)
     {
@@ -933,7 +1016,7 @@ bool ansekai::network::homes::deliver_account(Database &database, const std::str
     }
 
     json user = user_json(database, user_id);
-    auto answer = call_member(home, "POST", "/api/network/users", user.dump(), "application/json", ticket(user_id, std::string(kMainTicket), home, kForwardTicket));
+    auto answer = call_member(home, "POST", "/api/network/users", user.dump(), "application/json", member_ticket("user", user_id, std::string(kMainTicket), home, kForwardTicket));
 
     if (!answer || answer->status != 200)
     {

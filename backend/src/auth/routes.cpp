@@ -976,25 +976,8 @@ std::optional<Response> ansekai::auth::refuse_held(const Request &request)
     // Deleting is the one thing it allows, that is how an owner makes room
     if (request.path.starts_with("/api/game/") && request.path != "/api/game/delete")
     {
-        json body = json::parse(request.body, nullptr, false);
-        std::string game = request.query_value("gameId");
-
-        if (game.empty() && body.is_object())
-        {
-            for (const char *name : {"gameId", "id"})
-            {
-                if (body.contains(name) && body[name].is_string())
-                {
-                    game = body[name].get<std::string>();
-                    break;
-                }
-            }
-        }
-
-        if (game.empty())
-        {
-            game = request.query_value("id");
-        }
+        // The same game every other check sees, a request that names two never gets here
+        std::string game = ansekai::network::homes::request_game(request);
 
         if (game.size() == 36 && !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id::text = $1 AND owner_id = $2 AND locked_at IS NOT NULL AND deleted_at IS NULL", {game, user->id}).empty())
         {
