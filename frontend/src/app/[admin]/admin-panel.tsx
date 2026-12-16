@@ -11,7 +11,7 @@ import { SideMenu } from "@/components/ui/side-menu";
 import { SwitchRow } from "@/components/ui/switch";
 import { toneOf } from "@/lib/format";
 import { dictionaries, languages, type Dictionary, type Language } from "@/lib/i18n";
-import { defaultContent, landingContent, sectionOrder, type LandingContent, type SectionId, type StoredContent } from "@/lib/landing";
+import { changedFrom, defaultContent, landingContent, sectionOrder, type LandingContent, type SectionId, type StoredContent } from "@/lib/landing";
 import { plans } from "@/lib/site-data";
 import type { AdminState, NetworkState, PeerTransport } from "@/lib/site-fetch";
 
@@ -1101,7 +1101,7 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
   }
 
   async function saveContent() {
-    const next = { ...stored, [editing]: content };
+    const next = { ...stored, [editing]: changedFrom(defaultContent[editing], content) ?? {} };
 
     if (await post("content", { content: next })) {
       setStored(next);

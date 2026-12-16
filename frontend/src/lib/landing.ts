@@ -122,7 +122,7 @@ const english: LandingContent = {
     visible: true,
     title: "Ansekai · Backend for multiplayer games",
     description:
-      "Matchmaking, rooms with lag compensation, player accounts, cloud saves and realtime data for multiplayer games. Open source and on servers you run, with one SDK for the browser and Luau on the server.",
+      "Matchmaking, lag-compensated rooms, player accounts, cloud saves and realtime data for multiplayer games. Hosted, or open source on your own servers. SDKs for Web, Unity, Godot and native.",
   },
   nav: { visible: true, games: "Games", features: "Features", rooms: "Rooms", panel: "Panel", engine: "Engine", developers: "Developers", docs: "Docs", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
   hero: { visible: true, title: "One backend for every kind of world", text: "Accounts, saves, realtime data, rooms with physics and files for your multiplayer game, without writing a server." },
@@ -405,7 +405,7 @@ const turkish: LandingContent = {
     visible: true,
     title: "Ansekai · Çok oyunculu oyunlar için backend",
     description:
-      "Çok oyunculu oyunlar için eşleştirme, gecikme telafili odalar, oyuncu hesapları, bulut kayıtları ve gerçek zamanlı veri. Açık kaynak ve kendi sunucularında; tarayıcı için tek SDK, sunucuda Luau.",
+      "Çok oyunculu oyunlar için eşleştirme, gecikme telafili odalar, oyuncu hesapları, bulut kayıtları ve gerçek zamanlı veri. Bizde barındır ya da açık kaynak olarak kendi sunucunda çalıştır. Web, Unity, Godot ve native SDK'ları var.",
   },
   nav: { visible: true, games: "Oyunlar", features: "Özellikler", rooms: "Odalar", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", docs: "Dokümanlar", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
   hero: { visible: true, title: "Her türden dünya için tek bir backend", text: "Çok oyunculu oyunun için hesaplar, kayıtlar, gerçek zamanlı veri, fizikli odalar ve dosyalar; sunucu yazmadan." },
@@ -709,6 +709,25 @@ function merge<Value>(base: Value, stored: unknown): Value {
   }
 
   return (typeof stored === typeof base ? stored : base) as Value;
+}
+
+// Only what differs from the default, so a default that changes later still reaches a site that never touched it
+export function changedFrom(base: unknown, value: unknown): unknown {
+  if (isObject(base) && isObject(value)) {
+    const changed: Record<string, unknown> = {};
+
+    for (const key of Object.keys(value)) {
+      const part = changedFrom(base[key], value[key]);
+
+      if (part !== undefined) {
+        changed[key] = part;
+      }
+    }
+
+    return Object.keys(changed).length > 0 ? changed : undefined;
+  }
+
+  return JSON.stringify(base) === JSON.stringify(value) ? undefined : value;
 }
 
 export function landingContent(language: Language, stored: unknown): LandingContent {

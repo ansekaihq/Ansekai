@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The landing editor saves only what differs from the default, it used to save every field, so a default that changed later never reached the site. The description of link previews that stayed old for that reason is the new one now, a description the admin wrote stays.
+
 ## 1.12.1
 
 - Content is a module with settings like the others: SDK access, rate limits and lists of addresses, with the same defaults. It only answers over HTTP, its connection can't be changed and no socket or link opens for it, its route had no limit at all before.
