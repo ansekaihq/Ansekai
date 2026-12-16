@@ -42,4 +42,10 @@ namespace ansekai::auth
 
     // Check a signature from sign, a key or a signature that isn't hex fails the check
     bool verify_signature(std::string_view public_key, std::string_view data, std::string_view signature);
+
+    // An X25519 pair as hex text for one exchange, like one connection between members, it is dropped after it
+    SigningKeys exchange_keys();
+
+    // The secret both sides of an exchange get as hex text, empty when the public key of the other side isn't one
+    std::string exchange_secret(std::string_view private_key, std::string_view public_key);
 } // namespace ansekai::auth

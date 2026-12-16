@@ -31,7 +31,7 @@ ANSEKAI_NETWORK_SEEDS=example.com,n1.example.com
 ANSEKAI_NODE_NAME=n3.example.com
 ```
 
-4. The node calls one of the seeds and shows the key. A seed that is a node passes the join on to the main, **only the main admits**. The main signs a **certificate** for the new member (its name, role, region and the time) with the key only it has, gives it a secret to prove who it is later, and answers with the list of members. The node keeps only members whose certificate is right.
+4. The node calls one of the seeds and shows the key. A seed that is a node passes the join on to the main, **only the main admits**. The node makes a key pair of its own first. The main signs a **certificate** for it (its name, role, region, the time and the public half of that pair) with the key only it has, gives it a secret to prove who it is later, and answers with the list of members. The node keeps only members whose certificate is right.
 
 Members talk over HTTPS: the join carries the keys of the network. A name or a seed with `http://` is refused unless `ANSEKAI_INSECURE_NETWORK=true`, which is only for a machine of a developer.
 
@@ -54,7 +54,9 @@ How it runs now:
 - A member that misses its ping and the pings of the helpers is **suspect**. After 5 seconds without an answer it is **dead**. A member that hears it is suspect or dead answers with a higher version, a restart always starts with a higher one.
 - Members are pinged in a shuffled round, so each one is checked within one round of the list. Every fifth ping goes to a dead member, a member that comes back is noticed.
 - Every 30 seconds a member trades the whole list with another one, news that a lost packet dropped comes back this way. A restarted member trades it with every member it remembers.
-- Every packet is signed with the **gossip key** of the network and carries its time, a packet from outside or an old copy is dropped. The gossip key comes with the join, rotating the key that admits members doesn't touch it.
+- Every packet carries its time and two signatures: the **gossip key** of the network keeps out anyone outside it, and the **key of the member** that sent it tells which member that is, the others check it with the certificate of the sender. A packet from outside, one a member signed for another or an old copy is dropped.
+- Only a member itself signs that it is alive, the others pass its signed word on. No member can keep a dead one alive, and nobody can say a member is down at an incarnation it never had to push it out of reach.
+- The gossip key comes with the join, rotating the key that admits members doesn't touch it.
 - The address of a member comes from its packets, DNS is only asked for a member nobody heard from yet.
 - The UDP port of gossip (`ANSEKAI_GOSSIP_PORT`, 4004) must be open between members.
 
@@ -189,12 +191,14 @@ Match rooms will run close to the players in any region and keep nothing:
 
 ## Security
 
-- Members talk over HTTPS, the network key admits new members and only the main admits them. The key can be rotated from the admin side.
+- Members talk over HTTPS, the network key admits new members and only the main admits them. The key can be rotated from the admin side, the nodes get the new one at once, they ask for releases with it.
 - Tickets and certificates are signed with an **Ed25519 key that only the main has**, members get its public half when they join. A member that is taken over can't sign either.
 - **Gossip takes no member without a certificate of the main**, and no new role or region of a member without a new one. Knowing the key of gossip isn't enough to slip a server into the network and have games placed on it.
+- **Every member signs with a key of its own.** Gossip, the calls between members and the hello of their connections are signed with it, the key of gossip only keeps strangers out. A member that is broken into speaks only for itself: it can't sign for another member, let players into a room or close it for a game it isn't the home of, or reach the data of a game unless it runs a room of it or did in the last ten minutes. A name that is taken joins again only with the secret of its member, the network key alone takes nobody's place.
 - **One member can't take another down.** News that a member is suspect or dead counts only when two members said it within 30 seconds, or when this server saw it itself.
 - **Replays don't count.** Packets carry their time and are dropped after 60 seconds, a packet that comes twice is dropped at once.
-- **The admin can take a member out.** Its name is never admitted again, everyone else gets a new key of gossip at once, and a member that was away asks the main for it with the secret of its join. The member that is out never gets it. Its games stay on it and can't be reached.
+- **The admin can take a member out.** Its name is never admitted again, everyone else gets a new key of gossip and a new network key at once, and a member that was away asks the main for it with the secret of its join. The member that is out never gets it. Its games stay on it and can't be reached.
+- **The admin can forget a member** whose disk is gone. It leaves like a member taken out and the others get new keys, but its name stays free, so a fresh install joins under it again. A name that is taken never joins without the secret of its member otherwise.
 - Gossip packets are signed but not encrypted, someone on the path can see the map of the network: names, regions and ports.
 
 ## Versions
@@ -203,6 +207,7 @@ Servers are never updated at the same moment, for a while a network runs two bui
 
 - Every build reads a range of formats (`kOldest` to `kNewest` in `network/protocol.hpp`) and tells it in gossip together with its version, the network page shows both.
 - A server **sends in the newest format that every member reads**. A gossip packet carries its format in its first byte, signed with the rest, a call between servers in `X-Ansekai-Protocol`.
+- Format 2 is the one of member keys. A member speaks it once its certificate carries its key, the main signs that in within a minute of the update. A member from before still speaks 1 and the others take what it signs with the key of gossip until it is updated, a member that has a key is never taken in format 1. The release after the whole network runs 2 stops reading 1.
 - A packet in a format a build doesn't read is left alone, a call gets `426 protocol_unsupported`. A node that shares no format with the main can't join, it learns why.
 
 A change of a format takes **two releases**:

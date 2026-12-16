@@ -76,6 +76,8 @@ export type NetworkMember = {
   peerPort: number | null;
   // A member that takes a new release: no new rooms, the rooms it has end by the deadline, in milliseconds
   update: { deadline: number; rooms: number } | null;
+  // Signs with a key of its own that the main signed into its certificate, a member from before only has the key of gossip
+  signs: boolean;
 };
 
 export type PeerTransport = "http" | "tcp" | "quic";

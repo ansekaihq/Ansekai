@@ -1,5 +1,6 @@
 #include "ansekai/network/gossip.hpp"
 
+#include "ansekai/auth/crypto.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/protocol.hpp"
@@ -53,6 +54,7 @@ constexpr std::size_t kIndirectProbes = 3;
 constexpr uint64_t kDeadProbeEvery = 5;                       // Every fifth round pings a dead member, it may be back
 constexpr std::size_t kMaxPacket = 1400;                      // Fits in one frame of most links
 constexpr std::size_t kMacSize = 16;
+constexpr std::size_t kSignatureSize = 128;                   // Ed25519 as hex, a member signs each packet of the second format with its own key
 constexpr int64_t kMaxSkew = 60'000;                          // An older packet is a replay or a clock that is too far off
 constexpr std::chrono::seconds kAccusationWindow(30);  // Two members must say a member is down within this time before others take it
 constexpr std::size_t kAccusers = 2;
@@ -83,6 +85,8 @@ namespace
         int64_t last_seen = 0;
         bool resolving = false;
         std::string certificate;                            // JSON, the main signed its name, role and region
+        std::string key;                                    // From the certificate, empty for a member from before member keys
+        std::string stamp;                                  // Its own signature on its last alive, passed on with the news
         std::map<std::string, Clock::time_point> accusers;  // Members that said it is down, and when
         std::string software;                               // The build it runs and the formats it reads, as it told
         int oldest = 0;
@@ -108,6 +112,7 @@ namespace
         uint16_t peer = 0;            // And its port for calls of members
         int64_t update = 0;           // And whether it updates, with the rooms it has left
         int64_t rooms = 0;
+        std::string stamp = {};       // The member signed that it is alive at this incarnation, nobody else can say it for it
     };
 
     struct Broadcast
@@ -120,6 +125,7 @@ namespace
     struct Relay
     {
         Address requester;
+        std::string name;
         uint64_t seq;
         Clock::time_point started;
     };
@@ -193,6 +199,11 @@ namespace
         std::string region = {};
         std::string certificate = {};
         std::string public_key = {};   // Of the main, every certificate is checked with it
+        std::string private_key = {};  // Of this server, it signs packets and stamps
+        bool signs = false;            // Its certificate carries its key, so the others check what it signs
+        std::string stamp = {};        // Of the current incarnation and port
+        uint64_t stamped = 0;
+        uint16_t port = 0;             // The port of gossip of this server
         uint16_t peer = 0;             // The port of this server for calls of members
         std::string previous_key = {}; // The key of gossip before the last change
         Clock::time_point previous_until = {};
@@ -257,6 +268,11 @@ namespace
             value["c"] = json::parse(update.certificate, nullptr, false);
         }
 
+        if (!update.stamp.empty())
+        {
+            value["k"] = update.stamp;
+        }
+
         if (update.newest != 0)
         {
             value["v"] = {{"software", update.software}, {"oldest", update.oldest}, {"newest", update.newest}, {"peer", update.peer}};
@@ -294,6 +310,11 @@ namespace
         std::string certificate = value.contains("c") && value["c"].is_object() ? value["c"].dump() : "";
         Update update{value["n"].get<std::string>(), role, region, static_cast<uint16_t>(port), *status, value["i"].get<uint64_t>(), certificate};
 
+        if (value.contains("k") && value["k"].is_string() && value["k"].get_ref<const std::string &>().size() == kSignatureSize)
+        {
+            update.stamp = value["k"].get<std::string>();
+        }
+
         if (value.contains("v") && value["v"].is_object())
         {
             const json &build = value["v"];
@@ -309,12 +330,25 @@ namespace
         return update;
     }
 
-    Update self_update(const State &state, uint16_t port)
+    // What a member signs to say that it is alive, its port in it so nobody sends the others somewhere else
+    std::string stamp_text(const State &state, const std::string &name, uint64_t incarnation, uint16_t port)
+    {
+        return "ansekai-alive\n" + state.network + "\n" + name + "\n" + std::to_string(incarnation) + "\n" + std::to_string(port);
+    }
+
+    Update self_update(State &state, uint16_t port)
     {
         auto updating = ansekai::network::updating::state();
 
+        if (state.signs && (state.stamp.empty() || state.stamped != state.incarnation))
+        {
+            state.stamp = ansekai::auth::sign(state.private_key, stamp_text(state, state.name, state.incarnation, port));
+            state.stamped = state.incarnation;
+        }
+
         return {state.name,        state.role, state.region, port, Status::Alive, state.incarnation, state.certificate, ansekai::network::protocol::software(),
-                ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest, state.peer, updating.active ? updating.deadline : 0, updating.rooms};
+                ansekai::network::protocol::kOldest, ansekai::network::protocol::kNewest, state.peer, updating.active ? updating.deadline : 0, updating.rooms,
+                state.signs ? state.stamp : ""};
     }
 
     // The host part of a name like n1.example.com, http://10.0.0.5:4000 or https://[::1]:4000
@@ -365,20 +399,18 @@ namespace
         return std::string(reinterpret_cast<char *>(out), kMacSize);
     }
 
-    // The newest format this server and every member it hears from read, a member that never said reads only the first one
-    int format_of(const State &state)
+    // The format for one member: the second one is signed with the key of this server, a member that said it reads only the first one gets that
+    // A member that never said gets the second one, a build from before it speaks the first one and says so, then it gets that back
+    int format_for(const State &state, const std::string &target)
     {
-        int format = ansekai::network::protocol::kNewest;
+        auto member = state.members.find(target);
 
-        for (const auto &[name, member] : state.members)
+        if (!state.signs || (member != state.members.end() && member->second.newest == 1))
         {
-            if (member.status != Status::Dead)
-            {
-                format = std::min(format, member.newest == 0 ? 1 : member.newest);
-            }
+            return 1;
         }
 
-        return std::max(format, ansekai::network::protocol::kOldest);
+        return std::min(2, ansekai::network::protocol::kNewest);
     }
 
     // Every packet tells who sent it and its own state first, news fills the rest of the room
@@ -395,7 +427,8 @@ namespace
         message["f"] = state.name;
         message["ts"] = now_ms();
 
-        std::size_t size = message.dump().size() + updates.dump().size() + kMacSize + 8;
+        int format = format_for(state, target);
+        std::size_t size = message.dump().size() + updates.dump().size() + kMacSize + 8 + (format >= 2 ? kSignatureSize : 0);
 
         if (news)
         {
@@ -430,21 +463,26 @@ namespace
         message["u"] = std::move(updates);
 
         // The first byte tells the format, it is signed with the rest so nobody on the way can lower it
-        std::string format(1, static_cast<char>(format_of(state)));
+        // The key of gossip keeps strangers out, the signature of the second format tells which member sent it: every member knows the key of gossip
+        std::string head(1, static_cast<char>(format));
         std::string body = message.dump();
-        auto packet = std::make_shared<std::string>(format + mac(state, format + body, state.key) + body);
+        std::string signature = format >= 2 ? ansekai::auth::sign(state.private_key, state.network + head + body) : "";
+        auto packet = std::make_shared<std::string>(head + mac(state, head + signature + body, state.key) + signature + body);
 
         state.socket.send_to(*packet, to, [packet](tsunagi::net::udp::SendResult) {});
     }
 
     // The whole list, split into packets that fit
-    void send_all(State &state, uint16_t port, const Address &to, const char *type)
+    void send_all(State &state, uint16_t port, const Address &to, const std::string &target, const char *type)
     {
         std::vector<json> updates;
 
         for (const auto &[name, member] : state.members)
         {
-            updates.push_back(update_json({name, member.role, member.region, member.port, member.status, member.incarnation}));
+            Update update{name, member.role, member.region, member.port, member.status, member.incarnation};
+
+            update.stamp = member.status == Status::Alive ? member.stamp : "";
+            updates.push_back(update_json(update));
         }
 
         std::size_t index = 0;
@@ -462,7 +500,7 @@ namespace
 
             json message = {{"t", type}, {"x", part}};
 
-            send(state, port, to, std::move(message), "", false);
+            send(state, port, to, std::move(message), target, false);
         } while (index < updates.size());
     }
 
@@ -472,7 +510,7 @@ namespace
 
         for (const auto &[name, member] : state.members)
         {
-            health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest, member.peer, member.update, member.rooms};
+            health[name] = {status_text(member.status), member.last_seen, member.software, member.oldest, member.newest, member.peer, member.update, member.rooms, member.key};
         }
 
         auto updating = ansekai::network::updating::state();
@@ -558,6 +596,39 @@ namespace
         return ansekai::network::certified(json::parse(update.certificate, nullptr, false), update.name, update.role, update.region, state.public_key);
     }
 
+    std::string key_in(const std::string &certificate)
+    {
+        return ansekai::network::certificate_key(json::parse(certificate, nullptr, false));
+    }
+
+    // A certificate replaces the one known only when the main signed it later, and one with a key is never replaced by one without:
+    // an old certificate of a member is still signed, with it someone could speak for that member as if it had no key
+    bool newer_certificate(const std::string &current, const std::string &offered)
+    {
+        json known = json::parse(current, nullptr, false);
+        json next = json::parse(offered, nullptr, false);
+
+        if (!known.is_object() || !known.contains("issued") || !known["issued"].is_number_integer())
+        {
+            return true;
+        }
+
+        return next.is_object() && next.contains("issued") && next["issued"].is_number_integer() && next["issued"].get<int64_t>() >= known["issued"].get<int64_t>() &&
+               (ansekai::network::certificate_key(known).empty() || !ansekai::network::certificate_key(next).empty());
+    }
+
+    void set_certificate(Member &member, const std::string &certificate)
+    {
+        member.certificate = certificate;
+        member.key = key_in(certificate);
+    }
+
+    // Did the member itself sign that it is alive at this incarnation and port, nobody else can raise its incarnation
+    bool stamped(const State &state, const std::string &key, const Update &update)
+    {
+        return !update.stamp.empty() && ansekai::auth::verify_signature(key, stamp_text(state, update.name, update.incarnation, update.port), update.stamp);
+    }
+
     // Take a fact if it is newer than what we know, then pass it on
     // The reporter is the member that sent it, empty when this server saw it itself
     void apply(State &state, const Update &update, const std::string &reporter = "")
@@ -570,10 +641,11 @@ namespace
         if (update.name == state.name)
         {
             // Someone thinks this server is down, a higher incarnation says it isn't
-            if (update.status != Status::Alive && update.incarnation >= state.incarnation)
+            // Only this server raises it: a higher one than it ever said is made up, and the highest number would wrap it around to nothing
+            if (update.status != Status::Alive && update.incarnation == state.incarnation)
             {
-                state.incarnation = update.incarnation + 1;
-                tell(state, {state.name, state.role, state.region, 0, Status::Alive, state.incarnation});
+                state.incarnation++;
+                tell(state, self_update(state, state.port));
             }
 
             return;
@@ -587,6 +659,32 @@ namespace
                                          : (update.role != known->second.role || (!update.region.empty() && update.region != known->second.region)) && !certified(state, update))
         {
             return;
+        }
+
+        // What signs for the member: a newer certificate in the news may carry a new key
+        bool offered = !update.certificate.empty() && certified(state, update) &&
+                       (known == state.members.end() || newer_certificate(known->second.certificate, update.certificate));
+        std::string key = offered ? key_in(update.certificate) : known != state.members.end() ? known->second.key : "";
+
+        if (!reporter.empty())
+        {
+            // A member that isn't known yet comes in alive, from itself or with its stamp, nobody brings in a member that is down
+            if (known == state.members.end() && update.status != Status::Alive)
+            {
+                return;
+            }
+
+            // A member with a key says itself that it is alive, others only pass on what it signed
+            if (!key.empty() && update.status == Status::Alive && !stamped(state, key, update))
+            {
+                return;
+            }
+
+            // Down at an incarnation the member never said is made up, it would hold it down for good
+            if (known != state.members.end() && !known->second.key.empty() && update.status != Status::Alive && update.incarnation > known->second.incarnation)
+            {
+                return;
+            }
         }
 
         // One member alone can't take another down, the others need to hear it from a second one or see it themselves
@@ -607,13 +705,13 @@ namespace
         auto [found, added] = state.members.try_emplace(update.name);
         Member &member = found->second;
 
-        if (!update.certificate.empty() && (added || certified(state, update)))
+        if (!update.certificate.empty() && (added || offered))
         {
-            member.certificate = update.certificate;
+            set_certificate(member, update.certificate);
         }
 
         // Only the member itself tells its build, a newer word of it replaces an older one even when nothing else changed
-        if (update.newest != 0 && (added || update.incarnation >= member.incarnation))
+        if (update.newest != 0 && (reporter.empty() || reporter == update.name) && (added || update.incarnation >= member.incarnation))
         {
             member.software = update.software;
             member.oldest = update.oldest;
@@ -662,9 +760,13 @@ namespace
         if (update.status == Status::Alive)
         {
             member.accusers.clear();
+            member.stamp = update.stamp;
         }
 
-        tell(state, {update.name, update.role, member.region, member.port, update.status, update.incarnation, member.certificate});
+        Update news{update.name, update.role, member.region, member.port, update.status, update.incarnation, member.certificate};
+
+        news.stamp = update.status == Status::Alive ? member.stamp : "";
+        tell(state, news);
 
         if (changed)
         {
@@ -702,6 +804,8 @@ namespace
         state.region = settings->region;
         state.certificate = settings->certificate;
         state.public_key = settings->ticket_public;
+        state.private_key = settings->member_private;
+        state.signs = !state.private_key.empty() && key_in(state.certificate) == settings->member_public;
         state.incarnation = static_cast<uint64_t>(now_ms()); // Higher after every restart, news from before it is older
 
         state.worker.push([&state, port, name = state.name, v6 = state.v6]
@@ -744,12 +848,12 @@ namespace
                         found->second.port = update.port;
                         found->second.status = update.status;
                         found->second.address = address;
-                        found->second.certificate = update.certificate;
+                        set_certificate(found->second, update.certificate);
                     }
 
                     if (address)
                     {
-                        send_all(state, port, *address, "sync");
+                        send_all(state, port, *address, update.name, "sync");
                     }
                 }
 
@@ -824,11 +928,14 @@ namespace
         // A new name only happens while there is nobody to tell
         auto settings = ansekai::site::settings();
 
+        // A certificate with the key of this server came from the main: from now on it signs, the others take its key with the news
         if (settings->region != state.region || settings->node_name != state.name || settings->certificate != state.certificate)
         {
             state.region = settings->region;
             state.name = settings->node_name;
             state.certificate = settings->certificate;
+            state.private_key = settings->member_private;
+            state.signs = !state.private_key.empty() && key_in(state.certificate) == settings->member_public;
             state.incarnation++;
             tell(state, self_update(state, port));
         }
@@ -909,6 +1016,25 @@ namespace
         publish(state);
     }
 
+    // The key that signed a packet: the one this server knows for its sender, or a newer one the certificate of the sender in the packet carries
+    std::string sender_key(const State &state, const std::string &from, const json &message)
+    {
+        auto known = state.members.find(from);
+        std::string certificate = known != state.members.end() ? known->second.certificate : "";
+
+        if (message.contains("u") && message["u"].is_array() && !message["u"].empty())
+        {
+            auto self = parse_update(message["u"][0]);
+
+            if (self && self->name == from && !self->certificate.empty() && certified(state, *self) && newer_certificate(certificate, self->certificate))
+            {
+                return key_in(self->certificate);
+            }
+        }
+
+        return known != state.members.end() ? known->second.key : "";
+    }
+
     void receive(State &state, uint16_t port, const tsunagi::net::udp::Datagram &packet)
     {
         std::string_view data = packet.data.data();
@@ -926,8 +1052,16 @@ namespace
             return;
         }
 
-        std::string_view body = data.substr(1 + kMacSize);
-        std::string signed_part = std::string(data.substr(0, 1)) + std::string(body);
+        std::size_t signature_size = format >= 2 ? kSignatureSize : 0;
+
+        if (data.size() <= 1 + kMacSize + signature_size)
+        {
+            return;
+        }
+
+        std::string_view signature = data.substr(1 + kMacSize, signature_size);
+        std::string_view body = data.substr(1 + kMacSize + signature_size);
+        std::string signed_part = std::string(data.substr(0, 1)) + std::string(signature) + std::string(body);
         auto opens = [&](const std::string &key) { return !key.empty() && CRYPTO_memcmp(mac(state, signed_part, key).data(), data.data() + 1, kMacSize) == 0; };
         auto now = Clock::now();
 
@@ -965,6 +1099,15 @@ namespace
         std::string from = message["f"].get<std::string>();
         uint64_t seq = message.contains("q") && message["q"].is_number_unsigned() ? message["q"].get<uint64_t>() : 0;
 
+        // Every member knows the key of gossip, so the sender is who signed: a member with a key signs every packet with it,
+        // the first format without a signature is only taken from a member that has none yet, a build from before member keys
+        std::string key = sender_key(state, from, message);
+
+        if (format >= 2 ? key.empty() || !ansekai::auth::verify_signature(key, state.network + std::string(data.substr(0, 1)) + std::string(body), signature) : !key.empty())
+        {
+            return;
+        }
+
         for (const char *field : {"u", "x"})
         {
             if (message.contains(field) && message[field].is_array())
@@ -998,7 +1141,7 @@ namespace
             }
             else if (auto relay = state.relays.find(seq); relay != state.relays.end())
             {
-                send(state, port, relay->second.requester, {{"t", "ack"}, {"q", relay->second.seq}}, "", true);
+                send(state, port, relay->second.requester, {{"t", "ack"}, {"q", relay->second.seq}}, relay->second.name, true);
                 state.relays.erase(relay);
             }
         }
@@ -1010,13 +1153,13 @@ namespace
             {
                 uint64_t own = ++state.seq;
 
-                state.relays[own] = {packet.from, seq, Clock::now()};
+                state.relays[own] = {packet.from, from, seq, Clock::now()};
                 send(state, port, *target->second.address, {{"t", "ping"}, {"q", own}}, target->first, true);
             }
         }
         else if (type == "sync")
         {
-            send_all(state, port, packet.from, "synced");
+            send_all(state, port, packet.from, from, "synced");
         }
     }
 } // namespace
@@ -1035,6 +1178,7 @@ void ansekai::network::gossip::run(const Config &config)
     State state{.loop = loop, .socket = socket, .indirect = indirect, .worker = worker, .v6 = config.gossip_address.contains(':')};
 
     state.peer = config.peer_port;
+    state.port = config.gossip_port;
     uint16_t port = config.gossip_port;
 
     socket.on_recv([&state, port](tsunagi::net::udp::RecvResult packet)
@@ -1050,19 +1194,21 @@ void ansekai::network::gossip::run(const Config &config)
     // Trading the whole list now and then heals what a lost packet or a long split left behind
     syncs.every(kSyncPeriod, [&state, port]
     {
-        std::vector<Address> alive;
+        std::vector<std::pair<std::string, Address>> alive;
 
         for (const auto &[name, member] : state.members)
         {
             if (member.status == Status::Alive && member.address)
             {
-                alive.push_back(*member.address);
+                alive.emplace_back(name, *member.address);
             }
         }
 
         if (state.ready && !alive.empty())
         {
-            send_all(state, port, alive[std::uniform_int_distribution<std::size_t>(0, alive.size() - 1)(state.random)], "sync");
+            auto &[name, address] = alive[std::uniform_int_distribution<std::size_t>(0, alive.size() - 1)(state.random)];
+
+            send_all(state, port, address, name, "sync");
         }
     });
 
@@ -1125,6 +1271,29 @@ void ansekai::network::gossip::forget(const std::string &name)
         if (active_state != nullptr)
         {
             active_state->removed.insert(name);
+            active_state->members.erase(name);
+            std::erase_if(active_state->broadcasts, [&name](const Broadcast &broadcast) { return broadcast.update.name == name; });
+            publish(*active_state);
+        }
+    });
+}
+
+/**
+ * Drop a member the main forgot
+ */
+void ansekai::network::gossip::drop(const std::string &name)
+{
+    std::scoped_lock lock(shared_mutex);
+
+    if (active_loop == nullptr)
+    {
+        return;
+    }
+
+    active_loop->post([name]
+    {
+        if (active_state != nullptr)
+        {
             active_state->members.erase(name);
             std::erase_if(active_state->broadcasts, [&name](const Broadcast &broadcast) { return broadcast.update.name == name; });
             publish(*active_state);

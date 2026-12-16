@@ -33,10 +33,17 @@ namespace ansekai::network
     std::string clean_region(const std::string &text);
 
     // A certificate of the main for a member as JSON text: its name, role and region with the time, signed with the private key of tickets
-    std::string certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region);
+    // With the key of the member in it, the public half of the pair the member signs gossip and its calls with
+    std::string certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region, const std::string &key = "");
 
     // Is it a certificate of the main for exactly this member, a member nobody signed is no member
     bool certified(const nlohmann::json &certificate, const std::string &name, const std::string &role, const std::string &region, const std::string &public_key);
+
+    // The key of the member in a certificate that was checked, empty for a member from before member keys
+    std::string certificate_key(const nlohmann::json &certificate);
+
+    // The key a member signs with as far as this server knows, empty while it has none: then it still speaks as members did before
+    std::string member_key(const std::string &name);
 
     // Members talk over HTTPS and are known by their own subdomain for good, like eu-1.example.com
     // An IP or plain HTTP only when .env allows it for a machine of a developer

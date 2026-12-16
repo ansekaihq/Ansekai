@@ -1688,6 +1688,16 @@ void ansekai::rooms::close_here(const std::string &room_id, const std::string &r
 }
 
 /**
+ * Does a room here run for that home
+ */
+bool ansekai::rooms::homed_by(const std::string &room_id, const std::string &home)
+{
+    auto room = host().find(room_id);
+
+    return room && room->remote_room && room->home == home;
+}
+
+/**
  * What the rooms here tell their homes
  */
 std::map<std::string, json> ansekai::rooms::collect_beats()

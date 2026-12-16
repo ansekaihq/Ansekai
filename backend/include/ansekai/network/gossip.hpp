@@ -19,6 +19,7 @@ namespace ansekai::network::gossip
         uint16_t peer = 0;         // Its port for calls of members over TCP and QUIC, 0 until it said so
         int64_t update = 0;        // The deadline of the update it is in, 0 when it isn't updating: it takes no new rooms
         int64_t rooms = 0;         // The rooms it still runs while it updates
+        std::string key = {};      // What it signs with, from its certificate, empty for a member from before member keys
     };
 
     // Watch the members on the current thread, it waits until this server is in a network
@@ -30,6 +31,9 @@ namespace ansekai::network::gossip
 
     // Stop hearing a member the main took out, news about it is ignored from now on
     void forget(const std::string &name);
+
+    // Drop a member the main forgot, its name may join again with a new certificate
+    void drop(const std::string &name);
 
     // The health of every member by name, this server included
     std::map<std::string, Health> health();

@@ -47,9 +47,12 @@ using Clock = std::chrono::steady_clock;
 /**
  * Constants
  */
-constexpr std::string_view kMagic = "AKP1";
+constexpr std::string_view kMagic = "AKP1";       // The hello of a member from before member keys, only the key of gossip
+constexpr std::string_view kSignedMagic = "AKP2"; // Both sides sign with the keys of their members and agree on a key of their own
 constexpr std::size_t kNonceSize = 16;
 constexpr std::size_t kMacSize = 32;
+constexpr std::size_t kExchangeSize = 64;  // An X25519 public key as hex
+constexpr std::size_t kSignatureSize = 128; // Ed25519 as hex
 constexpr std::size_t kMaxFrame = 32 * 1024 * 1024;      // A call carries what an HTTP call would, files of the panel included
 constexpr int64_t kHandshakeLife = 60;                     // Seconds, like a signed call over HTTP
 constexpr std::chrono::seconds kConnectTimeout(3);
@@ -157,6 +160,29 @@ namespace
     std::string welcome_mac(std::string_view key, std::string_view client_nonce, std::string_view server_nonce)
     {
         return ansekai::auth::hmac_sha256_hex(key, "peer-welcome\n" + std::string(client_nonce) + std::string(server_nonce));
+    }
+
+    // What the member that calls signs: who it is, when, and its half of the exchange
+    std::string signed_hello(std::string_view network, std::string_view name, int64_t time, std::string_view nonce, std::string_view exchange)
+    {
+        return "peer-hello-2\n" + std::string(network) + "\n" + std::string(name) + "\n" + std::to_string(time) + "\n" + std::string(nonce) + "\n" + std::string(exchange);
+    }
+
+    // What the member that answers signs: both halves, so nobody in between can put its own in
+    std::string signed_welcome(std::string_view network, std::string_view name, std::string_view client_nonce, std::string_view server_nonce, std::string_view client_exchange,
+                               std::string_view server_exchange)
+    {
+        return "peer-welcome-2\n" + std::string(network) + "\n" + std::string(name) + "\n" + std::string(client_nonce) + std::string(server_nonce) + "\n" +
+               std::string(client_exchange) + "\n" + std::string(server_exchange);
+    }
+
+    // The key a member signs with as gossip knows it, the loop of the server doesn't wait for the database
+    std::string known_key(const std::string &member)
+    {
+        auto health = ansekai::network::gossip::health();
+        auto found = health.find(member);
+
+        return found != health.end() ? found->second.key : "";
     }
 
     // Where a member takes calls of members, the host of its name and the port gossip heard from it
@@ -438,21 +464,30 @@ namespace
 
             ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
 
-            // The hello proves this server knows the key of gossip, the welcome proves the other one does
+            // Both members have keys: each signs its half of an exchange, the key of the connection needs that exchange and the key of gossip,
+            // so a member can't stand in for another or read what two others say, and a stranger has nothing without the key of gossip
+            // A member from before member keys still gets the hello that only proves the key of gossip
             std::string client_nonce = ansekai::auth::random_token(kNonceSize / 2);
             int64_t time = now_seconds();
-            std::string hello(kMagic);
+            std::string other = known_key(member_);
+            bool signs = !settings->member_private.empty() && !other.empty() &&
+                         ansekai::network::certificate_key(nlohmann::json::parse(settings->certificate, nullptr, false)) == settings->member_public;
+            auto exchange = signs ? ansekai::auth::exchange_keys() : ansekai::auth::SigningKeys{};
+            std::string hello(signs ? kSignedMagic : kMagic);
 
             hello.push_back(static_cast<char>(settings->node_name.size()));
             hello += settings->node_name;
             put_u32(hello, static_cast<uint32_t>(time >> 32));
             put_u32(hello, static_cast<uint32_t>(time));
             hello += client_nonce;
-            hello += hello_mac(settings->gossip_key, settings->node_name, time, client_nonce);
+            hello += signs ? exchange.public_key + ansekai::auth::sign(settings->member_private, signed_hello(settings->network_id, settings->node_name, time, client_nonce,
+                                                                                                             exchange.public_key))
+                           : hello_mac(settings->gossip_key, settings->node_name, time, client_nonce);
 
-            std::string welcome(kMagic.size() + kNonceSize + kMacSize * 2, '\0');
+            std::string welcome(kMagic.size() + kNonceSize + (signs ? kExchangeSize + kSignatureSize : kMacSize * 2), '\0');
 
-            if (settings->node_name.size() > 255 || !write_all(fd_, hello) || !read_all(fd_, welcome.data(), welcome.size()) || !welcome.starts_with(kMagic))
+            if (settings->node_name.size() > 255 || !write_all(fd_, hello) || !read_all(fd_, welcome.data(), welcome.size()) ||
+                !welcome.starts_with(signs ? kSignedMagic : kMagic))
             {
                 close();
                 return false;
@@ -460,14 +495,32 @@ namespace
 
             std::string server_nonce = welcome.substr(kMagic.size(), kNonceSize);
 
-            if (!ansekai::auth::same_text(welcome.substr(kMagic.size() + kNonceSize), welcome_mac(settings->gossip_key, client_nonce, server_nonce)))
+            if (signs)
             {
-                close();
-                return false;
-            }
+                std::string server_exchange = welcome.substr(kMagic.size() + kNonceSize, kExchangeSize);
+                std::string secret = ansekai::auth::exchange_secret(exchange.private_key, server_exchange);
 
-            send_key_ = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce);
-            receive_key_ = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
+                if (secret.empty() || !ansekai::auth::verify_signature(other, signed_welcome(settings->network_id, member_, client_nonce, server_nonce, exchange.public_key, server_exchange),
+                                                                       welcome.substr(kMagic.size() + kNonceSize + kExchangeSize)))
+                {
+                    close();
+                    return false;
+                }
+
+                send_key_ = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce + secret);
+                receive_key_ = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce + secret);
+            }
+            else
+            {
+                if (!ansekai::auth::same_text(welcome.substr(kMagic.size() + kNonceSize), welcome_mac(settings->gossip_key, client_nonce, server_nonce)))
+                {
+                    close();
+                    return false;
+                }
+
+                send_key_ = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce);
+                receive_key_ = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
+            }
 
             timeval forever{0, 0};
 
@@ -779,17 +832,18 @@ namespace
             return true;
         }
 
+        bool signs = data.starts_with(kSignedMagic);
         std::size_t name_size = static_cast<uint8_t>(data[kMagic.size()]);
-        std::size_t size = kMagic.size() + 1 + name_size + 8 + kNonceSize + kMacSize * 2;
+        std::size_t size = kMagic.size() + 1 + name_size + 8 + kNonceSize + (signs ? kExchangeSize + kSignatureSize : kMacSize * 2);
+
+        if ((!signs && !data.starts_with(kMagic)) || settings->gossip_key.empty())
+        {
+            return false;
+        }
 
         if (data.size() < size)
         {
             return true;
-        }
-
-        if (!data.starts_with(kMagic) || settings->gossip_key.empty())
-        {
-            return false;
         }
 
         std::size_t position = kMagic.size() + 1;
@@ -803,18 +857,46 @@ namespace
 
         int64_t time = static_cast<int64_t>((static_cast<uint64_t>(high) << 32) | low);
         std::string client_nonce(data.substr(position, kNonceSize));
-        std::string mac(data.substr(position + kNonceSize, kMacSize * 2));
+        std::string server_nonce = ansekai::auth::random_token(kNonceSize / 2);
+        std::string key = known_key(name);
+        std::string welcome;
 
-        if (std::abs(now_seconds() - time) > kHandshakeLife || !ansekai::auth::same_text(mac, hello_mac(settings->gossip_key, name, time, client_nonce)))
+        if (std::abs(now_seconds() - time) > kHandshakeLife)
         {
             return false;
         }
 
-        std::string server_nonce = ansekai::auth::random_token(kNonceSize / 2);
-        std::string welcome = std::string(kMagic) + server_nonce + welcome_mac(settings->gossip_key, client_nonce, server_nonce);
+        // A member with a key signs its hello, the hello of the key of gossip alone would let any member say it is this one
+        if (signs)
+        {
+            std::string client_exchange(data.substr(position + kNonceSize, kExchangeSize));
+            auto exchange = ansekai::auth::exchange_keys();
+            std::string secret = ansekai::auth::exchange_secret(exchange.private_key, client_exchange);
 
-        connection.receive_key = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce);
-        connection.send_key = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
+            if (key.empty() || settings->member_private.empty() || secret.empty() ||
+                !ansekai::auth::verify_signature(key, signed_hello(settings->network_id, name, time, client_nonce, client_exchange),
+                                                 data.substr(position + kNonceSize + kExchangeSize, kSignatureSize)))
+            {
+                return false;
+            }
+
+            welcome = std::string(kSignedMagic) + server_nonce + exchange.public_key +
+                      ansekai::auth::sign(settings->member_private, signed_welcome(settings->network_id, settings->node_name, client_nonce, server_nonce, client_exchange,
+                                                                                    exchange.public_key));
+            connection.receive_key = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce + secret);
+            connection.send_key = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce + secret);
+        }
+        else
+        {
+            if (!key.empty() || !ansekai::auth::same_text(std::string(data.substr(position + kNonceSize, kMacSize * 2)), hello_mac(settings->gossip_key, name, time, client_nonce)))
+            {
+                return false;
+            }
+
+            welcome = std::string(kMagic) + server_nonce + welcome_mac(settings->gossip_key, client_nonce, server_nonce);
+            connection.receive_key = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce);
+            connection.send_key = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
+        }
         connection.pending.erase(0, size);
         connection.ready = true;
 

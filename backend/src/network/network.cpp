@@ -242,9 +242,11 @@ namespace
 
     // Ask the seeds in order until one admits this server, an answer that refuses stops the search because every member would say the same
     std::expected<json, Response> join_through(const std::vector<std::string> &seeds, const Key &key, const std::string &name, const std::string &region,
-                                               uint16_t gossip_port)
+                                               uint16_t gossip_port, const ansekai::auth::SigningKeys &own)
     {
-        std::string request = json{{"key", key_text(key.id, key.secret)}, {"name", name}, {"region", region}, {"gossipPort", gossip_port}, {"protocol", protocol_json()}}.dump();
+        std::string request = json{{"key", key_text(key.id, key.secret)}, {"name", name}, {"region", region}, {"gossipPort", gossip_port}, {"protocol", protocol_json()},
+                                   {"memberKey", own.public_key}}
+                                  .dump();
 
         for (const auto &seed : seeds)
         {
@@ -254,6 +256,7 @@ namespace
             if (status == 200 && answer.is_object() && answer.value("network", "") == key.id && answer.contains("members") && answer["members"].is_array() &&
                 answer.value("gossipKey", "").size() == kGossipKeyBytes * 2 && answer.value("ticketKey", "").size() == kTicketKeySize &&
                 answer.contains("certificate") && ansekai::network::certified(answer["certificate"], name, "node", region, answer.value("ticketKey", "")) &&
+                (ansekai::network::certificate_key(answer["certificate"]) == own.public_key || ansekai::network::certificate_key(answer["certificate"]).empty()) &&
                 answer.value("memberSecret", "").size() == kMemberSecretBytes * 2)
             {
                 return answer;
@@ -286,14 +289,16 @@ namespace
     }
 
     // Keep the network and its members, the setup is done after this
-    bool store_join(Database &database, const Key &key, const std::string &name, const std::string &region, const std::string &language, const json &answer)
+    bool store_join(Database &database, const Key &key, const std::string &name, const std::string &region, const std::string &language, const json &answer,
+                    const ansekai::auth::SigningKeys &own)
     {
         Transaction transaction(database);
 
         auto rows = database.query("UPDATE site_settings SET setup_done = true, role = 'node', language = $1, network_id = $2, network_secret = $3, node_name = $4, "
-                                   "gossip_key = $5, region = $6, ticket_public = $7, certificate = $8, member_secret = $9 WHERE setup_done = false RETURNING id",
+                                   "gossip_key = $5, region = $6, ticket_public = $7, certificate = $8, member_secret = $9, member_private = $10, member_public = $11 "
+                                   "WHERE setup_done = false RETURNING id",
                                    {language, key.id, key.secret, name, answer["gossipKey"].get<std::string>(), region, answer["ticketKey"].get<std::string>(),
-                                    answer["certificate"].dump(), answer["memberSecret"].get<std::string>()});
+                                    answer["certificate"].dump(), answer["memberSecret"].get<std::string>(), own.private_key, own.public_key});
 
         if (rows.empty())
         {
@@ -322,6 +327,15 @@ namespace
         ansekai::site::load(database);
 
         return true;
+    }
+
+    std::string proof_of(const std::string &secret, const std::string &network, const std::string &name, int64_t time);
+    int64_t now_seconds();
+
+    // A public key of Ed25519 as hex, what a member proves it holds
+    bool member_key_text(std::string_view text)
+    {
+        return hex(text, kTicketKeySize);
     }
 
     // A member admits a new one that shows the key, any member can do it so a seed doesn't have to be the main
@@ -394,19 +408,39 @@ namespace
             return error_response(409, "name_removed");
         }
 
-        // The member proves who it is to the main with this secret later, like when the key of gossip changes
-        std::string certificate = ansekai::network::certify(settings->ticket_private, name, "node", region);
-        std::string secret = ansekai::auth::random_token(kMemberSecretBytes);
+        // A build from before member keys sends none, its certificate has none and the others take its word as before
+        std::string member_key = text_field(body, "memberKey");
 
-        // A node that comes back under its old name is the same node, a main can't be taken over by name
+        if (!member_key.empty() && !member_key_text(member_key))
+        {
+            return error_response(400, "invalid_member_key");
+        }
+
+        // A name that is taken is the same node only when it proves it with the secret of that node, the key of the network alone would let
+        // anyone who has it take the place of a member: its certificate, its key and the calls the others make to it
+        auto taken = database.query("SELECT secret FROM network_members WHERE name = $1", {name});
+
+        if (!taken.empty())
+        {
+            int64_t time = body.contains("time") && body["time"].is_number_integer() ? body["time"].get<int64_t>() : 0;
+
+            if (name == settings->node_name || taken.front()[0]->empty() || std::abs(time - now_seconds()) > kMaxProofAge ||
+                !same(text_field(body, "proof"), proof_of(*taken.front()[0], settings->network_id, name, time)))
+            {
+                return error_response(409, "name_taken");
+            }
+        }
+
+        // The member proves who it is to the main with this secret later, like when the key of gossip changes
+        std::string certificate = ansekai::network::certify(settings->ticket_private, name, "node", region, member_key);
+        std::string secret = ansekai::auth::random_token(kMemberSecretBytes);
         uint16_t gossip_port = port_field(body, "gossipPort");
-        auto rows = name == settings->node_name ? ansekai::db::Rows{}
-                                                : database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret) "
-                                                                 "VALUES ($1, 'node', $2::int, $3, $4, $5) "
-                                                                 "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', region = $3, certificate = $4, secret = $5, "
-                                                                 "gossip_port = CASE WHEN $2::int = 0 THEN network_members.gossip_port ELSE $2::int END "
-                                                                 "WHERE network_members.role = 'node' RETURNING name",
-                                                                 {name, std::to_string(gossip_port), region, certificate, secret});
+        auto rows = database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret, member_key) "
+                                   "VALUES ($1, 'node', $2::int, $3, $4, $5, $6) "
+                                   "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', region = $3, certificate = $4, secret = $5, member_key = $6, "
+                                   "gossip_port = CASE WHEN $2::int = 0 THEN network_members.gossip_port ELSE $2::int END "
+                                   "WHERE network_members.role = 'node' RETURNING name",
+                                   {name, std::to_string(gossip_port), region, certificate, secret, member_key});
 
         if (rows.empty())
         {
@@ -471,6 +505,8 @@ namespace
             member["peerPort"] = found != health.end() && found->second.peer != 0 ? json(found->second.peer) : json(nullptr);
             // A member that updates takes no new rooms, its rooms end by the deadline and then it installs
             member["update"] = found != health.end() && found->second.update != 0 ? json{{"deadline", found->second.update}, {"rooms", found->second.rooms}} : json(nullptr);
+            // Signs with a key of its own, a member from before member keys only has the key of gossip until it is updated
+            member["signs"] = !ansekai::network::certificate_key(member["certificate"]).empty();
             member.erase("gossipPort");
             member.erase("certificate");
         }
@@ -612,12 +648,18 @@ namespace
         return names;
     }
 
-    // A new key of gossip and the names that are out, from the main, on a node
-    void take_key(Database &database, const std::string &gossip_key, const json &removed)
+    // A new key of gossip, the key of the network and the names that are out, from the main, on a node
+    // A node keeps the key of the network for its releases, it asks for them with it; empty is a main from before it told it
+    void take_key(Database &database, const std::string &gossip_key, const std::string &network_secret, const json &removed)
     {
         Transaction transaction(database);
 
         database.query("UPDATE site_settings SET gossip_key = $1", {gossip_key});
+
+        if (network_secret.size() == kSecretBytes * 2)
+        {
+            database.query("UPDATE site_settings SET network_secret = $1", {network_secret});
+        }
 
         for (const auto &name : removed)
         {
@@ -649,7 +691,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        take_key(ansekai::db::thread_connection(), text_field(body, "gossipKey"), body["removed"]);
+        take_key(ansekai::db::thread_connection(), text_field(body, "gossipKey"), text_field(body, "networkSecret"), body["removed"]);
 
         return {.body = "{}"};
     }
@@ -679,7 +721,7 @@ namespace
     }
 
     // A member asks the main for the key of gossip, it proves who it is with the secret it got when it joined
-    Response member_key(const Request &request)
+    Response key_for_member(const Request &request)
     {
         auto settings = ansekai::site::settings();
         json body = json::parse(request.body, nullptr, false);
@@ -703,14 +745,49 @@ namespace
             return error_response(403, "removed");
         }
 
-        auto rows = database.query("SELECT secret FROM network_members WHERE name = $1 AND secret <> ''", {name});
+        auto rows = database.query("SELECT secret, role, region, member_key, certificate FROM network_members WHERE name = $1 AND secret <> ''", {name});
 
         if (rows.empty() || std::abs(time - now_seconds()) > kMaxProofAge || !same(text_field(body, "proof"), proof_of(*rows.front()[0], settings->network_id, name, time)))
         {
             return error_response(403, "wrong_proof");
         }
 
-        return {.body = json{{"gossipKey", settings->gossip_key}, {"removed", removed_names(database)}, {"peerTransport", settings->peer_transport}}.dump()};
+        // A member from before member keys makes its pair after the update and tells it here, the secret proves it is that member
+        // A new key replaces the old one the same way. Gossip takes the key from the member itself, once it signs with the certificate it gets here:
+        // the others never wait for signatures of a member that doesn't make them yet
+        std::string member_key = text_field(body, "memberKey");
+        std::string certificate = *rows.front()[4];
+
+        if (member_key_text(member_key) && member_key != *rows.front()[3])
+        {
+            certificate = ansekai::network::certify(settings->ticket_private, name, *rows.front()[1], *rows.front()[2], member_key);
+            database.query("UPDATE network_members SET member_key = $1, certificate = $2 WHERE name = $3", {member_key, certificate, name});
+        }
+
+        return {.body = json{{"gossipKey", settings->gossip_key},
+                             {"networkSecret", settings->network_secret},
+                             {"removed", removed_names(database)},
+                             {"peerTransport", settings->peer_transport},
+                             {"certificate", json::parse(certificate, nullptr, false)}}
+                            .dump()};
+    }
+
+    // Every node gets the keys now, a node that doesn't answer asks for them itself within a minute
+    void push_keys(Database &database)
+    {
+        auto settings = ansekai::site::settings();
+        json push = {{"gossipKey", settings->gossip_key}, {"networkSecret", settings->network_secret}, {"removed", removed_names(database)}};
+
+        for (const auto &row : database.query("SELECT name FROM network_members WHERE role = 'node'"))
+        {
+            auto answer = ansekai::network::homes::call_member(*row[0], "POST", "/api/network/rekey", push.dump(), "application/json",
+                                                               ansekai::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60)));
+
+            if (!answer || answer->status != 200)
+            {
+                std::cerr << *row[0] << " didn't take the new keys now, it asks for them by itself" << std::endl;
+            }
+        }
     }
 
     // The admin takes a member out: its name is never admitted again and everyone else gets a new key of gossip
@@ -775,39 +852,42 @@ namespace
             return error_response(404, "member_not_found");
         }
 
-        std::string gossip_key = ansekai::auth::random_token(kGossipKeyBytes);
+        // The member knew both keys: a new key of gossip keeps it out of gossip and a new key of the network keeps it from joining under another name
+        // Forget leaves the name free, for a server whose disk is gone and that comes back fresh under the same name; its old secret and key are no use then
+        bool forget = body.is_object() && body.contains("forget") && body["forget"].is_boolean() && body["forget"].get<bool>();
 
         {
             Transaction transaction(database);
 
-            database.query("INSERT INTO network_removed (name) VALUES ($1) ON CONFLICT DO NOTHING", {name});
+            if (!forget)
+            {
+                database.query("INSERT INTO network_removed (name) VALUES ($1) ON CONFLICT DO NOTHING", {name});
+            }
+
             database.query("DELETE FROM network_members WHERE name = $1", {name});
-            database.query("UPDATE site_settings SET gossip_key = $1", {gossip_key});
+            database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::auth::random_token(kGossipKeyBytes), ansekai::auth::random_token(kSecretBytes)});
             transaction.commit();
         }
 
         ansekai::site::load(database);
-        ansekai::network::gossip::forget(name);
 
-        json push = {{"gossipKey", gossip_key}, {"removed", removed_names(database)}};
-
-        for (const auto &row : database.query("SELECT name FROM network_members WHERE role = 'node'"))
+        if (forget)
         {
-            auto answer = ansekai::network::homes::call_member(*row[0], "POST", "/api/network/rekey", push.dump(), "application/json",
-                                                               ansekai::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60)));
-
-            if (!answer || answer->status != 200)
-            {
-                std::cerr << *row[0] << " didn't take the new key of gossip now, it asks for it by itself" << std::endl;
-            }
+            ansekai::network::gossip::drop(name);
         }
+        else
+        {
+            ansekai::network::gossip::forget(name);
+        }
+
+        push_keys(database);
 
         auto games = database.query("SELECT count(*) FROM games WHERE home = $1", {name});
 
         return {.body = json{{"removed", name}, {"games", std::stoll(*games.front()[0])}}.dump()};
     }
 
-    // Members that joined stay, only a new member needs the new key
+    // Members that joined stay, only a new member needs the new key; the nodes get it too, they ask for releases with it
     Response admin_rotate(const Request &request)
     {
         if (!ansekai::site::admin_of(request))
@@ -820,6 +900,7 @@ namespace
 
         database.query("UPDATE site_settings SET network_secret = $1", {secret});
         ansekai::site::load(database);
+        push_keys(database);
 
         return {.body = json{{"key", key_text(ansekai::site::settings()->network_id, secret)}}.dump()};
     }
@@ -958,12 +1039,28 @@ std::string ansekai::network::clean_region(const std::string &text)
 /**
  * A certificate of the main for a member
  */
-std::string ansekai::network::certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region)
+std::string ansekai::network::certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region, const std::string &key)
 {
     int64_t issued = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     std::string text = std::string(kCertificatePrefix) + "\n" + name + "\n" + role + "\n" + region + "\n" + std::to_string(issued);
+    json certificate = {{"name", name}, {"role", role}, {"region", region}, {"issued", issued}, {"signature", ansekai::auth::sign(private_key, text)}};
 
-    return json{{"name", name}, {"role", role}, {"region", region}, {"issued", issued}, {"signature", ansekai::auth::sign(private_key, text)}}.dump();
+    // A build from before member keys checks the first signature and passes the key by, the second one ties the key to the same member
+    if (!key.empty())
+    {
+        certificate["key"] = key;
+        certificate["keySignature"] = ansekai::auth::sign(private_key, text + "\n" + key);
+    }
+
+    return certificate.dump();
+}
+
+/**
+ * The key a certificate carries
+ */
+std::string ansekai::network::certificate_key(const json &certificate)
+{
+    return certificate.is_object() && certificate.contains("key") && certificate["key"].is_string() ? certificate["key"].get<std::string>() : "";
 }
 
 /**
@@ -979,7 +1076,39 @@ bool ansekai::network::certified(const json &certificate, const std::string &nam
 
     std::string text = std::string(kCertificatePrefix) + "\n" + name + "\n" + role + "\n" + region + "\n" + std::to_string(certificate["issued"].get<int64_t>());
 
-    return ansekai::auth::verify_signature(public_key, text, certificate.value("signature", ""));
+    if (!ansekai::auth::verify_signature(public_key, text, certificate.value("signature", "")))
+    {
+        return false;
+    }
+
+    // A key nobody signed makes the certificate no certificate, not one without a key
+    if (certificate.contains("key"))
+    {
+        std::string key = certificate_key(certificate);
+
+        return member_key_text(key) && certificate.contains("keySignature") && certificate["keySignature"].is_string() &&
+               ansekai::auth::verify_signature(public_key, text + "\n" + key, certificate["keySignature"].get<std::string>());
+    }
+
+    return true;
+}
+
+/**
+ * The key a member signs with
+ */
+std::string ansekai::network::member_key(const std::string &name)
+{
+    auto health = ansekai::network::gossip::health();
+
+    if (auto found = health.find(name); found != health.end())
+    {
+        return found->second.key;
+    }
+
+    // Gossip hasn't started yet or doesn't know it, the database has what it heard before
+    auto rows = ansekai::db::thread_connection().query("SELECT certificate FROM network_members WHERE name = $1", {name});
+
+    return rows.empty() ? "" : certificate_key(json::parse(*rows.front()[0], nullptr, false));
 }
 
 /**
@@ -1036,14 +1165,16 @@ void ansekai::network::certify_members(Database &database)
 {
     auto settings = ansekai::site::settings();
 
-    for (const auto &row : database.query("SELECT name, role, region, certificate FROM network_members"))
+    for (const auto &row : database.query("SELECT name, role, region, certificate, member_key FROM network_members"))
     {
-        if (certified(json::parse(*row[3], nullptr, false), *row[0], *row[1], *row[2], settings->ticket_public))
+        json known = json::parse(*row[3], nullptr, false);
+
+        if (certified(known, *row[0], *row[1], *row[2], settings->ticket_public) && certificate_key(known) == *row[4])
         {
             continue;
         }
 
-        std::string certificate = certify(settings->ticket_private, *row[0], *row[1], *row[2]);
+        std::string certificate = certify(settings->ticket_private, *row[0], *row[1], *row[2], *row[4]);
 
         database.query("UPDATE network_members SET certificate = $1 WHERE name = $2", {certificate, *row[0]});
 
@@ -1076,7 +1207,10 @@ void ansekai::network::refresh_key(Database &database)
     }
 
     int64_t time = now_seconds();
-    json body = {{"name", settings->node_name}, {"time", time}, {"proof", proof_of(settings->member_secret, settings->network_id, settings->node_name, time)}};
+    json body = {{"name", settings->node_name},
+                 {"time", time},
+                 {"proof", proof_of(settings->member_secret, settings->network_id, settings->node_name, time)},
+                 {"memberKey", settings->member_public}};
     auto [status, text] = post_json(url_of(*main.front()[0]) + "/api/network/key", body.dump());
     json answer = json::parse(text, nullptr, false);
 
@@ -1102,9 +1236,22 @@ void ansekai::network::refresh_key(Database &database)
         }
     }
 
-    if (text_field(answer, "gossipKey") != settings->gossip_key || !removed.empty())
+    std::string network_secret = text_field(answer, "networkSecret");
+
+    if (text_field(answer, "gossipKey") != settings->gossip_key || (!network_secret.empty() && network_secret != settings->network_secret) || !removed.empty())
     {
-        take_key(database, text_field(answer, "gossipKey"), removed);
+        take_key(database, text_field(answer, "gossipKey"), network_secret, removed);
+    }
+
+    // The certificate with the key of this server, gossip carries it to the others from the next round on
+    // It is checked with the region the main signed: a region renamed here that the main doesn't know yet mustn't keep this server from signing
+    if (answer.contains("certificate") && answer["certificate"].is_object() && answer["certificate"].dump() != settings->certificate &&
+        certified(answer["certificate"], settings->node_name, "node", answer["certificate"].value("region", ""), settings->ticket_public) &&
+        certificate_key(answer["certificate"]) == settings->member_public)
+    {
+        database.query("UPDATE site_settings SET certificate = $1", {answer["certificate"].dump()});
+        database.query("UPDATE network_members SET certificate = $1 WHERE name = $2", {answer["certificate"].dump(), settings->node_name});
+        ansekai::site::load(database);
     }
 
     // How members call each other comes from the main too
@@ -1149,6 +1296,19 @@ void ansekai::network::start(Database &database, const Config &config)
             database.query("UPDATE site_settings SET ticket_private = $1, ticket_public = $2", {keys.private_key, keys.public_key});
         }
 
+        // Every member signs with a pair of its own, one from before member keys makes it here and the main signs the public half into its certificate
+        if (settings->member_private.empty())
+        {
+            auto own = ansekai::auth::signing_keys();
+
+            database.query("UPDATE site_settings SET member_private = $1, member_public = $2", {own.private_key, own.public_key});
+        }
+
+        if (settings->role == "main")
+        {
+            database.query("UPDATE network_members SET member_key = (SELECT member_public FROM site_settings) WHERE name = $1", {settings->node_name});
+        }
+
         database.query("UPDATE site_settings SET region = $1 WHERE region = ''", {region.empty() ? kDefaultRegion : region});
         database.query("UPDATE network_members SET gossip_port = $2::int, status = 'alive', region = (SELECT region FROM site_settings) WHERE name = $1",
                        {settings->node_name, std::to_string(config.gossip_port)});
@@ -1190,7 +1350,8 @@ void ansekai::network::start(Database &database, const Config &config)
     }
 
     std::string region = ansekai::network::clean_region(config.region.empty() ? kDefaultRegion : config.region);
-    auto answer = join_through(seeds, *key, name, region, config.gossip_port);
+    auto own = ansekai::auth::signing_keys();
+    auto answer = join_through(seeds, *key, name, region, config.gossip_port, own);
 
     if (!answer)
     {
@@ -1198,7 +1359,7 @@ void ansekai::network::start(Database &database, const Config &config)
         return;
     }
 
-    store_join(database, *key, name, region, settings->language, *answer);
+    store_join(database, *key, name, region, settings->language, *answer, own);
     std::cout << "joined network " << key->id << " as " << name << std::endl;
 }
 
@@ -1216,17 +1377,18 @@ void ansekai::network::create(Database &database, const Config &config, const st
     }
 
     auto keys = ansekai::auth::signing_keys();
+    auto own = ansekai::auth::signing_keys();
 
-    database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4, region = $5, ticket_private = $6, ticket_public = $7 "
-                   "WHERE network_id = ''",
+    database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4, region = $5, ticket_private = $6, ticket_public = $7, "
+                   "member_private = $8, member_public = $9 WHERE network_id = ''",
                    {ansekai::auth::random_token(kIdBytes), ansekai::auth::random_token(kSecretBytes), name, ansekai::auth::random_token(kGossipKeyBytes), chosen,
-                    keys.private_key, keys.public_key});
-    std::string certificate = certify(keys.private_key, name, "main", chosen);
+                    keys.private_key, keys.public_key, own.private_key, own.public_key});
+    std::string certificate = certify(keys.private_key, name, "main", chosen, own.public_key);
 
     database.query("UPDATE site_settings SET certificate = $1", {certificate});
-    database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate) VALUES ($1, 'main', $2::int, $3, $4) "
-                   "ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int, region = $3, certificate = $4",
-                   {name, std::to_string(config.gossip_port), chosen, certificate});
+    database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, member_key) VALUES ($1, 'main', $2::int, $3, $4, $5) "
+                   "ON CONFLICT (name) DO UPDATE SET role = 'main', gossip_port = $2::int, region = $3, certificate = $4, member_key = $5",
+                   {name, std::to_string(config.gossip_port), chosen, certificate, own.public_key});
 
     // Games made before the setup were always here
     database.query("UPDATE games SET home = $1, region = $2 WHERE home = ''", {name, chosen});
@@ -1274,14 +1436,15 @@ Response ansekai::network::setup_node(const json &body, const Config &config)
         return error_response(400, "invalid_region");
     }
 
-    auto answer = join_through(seeds, *key, name, region, config.gossip_port);
+    auto own = ansekai::auth::signing_keys();
+    auto answer = join_through(seeds, *key, name, region, config.gossip_port, own);
 
     if (!answer)
     {
         return answer.error();
     }
 
-    if (!store_join(ansekai::db::thread_connection(), *key, name, region, text_field(body, "language"), *answer))
+    if (!store_join(ansekai::db::thread_connection(), *key, name, region, text_field(body, "language"), *answer, own))
     {
         return error_response(404, "not_found");
     }
@@ -1306,7 +1469,7 @@ bool ansekai::network::is_network_key(std::string_view text)
 void ansekai::network::add_routes(Router &router, const Config &config)
 {
     router.add("POST", "/api/network/join", [&config](const Request &request) { return join(request, config); }, RouteMode::Blocking);
-    router.add("POST", "/api/network/key", [](const Request &request) { return member_key(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/network/key", [](const Request &request) { return key_for_member(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/rekey", [](const Request &request) { return node_rekey(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/remove", [](const Request &request) { return admin_remove(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/update", [](const Request &request) { return admin_update(request); }, RouteMode::Blocking);

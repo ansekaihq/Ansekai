@@ -333,3 +333,52 @@ bool ansekai::auth::verify_signature(std::string_view public_key, std::string_vi
            EVP_DigestVerify(context.get(), reinterpret_cast<const unsigned char *>(bytes->data()), bytes->size(),
                             reinterpret_cast<const unsigned char *>(data.data()), data.size()) == 1;
 }
+
+/**
+ * Make an X25519 pair
+ */
+ansekai::auth::SigningKeys ansekai::auth::exchange_keys()
+{
+    KeyPointer pair(EVP_PKEY_Q_keygen(nullptr, nullptr, "X25519"), EVP_PKEY_free);
+    unsigned char private_key[kEdKeySize];
+    unsigned char public_key[kEdKeySize];
+    std::size_t private_size = kEdKeySize;
+    std::size_t public_size = kEdKeySize;
+
+    if (!pair || EVP_PKEY_get_raw_private_key(pair.get(), private_key, &private_size) != 1 ||
+        EVP_PKEY_get_raw_public_key(pair.get(), public_key, &public_size) != 1)
+    {
+        throw std::runtime_error("exchange key failed");
+    }
+
+    return {to_hex(private_key, private_size), to_hex(public_key, public_size)};
+}
+
+/**
+ * The secret of an exchange
+ */
+std::string ansekai::auth::exchange_secret(std::string_view private_key, std::string_view public_key)
+{
+    auto own = from_hex(private_key);
+    auto other = from_hex(public_key);
+
+    if (!own || !other || own->size() != kEdKeySize || other->size() != kEdKeySize)
+    {
+        return "";
+    }
+
+    KeyPointer mine(EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, nullptr, reinterpret_cast<const unsigned char *>(own->data()), own->size()), EVP_PKEY_free);
+    KeyPointer theirs(EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, nullptr, reinterpret_cast<const unsigned char *>(other->data()), other->size()), EVP_PKEY_free);
+    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(mine ? EVP_PKEY_CTX_new(mine.get(), nullptr) : nullptr, EVP_PKEY_CTX_free);
+    unsigned char secret[kEdKeySize];
+    std::size_t size = sizeof(secret);
+
+    // A key of all zeros or of a small group gives a secret of zeros, OpenSSL refuses it here
+    if (!theirs || !context || EVP_PKEY_derive_init(context.get()) != 1 || EVP_PKEY_derive_set_peer(context.get(), theirs.get()) != 1 ||
+        EVP_PKEY_derive(context.get(), secret, &size) != 1)
+    {
+        return "";
+    }
+
+    return to_hex(secret, size);
+}

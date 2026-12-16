@@ -25,7 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
 from cryptography.hazmat.primitives.hashes import SHA256
@@ -58,11 +58,11 @@ def test_network(admin, path):
 
     # Servers that share no format are told so instead of joining and never understanding each other
     status, body = join({"key": key, "name": "n7.example.com", "protocol": {"software": "9.0.0", "oldest": 5, "newest": 6}})
-    check(status == 426 and body["error"] == "protocol_unsupported" and body["protocol"]["newest"] == 1, "a node of a far newer build can't join")
+    check(status == 426 and body["error"] == "protocol_unsupported" and body["protocol"]["newest"] == 2, "a node of a far newer build can't join")
     status, _, text = call("POST", "/api/network/join", {"key": key, "name": "n7.example.com"}, extra={"X-Ansekai-Protocol": "9"})
     check(status == 426 and json.loads(text)["error"] == "protocol_unsupported", "a call in a format this build doesn't read is refused")
     status, body = network()
-    check(body["format"] == 1 and body["newestFormat"] == 1 and body["members"][0]["software"] == "1.12.2" and body["members"][0]["protocol"] == [1, 1],
+    check(body["format"] == 2 and body["newestFormat"] == 2 and body["members"][0]["software"] == "1.12.2" and body["members"][0]["protocol"] == [1, 2],
           "the network page shows the build and the formats of every member")
 
     # The join carries the keys of the network, a server outside a machine of a developer refuses plain HTTP
@@ -159,10 +159,14 @@ def test_network(admin, path):
             _, _, text = call("GET", "/api/site", base=second_url)
             check(json.loads(text).get("role") == "node", "a node joins from .env")
 
-            # The main hears of it only with gossip, which comes in the next step
+            # The key of the network alone takes no place of a member: a name that is taken needs the secret of that node
             status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url}, base=node_url)
-            kept = sorted(member["name"] for member in json.loads(text)["members"]) if status == 200 else text
-            check(status == 200 and kept == sorted([MAIN_NAME, node_url, second_url]), f"the first node keeps it, got {status} {kept}")
+            check(status == 409 and json.loads(text)["error"] == "name_taken", f"nobody joins under the name of a member, got {status} {text}")
+
+            kept = sorted(main_sql("SELECT name FROM network_members").split("\n"))
+            check(kept == sorted([MAIN_NAME, node_url, second_url]), f"the main admitted it through the first node, got {kept}")
+
+            # The others hear of it only with gossip, which comes in the next step
 
             # Gossip carries it to the main, which never saw it join
             def statuses():
@@ -182,11 +186,20 @@ def test_network(admin, path):
             wait_until(lambda: statuses().get(second_url) == "alive", 10, "the main hears of a node that joined through another one")
             check(statuses() == {MAIN_NAME: "alive", node_url: "alive", second_url: "alive"}, "every member is healthy")
             wait_until(lambda: next(member for member in network()[1]["members"] if member["name"] == second_url)["lastSeen"] > 0, 10, "then pings it itself")
+            test_member_keys(network, node_url, second_url)
 
             # A node that stops answering is suspect, then dead, the others don't vote, they only stop hearing it
             stop_node(second)
             wait_until(lambda: statuses()[second_url] == "dead", 25, "a node that stopped is dead")
             check(statuses()[node_url] == "alive", "the others stay healthy")
+
+            # Only a member itself signs that it is alive, the first node can't keep a dead one alive with a higher incarnation
+            liar = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            alive = {"n": second_url, "r": "node", "g": "Europe", "p": 4125, "s": "alive", "i": int(time.time() * 1000) * 2}
+            liar.sendto(gossip_packet({"t": "sync", "f": node_url, "x": [alive, {**alive, "k": "00" * 64}]}, 2, member_private(NODE_DATABASES[0])), ("127.0.0.1", GOSSIP_PORT))
+            liar.close()
+            time.sleep(2)
+            check(statuses()[second_url] == "dead", "a member can't say that another one is alive")
 
             # It comes back with a higher incarnation and everyone takes it
             second, _ = start_node_again(second, 1)
@@ -201,7 +214,14 @@ def test_network(admin, path):
             new_key = main_sql("SELECT gossip_key FROM site_settings")
             check(new_key != old_key and second_url not in statuses(), "the main has a new key and forgets the node")
             check(node_sql("SELECT gossip_key FROM site_settings") == new_key, "the main hands the new key to the others at once")
-            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url}, extra={"X-Ansekai-Client": "203.0.113.7"})[2])["error"] == "name_removed",
+
+            # It knew the key of the network too, that turns as well: under another name it would be a member again at once
+            outside = {"X-Ansekai-Client": "203.0.113.7"}
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": "http://127.0.0.1:4199"}, extra=outside)[2])["error"] == "wrong_key",
+                  "the key it knew admits nobody")
+            key = network()[1]["key"]
+            check(node_sql("SELECT network_secret FROM site_settings") == key.split(":")[2], "the others get the new key of the network for their releases")
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url}, extra=outside)[2])["error"] == "name_removed",
                   "a node that was taken out can't come back by joining")
 
             def ask_key(name, secret):
@@ -229,8 +249,15 @@ def test_network(admin, path):
         new_key = json.loads(text)["key"]
         check(status == 200 and new_key != key and new_key.split(":")[1] == key.split(":")[1], "the key rotates and the network stays")
         check(join({"key": key, "name": "n9.example.com"})[0] == 403, "the old key is refused")
-        check(join({"key": new_key, "name": "n9.example.com"})[0] == 200, "the new key admits")
-        check(join({"key": new_key, "name": "n9.example.com"})[0] == 200, "a node that comes back under its name is the same node")
+        status, admitted = join({"key": new_key, "name": "n9.example.com"})
+        check(status == 200, "the new key admits")
+
+        # A node that comes back under its name proves it with its secret, the key of the network alone would let anyone take its place
+        check(join({"key": new_key, "name": "n9.example.com"})[1].get("error") == "name_taken", "the key alone takes no name that is taken")
+        now = int(time.time())
+        proof = hmac.new(admitted["memberSecret"].encode(), f"{admitted['network']}\nn9.example.com\n{now}".encode(), hashlib.sha256).hexdigest()
+        check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": "0" * 64})[1].get("error") == "name_taken", "nor a wrong secret")
+        check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": proof})[0] == 200, "a node that comes back with its secret is the same node")
 
         # The home of a game goes down, its pages wait and nothing moves
         stop_node(node)
@@ -620,6 +647,21 @@ end)
     check(sock.status == 101, "the node takes the socket")
     check(say(sock, "hello")["body"]["players"] == [alice_id], "hello on the node")
     check(event(sock, "room.message")["data"] == {"joined": alice_id, "visits": 1}, "the room counts with the data of the game")
+
+    # Only the home of a game lets players into its room on the node, the node itself or any other member gets nothing there
+    node_key = member_private(NODE_DATABASES[0])
+    join_body = {"room": room, "game": game_id, "player": bob_id}
+    check(member_call(node_url, "/api/network/rooms/join", join_body, node_url, node_key)[0] == 404, "a member that isn't the home mints no ticket for a room")
+    check(member_call(node_url, "/api/network/rooms/close", {"room": room, "reason": "taken"}, node_url, node_key)[0] == 404, "nor closes it")
+    status, text = member_call(node_url, "/api/network/rooms/join", join_body, MAIN_NAME, member_private(DATABASE))
+    check(status == 200 and json.loads(text)["ticket"], f"the home does, got {status} {text}")
+
+    # A member reaches the data of a game only while it runs a room of it, a room it ran an hour ago opens nothing anymore
+    main_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at, open, closed_at) "
+             f"VALUES ('{small_game}', 'old', 1, '{node_url}', 'Europe', 20, now(), false, now() - interval '1 hour')")
+    batch = {"writes": [], "reads": [{"module": "realtime", "name": "get", "arguments": ["net/outside"], "room": room}]}
+    check(member_call(BASE, "/api/network/rooms/batch", {**batch, "game": small_game}, node_url, node_key)[0] == 404, "a game the member ran a room of long ago stays closed")
+    check(member_call(BASE, "/api/network/rooms/batch", {**batch, "game": game_id}, node_url, node_key)[0] == 200, "the game of its room is open to it")
     # The node holds the data of alice and sends its changes a moment later, a read on the home doesn't wait for it
     wait_for(lambda: (json.loads(call("POST", "/api/data/get", {"key": "visits"}, extra=alice)[2]).get("entry") or {}).get("value") == 1, "the write reaches the home")
     say(sock, "message", {"hi": 1})
@@ -960,13 +1002,90 @@ def test_quotas(admin, node_url, homes):
     check(call("GET", "/api/network/usage", base=node_url)[0] == 404, "the main doesn't collect usage over HTTP anymore")
 
 
-def gossip_packet(message, packet_format=1):
-    # Signed as a member signs it: the byte of the format, then the key of gossip over the format and the body with its time
+def member_private(database):
+    # The key a member signs with, a test that has it plays a member that was broken into
+    return sql(database, "SELECT member_private FROM site_settings")
+
+
+def signed_by(private, data):
+    return Ed25519PrivateKey.from_private_bytes(bytes.fromhex(private)).sign(data).hex().encode()
+
+
+def gossip_packet(message, packet_format=1, signer=None):
+    # As a member sends it: the byte of the format, the signature of the member in the second one, the key of gossip over all of it
     network_id = main_sql("SELECT network_id FROM site_settings")
     gossip_key = main_sql("SELECT gossip_key FROM site_settings")
     body = json.dumps({**message, "ts": int(time.time() * 1000)}).encode()
     head = bytes([packet_format])
-    return head + hmac.new(gossip_key.encode(), network_id.encode() + head + body, hashlib.sha256).digest()[:16] + body
+    signature = signed_by(signer, network_id.encode() + head + body) if signer else b""
+    return head + hmac.new(gossip_key.encode(), network_id.encode() + head + signature + body, hashlib.sha256).digest()[:16] + signature + body
+
+
+def member_call(base, path, body, member, signer=None):
+    # A call of a member to another: the key of gossip signs it like a build from before member keys, a signer signs it with its key
+    text = json.dumps(body)
+    now = str(int(time.time()))
+    signed = f"{member}\n{now}\n{path}\n{text}".encode()
+    gossip_key = main_sql("SELECT gossip_key FROM site_settings")
+    headers = {"X-Ansekai-Member": member, "X-Ansekai-Member-Time": now, "X-Ansekai-Member-Sign": hmac.new(gossip_key.encode(), signed, hashlib.sha256).hexdigest()}
+
+    if signer:
+        headers["X-Ansekai-Member-Signature"] = signed_by(signer, signed).decode()
+
+    status, _, answer = call("POST", path, body, extra=headers, base=base)
+    return status, answer
+
+
+def test_member_keys(network, node_url, second_url):
+    # Every member signs with a key of its own, the main signed it into its certificate
+    members = network()[1]["members"]
+    check(all(member["signs"] for member in members), f"every member signs with its own key, got {[(member['name'], member['signs']) for member in members]}")
+
+    # The first node is broken into: it has its own key and the key of gossip, yet it can't speak for another member
+    attacker = member_private(NODE_DATABASES[0])
+    pinger = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    pinger.settimeout(1)
+
+    def answered(packet):
+        pinger.sendto(packet, ("127.0.0.1", GOSSIP_PORT))
+
+        try:
+            return pinger.recvfrom(2048)[0][0] == 2
+        except socket.timeout:
+            return False
+
+    try:
+        check(not answered(gossip_packet({"t": "ping", "q": 22, "f": second_url}, 2, attacker)), "a member can't sign gossip for another one")
+        check(not answered(gossip_packet({"t": "ping", "q": 23, "f": second_url})), "nor send it in the first format, that only has the key of gossip")
+        check(answered(gossip_packet({"t": "ping", "q": 21, "f": node_url}, 2, attacker)), "its own ping gets an answer")
+    finally:
+        pinger.close()
+
+    # Calls between members: the key of gossip alone or the key of another member opens nothing
+    beat = {"rooms": [], "ended": []}
+    check(member_call(BASE, "/api/network/rooms/beat", beat, node_url, attacker)[0] == 200, "a member signs its own calls")
+    check(member_call(BASE, "/api/network/rooms/beat", beat, node_url)[0] == 404, "a call with only the key of gossip is no call of a member that has a key")
+    check(member_call(BASE, "/api/network/rooms/beat", beat, second_url, attacker)[0] == 404, "nor one it signed for another member")
+
+    # The connections between members: the hello of the key of gossip alone is only for a member without a key
+    gossip_key = main_sql("SELECT gossip_key FROM site_settings")
+
+    def hello(name):
+        now = int(time.time())
+        nonce = os.urandom(8).hex()
+        mac = hmac.new(gossip_key.encode(), f"peer-hello\n{name}\n{now}\n{nonce}".encode(), hashlib.sha256).hexdigest()
+        connection = socket.create_connection(("127.0.0.1", PEER_PORT), timeout=2)
+
+        try:
+            connection.sendall(b"AKP1" + bytes([len(name)]) + name.encode() + struct.pack(">II", now >> 32, now & 0xFFFFFFFF) + nonce.encode() + mac.encode())
+            return connection.recv(4)
+        except OSError:
+            return b""
+        finally:
+            connection.close()
+
+    check(hello("http://nobody.test") == b"AKP1", "the hello of the key of gossip still opens for a member without a key")
+    check(hello(second_url) == b"", "but not for a member that has one")
 
 
 def test_gossip_attacks(network, node_url):
@@ -1001,7 +1120,7 @@ def test_gossip_attacks(network, node_url):
         ping = gossip_packet({"t": "ping", "q": 7, "f": "http://evil.test"})
         pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
         answer = pinger.recvfrom(2048)[0]
-        check(answer[0] == 1 and json.loads(answer[17:])["t"] == "ack", "a signed ping gets an answer in the first format")
+        check(answer[0] == 2 and json.loads(answer[17 + 128:])["t"] == "ack", "a ping gets an answer the main signed, in the second format")
         pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
 
         try:
@@ -1281,6 +1400,15 @@ def test_rollouts(admin, path):
                   open(f"{node.files.name}/update/take-state.json", "w"))
 
     try:
+        # A fresh machine under the name of the first node of the network tests: a taken name only joins with the secret of its member,
+        # this one starts empty, so the admin forgets the old member first; that leaves the name free, unlike taking it out
+        status, _, text = call("POST", "/api/network/join", {"key": key, "name": node_url}, extra={"X-Ansekai-Client": "203.0.113.7"})
+        check(status == 409 and json.loads(text)["error"] == "name_taken", f"a fresh machine can't take the name of a member, got {status} {text}")
+        gossip_key = main_sql("SELECT gossip_key FROM site_settings")
+        status, _, text = call("POST", "/api/admin/network/remove", {"name": node_url, "forget": True}, cookie=admin, extra={"X-Ansekai-Admin": path})
+        check(status == 200 and main_sql(f"SELECT count(*) FROM network_removed WHERE name = '{node_url}'") == "0", f"the admin forgets the old member, got {status} {text}")
+        check(main_sql("SELECT gossip_key FROM site_settings") != gossip_key, "the keys it knew turn all the same")
+        key = json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["key"]
         check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
               "a node joins")
         wait_for(lambda: any(item["name"] == node_url and item["status"] == "alive"

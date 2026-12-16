@@ -310,7 +310,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState<"saving" | "failed" | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ kind: "remove"; name: string } | { kind: "rotate" } | { kind: "end"; name: string } | null>(null);
+  const [asking, setAsking] = useState<{ kind: "remove" | "forget"; name: string } | { kind: "rotate" } | { kind: "end"; name: string } | null>(null);
 
   // The rooms of a server that updates end sooner, the deadline only moves closer
   async function endUpdate(name: string, deadline: number) {
@@ -331,21 +331,22 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
     }
   }
 
-  // A node taken out never comes back under its name, the others get a new key of gossip that it never sees
-  async function remove(name: string) {
+  // A node taken out never comes back under its name, the others get new keys that it never sees
+  // A forgotten one leaves the same way, but its name stays free for a fresh install
+  async function remove(name: string, forget: boolean) {
     setAsking(null);
 
     try {
       const response = await fetch("/api/admin/network/remove", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, forget }),
       });
       const body = (await response.json().catch(() => null)) as { games?: number } | null;
 
       if (response.ok) {
         setNetwork({ ...network, members: network.members.filter((member) => member.name !== name) });
-        setNote(body?.games ? words.removedGames.replace("{count}", String(body.games)) : words.removed);
+        setNote(forget ? words.forgotten : body?.games ? words.removedGames.replace("{count}", String(body.games)) : words.removed);
       } else {
         setNote(words.failed);
       }
@@ -482,6 +483,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
                   {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
                 </small>
                 {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
+                {!member.signs && <small className={styles.updating}>{words.unsigned}</small>}
                 {member.update && (
                   <small className={styles.updating}>
                     {words.updating
@@ -506,6 +508,11 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
                   </button>
                 )}
                 {member.name !== network.name && (
+                  <button className={styles.removeMember} type="button" onClick={() => setAsking({ kind: "forget", name: member.name })}>
+                    {words.forget}
+                  </button>
+                )}
+                {member.name !== network.name && (
                   <button className={styles.removeMember} type="button" onClick={() => setAsking({ kind: "remove", name: member.name })}>
                     {words.remove}
                   </button>
@@ -520,13 +527,21 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
 
       {asking && (
         <ConfirmDialog
-          title={asking.kind === "remove" ? words.removeTitle : asking.kind === "end" ? words.endNowTitle : words.rotateTitle}
+          title={
+            asking.kind === "remove" ? words.removeTitle : asking.kind === "forget" ? words.forgetTitle : asking.kind === "end" ? words.endNowTitle : words.rotateTitle
+          }
           subject={asking.kind === "rotate" ? undefined : asking.name}
-          text={asking.kind === "remove" ? words.removeText : asking.kind === "end" ? words.endNowText : words.rotateText}
-          action={asking.kind === "remove" ? words.remove : asking.kind === "end" ? words.endNow : words.rotate}
+          text={asking.kind === "remove" ? words.removeText : asking.kind === "forget" ? words.forgetText : asking.kind === "end" ? words.endNowText : words.rotateText}
+          action={asking.kind === "remove" ? words.remove : asking.kind === "forget" ? words.forget : asking.kind === "end" ? words.endNow : words.rotate}
           cancel={words.cancel}
           onClose={() => setAsking(null)}
-          onConfirm={() => void (asking.kind === "remove" ? remove(asking.name) : asking.kind === "end" ? endUpdate(asking.name, Date.now()) : rotate())}
+          onConfirm={() =>
+            void (asking.kind === "remove" || asking.kind === "forget"
+              ? remove(asking.name, asking.kind === "forget")
+              : asking.kind === "end"
+                ? endUpdate(asking.name, Date.now())
+                : rotate())
+          }
         />
       )}
     </>

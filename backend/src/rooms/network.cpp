@@ -50,7 +50,8 @@ using json = nlohmann::json;
  */
 constexpr std::string_view kMemberHeader = "X-Ansekai-Member";
 constexpr std::string_view kTimeHeader = "X-Ansekai-Member-Time";
-constexpr std::string_view kSignHeader = "X-Ansekai-Member-Sign";
+constexpr std::string_view kSignHeader = "X-Ansekai-Member-Sign";            // HMAC with the key of gossip, every member knows it, for builds from before member keys
+constexpr std::string_view kSignatureHeader = "X-Ansekai-Member-Signature";  // Ed25519 with the key of the member, only it can make this one
 constexpr int64_t kSignatureLife = 60; // Seconds a signed call stays good, clocks of servers are close enough for this
 constexpr long kConnectSeconds = 3;
 constexpr std::chrono::milliseconds kRound(250);
@@ -246,8 +247,9 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
-        // A room that ended may still have writes on their way, it only has to be a room of this game on that server
-        if (database.query("SELECT 1 FROM rooms WHERE game_id = $1 AND node = $2 LIMIT 1", {game, *member}).empty())
+        // Only a game with a room on that server now, or one that just ended and may still have writes on their way:
+        // a member that once ran a room of a game doesn't keep the data of that game open for good
+        if (database.query("SELECT 1 FROM rooms WHERE game_id = $1 AND node = $2 AND (open OR closed_at > now() - interval '10 minutes') LIMIT 1", {game, *member}).empty())
         {
             return error_response(404, "room_not_found");
         }
@@ -611,11 +613,19 @@ namespace
         return started ? Response{.status = 201, .body = "{}"} : error_response(400, started.error());
     }
 
+    // Only the home of the game of a room lets players in, adds them or closes it, another member gets nothing here
+    bool from_home(const Request &request, const json &body)
+    {
+        auto member = ansekai::rooms::network::caller(request);
+
+        return member && body.is_object() && ansekai::rooms::homed_by(text_field(body, "room"), *member);
+    }
+
     Response room_join(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!ansekai::rooms::network::caller(request) || !body.is_object())
+        if (!from_home(request, body))
         {
             return error_response(404, "not_found");
         }
@@ -634,7 +644,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!ansekai::rooms::network::caller(request) || !body.is_object())
+        if (!from_home(request, body))
         {
             return error_response(404, "not_found");
         }
@@ -648,7 +658,7 @@ namespace
     {
         json body = json::parse(request.body, nullptr, false);
 
-        if (!ansekai::rooms::network::caller(request) || !body.is_object())
+        if (!from_home(request, body))
         {
             return error_response(404, "not_found");
         }
@@ -706,13 +716,19 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     std::string text = body.dump(-1, ' ', false, json::error_handler_t::replace);
     std::string time = std::to_string(now_seconds());
     std::string sign = ansekai::auth::hmac_sha256_hex(settings->gossip_key, signed_text(settings->node_name, time, path, text));
+    std::string signature = settings->member_private.empty() ? "" : ansekai::auth::sign(settings->member_private, signed_text(settings->node_name, time, path, text));
     std::string url = address(member) + std::string(path);
     std::string answer;
     long status = 0;
+    ansekai::network::peers::Headers headers = {{std::string(kMemberHeader), settings->node_name}, {std::string(kTimeHeader), time}, {std::string(kSignHeader), sign}};
+
+    if (!signature.empty())
+    {
+        headers.emplace_back(kSignatureHeader, signature);
+    }
 
     // The transport of the network first, HTTP when it can't take the call
-    if (auto peer = ansekai::network::peers::call(member, "POST", path, {{std::string(kMemberHeader), settings->node_name}, {std::string(kTimeHeader), time}, {std::string(kSignHeader), sign}},
-                                                  text, "application/json", timeout))
+    if (auto peer = ansekai::network::peers::call(member, "POST", path, headers, text, "application/json", timeout))
     {
         return finish(peer->status, peer->body);
     }
@@ -728,14 +744,15 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     CURL *curl = handle();
     curl_slist *list = curl_slist_append(nullptr, "Content-Type: application/json");
 
-    list = curl_slist_append(list, (std::string(kMemberHeader) + ": " + settings->node_name).c_str());
-    list = curl_slist_append(list, (std::string(kTimeHeader) + ": " + time).c_str());
-    list = curl_slist_append(list, (std::string(kSignHeader) + ": " + sign).c_str());
+    for (const auto &[name, value] : headers)
+    {
+        list = curl_slist_append(list, (name + ": " + value).c_str());
+    }
 
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> sent(list, curl_slist_free_all);
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, sent.get());
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, text.data());
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(text.size()));
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, std::min<long>(kConnectSeconds * 1000, static_cast<long>(left.count())));
@@ -773,6 +790,16 @@ std::optional<std::string> ansekai::rooms::network::caller(const Request &reques
     if (std::abs(now_seconds() - seconds) > kSignatureLife)
     {
         return std::nullopt;
+    }
+
+    // A member with a key signs with it: the key of gossip is known to every member and would let one speak for another
+    // Only a member that has no key yet, a build from before member keys, still signs with the key of gossip
+    std::string key = ansekai::network::member_key(member);
+
+    if (!key.empty())
+    {
+        return ansekai::auth::verify_signature(key, signed_text(member, time, request.path, request.body), request.header(kSignatureHeader)) ? std::optional(member)
+                                                                                                                                             : std::nullopt;
     }
 
     std::string expected = ansekai::auth::hmac_sha256_hex(settings->gossip_key, signed_text(member, time, request.path, request.body));

@@ -139,6 +139,9 @@ namespace ansekai::rooms
     // Close a room of this server by its id, the home asked for it
     void close_here(const std::string &room_id, const std::string &reason);
 
+    // Does a room of this server run for a game of that home, only its home lets players in or closes it
+    bool homed_by(const std::string &room_id, const std::string &home);
+
     // What every room here tells its home since the last time, by the name of the home: players, use, logs and the rooms that ended
     std::map<std::string, nlohmann::json> collect_beats();
 
