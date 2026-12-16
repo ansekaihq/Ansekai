@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Security: a 2D world makes no more pairs of shapes that touch than twice its bodies, like 3D does. Thousands of circles on one spot made millions of contacts in one step that nothing could stop.
 - Security: server code that turned a table holding the same table many times into JSON or into the state of a room copied it again for each time, so thirty lines could ask the server for 2^30 values before any size was checked. The size is now counted while reading and a value stops at its limit, and the writer of the state checks the room left on the Luau stack at each table.
 - Security: a log line with bytes that aren't UTF-8, or one cut at 500 bytes in the middle of a letter, was refused by the database and came back on every flush, and with it the log lines and the usage of every game behind it waited. Such bytes become the sign for them now, and each step of the tick runs on its own so one that fails doesn't stop the others.
 - Security: a ticket the panel got for its file browser also opened the calls the main makes on a node, so its owner could write their own plan and status there or drop a game at once. Those calls now take a ticket signed for that call alone.

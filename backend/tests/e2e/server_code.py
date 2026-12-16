@@ -894,6 +894,26 @@ end, { public = true })
     check("world is full" in mistakes.get("full", "") and mistakes.get("move") == "ok" and "was removed" in mistakes.get("removed", ""), f"a full 2D world, a kinematic move, a removed body, got {mistakes}")
     check("at most 4 worlds" in mistakes.get("worlds", ""), f"2D and 3D worlds share the limit, got {mistakes}")
 
+    # Thousands of circles on one spot would make millions of contacts in one step that nothing can stop, a world keeps twice its bodies
+    install("plugins", "pile", """
+ansekai.rpc("pile", function(ctx, params)
+  local world = ansekai.physics2d.world({ maxBodies = params.n })
+  for _ = 1, params.n do world:addCircle({ radius = 1, position = { x = 0, y = 0 } }) end
+  world:step(1 / 60)
+  return #world:contacts()
+end, { public = true })
+""")
+
+    def pile(count):
+        started = time.time()
+        status, _, text = call("POST", "/api/plugins/call", {"name": "pile", "params": {"n": count}}, extra=key)
+        return status, json.loads(text), time.time() - started
+
+    status, body, _ = pile(100)
+    check(status == 200 and 0 < body["result"] <= 200, f"a hundred circles on one spot touch in two hundred pairs at most, got {status} {body}")
+    status, body, spent = pile(4000)
+    check(spent < 1 and (status == 200 or body["error"] in ("plugin_timeout", "plugin_out_of_memory")), f"four thousand stop at once, took {spent} seconds, got {status} {body}")
+
     # A loop keeps its world between ticks, and its memory counts
     loop = install("loops", "falling", """
 local world = ansekai.physics.world()

@@ -28,6 +28,7 @@ constexpr int kBodyTag = 44;
 constexpr float kMaxSize = 10000.0f; // Meters, like in 3D
 constexpr int kSubSteps = 4; // What Box2D asks for, more is steadier and slower
 constexpr std::size_t kMaxContacts = 1024;
+constexpr int kMinPairs = 64; // Like in 3D, the pairs of shapes that touch in a world are twice its bodies at most
 constexpr double kPi = 3.14159265358979323846;
 
 namespace
@@ -41,9 +42,11 @@ namespace
         b2WorldId id;
         int bodies = 0;
         int max_bodies;
+        int max_pairs;
+        int pairs_left = 0; // New pairs this step may still make
         std::vector<std::pair<b2BodyId, b2BodyId>> last_contacts;
 
-        World(Host &owner, b2WorldId world, int limit) : host(&owner), id(world), max_bodies(limit)
+        World(Host &owner, b2WorldId world, int limit) : host(&owner), id(world), max_bodies(limit), max_pairs(std::max(limit * 2, kMinPairs))
         {
         }
 
@@ -83,6 +86,22 @@ namespace
         static std::once_flag once;
 
         std::call_once(once, [] { b2SetAllocator(allocate_block, ansekai::plugins::physics::release); });
+    }
+
+    // Box2D makes a contact for every two shapes whose boxes overlap, thousands of bodies on one spot are millions of them in one step
+    // that can't be stopped, so past the pairs of the world new ones don't touch until others part, like Jolt does with its limit
+    bool allow_pair(b2ShapeId, b2ShapeId, void *context)
+    {
+        World *world = static_cast<World *>(context);
+
+        if (world->pairs_left <= 0)
+        {
+            return false;
+        }
+
+        world->pairs_left--;
+
+        return true;
     }
 
     Host &host_of(lua_State *state)
@@ -348,7 +367,9 @@ namespace
 
         void *memory = lua_newuserdatataggedwithmetatable(state, sizeof(WorldHandle), kWorldTag);
 
-        new (memory) WorldHandle{std::make_shared<World>(host, id, bodies)};
+        auto *handle = new (memory) WorldHandle{std::make_shared<World>(host, id, bodies)};
+
+        b2World_SetCustomFilterCallback(id, allow_pair, handle->world.get());
 
         return 1;
     }
@@ -451,6 +472,7 @@ namespace
             luaL_errorL(state, "seconds must be more than zero");
         }
 
+        world->pairs_left = world->max_pairs - b2World_GetCounters(world->id).contactCount;
         b2World_Step(world->id, static_cast<float>(std::min(seconds, ansekai::plugins::physics::kMaxStepSeconds)), kSubSteps);
 
         // The events only last until the next step and a removed body would take its shapes along, so they are read now
