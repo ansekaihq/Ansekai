@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.0
 
 - Security: every member of a network signs with a key of its own, the main signs its public half into the certificate of the member. Gossip, the calls between members and the hello of their TCP connections were signed only with the key of gossip, which every member knows, so one member that was broken into could speak for any other: say members are down or keep a dead one alive, mint tickets and close rooms on other servers, and read the data of games. Now a member speaks only for itself, only the home of a game lets players into its rooms on other servers or closes them, and a member reaches the data of a game only while it runs a room of it or did in the last ten minutes. The key of a TCP connection comes from an X25519 exchange both sides sign, with the key of gossip in it. A member without a key, a build from before, still speaks the first format until it is updated, the network page shows which members sign.
 - Security: taking a member out turns the network key too, it could join again under another name with the one it knew, and the nodes get a new network key at once, rotated or after a removal, so their releases don't stop. A name that is taken joins again only with the secret of its member, the network key alone took the place of a member. The admin can forget a member whose disk is gone: it leaves like one taken out, but its name stays free for a fresh install.
