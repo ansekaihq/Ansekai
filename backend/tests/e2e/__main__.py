@@ -101,6 +101,7 @@ PLAN = [
     Step(realtime, realtime.test_realtime),
     Step(usage, usage.test_usage),
     Step(billing, billing.test_billing),
+    Step(billing, billing.test_billing_fixes),
     Step(billing, billing.test_balance),
     Step(billing, billing.test_solo_balance),
     Step(server_code, server_code.test_plugins),
@@ -130,6 +131,8 @@ PLAN = [
     Step(billing, billing.test_plan_ends, needs="admin"),
     Step(billing, billing.test_revenue, needs="admin"),
     Step(billing, billing.test_payment_attacks, needs="admin"),
+    Step(billing, billing.test_trials, needs="admin"),
+    Step(billing, billing.test_prices, needs="admin"),
     Step(metrics, metrics.test_metrics, needs="admin"),  # Before the network tests leave members that new games could go to
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),

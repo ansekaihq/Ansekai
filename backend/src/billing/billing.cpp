@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/billing/money.hpp"
 #include "ansekai/billing/paddle.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
@@ -25,6 +26,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <format>
+#include <iterator>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -76,6 +78,7 @@ namespace
         std::string plan;
         std::string interval; // month or year
         std::string id;
+        std::string again = {}; // The same price without its trial, for an account that had a subscription before; empty when there is none
     };
 
     // A Paddle account of one environment, the sandbox to try and production to sell
@@ -85,8 +88,8 @@ namespace
         std::string client_token;
         std::string webhook_secret;
         std::string usage_product;
-        std::vector<Price> prices;
-        bool configured = false;
+        std::vector<Price> env_prices; // Sold until the admin picks prices on the admin side
+        bool keys = false;             // An API key and a webhook secret, the prices come on top
     };
 
     struct Settings
@@ -186,18 +189,97 @@ namespace
         return id;
     }
 
-    const Price *price_of(const std::string &plan, const std::string &interval)
+    // Prices as they are kept in the settings, an entry that isn't one is left
+    std::vector<Price> prices_from(const json &list)
     {
-        auto found = std::ranges::find_if(account().prices, [&](const Price &price) { return price.plan == plan && price.interval == interval; });
+        std::vector<Price> prices;
 
-        return found == account().prices.end() ? nullptr : &*found;
+        for (const auto &item : list.is_array() ? list : json::array())
+        {
+            Price price{text(item, "plan"), text(item, "interval"), text(item, "id"), text(item, "again")};
+
+            if (!price.plan.empty() && !price.interval.empty() && price.id.starts_with("pri_"))
+            {
+                prices.push_back(std::move(price));
+            }
+        }
+
+        return prices;
     }
 
-    const Price *price_by_id(const std::string &id)
+    json prices_json(const std::vector<Price> &prices)
     {
-        auto found = std::ranges::find(account().prices, id, &Price::id);
+        json list = json::array();
 
-        return found == account().prices.end() ? nullptr : &*found;
+        for (const auto &price : prices)
+        {
+            list.push_back({{"plan", price.plan}, {"interval", price.interval}, {"id", price.id}, {"again", price.again}});
+        }
+
+        return list;
+    }
+
+    // What the admin picked for one environment, null when it picked nothing
+    json picked_prices(const std::string &environment)
+    {
+        json stored = json::parse(ansekai::site::settings()->prices, nullptr, false);
+
+        return stored.is_object() && stored.contains(environment) && stored[environment].is_object() ? stored[environment] : json(nullptr);
+    }
+
+    // The prices an environment sells: those the admin picked, the ones of the env file until then. A copy, the admin can change them meanwhile
+    std::vector<Price> prices_of(const Account &account)
+    {
+        json picked = picked_prices(account.environment);
+        auto sold = picked.is_null() ? std::vector<Price>{} : prices_from(picked.value("sell", json::array()));
+
+        return sold.empty() ? account.env_prices : sold;
+    }
+
+    std::vector<Price> prices()
+    {
+        return prices_of(account());
+    }
+
+    // An environment sells when its keys are there and it has prices
+    bool configured(const Account &account)
+    {
+        return account.keys && !prices_of(account).empty();
+    }
+
+    std::optional<Price> price_of(const std::string &plan, const std::string &interval)
+    {
+        for (auto &price : prices())
+        {
+            if (price.plan == plan && price.interval == interval)
+            {
+                return price;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    // A price a subscription runs on: one sold now, or one sold before that the admin replaced, its subscriptions keep their plan
+    std::optional<Price> price_by_id(const std::string &id)
+    {
+        auto sold = prices();
+        json picked = picked_prices(account().environment);
+
+        if (!picked.is_null())
+        {
+            std::ranges::move(prices_from(picked.value("old", json::array())), std::back_inserter(sold));
+        }
+
+        for (auto &price : sold)
+        {
+            if (price.id == id || (!price.again.empty() && price.again == id))
+            {
+                return price;
+            }
+        }
+
+        return std::nullopt;
     }
 
     std::vector<Price> parse_prices(const std::string &text)
@@ -211,6 +293,7 @@ namespace
             std::string entry = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
             std::size_t first = entry.find(':');
             std::size_t second = first == std::string::npos ? std::string::npos : entry.find(':', first + 1);
+            std::size_t third = second == std::string::npos ? std::string::npos : entry.find(':', second + 1);
 
             start = end == std::string::npos ? text.size() : end + 1;
 
@@ -219,9 +302,12 @@ namespace
                 throw std::runtime_error("ANSEKAI_PADDLE_PRICES takes plan:interval:price_id split by commas, " + entry + " isn't one");
             }
 
-            Price price{entry.substr(0, first), entry.substr(first + 1, second - first - 1), entry.substr(second + 1)};
+            // A fourth part is the same price without the trial, the checkout of an account that had a subscription takes it
+            Price price{entry.substr(0, first), entry.substr(first + 1, second - first - 1), entry.substr(second + 1, third == std::string::npos ? std::string::npos : third - second - 1),
+                        third == std::string::npos ? "" : entry.substr(third + 1)};
 
-            if (!ansekai::auth::choosable_plan(price.plan) || rank(price.plan) <= 0 || (price.interval != "month" && price.interval != "year") || !price.id.starts_with("pri_"))
+            if (!ansekai::auth::choosable_plan(price.plan) || rank(price.plan) <= 0 || (price.interval != "month" && price.interval != "year") || !price.id.starts_with("pri_") ||
+                (!price.again.empty() && !price.again.starts_with("pri_")))
             {
                 throw std::runtime_error("ANSEKAI_PADDLE_PRICES has " + entry + ", a paid plan with month or year and a price id of Paddle is wanted");
             }
@@ -230,6 +316,44 @@ namespace
         }
 
         return prices;
+    }
+
+    json current_offers();
+
+    // Is the free trial of a plan on, the admin turns it off on the admin side; the trial itself and its length are part of the price in Paddle
+    bool trial_on(const std::string &plan)
+    {
+        json trials = json::parse(ansekai::site::settings()->trials, nullptr, false);
+
+        return !trials.is_object() || !trials.contains(plan) || !trials[plan].is_boolean() || trials[plan].get<bool>();
+    }
+
+    // The offers as one account or the landing sees them: no trial for a plan whose trial is off, or for an account that had a subscription
+    json offers_for(bool trial_used)
+    {
+        json offers = current_offers();
+
+        if (offers.is_object())
+        {
+            for (auto &[plan, by_interval] : offers.items())
+            {
+                for (auto &[interval, offer] : by_interval.items())
+                {
+                    if (trial_used || !trial_on(plan))
+                    {
+                        offer["trial"] = nullptr;
+                    }
+                }
+            }
+        }
+
+        return offers;
+    }
+
+    // Did the account have a subscription in this environment before, but the one named: only its first one gets a trial
+    bool had_subscription(Database &database, const std::string &user_id, const std::string &but)
+    {
+        return !database.query("SELECT 1 FROM billing_subscriptions WHERE user_id = $1 AND environment = $2 AND id <> $3 LIMIT 1", {user_id, account().environment, but}).empty();
     }
 
     std::optional<Subscription> running_subscription(Database &database, const std::string &user_id)
@@ -339,20 +463,20 @@ namespace
         std::string status = text(subscription, "status");
         std::string customer = text(subscription, "customer_id");
         std::string updated = text(subscription, "updated_at");
-        const Price *price = nullptr;
+        std::optional<Price> price;
 
         if (subscription.contains("items") && subscription["items"].is_array())
         {
             for (const auto &item : subscription["items"])
             {
-                if (item.is_object() && item.contains("price"))
+                if (item.is_object() && item.contains("price") && !price)
                 {
-                    price = price ? price : price_by_id(text(item["price"], "id"));
+                    price = price_by_id(text(item["price"], "id"));
                 }
             }
         }
 
-        if (id.empty() || status.empty() || customer.empty() || updated.empty() || price == nullptr)
+        if (id.empty() || status.empty() || customer.empty() || updated.empty() || !price)
         {
             std::cerr << "a subscription of Paddle that isn't one of these plans was left: " << (id.empty() ? "no id" : id) << std::endl;
             return std::nullopt;
@@ -422,6 +546,8 @@ namespace
         }
     }
 
+    void end_second_trial(Database &database, const std::string &user_id, const json &subscription);
+
     void take_answer(Database &database, const json &subscription)
     {
         std::vector<std::pair<std::string, std::string>> changed;
@@ -447,6 +573,46 @@ namespace
         }
 
         announce(database, changed);
+
+        if (owner)
+        {
+            end_second_trial(database, *owner, subscription);
+        }
+    }
+
+    // A trial is for the first subscription of an account. A later one that came in its trial, like through a checkout opened by hand with
+    // the price that has one, is activated at once: Paddle charges it now. The answer comes back here as a subscription that is active
+    void end_second_trial(Database &database, const std::string &user_id, const json &subscription)
+    {
+        std::string id = text(subscription, "id");
+        std::optional<Price> price;
+
+        for (const auto &item : subscription.value("items", json::array()))
+        {
+            price = price ? price : price_by_id(text(item.value("price", json::object()), "id"));
+        }
+
+        // A trial of a plan whose trial the admin turned off ends the same way
+        if (text(subscription, "status") != "trialing" || (!had_subscription(database, user_id, id) && (!price || trial_on(price->plan))))
+        {
+            return;
+        }
+
+        auto answer = paddle::call("POST", "/subscriptions/" + id + "/activate");
+
+        if (answer.status / 100 == 2 && answer.body.is_object() && text(answer.body, "status") != "trialing")
+        {
+            take_answer(database, answer.body);
+            return;
+        }
+
+        // A second event of the same subscription may come after it was activated already, only one still in its trial is a problem
+        auto now = paddle::call("GET", "/subscriptions/" + id);
+
+        if (now.status == 200 && text(now.body, "status") == "trialing")
+        {
+            ansekai::site::alerts::tell("A second trial couldn't be ended", "subscription " + id + " of an account that had one before: " + paddle::problem(answer));
+        }
     }
 
     std::string percent_encode(std::string_view text)
@@ -518,7 +684,7 @@ namespace
     struct Choice
     {
         ansekai::auth::User user;
-        const Price *price = nullptr;
+        Price price;
     };
 
     std::variant<Choice, Response> read_choice(const Request &request)
@@ -542,9 +708,9 @@ namespace
             return error_response(401, "not_signed_in");
         }
 
-        const Price *price = price_of(text(body, "plan"), text(body, "interval"));
+        auto price = price_of(text(body, "plan"), text(body, "interval"));
 
-        if (price == nullptr)
+        if (!price)
         {
             return error_response(400, "invalid_plan");
         }
@@ -555,7 +721,7 @@ namespace
             return error_response(400, "terms_required");
         }
 
-        return Choice{*user, price};
+        return Choice{*user, *price};
     }
 
     // The prices of Paddle, read again after a while; the last ones stay while Paddle can't be reached
@@ -570,7 +736,7 @@ namespace
 
         json read = json::object();
 
-        for (const auto &price : account().prices)
+        for (const auto &price : prices())
         {
             auto answer = paddle::call("GET", "/prices/" + price.id);
 
@@ -609,12 +775,12 @@ namespace
 
         json intervals = json::object();
 
-        for (const auto &price : account().prices)
+        for (const auto &price : prices())
         {
             intervals[price.plan].push_back(price.interval);
         }
 
-        return {.body = json{{"enabled", true}, {"intervals", intervals}, {"offers", current_offers()}}.dump()};
+        return {.body = json{{"enabled", true}, {"intervals", intervals}, {"offers", offers_for(false)}}.dump()};
     }
 
     // Where the account stands against its credit and overage limits, and the limit of each game
@@ -1014,7 +1180,7 @@ namespace
         json intervals = json::object();
         json charges = json::array();
 
-        for (const auto &price : account().prices)
+        for (const auto &price : prices())
         {
             intervals[price.plan].push_back(price.interval);
         }
@@ -1028,11 +1194,16 @@ namespace
                                {"refundedCents", std::stoll(*row[5])}, {"fromBalance", *row[6] == "t"}});
         }
 
+        // A trial is for a first subscription, an account that had one sees the prices without it
+        bool trial_used = had_subscription(database, user->id, "");
+        json offers = offers_for(trial_used);
+
         return {.body = json{{"enabled", true},
                              {"environment", account().environment},
                              {"clientToken", account().client_token},
                              {"intervals", intervals},
-                             {"offers", current_offers()},
+                             {"offers", offers},
+                             {"trialUsed", trial_used},
                              {"subscription", subscription ? subscription_json(*subscription) : json(nullptr)},
                              {"charges", charges},
                              {"overage", overage_json(database, user->id)},
@@ -1072,9 +1243,12 @@ namespace
             return error_response(502, "paddle_error");
         }
 
-        ansekai::site::record_acceptance(database, user.id, user.email, "purchase", price->plan + ":" + price->interval, request.peer);
+        ansekai::site::record_acceptance(database, user.id, user.email, "purchase", price.plan + ":" + price.interval, request.peer);
 
-        return {.body = json{{"customerId", *customer}, {"priceId", price->id}, {"userId", user.id}}.dump()};
+        // A trial is for a first subscription, a later one takes the price without it; one opened with the trial anyway is activated by the webhook
+        bool trial = trial_on(price.plan) && !had_subscription(database, user.id, "");
+
+        return {.body = json{{"customerId", *customer}, {"priceId", !trial && !price.again.empty() ? price.again : price.id}, {"userId", user.id}, {"trial", trial}}.dump()};
     }
 
     Response cancel(const Request &request, bool stop)
@@ -1120,7 +1294,10 @@ namespace
 
         take_answer(database, answer.body);
 
-        return {.body = json{{"subscription", subscription_json(*running_subscription(database, user->id))}}.dump()};
+        // Paddle may have ended it at once, then nothing runs anymore
+        auto now = running_subscription(database, user->id);
+
+        return {.body = json{{"subscription", now ? subscription_json(*now) : json(nullptr)}}.dump()};
     }
 
     // A page of Paddle where the customer changes the card and finds the invoices, the links only live a short time
@@ -1277,8 +1454,9 @@ namespace
         const json details = transaction.value("details", json::object());
         int64_t subtotal = amount_of(details.value("totals", json::object()), "subtotal");
 
-        database.query("UPDATE overage_charges SET transaction_id = $1, updated_at = now() WHERE id = (SELECT id FROM overage_charges "
-                       "WHERE subscription_id = $2 AND transaction_id = '' AND status = 'charged' AND cents = $3 ORDER BY id LIMIT 1) "
+        // A charge whose answer never came is the one this transaction is, it is charged
+        database.query("UPDATE overage_charges SET transaction_id = $1, status = 'charged', detail = '', updated_at = now() WHERE id = (SELECT id FROM overage_charges "
+                       "WHERE subscription_id = $2 AND transaction_id = '' AND status IN ('charged', 'unsure') AND cents = $3 ORDER BY status = 'unsure', id LIMIT 1) "
                        "AND NOT EXISTS (SELECT 1 FROM overage_charges WHERE transaction_id = $1)",
                        {text(transaction, "id"), text(transaction, "subscription_id"), std::to_string(subtotal)});
         refund_of(database, text(transaction, "id"));
@@ -1335,7 +1513,7 @@ namespace
 
             // An event of the environment that doesn't run: taken as heard so Paddle doesn't keep failing it, it changes nothing here.
             // A subscription of that environment is asked of Paddle again once it runs, when its period passed without news
-            if (other.configured && paddle::signed_by_paddle(request.header("Paddle-Signature"), request.body, other.webhook_secret, now))
+            if (configured(other) && paddle::signed_by_paddle(request.header("Paddle-Signature"), request.body, other.webhook_secret, now))
             {
                 return {.body = json{{"ignored", other.environment}}.dump()};
             }
@@ -1401,6 +1579,12 @@ namespace
         if (owner)
         {
             refresh_rules(database, *owner);
+        }
+
+        // Only a first subscription keeps the trial of its price, after the event is kept: the call to Paddle may take a while
+        if (owner && type.starts_with("subscription."))
+        {
+            end_second_trial(database, *owner, event["data"]);
         }
 
         for (const auto &[user_id, cents] : paid_topups)
@@ -1538,16 +1722,10 @@ namespace
             return months;
         }
 
-        auto plan = ansekai::auth::find_plan(*rows.front()[0]);
-        // Solo only ever pays from its balance, which its rules already keep it within
-        int64_t limit = plan && plan->id == "solo" ? std::numeric_limits<int32_t>::max() : std::stoll(*rows.front()[1]);
+        std::string current = *rows.front()[0];
+        int64_t account_limit = std::stoll(*rows.front()[1]);
         double multiplier = ansekai::usage::rules_of(database, user_id).multiplier;
         std::map<std::string, int64_t> charged;
-
-        if (!plan || plan->id == ansekai::auth::kUnlimited)
-        {
-            return months;
-        }
 
         for (const auto &row : database.query("SELECT m.key, sum(m.value::bigint) FROM overage_charges c, jsonb_each_text(c.months) m WHERE c.user_id = $1 GROUP BY m.key", {user_id}))
         {
@@ -1556,8 +1734,28 @@ namespace
 
         for (const std::string &month : open_months(database))
         {
+            // Each month against the plan it had: one paid on Live and then moved to Solo keeps the credit of Live
+            auto [from, until] = ansekai::billing::money::month_range(month);
+            std::vector<std::string> had;
+
+            for (const auto &row : database.query("SELECT plan FROM plan_history WHERE user_id = $1 AND since < $3::timestamptz "
+                                                  "AND since >= COALESCE((SELECT max(since) FROM plan_history WHERE user_id = $1 AND since <= $2::timestamptz), '-infinity')",
+                                                  {user_id, from, until}))
+            {
+                had.push_back(*row[0]);
+            }
+
+            auto plan = ansekai::auth::find_plan(ansekai::billing::money::plan_of_month(had, current));
+
+            if (!plan || plan->id == ansekai::auth::kUnlimited)
+            {
+                continue;
+            }
+
+            // Solo only ever pays from its balance, which its rules already keep it within
+            int64_t limit = plan->id == "solo" ? std::numeric_limits<int32_t>::max() : account_limit;
             int64_t used = std::llround(ansekai::usage::month_spend(database, user_id, month, plan->included_runs, multiplier).total * 100.0);
-            int64_t over = std::min(std::max<int64_t>(used - plan->included_cents, 0), limit) - charged[month];
+            int64_t over = ansekai::billing::money::owed_for_month(used, plan->included_cents, limit, charged[month]);
 
             if (over > 0)
             {
@@ -1578,20 +1776,13 @@ namespace
         database.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", {user_id});
 
         auto months = owed(database, user_id);
-        int64_t left = balance_of(database, user_id);
-        std::map<std::string, int64_t> paid;
+        auto paid = ansekai::billing::money::pay_oldest_first(months, balance_of(database, user_id));
         int64_t used = 0;
 
-        for (auto &[month, part] : months)
+        for (const auto &[month, take] : paid)
         {
-            int64_t take = std::min(part, std::max<int64_t>(left - used, 0));
-
-            if (take > 0)
-            {
-                paid[month] = take;
-                part -= take;
-                used += take;
-            }
+            months[month] -= take;
+            used += take;
         }
 
         if (used == 0)
@@ -1644,8 +1835,14 @@ namespace
 
     // Charge what an account owes in one go, the balance pays first; what is left waits for the next week while it is under a dollar
     // Gives the charge that was made for it, empty when there was nothing to charge
+    // The account stays locked until the charge is written: a second call at the same time, like two cancels or a cancel and the week,
+    // waits and then finds the months charged already, nothing is owed twice
     std::optional<int64_t> add_charge(Database &database, const std::string &user_id, const char *reason)
     {
+        Transaction transaction(database);
+
+        database.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", {user_id});
+
         auto months = pay_from_balance(database, user_id, reason);
         int64_t cents = 0;
 
@@ -1656,11 +1853,14 @@ namespace
 
         if (cents < kMinimumCents)
         {
+            transaction.commit();
             return std::nullopt;
         }
 
         auto made = database.query("INSERT INTO overage_charges (user_id, environment, months, cents, reason) VALUES ($1, $2, $3::jsonb, $4, $5) RETURNING id",
                                    {user_id, account().environment, json(months).dump(), std::to_string(cents), reason});
+
+        transaction.commit();
 
         return std::stoll(*made.front()[0]);
     }
@@ -1717,8 +1917,18 @@ namespace
                                         {"unit_price", {{"amount", std::to_string(cents.get<int64_t>())}, {"currency_code", "USD"}}}}}});
         }
 
+        database.query("UPDATE overage_charges SET sent_at = now() WHERE id = $1", {std::to_string(charge_id)});
+
         auto answer = paddle::call("POST", "/subscriptions/" + subscription->id + "/charge", {{"effective_from", "immediately"}, {"items", items}});
-        bool done = answer.status == 200 || answer.status == 201;
+        auto outcome = ansekai::billing::money::charge_outcome(answer.status);
+        bool done = outcome == ansekai::billing::money::Outcome::Charged;
+
+        // No answer may still be a charge: Paddle has no idempotency keys, so it isn't sent again before its transactions show it didn't happen
+        if (outcome == ansekai::billing::money::Outcome::Unknown)
+        {
+            mark("unsure", paddle::problem(answer), subscription->id, true);
+            return false;
+        }
 
         mark(done ? "charged" : "failed", done ? "" : paddle::problem(answer), subscription->id, true);
 
@@ -1884,6 +2094,51 @@ namespace
 
     // Use above the plan is charged every week from when the main first saw the subscription, and once more on the last day before a cancel;
     // a week under a dollar waits for the next one. A charge Paddle refused is tried again, an hour later each time
+    // A charge Paddle didn't answer: its transactions of the subscription tell whether it happened, the webhook may have told it already.
+    // One that is there is charged, one that isn't goes again like a failed one; while Paddle can't be asked it waits
+    void settle_unsure(Database &database)
+    {
+        for (const auto &row : database.query("SELECT id, subscription_id, cents, to_char((sent_at - interval '1 minute') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS') "
+                                              "FROM overage_charges WHERE environment = $1 AND status = 'unsure' AND updated_at <= now() - interval '10 minutes'",
+                                              {account().environment}))
+        {
+            auto listed = paddle::call("GET", "/transactions?subscription_id=" + *row[1] + "&per_page=50");
+
+            if (listed.status != 200 || !listed.body.is_array())
+            {
+                continue;
+            }
+
+            std::string found;
+
+            for (const auto &transaction : listed.body)
+            {
+                const json details = transaction.value("details", json::object());
+                std::string id = text(transaction, "id");
+
+                if (text(transaction, "origin") == "subscription_charge" && text(transaction, "created_at").substr(0, 19) >= *row[3] &&
+                    amount_of(details.value("totals", json::object()), "subtotal") == std::stoll(*row[2]) &&
+                    database.query("SELECT 1 FROM overage_charges WHERE transaction_id = $1", {id}).empty())
+                {
+                    found = id;
+                    break;
+                }
+            }
+
+            if (!found.empty())
+            {
+                database.query("UPDATE overage_charges SET status = 'charged', transaction_id = $2, detail = '', updated_at = now() WHERE id = $1 AND status = 'unsure'",
+                               {*row[0], found});
+            }
+            else
+            {
+                database.query("UPDATE overage_charges SET status = 'failed', detail = 'Paddle never answered and has no transaction of it, it goes again', "
+                               "updated_at = now() - interval '1 hour' * attempts WHERE id = $1 AND status = 'unsure'",
+                               {*row[0]});
+            }
+        }
+    }
+
     void charge_usage(Database &database)
     {
         for (const auto &row : database.query("SELECT s.user_id, w.next_at IS NULL, "
@@ -1917,6 +2172,8 @@ namespace
                                {user_id});
             }
         }
+
+        settle_unsure(database);
 
         for (const auto &row : database.query("SELECT id FROM overage_charges WHERE environment = $1 AND status IN ('waiting', 'failed') AND attempts < $2 "
                                               "AND updated_at <= now() - interval '1 hour' * attempts",
@@ -2150,6 +2407,25 @@ namespace
                             .dump()};
     }
 
+    // Each paid plan that is sold: whether its trial is on, and the trial its prices have in Paddle, null when they have none
+    json trials_json()
+    {
+        json trials = json::object();
+        json offers = current_offers();
+
+        for (const auto &price : prices())
+        {
+            json trial = offers.is_object() ? offers.value(price.plan, json::object()).value(price.interval, json::object()).value("trial", json(nullptr)) : json(nullptr);
+
+            if (!trials.contains(price.plan) || (trials[price.plan]["trial"].is_null() && !trial.is_null()))
+            {
+                trials[price.plan] = {{"on", trial_on(price.plan)}, {"trial", trial}};
+            }
+        }
+
+        return trials;
+    }
+
     Response admin_payments(const Request &request)
     {
         auto admin = ansekai::site::admin_of(request);
@@ -2163,8 +2439,9 @@ namespace
                              {"enabled", ansekai::site::settings()->payments_enabled},
                              {"note", ansekai::site::settings()->payments_note},
                              {"requests", ansekai::site::settings()->plan_requests},
-                             {"sandbox", settings.sandbox.configured},
-                             {"production", settings.production.configured},
+                             {"trials", trials_json()},
+                             {"sandbox", configured(settings.sandbox)},
+                             {"production", configured(settings.production)},
                              {"adminEmail", !admin->email.empty()}}
                             .dump()};
     }
@@ -2185,7 +2462,7 @@ namespace
 
         bool enabled = wanted.get<bool>();
 
-        if (enabled && !account().configured)
+        if (enabled && !configured(account()))
         {
             return error_response(409, "payments_not_configured");
         }
@@ -2242,6 +2519,256 @@ namespace
         return admin_payments(request);
     }
 
+    // The admin turns the trial of plans on or off, like {"studio": false}; a subscription that starts in a trial that is off is charged at once
+    Response set_trials(const Request &request, const json &wanted)
+    {
+        json trials = json::parse(ansekai::site::settings()->trials, nullptr, false);
+
+        if (!wanted.is_object() || wanted.empty())
+        {
+            return error_response(400, "invalid_trials");
+        }
+
+        if (!trials.is_object())
+        {
+            trials = json::object();
+        }
+
+        for (const auto &[plan, on] : wanted.items())
+        {
+            if (!ansekai::auth::choosable_plan(plan) || rank(plan) <= 0 || !on.is_boolean())
+            {
+                return error_response(400, "invalid_trials");
+            }
+
+            trials[plan] = on;
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        database.query("UPDATE site_settings SET trials = $1::jsonb", {trials.dump()});
+        ansekai::site::load(database);
+
+        return admin_payments(request);
+    }
+
+    // The paid plans and both intervals, each place the admin picks a price for
+    std::vector<std::pair<std::string, std::string>> price_places()
+    {
+        std::vector<std::pair<std::string, std::string>> places;
+
+        for (std::string_view plan : {"studio", "live"})
+        {
+            if (ansekai::auth::choosable_plan(plan) && rank(std::string(plan)) > 0)
+            {
+                places.emplace_back(plan, "month");
+                places.emplace_back(plan, "year");
+            }
+        }
+
+        return places;
+    }
+
+    // A price of Paddle as the admin picks it: what it costs, how often and its trial
+    json price_offer(const json &price)
+    {
+        const json unit = price.value("unit_price", json::object());
+        const json cycle = price.value("billing_cycle", json(nullptr));
+        const json trial = price.value("trial_period", json(nullptr));
+        std::string product = text(price.value("product", json::object()), "name");
+        std::string amount = text(unit, "amount");
+
+        return {{"id", text(price, "id")},
+                {"name", product.empty() ? text(price, "description") : product + " · " + text(price, "description")},
+                {"cents", amount.empty() || !std::ranges::all_of(amount, ::isdigit) || amount.size() > 15 ? 0 : std::stoll(amount)},
+                {"currency", text(unit, "currency_code")},
+                {"interval", cycle.is_object() ? text(cycle, "interval") : ""},
+                {"frequency", cycle.is_object() ? cycle.value("frequency", 0) : 0},
+                {"trial", trial.is_object() && trial.value("frequency", 0) > 0 ? json{{"interval", text(trial, "interval")}, {"frequency", trial.value("frequency", 0)}} : json(nullptr)}};
+    }
+
+    // The prices of one environment for the admin: what it sells now, where they come from, and the prices of Paddle it can pick from
+    Response admin_prices(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        std::string environment = request.query_value("environment");
+
+        if (environment != "sandbox" && environment != "production")
+        {
+            return error_response(400, "invalid_environment");
+        }
+
+        const Account &chosen = environment == "production" ? settings.production : settings.sandbox;
+        json places = json::array();
+
+        for (const auto &[plan, interval] : price_places())
+        {
+            json place = {{"plan", plan}, {"interval", interval}, {"id", ""}, {"again", ""}};
+
+            for (const auto &price : prices_of(chosen))
+            {
+                if (price.plan == plan && price.interval == interval)
+                {
+                    place["id"] = price.id;
+                    place["again"] = price.again;
+                }
+            }
+
+            places.push_back(place);
+        }
+
+        json picked = picked_prices(environment);
+        bool from_env = picked.is_null() || prices_from(picked.value("sell", json::array())).empty();
+        json available = json::array();
+
+        // Only an environment with its key can be asked, the admin sees why the list is empty
+        if (!chosen.keys)
+        {
+            return {.body = json{{"environment", environment}, {"fromEnv", from_env}, {"places", places}, {"available", available}, {"keys", false}}.dump()};
+        }
+
+        auto answer = paddle::call_in(environment, "GET", "/prices?status=active&recurring=true&include=product&per_page=200");
+
+        if (answer.status != 200 || !answer.body.is_array())
+        {
+            return {.status = 502, .body = json{{"error", "paddle_error"}, {"message", paddle::problem(answer)}}.dump()};
+        }
+
+        for (const auto &price : answer.body)
+        {
+            json offer = price_offer(price);
+
+            if (offer["frequency"] == 1 && (offer["interval"] == "month" || offer["interval"] == "year"))
+            {
+                available.push_back(offer);
+            }
+        }
+
+        return {.body = json{{"environment", environment}, {"fromEnv", from_env}, {"places", places}, {"available", available}, {"keys", true}}.dump()};
+    }
+
+    // The admin picks the prices an environment sells, like {"environment": "production", "sell": [{"plan", "interval", "id", "again"}]}; a sell of null goes back to the env file.
+    // Each is asked of Paddle first: an active price that renews every month or year, the one without a trial costs the same. The prices replaced stay known,
+    // the subscriptions on them keep their plan. A price is money, so the admin email hears of it like a switch of the environment
+    Response set_prices(const Request &request, const ansekai::auth::User &admin, const json &body)
+    {
+        std::string environment = text(body, "environment");
+
+        if (environment != "sandbox" && environment != "production")
+        {
+            return error_response(400, "invalid_environment");
+        }
+
+        if (admin.email.empty())
+        {
+            return error_response(409, "admin_email_required");
+        }
+
+        const Account &chosen = environment == "production" ? settings.production : settings.sandbox;
+
+        if (!chosen.keys)
+        {
+            return error_response(409, "payments_not_configured");
+        }
+
+        const json &wanted = body["sell"];
+        std::vector<Price> sell;
+
+        if (!wanted.is_null())
+        {
+            if (!wanted.is_array() || wanted.empty())
+            {
+                return error_response(400, "invalid_prices");
+            }
+
+            auto places = price_places();
+
+            for (const auto &item : wanted)
+            {
+                Price price{text(item, "plan"), text(item, "interval"), text(item, "id"), text(item, "again")};
+                bool taken = std::ranges::any_of(sell, [&](const Price &other) { return other.plan == price.plan && other.interval == price.interval; });
+
+                if (!std::ranges::contains(places, std::pair(price.plan, price.interval)) || taken || !price.id.starts_with("pri_") ||
+                    (!price.again.empty() && (!price.again.starts_with("pri_") || price.again == price.id)))
+                {
+                    return error_response(400, "invalid_prices");
+                }
+
+                auto main = paddle::call_in(environment, "GET", "/prices/" + price.id);
+                json offer = main.status == 200 ? price_offer(main.body) : json(nullptr);
+
+                if (main.status != 200 || text(main.body, "status") != "active" || offer["interval"] != price.interval || offer["frequency"] != 1)
+                {
+                    return {.status = 400, .body = json{{"error", "price_not_sold"}, {"price", price.id}}.dump()};
+                }
+
+                if (!price.again.empty())
+                {
+                    auto again = paddle::call_in(environment, "GET", "/prices/" + price.again);
+                    json other = again.status == 200 ? price_offer(again.body) : json(nullptr);
+
+                    if (again.status != 200 || text(again.body, "status") != "active" || other["interval"] != price.interval || other["frequency"] != 1 ||
+                        !other["trial"].is_null() || other["cents"] != offer["cents"] || other["currency"] != offer["currency"])
+                    {
+                        return {.status = 400, .body = json{{"error", "price_not_same"}, {"price", price.again}}.dump()};
+                    }
+                }
+
+                sell.push_back(std::move(price));
+            }
+        }
+
+        // Every price sold before that isn't sold now becomes old, its subscriptions keep coming in
+        json stored = json::parse(ansekai::site::settings()->prices, nullptr, false);
+        json picked = picked_prices(environment);
+        std::vector<Price> old = picked.is_null() ? std::vector<Price>{} : prices_from(picked.value("old", json::array()));
+        auto selling = sell.empty() ? chosen.env_prices : sell;
+
+        std::ranges::move(prices_of(chosen), std::back_inserter(old));
+        std::erase_if(old, [&](const Price &price) { return std::ranges::any_of(selling, [&](const Price &other) { return other.id == price.id && other.again == price.again; }); });
+
+        // One entry for each price, the newest place it had
+        std::vector<Price> kept;
+
+        for (auto it = old.rbegin(); it != old.rend(); ++it)
+        {
+            if (!std::ranges::any_of(kept, [&](const Price &price) { return price.id == it->id && price.again == it->again; }))
+            {
+                kept.push_back(*it);
+            }
+        }
+
+        if (!stored.is_object())
+        {
+            stored = json::object();
+        }
+
+        stored[environment] = {{"sell", prices_json(sell)}, {"old", prices_json(kept)}};
+
+        auto &database = ansekai::db::thread_connection();
+
+        database.query("UPDATE site_settings SET prices = $1::jsonb", {stored.dump()});
+        ansekai::site::load(database);
+
+        {
+            std::scoped_lock lock(offers_mutex);
+            offers_environment.clear();
+        }
+
+        auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+
+        ansekai::mail::send_to_user(database, admin.id, ansekai::mail::templates::kPaymentsChanged,
+                                    {{"prices", environment}, {"time", std::format("{:%Y-%m-%d %H:%M}", now)}, {"address", request.peer}});
+        std::cerr << "the prices of the " << environment << " of Paddle were " << (sell.empty() ? "given back to the env file" : "changed") << " by the admin from " << request.peer
+                  << std::endl;
+
+        return admin_payments(request);
+    }
+
     // Moving payments between the sandbox and production: only an admin with an email does it and that email hears of it,
     // a switch nobody is told about would be the quietest way to take the money of a site
     Response switch_payments(const Request &request)
@@ -2270,6 +2797,16 @@ namespace
             return open_plan_requests(request, body["requests"]);
         }
 
+        if (ansekai::auth::is_json(request) && body.is_object() && body.contains("trials"))
+        {
+            return set_trials(request, body["trials"]);
+        }
+
+        if (ansekai::auth::is_json(request) && body.is_object() && body.contains("sell"))
+        {
+            return set_prices(request, *admin, body);
+        }
+
         std::string environment = text(body, "environment");
 
         if (!ansekai::auth::is_json(request) || (environment != "sandbox" && environment != "production"))
@@ -2282,7 +2819,7 @@ namespace
             return error_response(409, "admin_email_required");
         }
 
-        if (!(environment == "production" ? settings.production : settings.sandbox).configured)
+        if (!configured(environment == "production" ? settings.production : settings.sandbox))
         {
             return error_response(409, "payments_not_configured");
         }
@@ -2350,8 +2887,8 @@ void ansekai::billing::configure(const core::Config &config)
                       << std::endl;
         }
 
-        account.prices = parse_prices(given.prices);
-        account.configured = !given.api_key.empty() && !account.webhook_secret.empty() && !account.prices.empty();
+        account.env_prices = parse_prices(given.prices);
+        account.keys = !given.api_key.empty() && !account.webhook_secret.empty();
 
         return account;
     };
@@ -2371,7 +2908,7 @@ void ansekai::billing::configure(const core::Config &config)
 
 bool ansekai::billing::enabled()
 {
-    return account().configured && ansekai::site::settings()->payments_enabled;
+    return configured(account()) && ansekai::site::settings()->payments_enabled;
 }
 
 void ansekai::billing::refresh_limits(Database &database, const std::string &user_id)
@@ -2526,6 +3063,7 @@ void ansekai::billing::add_routes(Router &router)
     router.add("GET", "/api/billing/spend", spend, RouteMode::Blocking);
     router.add("POST", "/api/billing/paddle", webhook, RouteMode::Blocking);
     router.add("GET", "/api/admin/payments", admin_payments, RouteMode::Blocking);
+    router.add("GET", "/api/admin/payments/prices", admin_prices, RouteMode::Blocking);
     router.add("GET", "/api/admin/revenue", admin_revenue, RouteMode::Blocking);
     router.add("POST", "/api/billing/limit", set_account_limit, RouteMode::Blocking);
     router.add("POST", "/api/billing/game-limit", set_game_limit, RouteMode::Blocking);

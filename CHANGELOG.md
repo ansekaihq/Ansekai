@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Billing: a free trial is for a first subscription. The checkout of an account that had one takes the same price without the trial, when ANSEKAI_PADDLE_*_PRICES names it as a fourth part, and the panel shows no trial to it; a subscription that comes in its trial anyway, like a checkout opened by hand with the price that has one, is activated at once and charged. The rule was only in the panel before.
+- Billing: the admin turns the free trial of each paid plan on or off on the admin side, the length of the trial comes from its price in Paddle. Off, nobody gets it: the prices show none, the checkout takes the price without it and a trial that starts anyway is charged at once.
+- Billing: use above a plan is charged against the plan of its month, the database keeps every plan an account takes. An account that moved from Live to Studio paid for last month as if it had been on Studio.
+- Billing: two charges at the same moment, like two cancels or a cancel and the weekly charge, could both charge the same use: the account stays locked until its charge is written. A charge Paddle didn't answer isn't sent again blindly, Paddle has no idempotency keys: the transactions of the subscription show whether it happened, and only one that didn't goes again.
+- Billing: a cancel that left no running subscription answered by reading one that wasn't there.
+- An account asks only for a plan above the one it has, a Live account could ask for Studio.
+- Billing: the admin picks the prices of Paddle each plan is sold for on the admin side, from the active prices of each environment, instead of writing `pri_` ids in the env file and restarting. The server asks Paddle about each one first: it renews every month or year like its place, and the price without the trial costs the same and has none. The admin email hears of each change. A price that is replaced stays known, its subscriptions keep their plan; the env file still sells until the admin picks.
+
 ## 1.13.0
 
 - Security: every member of a network signs with a key of its own, the main signs its public half into the certificate of the member. Gossip, the calls between members and the hello of their TCP connections were signed only with the key of gossip, which every member knows, so one member that was broken into could speak for any other: say members are down or keep a dead one alive, mint tickets and close rooms on other servers, and read the data of games. Now a member speaks only for itself, only the home of a game lets players into its rooms on other servers or closes them, and a member reaches the data of a game only while it runs a room of it or did in the last ten minutes. The key of a TCP connection comes from an X25519 exchange both sides sign, with the key of gossip in it. A member without a key, a build from before, still speaks the first format until it is updated, the network page shows which members sign.

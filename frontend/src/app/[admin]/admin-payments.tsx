@@ -8,10 +8,23 @@ import { pausedNote } from "@/lib/billing";
 import type { dictionaries } from "@/lib/i18n";
 
 import styles from "./admin.module.css";
+import { AdminPrices } from "./admin-prices";
 
 type Words = (typeof dictionaries)["en"]["admin"];
 
-type Payments = { environment: "sandbox" | "production"; enabled: boolean; note: string; requests: boolean; sandbox: boolean; production: boolean; adminEmail: boolean };
+// Each paid plan that is sold: whether its trial is on, and the trial its prices have in Paddle
+type Trials = Record<string, { on: boolean; trial: { interval: string; frequency: number } | null }>;
+
+type Payments = {
+  environment: "sandbox" | "production";
+  enabled: boolean;
+  note: string;
+  requests: boolean;
+  trials: Trials;
+  sandbox: boolean;
+  production: boolean;
+  adminEmail: boolean;
+};
 
 // Where payments run: the sandbox of Paddle to try, production to sell, or off in both. Only an admin with an email moves them, and the email hears of it
 export function AdminPayments({ words, adminPath }: { words: Words; adminPath: string }) {
@@ -96,6 +109,34 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
     }
   }
 
+  // The trial and its length come from the price in Paddle, the admin only turns it on or off for each plan
+  async function turnTrial(plan: string, on: boolean) {
+    const change = (value: boolean) => (known: Payments | null) => (known ? { ...known, trials: { ...known.trials, [plan]: { ...known.trials[plan], on: value } } } : known);
+
+    setPayments(change(on));
+
+    try {
+      const response = await fetch("/api/admin/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
+        body: JSON.stringify({ trials: { [plan]: on } }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Saving failed with ${response.status}`);
+      }
+    } catch {
+      setPayments(change(!on));
+      setMessage({ text: words.failed, problem: true });
+    }
+  }
+
+  function trialLength(trial: { interval: string; frequency: number }) {
+    const unit = words.trialUnits[trial.interval] ?? [trial.interval, trial.interval];
+
+    return `${trial.frequency} ${unit[trial.frequency === 1 ? 0 : 1]}`;
+  }
+
   if (!payments) {
     return null;
   }
@@ -144,6 +185,22 @@ export function AdminPayments({ words, adminPath }: { words: Words; adminPath: s
       </div>
 
       <SwitchRow label={words.planRequestsSwitch} text={words.planRequestsSwitchText} checked={payments.requests} onChange={(checked) => void openRequests(checked)} />
+
+      {Object.entries(payments.trials ?? {}).map(([plan, { on, trial }]) => {
+        const name = plan.charAt(0).toUpperCase() + plan.slice(1);
+
+        return (
+          <SwitchRow
+            key={plan}
+            label={words.trialSwitch.replace("{plan}", name)}
+            text={trial ? words.trialText.replace("{length}", trialLength(trial)) : words.trialNone.replace("{plan}", name)}
+            checked={on && trial !== null}
+            onChange={(checked) => void turnTrial(plan, checked)}
+          />
+        );
+      })}
+
+      <AdminPrices words={words} adminPath={adminPath} running={payments.environment} onSaved={(body) => setPayments(body as Payments)} />
 
       <label className={styles.field}>
         <span>{words.paymentsNote}</span>

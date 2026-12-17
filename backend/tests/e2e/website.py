@@ -110,7 +110,8 @@ def test_site():
     check(email_code({"ticket": ticket, "code": code})[0] == 200 and me()["email"] == "new@ansekai.test", "the admin moves to a new email")
 
     status, body = payments()
-    check(status == 200 and body == {"environment": "sandbox", "enabled": True, "note": "", "requests": False, "sandbox": True, "production": True, "adminEmail": True}, f"the admin sees where payments run, got {body}")
+    check(status == 200 and body == {"environment": "sandbox", "enabled": True, "note": "", "requests": False, "sandbox": True, "production": True, "adminEmail": True,
+                                  "trials": {"studio": {"on": True, "trial": {"interval": "day", "frequency": 14}}, "live": {"on": True, "trial": None}}}, f"the admin sees where payments run, got {body}")
     check(payments("moon")[0] == 400 and call("GET", "/api/admin/payments", cookie=admin)[0] == 404, "a known environment, on the admin side only")
 
     # A subscription of the sandbox gives no plan in production, back in the sandbox it does again

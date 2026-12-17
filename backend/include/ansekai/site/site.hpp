@@ -47,6 +47,8 @@ namespace ansekai::site
         std::string payments_note = "";       // What the checkout says while payments are off, empty keeps the text of the panel
         bool plan_requests = false;           // Accounts may ask the admin for a plan with a form, with payments on or off
         std::string alerts = "{}";            // JSON: email, telegramToken, telegramChat, discordWebhook
+        std::string trials = "{}";            // JSON: a paid plan and whether its free trial is on, a plan that isn't named has it on
+        std::string prices = "{}";            // JSON: the prices of Paddle each environment sells as the admin picked them, empty keeps those of the env file
     };
 
     // Read the settings from the database, it runs at start and after every change

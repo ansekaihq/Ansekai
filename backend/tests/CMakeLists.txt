@@ -12,6 +12,7 @@ ansekai_add_test(limits_test limits_test.cpp)
 ansekai_add_test(tokens_test tokens_test.cpp)
 ansekai_add_test(realtime_test realtime_test.cpp)
 ansekai_add_test(rooms_test rooms_test.cpp)
+ansekai_add_test(billing_test billing_test.cpp)
 
 # Needs a local PostgreSQL that trusts the postgres user
 find_package(Python3 COMPONENTS Interpreter REQUIRED)

@@ -18,10 +18,22 @@ WEBHOOK_SECRET = "pdl_ntfset_test_secret"
 PRICES = {("studio", "month"): "pri_studio_month", ("studio", "year"): "pri_studio_year", ("live", "month"): "pri_live_month", ("live", "year"): "pri_live_year"}
 # What Paddle sells them for, Studio a month comes with two free weeks
 AMOUNTS = {"pri_studio_month": "4900", "pri_studio_year": "49000", "pri_live_month": "29900", "pri_live_year": "299000"}
+# Prices the admin can pick from on the admin side: a cheaper Studio with its twin without the trial, one archived and one that doesn't renew
+OTHER_PRICES = {"pri_studio_month_again": ("4900", "month", "active"), "pri_studio_month_new": ("3900", "month", "active"), "pri_studio_month_new_again": ("3900", "month", "active"),
+                "pri_studio_archived": ("4900", "month", "archived"), "pri_studio_once": ("4900", None, "active")}
+
+
+def paddle_price(price):
+    amount, interval, status = OTHER_PRICES[price] if price in OTHER_PRICES else (AMOUNTS[price], "year" if "year" in price else "month", "active")
+    trial = {"interval": "day", "frequency": 14} if price in ("pri_studio_month", "pri_studio_month_new") else None
+    cycle = {"interval": interval, "frequency": 1} if interval else None
+    return {"id": price, "description": price, "status": status, "unit_price": {"amount": amount, "currency_code": "USD"}, "trial_period": trial, "billing_cycle": cycle,
+            "product": {"name": "Studio" if "studio" in price else "Live"}}
 USAGE_PRODUCT = "pro_usage"
 
 # What the server asked the Paddle of the tests, the tests read it back
-paddle = {"customers": {}, "transactions": [], "subscriptions": {}, "patches": [], "charges": [], "portals": [], "notifications": [], "replays": [], "calls": []}
+paddle = {"customers": {}, "transactions": [], "subscriptions": {}, "patches": [], "charges": [], "portals": [], "notifications": [], "replays": [], "calls": [],
+          "charge_answer": "ok", "charged": []}
 KEYS = ("Bearer pdl_sdbx_apikey_test", "Bearer pdl_live_apikey_test")
 ids = itertools.count(1)
 
@@ -33,7 +45,8 @@ def environment():
         "ANSEKAI_PADDLE_API_KEY": "pdl_sdbx_apikey_test",
         "ANSEKAI_PADDLE_WEBHOOK_SECRET": WEBHOOK_SECRET,
         "ANSEKAI_PADDLE_CLIENT_TOKEN": "test_client_token",
-        "ANSEKAI_PADDLE_PRICES": ",".join(f"{plan}:{interval}:{price}" for (plan, interval), price in PRICES.items()),
+        # Studio by the month has a trial and the same price without it, for an account that had a subscription before
+        "ANSEKAI_PADDLE_PRICES": ",".join(f"{plan}:{interval}:{price}" + (":pri_studio_month_again" if price == "pri_studio_month" else "") for (plan, interval), price in PRICES.items()),
         "ANSEKAI_PADDLE_USAGE_PRODUCT": USAGE_PRODUCT,
         # Production has its own account, the admin switches to it on the admin side
         "ANSEKAI_PADDLE_PRODUCTION_API_KEY": "pdl_live_apikey_test",
@@ -97,10 +110,17 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
             wanted = urllib.parse.parse_qs(url.query).get("status", [""])[0]
             return self.answer(200, [notification for notification in paddle["notifications"] if notification["status"] == wanted])
 
-        if url.path.startswith("/prices/") and url.path.split("/")[2] in AMOUNTS:
-            price = url.path.split("/")[2]
-            trial = {"interval": "day", "frequency": 14} if price == "pri_studio_month" else None
-            return self.answer(200, {"id": price, "unit_price": {"amount": AMOUNTS[price], "currency_code": "USD"}, "trial_period": trial})
+        # The transactions of one-time charges of a subscription, a charge whose answer was lost is among them
+        if url.path == "/transactions":
+            wanted = urllib.parse.parse_qs(url.query).get("subscription_id", [""])[0]
+            return self.answer(200, [transaction for transaction in paddle["charged"] if transaction["subscription_id"] == wanted])
+
+        if url.path.startswith("/prices/") and (url.path.split("/")[2] in AMOUNTS or url.path.split("/")[2] in OTHER_PRICES):
+            return self.answer(200, paddle_price(url.path.split("/")[2]))
+
+        if url.path == "/prices":
+            wanted = urllib.parse.parse_qs(url.query).get("status", [""])[0]
+            return self.answer(200, [paddle_price(price) for price in [*AMOUNTS, *OTHER_PRICES] if paddle_price(price)["status"] == wanted])
 
         self.answer(404, {"type": "request_error", "code": "not_found", "detail": "nothing here"})
 
@@ -144,7 +164,24 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
         if path.startswith("/subscriptions/") and path.endswith("/charge"):
             paddle["calls"].append(("charge", path.split("/")[2]))
             paddle["charges"].append({"subscription": path.split("/")[2], **body})
+
+            # lost: Paddle charged and the answer never came, broken: Paddle failed before it charged
+            if paddle["charge_answer"] != "broken":
+                cents = sum(int(item["price"]["unit_price"]["amount"]) for item in body["items"])
+                paddle["charged"].append({"id": f"txn_{next(ids):026d}", "origin": "subscription_charge", "subscription_id": path.split("/")[2],
+                                          "created_at": stamp(), "details": {"totals": {"subtotal": str(cents)}}})
+
+            if paddle["charge_answer"] in ("lost", "broken"):
+                return self.answer(502, {"type": "api_error", "code": "internal_error", "detail": "the answer got lost"})
+
             return self.answer(200, paddle["subscriptions"][path.split("/")[2]])
+
+        # Ending a trial now charges the subscription and makes it active
+        if path.startswith("/subscriptions/") and path.endswith("/activate"):
+            paddle["calls"].append(("activate", path.split("/")[2]))
+            sub = paddle["subscriptions"][path.split("/")[2]]
+            sub.update(status="active", updated_at=stamp())
+            return self.answer(200, sub)
 
         if path.startswith("/customers/") and path.endswith("/portal-sessions"):
             paddle["portals"].append({"customer": path.split("/")[2], **body})
@@ -690,3 +727,193 @@ def test_payment_attacks(admin, path):
     # Many top-ups in a row are many transactions in Paddle: an account can't flood it
     statuses = [billing(attacker, "/topup", {"cents": 500, "acceptTerms": True})[0] for _ in range(30)]
     check(429 in statuses, f"30 top-ups in a row are held back, got {statuses}")
+
+
+def test_billing_fixes():
+    def billing(cookie, path="", body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + path, body, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def subscribe(cookie, sub_id, plan="studio", status="active", price=None):
+        customer = billing(cookie, "/checkout", {"plan": plan, "interval": "month", "acceptTerms": True})[1]["customerId"]
+        paddle["subscriptions"][sub_id] = subscription(sub_id, customer, price or f"pri_{plan}_month", status=status)
+        check(send_event("subscription.created", paddle["subscriptions"][sub_id]) == 200, f"{sub_id} is placed")
+        return customer
+
+    def runs(game, count, months_back=0):
+        main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '{months_back} month')::date, {count}) "
+                 f"ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
+
+    def charges(user_id):
+        return main_sql(f"SELECT count(*) FROM overage_charges WHERE user_id = '{user_id}' AND transaction_id NOT LIKE 'balance:%'")
+
+    def me(cookie):
+        return json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["id"]
+
+    # A trial is for the first subscription: the next checkout takes the price without it, and one opened by hand with the trial is activated at once
+    trier = new_account("billing.trier@example.com")
+    status, first = billing(trier, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})
+    check(status == 200 and first["priceId"] == "pri_studio_month" and first["trial"] is True, f"a first checkout has the trial, got {first}")
+    subscribe(trier, "sub_trial_one", status="trialing")
+    check(("activate", "sub_trial_one") not in paddle["calls"], "a first trial runs")
+    send_event("subscription.canceled", dict(paddle["subscriptions"]["sub_trial_one"], status="canceled", current_billing_period=None, updated_at=stamp()))
+    status, again = billing(trier, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})
+    check(status == 200 and again["priceId"] == "pri_studio_month_again" and again["trial"] is False, f"a second checkout takes the price without the trial, got {again}")
+    check(billing(trier)[1]["offers"]["studio"]["month"]["trial"] is None, "and the panel shows no trial to it")
+    subscribe(trier, "sub_trial_two", status="trialing")
+    wait_until(lambda: ("activate", "sub_trial_two") in paddle["calls"], "a second trial opened with the price that has one is ended at once")
+    wait_until(lambda: main_sql("SELECT status FROM billing_subscriptions WHERE id = 'sub_trial_two'") == "active", "and the subscription is active")
+
+    # Two cancels at the same moment charge the use above the plan once
+    racer = new_account("billing.racer@example.com")
+    race_game = json.loads(create_game(racer, "Race Game")[2])["game"]["id"]
+    subscribe(racer, "sub_race")
+    racer_id = me(racer)
+    main_sql(f"UPDATE overage_weeks SET next_at = now() + interval '1 hour' WHERE user_id = '{racer_id}'")
+    main_sql(f"INSERT INTO overage_weeks (user_id, next_at) VALUES ('{racer_id}', now() + interval '1 hour') ON CONFLICT (user_id) DO UPDATE SET next_at = EXCLUDED.next_at")
+    check(billing(racer, "/limit", {"cents": 100000})[0] == 200 and billing(racer, "/game-limit", {"gameId": race_game, "cents": 100000})[0] == 200, "the racer allows use above its plan")
+    runs(race_game, 160000000)
+    answers = []
+    racers = [threading.Thread(target=lambda: answers.append(billing(racer, "/cancel", {})[0])) for _ in range(4)]
+
+    for thread in racers:
+        thread.start()
+
+    for thread in racers:
+        thread.join()
+
+    check(charges(racer_id) == "1" and sum(1 for call_ in paddle["calls"] if call_ == ("charge", "sub_race")) == 1, f"one charge for four cancels, got {charges(racer_id)} and {answers}")
+
+    # A month is charged against the plan it had: Live last month, Studio now, the use of last month fit in the credit of Live
+    mover = new_account("billing.mover@example.com")
+    move_game = json.loads(create_game(mover, "Move Game")[2])["game"]["id"]
+    subscribe(mover, "sub_mover")
+    mover_id = me(mover)
+    check(billing(mover, "/limit", {"cents": 100000})[0] == 200 and billing(mover, "/game-limit", {"gameId": move_game, "cents": 100000})[0] == 200, "the mover allows use above its plan")
+    main_sql(f"INSERT INTO plan_history (user_id, plan, since) VALUES ('{mover_id}', 'live', date_trunc('month', now() AT TIME ZONE 'UTC') - interval '20 days')")
+    # 200 million runs: 38 dollars on Studio, 18 above its credit; 20 dollars on Live, inside its credit of 75
+    runs(move_game, 200000000, months_back=1)
+    time.sleep(9)
+    check(charges(mover_id) == "0", f"last month fit in the plan it had then, got {charges(mover_id)} charges")
+    check(main_sql(f"SELECT plan FROM plan_history WHERE user_id = '{mover_id}' ORDER BY since DESC LIMIT 1") == "studio", "the database keeps every plan an account takes")
+
+    # A charge whose answer got lost isn't sent again: the transactions of Paddle show it happened
+    lost = new_account("billing.lostcharge@example.com")
+    lost_game = json.loads(create_game(lost, "Lost Game")[2])["game"]["id"]
+    subscribe(lost, "sub_lostcharge")
+    lost_id = me(lost)
+    check(billing(lost, "/limit", {"cents": 100000})[0] == 200 and billing(lost, "/game-limit", {"gameId": lost_game, "cents": 100000})[0] == 200, "the account allows use above its plan")
+    paddle["charge_answer"] = "lost"
+    runs(lost_game, 160000000)
+
+    try:
+        wait_until(lambda: main_sql(f"SELECT status FROM overage_charges WHERE user_id = '{lost_id}'") == "unsure", "a charge without an answer is unsure")
+        time.sleep(5)
+        check(sum(1 for call_ in paddle["calls"] if call_ == ("charge", "sub_lostcharge")) == 1, "and it isn't sent again blindly")
+        main_sql(f"UPDATE overage_charges SET updated_at = now() - interval '11 minutes' WHERE user_id = '{lost_id}'")
+        wait_until(lambda: main_sql(f"SELECT status FROM overage_charges WHERE user_id = '{lost_id}'") == "charged", "Paddle shows the charge, it is charged")
+        check(main_sql(f"SELECT transaction_id FROM overage_charges WHERE user_id = '{lost_id}'").startswith("txn_")
+              and sum(1 for call_ in paddle["calls"] if call_ == ("charge", "sub_lostcharge")) == 1, "with its transaction, and Paddle charged once")
+
+        # One that Paddle broke on before it charged goes again
+        paddle["charge_answer"] = "broken"
+        runs(lost_game, 100000000)
+        wait_until(lambda: main_sql(f"SELECT count(*) FROM overage_charges WHERE user_id = '{lost_id}' AND status = 'unsure'") == "1", "the next charge gets no answer")
+        paddle["charge_answer"] = "ok"
+        main_sql(f"UPDATE overage_charges SET updated_at = now() - interval '11 minutes' WHERE user_id = '{lost_id}' AND status = 'unsure'")
+        wait_until(lambda: main_sql(f"SELECT count(*) FROM overage_charges WHERE user_id = '{lost_id}' AND status = 'charged'") == "2", "Paddle has no transaction of it, it goes again")
+        check(len([item for item in paddle["charged"] if item["subscription_id"] == "sub_lostcharge"]) == 2, "and each charge happened once")
+    finally:
+        paddle["charge_answer"] = "ok"
+
+
+def test_trials(admin, path):
+    head = {"X-Ansekai-Admin": path}
+
+    def payments(body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/admin/payments", body, cookie=admin, extra=head)
+        return status, json.loads(text)
+
+    status, body = payments()
+    check(status == 200 and body["trials"]["studio"] == {"on": True, "trial": {"interval": "day", "frequency": 14}}, f"the admin sees the trial of Studio from Paddle, got {body.get('trials')}")
+    check(body["trials"]["live"] == {"on": True, "trial": None}, "and that Live has none")
+    check(payments({"trials": {"solo": False}})[0] == 400 and payments({"trials": {"studio": "no"}})[0] == 400, "only paid plans, on or off")
+    check(call("POST", "/api/admin/payments", {"trials": {"studio": False}}, cookie=new_account("trial.stranger@example.com"), extra=head)[0] == 404, "only the admin turns it")
+
+    # Off, nobody gets the trial: the prices show none, the checkout takes the price without it, a trial that starts anyway is charged at once
+    status, body = payments({"trials": {"studio": False}})
+    check(status == 200 and body["trials"]["studio"]["on"] is False, "the admin turns the trial of Studio off")
+
+    try:
+        check(json.loads(call("GET", "/api/billing/offers")[2])["offers"]["studio"]["month"]["trial"] is None, "the landing shows no trial")
+        newcomer = new_account("trial.newcomer@example.com")
+        status, _, text = call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=newcomer)
+        made = json.loads(text)
+        check(status == 200 and made["trial"] is False and made["priceId"] == "pri_studio_month_again", f"even a first checkout has no trial, got {made}")
+        paddle["subscriptions"]["sub_no_trial"] = subscription("sub_no_trial", made["customerId"], "pri_studio_month", status="trialing")
+        send_event("subscription.created", paddle["subscriptions"]["sub_no_trial"])
+        wait_until(lambda: ("activate", "sub_no_trial") in paddle["calls"], "a trial that starts while it is off is ended at once")
+    finally:
+        status, body = payments({"trials": {"studio": True}})
+
+    check(status == 200 and body["trials"]["studio"]["on"] is True and json.loads(call("GET", "/api/billing/offers")[2])["offers"]["studio"]["month"]["trial"] is not None,
+          "and on again")
+
+
+def test_prices(admin, path):
+    head = {"X-Ansekai-Admin": path}
+
+    def prices(environment="sandbox", cookie=admin):
+        status, _, text = call("GET", f"/api/admin/payments/prices?environment={environment}", cookie=cookie, extra=head)
+        return status, json.loads(text)
+
+    def sell(items, environment="sandbox"):
+        status, _, text = call("POST", "/api/admin/payments", {"environment": environment, "sell": items}, cookie=admin, extra=head)
+        return status, json.loads(text)
+
+    def place(plan, interval, price, again=""):
+        return {"plan": plan, "interval": interval, "id": price, "again": again}
+
+    def offer():
+        return json.loads(call("GET", "/api/billing/offers")[2])["offers"]["studio"]["month"]
+
+    # Until the admin picks, the env file sells; the admin sees the renewing prices of Paddle to pick from
+    status, body = prices()
+    check(status == 200 and body["fromEnv"] is True and place("studio", "month", "pri_studio_month", "pri_studio_month_again") in body["places"], f"the env prices show, got {body}")
+    ids_ = [item["id"] for item in body["available"]]
+    check("pri_studio_month_new" in ids_ and "pri_studio_once" not in ids_ and "pri_studio_archived" not in ids_, f"only active prices that renew can be picked, got {ids_}")
+    check(prices(cookie=new_account("prices.stranger@example.com"))[0] == 404 and prices("elsewhere")[0] == 400, "only the admin, only the two environments")
+
+    # Paddle is asked about each one before it is kept
+    rest = [place("studio", "year", "pri_studio_year"), place("live", "month", "pri_live_month"), place("live", "year", "pri_live_year")]
+    check(sell([place("studio", "month", "pri_studio_archived"), *rest])[1].get("error") == "price_not_sold", "an archived price isn't sold")
+    check(sell([place("studio", "month", "pri_studio_once"), *rest])[1].get("error") == "price_not_sold", "nor one that doesn't renew")
+    check(sell([place("studio", "month", "pri_studio_year"), *rest])[1].get("error") == "price_not_sold", "nor a yearly price as the monthly one")
+    check(sell([place("studio", "month", "pri_studio_month_new", "pri_studio_month_again"), *rest])[1].get("error") == "price_not_same", "the price without the trial costs the same")
+    check(sell([place("studio", "month", "pri_studio_month_new", "pri_studio_month"), *rest])[1].get("error") == "price_not_same", "and has no trial")
+    check(sell([place("solo", "month", "pri_studio_month_new"), *rest])[0] == 400 and sell([*rest, *rest])[0] == 400 and sell([])[0] == 400, "paid plans only, each place once")
+    check(offer()["cents"] == 4900, "nothing changed meanwhile")
+
+    # A subscriber on the old price before the change
+    keeper = new_account("prices.keeper@example.com")
+    customer = json.loads(call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=keeper)[2])["customerId"]
+    paddle["subscriptions"]["sub_old_price"] = subscription("sub_old_price", customer, "pri_studio_month")
+    check(send_event("subscription.created", paddle["subscriptions"]["sub_old_price"]) == 200, "a subscription on the env price")
+
+    try:
+        status, _ = sell([place("studio", "month", "pri_studio_month_new", "pri_studio_month_new_again"), *rest])
+        check(status == 200 and prices()[1]["fromEnv"] is False, "the admin picks a cheaper Studio")
+        check(offer()["cents"] == 3900, f"the landing shows it at once, got {offer()}")
+        status, _, text = call("POST", "/api/billing/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True}, cookie=new_account("prices.buyer@example.com"))
+        check(status == 200 and json.loads(text)["priceId"] == "pri_studio_month_new", f"a checkout sells it, got {status} {text}")
+
+        # The old price is sold no more, but its subscriptions still come in with their plan
+        paddle["subscriptions"]["sub_old_price"] = dict(paddle["subscriptions"]["sub_old_price"], status="past_due", updated_at=stamp())
+        check(send_event("subscription.updated", paddle["subscriptions"]["sub_old_price"]) == 200, "the old subscription misses a payment")
+        check(main_sql("SELECT status FROM billing_subscriptions WHERE id = 'sub_old_price'") == "past_due", "the change is taken")
+        check(main_sql("SELECT plan FROM users WHERE email = 'prices.keeper@example.com'") == "studio", "and it keeps Studio")
+    finally:
+        status, _ = sell(None)
+
+    check(status == 200 and prices()[1]["fromEnv"] is True and offer()["cents"] == 4900, "back to the env file")
+    check("pri_studio_month_new" in main_sql("SELECT prices->'sandbox'->'old' FROM site_settings"), "and the picked price is kept as old")

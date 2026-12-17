@@ -68,8 +68,16 @@ std::string ansekai::billing::paddle::environment()
  */
 Answer ansekai::billing::paddle::call(std::string_view method, const std::string &path, const json &body)
 {
+    return call_in(environment(), method, path, body);
+}
+
+/**
+ * Call the API of one environment
+ */
+Answer ansekai::billing::paddle::call_in(const std::string &environment, std::string_view method, const std::string &path, const json &body)
+{
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    const Endpoint &endpoint = environment() == "production" ? production : sandbox;
+    const Endpoint &endpoint = environment == "production" ? production : sandbox;
     std::string url = endpoint.base_url + path;
     std::string request_body = body.is_null() ? "" : body.dump();
     std::string authorization = "Authorization: Bearer " + endpoint.api_key;

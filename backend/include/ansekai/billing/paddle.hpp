@@ -25,6 +25,9 @@ namespace ansekai::billing::paddle
     // Call the API of the environment in use with its key, a body only goes with POST and PATCH
     Answer call(std::string_view method, const std::string &path, const nlohmann::json &body = nullptr);
 
+    // The same in the environment given, the admin picks the prices of one that may not be in use
+    Answer call_in(const std::string &environment, std::string_view method, const std::string &path, const nlohmann::json &body = nullptr);
+
     // The words of an answer that failed, for the log and the people who look at it
     std::string problem(const Answer &answer);
 

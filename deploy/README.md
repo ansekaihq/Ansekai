@@ -156,7 +156,7 @@ From step 3 a server takes nothing the old key signed and no list older than the
 
 Plans are sold through Paddle, which takes the cards, handles the taxes and sends the invoices. Without its settings payments stay off and the admin gives plans by hand. Paddle has two separate accounts: the sandbox, to try with test cards, and production, to sell. Do the steps below on each, both stay in the env file and the admin side switches between them.
 
-1. **Products and prices.** In Paddle, Catalog > Products: a product for Studio and one for Live, each with a monthly and a yearly recurring price in USD. The site shows $49 and $299 a month and ten months for a year, $490 and $2,990, so the prices of Paddle should match. One more product, named Usage, without a price: the use above a plan is charged under it with a price made for each month.
+1. **Products and prices.** In Paddle, Catalog > Products: a product for Studio and one for Live, each with a monthly and a yearly recurring price in USD. The site shows $49 and $299 a month and ten months for a year, $490 and $2,990, so the prices of Paddle should match. A price with a free trial wants a second price without it on the same product, written as a fourth part after the first one (`studio:month:pri_with_trial:pri_without_trial`): the trial is for a first subscription, an account that had one gets the other price, and a trial that comes anyway is ended by the webhook and charged at once (the API key needs to write subscriptions for it). One more product, named Usage, without a price: the use above a plan is charged under it with a price made for each month.
 2. **Keys.** Developer Tools > Authentication: an API key with the permissions to read and write customers, transactions, subscriptions, notifications and customer portal sessions and to read prices, and a client side token for the checkout in the browser.
 3. **Webhook.** Developer Tools > Notifications: a destination at `https://your.domain/api/billing/paddle` with every `subscription.*` event, `transaction.completed`, `adjustment.created` and `adjustment.updated`. The last three tie refunds and chargebacks of use to its charges. Its secret key, the long one that starts with `pdl_ntfset_`, goes in the settings; the id of the destination is shorter and doesn't work.
 4. **Domain.** Checkout settings: approve the domain of the site, Paddle only opens its checkout on approved domains.
@@ -176,6 +176,8 @@ ANSEKAI_PADDLE_PRODUCTION_USAGE_PRODUCT=pro_...
 ```
 
 `install.sh` writes this file only on the first run, a server installed before keeps its own: add the lines by hand. The settings without `SANDBOX_` or `PRODUCTION_` still work, as the ones of `ANSEKAI_PADDLE_ENVIRONMENT`.
+
+The `PRICES` lines can stay empty. The Setup page of the admin side lists the active prices of Paddle that renew every month or year, and the admin picks one for each plan and interval, with the same price without its trial for a second subscription. The server asks Paddle about each before it keeps them, a pick there wins over the env file, and the admin email gets a mail at every change. A price that is replaced isn't sold anymore, but the subscriptions on it keep their plan.
 
 6. **Switch.** The Setup page of the admin side shows which environment runs and moves payments to the other. Only an admin with a confirmed email can, and that email gets a mail at every switch. A subscription only gives its plan while its own environment runs, one bought with a test card never gives a plan in production.
 
