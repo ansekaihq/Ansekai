@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.0
 
 - Security: the workflows only read by default and no checkout leaves its token for the steps after it, `npm ci` ran next to the token that reads the sibling repositories. The CLI sends the deploy key only to the site the person named with `--url` or `ANSEKAI_URL`: the url of `ansekai.json` must agree with it, in CI it isn't enough alone since a pull request could change it, and the key goes only over HTTPS, plain HTTP only to localhost.
 - Security: Content counts in the cloud saves like Player Data, its draft and the bundles of every kept version, and a save or a publish past the plan answers `storage_full`; the usage of a game shows it. 50 languages of 50 kept versions could keep gigabytes no plan paid for. A game holds at most 256 of the 1024 2D worlds of a server, the rooms of one game could take them all and stop 2D physics for every other.
