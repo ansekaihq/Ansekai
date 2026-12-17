@@ -250,6 +250,18 @@ def test_google():
     status, headers, _ = google_callback(state)
     check("error=email_taken" in headers["Location"] and not session_cookie(headers), "email taken")
 
+    # An account of Google has no password to give for a new email: a code sent to the address it has stands for it, a session alone can't move it
+    before_new, before_old = len(code_mails("g.new@example.com", "email_code")), len(code_mails("g@example.com", "email_code"))
+    status, _, text = call("POST", "/api/account/email", {"email": "g.new@example.com"}, cookie=cookie)
+    sent = json.loads(text)
+    check(status == 202 and sent.get("current", {}).get("email") == "g@example.com", f"a code goes to the address it has too, got {status} {text}")
+    new_one, old_one = new_code("g.new@example.com", "email_code", before_new), new_code("g@example.com", "email_code", before_old)
+    status, _, text = call("POST", "/api/account/email/code", {"ticket": sent["code"]["ticket"], "code": new_one}, cookie=cookie)
+    check(status == 400 and json.loads(text)["error"] == "current_code_required", f"the code of the new address alone keeps nothing, got {status} {text}")
+    status, _, text = call("POST", "/api/account/email/code", {"ticket": sent["code"]["ticket"], "code": new_one, "currentTicket": sent["current"]["ticket"], "currentCode": old_one},
+                           cookie=cookie)
+    check(status == 200 and json.loads(text)["email"] == "g.new@example.com", f"both codes move it, got {status} {text}")
+
 
 def test_order():
     login = json.dumps({"email": "player@example.com", "password": "a good password"}).encode()

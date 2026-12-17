@@ -152,7 +152,7 @@ export function SetupForm() {
     setError(null);
 
     try {
-      const response = await fetch("/api/account/email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+      const response = await fetch("/api/account/email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
       const body = (await response.json().catch(() => null)) as { code?: { ticket: string }; error?: string } | null;
 
       if (response.ok && body?.code?.ticket) {

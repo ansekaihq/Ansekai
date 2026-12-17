@@ -312,6 +312,14 @@ namespace
             content.button = tr ? "Giriş yap" : "Sign in";
             content.link = login;
         }
+        else if (template_name == ansekai::mail::templates::kEmailChanged)
+        {
+            content.subject = tr ? "E-postan değişti" : "Your email changed";
+            content.title = content.subject;
+            content.lines.push_back(tr ? "Hesabının e-postası artık " + text_of(values, "email") + ". Kodlar ve mailler bundan sonra oraya gidiyor, bu adres artık hesaba giriş açmıyor."
+                                       : "The email of your account is now " + text_of(values, "email") + ". Codes and mails go there from now on, this address no longer opens the account.");
+            content.note = tr ? "Bunu sen yapmadıysan hemen bu maile cevap yaz." : "If this wasn't you, answer this mail right away.";
+        }
         else if (template_name == ansekai::mail::templates::kPreRegistered)
         {
             content.subject = tr ? "Ön kaydını aldık" : "We got your pre-registration";

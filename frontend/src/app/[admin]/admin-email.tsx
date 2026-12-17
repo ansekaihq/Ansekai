@@ -15,6 +15,7 @@ export function AdminEmail({ words, language }: { words: Words; language: Langua
   const errors = dictionaries[language].setup.errors;
   const [email, setEmail] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
+  const [password, setPassword] = useState("");
   const [ticket, setTicket] = useState("");
   const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
@@ -52,10 +53,12 @@ export function AdminEmail({ words, language }: { words: Words; language: Langua
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const answer = await post("/api/account/email", { email: typed });
+    // The password says the admin asks for it, a session alone can't move the account to another inbox
+    const answer = await post("/api/account/email", { email: typed, password });
 
     if (answer?.code) {
       setTicket(answer.code.ticket);
+      setPassword("");
       setCode("");
       setMessage({ text: words.adminEmailSent.replace("{email}", answer.code.email), problem: false });
     }
@@ -97,6 +100,17 @@ export function AdminEmail({ words, language }: { words: Words; language: Langua
           <label className={styles.field}>
             <span>{words.adminEmailNew}</span>
             <input type="email" autoComplete="email" required maxLength={254} value={typed} onChange={(event) => setTyped(event.target.value)} />
+          </label>
+          <label className={styles.field}>
+            <span>{words.adminEmailPassword}</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              required
+              maxLength={128}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
           </label>
           <button className="button" type="submit" disabled={pending}>
             {words.adminEmailSend}

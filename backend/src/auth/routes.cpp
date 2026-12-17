@@ -418,6 +418,18 @@ namespace
         return response;
     }
 
+    std::optional<Response> too_many_logins(const Request &request, const std::string &name);
+
+    // The password of an account, empty for one that signs in with Google alone
+    std::optional<std::string> password_of(ansekai::db::Database &database, const std::string &user_id)
+    {
+        auto rows = database.query("SELECT password_hash FROM users WHERE id::text = $1", {user_id});
+
+        return rows.empty() ? std::nullopt : rows.front()[0];
+    }
+
+    // A new email takes the account to another inbox, and a new password can follow it there: a session alone could be stolen, so the password of the account
+    // says it is its owner. An account without one, of Google, gets a code at the address it has too, and both codes move it
     Response change_email(const Request &request)
     {
         json body = json::parse(request.body, nullptr, false);
@@ -448,9 +460,53 @@ namespace
             return error_response(409, "email_taken");
         }
 
+        auto password = password_of(database, user->id);
+
+        if (password)
+        {
+            std::string typed = text_field(body, "password");
+
+            if (typed.empty())
+            {
+                return error_response(400, "password_required");
+            }
+
+            // Guessing it counts like guessing a sign in
+            if (auto refused = too_many_logins(request, "email:" + user->id))
+            {
+                return *refused;
+            }
+
+            if (typed.size() > kMaxPasswordSize || !ansekai::auth::verify_password(typed, *password))
+            {
+                return error_response(401, "wrong_password");
+            }
+        }
+        else if (user->email.empty())
+        {
+            return error_response(409, "password_required");
+        }
+
         auto ticket = ansekai::auth::send_code(database, codes::kEmail, {email, user->id, "", ""});
 
-        return ticket ? code_sent(*ticket, email) : error_response(429, "too_many_codes");
+        if (!ticket)
+        {
+            return error_response(429, "too_many_codes");
+        }
+
+        if (password)
+        {
+            return code_sent(*ticket, email);
+        }
+
+        auto current = ansekai::auth::send_code(database, codes::kEmail, {user->email, user->id, "", ""});
+
+        if (!current)
+        {
+            return error_response(429, "too_many_codes");
+        }
+
+        return {.status = 202, .body = json{{"code", {{"ticket", *ticket}, {"email", email}}}, {"current", {{"ticket", *current}, {"email", user->email}}}}.dump()};
     }
 
     Response change_email_code(const Request &request)
@@ -470,6 +526,28 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
+
+        // An account without a password shows the code of the address it has first, before the code of the new one is used up
+        if (!password_of(database, user->id) && !user->email.empty())
+        {
+            if (text_field(body, "currentTicket").empty() || text_field(body, "currentCode").empty())
+            {
+                return error_response(400, "current_code_required");
+            }
+
+            auto current = ansekai::auth::check_code(database, codes::kEmail, text_field(body, "currentTicket"), text_field(body, "currentCode"));
+
+            if (current.check != CodeCheck::Done)
+            {
+                return code_failed(current.check);
+            }
+
+            if (current.ticket.user_id != user->id || current.ticket.email != user->email)
+            {
+                return error_response(410, "code_expired");
+            }
+        }
+
         auto result = ansekai::auth::check_code(database, codes::kEmail, text_field(body, "ticket"), text_field(body, "code"));
 
         if (result.check != CodeCheck::Done)
@@ -498,6 +576,12 @@ namespace
         }
 
         ansekai::network::homes::push_user(database, user->id);
+
+        // The old address hears where the account went, an owner who didn't do it knows at once
+        if (!user->email.empty() && user->email != result.ticket.email)
+        {
+            ansekai::mail::send(database, user->email, ansekai::mail::templates::kEmailChanged, {{"name", user->display_name}, {"email", result.ticket.email}});
+        }
 
         return {.body = json{{"email", result.ticket.email}}.dump()};
     }
@@ -722,6 +806,12 @@ namespace
             return error_response(403, "login_disabled");
         }
 
+        // The inbox proves the email, not the authenticator app: an account with one still gives its code, like at every sign in
+        if (ansekai::auth::second_factor::required(database, id))
+        {
+            return {.body = json{{"secondFactor", {{"ticket", ansekai::auth::second_factor::ticket_for(database, id)}}}}.dump()};
+        }
+
         return ansekai::auth::signed_in(config, *user, 200);
     }
 
@@ -751,7 +841,12 @@ namespace
             return error_response(401, "not_signed_in");
         }
 
-        return {.body = json{{"user", user_json(*user)}}.dump()};
+        // The account page asks for the password before a new email, an account of Google has none to give
+        json answer = user_json(*user);
+
+        answer["hasPassword"] = password_of(ansekai::db::thread_connection(), user->id).has_value();
+
+        return {.body = json{{"user", answer}}.dump()};
     }
 
     Response google_start(const Config &config)

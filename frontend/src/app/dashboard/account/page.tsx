@@ -30,7 +30,7 @@ async function Account() {
   return (
     <>
       <ProfileCard email={user.email} displayName={user.displayName} avatar={user.avatar} />
-      <EmailCard email={user.email} />
+      <EmailCard email={user.email} hasPassword={user.hasPassword !== false} />
       <TelegramCard />
 
       <section className={styles.card} aria-label="Notifications">

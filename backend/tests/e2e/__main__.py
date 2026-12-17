@@ -143,6 +143,7 @@ PLAN = [
     Step(alerts, alerts.test_watchdog),
     Step(operations, operations.test_operations, needs="admin"),
     Step(security, security.test_second_factor, needs="admin"),
+    Step(security, security.test_account_steps),
     Step(security, security.test_site_limits),
     Step(security, security.test_account_limits),
     Step(security, security.test_foreign_origin),

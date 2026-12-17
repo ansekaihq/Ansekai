@@ -23,6 +23,7 @@ namespace ansekai::mail
         inline constexpr const char *kResetCode = "reset_code";              // The code for a new password
         inline constexpr const char *kEmailCode = "email_code";              // The code that shows a new email of an account is real
         inline constexpr const char *kPasswordChanged = "password_changed";  // A new password was set with a code
+        inline constexpr const char *kEmailChanged = "email_changed";        // The account moved to another email, to the old address
         inline constexpr const char *kPreRegistered = "pre_registered";      // A pre-registration came in
         inline constexpr const char *kPreApproved = "pre_approved";          // The admin let it in
         inline constexpr const char *kPreRejected = "pre_rejected";          // The admin turned it away

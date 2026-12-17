@@ -76,6 +76,34 @@ def test_second_factor(admin, path):
     check(call("POST", "/api/auth/login", root)[0] == 200 and session_cookie(call("POST", "/api/auth/login", root)[1]), "the password alone signs in again")
 
 
+def test_account_steps():
+    # A new password of an account with an authenticator app still asks for its code, the inbox alone doesn't sign in
+    email = "steps@example.com"
+    owner = new_account(email)
+    secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    main_sql(f"UPDATE users SET totp_secret = '{secret}' WHERE email = '{email}'")
+    before = len(code_mails(email, "reset_code"))
+    ticket = json.loads(call("POST", "/api/auth/forgot", {"email": email})[2])["code"]["ticket"]
+    status, headers, text = call("POST", "/api/auth/reset", {"ticket": ticket, "code": new_code(email, "reset_code", before), "password": "a newer password"})
+    second = json.loads(text).get("secondFactor", {}).get("ticket", "")
+    check(status == 200 and second and session_cookie(headers) is None, f"a reset gives the ticket of the second step, no session, got {status} {text}")
+    status, headers, _ = call("POST", "/api/auth/login/second", {"ticket": second, "code": totp(secret)})
+    owner = session_cookie(headers)
+    check(status == 200 and owner, "the code of the app finishes it")
+
+    # A new email takes the password, a session alone can't move the account to another inbox
+    check(call("POST", "/api/account/email", {"email": "steps.new@example.com"}, cookie=owner)[2] == '{"error":"password_required"}', "no password, no code")
+    check(call("POST", "/api/account/email", {"email": "steps.new@example.com", "password": "a good password"}, cookie=owner)[2] == '{"error":"wrong_password"}',
+          "nor with a wrong one")
+    before = len(code_mails("steps.new@example.com", "email_code"))
+    status, _, text = call("POST", "/api/account/email", {"email": "steps.new@example.com", "password": "a newer password"}, cookie=owner)
+    check(status == 202, f"the right password sends the code, got {status} {text}")
+    code = new_code("steps.new@example.com", "email_code", before)
+    check(call("POST", "/api/account/email/code", {"ticket": json.loads(text)["code"]["ticket"], "code": code}, cookie=owner)[0] == 200, "the code moves the email")
+    told = mail_to(email, "email_changed")
+    check(told is not None and "steps.new@example.com" in mail_text(told), "the old address hears where the account went")
+
+
 def test_site_limits():
     # The panel names its visitor, every visitor has its own minute
     stranger = {"X-Ansekai-Client": "203.0.113.7"}

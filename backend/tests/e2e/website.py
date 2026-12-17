@@ -100,11 +100,11 @@ def test_site():
     check(call("POST", "/api/account/email", {"email": "x"}, cookie=admin)[0] == 400, "and something that isn't an email")
     check(call("POST", "/api/account/email", {"email": "new@ansekai.test"})[0] == 401, "only for an account that is signed in")
     before = len(code_mails("new@ansekai.test", "email_code"))
-    status, _, text = call("POST", "/api/account/email", {"email": "new@ansekai.test"}, cookie=admin)
+    status, _, text = call("POST", "/api/account/email", {"email": "new@ansekai.test", "password": "a good password"}, cookie=admin)
     ticket = json.loads(text)["code"]["ticket"]
     code = new_code("new@ansekai.test", "email_code", before)
     check(email_code({"ticket": ticket, "code": code}, cookie=other)[1].get("error") == "code_expired", "another account can't use the code of this one")
-    status, _, text = call("POST", "/api/account/email", {"email": "new@ansekai.test"}, cookie=admin)
+    status, _, text = call("POST", "/api/account/email", {"email": "new@ansekai.test", "password": "a good password"}, cookie=admin)
     ticket = json.loads(text)["code"]["ticket"]
     code = new_code("new@ansekai.test", "email_code", before + 1)
     check(email_code({"ticket": ticket, "code": code})[0] == 200 and me()["email"] == "new@ansekai.test", "the admin moves to a new email")

@@ -19,6 +19,7 @@ export type User = {
   lockedByPayment: boolean; // The last subscription ended after a payment that failed, not by a cancel
   paymentFailed: boolean; // Paddle couldn't take the payment of a subscription
   hold: { status: "suspended" | "banned"; until: string | null } | null; // The admin held the account, until null means for good
+  hasPassword?: boolean; // Only /api/auth/me tells it, an account of Google alone has none
 };
 
 export type Game = {
