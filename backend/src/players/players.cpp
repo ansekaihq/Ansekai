@@ -224,13 +224,21 @@ std::optional<Player> ansekai::players::google_player(Database &database, const 
             return player_from(rows.front());
         }
 
-        // Google checked the email, so the player who registered it is the same person
-        rows = database.query("UPDATE players SET google_id = $3 WHERE game_id = $1 AND email = $2 AND google_id IS NULL RETURNING id, game_id, email",
-                              {game_id, account.email, account.id});
-
-        if (!rows.empty())
+        // Google checked the email, a registration never did: anyone could have registered the address of another person first and kept its password.
+        // The player is the owner of the address now, so the password of the registration stops working and every session it opened is closed
         {
-            return player_from(rows.front());
+            Transaction transaction(database);
+
+            rows = database.query("UPDATE players SET google_id = $3, password_hash = NULL WHERE game_id = $1 AND email = $2 AND google_id IS NULL RETURNING id, game_id, email",
+                                  {game_id, account.email, account.id});
+
+            if (!rows.empty())
+            {
+                database.query("DELETE FROM player_sessions WHERE player_id = $1", {*rows.front()[0]});
+                transaction.commit();
+
+                return player_from(rows.front());
+            }
         }
 
         try

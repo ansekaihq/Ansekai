@@ -314,13 +314,16 @@ def test_google_players():
     google(google_id_token(claims(), kid="unknown-2", signer=other))
     check(len(google_key_fetches) == fetches, "an unknown key doesn't fetch again within a minute")
 
-    # A player who registered the email gets the Google account
+    # A player who registered the email gets the Google account. Nobody proved the email of the registration: someone could have registered the address
+    # of another person first, so whoever had the password is signed out and the password stops working; the owner of the address goes on with Google
     method("email_password", True)
     status, body = player("register", {"email": "grace@example.com", "password": "a good password"})
-    grace = body["player"]["id"]
+    grace, early = body["player"]["id"], body["token"]
     status, body = google(google_id_token(claims(sub="google-grace", email="Grace@example.com")))
     check(status == 200 and body["player"]["id"] == grace, f"Google signs in the player of its email, got {status} {body}")
-    check(player("login", {"email": "grace@example.com", "password": "a good password"})[0] == 200, "the password still works")
+    check(player("me", who={**key, "Authorization": f"Bearer {early}"}, verb="GET")[0] == 401, "the session of the registration is closed")
+    check(player("login", {"email": "grace@example.com", "password": "a good password"})[0] == 401, "and its password no longer signs in")
+    check(google(google_id_token(claims(sub="google-grace", email="Grace@example.com")))[1]["player"]["id"] == grace, "Google still does")
     status, body = google(google_id_token(claims(sub="google-other", email="grace@example.com")))
     check(status == 409 and body["error"] == "email_taken", "another Google account with the same email is refused")
     status, body = player("login", {"email": "ada@example.com", "password": "a good password"})
