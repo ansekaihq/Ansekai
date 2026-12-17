@@ -2,9 +2,9 @@
 
 ## Unreleased
 
+- Security: a new password of an account with an authenticator app still asks for its code, the code from the inbox signed in alone. A new email takes the password of the account, and an account of Google confirms it with a code sent to the address it has; the old address hears where the account went. A stolen session or a broken mailbox could take an account, the admin too, for good.
 - Security: a player Google signs in with the email of a registration loses the password of the registration and its sessions. A registration never proved its email, so someone could register the address of another person first and stay in the account after its owner came with Google.
 - Security: the Markdown of the docs writes the alt text and the address of an image safely, a quote in the alt text added attributes like onerror to the image.
-- Security: a new password of an account with an authenticator app still asks for its code, the code from the inbox signed in alone. A new email takes the password of the account, and an account of Google confirms it with a code sent to the address it has; the old address hears where the account went. A stolen session or a broken mailbox could take an account, the admin too, for good.
 - Billing: a free trial is for a first subscription. The checkout of an account that had one takes the same price without the trial, when ANSEKAI_PADDLE_*_PRICES names it as a fourth part, and the panel shows no trial to it; a subscription that comes in its trial anyway, like a checkout opened by hand with the price that has one, is activated at once and charged. The rule was only in the panel before.
 - Billing: the admin turns the free trial of each paid plan on or off on the admin side, the length of the trial comes from its price in Paddle. Off, nobody gets it: the prices show none, the checkout takes the price without it and a trial that starts anyway is charged at once.
 - Billing: use above a plan is charged against the plan of its month, the database keeps every plan an account takes. An account that moved from Live to Studio paid for last month as if it had been on Studio.

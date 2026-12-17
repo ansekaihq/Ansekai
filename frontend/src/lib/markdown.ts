@@ -6,6 +6,11 @@ function escape(text: string) {
   return text.replace(/[&<>"']/g, (letter) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[letter] ?? letter);
 }
 
+// An image comes from the web or from a path of the site, a scheme like javascript: never
+function safeSrc(src: string) {
+  return /^(https?:|[^:/?#]*([/?#]|$))/i.test(src) ? src : "#";
+}
+
 function safeHref(href: string) {
   return /^(https?:|mailto:|#|\/|\.{0,2}\/|[\w-]+($|[#?]))/i.test(href) ? href : "#";
 }
@@ -15,6 +20,10 @@ const markdown = new Marked({
   renderer: {
     html({ text }: Tokens.HTML | Tokens.Tag) {
       return escape(text);
+    },
+    // The default writes the alt text as it came, a quote in it closed the attribute and the rest became attributes like onerror
+    image({ href, title, text }: Tokens.Image) {
+      return `<img src="${escape(safeSrc(href))}" alt="${escape(text)}"${title ? ` title="${escape(title)}"` : ""}>`;
     },
     link({ href, title, tokens }: Tokens.Link) {
       const label = this.parser.parseInline(tokens);
