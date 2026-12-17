@@ -56,7 +56,7 @@ def test_usage():
     check(call("GET", f"/api/game/usage?id={first}", cookie=stranger)[0] == 404, "usage of someone else")
     check(call("GET", f"/api/game/usage?id={first}")[0] == 401, "usage needs an account")
     start = usage()
-    check(start["storage"] == {"playerData": 0, "realtime": 0, "files": 0, "cache": 0, "accountUsed": 0, "accountLimit": 50000000000, "plan": "studio"}, "a new game is empty")
+    check(start["storage"] == {"playerData": 0, "realtime": 0, "content": 0, "files": 0, "cache": 0, "accountUsed": 0, "accountLimit": 50000000000, "plan": "studio"}, "a new game is empty")
     check(start["live"] == {"loops": 0, "loopMemory": 0, "cacheMemory": 0, "cacheMemoryLimit": 32000000, "ticksPerSecond": 0, "cpuPercent": 0, "budgetPercent": 0}, f"nothing runs yet, got {start['live']}")
     bill = start["bill"]
     check(bill["planDollars"] == 49 and bill["gameDollars"] == 0 and bill["spentDollars"] == 0 and bill["estimatedDollars"] == 0, f"nothing used, nothing estimated, got {bill}")

@@ -87,18 +87,52 @@ async function writeLocal(cwd, file, text) {
   await writeFile(join(cwd, file), text);
 }
 
+// The site the key goes to. A repository can be changed by anyone who opens a pull request, so the url of its file never wins over the one
+// the person named, and in CI it isn't enough alone: a pull request that changes it would get the key. Plain HTTP only to this machine
+function siteFor(io, flags, config) {
+  const named = flags.url ?? io.env.ANSEKAI_URL;
+  const written = config?.url;
+  const origin = (address) => {
+    try {
+      return new URL(address).origin;
+    } catch {
+      throw new Stop(`${address} isn't the address of a site.`);
+    }
+  };
+
+  if (named && written && origin(named) !== origin(written)) {
+    throw new Stop(`${configName} names ${written}, you named ${named}. The key only goes to the site you name: fix the one that is wrong.`);
+  }
+
+  if (!named && written && io.env.CI) {
+    throw new Stop(`In CI set ANSEKAI_URL next to the key. The url of ${configName} alone isn't enough there: a pull request could change it and take the key.`);
+  }
+
+  const url = named ?? written;
+
+  if (!url) {
+    throw new Stop(`Name the site with --url, ANSEKAI_URL or "url" in ${configName}.`);
+  }
+
+  const parsed = new URL(origin(url));
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && local)) {
+    throw new Stop(`${url} isn't HTTPS. The key goes only over HTTPS, plain HTTP only to this machine.`);
+  }
+
+  return url;
+}
+
 // The key is checked before anything else, a wrong game or a deleted key stops here
 async function connect(io, flags, config) {
   const key = io.env.ANSEKAI_DEPLOY_KEY;
-  const url = flags.url ?? config?.url ?? io.env.ANSEKAI_URL;
 
   if (!key) {
     throw new Stop("Set ANSEKAI_DEPLOY_KEY to a deploy key. The Settings page of the game on the panel makes one.");
   }
 
-  if (!url) {
-    throw new Stop(`Name the site with --url or "url" in ${configName}.`);
-  }
+  const url = siteFor(io, flags, config);
 
   const api = new Api(url, key, io.fetch);
   let who;

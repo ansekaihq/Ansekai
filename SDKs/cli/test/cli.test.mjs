@@ -115,11 +115,11 @@ function folder() {
   return path;
 }
 
-async function run(cwd, args, key = "ansekai_dk_good") {
+async function run(cwd, args, key = "ansekai_dk_good", env = {}) {
   let out = "";
   let err = "";
   const code = await main(args, {
-    env: key ? { ANSEKAI_DEPLOY_KEY: key } : {},
+    env: { ...(key ? { ANSEKAI_DEPLOY_KEY: key } : {}), ...env },
     cwd,
     out: { write: (text) => (out += text) },
     err: { write: (text) => (err += text) },
@@ -237,4 +237,22 @@ test("pull keeps changes here unless forced and adds what the game has with --al
   assert.notEqual(readFileSync(join(cwd, "profile.luau"), "utf8"), "-- my change\n");
   assert.equal(JSON.parse(readFileSync(join(cwd, "ansekai.json"), "utf8")).loops.weather, "server/loops/weather.luau");
   assert.ok(existsSync(join(cwd, "server/loops/weather.luau")));
+});
+
+test("the key goes only to the site the person named, over HTTPS", async () => {
+  const cwd = folder();
+
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url: "https://evil.example.com", plugins: {} }));
+  state.calls = [];
+
+  assert.match((await run(cwd, ["status"], "ansekai_dk_good", { ANSEKAI_URL: url })).err, /The key only goes to the site you name/);
+  assert.match((await run(cwd, ["status"], "ansekai_dk_good", { CI: "true" })).err, /In CI set ANSEKAI_URL next to the key/);
+  assert.deepEqual(state.calls, [], "the key went nowhere");
+
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url: "http://ansekai.example.com", plugins: {} }));
+  assert.match((await run(cwd, ["status"])).err, /isn't HTTPS/);
+
+  // The site named in CI with the same one in the file works
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: {} }));
+  assert.equal((await run(cwd, ["status"], "ansekai_dk_good", { CI: "true", ANSEKAI_URL: url })).code, 0);
 });

@@ -62,6 +62,9 @@ A plugin, room or loop drawn in Kumi on the panel isn't pushed over: the panel w
 - run: npx ansekai push --publish
   env:
     ANSEKAI_DEPLOY_KEY: ${{ secrets.ANSEKAI_DEPLOY_KEY }}
+    ANSEKAI_URL: https://ansekai.dev
 ```
+
+In CI the site comes from `ANSEKAI_URL`, the url of `ansekai.json` alone isn't enough there: a pull request could change it and take the key. When both are set they must name the same site. The key goes only over HTTPS, plain HTTP only to `localhost`.
 
 A key with read and write for branches, and one that can also publish for the main branch, keeps a branch from changing what players run.

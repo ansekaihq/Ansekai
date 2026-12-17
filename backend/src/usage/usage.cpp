@@ -310,9 +310,11 @@ namespace
         Costs spent_account = costs_of(used, plan.included_runs);
         Costs estimate = costs_of(expected, plan.included_runs);
 
+        auto content = database.query("SELECT content_bytes FROM game_storage WHERE game_id = $1", {id});
         json body = {{"storage",
                       {{"playerData", std::stoll(*row[0])},
                        {"realtime", std::stoll(*row[1])},
+                       {"content", content.empty() ? 0 : std::stoll(*content.front()[0])},
                        {"files", std::stoll(*row[2])},
                        {"cache", cache.disk},
                        {"accountUsed", account.total()},

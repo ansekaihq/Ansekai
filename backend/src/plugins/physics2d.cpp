@@ -10,7 +10,9 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -35,10 +37,12 @@ namespace
 {
     // Box2D keeps its worlds in one array of the process, making and dropping one must not race
     std::mutex worlds_mutex;
+    std::unordered_map<std::string, int> worlds_of_game; // Under the mutex, so one game can't take every slot of the process
 
     struct World
     {
         Host *host;
+        std::string game;
         b2WorldId id;
         int bodies = 0;
         int max_bodies;
@@ -46,7 +50,7 @@ namespace
         int pairs_left = 0; // New pairs this step may still make
         std::vector<std::pair<b2BodyId, b2BodyId>> last_contacts;
 
-        World(Host &owner, b2WorldId world, int limit) : host(&owner), id(world), max_bodies(limit), max_pairs(std::max(limit * 2, kMinPairs))
+        World(Host &owner, b2WorldId world, int limit) : host(&owner), game(owner.game), id(world), max_bodies(limit), max_pairs(std::max(limit * 2, kMinPairs))
         {
         }
 
@@ -56,6 +60,11 @@ namespace
                 std::scoped_lock lock(worlds_mutex);
 
                 b2DestroyWorld(id);
+
+                if (auto found = worlds_of_game.find(game); found != worlds_of_game.end() && --found->second <= 0)
+                {
+                    worlds_of_game.erase(found);
+                }
             }
 
             host->worlds--;
@@ -349,12 +358,32 @@ namespace
 
         definition.gravity = vector_option(state, 1, "gravity", {0, -9.81f});
 
-        b2WorldId id;
+        b2WorldId id = b2_nullWorldId;
+        bool share_used = false;
 
         {
             std::scoped_lock lock(worlds_mutex);
+            int &held = worlds_of_game[host.game];
 
-            id = b2CreateWorld(&definition);
+            if (held >= ansekai::plugins::physics::kGameWorlds2D)
+            {
+                share_used = true;
+            }
+            else
+            {
+                id = b2CreateWorld(&definition);
+                held += b2World_IsValid(id) ? 1 : 0;
+            }
+
+            if (held == 0)
+            {
+                worlds_of_game.erase(host.game);
+            }
+        }
+
+        if (share_used)
+        {
+            luaL_errorL(state, "a game has at most %d 2D worlds on a server, drop the ones it no longer uses", ansekai::plugins::physics::kGameWorlds2D);
         }
 
         // Every slot of the server can be taken

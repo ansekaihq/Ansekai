@@ -144,17 +144,25 @@ def test_hash_fairness(_admin, _path):
 
     try:
         time.sleep(2)
-        started = time.time()
-        admin = [call("POST", "/api/auth/login", {"email": "root", "password": "a good password"})[0] for _ in range(5)]
-        quiet = [call("POST", "/api/players/login", {"email": "quiet@example.com", "password": "a good password"}, extra=games[1])[0] for _ in range(5)]
-        took = time.time() - started
+        # Each sign in timed alone: under the flood of the old server every one waited about 3.5 seconds for a thread
+        def timed(method, path, body, extra=None):
+            started = time.time()
+            status = call(method, path, body, extra=extra)[0]
+            return status, time.time() - started
+
+        admin_runs = [timed("POST", "/api/auth/login", {"email": "root", "password": "a good password"}) for _ in range(5)]
+        quiet_runs = [timed("POST", "/api/players/login", {"email": "quiet@example.com", "password": "a good password"}, games[1]) for _ in range(5)]
+        admin = [status for status, _ in admin_runs]
+        quiet = [status for status, _ in quiet_runs]
+        slowest = max(seconds for _, seconds in admin_runs + quiet_runs)
+        print(f"sign ins under the flood took {[round(seconds, 2) for _, seconds in admin_runs + quiet_runs]}")
     finally:
         flooding.set()
 
         for worker in workers:
             worker.join()
 
-    check(admin == [200] * 5 and took < 5, f"the admin signs in meanwhile, got {admin} in {took:.1f} s")
+    check(admin == [200] * 5 and slowest < 2.5, f"the admin signs in meanwhile, got {admin}, the slowest in {slowest:.1f} s")
     check(quiet == [200] * 5, f"and the players of another game, got {quiet}")
     check(503 in statuses, f"the flooded game waits for its own hashes, got {sorted(set(map(str, statuses)))}")
 

@@ -1567,6 +1567,7 @@ LoopMachine::LoopMachine(ansekai::players::GameAccess access, std::string name, 
 {
     state_->access = std::move(access);
     state_->name = std::move(name);
+    state_->context.physics->game = state_->access.game_id;
     state_->context.loop = true;
     state_->context.room = room;
     state_->context.max_memory = kMaxLoopMemory;
@@ -1907,6 +1908,9 @@ RunResult ansekai::plugins::run(const Run &request)
 {
     Context context;
     RunResult result;
+
+    // The 2D worlds of the top of the code count for the game too
+    context.physics->game = request.access.game_id;
     Clock::time_point start = Clock::now();
     long long cpu_start = ansekai::usage::cpu::thread_micros();
 

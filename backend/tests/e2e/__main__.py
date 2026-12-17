@@ -122,6 +122,7 @@ PLAN = [
     Step(storage, storage.test_cache),
     Step(content, content.test_content),
     Step(content, content.test_content_module),
+    Step(content, content.test_content_storage),
     Step(server_code, server_code.test_plugin_settings),
     Step(kumi, kumi.test_kumi),
     Step(website, website.test_site, needs="admin"),

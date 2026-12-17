@@ -174,3 +174,49 @@ def test_content_module():
     check(call("POST", "/api/game/module", {**module, "mode": "http", "sdkAccess": True}, cookie=owner)[0] == 200, "open content")
     check(fetch()[0] == 200, "open again")
 
+
+
+def test_content_storage():
+    # Content counts in the cloud saves like Player Data: the draft and the bundles of each kept version, and the plan stops them
+    owner = new_account("content.storage@example.com")
+    game_id = json.loads(create_game(owner, "Content Storage")[2])["game"]["id"]
+    user_id = json.loads(call("GET", "/api/auth/me", cookie=owner)[2])["user"]["id"]
+
+    def kept():
+        return int(main_sql(f"SELECT COALESCE((SELECT content_bytes FROM game_storage WHERE game_id = '{game_id}'), 0)")), int(main_sql(f"SELECT storage_bytes FROM users WHERE id = '{user_id}'"))
+
+    def save(body):
+        status, _, text = call("POST", "/api/game/content/save", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    text_value = "x" * 3000
+    check(save({"texts": {"menu.play": {"en": text_value}}})[0] == 200, "a text is saved")
+    content, account = kept()
+    check(content >= 3000 and account >= content, f"the draft counts for the game and the account, got {content} {account}")
+
+    check(call("POST", "/api/game/content/publish", {"gameId": game_id}, cookie=owner)[0] == 200, "it is published")
+    published, _ = kept()
+    check(published >= content + 3000, f"the bundle of the version counts too, got {published}")
+
+    check(save({"texts": {"menu.play": None}})[0] == 200, "the text goes")
+    after, _ = kept()
+    check(after <= published - 3000, f"its bytes go with it, got {after}")
+
+    usage = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])
+    check(usage["storage"]["content"] == after, f"the panel shows it, got {usage['storage']}")
+
+    # An account at the end of its cloud saves: a draft that grows is refused, one that shrinks isn't
+    check(save({"texts": {"menu.keep": {"en": text_value}}})[0] == 200, "a text waits for the next version")
+    _, real = kept()
+    main_sql(f"UPDATE users SET storage_bytes = 1000 * 1000 * 1000 WHERE id = '{user_id}'")
+
+    try:
+        status, body = save({"texts": {"menu.more": {"en": text_value}}})
+        check(status == 403 and body.get("error") == "storage_full", f"a draft past the plan is refused, got {status} {body}")
+        check(main_sql(f"SELECT count(*) FROM content_texts WHERE game_id = '{game_id}' AND key = 'menu.more'") == "0", "and nothing of it stays")
+        check(save({"texts": {"menu.small": {"en": "a"}}})[0] == 403, "even a small one")
+        status = call("POST", "/api/game/content/publish", {"gameId": game_id}, cookie=owner)[0]
+        check(status == 403, f"a new version past the plan is refused too, got {status}")
+        check(main_sql(f"SELECT live_version FROM content_settings WHERE game_id = '{game_id}'") == "1", "and the live version stays")
+    finally:
+        main_sql(f"UPDATE users SET storage_bytes = {real} WHERE id = '{user_id}'")

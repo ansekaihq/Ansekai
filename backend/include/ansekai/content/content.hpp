@@ -28,7 +28,8 @@ namespace ansekai::content
         InvalidLanguage,
         InvalidValue, // A text that isn't text, or a config value that doesn't fit its type
         TooLarge,
-        TooManyKeys
+        TooManyKeys,
+        StorageFull // The draft grew past the cloud saves of the plan, Content counts in them like Player Data
     };
 
     enum class Publish
@@ -37,7 +38,8 @@ namespace ansekai::content
         Empty,    // Nothing to publish yet
         TooLarge, // A language came out bigger than kMaxBundleSize
         NoSuchVersion,
-        Live // The live version can't be deleted
+        Live,       // The live version can't be deleted
+        StorageFull // The bundles of the new version don't fit the cloud saves of the plan
     };
 
     // What a game client gets

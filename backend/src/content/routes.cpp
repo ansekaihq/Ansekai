@@ -201,6 +201,8 @@ namespace
             return error_response(413, "value_too_large");
         case Save::TooManyKeys:
             return error_response(403, "too_many_keys");
+        case Save::StorageFull:
+            return error_response(403, "storage_full");
         case Save::Done:
             break;
         }
@@ -220,6 +222,8 @@ namespace
             return error_response(404, "version_not_found");
         case Publish::Live:
             return error_response(409, "version_live");
+        case Publish::StorageFull:
+            return error_response(403, "storage_full");
         case Publish::Done:
             break;
         }

@@ -9,6 +9,10 @@ on:
     paths: ["SDKs/cli/**", ".github/workflows/sdks.yml"]
   workflow_dispatch:
 
+# Read only, a job that writes asks for it on its own
+permissions:
+  contents: read
+
 jobs:
   cli:
     name: CLI
@@ -16,6 +20,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:

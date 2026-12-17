@@ -1,12 +1,14 @@
 #include "ansekai/content/content.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <set>
 
 /**
@@ -224,6 +226,17 @@ namespace
     }
 } // namespace
 
+namespace
+{
+    // What Content of a game keeps, as the triggers of the database count it
+    int64_t content_bytes(Database &database, const std::string &game_id)
+    {
+        auto rows = database.query("SELECT content_bytes FROM game_storage WHERE game_id = $1", {game_id});
+
+        return rows.empty() ? 0 : std::stoll(*rows.front()[0]);
+    }
+} // namespace
+
 /**
  * Is the text a good key
  */
@@ -354,6 +367,8 @@ Save ansekai::content::save(Database &database, const std::string &game_id, cons
 
     lock_settings(database, game_id);
 
+    int64_t before = content_bytes(database, game_id);
+
     if (list || !default_language.is_null())
     {
         auto row = database.query("SELECT languages::text, default_language FROM content_settings WHERE game_id = $1", {game_id}).front();
@@ -404,6 +419,12 @@ Save ansekai::content::save(Database &database, const std::string &game_id, cons
         return Save::TooManyKeys;
     }
 
+    // The triggers counted the change already, a draft that grew must fit the plan
+    if (!ansekai::usage::fits_plan(database, game_id, before, content_bytes(database, game_id)))
+    {
+        return Save::StorageFull;
+    }
+
     database.query("UPDATE content_settings SET changed = true WHERE game_id = $1", {game_id});
     transaction.commit();
 
@@ -419,6 +440,7 @@ Publish ansekai::content::publish(Database &database, const std::string &game_id
 
     lock_settings(database, game_id);
 
+    int64_t before = content_bytes(database, game_id);
     auto settings = database.query("SELECT languages::text, default_language FROM content_settings WHERE game_id = $1", {game_id}).front();
     std::vector<std::string> languages = split_array(*settings[0]);
     const std::string &fallback = *settings[1];
@@ -484,6 +506,13 @@ Publish ansekai::content::publish(Database &database, const std::string &game_id
 
     database.query("UPDATE content_settings SET live_version = $2, changed = false WHERE game_id = $1", {game_id, std::to_string(version)});
     database.query("DELETE FROM content_versions WHERE game_id = $1 AND version <= $2", {game_id, std::to_string(version - kKeptVersions)});
+
+    // The versions that went out make room first, then the new one must fit the plan
+    if (!ansekai::usage::fits_plan(database, game_id, before, content_bytes(database, game_id)))
+    {
+        return Publish::StorageFull;
+    }
+
     transaction.commit();
 
     return Publish::Done;
