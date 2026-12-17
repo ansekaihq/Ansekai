@@ -173,6 +173,8 @@ def test_site():
     check(decide({"id": requests[0]["id"], "decision": "approve", "months": 0})[0] == 400, "a gift of some months")
     check(decide({"id": requests[0]["id"], "decision": "approve", "plan": "studio", "months": 2})[0] == 200
           and json.loads(call("GET", "/api/auth/me", cookie=asker)[2])["user"]["plan"] == "studio", "approving gives the plan the admin picked")
+    status, _, text = ask(wanted)
+    check(status == 400 and json.loads(text)["error"] == "invalid_plan", f"a plan the account has or one below it can't be asked for, got {status} {text}")
     check(decide({"id": requests[0]["id"], "decision": "reject"})[0] == 409 and listed("approved")["requests"][0]["plan"] == "studio", "a decided request stays decided")
     status, _, text = ask({**wanted, "plan": "live"})
     check(status == 201 and decide({"id": json.loads(text)["request"]["id"], "decision": "reject"})[0] == 200, "a new request after it, turned away")

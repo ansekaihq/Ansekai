@@ -221,7 +221,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
               <p className={`${styles.notice} ${styles.spaced}`} role="status">
                 {(billing.note?.trim() || pausedNote).replaceAll("{plan}", plan.name)}
               </p>
-              {asking.open && (
+              {asking.open && up && (
                 <Link className={`${styles.pay} ${styles.spaced}`} href={`/dashboard/plans/apply?plan=${plan.id}`}>
                   Apply for {plan.name}
                   <Arrow to="right" />
@@ -272,7 +272,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
             </div>
           )}
 
-          {needsCheckout && billing.enabled && asking.open && asking.request?.status !== "pending" && (
+          {needsCheckout && billing.enabled && asking.open && up && asking.request?.status !== "pending" && (
             <Link className={styles.apply} href={`/dashboard/plans/apply?plan=${plan.id}`}>
               Can&apos;t pay online? Apply for {plan.name} instead
             </Link>

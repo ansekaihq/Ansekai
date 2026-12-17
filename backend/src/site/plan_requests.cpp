@@ -78,9 +78,14 @@ namespace
     }
 
     // A plan someone can ask for: one an account could buy, the free plan needs no asking
-    bool askable(const std::string &plan)
+    // Only a plan above the one the account has: a request for the same or a cheaper one would only give the admin work, or take a plan away
+    bool askable(const std::string &plan, const std::string &current)
     {
-        return ansekai::auth::choosable_plan(plan) && plan != "solo";
+        auto wanted = ansekai::auth::find_plan(plan);
+        auto now = ansekai::auth::find_plan(current);
+
+        return ansekai::auth::choosable_plan(plan) && plan != "solo" && current != ansekai::auth::kUnlimited && wanted &&
+               (!now || wanted->dollars > now->dollars);
     }
 
     // The name of a plan in a mail: studio is Studio
@@ -168,7 +173,7 @@ namespace
             return error_response(400, "invalid_name");
         }
 
-        if (!askable(plan))
+        if (!askable(plan, user->plan))
         {
             return error_response(400, "invalid_plan");
         }
@@ -297,7 +302,8 @@ namespace
         std::string plan = text_field(body, "plan").empty() ? *row[1] : text_field(body, "plan");
         auto months = body.contains("months") && body["months"].is_number_integer() ? body["months"].get<long long>() : 0;
 
-        if (!askable(plan) || months < 1 || months > ansekai::billing::kMaxGiftMonths)
+        // give_plan refuses a plan that isn't above the one the account has now
+        if (!askable(plan, "") || months < 1 || months > ansekai::billing::kMaxGiftMonths)
         {
             return error_response(400, "invalid_gift");
         }
