@@ -6,6 +6,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/games/games.hpp"
+#include "ansekai/http/server.hpp"
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/network/homes.hpp"
@@ -40,7 +41,6 @@ using json = nlohmann::json;
 /**
  * Constants
  */
-constexpr std::string_view kClientHeader = "X-Ansekai-Client"; // The frontend puts the address of its own client here
 constexpr std::string_view kSessionCookie = "ansekai_session";
 constexpr std::string_view kAdminHeader = "X-Ansekai-Admin";   // The admin side sends its path, a guess of the routes alone gets nowhere
 constexpr std::size_t kMinUsername = 3;
@@ -557,15 +557,9 @@ std::shared_ptr<const Settings> ansekai::site::settings()
  */
 bool ansekai::site::is_local(const Request &request)
 {
-    // The header only counts when the frontend on this machine sent it, the frontend always overwrites it
-    if (!loopback(request.peer))
-    {
-        return false;
-    }
-
-    std::string_view client = request.header(kClientHeader);
-
-    return client.empty() || loopback(client);
+    // The peer is the visitor Caddy or the panel named already. A connection of this machine without the secret of the frontend isn't this machine:
+    // a proxy that passes headers on, like next start or an nginx of its own, would make every visitor of the internet look local
+    return loopback(request.peer) && ansekai::http::from_frontend(request.peer, request);
 }
 
 /**

@@ -73,7 +73,15 @@ namespace ansekai::http
 
     Counts take_counts();
 
-    // Who sent a request: the panel or a proxy on this machine names its visitor in X-Ansekai-Client, anyone else is the address of its connection
+    // The secret Caddy, the panel and the docs of this machine send in X-Ansekai-Frontend, install.sh makes it. Set once before the server starts,
+    // empty trusts no one: no request names its visitor and none is this machine
+    void set_frontend_secret(std::string secret);
+
+    // Did Caddy, the panel or the docs of this machine send it: a connection of this machine with the secret.
+    // A proxy that passes the headers of its visitors on is of this machine too, so the address alone never says it
+    bool from_frontend(const std::string &peer, const Request &request);
+
+    // Who sent a request: Caddy or the panel of this machine names its visitor in X-Ansekai-Client, anyone else is the address of its connection
     // Limits and lists of addresses then see players behind the proxy one by one, not all of them as this machine
     std::string visitor(const std::string &peer, const Request &request);
 

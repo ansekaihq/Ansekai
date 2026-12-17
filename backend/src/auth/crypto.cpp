@@ -12,7 +12,10 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <semaphore>
 #include <cstdint>
@@ -109,25 +112,126 @@ namespace
         return std::clamp<std::ptrdiff_t>(std::thread::hardware_concurrency() / 2, 1, 4);
     }
 
-    std::vector<unsigned char> argon2(std::string_view password, const std::vector<unsigned char> &salt, uint32_t memory,
-                                      uint32_t iterations, uint32_t lanes, std::size_t size)
+    // The hashes of players, shared by the games: a game takes every slot while no other game waits, but while one waits
+    // a game holds at most half of them, so a flood of sign ins through the public key of one game doesn't stop the players of the others
+    class PlayerSlots
     {
-        static std::counting_semaphore<> slots(hash_slots());
+    public:
+        explicit PlayerSlots(int slots) : slots_(slots), share_(std::max(1, slots / 2)) {}
 
-        if (!slots.try_acquire_for(kHashWait))
+        bool take(const std::string &game)
         {
-            throw ansekai::http::Busy("no room for a password hash");
+            std::unique_lock lock(mutex_);
+            auto deadline = std::chrono::steady_clock::now() + kHashWait;
+
+            waiting_[game]++;
+
+            bool taken = changed_.wait_until(lock, deadline, [&] { return used_ < slots_ && (held(game) < share_ || !others_wait(game)); });
+
+            if (--waiting_[game] == 0)
+            {
+                waiting_.erase(game);
+            }
+
+            if (taken)
+            {
+                used_++;
+                held_[game]++;
+            }
+
+            // Another game may take a slot now that this one stopped waiting
+            changed_.notify_all();
+
+            return taken;
         }
 
-        struct Release
+        void give(const std::string &game)
         {
-            std::counting_semaphore<> &slots;
-
-            ~Release()
             {
-                slots.release();
+                std::scoped_lock lock(mutex_);
+
+                used_--;
+
+                if (--held_[game] == 0)
+                {
+                    held_.erase(game);
+                }
             }
-        } release{slots};
+
+            changed_.notify_all();
+        }
+
+    private:
+        int held(const std::string &game) const
+        {
+            auto found = held_.find(game);
+
+            return found == held_.end() ? 0 : found->second;
+        }
+
+        bool others_wait(const std::string &game) const
+        {
+            return std::ranges::any_of(waiting_, [&](const auto &entry) { return entry.first != game && entry.second > 0; });
+        }
+
+        std::mutex mutex_;
+        std::condition_variable changed_;
+        std::map<std::string, int> held_;
+        std::map<std::string, int> waiting_;
+        int used_ = 0;
+        int slots_;
+        int share_;
+    };
+
+    // A slot for one hash, given back when it ends: the panel and the admin have their own, players share theirs by game
+    class HashSlot
+    {
+    public:
+        explicit HashSlot(std::string_view game) : game_(game)
+        {
+            bool taken = game_.empty() ? panel().try_acquire_for(kHashWait) : players().take(game_);
+
+            if (!taken)
+            {
+                throw ansekai::http::Busy("no room for a password hash");
+            }
+        }
+
+        HashSlot(const HashSlot &) = delete;
+        HashSlot &operator=(const HashSlot &) = delete;
+
+        ~HashSlot()
+        {
+            if (game_.empty())
+            {
+                panel().release();
+            }
+            else
+            {
+                players().give(game_);
+            }
+        }
+
+    private:
+        static std::counting_semaphore<> &panel()
+        {
+            static std::counting_semaphore<> slots(std::max<std::ptrdiff_t>(1, hash_slots() / 2));
+            return slots;
+        }
+
+        static PlayerSlots &players()
+        {
+            static PlayerSlots slots(static_cast<int>(hash_slots()));
+            return slots;
+        }
+
+        std::string game_;
+    };
+
+    std::vector<unsigned char> argon2(std::string_view password, const std::vector<unsigned char> &salt, uint32_t memory,
+                                      uint32_t iterations, uint32_t lanes, std::size_t size, std::string_view game)
+    {
+        HashSlot slot(game);
 
         std::vector<unsigned char> output(size);
         uint32_t threads = 1;
@@ -218,7 +322,7 @@ bool ansekai::auth::same_text(std::string_view first, std::string_view second)
 /**
  * Hash a password
  */
-std::string ansekai::auth::hash_password(std::string_view password)
+std::string ansekai::auth::hash_password(std::string_view password, std::string_view game)
 {
     std::vector<unsigned char> salt(kSaltSize);
 
@@ -227,7 +331,7 @@ std::string ansekai::auth::hash_password(std::string_view password)
         throw std::runtime_error("no random bytes");
     }
 
-    auto hash = argon2(password, salt, kMemoryKib, kIterations, kLanes, kHashSize);
+    auto hash = argon2(password, salt, kMemoryKib, kIterations, kLanes, kHashSize, game);
 
     // The settings stay with the hash, so they can get stronger without breaking old passwords
     return std::format("argon2id${}${}${}${}${}", kMemoryKib, kIterations, kLanes, to_hex(salt.data(), salt.size()),
@@ -237,7 +341,7 @@ std::string ansekai::auth::hash_password(std::string_view password)
 /**
  * Check a password against a hash
  */
-bool ansekai::auth::verify_password(std::string_view password, const std::string &hash)
+bool ansekai::auth::verify_password(std::string_view password, const std::string &hash, std::string_view game)
 {
     std::istringstream stream(hash);
     std::string name, memory, iterations, lanes, salt_text, hash_text;
@@ -257,7 +361,7 @@ bool ansekai::auth::verify_password(std::string_view password, const std::string
         return false;
     }
 
-    auto actual = argon2(password, salt, std::stoul(memory), std::stoul(iterations), std::stoul(lanes), expected.size());
+    auto actual = argon2(password, salt, std::stoul(memory), std::stoul(iterations), std::stoul(lanes), expected.size(), game);
 
     return CRYPTO_memcmp(actual.data(), expected.data(), expected.size()) == 0;
 }
@@ -265,11 +369,11 @@ bool ansekai::auth::verify_password(std::string_view password, const std::string
 /**
  * Spend the time of a password check
  */
-void ansekai::auth::waste_password_check(std::string_view password)
+void ansekai::auth::waste_password_check(std::string_view password, std::string_view game)
 {
     static const std::string hash = hash_password("placeholder");
 
-    verify_password(password, hash);
+    verify_password(password, hash, game);
 }
 
 /**

@@ -1,5 +1,6 @@
 // Starts the panel and tells every request which address it really came from
-// The header is always overwritten here, so a visitor can't claim to be this machine by sending it
+// The headers are always overwritten here, so a visitor can't claim to be this machine by sending them, and the backend believes them
+// only with the secret install.sh wrote for this machine: next start or a proxy that passes headers on is a stranger to it
 
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -52,14 +53,25 @@ const handle = app.getRequestHandler();
 
 await app.prepare();
 
-const server = createServer((request, response) => {
+// Read when a request comes, Next loads the env files of a development server while it prepares
+function name(request) {
   request.headers["x-ansekai-client"] = clientOf(request);
+  request.headers["x-ansekai-frontend"] = process.env.ANSEKAI_FRONTEND_SECRET ?? "";
+}
+
+const server = createServer((request, response) => {
+  name(request);
   handle(request, response);
 });
 
-// Hot reload of the development server talks over WebSocket
+// Hot reload of the development server talks over WebSocket, and a socket of the API goes through the same rewrite
 if (dev) {
-  server.on("upgrade", app.getUpgradeHandler());
+  const upgrade = app.getUpgradeHandler();
+
+  server.on("upgrade", (request, socket, head) => {
+    name(request);
+    upgrade(request, socket, head);
+  });
 }
 
 server.listen(port, hostname, () => {

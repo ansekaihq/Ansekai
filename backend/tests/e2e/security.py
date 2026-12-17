@@ -4,8 +4,12 @@ import base64
 import hashlib
 import hmac
 import json
+import socket
 import struct
+import threading
 import time
+import urllib.error
+import urllib.request
 
 from harness import *  # noqa: F401,F403
 
@@ -102,6 +106,167 @@ def test_account_steps():
     check(call("POST", "/api/account/email/code", {"ticket": json.loads(text)["code"]["ticket"], "code": code}, cookie=owner)[0] == 200, "the code moves the email")
     told = mail_to(email, "email_changed")
     check(told is not None and "steps.new@example.com" in mail_text(told), "the old address hears where the account went")
+
+
+def test_hash_fairness(_admin, _path):
+    # A flood of player sign ins through the public key of one game takes the hashes of the players of that game, not those of the admin or of other games
+    owner = new_account("hashes@example.com")
+    give_plan(owner, "studio")
+    games = []
+
+    for name in ("Flooded", "Quiet"):
+        game_id = json.loads(create_game(owner, name)[2])["game"]["id"]
+        check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, f"{name} takes passwords")
+        games.append({"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]})
+
+    check(call("POST", "/api/players/register", {"email": "quiet@example.com", "password": "a good password"}, extra=games[1])[0] == 201, "a player of the quiet game")
+
+    flooding = threading.Event()
+    statuses = []
+
+    def flood():
+        while not flooding.is_set():
+            # The flood waits behind itself, some of its own requests time out; not through call, a timeout there takes the stacks of the server
+            body = json.dumps({"email": "nobody@example.com", "password": "not the password"}).encode()
+            request = urllib.request.Request(BASE + "/api/players/login", data=body, method="POST", headers={**PANEL, **games[0], "Content-Type": "application/json"})
+
+            try:
+                statuses.append(urllib.request.urlopen(request, timeout=5).status)
+            except urllib.error.HTTPError as error:
+                statuses.append(error.code)
+            except (TimeoutError, urllib.error.URLError):
+                statuses.append("timeout")
+
+    workers = [threading.Thread(target=flood) for _ in range(96)]
+
+    for worker in workers:
+        worker.start()
+
+    try:
+        time.sleep(2)
+        started = time.time()
+        admin = [call("POST", "/api/auth/login", {"email": "root", "password": "a good password"})[0] for _ in range(5)]
+        quiet = [call("POST", "/api/players/login", {"email": "quiet@example.com", "password": "a good password"}, extra=games[1])[0] for _ in range(5)]
+        took = time.time() - started
+    finally:
+        flooding.set()
+
+        for worker in workers:
+            worker.join()
+
+    check(admin == [200] * 5 and took < 5, f"the admin signs in meanwhile, got {admin} in {took:.1f} s")
+    check(quiet == [200] * 5, f"and the players of another game, got {quiet}")
+    check(503 in statuses, f"the flooded game waits for its own hashes, got {sorted(set(map(str, statuses)))}")
+
+
+def test_local_needs_secret(_admin, _path):
+    # A connection of this machine is only the panel with the secret of the frontend: next start or an nginx that passes headers on would make every visitor
+    # of the internet look like this machine, with the setup, a site that isn't public and no limits
+    def local(headers):
+        status, _, text = call("GET", "/api/site", extra=headers)
+        return status == 200 and json.loads(text).get("local") is True
+
+    check(local({}), "the panel of this machine is local")
+    check(not local({"X-Ansekai-Frontend": "not the secret"}), "a wrong secret isn't")
+    check(not local({"X-Ansekai-Frontend": "", "X-Ansekai-Client": "127.0.0.1"}), "a visitor that names this machine without the secret isn't")
+    check(not local({"X-Ansekai-Frontend": "", "X-Ansekai-Client": ""}), "nor a connection of this machine that names no one")
+
+
+def test_protocol_limits(_admin, _path):
+    # A flood of handshakes or bytes on the protocols costs the server only so much, and a socket that says nothing closes
+    import asyncio
+    import ssl
+
+    from aioquic.asyncio import connect
+    from aioquic.asyncio.protocol import QuicConnectionProtocol
+    from aioquic.h3.connection import H3_ALPN
+    from aioquic.quic.configuration import QuicConfiguration
+    from aioquic.quic.events import ConnectionTerminated
+
+    class Client(QuicConnectionProtocol):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.closed = asyncio.get_event_loop().create_future()
+
+        def quic_event_received(self, event):
+            if isinstance(event, ConnectionTerminated) and not self.closed.done():
+                self.closed.set_result(True)
+
+    async def handshakes():
+        # Many handshakes of one address at once: the ones above the share of an address prove it with a Retry first, and still connect
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN, verify_mode=ssl.CERT_NONE)
+        retried = []
+
+        async def one():
+            async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client, wait_connected=True) as client:
+                retried.append(client._quic._retry_count)
+
+        await asyncio.wait_for(asyncio.gather(*(one() for _ in range(40))), 30)
+        return retried
+
+    async def flood_member():
+        # The port of members takes a call as a whole stream: one that never ends doesn't grow without end
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=["ansekai-peer"], verify_mode=ssl.CERT_NONE)
+
+        async with connect("127.0.0.1", PEER_PORT, configuration=configuration, create_protocol=Client) as client:
+            stream = client._quic.get_next_available_stream_id()
+            piece = b"x" * (1024 * 1024)
+
+            for _ in range(40):
+                if client.closed.done():
+                    break
+
+                client._quic.send_stream_data(stream, piece)
+                client.transmit()
+                await asyncio.sleep(0.05)
+
+            try:
+                await asyncio.wait_for(client.closed, 20)
+                return True
+            except asyncio.TimeoutError:
+                return False
+
+    # A socket of the link and a file socket that never say anything wait meanwhile
+    link = socket.create_connection(("127.0.0.1", TCP_PORT))
+    files = socket.create_connection(("127.0.0.1", PORT))
+    files.sendall(b"GET /api/socket/file HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    opened = time.time()
+
+    retried = asyncio.run(handshakes())
+    check(len(retried) == 40 and any(count > 0 for count in retried), f"every handshake connects, the ones above the share of the address after a Retry, got {retried}")
+    check(asyncio.run(flood_member()), "a call of a member that grows past its limit closes its connection")
+
+    # A head that comes a byte at a time is still read
+    slow = socket.create_connection(("127.0.0.1", PORT), timeout=10)
+    head = (b"GET /api/hello HTTP/1.1\r\nX-Ansekai-Frontend: " + FRONTEND_SECRET.encode() + b"\r\nX-Ansekai-Client: 127.0.0.1\r\nX-Filler: " + b"a" * 2000 +
+            b"\r\nConnection: close\r\n\r\n")
+
+    for index in range(0, len(head), 97):
+        slow.sendall(head[index:index + 97])
+
+    answer = slow.recv(4096)
+    slow.close()
+    check(answer.startswith(b"HTTP/1.1 200"), f"a head in many pieces is answered, got {answer[:40]}")
+
+    def closed_by_server(connection):
+        connection.settimeout(max(1.0, 50 - (time.time() - opened)))
+
+        try:
+            while True:
+                data = connection.recv(4096)
+
+                if not data:
+                    return True
+        except (TimeoutError, socket.timeout):
+            return False
+        except ConnectionResetError:
+            return True
+
+    upgraded = files.recv(4096)
+    check(upgraded.startswith(b"HTTP/1.1 101"), f"the file socket opens, got {upgraded[:40]}")
+    check(closed_by_server(link), "a connection of the link that brings no packet of a session closes")
+    check(closed_by_server(files), "a file socket that never sends its head closes")
 
 
 def test_site_limits():

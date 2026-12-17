@@ -54,6 +54,9 @@ constexpr uint8_t kFromServer = 1;
 constexpr std::size_t kMaxWaiting = 32;
 constexpr std::size_t kMaxResponses = 64;
 constexpr std::chrono::seconds kExpirePeriod(30);
+constexpr std::chrono::seconds kSweepEvery(10);
+constexpr std::chrono::seconds kFirstPacket(30); // A connection brings a packet of a session within this, an open socket that says nothing costs an attacker nothing
+constexpr std::chrono::minutes kQuiet(5);         // Like a session, a connection without a packet of one this long closes
 
 namespace
 {
@@ -62,6 +65,8 @@ namespace
         Stream stream;
         std::string ip;
         std::string pending = {};
+        std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point heard = {}; // The last packet of a session, nothing before the first
     };
 
     // Everything of the thread of the server
@@ -300,18 +305,19 @@ namespace
     }
 
     // A packet that fails any check gets no answer, nothing here must help someone who probes the port
-    void take_packet(State &state, std::string_view packet, const Route &route)
+    // A packet of a session, false for one that isn't
+    bool take_packet(State &state, std::string_view packet, const Route &route)
     {
         if (packet.size() < kHeaderSize + ansekai::link::kTagSize || static_cast<uint8_t>(packet[0]) != kVersion)
         {
-            return;
+            return false;
         }
 
         auto session = state.sessions.find(packet.substr(1, kIdSize));
 
         if (!session)
         {
-            return;
+            return false;
         }
 
         std::string_view header = packet.substr(0, kHeaderSize);
@@ -322,7 +328,7 @@ namespace
 
         if (!message || !session->accept_counter(read_number(counter)))
         {
-            return;
+            return false;
         }
 
         session->last_seen = std::chrono::steady_clock::now();
@@ -332,6 +338,8 @@ namespace
         session->ip = route.ip;
 
         take_message(state, session, *message);
+
+        return true;
     }
 
     void take_stream_bytes(State &state, uint64_t id)
@@ -358,12 +366,17 @@ namespace
 
             done += kFrameHeaderSize + size;
 
-            take_packet(state, packet, {Transport::Tcp, id, {}, connection.ip});
+            bool known = take_packet(state, packet, {Transport::Tcp, id, {}, connection.ip});
 
             // A failed write can close the connection
             if (!state.connections.contains(id))
             {
                 return;
+            }
+
+            if (known)
+            {
+                connection.heard = std::chrono::steady_clock::now();
             }
         }
 
@@ -439,6 +452,21 @@ void Server::run()
     tsunagi::Timer expire(loop);
 
     expire.every(kExpirePeriod, [&state] { state.sessions.expire(); });
+
+    // Connections that never brought a packet of a session, or stopped bringing them
+    tsunagi::Timer sweep(loop);
+
+    sweep.every(kSweepEvery, [&state]
+    {
+        auto now = std::chrono::steady_clock::now();
+
+        std::erase_if(state.connections, [now](const auto &entry)
+        {
+            const Connection &connection = entry.second;
+
+            return connection.heard == std::chrono::steady_clock::time_point{} ? now - connection.opened > kFirstPacket : now - connection.heard > kQuiet;
+        });
+    });
 
     loop.run();
 }

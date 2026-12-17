@@ -1,3 +1,5 @@
+import { headers } from "next/headers";
+
 import { landingContent } from "@/lib/landing";
 import { legalPaths } from "@/lib/legal";
 import { listed, monthlyPrice, publicOffers } from "@/lib/listing";
@@ -8,7 +10,7 @@ const legalNames = { terms: "Terms of Service", privacy: "Privacy Policy", refun
 
 // What a language model reads first about this site, as llmstxt.org describes: what Ansekai is, its plans and where the rest is written
 export async function GET() {
-  const [site, origin, offers] = await Promise.all([getSite(), siteOrigin(), publicOffers()]);
+  const [site, origin, offers] = await Promise.all([getSite(), siteOrigin(), publicOffers((await headers()).get("x-ansekai-client"))]);
 
   if (!listed(site)) {
     return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });

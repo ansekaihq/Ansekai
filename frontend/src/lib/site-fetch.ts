@@ -22,6 +22,12 @@ export type Site = {
 
 export const backendUrl = process.env.ANSEKAI_BACKEND_URL ?? "http://127.0.0.1:4000";
 
+// The backend believes the visitor a request of the panel names only with the secret install.sh wrote for this machine.
+// A request without a visitor, like one of next start without server.mjs, sends neither: it is a stranger, never this machine
+export function backendHeaders(client: string | null): Record<string, string> {
+  return client ? { "x-ansekai-frontend": process.env.ANSEKAI_FRONTEND_SECRET ?? "", "x-ansekai-client": client } : {};
+}
+
 // A backend that can't be reached keeps the site closed, a private site must never open because its server is down
 export const fallbackSite: Site = { setup: true, local: false, language: "en", public: false, landing: false, signIn: false, signUp: false, content: {}, role: "main" };
 
@@ -29,7 +35,7 @@ export const fallbackSite: Site = { setup: true, local: false, language: "en", p
 export async function fetchSite(client: string | null): Promise<Site> {
   try {
     const response = await fetch(`${backendUrl}/api/site`, {
-      headers: client ? { "x-ansekai-client": client } : {},
+      headers: backendHeaders(client),
       cache: "no-store",
     });
 
@@ -50,7 +56,7 @@ export async function fetchSite(client: string | null): Promise<Site> {
 export async function adminState(path: string, cookie: string, client: string | null): Promise<AdminState | null> {
   try {
     const response = await fetch(`${backendUrl}/api/admin/state`, {
-      headers: { cookie, "x-ansekai-admin": path, ...(client ? { "x-ansekai-client": client } : {}) },
+      headers: { cookie, "x-ansekai-admin": path, ...backendHeaders(client) },
       cache: "no-store",
     });
 
@@ -101,7 +107,7 @@ export type NetworkState = {
 export async function adminNetwork(path: string, cookie: string, client: string | null): Promise<NetworkState | null> {
   try {
     const response = await fetch(`${backendUrl}/api/admin/network`, {
-      headers: { cookie, "x-ansekai-admin": path, ...(client ? { "x-ansekai-client": client } : {}) },
+      headers: { cookie, "x-ansekai-admin": path, ...backendHeaders(client) },
       cache: "no-store",
     });
 

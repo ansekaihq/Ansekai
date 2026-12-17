@@ -15,7 +15,7 @@ REDIRECT = "http://127.0.0.1:9999/callback"
 def form(path, fields, extra=None):
     # The token endpoint takes a form like RFC 6749 says, programs send it that way
     request = urllib.request.Request(BASE + path, data=urllib.parse.urlencode(fields).encode(), method="POST",
-                                     headers={"Content-Type": "application/x-www-form-urlencoded", **(extra or {})})
+                                     headers={**PANEL, "Content-Type": "application/x-www-form-urlencoded", **(extra or {})})
 
     try:
         response = opener.open(request, timeout=5)

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -672,7 +673,7 @@ async function StructuredData({ content, offers, docsUrl }: { content: LandingCo
 }
 
 async function SiteLanding() {
-  const [site, offers] = await Promise.all([getSite(), publicOffers()]);
+  const [site, offers] = await Promise.all([getSite(), publicOffers((await headers()).get("x-ansekai-client"))]);
   const content = landingContent(site.language, site.content);
 
   return (

@@ -110,6 +110,14 @@ int main()
         ansekai::core::load_env_file(ANSEKAI_SOURCE_DIR "/.env");
 
         ansekai::core::Config config = ansekai::core::load_config();
+        ansekai::http::set_frontend_secret(config.frontend_secret);
+
+        // Without it nobody is this machine: the setup can't open and a site that isn't public shows to no one
+        if (config.frontend_secret.empty())
+        {
+            std::cerr << "ANSEKAI_FRONTEND_SECRET is empty: Caddy and the panel can't name their visitors, so no request is of this machine. install.sh writes it" << std::endl;
+        }
+
         ansekai::network::protocol::read_release(config.release_state_path);
         ansekai::network::updating::configure(config);
         ansekai::network::configure(config);

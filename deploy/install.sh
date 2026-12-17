@@ -532,12 +532,22 @@ set_env ANSEKAI_TLS_PORT "$tls_port"
 set_env ANSEKAI_TCP_PORT "$tcp_port"
 set_env ANSEKAI_UDP_PORT "$udp_port"
 
+# Caddy, the panel and the docs send it: only with it the server believes the visitor they name, or that a request is of this machine.
+# A proxy of its own that passes the headers of its visitors on can't make the internet look local. Made once and kept
+frontend_secret=$(sed -n 's|^ANSEKAI_FRONTEND_SECRET=\(.*\)|\1|p' "$ETC/ansekai.env")
+
+if [[ -z "$frontend_secret" ]]; then
+    frontend_secret=$(openssl rand -hex 32)
+    set_env ANSEKAI_FRONTEND_SECRET "$frontend_secret"
+fi
+
 # The panel and the docs only know addresses, they are written again every time
 cat >"$ETC/panel.env" <<EOF
 PORT=$panel_port
 HOSTNAME=127.0.0.1
 ANSEKAI_BACKEND_URL=http://127.0.0.1:$server_port
 ANSEKAI_TRUST_PROXY=true
+ANSEKAI_FRONTEND_SECRET=$frontend_secret
 EOF
 cat >"$ETC/docs.env" <<EOF
 PORT=$docs_port
@@ -545,7 +555,11 @@ HOSTNAME=127.0.0.1
 ANSEKAI_BACKEND_URL=http://127.0.0.1:$server_port
 ANSEKAI_TRUST_PROXY=true
 ANSEKAI_SITE_URL=https://$domain
+ANSEKAI_FRONTEND_SECRET=$frontend_secret
 EOF
+# They hold the secret of the frontend, only root and the ansekai user read them
+chown root:ansekai "$ETC/panel.env" "$ETC/docs.env"
+chmod 640 "$ETC/panel.env" "$ETC/docs.env"
 
 if [[ $mode == source ]]; then
     build_code
@@ -632,7 +646,7 @@ sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" >/opt/a
     trusted=""
     ! $cloudflare || trusted="trusted_proxies static $(cloudflare_ranges)\n\t\tclient_ip_headers CF-Connecting-IP"
 
-    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" -e "s|@TRUSTED@|$trusted|" -e "s|@LOCAL_CERTS@|$($local_certs && echo local_certs)|" "$DEPLOY/Caddyfile.template"
+    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" -e "s|@FRONTEND_SECRET@|$frontend_secret|g" -e "s|@TRUSTED@|$trusted|" -e "s|@LOCAL_CERTS@|$($local_certs && echo local_certs)|" "$DEPLOY/Caddyfile.template"
 
     # Only for its certificate, game clients reach this name on the game ports
     if [[ -n "$game_domain" ]]; then
@@ -643,6 +657,9 @@ sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" >/opt/a
         sed -e "s|@DOCS@|$docs|g" -e "s|@DOCS_PORT@|$docs_port|g" "$DEPLOY/Caddyfile.docs.template"
     fi
 } >/etc/caddy/Caddyfile
+# It holds the secret of the frontend, only Caddy reads it
+chown root:caddy /etc/caddy/Caddyfile
+chmod 640 /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 check_ports
 systemctl enable caddy

@@ -25,9 +25,11 @@
 
 	# The API goes straight to the server: the panel can't carry a WebSocket, a file streams without a stop in between
 	# The server sees every request from this machine, the header names the real visitor, a header the visitor sent is replaced
+	# The server believes it only with the secret of this machine, which install.sh made
 	handle /api/* {
 		reverse_proxy 127.0.0.1:@SERVER_PORT@ {
 			header_up X-Ansekai-Client {client_ip}
+			header_up X-Ansekai-Frontend @FRONTEND_SECRET@
 			flush_interval -1
 		}
 	}
@@ -37,6 +39,7 @@
 	handle @programs {
 		reverse_proxy 127.0.0.1:@SERVER_PORT@ {
 			header_up X-Ansekai-Client {client_ip}
+			header_up X-Ansekai-Frontend @FRONTEND_SECRET@
 		}
 	}
 

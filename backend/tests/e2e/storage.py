@@ -58,7 +58,7 @@ def test_storage():
     def raw(method, path, body=b"", headers=None, connection=None):
         own = connection is None
         connection = connection or http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
-        connection.request(method, path, body=body, headers=headers or {})
+        connection.request(method, path, body=body, headers={**PANEL, **(headers or {})})
         response = connection.getresponse()
         data = response.read()
 

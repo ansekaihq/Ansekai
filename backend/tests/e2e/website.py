@@ -36,7 +36,8 @@ from clients import *  # noqa: F401,F403
 from wire import *  # noqa: F401,F403
 
 
-def test_site():
+def test_setup():
+    # The server is set up first, like a real one before any developer or game reaches it: until then it answers only this machine
     remote = {"X-Ansekai-Client": "203.0.113.7"}  # What the frontend says when a visitor came from the internet
 
     def site(extra=None):
@@ -48,12 +49,14 @@ def test_site():
     check(site(remote)[1] == {"setup": False, "local": False, "public": False}, "the internet only learns that the site is closed")
     check(call("POST", "/api/players/register", {"email": "a@b.co", "password": "a good password"}, extra={**remote, "X-Ansekai-Key": "x"})[0] == 404, "not even the API of games")
     check(site({"X-Ansekai-Client": "127.0.0.1"})[1]["local"] is True, "this machine through the frontend")
+    check(site({"X-Ansekai-Frontend": "", "X-Ansekai-Client": ""})[1] == {"setup": False, "local": False, "public": False},
+          "a connection of this machine without the secret of the frontend is a stranger")
 
     def setup(body, extra=None):
         status, headers, text = call("POST", "/api/setup", body, extra=extra)
         return status, headers, json.loads(text) if text else {}
 
-    good = {"username": "root", "password": "a good password", "email": "Root@Ansekai.test", "language": "tr", "public": False, "landing": False}
+    good = {"username": "root", "password": "a good password", "email": "Root@Ansekai.test", "language": "en", "public": True, "landing": False}
     check(setup(good, remote)[0] == 404, "the setup only works from this machine")
     check(setup({**good, "username": "a b"})[2].get("error") == "invalid_username", "a bad username")
     check(setup({**good, "password": "short"})[2].get("error") == "invalid_password", "a short password")
@@ -92,6 +95,31 @@ def test_site():
     status, answer = email_code({"ticket": ticket, "code": code})
     check(status == 200 and answer["email"] == "root@ansekai.test" and me()["email"] == "root@ansekai.test", f"the right code keeps the email, got {status} {answer}")
     check(email_code({"ticket": ticket, "code": code})[1].get("error") == "code_expired", "a code works once")
+
+    return admin, path
+
+
+def test_site(admin, path):
+    remote = {"X-Ansekai-Client": "203.0.113.7"}  # What the frontend says when a visitor came from the internet
+
+    def site(extra=None):
+        status, _, text = call("GET", "/api/site", extra=extra)
+        return status, json.loads(text) if text else {}
+
+    # The setup left the site public for the tests between, from here it is private like the setup of a server that isn't open yet
+    status, _, text = call("POST", "/api/admin/settings", {"public": False, "landing": False, "signIn": True, "signUp": True, "language": "tr"}, cookie=admin,
+                           extra={"X-Ansekai-Admin": path})
+    check(status == 200, f"the site closes, got {status} {text}")
+    me = lambda cookie=admin: json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]
+
+    def payments(environment=None):
+        status, _, text = call("POST" if environment else "GET", "/api/admin/payments", {"environment": environment} if environment else None, cookie=admin,
+                               extra={"X-Ansekai-Admin": path})
+        return status, json.loads(text) if text else {}
+
+    def email_code(body, cookie=admin):
+        status, _, text = call("POST", "/api/account/email/code", body, cookie=cookie)
+        return status, json.loads(text) if text else {}
 
     # A new email later goes the same way, an email of another account can't be taken
     other = new_account("someone.else@example.com")

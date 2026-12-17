@@ -18,14 +18,16 @@ namespace ansekai::auth
     // Compare two texts in a time that doesn't tell where they differ
     bool same_text(std::string_view first, std::string_view second);
 
-    // Hash a password with Argon2id, it takes a noticeable time on purpose
-    std::string hash_password(std::string_view password);
+    // Hash a password with Argon2id, it takes a noticeable time on purpose.
+    // The game of a player names whose slots it takes: players share theirs fairly by game, the panel and the admin have their own, an empty game.
+    // A hash that finds no slot in a second throws http::Busy
+    std::string hash_password(std::string_view password, std::string_view game = {});
 
     // Check a password against a hash from hash_password
-    bool verify_password(std::string_view password, const std::string &hash);
+    bool verify_password(std::string_view password, const std::string &hash, std::string_view game = {});
 
     // Costs as much as a real check, so the time of a login doesn't tell if an email has an account
-    void waste_password_check(std::string_view password);
+    void waste_password_check(std::string_view password, std::string_view game = {});
 
     // An Ed25519 pair as hex text, whoever has the public half can check what the private half signed
     struct SigningKeys

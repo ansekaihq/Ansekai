@@ -603,7 +603,7 @@ namespace
         return {{"resolution", range.resolution.count()}, {"span", range.span.count()}, {"points", points}};
     }
 
-    // Prometheus on this machine needs nothing, one elsewhere sends the token of the env file
+    // The panel of this machine with its secret needs nothing, a Prometheus anywhere sends the token of the env file
     bool may_scrape(const Request &request)
     {
         if (ansekai::site::is_local(request))

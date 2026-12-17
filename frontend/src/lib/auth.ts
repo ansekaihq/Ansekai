@@ -1,9 +1,10 @@
 import "server-only";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import type { Billing } from "@/lib/billing";
+import { backendHeaders, backendUrl } from "@/lib/site-fetch";
 import type { PlanId } from "@/lib/site-data";
 
 export type User = {
@@ -106,7 +107,10 @@ export type GameDetail = Game & {
   sdks: string[];
 };
 
-const backendUrl = process.env.ANSEKAI_BACKEND_URL ?? "http://127.0.0.1:4000";
+// The cookie of the request and the visitor the custom server named, with the secret that makes the backend believe it
+async function backendRequest(): Promise<Record<string, string>> {
+  return { cookie: (await cookies()).toString(), ...backendHeaders((await headers()).get("x-ansekai-client")) };
+}
 
 // Asks the backend who owns the cookie of this request
 export async function getCurrentUser(): Promise<User | null> {
@@ -118,7 +122,7 @@ export async function getCurrentUser(): Promise<User | null> {
 
   try {
     const response = await fetch(`${backendUrl}/api/auth/me`, {
-      headers: { cookie },
+      headers: await backendRequest(),
       cache: "no-store",
     });
 
@@ -136,10 +140,8 @@ export async function getCurrentUser(): Promise<User | null> {
 
 // The subscription of the account and what the server sells through Paddle, payments are off when it has no Paddle
 export async function getBilling(): Promise<Billing> {
-  const cookie = (await cookies()).toString();
-
   try {
-    const response = await fetch(`${backendUrl}/api/billing`, { headers: { cookie }, cache: "no-store" });
+    const response = await fetch(`${backendUrl}/api/billing`, { headers: await backendRequest(), cache: "no-store" });
 
     return response.ok ? ((await response.json()) as Billing) : { enabled: false };
   } catch {
@@ -162,10 +164,8 @@ export type PlanRequest = {
 
 // Whether the form that asks the admin for a plan is open, and the latest request of the account
 export async function getPlanRequest(): Promise<{ open: boolean; request: PlanRequest | null }> {
-  const cookie = (await cookies()).toString();
-
   try {
-    const response = await fetch(`${backendUrl}/api/plan-requests`, { headers: { cookie }, cache: "no-store" });
+    const response = await fetch(`${backendUrl}/api/plan-requests`, { headers: await backendRequest(), cache: "no-store" });
 
     return response.ok ? ((await response.json()) as { open: boolean; request: PlanRequest | null }) : { open: false, request: null };
   } catch {
@@ -175,10 +175,8 @@ export async function getPlanRequest(): Promise<{ open: boolean; request: PlanRe
 
 // Gets the games of the account that owns the cookie of this request
 export async function getGames(): Promise<Game[]> {
-  const cookie = (await cookies()).toString();
-
   const response = await fetch(`${backendUrl}/api/games`, {
-    headers: { cookie },
+    headers: await backendRequest(),
     cache: "no-store",
   });
 
@@ -193,8 +191,7 @@ export async function getGames(): Promise<Game[]> {
 
 // Every region of the network, a new game opens on a server of the one it picks
 export async function getRegions(): Promise<{ regions: Region[]; default: string }> {
-  const cookie = (await cookies()).toString();
-  const response = await fetch(`${backendUrl}/api/regions`, { headers: { cookie }, cache: "no-store" });
+  const response = await fetch(`${backendUrl}/api/regions`, { headers: await backendRequest(), cache: "no-store" });
 
   if (!response.ok) {
     return { regions: [], default: "" };
@@ -205,10 +202,8 @@ export async function getRegions(): Promise<{ regions: Region[]; default: string
 
 // Gets one game of the account that owns the cookie, null means that it has no such game
 export async function getGame(id: string): Promise<GameDetail | null> {
-  const cookie = (await cookies()).toString();
-
   const response = await fetch(`${backendUrl}/api/game?id=${encodeURIComponent(id)}`, {
-    headers: { cookie },
+    headers: await backendRequest(),
     cache: "no-store",
   });
 
@@ -246,7 +241,7 @@ export async function getOAuthRequest(id: string): Promise<OAuthRequest | null> 
     return null;
   }
 
-  const response = await fetch(`${backendUrl}/api/oauth/request?id=${id}`, { headers: { cookie }, cache: "no-store" });
+  const response = await fetch(`${backendUrl}/api/oauth/request?id=${id}`, { headers: await backendRequest(), cache: "no-store" });
 
   return response.ok ? ((await response.json()) as OAuthRequest) : null;
 }

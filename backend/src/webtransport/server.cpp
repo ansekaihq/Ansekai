@@ -60,6 +60,12 @@ constexpr uint64_t kStreamWindow = 1 << 20;
 constexpr uint64_t kConnectionWindow = 4 << 20;
 constexpr uint64_t kMaxStreams = 64;
 constexpr std::chrono::seconds kIdleTimeout(30);
+constexpr std::size_t kMaxConnections = 20000;              // QUIC connections at once, a new one above this is left
+constexpr std::size_t kRetryAbove = 64;                     // Handshakes at once above this, a new client proves its address with a Retry first
+constexpr std::size_t kHandshakesPerAddress = 16;           // Handshakes of one address at once before it has to prove it
+constexpr std::chrono::seconds kRetryTimeout(10);           // A Retry token works this long
+constexpr std::size_t kMaxDatagrams = 256;                  // Datagrams that wait for room in a packet, the oldest go first: a datagram may be lost anyway
+constexpr std::size_t kMaxPeerBuffer = 32 * 1024 * 1024;    // Bytes of calls of a member that wait on one connection, the calls over TCP stop at the same size
 constexpr std::chrono::seconds kCheckEvery(2); // Sessions of rooms that ended close this often
 constexpr int64_t kFakeControlStream = (int64_t{1} << 60) + 3; // nghttp3 writes its own SETTINGS there and they go nowhere, ours have WebTransport in them
 
@@ -249,6 +255,7 @@ namespace ansekai::webtransport
         std::string socket_game; // A game for the modules, a room and a player for a room
         std::shared_ptr<ansekai::realtime::Channel> channel;
         std::deque<std::string> waiting; // Packets for the player before it opened its stream
+        std::size_t waiting_bytes = 0;
         bool module = false;              // The calls of the modules like on the WebSocket, not a room
         std::string ip;
         bool busy = false;                // A call of the modules runs, the next ones wait like on the WebSocket
@@ -310,6 +317,8 @@ namespace ansekai::webtransport
         int peer = -1; // A connection of a member and not of a browser, known with the first stream
         uint64_t id = 0;
         ngtcp2_ccerr error{};
+        bool handshaking = true;       // Counted among the handshakes of the server and of its address until it ends
+        std::size_t peer_buffered = 0; // Bytes of calls of a member that wait for the end of their stream
     };
 
     struct Server::State
@@ -319,6 +328,9 @@ namespace ansekai::webtransport
         std::optional<UdpSocket> socket;
         SSL_CTX *tls = nullptr;
         std::array<uint8_t, 32> reset_secret{};
+        std::array<uint8_t, 32> retry_secret{};
+        std::size_t handshaking = 0;
+        std::unordered_map<std::string, std::size_t> handshakes_of; // By address
         std::unordered_map<std::string, Connection *> by_cid;
         std::map<Connection *, std::unique_ptr<Connection>> connections;
         std::unordered_map<uint64_t, std::pair<Connection *, int64_t>> sessions; // By id
@@ -389,6 +401,12 @@ namespace
             put_varint(datagram, static_cast<uint64_t>(session.connect_stream) / 4);
             datagram += packet;
             connection.datagrams.push_back(std::move(datagram));
+
+            if (connection.datagrams.size() > kMaxDatagrams)
+            {
+                connection.datagrams.pop_front();
+            }
+
             return;
         }
 
@@ -399,6 +417,15 @@ namespace
 
         if (session.data_stream < 0)
         {
+            session.waiting_bytes += framed.size();
+
+            // A player that never opens its stream is dropped like one that doesn't read it
+            if (session.waiting_bytes > kMaxStreamBuffer)
+            {
+                connection.closing = true;
+                return;
+            }
+
             session.waiting.push_back(std::move(framed));
             return;
         }
@@ -710,7 +737,17 @@ namespace
         {
             stream.feeding = false;
             stream.skip = true;
-            file_answer(connection, stream_id, ansekai::http::busy_response());
+
+            // This runs inside a callback of ngtcp2 that reads a packet, a write of the same connection must wait for the next turn of the loop
+            state.loop->post([&state, connection_id, stream_id]
+            {
+                Connection *connection = nullptr;
+
+                if (file_stream(state, connection_id, stream_id, &connection) != nullptr)
+                {
+                    file_answer(*connection, stream_id, ansekai::http::busy_response());
+                }
+            });
         }
     }
 
@@ -793,6 +830,7 @@ namespace
             }
 
             session->waiting.clear();
+            session->waiting_bytes = 0;
         }
 
         stream.in += data;
@@ -1293,8 +1331,15 @@ namespace
         Stream &stream = connection.streams[stream_id];
         ServerState &state = *connection.server;
 
+        // The window opens as the bytes come, so the bytes that wait are counted here: a stranger on this port can't fill the memory
+        if (connection.peer_buffered + size > kMaxPeerBuffer)
+        {
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+
         stream.kind = Stream::Kind::Peer;
         stream.in.append(reinterpret_cast<const char *>(data), size);
+        connection.peer_buffered += size;
         ngtcp2_conn_extend_max_stream_offset(connection.conn, stream_id, size);
         ngtcp2_conn_extend_max_offset(connection.conn, size);
 
@@ -1305,6 +1350,9 @@ namespace
 
         uint64_t id = connection.id;
         std::string ip = connection.peer_ip;
+
+        connection.peer_buffered -= stream.in.size();
+
         bool accepted = state.pool->submit([&state, id, stream_id, request = std::move(stream.in), ip]
         {
             std::string answer = ansekai::network::peers::answer_request(*state.options.peers, request, ip);
@@ -1412,6 +1460,12 @@ namespace
 
             connection.streams.erase(found);
             return 0;
+        }
+
+        // A call of a member that ended before its end gives its bytes back to the connection
+        if (found != connection.streams.end() && found->second.kind == Stream::Kind::Peer)
+        {
+            connection.peer_buffered -= std::min(connection.peer_buffered, found->second.in.size());
         }
 
         connection.streams.erase(stream_id);
@@ -1527,6 +1581,32 @@ namespace
         return 0;
     }
 
+    // The handshake ended or the connection went: it no longer counts among the handshakes of the server and of its address
+    void end_handshake(Connection &connection)
+    {
+        if (!connection.handshaking)
+        {
+            return;
+        }
+
+        ServerState &state = *connection.server;
+        auto found = state.handshakes_of.find(connection.peer_ip);
+
+        connection.handshaking = false;
+        state.handshaking--;
+
+        if (found != state.handshakes_of.end() && --found->second == 0)
+        {
+            state.handshakes_of.erase(found);
+        }
+    }
+
+    int quic_handshake_completed(ngtcp2_conn *, void *user_data)
+    {
+        end_handshake(*static_cast<Connection *>(user_data));
+        return 0;
+    }
+
     ngtcp2_callbacks quic_callbacks()
     {
         ngtcp2_callbacks callbacks{};
@@ -1551,6 +1631,7 @@ namespace
         callbacks.get_path_challenge_data2 = ngtcp2_crypto_get_path_challenge_data2_cb;
         callbacks.version_negotiation = ngtcp2_crypto_version_negotiation_cb;
         callbacks.recv_datagram = quic_recv_datagram;
+        callbacks.handshake_completed = quic_handshake_completed;
 
         return callbacks;
     }
@@ -1769,6 +1850,8 @@ namespace
             return;
         }
 
+        end_handshake(connection);
+
         // The loop may still run a callback of this connection, the object goes on the next turn
         std::unique_ptr<Connection> owned = std::move(found->second);
 
@@ -1846,12 +1929,64 @@ namespace
         flush(connection);
     }
 
+    // The client proves its address before the server keeps anything of it: the Retry carries a token only that address can bring back
+    void send_retry(ServerState &state, const ngtcp2_pkt_hd &header, const tsunagi::net::Address &from)
+    {
+        ngtcp2_cid scid;
+        std::array<uint8_t, NGTCP2_CRYPTO_MAX_RETRY_TOKENLEN2> token{};
+        std::array<uint8_t, kMaxPacket> packet{};
+
+        scid.datalen = kCidSize;
+        random_bytes(scid.data, scid.datalen);
+
+        ngtcp2_ssize size = ngtcp2_crypto_generate_retry_token2(token.data(), state.retry_secret.data(), state.retry_secret.size(), header.version,
+                                                                reinterpret_cast<const ngtcp2_sockaddr *>(from.native()), from.size(), &scid, &header.dcid, now_ns());
+
+        if (size < 0)
+        {
+            return;
+        }
+
+        ngtcp2_ssize written = ngtcp2_crypto_write_retry(packet.data(), packet.size(), header.version, &header.scid, &scid, &header.dcid, token.data(),
+                                                         static_cast<std::size_t>(size));
+
+        if (written > 0)
+        {
+            send_packet(state, from, std::string_view(reinterpret_cast<const char *>(packet.data()), static_cast<std::size_t>(written)));
+        }
+    }
+
     void accept_connection(ServerState &state, std::string_view data, const tsunagi::net::Address &from)
     {
         ngtcp2_pkt_hd header{};
 
-        if (ngtcp2_accept(&header, reinterpret_cast<const uint8_t *>(data.data()), data.size()) != 0)
+        if (ngtcp2_accept(&header, reinterpret_cast<const uint8_t *>(data.data()), data.size()) != 0 || state.connections.size() >= kMaxConnections)
         {
+            return;
+        }
+
+        // A flood of handshakes, of the internet or of one address, costs a Retry each: a forged address never brings its token back,
+        // and the server keeps nothing for it meanwhile
+        std::string ip = from.ip();
+        auto of_address = state.handshakes_of.find(ip);
+        ngtcp2_cid original = header.dcid;
+        bool proven = false;
+
+        if (header.tokenlen > 0 && header.token[0] == NGTCP2_CRYPTO_TOKEN_MAGIC_RETRY2)
+        {
+            auto timeout = static_cast<ngtcp2_duration>(std::chrono::duration_cast<std::chrono::nanoseconds>(kRetryTimeout).count());
+
+            if (ngtcp2_crypto_verify_retry_token2(&original, header.token, header.tokenlen, state.retry_secret.data(), state.retry_secret.size(), header.version,
+                                                  reinterpret_cast<const ngtcp2_sockaddr *>(from.native()), from.size(), &header.dcid, timeout, now_ns()) != 0)
+            {
+                return;
+            }
+
+            proven = true;
+        }
+        else if (state.handshaking >= kRetryAbove || (of_address != state.handshakes_of.end() && of_address->second >= kHandshakesPerAddress))
+        {
+            send_retry(state, header, from);
             return;
         }
 
@@ -1861,9 +1996,8 @@ namespace
         connection.server = &state;
         connection.peer = -1;
         connection.address = from;
-        connection.peer_ip = from.ip();
+        connection.peer_ip = ip;
         connection.id = state.next_connection++;
-        state.by_id[connection.id] = &connection;
         connection.timer = std::make_unique<tsunagi::Timer>(*state.loop);
         std::memcpy(&connection.local_address, state.local.native(), state.local.size());
         std::memcpy(&connection.remote_address, from.native(), from.size());
@@ -1890,8 +2024,17 @@ namespace
         params.initial_max_streams_uni = kMaxStreams;
         params.max_idle_timeout = static_cast<ngtcp2_duration>(std::chrono::duration_cast<std::chrono::nanoseconds>(kIdleTimeout).count());
         params.max_datagram_frame_size = 65535;
-        params.original_dcid = header.dcid;
+        params.original_dcid = original;
         params.original_dcid_present = 1;
+
+        if (proven)
+        {
+            params.retry_scid = header.dcid;
+            params.retry_scid_present = 1;
+            settings.token = header.token;
+            settings.tokenlen = header.tokenlen;
+            settings.token_type = NGTCP2_TOKEN_TYPE_RETRY;
+        }
 
         ngtcp2_callbacks callbacks = quic_callbacks();
         ngtcp2_path path = path_of(connection);
@@ -1924,6 +2067,10 @@ namespace
             connection.cids.push_back(std::move(key));
         }
 
+        // Known by its id only once it is whole, a connection that failed above went away with its object
+        state.by_id[connection.id] = &connection;
+        state.handshaking++;
+        state.handshakes_of[ip]++;
         state.connections.emplace(&connection, std::move(owned));
         read_packet(connection, data);
     }
@@ -2102,6 +2249,7 @@ Server::Server(Options options) : state_(std::make_unique<State>())
     // Calls of members and of the modules use the database
     state_->pool.emplace(8, 4096);
     random_bytes(state_->reset_secret.data(), state_->reset_secret.size());
+    random_bytes(state_->retry_secret.data(), state_->retry_secret.size());
 
     state_->local = tsunagi::net::Address(state_->options.address, state_->options.port);
 }

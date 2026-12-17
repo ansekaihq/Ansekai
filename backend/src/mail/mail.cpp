@@ -816,10 +816,8 @@ void ansekai::mail::send_to_user(Database &database, const std::string &user_id,
  */
 std::string ansekai::mail::client_address(const http::Request &request)
 {
-    std::string_view told = request.header("X-Ansekai-Client");
-    bool local = request.peer.starts_with("127.") || request.peer == "::1" || request.peer.starts_with("::ffff:127.");
-
-    return std::string(local && !told.empty() ? told : request.peer);
+    // The server put the visitor there already, a header is only believed from the frontend of this machine
+    return request.peer;
 }
 
 /**

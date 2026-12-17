@@ -44,8 +44,10 @@ cmake --build backend/build
 # Frontend, opens on http://localhost:3000
 cd frontend
 npm install
-npm run dev
+ANSEKAI_FRONTEND_SECRET=... npm run dev
 ```
+
+`ANSEKAI_FRONTEND_SECRET` is the same long random text in `backend/.env` and for the frontend (its environment or `frontend/.env.local`), like `openssl rand -hex 32`. The frontend sends it with the address of each visitor, and the backend believes the address only with it. Without it nobody counts as this machine, so the setup doesn't open.
 
 The browser only talks to Next.js, `/api/*` is forwarded to the backend. `ANSEKAI_BACKEND_URL` changes the address of the backend.
 
@@ -60,7 +62,7 @@ Both ask for the **region** of the server. Creating a game in the panel offers e
 
 Members ping each other over UDP (`ANSEKAI_GOSSIP_PORT`, 4004 by default, open it between the machines) and the Network page shows which ones are healthy. A node can also join at start without the setup page, see `ANSEKAI_NETWORK_KEY` in `backend/.env.example`. [docs/cluster.md](docs/cluster.md) is the plan of the whole network.
 
-The frontend starts through `server.mjs` (`npm run dev` and `npm start` already do), it tells the backend the real address of every visitor. Running `next dev` or `next start` directly skips it and every visitor looks local. Behind nginx or another proxy on the same machine set `ANSEKAI_TRUST_PROXY=true`, then the address that the proxy appends to `X-Forwarded-For` counts. A proxy that sends `/api` straight to the backend must set `X-Ansekai-Client` to the address of the visitor, like `deploy/Caddyfile.template` does.
+The frontend starts through `server.mjs` (`npm run dev` and `npm start` already do), it tells the backend the real address of every visitor along with `ANSEKAI_FRONTEND_SECRET`. Running `next dev` or `next start` directly skips it: the backend then sees every visitor as a stranger, so the setup and a site that isn't public stay closed. A request of this machine is only one with the secret, an address alone never is, so a proxy that passes the headers of its visitors on can't make the internet look local. Behind nginx or another proxy on the same machine set `ANSEKAI_TRUST_PROXY=true`, then the address that the proxy appends to `X-Forwarded-For` counts. A proxy that sends `/api` straight to the backend must set `X-Ansekai-Client` to the address of the visitor and `X-Ansekai-Frontend` to the secret, like `deploy/Caddyfile.template` does.
 
 ## On a server
 

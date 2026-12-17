@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <openssl/crypto.h>
 #include <sys/socket.h>
 
 #include <algorithm>
@@ -69,6 +70,8 @@ constexpr std::chrono::seconds kSocketSweep(2);
 constexpr std::chrono::seconds kIdleSweep(5);
 constexpr std::chrono::seconds kRequestTime(30); // A request that started arriving must be whole by then, a client that sends a byte now and then holds nothing
 constexpr std::chrono::minutes kIdleTime(5);     // Above the two minutes Caddy keeps a connection, so it never sends on one that just closed
+constexpr std::chrono::minutes kDrainTime(2);    // A refused body is read to the end within this, a client that sends it a byte now and then holds nothing
+constexpr std::chrono::seconds kUploadQuiet(60); // An upload on a file socket that sends nothing this long, while the server reads, is given up
 
 namespace
 {
@@ -105,6 +108,8 @@ namespace
         std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
         std::chrono::steady_clock::time_point heard = opened; // The last bytes from the client
         std::chrono::steady_clock::time_point waiting_since = {}; // Part of a request is here since then
+        std::chrono::steady_clock::time_point changed = opened;   // It started to drain a body or became a file socket
+        std::size_t head_scanned = 0; // Pending bytes known to hold no end of a head, the next search starts near there
         bool spoke = false; // A first request came, before that the time to send one counts from the opening
     };
 
@@ -269,7 +274,16 @@ namespace
     }
 
     // Run a request on the thread pool, the answer comes back to the thread of the loop
-    void run_blocking(Worker &worker, uint64_t id, std::string_view bytes)
+    // The lane of a request in the pool: a game client by the key of its game, anyone else by its address.
+    // A flood of one game or one address waits behind itself, the panel and the other games go on
+    std::string lane_of(const Connection &connection, const Request &request)
+    {
+        std::string key(request.header("X-Ansekai-Key"));
+
+        return key.empty() ? "visitor:" + ansekai::http::visitor(connection.peer, request) : "key:" + key;
+    }
+
+    void run_blocking(Worker &worker, uint64_t id, std::string_view bytes, const std::string &lane)
     {
         Connection &connection = worker.connections.at(id);
 
@@ -281,7 +295,7 @@ namespace
         connection.busy = true;
 
         auto queued = std::chrono::steady_clock::now();
-        bool accepted = worker.blocking.submit([&worker, id, copy, secure, peer = connection.peer, queued]
+        bool accepted = worker.blocking.submit(lane, [&worker, id, copy, secure, peer = connection.peer, queued]
         {
             Request request;
             ansekai::http::parse_request(*copy, request);
@@ -526,6 +540,7 @@ namespace
                         refused->second.feeding = false;
                         refused->second.exchange.reset();
                         refused->second.draining = true;
+                        refused->second.changed = std::chrono::steady_clock::now();
 
                         if (send_bytes(worker, id, ansekai::http::response_head(response, false)) && send_bytes(worker, id, response.body))
                         {
@@ -621,6 +636,7 @@ namespace
                     const Response &refusal = result->error();
 
                     connection.draining = true;
+                    connection.changed = std::chrono::steady_clock::now();
 
                     if (send_bytes(worker, id, ansekai::http::response_head(refusal, false)) && send_bytes(worker, id, refusal.body))
                     {
@@ -1343,9 +1359,27 @@ namespace
         {
             std::string_view data = std::string_view(connection.pending).substr(done);
 
+            // A head that comes a few bytes at a time is searched for its end only in the new bytes: each piece searching all of it again
+            // costs a CPU the square of the bytes, up to the size limit of a request
+            if (done == 0 && connection.head_scanned > 0)
+            {
+                std::size_t from = connection.head_scanned > 3 ? connection.head_scanned - 3 : 0;
+
+                if (data.find("\r\n\r\n", from) == std::string_view::npos && data.size() <= ansekai::http::kMaxLargeRequestSize)
+                {
+                    connection.head_scanned = data.size();
+                    break;
+                }
+            }
+
             Request request;
             uint64_t body_size = 0;
             auto head = ansekai::http::parse_head(data, request, body_size);
+
+            if (head.status == ParseStatus::Incomplete && data.find("\r\n\r\n") == std::string_view::npos)
+            {
+                connection.head_scanned = done == 0 ? data.size() : 0;
+            }
 
             // A streaming route takes its body in pieces, so the size limit of the others doesn't stop it
             if (head.status == ParseStatus::Done)
@@ -1394,6 +1428,7 @@ namespace
                 done += result.consumed;
                 connection.pending.erase(0, done);
                 connection.file_socket = true;
+                connection.changed = std::chrono::steady_clock::now();
                 connection.peer = ansekai::http::visitor(connection.peer, request);
 
                 if (send_bytes(worker, id, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
@@ -1422,7 +1457,7 @@ namespace
 
             if (route != nullptr && route->mode == RouteMode::Blocking)
             {
-                run_blocking(worker, id, data.substr(0, result.consumed));
+                run_blocking(worker, id, data.substr(0, result.consumed), lane_of(connection, request));
 
                 if (!worker.connections.contains(id) || connection.closing)
                 {
@@ -1454,18 +1489,41 @@ namespace
         }
 
         connection.pending.erase(0, done);
+
+        // What was searched belonged to the requests that are gone
+        if (done > 0)
+        {
+            connection.head_scanned = 0;
+        }
     }
 } // namespace
 
 /**
  * Who sent a request
  */
-std::string ansekai::http::visitor(const std::string &peer, const Request &request)
+namespace
+{
+    std::string frontend_secret;
+} // namespace
+
+void ansekai::http::set_frontend_secret(std::string secret)
+{
+    frontend_secret = std::move(secret);
+}
+
+bool ansekai::http::from_frontend(const std::string &peer, const Request &request)
 {
     bool local = peer.starts_with("127.") || peer == "::1" || peer.starts_with("::ffff:127.");
+    std::string_view told = request.header("X-Ansekai-Frontend");
+
+    return local && !frontend_secret.empty() && told.size() == frontend_secret.size() && CRYPTO_memcmp(told.data(), frontend_secret.data(), told.size()) == 0;
+}
+
+std::string ansekai::http::visitor(const std::string &peer, const Request &request)
+{
     std::string_view told = request.header("X-Ansekai-Client");
 
-    return local && !told.empty() ? std::string(told) : peer;
+    return !told.empty() && from_frontend(peer, request) ? std::string(told) : peer;
 }
 
 /**
@@ -1493,7 +1551,7 @@ std::string ansekai::http::peer_address(int fd)
 }
 
 Server::Server(ServerOptions options)
-    : options_(std::move(options)), blocking_(options_.blocking_threads, options_.blocking_queue)
+    : options_(std::move(options)), blocking_(options_.blocking_threads, options_.blocking_queue, std::max<std::size_t>(options_.blocking_queue / 4, 1))
 {
     if (!options_.tls_certificate.empty())
     {
@@ -1694,6 +1752,22 @@ void Server::work()
 
         for (auto &[id, connection] : worker.connections)
         {
+            // A refused body that crawls in holds the connection only so long
+            if (connection.draining && !connection.closing && now - connection.changed > kDrainTime)
+            {
+                closing.push_back(id);
+                continue;
+            }
+
+            // A file socket brings its head like a request, and while the server reads its upload, its bytes keep coming
+            if (connection.file_socket && !connection.closing && !connection.busy &&
+                ((!connection.file_head && now - connection.changed > kRequestTime) ||
+                 (connection.file_head && connection.body_left > 0 && !connection.stream.recv_paused() && now - connection.heard > kUploadQuiet)))
+            {
+                closing.push_back(id);
+                continue;
+            }
+
             // WebSockets, streams and requests that run have times of their own
             if (connection.channel || connection.file_socket || connection.exchange || connection.busy || connection.draining || connection.closing)
             {

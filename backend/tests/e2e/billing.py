@@ -217,7 +217,7 @@ def send_event(event_type, data, event_id=None, secret=WEBHOOK_SECRET, when=None
     moment = str(int(when if when is not None else time.time()))
     signature = hmac.new(secret.encode(), f"{moment}:{body}".encode(), hashlib.sha256).hexdigest()
     request = urllib.request.Request(BASE + "/api/billing/paddle", data=body.encode(), method="POST",
-                                     headers={"Content-Type": "application/json", "Paddle-Signature": f"ts={moment};h1={signature}"})
+                                     headers={**PANEL, "Content-Type": "application/json", "Paddle-Signature": f"ts={moment};h1={signature}"})
 
     try:
         with urllib.request.urlopen(request, timeout=10) as response:

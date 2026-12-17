@@ -27,7 +27,7 @@ def environment():
 def timed(method, path, body=None, cookie=None, extra=None, seconds=60):
     # Like call, but a request that hangs is an answer too: None after the seconds
     data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
-    headers = {"Content-Type": "application/json", **({"Cookie": cookie} if cookie else {}), **(extra or {})}
+    headers = {**PANEL, "Content-Type": "application/json", **({"Cookie": cookie} if cookie else {}), **(extra or {})}
     request = urllib.request.Request(BASE + path, data=data, method=method, headers=headers)
     started = time.monotonic()
 

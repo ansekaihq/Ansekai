@@ -47,7 +47,7 @@ import stress
 import usage
 import website
 from faultproxy import FaultProxy
-from harness import (ADMIN, CLIENT_ID, DATABASE, DATABASE_PROXY_PORT, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SCYLLA_PROXY_PORT, SMTP_PORT, TCP_PORT,
+from harness import (ADMIN, CLIENT_ID, DATABASE, DATABASE_PROXY_PORT, FRONTEND_SECRET, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SCYLLA_PROXY_PORT, SMTP_PORT, TCP_PORT,
                      TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, proxies, running, server_environment, server_process, stop_nodes, wait_for_server)
 
 
@@ -65,6 +65,7 @@ class Step:
 
 # The order of a whole run, the network goes last because its setup changes what every request sees
 PLAN = [
+    Step(website, website.test_setup, gives="admin"),
     Step(accounts, accounts.test_accounts),
     Step(accounts, accounts.test_mails),
     Step(accounts, accounts.test_codes),
@@ -123,7 +124,7 @@ PLAN = [
     Step(content, content.test_content_module),
     Step(server_code, server_code.test_plugin_settings),
     Step(kumi, kumi.test_kumi),
-    Step(website, website.test_site, gives="admin"),
+    Step(website, website.test_site, needs="admin"),
     Step(website, website.test_docs, needs="admin"),
     Step(website, website.test_pre_registration, needs="admin"),
     Step(website, website.test_status, needs="admin"),
@@ -144,6 +145,9 @@ PLAN = [
     Step(operations, operations.test_operations, needs="admin"),
     Step(security, security.test_second_factor, needs="admin"),
     Step(security, security.test_account_steps),
+    Step(security, security.test_hash_fairness, needs="admin"),
+    Step(security, security.test_local_needs_secret, needs="admin"),
+    Step(security, security.test_protocol_limits, needs="admin"),
     Step(security, security.test_site_limits),
     Step(security, security.test_account_limits),
     Step(security, security.test_foreign_origin),
@@ -241,6 +245,7 @@ def main():
         "DATABASE_URL": f"postgresql://postgres@127.0.0.1:{DATABASE_PROXY_PORT}/{DATABASE}",
         "ANSEKAI_PORT": str(PORT),
         "ANSEKAI_PUBLIC_URL": PUBLIC,
+        "ANSEKAI_FRONTEND_SECRET": FRONTEND_SECRET,
         "ANSEKAI_NODE_NAME": MAIN_NAME,
         "GOOGLE_CLIENT_ID": CLIENT_ID,
         "GOOGLE_CLIENT_SECRET": "test-secret",

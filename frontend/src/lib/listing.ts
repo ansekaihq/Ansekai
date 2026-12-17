@@ -1,14 +1,15 @@
 import type { Interval, Offers } from "@/lib/billing";
 import { landingContent } from "@/lib/landing";
 import { plans, type PlanId } from "@/lib/site-data";
-import { backendUrl, type Site } from "@/lib/site-fetch";
+import { backendHeaders, backendUrl, type Site } from "@/lib/site-fetch";
 
 // What Paddle sells for, read from the backend; the landing keeps the prices of the admin while payments are off
 export type PublicOffers = { enabled: false } | { enabled: true; intervals: Partial<Record<PlanId, Interval[]>>; offers: Offers | null };
 
-export async function publicOffers(): Promise<PublicOffers | null> {
+// The visitor goes along: a site that isn't public answers only this machine
+export async function publicOffers(client: string | null): Promise<PublicOffers | null> {
   try {
-    const response = await fetch(`${backendUrl}/api/billing/offers`, { cache: "no-store" });
+    const response = await fetch(`${backendUrl}/api/billing/offers`, { headers: backendHeaders(client), cache: "no-store" });
 
     return response.ok ? ((await response.json()) as PublicOffers) : null;
   } catch {

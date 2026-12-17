@@ -228,16 +228,18 @@ The **Operations** page of the admin side keeps what runs outside the code in on
 
 The **Observe** page of the admin side draws what each server did: requests and errors, response time, live connections, rooms, the bytes of their players and late ticks, CPU, memory, the database and the disk. A point every minute stays for two days, a point every hour for three months; every server keeps its own and the main asks them. The owner of a game sees its calls, players, rooms and traffic on the Home page of the game, rooms that run on other servers included: their beats bring their numbers to the home of the game.
 
-The same numbers go to Prometheus at `/metrics`. On the server itself:
+The same numbers go to Prometheus at `/metrics` with a token: put a long random `ANSEKAI_METRICS_TOKEN` in `/etc/ansekai/ansekai.env` and restart. On the server itself:
 
 ```yaml
 scrape_configs:
   - job_name: ansekai
+    authorization:
+      credentials: "the token"
     static_configs:
       - targets: ["127.0.0.1:4000"]
 ```
 
-From another machine, put a long random `ANSEKAI_METRICS_TOKEN` in `/etc/ansekai/ansekai.env`, restart, and scrape the game port with it:
+From another machine, scrape the game port with it:
 
 ```yaml
 scrape_configs:
@@ -249,7 +251,7 @@ scrape_configs:
       - targets: ["play.example.com:4443"]
 ```
 
-Without the token `/metrics` answers only the server itself.
+Without the token `/metrics` answers only the panel of the server itself. A request of this machine counts as one only with `ANSEKAI_FRONTEND_SECRET`, the secret install.sh made for Caddy, the panel and the docs: an address alone never does, so a proxy that passes the headers of its visitors on can't open the setup or a site that isn't public to the internet.
 
 ## Floods and Cloudflare
 

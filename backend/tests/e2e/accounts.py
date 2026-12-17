@@ -265,9 +265,11 @@ def test_google():
 
 def test_order():
     login = json.dumps({"email": "player@example.com", "password": "a good password"}).encode()
-    blocking = b"POST /api/auth/login HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: " + str(len(login)).encode() + b"\r\n\r\n" + login
-    inline = b"GET /api/hello HTTP/1.1\r\n\r\n"
-    closing = b"GET /api/hello HTTP/1.1\r\nConnection: close\r\n\r\n"
+    # The panel of this machine, like every request of the tests: a stranger would meet the limits of sign ins
+    panel = b"".join(f"{name}: {value}\r\n".encode() for name, value in PANEL.items())
+    blocking = b"POST /api/auth/login HTTP/1.1\r\n" + panel + b"Content-Type: application/json\r\nContent-Length: " + str(len(login)).encode() + b"\r\n\r\n" + login
+    inline = b"GET /api/hello HTTP/1.1\r\n" + panel + b"\r\n"
+    closing = b"GET /api/hello HTTP/1.1\r\n" + panel + b"Connection: close\r\n\r\n"
 
     client = socket.create_connection(("127.0.0.1", PORT), timeout=5)
     client.sendall(blocking + inline + blocking + closing)
@@ -281,7 +283,7 @@ def test_order():
 
     bodies = re.findall(rb"\r\n\r\n(\{.*?\}\}?)(?=HTTP|$)", data)
     check(len(bodies) == 4, "four responses")
-    check(b"ticket" in bodies[0] and b"Hello" in bodies[1] and b"ticket" in bodies[2] and b"Hello" in bodies[3], "responses keep the order")
+    check(b"ticket" in bodies[0] and b"Hello" in bodies[1] and b"ticket" in bodies[2] and b"Hello" in bodies[3], f"responses keep the order, got {bodies}")
 
 
 def test_profile():
@@ -301,7 +303,7 @@ def test_profile():
 
     def raw(method, path, data=None, kind=None, cookie=owner):
         # Bytes both ways, call reads text
-        request = urllib.request.Request(BASE + path, data=data, method=method, headers={"Cookie": cookie, **({"Content-Type": kind} if kind else {})})
+        request = urllib.request.Request(BASE + path, data=data, method=method, headers={**PANEL, "Cookie": cookie, **({"Content-Type": kind} if kind else {})})
 
         try:
             response = urllib.request.urlopen(request, timeout=5)

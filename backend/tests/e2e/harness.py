@@ -88,6 +88,9 @@ SECURE_BASE = f"https://127.0.0.1:{TLS_PORT}"
 
 
 PUBLIC = "http://public.test"
+# Caddy and the panel of a server send it with the visitor they name, a test speaks for the panel of this machine unless it names another visitor
+FRONTEND_SECRET = "test-frontend-secret"
+PANEL = {"X-Ansekai-Frontend": FRONTEND_SECRET, "X-Ansekai-Client": "127.0.0.1"}
 
 
 MAIN_NAME = BASE  # The others reach the main of the tests here, a member is known by the address it is reached at
@@ -290,6 +293,8 @@ def call(method, path, body=None, cookie=None, content_type="application/json", 
     if cookie:
         headers["Cookie"] = cookie
 
+    # The panel of this machine by default: its secret and this machine as the visitor
+    headers.update(PANEL)
     headers.update(extra or {})
 
     request = urllib.request.Request(base + path, data=data, method=method, headers=headers)

@@ -153,7 +153,7 @@ std::optional<Player> ansekai::players::create_player(Database &database, const 
     {
         auto rows = database.query("INSERT INTO players (game_id, email, password_hash) VALUES ($1, $2, $3) "
                                    "RETURNING id, game_id, email",
-                                   {game_id, email, hash_password(password)});
+                                   {game_id, email, hash_password(password, game_id)});
 
         return player_from(rows.front());
     }
@@ -185,7 +185,7 @@ ansekai::players::Upgrade ansekai::players::upgrade_guest(Database &database, co
     try
     {
         auto rows = database.query("UPDATE players SET email = $3, password_hash = $4 WHERE id = $1 AND game_id = $2 AND email IS NULL RETURNING id, game_id, email",
-                                   {player_id, game_id, email, hash_password(password)});
+                                   {player_id, game_id, email, hash_password(password, game_id)});
 
         if (rows.empty())
         {
@@ -303,18 +303,18 @@ std::optional<Player> ansekai::players::verify_player(Database &database, const 
 
     if (rows.empty())
     {
-        waste_password_check(password);
+        waste_password_check(password, game_id);
         return std::nullopt;
     }
 
     // A player of Google has no password, the check costs the same so the time doesn't tell
     if (!rows.front()[3])
     {
-        waste_password_check(password);
+        waste_password_check(password, game_id);
         return std::nullopt;
     }
 
-    if (!verify_password(password, *rows.front()[3]))
+    if (!verify_password(password, *rows.front()[3], game_id))
     {
         return std::nullopt;
     }
@@ -483,7 +483,7 @@ bool ansekai::players::reset_sessions(Database &database, const std::string &gam
  */
 bool ansekai::players::reset_password(Database &database, const std::string &game_id, const std::string &player_id, const std::string &password)
 {
-    std::string hash = hash_password(password);
+    std::string hash = hash_password(password, game_id);
 
     Transaction transaction(database);
 

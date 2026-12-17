@@ -88,6 +88,12 @@ on main 'bash /opt/deploy/ship.sh --new admin@node -- --domain node.test --email
 on node 'systemctl is-active ansekai-backend ansekai-panel' >/dev/null || fail "the services don't run"
 on node 'test ! -e /var/lib/ansekai/update/request.json' || fail "a new server was left without rooms"
 
+# Caddy, the panel and the docs send one secret, the server believes the visitor they name only with it; no one else reads it
+secrets=$(on node 'for file in /etc/ansekai/ansekai.env /etc/ansekai/panel.env /etc/ansekai/docs.env; do sed -n "s/^ANSEKAI_FRONTEND_SECRET=//p" $file; done; grep -o "X-Ansekai-Frontend [0-9a-f]*" /etc/caddy/Caddyfile | cut -d" " -f2 | sort -u')
+[[ $(sort -u <<<"$secrets" | wc -l) == 1 && $(head -1 <<<"$secrets") =~ ^[0-9a-f]{64}$ ]] || fail "the secret of the frontend isn't one in every file: $secrets"
+[[ $(on node 'stat -c "%U:%G %a" /etc/ansekai/panel.env /etc/ansekai/docs.env /etc/caddy/Caddyfile' | sort -u | tr '\n' ' ') == "root:ansekai 640 root:caddy 640 " ]] ||
+    fail "the files with the secret are readable by others: $(on node 'stat -c "%n %U:%G %a" /etc/ansekai/panel.env /etc/ansekai/docs.env /etc/caddy/Caddyfile')"
+
 say "An update waits for the rooms of the server"
 release 20260101-000002 0
 on node 'sudo -u ansekai bash -c "echo 2 >/opt/ansekai/current/src/Ansekai/backend/build/rooms"' 2>/dev/null || on node 'echo 2 >/opt/ansekai/current/src/Ansekai/backend/build/rooms'
