@@ -410,7 +410,8 @@ def test_billing():
     check(call("POST", "/api/cache/set", {"key": "x", "value": 1}, extra=solo_player)[0] == 200, "under the credit of 2 dollars the cache works")
     check(billing("/limit", {"cents": 5000}, cookie=solo)[0] == 200 and billing(cookie=solo)[1]["overage"]["chargeable"] is False, "a limit without a subscription allows nothing")
     # 1 million runs come with Solo, 20 million is 3.80 dollars
-    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{solo_game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 20000000)")
+    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{solo_game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 20000000) "
+             f"ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
     wait_until(lambda: call("POST", "/api/cache/set", {"key": "x", "value": 1}, extra=solo_player)[0] == 403, "past the credit the cache waits")
 
     # A subscription past its period without news from Paddle: the server asks Paddle itself and learns that it ended
@@ -561,7 +562,8 @@ def test_balance():
     check(billing("/limit", {"cents": 2500})[0] == 200 and billing("/game-limit", {"gameId": game, "cents": 2500})[0] == 200, "the plan allows use above it")
 
     # 160 million runs are 10 dollars above the credit: 15 on the balance pay all of it, the card nothing
-    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 160000000)")
+    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 160000000) "
+             f"ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
     wait_until(lambda: balance()["cents"] == 500, f"a week later the balance paid the 10 dollars, got {balance()}")
     check(not [charge for charge in paddle["charges"] if charge["subscription"] == "sub_balance"], "and nothing went to the card")
     check(billing()[1]["charges"][0]["fromBalance"] and billing()[1]["charges"][0]["cents"] == 1000, f"the panel shows it paid from the balance, got {billing()[1]['charges']}")
@@ -606,7 +608,8 @@ def test_solo_balance():
     check(json.loads(text)["extraRegions"], f"the regions of the game show it, got {text}")
 
     # Above the credit of 2 dollars Solo goes on from the balance: 31 million runs are 6 dollars, 4 above
-    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 31000000)")
+    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 31000000) "
+             f"ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
     wait_until(lambda: billing()[1]["balance"]["cents"] == 600, f"the use above the credit is taken from the balance, got {billing()[1]['balance']}")
     check(not billing()[1]["overage"]["reached"] and rules()["account"] == 900, f"and the game goes on, got {billing()[1]['overage']}")
 
@@ -715,7 +718,8 @@ def test_payment_attacks(admin, path):
     bought = billing(solo, "/topup", {"cents": 1000, "acceptTerms": True})[1]
     send_event("transaction.completed", {"id": bought["transactionId"], "status": "completed", "origin": "web", "customer_id": bought["customerId"],
                                          "details": {"totals": {"subtotal": "1000", "currency_code": "USD"}}})
-    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 31000000)")
+    main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 31000000) "
+             f"ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
     wait_until(lambda: balance(solo) == 600, f"4 dollars are spent, got {balance(solo)}")
     send_event("adjustment.created", {"id": "adj_attack_cb", "action": "chargeback", "status": "approved", "transaction_id": bought["transactionId"], "customer_id": bought["customerId"],
                                       "reason": "fraud", "totals": {"subtotal": "1000", "currency_code": "USD"}, "created_at": stamp(), "updated_at": stamp()})

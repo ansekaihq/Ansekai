@@ -40,9 +40,8 @@ def delay(on):
 
 
 def test_remote_latency(admin, path):
-    status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})
-    key = json.loads(text)["key"]
     node, node_url = start_node(0)
+    key = forget_member(admin, path, node_url)
     node_port = int(node_url.rsplit(":", 1)[1])
 
     try:
@@ -269,9 +268,8 @@ end)
 
 def test_remote_shutdown(admin, path):
     # A node that stops sends its last changes and gives the data of its players back before it goes
-    status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})
-    key = json.loads(text)["key"]
     node, node_url = start_node(0)
+    key = forget_member(admin, path, node_url)
     node_port = int(node_url.rsplit(":", 1)[1])
     stopped = False
 
@@ -370,13 +368,12 @@ end)
 
 class Network:
     def __init__(self, admin, path, email, regions):
-        status, _, text = call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})
-        key = json.loads(text)["key"]
         self.nodes = []
 
         # The second node of test_network was taken out of the network for good under its name, these use the first and the third
         for index, region in zip((0, 2), regions):
             node, url = start_node(index)
+            key = forget_member(admin, path, url)
             self.nodes.append({"process": node, "url": url, "port": int(url.rsplit(":", 1)[1]), "region": region, "index": index})
             check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": url, "language": "en", "region": region}, base=url)[0] == 201,
                   f"a node joins in {region}")

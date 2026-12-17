@@ -108,9 +108,8 @@ def test_alerts(admin, path):
     check(waited("discord", "Resolved: 3 security updates wait on") is not None, "and the release that installed them")
 
     # A node that stops is down until it comes back, the admins hear both
-    status, _, text = call("GET", "/api/admin/network", cookie=admin, extra=head)
-    key = json.loads(text)["key"]
     node, node_url = start_node(0)
+    key = forget_member(admin, path, node_url)
 
     try:
         check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
