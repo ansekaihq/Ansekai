@@ -967,6 +967,88 @@ end)
     check(cpu() > 0, "a plugin that a client calls counts for the CPU of its game")
 
 
+
+def test_hostile_arguments():
+    # Code of any game, a free one too, hands the server arguments that run code of their own or grow without end: the server stays up
+    owner = new_account("hostile.owner@example.com")
+    game_id = json.loads(create_game(owner, "Hostile Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+
+    def install(name, source):
+        status, _, text = call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": name, "source": source}, cookie=owner)
+        check(status == 201, f"create {name}, got {status} {text}")
+        status, _, text = call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": json.loads(text)["id"]}, cookie=owner)
+        check(status == 200, f"publish {name}, got {status} {text}")
+
+    def rpc(name, timeout=5):
+        started = time.time()
+        status, _, text = call("POST", "/api/plugins/call", {"name": name, "params": {}}, extra=key)
+        return status, json.loads(text) if text else {}, time.time() - started
+
+    # A vector whose __index removes the body it is read for: the body was checked before, Box2D and Jolt would write into a freed one
+    install("hooks", """
+local function sneaky(remove)
+  return setmetatable({}, { __index = function() remove() return 1 end })
+end
+
+ansekai.rpc("hooks", function()
+  local results = {}
+
+  local flat = ansekai.physics2d.world({ maxBodies = 4 })
+  local circle = flat:addCircle({ radius = 1 })
+  local function try(name, body, f)
+    local ok, message = pcall(f)
+    results[name] = { ok = ok, message = tostring(message), valid = body:valid() }
+  end
+
+  try("position2d", circle, function() circle:setPosition(sneaky(function() circle:remove() end)) end)
+  try("velocity2d", circle, function() circle:setVelocity(sneaky(function() circle:remove() end)) end)
+  local mover = flat:addCircle({ radius = 1, motion = "kinematic" })
+  try("move2d", mover, function() mover:moveTo(sneaky(function() mover:remove() end), 0.1) end)
+  try("options2d", circle, function() flat:addCircle(setmetatable({}, { __index = function() circle:remove() return 1 end })) end)
+
+  local world = ansekai.physics.world({ maxBodies = 4 })
+  local ball = world:addSphere({ radius = 1 })
+
+  try("position3d", ball, function() ball:setPosition(sneaky(function() ball:remove() end)) end)
+  try("velocity3d", ball, function() ball:setVelocity(sneaky(function() ball:remove() end)) end)
+
+  flat:step(1 / 60)
+  world:step(1 / 60)
+
+  return results
+end, { public = true })
+""")
+
+    status, body, _ = rpc("hooks")
+    results = body.get("result", {})
+    check(status == 200 and len(results) == 6, f"every hostile vector got an answer and the server is up, got {status} {body}")
+
+    for name, result in results.items():
+        if name == "options2d":
+            # Options are read without __index, the fields it would give don't exist and the code in it never runs
+            check(result["valid"] is True, f"options run no code of their table, got {result}")
+        else:
+            check(result["ok"] is False and "must be" in result["message"] and result["valid"] is True, f"{name}: the vector is refused before any code of it runs, got {result}")
+
+    # print with thousands of copies of one big text: Luau holds it once, the line of the log would copy it every time
+    install("loud", """
+ansekai.rpc("loud", function()
+  local text = string.rep("x", 6000000)
+
+  for _ = 1, 20 do
+    print(table.unpack(table.create(300, text)))
+  end
+
+  return true
+end, { public = true })
+""")
+
+    status, body, spent = rpc("loud")
+    check(status == 200 and body.get("result") is True and spent < 2, f"a print stops at the size of a line, got {status} {body} in {spent:.1f} seconds")
+    check(rpc("hooks")[0] == 200, "and the server goes on")
+
+
 def test_plugin_settings():
     owner = new_account("plugin.settings@example.com")
     stranger = new_account("plugin.settings.stranger@example.com")

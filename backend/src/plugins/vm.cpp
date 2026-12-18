@@ -1308,19 +1308,27 @@ namespace
         Context &context = context_of(state);
         std::string line;
 
-        for (int index = 1; index <= lua_gettop(state); index++)
+        if (context.logs.size() >= kMaxLogs)
+        {
+            return 0;
+        }
+
+        // The line stops at its size: Luau holds a big text once for every copy of it, joining all of them here is outside its limits
+        for (int index = 1; index <= lua_gettop(state) && line.size() < kMaxLogSize; index++)
         {
             std::size_t size = 0;
             const char *text = luaL_tolstring(state, index, &size);
 
-            line += (index > 1 ? " " : "") + std::string(text, size);
+            if (index > 1)
+            {
+                line += ' ';
+            }
+
+            line.append(text, std::min(size, kMaxLogSize - std::min(line.size(), kMaxLogSize)));
             lua_pop(state, 1);
         }
 
-        if (context.logs.size() < kMaxLogs)
-        {
-            context.logs.push_back(line.substr(0, kMaxLogSize));
-        }
+        context.logs.push_back(line.substr(0, kMaxLogSize));
 
         return 0;
     }

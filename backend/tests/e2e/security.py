@@ -354,6 +354,40 @@ def test_slow_clients():
     check(call("GET", "/api/site")[0] == 200, "real requests go on")
 
 
+
+def test_slow_body():
+    # A head is small on every route, and the head of a body that comes in pieces is parsed once: each piece parsing it again kept a worker busy
+    import socket
+
+    def opened():
+        connection = socket.create_connection(("127.0.0.1", PORT))
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        connection.settimeout(20)
+        return connection
+
+    # A route of code takes a big body, not a big head
+    big = opened()
+    big.sendall(b"POST /mcp HTTP/1.1\r\nHost: x\r\nX-Fill: " + b"x" * 20000 + b"\r\nContent-Length: 2\r\n\r\nhi")
+    answer = big.recv(100)
+    check(answer.startswith(b"HTTP/1.1 431"), f"a head of 20 KB is refused on a route of code too, got {answer[:40]}")
+    big.close()
+
+    # A head near its limit and a body of 600 KB, twenty bytes at a time: the head is read once, the body still arrives whole
+    size = 600000
+    slow = opened()
+    slow.sendall(("POST /api/game/plugins/save HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nX-Fill: " + "x" * 15000 + f"\r\nContent-Length: {size}\r\n\r\n").encode())
+
+    for offset in range(0, size, 20):
+        slow.send(b"x" * 20)
+
+        if offset % 2000 == 0:
+            time.sleep(0.001)
+
+    answer = slow.recv(100)
+    check(answer.startswith(b"HTTP/1.1 4") and not answer.startswith(b"HTTP/1.1 431"), f"the whole body arrives and gets an answer, got {answer[:40]}")
+    slow.close()
+
+
 def test_code_race():
     # Wrong codes of one ticket sent at once: each takes a try before it is compared, so the ticket answers five of them at most
     email = "code.race@ansekai.test"

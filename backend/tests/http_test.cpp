@@ -80,6 +80,13 @@ namespace
         ANSEKAI_CHECK(status_of(std::string(ansekai::http::kMaxRequestSize + 1, 'x')) == ParseStatus::TooLarge);
         ANSEKAI_CHECK(status_of("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n") == ParseStatus::TooLarge);
         ANSEKAI_CHECK(status_of("POST / HTTP/1.1\r\nContent-Length: 18446744073709551615\r\n\r\n") == ParseStatus::TooLarge);
+
+        // A route of code takes a big body, its head is as small as any other: each piece of a slow body would parse it again
+        std::string big_head = "POST /api/game/plugins/save HTTP/1.1\r\nX-Fill: " + std::string(ansekai::http::kMaxRequestSize, 'x');
+
+        ANSEKAI_CHECK(status_of(big_head) == ParseStatus::TooLarge);
+        ANSEKAI_CHECK(status_of(big_head + "\r\nContent-Length: 2\r\n\r\nhi") == ParseStatus::TooLarge);
+        ANSEKAI_CHECK(status_of("POST /api/game/plugins/save HTTP/1.1\r\nContent-Length: 100000\r\n\r\n" + std::string(100000, 'x')) == ParseStatus::Done);
     }
 
     void reads_connection_close()

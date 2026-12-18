@@ -156,7 +156,8 @@ namespace
 
         for (int axis = 0; axis < 2; axis++)
         {
-            lua_getfield(state, index, names[axis]);
+            // Raw, so no __index of the caller runs here: it could remove the body or the world that was checked before this
+            lua_rawgetfield(state, index, names[axis]);
 
             if (lua_isnil(state, -1))
             {
@@ -188,7 +189,13 @@ namespace
             return false;
         }
 
-        lua_getfield(state, options, name);
+        // Raw like a vector, an option of a metatable would be code that runs in the middle of a call
+        if (!lua_istable(state, options))
+        {
+            luaL_errorL(state, "options must be a table");
+        }
+
+        lua_rawgetfield(state, options, name);
 
         if (lua_isnil(state, -1))
         {

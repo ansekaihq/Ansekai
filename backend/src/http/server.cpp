@@ -110,6 +110,7 @@ namespace
         std::chrono::steady_clock::time_point waiting_since = {}; // Part of a request is here since then
         std::chrono::steady_clock::time_point changed = opened;   // It started to drain a body or became a file socket
         std::size_t head_scanned = 0; // Pending bytes known to hold no end of a head, the next search starts near there
+        std::size_t request_size = 0; // The whole first request once its head was read, the pieces of its body wait without another parse
         bool spoke = false; // A first request came, before that the time to send one counts from the opening
     };
 
@@ -1359,13 +1360,19 @@ namespace
         {
             std::string_view data = std::string_view(connection.pending).substr(done);
 
+            // A body that comes a few bytes at a time waits until all of it is here, its head was read once
+            if (done == 0 && connection.request_size > 0 && data.size() < connection.request_size)
+            {
+                break;
+            }
+
             // A head that comes a few bytes at a time is searched for its end only in the new bytes: each piece searching all of it again
-            // costs a CPU the square of the bytes, up to the size limit of a request
+            // costs a CPU the square of the bytes, up to the size limit of a head, past that the parse below refuses it
             if (done == 0 && connection.head_scanned > 0)
             {
                 std::size_t from = connection.head_scanned > 3 ? connection.head_scanned - 3 : 0;
 
-                if (data.find("\r\n\r\n", from) == std::string_view::npos && data.size() <= ansekai::http::kMaxLargeRequestSize)
+                if (data.find("\r\n\r\n", from) == std::string_view::npos && data.size() <= ansekai::http::kMaxRequestSize)
                 {
                     connection.head_scanned = data.size();
                     break;
@@ -1404,6 +1411,12 @@ namespace
 
             if (result.status == ParseStatus::Incomplete)
             {
+                // The parse said yes to the size, so it is within the limit of the route
+                if (done == 0 && head.status == ParseStatus::Done)
+                {
+                    connection.request_size = head.consumed + body_size;
+                }
+
                 break;
             }
 
@@ -1494,6 +1507,7 @@ namespace
         if (done > 0)
         {
             connection.head_scanned = 0;
+            connection.request_size = 0;
         }
     }
 } // namespace

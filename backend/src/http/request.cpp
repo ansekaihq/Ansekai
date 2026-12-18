@@ -237,9 +237,15 @@ ParseResult ansekai::http::parse_head(std::string_view data, Request &request, u
 
     body_size = 0;
 
+    // A head is small on every route, only the body of a few grows: the server parses the head again for each piece of a slow body
     if (header_end == std::string_view::npos)
     {
-        return {data.size() > size_limit(data) ? ParseStatus::TooLarge : ParseStatus::Incomplete, 0};
+        return {data.size() > ansekai::http::kMaxRequestSize ? ParseStatus::TooLarge : ParseStatus::Incomplete, 0};
+    }
+
+    if (header_end + kHeaderEnd.size() > ansekai::http::kMaxRequestSize)
+    {
+        return {ParseStatus::TooLarge, 0};
     }
 
     std::string_view head = data.substr(0, header_end);
