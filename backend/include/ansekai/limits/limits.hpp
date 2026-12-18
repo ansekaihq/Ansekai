@@ -62,6 +62,8 @@ namespace ansekai::limits
     class Limiter
     {
     public:
+        Limiter();
+
         // Decide about a request and count it, owner tells which module of which game this is
         Verdict check(std::string_view owner, const Policy &policy, std::string_view ip, Clock::time_point now = Clock::now());
 
@@ -83,6 +85,7 @@ namespace ansekai::limits
 
         Verdict check_rule(const std::string &key, const Rule &rule, Clock::time_point now);
 
+        std::string seed_; // Random for each limiter, nobody picks keys that all land in one shard
         std::array<Shard, 16> shards_;
     };
 } // namespace ansekai::limits

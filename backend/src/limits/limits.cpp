@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <random>
 
 /**
  * Usings
@@ -31,6 +32,7 @@ constexpr int kMaxWindow = 7 * 24 * 60 * 60;
 constexpr int kMaxBlock = 30 * 24 * 60 * 60;
 constexpr int kMaxRequests = 1000000;
 constexpr std::size_t kMaxCounters = 200000; // One shard, an attacker with many addresses can't fill the memory
+constexpr std::size_t kMadeRoom = kMaxCounters / 8; // What a full shard lets go at once
 constexpr std::chrono::hours kCounterLife(1);
 
 namespace
@@ -282,12 +284,51 @@ bool ansekai::limits::address_allowed(const Policy &policy, std::string_view ip)
     return policy.allow.empty() || std::ranges::any_of(policy.allow, contains);
 }
 
+namespace
+{
+    // A full shard of fresh counters lets go of those seen longest ago, a block goes last: a flood of new addresses can't wipe the count of a guesser
+    template <typename Counters> void make_room(Counters &counters, Clock::time_point now)
+    {
+        using Entry = std::pair<std::pair<bool, Clock::time_point>, typename Counters::iterator>;
+
+        std::vector<Entry> order;
+
+        order.reserve(counters.size());
+
+        for (auto entry = counters.begin(); entry != counters.end(); ++entry)
+        {
+            order.push_back({{entry->second.blocked_until > now, entry->second.last_seen}, entry});
+        }
+
+        auto cut = order.begin() + static_cast<std::ptrdiff_t>(std::min(kMadeRoom, order.size()));
+
+        std::nth_element(order.begin(), cut, order.end(), [](const Entry &left, const Entry &right) { return left.first < right.first; });
+
+        for (auto entry = order.begin(); entry != cut; ++entry)
+        {
+            counters.erase(entry->second);
+        }
+    }
+} // namespace
+
+Limiter::Limiter()
+{
+    std::random_device device;
+
+    for (int index = 0; index < 4; index++)
+    {
+        auto value = device();
+
+        seed_.append(reinterpret_cast<const char *>(&value), sizeof(value));
+    }
+}
+
 /**
  * Count a request against one rule
  */
 Verdict Limiter::check_rule(const std::string &key, const Rule &rule, Clock::time_point now)
 {
-    Shard &shard = shards_[std::hash<std::string>{}(key) % shards_.size()];
+    Shard &shard = shards_[std::hash<std::string>{}(seed_ + key) % shards_.size()];
 
     std::scoped_lock lock(shard.mutex);
 
@@ -298,7 +339,7 @@ Verdict Limiter::check_rule(const std::string &key, const Rule &rule, Clock::tim
 
         if (shard.counters.size() >= kMaxCounters)
         {
-            shard.counters.clear();
+            make_room(shard.counters, now);
         }
     }
 

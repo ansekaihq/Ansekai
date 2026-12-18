@@ -113,26 +113,31 @@ std::optional<std::string> ansekai::auth::send_code(Database &database, const ch
  */
 CodeResult ansekai::auth::check_code(Database &database, const char *purpose, const std::string &ticket, const std::string &code)
 {
+    if (ticket.empty())
+    {
+        return {};
+    }
+
+    // A guess takes its try before it is compared, in one statement: guesses sent at once each take one, the sixth finds none left
     std::string ticket_hash = sha256_hex(ticket);
-    auto rows = database.query("SELECT code_hash FROM email_codes WHERE ticket_hash = $1 AND purpose = $2 AND expires_at > now() AND attempts < $3",
+    auto rows = database.query("UPDATE email_codes SET attempts = attempts + 1 WHERE ticket_hash = $1 AND purpose = $2 AND expires_at > now() AND attempts < $3 "
+                               "RETURNING code_hash",
                                {ticket_hash, purpose, std::to_string(kMaxTries)});
 
-    if (ticket.empty() || rows.empty())
+    if (rows.empty())
     {
         return {};
     }
 
     if (!same_text(*rows.front()[0], code_hash(ticket, digits_of(code))))
     {
-        database.query("UPDATE email_codes SET attempts = attempts + 1 WHERE ticket_hash = $1", {ticket_hash});
-
         return {.check = CodeCheck::Wrong, .ticket = {}};
     }
 
     // Taking the row is what uses the code, two requests with it can't both get it
-    auto taken = database.query("DELETE FROM email_codes WHERE ticket_hash = $1 AND attempts < $2 "
+    auto taken = database.query("DELETE FROM email_codes WHERE ticket_hash = $1 "
                                 "RETURNING email, COALESCE(user_id::text, ''), COALESCE(display_name, ''), COALESCE(password_hash, '')",
-                                {ticket_hash, std::to_string(kMaxTries)});
+                                {ticket_hash});
 
     if (taken.empty())
     {

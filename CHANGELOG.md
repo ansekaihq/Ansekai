@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Security: wrong codes from the inbox sent at once each take a try before they are compared, a ticket answers five of them; 40 sent together got twelve compared.
+- Security: fifty wrong passwords of strangers no longer keep the owner of an account out. A browser that signed in to the account keeps an `ansekai_device` cookie (only sign ins read it, ten per account, 180 days, gone with a new password) and has only the limit of its own address; the password and the code are asked the same.
+- Security: a limiter whose table is full lets go of the counts seen longest ago and of a block last, it wiped every count and block of the table, so a flood of new addresses freed a guesser. Its keys land in tables by a random seed of each server.
+
 ## 1.14.0
 
 - Security: the workflows only read by default and no checkout leaves its token for the steps after it, `npm ci` ran next to the token that reads the sibling repositories. The CLI sends the deploy key only to the site the person named with `--url` or `ANSEKAI_URL`: the url of `ansekai.json` must agree with it, in CI it isn't enough alone since a pull request could change it, and the key goes only over HTTPS, plain HTTP only to localhost.

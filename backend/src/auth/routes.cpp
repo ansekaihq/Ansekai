@@ -44,7 +44,10 @@ using json = nlohmann::json;
  */
 constexpr const char *kSessionCookie = "ansekai_session";
 constexpr const char *kStateCookie = "ansekai_oauth_state";
+constexpr const char *kDeviceCookie = "ansekai_device";
 constexpr int kSessionSeconds = 30 * 24 * 60 * 60;
+constexpr int kDeviceDays = 180;
+constexpr int kDevicesKept = 10; // Browsers of one account, an older one waits with strangers again
 constexpr int kStateSeconds = 10 * 60;
 constexpr std::size_t kMinPasswordSize = 8;
 constexpr std::size_t kMaxPasswordSize = 128;
@@ -61,6 +64,40 @@ namespace
     {
         return std::format("{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}", name, value, max_age,
                            config.secure_cookies ? "; Secure" : "");
+    }
+
+    // A browser that signed in to the account: only sign ins read it, a script can't
+    std::string remember_device(const Config &config, const std::string &user_id)
+    {
+        auto &database = ansekai::db::thread_connection();
+        std::string token = ansekai::auth::random_token(32);
+
+        database.query("INSERT INTO login_devices (token_hash, user_id) VALUES ($1, $2)", {ansekai::auth::sha256_hex(token), user_id});
+        database.query(std::format("DELETE FROM login_devices WHERE user_id = $1 AND (created_at < now() - interval '{} days' OR token_hash NOT IN "
+                                   "(SELECT token_hash FROM login_devices WHERE user_id = $1 ORDER BY created_at DESC LIMIT {}))",
+                                   kDeviceDays, kDevicesKept),
+                       {user_id});
+
+        return std::format("{}={}; Path=/api/auth; HttpOnly; SameSite=Strict; Max-Age={}{}", kDeviceCookie, token, kDeviceDays * 24 * 60 * 60,
+                           config.secure_cookies ? "; Secure" : "");
+    }
+
+    // Has this browser signed in to the account named, by its email or by the name of the admin
+    bool known_device(const Request &request, const std::string &name)
+    {
+        std::string_view token = request.cookie(kDeviceCookie);
+
+        if (token.empty() || name.empty())
+        {
+            return false;
+        }
+
+        return !ansekai::db::thread_connection()
+                    .query(std::format("SELECT 1 FROM login_devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = $1 AND (u.email = $2 OR u.username = $2) "
+                                       "AND d.created_at > now() - interval '{} days'",
+                                       kDeviceDays),
+                           {ansekai::auth::sha256_hex(token), name})
+                    .empty();
     }
 
     Response banned(const User &user)
@@ -418,7 +455,7 @@ namespace
         return response;
     }
 
-    std::optional<Response> too_many_logins(const Request &request, const std::string &name);
+    std::optional<Response> too_many_logins(const Request &request, const std::string &name, bool known = false);
 
     // The password of an account, empty for one that signs in with Google alone
     std::optional<std::string> password_of(ansekai::db::Database &database, const std::string &user_id)
@@ -587,14 +624,16 @@ namespace
     }
 
     // The limit of one address doesn't stop many addresses on one account, this one counts the account.
-    // An account that doesn't exist counts the same, so a wait tells nothing about who has one
-    std::optional<Response> too_many_logins(const Request &request, const std::string &name)
+    // An account that doesn't exist counts the same, so a wait tells nothing about who has one.
+    // A browser that signed in to the account before only has the limit of its address: strangers can't keep its owner out
+    std::optional<Response> too_many_logins(const Request &request, const std::string &name, bool known)
     {
         static ansekai::limits::Limiter limiter;
         static const ansekai::limits::Policy policy{.rules = {{ansekai::limits::Scope::SameIp, kLoginWindow, kLoginsFromOne, kLoginWindow},
                                                               {ansekai::limits::Scope::AnyIp, kLoginWindow, kLoginsFromAll, kLoginWindow}},
                                                     .allow = {},
                                                     .block = {}};
+        static const ansekai::limits::Policy own{.rules = {{ansekai::limits::Scope::SameIp, kLoginWindow, kLoginsFromOne, kLoginWindow}}, .allow = {}, .block = {}};
 
         // The panel on this machine is its admin, the limit of the site doesn't count it either
         if (ansekai::site::is_local(request))
@@ -606,7 +645,7 @@ namespace
 
         std::ranges::transform(key, key.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
 
-        auto verdict = limiter.check("login:" + key, policy, request.peer);
+        auto verdict = known ? limiter.check("device:" + key, own, request.peer) : limiter.check("login:" + key, policy, request.peer);
 
         if (verdict.status == 0)
         {
@@ -638,7 +677,7 @@ namespace
             return error_response(401, "invalid_credentials");
         }
 
-        if (auto refused = too_many_logins(request, email))
+        if (auto refused = too_many_logins(request, email, known_device(request, email)))
         {
             return *refused;
         }
@@ -786,6 +825,7 @@ namespace
 
         database.query("UPDATE users SET password_hash = $2 WHERE id::text = $1", {id, ansekai::auth::hash_password(password)});
         database.query("DELETE FROM sessions WHERE user_id::text = $1", {id});
+        database.query("DELETE FROM login_devices WHERE user_id::text = $1", {id});
         ansekai::oauth::end_all(id);
         ansekai::mail::send_to_user(database, id, ansekai::mail::templates::kPasswordChanged);
 
@@ -953,6 +993,7 @@ namespace
         Response response = redirect_response(config.public_url + "/dashboard");
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, "", 0));
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds));
+        response.headers.emplace_back("Set-Cookie", remember_device(config, user.id));
 
         return response;
     }
@@ -967,7 +1008,7 @@ Response ansekai::auth::signed_in(const Config &config, const User &user, int st
 
     return {.status = status,
             .body = json{{"user", user_json(user)}}.dump(),
-            .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds)}}};
+            .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds)}, {"Set-Cookie", remember_device(config, user.id)}}};
 }
 
 /**

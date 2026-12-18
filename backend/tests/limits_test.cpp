@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdio>
+#include <format>
 #include <cstdlib>
 
 using ansekai::limits::Clock;
@@ -144,6 +145,39 @@ namespace
         ANSEKAI_CHECK(limiter.check("game", block, "10.0.0.5").status == 403);
         ANSEKAI_CHECK(limiter.check("game", block, "10.0.0.6").status == 0);
     }
+
+    // Millions of new addresses fill every table: what goes is what wasn't seen longest, a block and a count in use stay
+    void a_flood_keeps_blocks()
+    {
+        Limiter limiter;
+        Policy policy{{{Scope::SameIp, 3600, 3, 3600}}, {}, {}};
+        Policy guesses{{{Scope::SameIp, 3600, 352, 3600}}, {}, {}};
+
+        for (int index = 0; index < 4; index++)
+        {
+            limiter.check("login", policy, "9.9.9.9", at(100.0));
+        }
+
+        ANSEKAI_CHECK(limiter.check("login", policy, "9.9.9.9", at(100.0)).status == 429);
+        ANSEKAI_CHECK(limiter.check("login", guesses, "8.8.8.8", at(100.0)).status == 0);
+        ANSEKAI_CHECK(limiter.check("login", guesses, "8.8.8.8", at(100.0)).status == 0);
+
+        for (int index = 0; index < 3500000; index++)
+        {
+            double now = 100.0 + index * 0.0005;
+
+            limiter.check("login", policy, std::format("{}.{}.{}.{}", 10 + index / 16777216, index / 65536 % 256, index / 256 % 256, index % 256), at(now));
+
+            // A guesser keeps its own count busy the whole time, 350 more of its 352
+            if (index % 10000 == 0)
+            {
+                ANSEKAI_CHECK(limiter.check("login", guesses, "8.8.8.8", at(now)).status == 0);
+            }
+        }
+
+        ANSEKAI_CHECK(limiter.check("login", policy, "9.9.9.9", at(1900.0)).status == 429);
+        ANSEKAI_CHECK(limiter.check("login", guesses, "8.8.8.8", at(1900.0)).status == 429);
+    }
 } // namespace
 
 int main()
@@ -155,4 +189,5 @@ int main()
     games_do_not_share_counts();
     the_window_slides();
     lists_win_over_rules();
+    a_flood_keeps_blocks();
 }

@@ -352,3 +352,69 @@ def test_slow_clients():
         connection.close()
 
     check(call("GET", "/api/site")[0] == 200, "real requests go on")
+
+
+def test_code_race():
+    # Wrong codes of one ticket sent at once: each takes a try before it is compared, so the ticket answers five of them at most
+    email = "code.race@ansekai.test"
+    new_account(email)
+
+    before = len(code_mails(email, "reset_code"))
+    ticket = json.loads(call("POST", "/api/auth/forgot", {"email": email})[2])["code"]["ticket"]
+    code = new_code(email, "reset_code", before)
+    guesses = [f"{(int(code) + 1 + index) % 1000000:06}" for index in range(40)]
+    statuses = []
+    start = threading.Barrier(len(guesses))
+
+    def guess(wrong):
+        start.wait()
+        statuses.append(call("POST", "/api/auth/reset", {"ticket": ticket, "code": wrong, "password": "a new good password"})[0])
+
+    runners = [threading.Thread(target=guess, args=(wrong,)) for wrong in guesses]
+
+    for runner in runners:
+        runner.start()
+
+    for runner in runners:
+        runner.join()
+
+    check(statuses.count(401) <= 5, f"five wrong codes at most, got {statuses.count(401)} of {sorted(statuses)}")
+    check(call("POST", "/api/auth/reset", {"ticket": ticket, "code": code, "password": "a new good password"})[0] == 410, "then the right code is too late")
+
+
+def test_known_device():
+    # Fifty wrong passwords from anywhere stop the account for strangers, the browser its owner signed in with goes on
+    email = "known.device@ansekai.test"
+    home = {"X-Ansekai-Client": "198.51.100.200"}
+    new_account(email)
+
+    status, headers, _ = sign_in({"email": email, "password": "a good password"}, extra=home)
+    device = next((value.split(";")[0] for value in headers.get_all("Set-Cookie") or [] if value.startswith("ansekai_device=")), None)
+    check(status == 200 and device, f"a sign in leaves the browser a device cookie, got {status} {headers.get_all('Set-Cookie')}")
+    check("HttpOnly" in next(value for value in headers.get_all("Set-Cookie") if value.startswith("ansekai_device=")), "that scripts can't read")
+
+    # Five addresses of a stranger, ten wrong passwords each
+    wrong = {"email": email, "password": "not the password"}
+    attacker = {"X-Ansekai-Client": "203.0.113.200"}
+    statuses = [call("POST", "/api/auth/login", wrong, extra={"X-Ansekai-Client": f"203.0.113.{200 + index // 10}"})[0] for index in range(50)]
+    check(statuses[-1] in (401, 429), f"the stranger tries fifty times, got {statuses}")
+    check(call("POST", "/api/auth/login", {"email": email, "password": "a good password"}, extra=home)[0] == 429, "a browser without the cookie waits")
+
+    status, _, text = call("POST", "/api/auth/login", {"email": email, "password": "a good password"}, extra={**home, "Cookie": device})
+    check(status == 202, f"the browser of the owner signs in, got {status} {text}")
+    check(call("POST", "/api/auth/login", wrong, extra={**attacker, "Cookie": device})[0] in (401, 429), "the cookie doesn't open the password")
+
+    # The cookie is of one account, another account is no matter
+    other = "other.device@ansekai.test"
+    new_account(other)
+
+    for index in range(50):
+        call("POST", "/api/auth/login", {"email": other, "password": "not the password"}, extra={"X-Ansekai-Client": f"203.0.114.{index // 10}"})
+
+    check(call("POST", "/api/auth/login", {"email": other, "password": "a good password"}, extra={**home, "Cookie": device})[0] == 429, "the cookie of another account doesn't help")
+
+    # A new password ends the devices too, like the sessions
+    before = len(code_mails(email, "reset_code"))
+    ticket = json.loads(call("POST", "/api/auth/forgot", {"email": email})[2])["code"]["ticket"]
+    check(call("POST", "/api/auth/reset", {"ticket": ticket, "code": new_code(email, "reset_code", before), "password": "a new good password"})[0] == 200, "the password is reset")
+    check(call("POST", "/api/auth/login", {"email": email, "password": "a new good password"}, extra={**home, "Cookie": device})[0] == 429, "and the old cookie waits like a stranger")
