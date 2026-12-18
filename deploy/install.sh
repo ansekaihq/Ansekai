@@ -19,6 +19,8 @@
 #                                          the releases the main signs after it carry that, every server that installs one does the same
 
 set -euo pipefail
+# A & in a value bash puts into text stays a &, bash 5.2 would put the text it replaces there
+shopt -u patsub_replacement 2>/dev/null || true
 
 SRC=/opt/ansekai/src           # Ansekai, Tsunagi, Kura and Docs side by side, as on the machine of a developer
 DEPS=/opt/ansekai/deps         # Libraries built here, the ones of the distribution are too old or missing
@@ -496,8 +498,10 @@ systemctl enable --now postgresql
 
 if [[ ! -f "$ETC/ansekai.env" ]]; then
     # Written once, the mail server and Google go in here by hand and stay
+    # A secret is never an argument of a program: ps shows those to every user of the server. Bash puts it in, a builtin isn't a process
     umask 027
-    sed -e "s|@DOMAIN@|$domain|g" -e "s|@REGION@|$region|g" -e "s|@PASSWORD@|$(openssl rand -hex 24)|g" "$DEPLOY/ansekai.env.template" >"$ETC/ansekai.env"
+    env_text=$(sed -e "s|@DOMAIN@|$domain|g" -e "s|@REGION@|$region|g" "$DEPLOY/ansekai.env.template")
+    printf '%s\n' "${env_text//@PASSWORD@/$(openssl rand -hex 24)}" >"$ETC/ansekai.env"
     umask 022
     chown root:ansekai "$ETC/ansekai.env"
     chmod 640 "$ETC/ansekai.env"
@@ -508,20 +512,25 @@ fi
 password=$(sed -n 's|^DATABASE_URL=postgresql://ansekai:\([^@]*\)@.*|\1|p' "$ETC/ansekai.env")
 [[ -n "$password" ]] || fail "DATABASE_URL in $ETC/ansekai.env isn't postgresql://ansekai:<password>@..., install.sh only looks after its own role"
 
+# The password goes to psql on its input, as an argument ps would show it
 if runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'ansekai'" | grep -q 1; then
-    runuser -u postgres -- psql -qc "ALTER ROLE ansekai LOGIN PASSWORD '$password'"
+    runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 <<<"ALTER ROLE ansekai LOGIN PASSWORD '$password'"
 else
-    runuser -u postgres -- psql -qc "CREATE ROLE ansekai LOGIN PASSWORD '$password'"
+    runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 <<<"CREATE ROLE ansekai LOGIN PASSWORD '$password'"
 fi
 
 runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ansekai'" | grep -q 1 || runuser -u postgres -- createdb -O ansekai ansekai
 
-# The address and the ports follow the options, everything else in the file stays as it was written
+# The address and the ports follow the options, everything else in the file stays as it was written.
+# The value goes through the environment of awk, not its arguments: the secret of the frontend is one of them
 set_env() {
+    local text
+
     if grep -q "^$1=" "$ETC/ansekai.env"; then
-        sed -i "s|^$1=.*|$1=$2|" "$ETC/ansekai.env"
+        text=$(NAME="$1" VALUE="$2" awk 'index($0, ENVIRON["NAME"] "=") == 1 { print ENVIRON["NAME"] "=" ENVIRON["VALUE"]; next } { print }' "$ETC/ansekai.env")
+        printf '%s\n' "$text" >"$ETC/ansekai.env"
     else
-        echo "$1=$2" >>"$ETC/ansekai.env"
+        printf '%s=%s\n' "$1" "$2" >>"$ETC/ansekai.env"
     fi
 }
 
@@ -641,12 +650,16 @@ say "Caddy"
 mkdir -p /opt/ansekai/errors
 sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" >/opt/ansekai/errors/502.html
 
+# It holds the secret of the frontend: nobody else reads it even while it is written
+umask 027
 {
     # Behind Cloudflare the visitor is in CF-Connecting-IP, only an address of Cloudflare may say so
     trusted=""
     ! $cloudflare || trusted="trusted_proxies static $(cloudflare_ranges)\n\t\tclient_ip_headers CF-Connecting-IP"
 
-    sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" -e "s|@FRONTEND_SECRET@|$frontend_secret|g" -e "s|@TRUSTED@|$trusted|" -e "s|@LOCAL_CERTS@|$($local_certs && echo local_certs)|" "$DEPLOY/Caddyfile.template"
+    # The secret goes in by bash, as an argument of sed ps would show it
+    caddy_text=$(sed -e "s|@DOMAIN@|$domain|g" -e "s|@EMAIL@|$email|g" -e "s|@SERVER_PORT@|$server_port|g" -e "s|@PANEL_PORT@|$panel_port|g" -e "s|@TRUSTED@|$trusted|" -e "s|@LOCAL_CERTS@|$($local_certs && echo local_certs)|" "$DEPLOY/Caddyfile.template")
+    printf '%s\n' "${caddy_text//@FRONTEND_SECRET@/$frontend_secret}"
 
     # Only for its certificate, game clients reach this name on the game ports
     if [[ -n "$game_domain" ]]; then
@@ -657,6 +670,7 @@ sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" >/opt/a
         sed -e "s|@DOCS@|$docs|g" -e "s|@DOCS_PORT@|$docs_port|g" "$DEPLOY/Caddyfile.docs.template"
     fi
 } >/etc/caddy/Caddyfile
+umask 022
 # It holds the secret of the frontend, only Caddy reads it
 chown root:caddy /etc/caddy/Caddyfile
 chmod 640 /etc/caddy/Caddyfile

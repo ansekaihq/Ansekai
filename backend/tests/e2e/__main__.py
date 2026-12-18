@@ -79,6 +79,7 @@ PLAN = [
     Step(games, games.test_players, needs="module game"),
     Step(connections, connections.test_tls),
     Step(connections, connections.test_links),
+    Step(connections, connections.test_link_new_address),
     Step(connections, connections.test_limits),
     Step(accounts, accounts.test_cors),
     Step(players, players.test_tokens),

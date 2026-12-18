@@ -250,6 +250,64 @@ def test_links():
     check(stream.call("auth.login", account)["protocol"] == "http", "tcp names http as the road")
 
 
+def test_link_new_address():
+    # A player writes the address of someone else in a packet of its own session: that address gets three times what the packet was,
+    # and a probe. Only when the probe comes back from it is it the player's new network and gets everything
+    owner = new_account("link.address@example.com")
+    check(give_plan(owner, "live") == 200, "plan for the new address")
+    game_id = json.loads(create_game(owner, "Link Address")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for the new address")
+    set_auth(owner, game_id, mode="udp")
+
+    home = UdpLink(open_link(key))
+    token = home.call("auth.register", {"email": "mover@example.com", "password": "a good password"})["body"]["token"]
+    check(home.call("data.set", {"key": "big", "value": "x" * 1200}, token)["status"] == 200, "a big value is saved from the address that asked for the session")
+    check(len(json.dumps(home.call("data.get", {"key": "big"}, token))) > 1200, "and read back in full there")
+
+    away = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    away.bind(("127.0.0.2", 0))
+    away.connect(("127.0.0.1", UDP_PORT))
+    away.settimeout(0.5)
+
+    def opened(packet):
+        header = packet[:25]
+        message = home.aead.decrypt(b"\x01" + b"\x00" * 3 + header[17:25], packet[25:], header)
+
+        return message[0], message[5:]
+
+    def everything():
+        packets = []
+
+        try:
+            while True:
+                packets.append(away.recv(4096))
+        except (TimeoutError, socket.timeout):
+            return packets
+
+    message_id, text = home.request("data.get", {"key": "big"}, token)
+    packet = home.seal(1, message_id, text)
+    away.send(packet)
+    packets = everything()
+    total = sum(len(each) for each in packets)
+    check(total <= 3 * len(packet), f"the new address gets three times what it sent at most, got {total} for {len(packet)}")
+
+    probes = [body for kind, body in map(opened, packets) if kind == 4]
+    check(len(probes) == 1 and len(probes[0]) == 16, f"and a probe, got {[opened(each)[0] for each in packets]}")
+
+    # The player is really there: the probe goes back from that address, then the same request gets its answer
+    home.counter += 1
+    header = bytes([1]) + home.id + struct.pack(">Q", home.counter)
+    away.send(header + home.aead.encrypt(b"\x00" * 4 + struct.pack(">Q", home.counter), bytes([5]) + struct.pack(">I", 0) + probes[0], header))
+    time.sleep(0.2)
+    away.send(home.seal(1, message_id, text))
+    answers = [body for kind, body in map(opened, everything()) if kind == 2]
+    check(answers and json.loads(answers[-1])["body"]["entry"]["value"] == "x" * 1200, "after the probe the new address gets the whole answer")
+
+    # The address that asked for the session never needed a probe, and gets everything again
+    check(len(json.dumps(home.call("data.get", {"key": "big"}, token))) > 1200, "the first address is still proven")
+
+
 def test_limits():
     owner = new_account("limit.owner@example.com")
     stranger = new_account("limit.stranger@example.com")

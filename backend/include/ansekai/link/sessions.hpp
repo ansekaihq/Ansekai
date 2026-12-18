@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace ansekai::link
 {
@@ -46,6 +47,15 @@ namespace ansekai::link
         uint64_t connection = 0;
         tsunagi::net::Address peer;
         std::string ip;
+
+        // Addresses that proved to be the client's: the one that asked for the session over TLS, a TCP connection, or one that sent a probe back.
+        // Over UDP anyone can write any address in a packet: one that didn't prove itself gets three times what it sent, so a player can't make
+        // the server flood an address of someone else. A few are kept, a phone goes between its Wi-Fi and its mobile network
+        std::vector<std::string> proven_ips;
+        std::string probe; // What the new address has to send back
+        std::chrono::steady_clock::time_point probed = {};
+        uint64_t unproven_in = 0;
+        uint64_t unproven_out = 0;
 
         std::shared_ptr<realtime::Channel> channel; // Changes reach the client through this
 

@@ -478,7 +478,8 @@ url_of() { [[ $1 == *://* ]] && echo "$1" || echo "https://$1"; }
 # Its signature is only checked later, so its shape is checked here first: a member that lies gives numbers and names that can't run code or leave a folder
 ask() {
     local url=$1 key=$2 into=$3
-    curl -fsS --connect-timeout 3 --max-time 10 -H "X-Ansekai-Network-Key: $key" "$url/api/network/release" -o "$into/answer.json" 2>/dev/null || return 1
+    # The key goes to curl as a file of headers, as an argument ps would show it to every user of the server
+    curl -fsS --connect-timeout 3 --max-time 10 -H @<(printf 'X-Ansekai-Network-Key: %s\n' "$key") "$url/api/network/release" -o "$into/answer.json" 2>/dev/null || return 1
     python3 - "$into" <<'EOF' || return 1
 import json, re, sys
 folder = sys.argv[1]
@@ -570,7 +571,7 @@ find_release() (
         for source in "${sources[@]}"; do
             source_url=$(url_of "$source")
             echo "taking $package from $source" >&2
-            curl -fsS --connect-timeout 3 --max-time 600 -H "X-Ansekai-Network-Key: $key" -G --data-urlencode "name=$package" \
+            curl -fsS --connect-timeout 3 --max-time 600 -H @<(printf 'X-Ansekai-Network-Key: %s\n' "$key") -G --data-urlencode "name=$package" \
                 "$source_url/api/network/release/package" -o "$RELEASES/$package.part" && mv "$RELEASES/$package.part" "$RELEASES/$package" && break
             rm -f "$RELEASES/$package.part"
         done

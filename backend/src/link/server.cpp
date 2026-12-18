@@ -1,10 +1,12 @@
 #include "ansekai/link/server.hpp"
 
+#include "ansekai/auth/crypto.hpp"
 #include "ansekai/http/server.hpp"
 #include "ansekai/link/cipher.hpp"
 
 #include "tsunagi/tsunagi.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -48,6 +50,12 @@ constexpr std::size_t kMaxFrame = 16 * 1024;
 constexpr uint8_t kRequest = 1;
 constexpr uint8_t kResponse = 2;
 constexpr uint8_t kPush = 3;
+constexpr uint8_t kProbe = 4;     // To a new address of a session, the client sends its body back
+constexpr uint8_t kProbeBack = 5; // The body of the probe, from the address it went to
+constexpr std::size_t kProbeSize = 8;
+constexpr uint64_t kUnprovenShare = 3; // An address that didn't prove itself gets this many times what it sent, like QUIC
+constexpr std::chrono::milliseconds kProbeAgain(250);
+constexpr std::size_t kProvenKept = 4;
 constexpr uint8_t kFromClient = 0;
 constexpr uint8_t kFromServer = 1;
 
@@ -120,10 +128,21 @@ namespace
         return nonce;
     }
 
-    void send_bytes(State &state, const Session &session, std::string_view packet)
+    void send_bytes(State &state, Session &session, std::string_view packet)
     {
         if (session.via == Transport::Udp)
         {
+            // What doesn't fit the share of an address that didn't prove itself is dropped like a lost packet, a response is sent again when asked
+            if (!std::ranges::contains(session.proven_ips, session.ip))
+            {
+                if (session.unproven_out + packet.size() > session.unproven_in * kUnprovenShare)
+                {
+                    return;
+                }
+
+                session.unproven_out += packet.size();
+            }
+
             auto buffer = state.loop.allocate(packet.size());
 
             if (buffer)
@@ -304,6 +323,76 @@ namespace
         run_message(state, session, id, std::move(text));
     }
 
+    // An IPv4 client on a dual socket looks like ::ffff:1.2.3.4, the same client over HTTP like 1.2.3.4
+    std::string plain_ip(std::string_view ip)
+    {
+        return std::string(ip.starts_with("::ffff:") ? ip.substr(7) : ip);
+    }
+
+    // Where the packet came from: TCP proves its address with the handshake, a new UDP address gets a probe and a small share until it sends it back
+    void take_route(State &state, Session &session, const Route &route, std::string_view packet, std::string_view message)
+    {
+        std::string ip = plain_ip(route.ip);
+        bool moved = route.via != session.via || route.connection != session.connection || ip != session.ip || route.peer.port() != session.peer.port();
+
+        session.via = route.via;
+        session.connection = route.connection;
+        session.peer = route.peer;
+        session.ip = ip;
+
+        auto prove = [&session](const std::string &address)
+        {
+            if (!std::ranges::contains(session.proven_ips, address))
+            {
+                session.proven_ips.push_back(address);
+            }
+
+            if (session.proven_ips.size() > kProvenKept)
+            {
+                session.proven_ips.erase(session.proven_ips.begin());
+            }
+
+            session.probe.clear();
+        };
+
+        if (route.via == Transport::Tcp)
+        {
+            prove(ip);
+        }
+
+        if (std::ranges::contains(session.proven_ips, ip))
+        {
+            session.probe.clear();
+            return;
+        }
+
+        if (moved)
+        {
+            session.unproven_in = 0;
+            session.unproven_out = 0;
+            session.probe.clear();
+        }
+
+        session.unproven_in += packet.size();
+
+        // The probe went to this address and came back from it: the client is there
+        if (!session.probe.empty() && message.size() > kMessageHeaderSize && static_cast<uint8_t>(message[0]) == kProbeBack &&
+            message.substr(kMessageHeaderSize) == session.probe)
+        {
+            prove(ip);
+            return;
+        }
+
+        auto now = std::chrono::steady_clock::now();
+
+        if (session.probe.empty() || now - session.probed >= kProbeAgain)
+        {
+            session.probe = ansekai::auth::random_token(kProbeSize);
+            session.probed = now;
+            send_message(state, session, kProbe, 0, session.probe);
+        }
+    }
+
     // A packet that fails any check gets no answer, nothing here must help someone who probes the port
     // A packet of a session, false for one that isn't
     bool take_packet(State &state, std::string_view packet, const Route &route)
@@ -332,10 +421,7 @@ namespace
         }
 
         session->last_seen = std::chrono::steady_clock::now();
-        session->via = route.via;
-        session->connection = route.connection;
-        session->peer = route.peer;
-        session->ip = route.ip;
+        take_route(state, *session, route, packet, *message);
 
         take_message(state, session, *message);
 

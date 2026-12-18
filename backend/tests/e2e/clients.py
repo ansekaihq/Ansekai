@@ -126,7 +126,15 @@ class Link:
     def unseal(self, packet):
         header = packet[:25]
         message = self.aead.decrypt(b"\x01" + b"\x00" * 3 + header[17:25], packet[25:], header)
-        check(message[0] in (2, 3), "server sends a response or a push")
+        check(message[0] in (2, 3, 4), "server sends a response, a push or a probe")
+
+        # A probe to an address the session didn't come from yet: like an SDK, its body goes back and the address gets everything
+        if message[0] == 4:
+            self.counter += 1
+            back = bytes([1]) + self.id + struct.pack(">Q", self.counter)
+            self.send(back + self.aead.encrypt(b"\x00" * 4 + struct.pack(">Q", self.counter), bytes([5]) + b"\x00" * 4 + message[5:], back))
+
+            return 0, None
 
         if message[0] == 3:
             check(message[1:5] == b"\x00" * 4, "a push has no id")

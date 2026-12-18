@@ -206,6 +206,18 @@ def test_native_faults():
         output = (done.stdout + done.stderr).strip()
         check(done.returncode == 0 and output.endswith("ok"), f"udp is refused and {browser} stand in, {expected} first: {output}")
 
+    # The UDP packets come from another address than the call that made the session, like a phone that left its Wi-Fi:
+    # the server sends little there until the SDK sends its probe back, then everything goes on
+    for module in ("data", "realtime"):
+        body = {"gameId": game_id, "module": module, "mode": "udp", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"}
+        check(call("POST", "/api/game/module", body, cookie=owner)[0] == 200, f"{module} on udp for a new address")
+
+    moved = {**os.environ, "LD_PRELOAD": faults, "ANSEKAI_TEST_UDP_FROM": "127.0.0.2"}
+    done = subprocess.run([links, f"https://localhost:{TLS_PORT}", game_key, "native.moved@example.com", "a good password", server_environment["ANSEKAI_TLS_CERT"], "udp"],
+                          capture_output=True, text=True, timeout=120, env=moved)
+    output = (done.stdout + done.stderr).strip()
+    check(done.returncode == 0 and output.endswith("ok"), f"udp from a new address proves it with the probe: {output}")
+
 
 def test_native_tls():
     """The TLS of the SDK offers X25519MLKEM768 first, takes X25519 where a server lacks it and TLS 1.2 where a server is old."""
