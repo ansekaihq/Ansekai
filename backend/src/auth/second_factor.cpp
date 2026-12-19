@@ -345,6 +345,16 @@ namespace
             return error_response(409, "already_enabled");
         }
 
+        // A stolen session would turn it on with an app of its own and keep the admin out for good: a reset of the password asks for the code too
+        json body = json::parse(request.body, nullptr, false);
+
+        std::string typed = body.is_object() && body.contains("password") && body["password"].is_string() ? body["password"].get<std::string>() : "";
+
+        if (auto refused = ansekai::auth::check_password(request, admin->id, typed))
+        {
+            return *refused;
+        }
+
         std::string secret = base32(bytes_of_hex(ansekai::auth::random_token(20)));
         std::string label = admin->username.empty() ? admin->email : admin->username;
         std::string host = ansekai::site::settings()->node_name.empty() ? "Ansekai" : "Ansekai " + ansekai::site::settings()->node_name;

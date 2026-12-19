@@ -501,22 +501,9 @@ namespace
 
         if (password)
         {
-            std::string typed = text_field(body, "password");
-
-            if (typed.empty())
-            {
-                return error_response(400, "password_required");
-            }
-
-            // Guessing it counts like guessing a sign in
-            if (auto refused = too_many_logins(request, "email:" + user->id))
+            if (auto refused = ansekai::auth::check_password(request, user->id, text_field(body, "password")))
             {
                 return *refused;
-            }
-
-            if (typed.size() > kMaxPasswordSize || !ansekai::auth::verify_password(typed, *password))
-            {
-                return error_response(401, "wrong_password");
             }
         }
         else if (user->email.empty())
@@ -1009,6 +996,37 @@ Response ansekai::auth::signed_in(const Config &config, const User &user, int st
     return {.status = status,
             .body = json{{"user", user_json(user)}}.dump(),
             .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds)}, {"Set-Cookie", remember_device(config, user.id)}}};
+}
+
+/**
+ * Ask for the password of a signed in account again
+ */
+std::optional<Response> ansekai::auth::check_password(const Request &request, const std::string &user_id, const std::string &typed)
+{
+    auto password = password_of(ansekai::db::thread_connection(), user_id);
+
+    if (!password)
+    {
+        return std::nullopt;
+    }
+
+    if (typed.empty())
+    {
+        return error_response(400, "password_required");
+    }
+
+    // Guessing it counts like guessing a sign in
+    if (auto refused = too_many_logins(request, "password:" + user_id))
+    {
+        return refused;
+    }
+
+    if (typed.size() > kMaxPasswordSize || !ansekai::auth::verify_password(typed, *password))
+    {
+        return error_response(401, "wrong_password");
+    }
+
+    return std::nullopt;
 }
 
 /**

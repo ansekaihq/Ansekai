@@ -20,6 +20,10 @@ namespace ansekai::auth
     // Answer with the user and start a session in the cookie
     http::Response signed_in(const core::Config &config, const User &user, int status);
 
+    // A step that changes how an account signs in asks for its password again, a stolen session alone can't take it: empty means it is right
+    // or the account has none. Guesses count like sign ins
+    std::optional<http::Response> check_password(const http::Request &request, const std::string &user_id, const std::string &typed);
+
     // Add the routes of /api/auth, the config must live as long as the router
     void add_routes(http::Router &router, const core::Config &config);
 } // namespace ansekai::auth

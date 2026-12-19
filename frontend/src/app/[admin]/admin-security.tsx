@@ -17,6 +17,7 @@ export function AdminSecurity({ words, adminPath }: { words: Words; adminPath: s
   const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
   const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [status, setStatus] = useState("");
   const [problem, setProblem] = useState(false);
 
@@ -37,7 +38,12 @@ export function AdminSecurity({ words, adminPath }: { words: Words; adminPath: s
         body: JSON.stringify(body),
       });
       const answer = (await response.json().catch(() => ({}))) as State & { secret?: string; uri?: string; recoveryCodes?: string[]; error?: string };
-      const errors: Record<string, string> = { wrong_code: words.secondWrong, too_many_tries: words.secondLocked };
+      const errors: Record<string, string> = {
+        wrong_code: words.secondWrong,
+        too_many_tries: words.secondLocked,
+        wrong_password: words.secondWrongPassword,
+        too_many_logins: words.secondPasswordLocked,
+      };
 
       if (!response.ok) {
         setStatus(errors[answer.error ?? ""] ?? words.failed);
@@ -55,10 +61,12 @@ export function AdminSecurity({ words, adminPath }: { words: Words; adminPath: s
     }
   }
 
-  async function start() {
-    const answer = await post("/start", {});
+  async function start(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const answer = await post("/start", { password });
 
     if (answer?.secret && answer.uri) {
+      setPassword("");
       setSetup({ secret: answer.secret, uri: answer.uri });
     }
   }
@@ -113,15 +121,19 @@ export function AdminSecurity({ words, adminPath }: { words: Words; adminPath: s
       )}
 
       {!state.enabled && !setup && (
-        <>
+        <form onSubmit={(event) => void start(event)}>
           <p className={styles.problem}>{words.secondOff}</p>
+          <label className={styles.field}>
+            <span>{words.secondPassword}</span>
+            <input type="password" value={password} autoComplete="current-password" required maxLength={128} onChange={(event) => setPassword(event.target.value)} />
+          </label>
           <div className={styles.saveRow}>
-            <button className="button" type="button" onClick={() => void start()}>
+            <button className="button" type="submit">
               {words.secondStart}
             </button>
             {statusLine}
           </div>
-        </>
+        </form>
       )}
 
       {setup && (

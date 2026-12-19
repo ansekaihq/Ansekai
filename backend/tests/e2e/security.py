@@ -35,7 +35,11 @@ def test_second_factor(admin, path):
     # Another session of the admin, the one that turns it on closes it
     other = session_cookie(call("POST", "/api/auth/login", root)[1])
 
-    status, started = admin_call("/start", {})
+    # A stolen session alone can't turn it on with an app of its own: the password comes again
+    check(admin_call("/start", {})[1].get("error") == "password_required", "turning it on asks for the password")
+    check(admin_call("/start", {"password": "not the password"})[1].get("error") == "wrong_password", "and a wrong one turns nothing on")
+
+    status, started = admin_call("/start", {"password": root["password"]})
     secret = started["secret"]
     check(status == 200 and len(secret) == 32 and started["uri"].startswith("otpauth://totp/") and f"secret={secret}" in started["uri"], f"a secret and its link, got {started}")
     check(admin_call("/confirm", {"code": "000000" if totp(secret) != "000000" else "111111"})[0] == 401, "a wrong first code turns nothing on")
