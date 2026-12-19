@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.2
 
 - Security: the panel and the docs run as a user of their own, `ansekai-web`, that reads neither the settings nor the data of the server, and doesn't see its processes (`ProtectProc=invisible`, `InaccessiblePaths`). A hole in a page read `ansekai.env` and the environment of the server. `panel.env` and `docs.env` are root's alone now, systemd reads them before it starts the pages.
 - Network: the oldest format is 2, every server of the network runs 1.13 or newer. The first format of gossip, the hello of the key of gossip alone and member calls signed only with it are gone, every member signs with a key of its own. A call between servers that names no format is judged by its signature, the calls of members and release.sh never named one.
