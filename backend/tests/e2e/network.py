@@ -1082,6 +1082,31 @@ def test_member_keys(network, node_url, second_url):
     check(member_call(BASE, "/api/network/rooms/beat", beat, node_url)[0] == 404, "a call with only the key of gossip is no call of a member that has a key")
     check(member_call(BASE, "/api/network/rooms/beat", beat, second_url, attacker)[0] == 404, "nor one it signed for another member")
 
+    # A member runs rooms of games of other accounts and says how much they used: the bill of the game takes only what the time since its last beat allows,
+    # nothing below zero, and the end of a room once
+    owner = new_account("beat.owner@example.com")
+    game = json.loads(create_game(owner, "Beat Game")[2])["game"]["id"]
+    room = main_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at, created_at) "
+                    f"VALUES ('{game}', 'beat', 1, '{node_url}', 'Europe', 8, now() + interval '1 hour', now() - interval '60 seconds') RETURNING id").splitlines()[0]
+
+    def loops():
+        return json.loads(call("GET", f"/api/game/usage?id={game}", cookie=owner)[2])["bill"]["estimate"]["loops"]
+
+    huge = {"ticks": 10 ** 12, "errors": 10 ** 12, "micros": 10 ** 15, "cpuMicros": 10 ** 15, "byteSeconds": 10 ** 18, "late": 10 ** 12, "sent": 10 ** 15, "received": 10 ** 15}
+    check(member_call(BASE, "/api/network/rooms/beat", {"rooms": [{"id": room, "players": 1, "usage": huge}], "ended": []}, node_url, attacker)[0] == 200, "a beat of its room")
+    check(loops() < 1, f"a beat can't bill more than its time allows, the estimate of the loops is {loops()} dollars")
+
+    below = {name: -(10 ** 12) for name in huge}
+    member_call(BASE, "/api/network/rooms/beat", {"rooms": [{"id": room, "players": 1, "usage": below}], "ended": []}, node_url, attacker)
+    check(loops() >= 0, f"nor take a bill below zero, got {loops()}")
+
+    # The end of the room counts once, the same end again adds nothing
+    usage = {"byteSeconds": 30 * 1000 * 1000}
+    member_call(BASE, "/api/network/rooms/beat", {"rooms": [], "ended": [{"id": room, "reason": "done", "usage": usage}]}, node_url, attacker)
+    after_end = loops()
+    member_call(BASE, "/api/network/rooms/beat", {"rooms": [], "ended": [{"id": room, "reason": "done", "usage": usage}]}, node_url, attacker)
+    check(loops() == after_end, f"a room ends once, got {after_end} then {loops()}")
+
     # A name without a key: the main itself, whose key no one publishes, or a name the network never had. The key of gossip is on every member,
     # with it a member could speak for the main and reach the data of every game with a room there
     alert = {"action": "tell", "key": "forged", "title": "forged", "detail": "forged"}

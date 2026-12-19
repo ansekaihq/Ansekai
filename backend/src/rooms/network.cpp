@@ -21,6 +21,7 @@
 
 #include <curl/curl.h>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -48,6 +49,12 @@ using json = nlohmann::json;
 /**
  * Constants
  */
+constexpr double kBeatSlack = 10;                       // Seconds on top of the time since the last beat, clocks and the trip of the beat
+constexpr double kMaxStepsInSecond = 128 * 257;         // A tick and its events at the highest rate
+constexpr double kMaxRoomBytes = 32.0 * 1024 * 1024;    // Code, history and replica of one room
+constexpr double kMaxRoomBytesInSecond = 125e6;         // A gigabit
+constexpr std::size_t kMaxBeatLogs = 1000;              // Lines of one beat
+constexpr std::size_t kMaxBeatLogSize = 2000;
 constexpr std::string_view kMemberHeader = "X-Ansekai-Member";
 constexpr std::string_view kTimeHeader = "X-Ansekai-Member-Time";
 constexpr std::string_view kSignHeader = "X-Ansekai-Member-Sign";            // HMAC with the key of gossip, every member knows it, for builds from before member keys
@@ -539,27 +546,45 @@ namespace
         std::vector<ansekai::logs::Line> lines;
         json close = json::array();
 
-        auto take = [&](const json &entry, const std::string &game, const std::string &template_name)
+        // A member says what a room used, the bill of a game of another account rides on it: nothing below zero, and no more than the time
+        // since the last word of that room allows. A room runs on one thread at a time and holds a few dozen megabytes
+        auto take = [&](const json &entry, const std::string &game, const std::string &template_name, double seconds, int64_t rate)
         {
             const json &usage = entry.contains("usage") && entry["usage"].is_object() ? entry["usage"] : json::object();
+            double time = std::max(seconds, 0.0) + kBeatSlack;
+            auto bounded = [&usage](const char *name, double most)
+            {
+                auto field = usage.find(name);
+                double value = field != usage.end() && field->is_number() ? field->get<double>() : 0;
 
-            ansekai::usage::meter().add_ticks(game, usage.value("ticks", int64_t(0)), usage.value("errors", int64_t(0)), usage.value("micros", int64_t(0)),
-                                              usage.value("cpuMicros", int64_t(0)));
-            ansekai::usage::meter().add_loop_memory(game, usage.value("byteSeconds", int64_t(0)));
-            ansekai::metrics::remote_ticks(game, usage.value("ticks", int64_t(0)), usage.value("late", int64_t(0)), usage.value("errors", int64_t(0)));
-            ansekai::metrics::remote_room_bytes(game, usage.value("sent", int64_t(0)), usage.value("received", int64_t(0)));
+                return static_cast<int64_t>(std::clamp(value, 0.0, most));
+            };
+
+            int64_t ticks = bounded("ticks", time * static_cast<double>(rate));
+            int64_t micros = bounded("micros", time * 1e6);
+
+            ansekai::usage::meter().add_ticks(game, ticks, bounded("errors", time * kMaxStepsInSecond), micros, bounded("cpuMicros", time * 1e6));
+            ansekai::usage::meter().add_loop_memory(game, bounded("byteSeconds", time * kMaxRoomBytes));
+            ansekai::metrics::remote_ticks(game, ticks, bounded("late", static_cast<double>(ticks)), bounded("errors", time * kMaxStepsInSecond));
+            ansekai::metrics::remote_room_bytes(game, bounded("sent", time * kMaxRoomBytesInSecond), bounded("received", time * kMaxRoomBytesInSecond));
 
             for (const json &line : entry.value("logs", json::array()))
             {
-                lines.push_back({game, template_name, line.value("failed", false), line.value("message", std::string())});
+                if (lines.size() < kMaxBeatLogs && line.is_object())
+                {
+                    lines.push_back({game, template_name, line.value("failed", false), line.value("message", std::string()).substr(0, kMaxBeatLogSize)});
+                }
             }
         };
 
         for (const json &entry : body.value("rooms", json::array()))
         {
             std::string id = text_field(entry, "id");
-            auto rows = database.query("UPDATE rooms SET players = $3, beat_at = now() WHERE id = $1 AND node = $2 AND open RETURNING game_id, template_name, close_request",
-                                       {id, *member, std::to_string(entry.value("players", 0))});
+            int64_t players = entry.contains("players") && entry["players"].is_number_integer() ? std::max<int64_t>(entry["players"].get<int64_t>(), 0) : 0;
+            auto rows = database.query("WITH before AS (SELECT id, COALESCE(beat_at, created_at) AS since FROM rooms WHERE id::text = $1 AND node = $2 AND open FOR UPDATE) "
+                                       "UPDATE rooms SET players = $3, beat_at = now() FROM before WHERE rooms.id = before.id "
+                                       "RETURNING rooms.game_id, rooms.template_name, rooms.close_request, EXTRACT(EPOCH FROM now() - before.since), rooms.tick_rate",
+                                       {id, *member, std::to_string(players)});
 
             // A room the home doesn't know as open anymore ends there too
             if (rows.empty())
@@ -568,7 +593,7 @@ namespace
                 continue;
             }
 
-            take(entry, *rows.front()[0], *rows.front()[1]);
+            take(entry, *rows.front()[0], *rows.front()[1], std::stod(*rows.front()[3]), std::stoll(*rows.front()[4]));
 
             if (rows.front()[2])
             {
@@ -576,16 +601,19 @@ namespace
             }
         }
 
+        // The end of a room is heard once, its last use comes with it
         for (const json &end : body.value("ended", json::array()))
         {
             json result = end.contains("result") ? end["result"] : json(nullptr);
-            auto rows = database.query("UPDATE rooms SET open = false, closed_at = COALESCE(closed_at, now()), close_reason = COALESCE(close_reason, $3), result = $4::jsonb, players = 0 "
-                                       "WHERE id = $1 AND node = $2 RETURNING game_id, template_name",
+            auto rows = database.query("WITH before AS (SELECT id, COALESCE(beat_at, created_at) AS since FROM rooms WHERE id::text = $1 AND node = $2 AND NOT ended_heard FOR UPDATE) "
+                                       "UPDATE rooms SET open = false, closed_at = COALESCE(closed_at, now()), close_reason = COALESCE(close_reason, $3), result = $4::jsonb, players = 0, "
+                                       "ended_heard = true, beat_at = now() FROM before WHERE rooms.id = before.id "
+                                       "RETURNING rooms.game_id, rooms.template_name, EXTRACT(EPOCH FROM now() - before.since), rooms.tick_rate",
                                        {text_field(end, "id"), *member, text_field(end, "reason"), result.dump()});
 
             if (!rows.empty())
             {
-                take(end, *rows.front()[0], *rows.front()[1]);
+                take(end, *rows.front()[0], *rows.front()[1], std::stod(*rows.front()[2]), std::stoll(*rows.front()[3]));
             }
         }
 
