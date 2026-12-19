@@ -28,4 +28,5 @@ finally:
 os.rename(part, sys.argv[2], src_dir_fd=folder, dst_dir_fd=folder)
 EOF
 
-find "$folder" -name 'ansekai-*.dump' -mtime +14 -delete
+# Only the dumps of this folder itself, the server can put folders and links in it
+find "$folder" -maxdepth 1 -type f -name 'ansekai-*.dump' -mtime +14 -delete

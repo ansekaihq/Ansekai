@@ -278,7 +278,8 @@ def test_network(admin, path):
         new_key = json.loads(text)["key"]
         check(status == 200 and new_key != key and new_key.split(":")[1] == key.split(":")[1], "the key rotates and the network stays")
         check(join({"key": key, "name": "n9.example.com"})[0] == 403, "the old key is refused")
-        n9_key = fresh_key()
+        n9_private = Ed25519PrivateKey.generate()
+        n9_key = n9_private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
         status, admitted = join({"key": new_key, "name": "n9.example.com", "memberKey": n9_key})
         check(status == 200, "the new key admits")
 
@@ -288,7 +289,12 @@ def test_network(admin, path):
         proof = hmac.new(admitted["memberSecret"].encode(), f"{admitted['network']}\nn9.example.com\n{now}".encode(), hashlib.sha256).hexdigest()
         check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": "0" * 64})[1].get("error") == "name_taken", "nor a wrong secret")
         check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": proof})[1].get("error") == "key_signature", "and its secret with another key is no comeback")
-        check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": proof, "memberKey": n9_key})[0] == 200, "a node that comes back with its secret and its key is the same node")
+        # The secret went through the seed: the same key with it alone would give the seed a new secret and keep the node out
+        check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": proof, "memberKey": n9_key})[1].get("error") == "key_signature",
+              "nor the secret with the same key and no signature of it")
+        signature = n9_private.sign(f"member-key\n{admitted['network']}\nn9.example.com\n{now}\n{n9_key}".encode()).hex()
+        check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": proof, "memberKey": n9_key, "keySignature": signature})[0] == 200,
+              "a node that comes back with its secret and a signature of its key is the same node")
 
         # The home of a game goes down, its pages wait and nothing moves
         stop_node(node)
@@ -1133,6 +1139,15 @@ def test_member_keys(network, node_url, second_url):
     after_end = loops()
     member_call(BASE, "/api/network/rooms/beat", {"rooms": [], "ended": [{"id": room, "reason": "done", "usage": usage}]}, node_url, attacker)
     check(loops() == after_end, f"a room ends once, got {after_end} then {loops()}")
+
+    # A room that closed long ago and was never heard ending: its time ends where it closed, not now, and its result stays
+    old = main_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at, created_at, beat_at, open, closed_at, result) "
+                   f"VALUES ('{game}', 'beat', 1, '{node_url}', 'Europe', 8, now(), now() - interval '2 days', now() - interval '1 day', false, "
+                   f"now() - interval '1 day' + interval '1 minute', '{{\"winner\": \"first\"}}') RETURNING id").splitlines()[0]
+    before_old = loops()
+    member_call(BASE, "/api/network/rooms/beat", {"rooms": [], "ended": [{"id": old, "reason": "done", "result": {"winner": "late"}, "usage": huge}]}, node_url, attacker)
+    check(loops() - before_old < 0.01, f"a room closed a day ago bills only up to its close, got {loops() - before_old} dollars")
+    check("first" in main_sql(f"SELECT result::text FROM rooms WHERE id = '{old}'"), "and keeps the result it closed with")
 
     # A name without a key: the main itself, whose key no one publishes, or a name the network never had. The key of gossip is on every member,
     # with it a member could speak for the main and reach the data of every game with a room there

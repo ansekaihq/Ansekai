@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Security: a join under a name with a key is always signed by that key, the secret with the same key gave the seed a new secret of the member and kept the member out at the next key of gossip.
+- Security: the end of a room that the home closed already bills only up to its close and keeps the result it closed with; a room closed a day ago billed the whole day.
+- Security: the rooms of one game take at most a quarter of the queue of the room threads.
+- Security: a signed link is of the file as it was, new bytes or another access end every link made before.
+- Security: the second step of the admin raises an alert when it is turned on too, and an admin without a password sets one before turning it on.
+- Security: a new email ends the browsers that knew the account, like a new password.
+- release.sh reads the old folder of its state only from plain files and only for a moment, a FIFO held it; the backup deletes only old dumps right in its folder.
+
 ## 1.14.3
 
 - Security: a join under a name that is taken changes the key of that member only with a signature of its old key, like `/api/network/key`, and every join names a key; a seed that saw the secret of a node joined under its name and took its key, or a join without a key took it away for a key of the seed to follow.

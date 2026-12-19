@@ -160,6 +160,13 @@ def test_storage():
     storage_limits()
     check(status == 403, f"a blocked address can't use a signed link, got {status} {data[:60]}")
     check(raw("GET", body["url"])[2] == b"hello", "and it works again once the address isn't blocked")
+
+    # A link is of the file as it was: when its access or its bytes change, the links made before stop working
+    check(files("update", {"id": small["id"], "access": "players"})[0] == 200, "the access of the file changes")
+    check(raw("GET", body["url"])[0] == 403, "a link made before the access changed stops working")
+    check(files("update", {"id": small["id"], "access": "private"})[0] == 200, "and back")
+    status, body = files("url", {"id": small["id"], "expiresIn": 60})
+    check(raw("GET", body["url"])[2] == b"hello", "a new link works")
     check(raw("GET", body["url"][:-4] + "0000")[0] == 403, "a changed signature")
     check(raw("GET", re.sub(r"expires=\d+", "expires=1", body["url"]))[0] == 403, "an old link")
     check(files("url", {"id": small["id"]}, bob)[0] == 404, "no links to files that can't be read")
@@ -167,8 +174,10 @@ def test_storage():
 
     # The id stays when the bytes change, the old bytes go to the trash
     old_object = sql(f"SELECT object FROM storage_files WHERE id = '{small['id']}'")
+    link = files("url", {"id": small["id"], "expiresIn": 60})[1]["url"]
     status, body = upload(b"hello again", file_id=small["id"], name="")
     check(status == 200 and body["file"]["id"] == small["id"] and body["file"]["size"] == 11 and body["file"]["name"] == "a.txt", "replace keeps the id and the name")
+    check(raw("GET", link)[0] == 403, "a link to the old bytes stops working")
     check(download(small["id"])[2] == b"hello again", "the new bytes")
     check(sql(f"SELECT count(*) FROM storage_trash WHERE object = '{old_object}'") == "1", "the old bytes wait for the sweep")
     check(upload(b"x", file_id=small["id"], who=bob)[0] == 404, "nobody else replaces it")

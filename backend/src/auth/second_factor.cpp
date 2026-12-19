@@ -350,6 +350,12 @@ namespace
 
         std::string typed = body.is_object() && body.contains("password") && body["password"].is_string() ? body["password"].get<std::string>() : "";
 
+        // An admin without a password has nothing a stolen session lacks, it sets one first
+        if (database.query("SELECT 1 FROM users WHERE id::text = $1 AND password_hash IS NOT NULL", {admin->id}).empty())
+        {
+            return error_response(409, "password_required");
+        }
+
         if (auto refused = ansekai::auth::check_password(request, admin->id, typed))
         {
             return *refused;
@@ -402,6 +408,7 @@ namespace
         json answer = state_of(database, admin->id);
 
         answer["recoveryCodes"] = codes;
+        ansekai::site::alerts::tell("The second step of the admin " + admin->username + " was turned on", "From the admin side, with the password and a right code.");
 
         return {.body = answer.dump()};
     }

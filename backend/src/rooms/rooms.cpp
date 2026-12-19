@@ -60,7 +60,7 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr unsigned kThreads = 4; // Their own threads, like loops, a busy room can't slow down the API
-constexpr std::size_t kQueue = 4096;
+constexpr std::size_t kQueue = 4096; // One game takes a quarter of it, the rooms of the others still find room
 constexpr std::size_t kMaxEvents = 1024;        // Waiting in one room, a flood of messages is dropped above this
 constexpr std::size_t kEventsInStep = 256;      // Run before one tick, the rest wait for the next one
 constexpr std::chrono::milliseconds kEventsTime(20); // The events of one step stop after this, a flood of slow messages can't hold a thread for seconds
@@ -675,7 +675,7 @@ namespace
     class Host
     {
     public:
-        Host() : pool_(kThreads, kQueue), timer_([this](std::stop_token stop) { schedule(stop); })
+        Host() : pool_(kThreads, kQueue, kQueue / 4), timer_([this](std::stop_token stop) { schedule(stop); })
         {
         }
 

@@ -246,6 +246,10 @@ on node '! grep -q "^root:" /var/lib/ansekai-release/* 2>/dev/null' || fail "a f
 on node 'test -e /var/lib/ansekai-release/moved -a ! -e /var/lib/ansekai/release' || fail "the old folder is still read"
 on node 'test ! -e /var/lib/ansekai-release/previous.bak || mv /var/lib/ansekai-release/previous.bak /var/lib/ansekai-release/previous'
 
+# A FIFO in the old folder would hold root in the read for good
+on node 'rm -f /var/lib/ansekai-release/moved && mkdir -p /var/lib/ansekai/release && mkfifo /var/lib/ansekai/release/keys && chown -R ansekai:ansekai /var/lib/ansekai/release'
+on node 'timeout 120 ansekai-release update >/tmp/fifo.log 2>&1; test $? -ne 124' || fail "a FIFO in the old folder held release.sh: $(on node 'cat /tmp/fifo.log')"
+
 # Files of root that the server would like to own: every new file of a write in its folder becomes a link to one of them as soon as it appears
 on node 'printf canary >/root/canary && chown root:root /root/canary && chmod 600 /root/canary'
 on node "cat >/tmp/swap.py <<'EOF'

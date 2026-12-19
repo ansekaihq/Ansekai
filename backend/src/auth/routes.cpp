@@ -588,6 +588,9 @@ namespace
         try
         {
             database.query("UPDATE users SET email = $1, account_revision = account_revision + 1 WHERE id = $2", {result.ticket.email, user->id});
+
+            // The browsers that knew the account under its old address wait with strangers again, like after a new password
+            database.query("DELETE FROM login_devices WHERE user_id::text = $1", {user->id});
         }
         catch (const ansekai::db::DatabaseError &error)
         {

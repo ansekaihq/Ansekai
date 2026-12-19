@@ -52,6 +52,10 @@ seen() {
     echo "$value"
 }
 
+# A value of the old folder of the state, which is the server's: only a plain file and only for a moment, a FIFO swapped in after the check
+# would hold root here for good
+old_value() { [[ -f $OLD_STATE/$1 && ! -L $OLD_STATE/$1 ]] && timeout 5 head -c "$2" -- "$OLD_STATE/$1" 2>/dev/null || true; }
+
 # A name of a release, the same rule as in a manifest: it goes into paths
 release_name() { [[ $1 =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ && $1 != *..* ]]; }
 
@@ -65,11 +69,12 @@ own_state() {
     # a link swapped in after a check would have root copy a secret, and a server installed from source never writes release here
     if [[ -d $OLD_STATE && ! -L $OLD_STATE && ! -e $STATE/moved ]]; then
         local name value
+
         for name in release keys; do
-            value=$(head -c 32 -- "$OLD_STATE/$name" 2>/dev/null || true)
+            value=$(old_value "$name" 32)
             [[ ! $value =~ ^[0-9]{1,18}$ || -e $STATE/$name ]] || printf '%s\n' "$value" >"$STATE/$name"
         done
-        value=$(head -c 80 -- "$OLD_STATE/previous" 2>/dev/null || true)
+        value=$(old_value previous 80)
         value=${value%$'\n'}
         ! release_name "$value" || [[ -e $STATE/previous ]] || printf '%s\n' "$value" >"$STATE/previous"
     fi

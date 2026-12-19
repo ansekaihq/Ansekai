@@ -433,11 +433,11 @@ namespace
                 return error_response(409, "name_taken");
             }
 
-            // The secret went through the seed the member joined with, its private key never left it: a kept key only changes with a signature of it,
-            // like on /api/network/key, and a join without one can't take it away so that a key of the seed could follow
+            // The secret went through the seed the member joined with, its private key never left it: a join under a name with a key is signed by it,
+            // like a new key on /api/network/key. With the same key and the secret alone the seed got a new secret and kept the member out
             const std::string &kept_key = *taken.front()[1];
 
-            if (!kept_key.empty() && member_key != kept_key &&
+            if (!kept_key.empty() &&
                 !ansekai::auth::verify_signature(kept_key, "member-key\n" + settings->network_id + "\n" + name + "\n" + std::to_string(time) + "\n" + member_key,
                                                  text_field(body, "keySignature")))
             {

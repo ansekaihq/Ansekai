@@ -69,7 +69,8 @@ namespace
     std::string signature_of(Database &database, const File &file, std::string_view expires)
     {
         std::string key = ansekai::players::token_settings(database, file.game_id).keys.secret;
-        std::string data = file.id + "." + std::string(expires);
+        // A link is of the file as it was: new bytes or another access end every link made before
+        std::string data = file.id + "." + std::string(expires) + "." + file.etag + "." + file.access;
         unsigned char out[EVP_MAX_MD_SIZE];
         unsigned int size = 0;
 

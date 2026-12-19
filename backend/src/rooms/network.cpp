@@ -606,10 +606,12 @@ namespace
         for (const json &end : body.value("ended", json::array()))
         {
             json result = end.contains("result") ? end["result"] : json(nullptr);
+            // A room the home closed already ran until then: its time ends there, and its result stays the one it closed with
             auto rows = database.query("WITH before AS (SELECT id, COALESCE(beat_at, created_at) AS since FROM rooms WHERE id::text = $1 AND node = $2 AND NOT ended_heard FOR UPDATE) "
-                                       "UPDATE rooms SET open = false, closed_at = COALESCE(closed_at, now()), close_reason = COALESCE(close_reason, $3), result = $4::jsonb, players = 0, "
+                                       "UPDATE rooms SET open = false, closed_at = COALESCE(closed_at, now()), close_reason = COALESCE(close_reason, $3), "
+                                       "result = CASE WHEN rooms.open THEN $4::jsonb ELSE COALESCE(rooms.result, $4::jsonb) END, players = 0, "
                                        "ended_heard = true, beat_at = now() FROM before WHERE rooms.id = before.id "
-                                       "RETURNING rooms.game_id, rooms.template_name, EXTRACT(EPOCH FROM now() - before.since), rooms.tick_rate",
+                                       "RETURNING rooms.game_id, rooms.template_name, EXTRACT(EPOCH FROM rooms.closed_at - before.since), rooms.tick_rate",
                                        {text_field(end, "id"), *member, text_field(end, "reason"), result.dump()});
 
             if (!rows.empty())
