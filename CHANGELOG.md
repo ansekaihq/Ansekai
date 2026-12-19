@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Security: the panel and the docs run as a user of their own, `ansekai-web`, that reads neither the settings nor the data of the server, and doesn't see its processes (`ProtectProc=invisible`, `InaccessiblePaths`). A hole in a page read `ansekai.env` and the environment of the server. `panel.env` and `docs.env` are root's alone now, systemd reads them before it starts the pages.
+- Network: the oldest format is 2, every server of the network runs 1.13 or newer. The first format of gossip, the hello of the key of gossip alone and member calls signed only with it are gone, every member signs with a key of its own. A call between servers that names no format is judged by its signature, the calls of members and release.sh never named one.
 - Security: a signed link of a file goes through the gate of the game like a client: a stopped game, its overage limit and the addresses and rates set for its files hold for it too, a link that went around billed the game past all of them.
 - Security: turning on the second step of the admin asks for the password again, a stolen session turned it on with an app of its own and kept the admin out, since a reset of the password asks for the code too. The check is shared with a new email and counts its guesses like sign ins.
 - Security: a member that runs rooms of a game of another account bills them only as much as the time since their last beat allows, nothing below zero, and the end of a room once; a beat billed a game 903,333 dollars.

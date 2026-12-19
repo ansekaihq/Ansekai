@@ -4,8 +4,9 @@ After=network-online.target ansekai-backend.service
 Wants=network-online.target
 
 [Service]
-User=ansekai
-Group=ansekai
+# A user of its own: a hole in the pages reaches neither the settings nor the data, and the server isn't one of its processes
+User=ansekai-web
+Group=ansekai-web
 WorkingDirectory=/opt/ansekai/src/Docs
 EnvironmentFile=/etc/ansekai/docs.env
 Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
@@ -16,6 +17,8 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+ProtectProc=invisible
+InaccessiblePaths=/etc/ansekai /var/lib/ansekai -/var/lib/ansekai-release
 ReadWritePaths=/opt/ansekai/src/Docs/.next
 
 [Install]

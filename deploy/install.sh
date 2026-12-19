@@ -462,6 +462,8 @@ fi
 
 say "Account and folders"
 id ansekai >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin ansekai
+# The panel and the docs run as a user of their own: a hole in a page would reach neither the settings nor the data nor the server
+id ansekai-web >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin ansekai-web
 mkdir -p "$DATA/storage" "$DATA/cache" "$DATA/backups" "$DATA/update" "$ETC/tls"
 chown -R ansekai:ansekai "$DATA"
 chmod 750 "$DATA"
@@ -550,7 +552,9 @@ if [[ -z "$frontend_secret" ]]; then
     set_env ANSEKAI_FRONTEND_SECRET "$frontend_secret"
 fi
 
-# The panel and the docs only know addresses, they are written again every time
+# The panel and the docs only know addresses, they are written again every time.
+# They hold the secret of the frontend: systemd reads them as root before it starts the pages, nothing else needs them
+umask 077
 cat >"$ETC/panel.env" <<EOF
 PORT=$panel_port
 HOSTNAME=127.0.0.1
@@ -566,16 +570,16 @@ ANSEKAI_TRUST_PROXY=true
 ANSEKAI_SITE_URL=https://$domain
 ANSEKAI_FRONTEND_SECRET=$frontend_secret
 EOF
-# They hold the secret of the frontend, only root and the ansekai user read them
-chown root:ansekai "$ETC/panel.env" "$ETC/docs.env"
-chmod 640 "$ETC/panel.env" "$ETC/docs.env"
+umask 022
+chown root:root "$ETC/panel.env" "$ETC/docs.env"
+chmod 600 "$ETC/panel.env" "$ETC/docs.env"
 
 if [[ $mode == source ]]; then
     build_code
 
     # The pages write their own cache while they run
-    chown -R ansekai:ansekai "$SRC/Ansekai/frontend/.next"
-    [[ -z "$docs" ]] || chown -R ansekai:ansekai "$SRC/Docs/.next"
+    chown -R ansekai-web:ansekai-web "$SRC/Ansekai/frontend/.next"
+    [[ -z "$docs" ]] || chown -R ansekai-web:ansekai-web "$SRC/Docs/.next"
 fi
 
 say "Services"

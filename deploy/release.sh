@@ -244,9 +244,10 @@ apply() {
         chmod 755 "$target.part"
         echo "$version" >"$target.part/version"
 
-        # The pages write their own cache while they run
-        chown -R ansekai:ansekai "$target.part/src/Ansekai/frontend/.next"
-        [[ ! -d $target.part/src/Docs ]] || chown -R ansekai:ansekai "$target.part/src/Docs/.next"
+        # The pages write their own cache while they run, as a user of their own; a release applied by hand may come before install.sh made it
+        id ansekai-web >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin ansekai-web
+        chown -R ansekai-web:ansekai-web "$target.part/src/Ansekai/frontend/.next"
+        [[ ! -d $target.part/src/Docs ]] || chown -R ansekai-web:ansekai-web "$target.part/src/Docs/.next"
         mv "$target.part" "$target"
     fi
 

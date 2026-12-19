@@ -91,7 +91,7 @@ on node 'test ! -e /var/lib/ansekai/update/request.json' || fail "a new server w
 # Caddy, the panel and the docs send one secret, the server believes the visitor they name only with it; no one else reads it
 secrets=$(on node 'for file in /etc/ansekai/ansekai.env /etc/ansekai/panel.env /etc/ansekai/docs.env; do sed -n "s/^ANSEKAI_FRONTEND_SECRET=//p" $file; done; grep -o "X-Ansekai-Frontend [0-9a-f]*" /etc/caddy/Caddyfile | cut -d" " -f2 | sort -u')
 [[ $(sort -u <<<"$secrets" | wc -l) == 1 && $(head -1 <<<"$secrets") =~ ^[0-9a-f]{64}$ ]] || fail "the secret of the frontend isn't one in every file: $secrets"
-[[ $(on node 'stat -c "%U:%G %a" /etc/ansekai/panel.env /etc/ansekai/docs.env /etc/caddy/Caddyfile' | sort -u | tr '\n' ' ') == "root:ansekai 640 root:caddy 640 " ]] ||
+[[ $(on node 'stat -c "%U:%G %a" /etc/ansekai/panel.env /etc/ansekai/docs.env /etc/caddy/Caddyfile' | sort -u | tr '\n' ' ') == "root:caddy 640 root:root 600 " ]] ||
     fail "the files with the secret are readable by others: $(on node 'stat -c "%n %U:%G %a" /etc/ansekai/panel.env /etc/ansekai/docs.env /etc/caddy/Caddyfile')"
 
 say "An update waits for the rooms of the server"
@@ -263,6 +263,19 @@ EOF
 runuser -u ansekai -- python3 /tmp/swap.py >/dev/null 2>&1 &
 for _ in 1 2 3 4 5 6 7 8 9 10; do timeout 10 ansekai-release drain 1 >/dev/null 2>&1; ansekai-release undrain >/dev/null 2>&1; done; wait"
 [[ $(on node 'stat -c "%a %U" /root/canary') == "600 root" ]] || fail "root set the mode or owner of a file the server linked: $(on node 'stat -c "%a %U" /root/canary')"
+
+say "The pages run apart from the server"
+# A hole in the panel or the docs would have read the settings of the server and the environment of its process: they run as a user of their own now
+# The main of this test only builds releases, the node runs the pages
+for box in node; do
+    pid=$(on $box 'systemctl show -p MainPID --value ansekai-panel')
+    [[ $(on $box "stat -c %U /proc/$pid") == ansekai-web ]] || fail "the panel of $box doesn't run as ansekai-web"
+    on $box "nsenter -t $pid -m -p -r -w -S ansekai-web -G ansekai-web -- cat /etc/ansekai/ansekai.env" >/dev/null 2>&1 && fail "the panel of $box reads ansekai.env"
+    on $box "nsenter -t $pid -m -p -r -w -S ansekai-web -G ansekai-web -- ls /var/lib/ansekai" >/dev/null 2>&1 && fail "the panel of $box sees the data of the server"
+    backend=$(on $box 'systemctl show -p MainPID --value ansekai-backend')
+    on $box "nsenter -t $pid -m -p -r -w -S ansekai-web -G ansekai-web -- cat /proc/$backend/environ" >/dev/null 2>&1 && fail "the panel of $box reads the environment of the server"
+    [[ $(on $box 'stat -c "%U %a" /etc/ansekai/panel.env') == "root 600" ]] || fail "panel.env of $box isn't root's alone"
+done
 
 printf '\n\033[32mok\033[0m, the deploy works on Debian 13 with systemd and sudo\n'
 [[ ${keep:-yes} == yes ]] || docker rm -f main node >/dev/null
