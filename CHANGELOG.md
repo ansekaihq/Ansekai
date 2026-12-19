@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.3
+
+- Security: a join under a name that is taken changes the key of that member only with a signature of its old key, like `/api/network/key`, and every join names a key; a seed that saw the secret of a node joined under its name and took its key, or a join without a key took it away for a key of the seed to follow.
+- Security: the check of the updates of the system and the backup of the database write their files like release.sh: through the folder and the open file, never through a name the server could have swapped for a link. A backup is root's alone.
+
 ## 1.14.2
 
 - Security: the panel and the docs run as a user of their own, `ansekai-web`, that reads neither the settings nor the data of the server, and doesn't see its processes (`ProtectProc=invisible`, `InaccessiblePaths`). A hole in a page read `ansekai.env` and the environment of the server. `panel.env` and `docs.env` are root's alone now, systemd reads them before it starts the pages.
