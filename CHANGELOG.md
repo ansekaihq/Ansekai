@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.1
 
 - Security: a call between members that names this server itself, or a name the network never had, is refused; the key of gossip that every member holds signed it, so one member could speak for the main and read and write the data of every game with a room there.
 - Security: the codes of an address count for each purpose on their own: anyone could ask for a reset of an address every few minutes and the owner got no code to sign in.
