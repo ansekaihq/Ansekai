@@ -253,10 +253,12 @@ namespace
             auto [status, text] = post_json(ansekai::network::url_of(seed) + "/api/network/join", request);
             json answer = json::parse(text, nullptr, false);
 
+            // The certificate names the key this server made: a seed that passes the request on could leave the key out and keep the secret for later
+
             if (status == 200 && answer.is_object() && answer.value("network", "") == key.id && answer.contains("members") && answer["members"].is_array() &&
                 answer.value("gossipKey", "").size() == kGossipKeyBytes * 2 && answer.value("ticketKey", "").size() == kTicketKeySize &&
                 answer.contains("certificate") && ansekai::network::certified(answer["certificate"], name, "node", region, answer.value("ticketKey", "")) &&
-                (ansekai::network::certificate_key(answer["certificate"]) == own.public_key || ansekai::network::certificate_key(answer["certificate"]).empty()) &&
+                ansekai::network::certificate_key(answer["certificate"]) == own.public_key &&
                 answer.value("memberSecret", "").size() == kMemberSecretBytes * 2)
             {
                 return answer;
@@ -752,13 +754,22 @@ namespace
             return error_response(403, "wrong_proof");
         }
 
-        // A member from before member keys makes its pair after the update and tells it here, the secret proves it is that member
-        // A new key replaces the old one the same way. Gossip takes the key from the member itself, once it signs with the certificate it gets here:
-        // the others never wait for signatures of a member that doesn't make them yet
+        // A member from before member keys makes its pair after the update and tells it here, the secret proves it is that member.
+        // Gossip takes the key from the member itself, once it signs with the certificate it gets here: the others never wait for signatures of a
+        // member that doesn't make them yet. A key that is there only changes with a signature of it: the secret went through the seed the member
+        // joined with, the private key never left the member
         std::string member_key = text_field(body, "memberKey");
         std::string certificate = *rows.front()[4];
+        const std::string &kept_key = *rows.front()[3];
 
-        if (member_key_text(member_key) && member_key != *rows.front()[3])
+        if (member_key_text(member_key) && member_key != kept_key && !kept_key.empty() &&
+            !ansekai::auth::verify_signature(kept_key, "member-key\n" + settings->network_id + "\n" + name + "\n" + std::to_string(time) + "\n" + member_key,
+                                             text_field(body, "keySignature")))
+        {
+            return error_response(403, "key_signature");
+        }
+
+        if (member_key_text(member_key) && member_key != kept_key)
         {
             certificate = ansekai::network::certify(settings->ticket_private, name, *rows.front()[1], *rows.front()[2], member_key);
             database.query("UPDATE network_members SET member_key = $1, certificate = $2 WHERE name = $3", {member_key, certificate, name});

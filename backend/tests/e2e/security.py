@@ -425,8 +425,12 @@ def test_reset_spam():
     for _ in range(6):
         check(call("POST", "/api/auth/forgot", {"email": email})[0] == 202, "a stranger asks for a reset")
 
+    before = len(code_mails(email, "sign_in_code"))
     status, _, text = call("POST", "/api/auth/login", {"email": email, "password": "a good password"})
     check(status == 202 and "code" in json.loads(text), f"the owner still gets the code of a sign in, got {status} {text}")
+
+    # Its mail is here before the next sign in asks for another, the later one would otherwise take this code
+    new_code(email, "sign_in_code", before)
     check(sign_in({"email": email, "password": "a good password"})[0] == 200, "and signs in")
 
 

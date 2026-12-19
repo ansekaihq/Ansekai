@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
@@ -225,11 +226,11 @@ def test_network(admin, path):
             check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url}, extra=outside)[2])["error"] == "name_removed",
                   "a node that was taken out can't come back by joining")
 
-            def ask_key(name, secret):
+            def ask_key(name, secret, extra=None):
                 now = int(time.time())
                 network_id = main_sql("SELECT network_id FROM site_settings")
                 proof = hmac.new(secret.encode(), f"{network_id}\n{name}\n{now}".encode(), hashlib.sha256).hexdigest()
-                status, _, text = call("POST", "/api/network/key", {"name": name, "time": now, "proof": proof})
+                status, _, text = call("POST", "/api/network/key", {"name": name, "time": now, "proof": proof, **(extra or {})})
                 return status, json.loads(text)
 
             second_secret = subprocess.run(["psql", *ADMIN, "-d", NODE_DATABASES[1], "-tAc", "SELECT member_secret FROM site_settings"], check=True,
@@ -238,6 +239,13 @@ def test_network(admin, path):
             status, body = ask_key(node_url, node_sql("SELECT member_secret FROM site_settings"))
             check(status == 200 and body["gossipKey"] == new_key and second_url in body["removed"], "a node that was away asks for the key with its secret")
             check(ask_key(node_url, "0" * 64)[1].get("error") == "wrong_proof", "a wrong secret gets nothing")
+
+            # The seed a node joined through passed the answer of the main on and saw its secret: with it alone the seed can't give the node a key of its own
+            kept = main_sql(f"SELECT member_key FROM network_members WHERE name = '{node_url}'")
+            seized = Ed25519PrivateKey.generate().public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
+            status, body = ask_key(node_url, node_sql("SELECT member_secret FROM site_settings"), {"memberKey": seized})
+            check(status == 403 and main_sql(f"SELECT member_key FROM network_members WHERE name = '{node_url}'") == kept,
+                  f"the secret alone doesn't change the key of a member, got {status} {body}")
 
             # Gossip goes on with the new key
             seen = next(member for member in network()[1]["members"] if member["name"] == node_url)["lastSeen"]
@@ -1125,6 +1133,36 @@ def test_gossip_attacks(network, node_url):
         check("http://evil.test" not in known and "http://forged.test" not in known, "a member without a certificate of the main is ignored")
         check(known[node_url] == "alive", "one member can't call another dead")
 
+        # Two made up names are no two members: with the key of gossip one member could be every accuser it needs.
+        # A member hears the incarnation of every other one, a sync of the node tells it here too
+        syncer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        syncer.settimeout(1)
+        incarnation = None
+
+        try:
+            syncer.sendto(gossip_packet({"t": "sync", "f": node_url}, 2, member_private(NODE_DATABASES[0])), ("127.0.0.1", GOSSIP_PORT))
+
+            while incarnation is None:
+                body = json.loads(syncer.recvfrom(65536)[0][17 + 128:])
+
+                for update in body.get("u", []) + body.get("x", []):
+                    if update.get("n") == node_url:
+                        incarnation = update["i"]
+        finally:
+            syncer.close()
+
+        for ghost in ("http://ghost-one.test", "http://ghost-two.test"):
+            sender.sendto(gossip_packet({"t": "sync", "f": ghost, "x": [{"n": node_url, "r": "node", "g": "", "p": 0, "s": "dead", "i": incarnation}]}), ("127.0.0.1", GOSSIP_PORT))
+
+        seen = set()
+        ending = time.time() + 2
+
+        while time.time() < ending:
+            seen.add(members()[node_url])
+            time.sleep(0.05)
+
+        check(seen == {"alive"}, f"names nobody knows accuse nobody, the node was {sorted(seen)}")
+
     finally:
         sender.close()
 
@@ -1133,26 +1171,43 @@ def test_gossip_attacks(network, node_url):
     pinger.settimeout(1)
 
     try:
-        ping = gossip_packet({"t": "ping", "q": 7, "f": "http://evil.test"})
-        pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
-        answer = pinger.recvfrom(2048)[0]
-        check(answer[0] == 2 and json.loads(answer[17 + 128:])["t"] == "ack", "a ping gets an answer the main signed, in the second format")
-        pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
+        # A name nobody knows gets no answer in the first format, that one is only for a member from before member keys
+        pinger.sendto(gossip_packet({"t": "ping", "q": 6, "f": "http://evil.test"}), ("127.0.0.1", GOSSIP_PORT))
 
         try:
             pinger.recvfrom(2048)
-            check(False, "a replayed packet is ignored")
+            check(False, "a ping of a name nobody knows is ignored")
         except socket.timeout:
             pass
+
+        # The ping names the node, so the main sends the node its own packets here for a moment too: only the ack of this ping counts
+        def acks(seq, seconds=1.0):
+            found = []
+            ending = time.time() + seconds
+
+            while time.time() < ending:
+                try:
+                    packet = pinger.recvfrom(4096)[0]
+                except socket.timeout:
+                    continue
+
+                body = json.loads(packet[17 + 128:]) if packet[0] == 2 else {}
+
+                if body.get("t") == "ack" and body.get("q") == seq:
+                    found.append(packet)
+
+            return found
+
+        pinger.settimeout(0.2)
+        ping = gossip_packet({"t": "ping", "q": 7, "f": node_url}, 2, member_private(NODE_DATABASES[0]))
+        pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
+        check(len(acks(7)) == 1, "a ping gets an answer the main signed, in the second format")
+        pinger.sendto(ping, ("127.0.0.1", GOSSIP_PORT))
+        check(acks(7) == [], "a replayed packet is ignored")
 
         # A format this build doesn't read is left alone, the member that sent it has to fall back to one both read
-        pinger.sendto(gossip_packet({"t": "ping", "q": 8, "f": "http://evil.test"}, packet_format=9), ("127.0.0.1", GOSSIP_PORT))
-
-        try:
-            pinger.recvfrom(2048)
-            check(False, "a packet in an unknown format is ignored")
-        except socket.timeout:
-            pass
+        pinger.sendto(gossip_packet({"t": "ping", "q": 8, "f": node_url}, packet_format=9), ("127.0.0.1", GOSSIP_PORT))
+        check(acks(8) == [], "a packet in an unknown format is ignored")
     finally:
         pinger.close()
 

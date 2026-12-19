@@ -1103,6 +1103,13 @@ namespace
         // the first format without a signature is only taken from a member that has none yet, a build from before member keys
         std::string key = sender_key(state, from, message);
 
+        // A name nobody knows has no key either: in the first format it would be a new accuser for every name a member makes up,
+        // and only this server speaks for itself
+        if (from == state.name || (format < 2 && !state.members.contains(from)))
+        {
+            return;
+        }
+
         if (format >= 2 ? key.empty() || !ansekai::auth::verify_signature(key, state.network + std::string(data.substr(0, 1)) + std::string(body), signature) : !key.empty())
         {
             return;
