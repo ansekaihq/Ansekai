@@ -885,6 +885,22 @@ namespace
             metered = caller->metered;
             access = caller->access;
         }
+        else
+        {
+            // A link proves which file, it doesn't skip the game: a stopped game, its overage limit and the addresses and rates it set for its files
+            // hold for a link too, a link that went around would bill the game past all of them
+            access = ansekai::players::find_access_by_id(database, file->game_id, "storage");
+
+            if (!access)
+            {
+                return refuse(error_response(404, "file_not_found"));
+            }
+
+            if (Response stop = ansekai::players::check_gate(*access, request.peer, ""); stop.status != 0)
+            {
+                return refuse(std::move(stop));
+            }
+        }
 
         if (std::string_view tag = request.header("If-None-Match"); !tag.empty() && tag == "\"" + file->etag + "\"")
         {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Security: a signed link of a file goes through the gate of the game like a client: a stopped game, its overage limit and the addresses and rates set for its files hold for it too, a link that went around billed the game past all of them.
+- Security: turning on the second step of the admin asks for the password again, a stolen session turned it on with an app of its own and kept the admin out, since a reset of the password asks for the code too. The check is shared with a new email and counts its guesses like sign ins.
+- Security: a member that runs rooms of a game of another account bills them only as much as the time since their last beat allows, nothing below zero, and the end of a room once; a beat billed a game 903,333 dollars.
 - Security: release.sh takes only a whole number of what the server saw into `(( ))`, where `a[$(command)]` ran as root, and only a release name into paths. The old folder of its state, which belongs to the server and was read again on every run of a server installed from source, gives over only checked values once. A file root writes in a folder of the server gets its mode and owner on the open file, the server could swap it for a link and have root hand it a file of root. The deploy test has a scenario for both.
 - Security: the first format of gossip is only taken from a member the server knows, two made up names with the key of gossip were two accusers and took a member down; and no packet speaks for the server itself.
 - Security: the key of a member only changes with a signature of its old key, the secret alone went through the seed the member joined with and let that seed give it a key of its own; and a new member only takes a certificate with the key it made.

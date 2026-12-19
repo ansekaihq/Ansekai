@@ -149,6 +149,17 @@ def test_storage():
     status, body = files("url", {"id": small["id"], "expiresIn": 60})
     check(status == 200 and body["url"].startswith("/api/storage/file?id="), "a signed link")
     check(raw("GET", body["url"])[2] == b"hello", "a signed link works without a key")
+
+    # A link goes through the same gate as the game: an address the game blocks for its files gets nothing through a link either
+    def storage_limits(**limits):
+        body = {"gameId": game_id, "module": "storage", "limits": {"rules": [], "allow": [], "block": [], **limits}}
+        check(call("POST", "/api/game/limits", body, cookie=owner)[0] == 200, "limits of the files")
+
+    storage_limits(block=["127.0.0.1"])
+    status, _, data = raw("GET", body["url"])
+    storage_limits()
+    check(status == 403, f"a blocked address can't use a signed link, got {status} {data[:60]}")
+    check(raw("GET", body["url"])[2] == b"hello", "and it works again once the address isn't blocked")
     check(raw("GET", body["url"][:-4] + "0000")[0] == 403, "a changed signature")
     check(raw("GET", re.sub(r"expires=\d+", "expires=1", body["url"]))[0] == 403, "an old link")
     check(files("url", {"id": small["id"]}, bob)[0] == 404, "no links to files that can't be read")
