@@ -416,6 +416,20 @@ def test_code_race():
     check(call("POST", "/api/auth/reset", {"ticket": ticket, "code": code, "password": "a new good password"})[0] == 410, "then the right code is too late")
 
 
+
+def test_reset_spam():
+    # Anyone can ask for a reset of any address: the codes of resets fill only their own count, the code of a sign in still comes
+    email = "reset.spam@ansekai.test"
+    new_account(email)
+
+    for _ in range(6):
+        check(call("POST", "/api/auth/forgot", {"email": email})[0] == 202, "a stranger asks for a reset")
+
+    status, _, text = call("POST", "/api/auth/login", {"email": email, "password": "a good password"})
+    check(status == 202 and "code" in json.loads(text), f"the owner still gets the code of a sign in, got {status} {text}")
+    check(sign_in({"email": email, "password": "a good password"})[0] == 200, "and signs in")
+
+
 def test_known_device():
     # Fifty wrong passwords from anywhere stop the account for strangers, the browser its owner signed in with goes on
     email = "known.device@ansekai.test"

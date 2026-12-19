@@ -45,6 +45,9 @@ namespace ansekai::network
     // The key a member signs with as far as this server knows, empty while it has none: then it still speaks as members did before
     std::string member_key(const std::string &name);
 
+    // Is the name one of the network: gossip heard it or the database kept it
+    bool known_member(const std::string &name);
+
     // Members talk over HTTPS and are known by their own subdomain for good, like eu-1.example.com
     // An IP or plain HTTP only when .env allows it for a machine of a developer
     bool allowed_address(std::string_view name, const core::Config &config);

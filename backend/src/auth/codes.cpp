@@ -22,7 +22,7 @@ using Database = ansekai::db::Database;
 constexpr std::size_t kTicketSize = 32;
 constexpr int kLifeMinutes = 10;
 constexpr int kMaxTries = 5;         // Wrong codes a ticket takes before it is gone
-constexpr int kMaxCodes = 5;         // Codes an email gets in a window, more would fill an inbox and give more guesses
+constexpr int kMaxCodes = 5;         // Codes of one purpose an email gets in a window, more would fill an inbox and give more guesses
 constexpr int kWindowMinutes = 15;
 
 namespace
@@ -80,8 +80,9 @@ std::optional<std::string> ansekai::auth::send_code(Database &database, const ch
 {
     database.query("DELETE FROM email_codes WHERE created_at < now() - interval '1 day'");
 
-    auto lately = database.query(std::format("SELECT count(*) FROM email_codes WHERE email = $1 AND created_at > now() - interval '{} minutes'", kWindowMinutes),
-                                 {ticket.email});
+    // Each purpose counts its own: anyone can ask for a reset of any address, its codes must not use up the sign in of the owner
+    auto lately = database.query(std::format("SELECT count(*) FROM email_codes WHERE email = $1 AND purpose = $2 AND created_at > now() - interval '{} minutes'", kWindowMinutes),
+                                 {ticket.email, purpose});
 
     if (std::stoi(*lately.front()[0]) >= kMaxCodes)
     {

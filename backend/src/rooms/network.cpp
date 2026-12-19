@@ -864,14 +864,25 @@ std::optional<std::string> ansekai::rooms::network::caller(const Request &reques
         return std::nullopt;
     }
 
+    // Only this server holds its own key, a call that names it came from someone else: the key of gossip would let any member speak for the main
+    if (member == settings->node_name)
+    {
+        return std::nullopt;
+    }
+
     // A member with a key signs with it: the key of gossip is known to every member and would let one speak for another
-    // Only a member that has no key yet, a build from before member keys, still signs with the key of gossip
+    // Only a member the network knows that has no key yet, a build from before member keys, still signs with the key of gossip
     std::string key = ansekai::network::member_key(member);
 
     if (!key.empty())
     {
         return ansekai::auth::verify_signature(key, signed_text(member, time, request.path, request.body), request.header(kSignatureHeader)) ? std::optional(member)
                                                                                                                                              : std::nullopt;
+    }
+
+    if (!ansekai::network::known_member(member))
+    {
+        return std::nullopt;
     }
 
     std::string expected = ansekai::auth::hmac_sha256_hex(settings->gossip_key, signed_text(member, time, request.path, request.body));

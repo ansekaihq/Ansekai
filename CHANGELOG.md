@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Security: a call between members that names this server itself, or a name the network never had, is refused; the key of gossip that every member holds signed it, so one member could speak for the main and read and write the data of every game with a room there.
+- Security: the codes of an address count for each purpose on their own: anyone could ask for a reset of an address every few minutes and the owner got no code to sign in.
 - Security: the physics of server code reads vectors and options without `__index`: a table whose `__index` removed the body it was read for made Box2D write into freed memory and stopped the whole server, any game could do it with one call. Options must be a table now, fields a metatable would give aren't seen.
 - Security: `print` stops building its line at the size of a line and takes no line past the last one kept; thousands of copies of one big text, held once by Luau, were joined in C++ outside the limits of the code and kept a worker copying for seconds.
 - Security: a head is at most 16 KB on every route, only the body of the routes of code grows to 640 KB; a change of 1.14.0 let a head grow to 640 KB, and each piece of a slow body parsed it again. The head of a request whose body comes in pieces is read once now.

@@ -1074,6 +1074,15 @@ def test_member_keys(network, node_url, second_url):
     check(member_call(BASE, "/api/network/rooms/beat", beat, node_url)[0] == 404, "a call with only the key of gossip is no call of a member that has a key")
     check(member_call(BASE, "/api/network/rooms/beat", beat, second_url, attacker)[0] == 404, "nor one it signed for another member")
 
+    # A name without a key: the main itself, whose key no one publishes, or a name the network never had. The key of gossip is on every member,
+    # with it a member could speak for the main and reach the data of every game with a room there
+    alert = {"action": "tell", "key": "forged", "title": "forged", "detail": "forged"}
+    check(member_call(BASE, "/api/network/alert", alert, MAIN_NAME)[0] == 404, "a call that names the main is never a call of a member")
+    check(member_call(BASE, "/api/network/rooms/batch", {"game": "00000000-0000-0000-0000-000000000000", "writes": [], "reads": [], "changes": []}, MAIN_NAME)[0] == 404,
+          "nor does it reach the data of the games of the main")
+    check(member_call(BASE, "/api/network/alert", alert, "http://nobody.test")[0] == 404, "nor one that names a member the network never had")
+    check(member_call(node_url, "/api/network/rooms/beat", beat, node_url)[0] == 404, "a member takes no call in its own name either")
+
     # The connections between members: the hello of the key of gossip alone is only for a member without a key
     gossip_key = main_sql("SELECT gossip_key FROM site_settings")
 

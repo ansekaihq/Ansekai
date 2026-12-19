@@ -154,6 +154,7 @@ PLAN = [
     Step(security, security.test_site_limits),
     Step(security, security.test_account_limits),
     Step(security, security.test_code_race),
+    Step(security, security.test_reset_spam),
     Step(security, security.test_known_device),
     Step(security, security.test_foreign_origin),
     Step(security, security.test_slow_clients),

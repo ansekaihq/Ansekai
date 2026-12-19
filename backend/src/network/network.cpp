@@ -1112,6 +1112,19 @@ std::string ansekai::network::member_key(const std::string &name)
 }
 
 /**
+ * Is the name one of the network
+ */
+bool ansekai::network::known_member(const std::string &name)
+{
+    if (ansekai::network::gossip::health().contains(name))
+    {
+        return true;
+    }
+
+    return !ansekai::db::thread_connection().query("SELECT 1 FROM network_members WHERE name = $1", {name}).empty();
+}
+
+/**
  * Plain HTTP only when .env allows it
  */
 bool ansekai::network::allowed_address(std::string_view name, const Config &config)
