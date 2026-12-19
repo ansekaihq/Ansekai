@@ -237,6 +237,15 @@ namespace
     void respond(Worker &worker, uint64_t id, const Response &response, bool keep_alive)
     {
         Connection &connection = worker.connections.at(id);
+
+        // A client that sends request after request and reads no answer: they would wait in the memory of the writes that every connection shares,
+        // and the one that found it full would go, maybe another one. This one goes now
+        if (!connection.stream.writable())
+        {
+            drop(worker, id, "the client doesn't read its answers", true);
+            return;
+        }
+
         std::string head = ansekai::http::response_head(response, keep_alive);
 
         if (connection.tls)

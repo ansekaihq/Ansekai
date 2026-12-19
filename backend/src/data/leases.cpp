@@ -402,7 +402,7 @@ json ansekai::data::leases::renew(Database &database, const std::string &member,
 /**
  * Write the changes of a member
  */
-json ansekai::data::leases::write_changes(Database &database, const std::string &member, const json &changes)
+json ansekai::data::leases::write_changes(Database &database, const std::string &member, const std::string &game_id, const json &changes)
 {
     json failed = json::array();
 
@@ -431,7 +431,8 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
 
             Lease &lease = active.at(found->second);
 
-            if (lease.node != member || number <= lease.written[key])
+            // Only a lease of the game of this trip that still holds: an old lease of another game the member once ran opens nothing through it
+            if (lease.node != member || lease.game != game_id || lease.expires < Clock::now() || number <= lease.written[key])
             {
                 continue;
             }

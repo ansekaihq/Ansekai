@@ -266,7 +266,8 @@ namespace
 
     ansekai::core::ThreadPool &background()
     {
-        static ansekai::core::ThreadPool pool(kBackgroundThreads, kBackgroundQueue);
+        // Each game is a lane that takes at most a quarter of the queue: the jobs of one game can't push out the hooks of the sign ins of others
+        static ansekai::core::ThreadPool pool(kBackgroundThreads, kBackgroundQueue, kBackgroundQueue / 4);
 
         return pool;
     }
@@ -280,7 +281,8 @@ namespace
         }
 
         // A full queue loses this run, a flood of sign ins must not grow it forever
-        bool accepted = background().submit([game_id = std::move(game_id), target = std::move(target), kind = std::move(kind), name = std::move(name), params = std::move(params), player = std::move(player)]
+        std::string lane = game_id;
+        bool accepted = background().submit(lane, [game_id = std::move(game_id), target = std::move(target), kind = std::move(kind), name = std::move(name), params = std::move(params), player = std::move(player)]
         {
             try
             {
@@ -553,7 +555,7 @@ namespace
             return code_error(compiled.error);
         }
 
-        auto inspection = ansekai::plugins::inspect(name, compiled.bytecode);
+        auto inspection = ansekai::plugins::inspect(name, compiled.bytecode, game);
 
         if (!inspection.error.empty())
         {
@@ -755,7 +757,7 @@ namespace
             return code_error(compiled.error);
         }
 
-        auto inspection = ansekai::plugins::inspect(plugin, compiled.bytecode);
+        auto inspection = ansekai::plugins::inspect(plugin, compiled.bytecode, call.game);
 
         if (!inspection.error.empty())
         {

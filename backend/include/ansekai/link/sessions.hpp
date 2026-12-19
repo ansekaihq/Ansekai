@@ -82,7 +82,11 @@ namespace ansekai::link
         void expire();
 
     private:
+        // Forget a session in the count of its game, the lock is held
+        void forget(const Session &session);
+
         std::mutex mutex_;
         std::unordered_map<std::string, std::shared_ptr<Session>> sessions_;
+        std::unordered_map<std::string, std::size_t> of_game_; // Sessions of each game, one game takes a quarter of the table
     };
 } // namespace ansekai::link

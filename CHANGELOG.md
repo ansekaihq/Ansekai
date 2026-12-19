@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Security: a plugin has at most 64 jobs, and the jobs and hooks of each game are a lane of their threads that takes at most a quarter of the queue; thousands of jobs of one game pushed the hooks of the sign ins of others out.
+- Security: a client that sends requests and reads no answers is closed once its answers pass what one connection may leave unread, the answers filled the memory of the writes every connection shares.
+- Security: one game holds at most a quarter of the link sessions of a server, and its link calls are a lane of their threads.
+- Security: a WebTransport connection counts the sessions it is still opening for its limit, and the calls that wait on a session hold 4 MB at most.
+- Security: an upload holds its room on the disk and in the account from its start, uploads at once that each fit alone filled the disk together.
+- Security: a ticket in the address only opens the bytes of a file, it ended up in logs and links and opened every route of the game for five minutes.
+- Security: a change of data a member sends counts only with a live lease of the game of its trip; a home opens at most 5000 rooms on another server and all homes 10000; a write that found no memory on a connection between members no longer reads it after it closed; a 2D world takes its slot only once its handle is there, and code inspected for publishing counts its worlds for its game.
 - Security: a join under a name with a key is always signed by that key, the secret with the same key gave the seed a new secret of the member and kept the member out at the next key of gossip.
 - Security: the end of a room that the home closed already bills only up to its close and keeps the result it closed with; a room closed a day ago billed the whole day.
 - Security: the rooms of one game take at most a quarter of the queue of the room threads.

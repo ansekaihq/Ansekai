@@ -160,6 +160,7 @@ PLAN = [
     Step(security, security.test_foreign_origin),
     Step(security, security.test_slow_clients),
     Step(security, security.test_slow_body),
+    Step(security, security.test_unread_answers),
     Step(faults, faults.test_database_outage, needs="admin"),
     Step(faults, faults.test_scylla_outage, needs="admin"),
     Step(faults, faults.test_silent_player, needs="admin"),

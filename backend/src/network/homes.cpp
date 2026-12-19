@@ -46,6 +46,7 @@ using Clock = std::chrono::steady_clock;
  * Constants
  */
 constexpr std::string_view kTicketHeader = "X-Ansekai-Ticket";
+constexpr std::string_view kFileRoute = "/api/storage/file"; // The only route that takes a ticket in its address
 constexpr std::string_view kTicketPrefix = "t2";        // A ticket of the panel, the developer holds it
 constexpr std::string_view kMemberTicketPrefix = "t3";  // A ticket of the main for one call on a member, with its purpose
 constexpr std::string_view kMainTicket = "-";        // In place of a user or a game, the main itself asks
@@ -659,8 +660,9 @@ std::optional<Ticket> ansekai::network::homes::read_ticket(const Request &reques
     auto settings = ansekai::site::settings();
     std::string ticket(request.header(kTicketHeader));
 
-    // A picture or a download of the panel can't send a header, only these read a ticket in the address; it may end up in a log, it opens nothing that changes
-    if (ticket.empty() && (request.method == "GET" || request.method == "HEAD"))
+    // A picture or a download of the panel can't send a header, only the bytes of a file read a ticket in the address: it may end up in a log, a history
+    // or a link someone shares, and the other routes of the game would show its players to whoever has it for five minutes
+    if (ticket.empty() && (request.method == "GET" || request.method == "HEAD") && request.path == kFileRoute)
     {
         ticket = request.query_value("ticket");
     }

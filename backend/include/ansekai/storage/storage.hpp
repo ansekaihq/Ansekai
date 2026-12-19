@@ -102,6 +102,19 @@ namespace ansekai::storage
     // Do the bytes fit on the disk of the files and leave its reserve free: a store whose log can't be written stops taking anything
     bool has_room(uint64_t bytes);
 
+    // The bytes of an upload on its way, held until it ends: they count against the disk and the account before they are written,
+    // uploads at once each fit alone and filled the disk together
+    struct Reservation
+    {
+        uint64_t bytes = 0;
+        std::string account;
+
+        ~Reservation();
+    };
+
+    // Hold room for an upload, empty with disk_full or storage_full when it doesn't fit with the others on their way
+    std::shared_ptr<Reservation> reserve(uint64_t bytes, const std::string &account, int64_t account_used, int64_t account_limit, std::string &refusal);
+
     // Is the text a known access name
     bool known_access(std::string_view access);
 

@@ -392,6 +392,32 @@ def test_slow_body():
     slow.close()
 
 
+def test_unread_answers():
+    # Requests one after another with no answer read: the answers would fill the memory of the writes every connection shares, this connection goes instead
+    import socket
+
+    flood = socket.create_connection(("127.0.0.1", PORT), timeout=10)
+    head = "".join(f"{name}: {value}\r\n" for name, value in PANEL.items())
+    # A few megabytes of answers: far below the shared memory, far above what one connection may leave unread
+    flood.sendall(f"GET /api/site HTTP/1.1\r\nHost: x\r\n{head}\r\n".encode() * 3000)
+    check(call("GET", "/api/hello")[0] == 200, "the others are answered")
+
+    # It goes as soon as its answers pass what one connection may leave unread, not when a timer finds it later: many at once filled the shared memory first
+    closed = False
+    ending = time.time() + 6
+
+    try:
+        while time.time() < ending:
+            if flood.recv(1 << 20) == b"":
+                closed = True
+                break
+    except (ConnectionResetError, OSError):
+        closed = True
+
+    flood.close()
+    check(closed, "the connection that reads no answers is closed at once")
+
+
 def test_code_race():
     # Wrong codes of one ticket sent at once: each takes a try before it is compared, so the ticket answers five of them at most
     email = "code.race@ansekai.test"

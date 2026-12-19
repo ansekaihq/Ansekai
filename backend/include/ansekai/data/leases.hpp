@@ -29,7 +29,7 @@ namespace ansekai::data::leases
 
     // Write the changes a member made under its leases: each once and in order, a change of a lease that was taken back is dropped
     // Gives the changes that couldn't be written, for the logs
-    nlohmann::json write_changes(db::Database &database, const std::string &member, const nlohmann::json &changes);
+    nlohmann::json write_changes(db::Database &database, const std::string &member, const std::string &game_id, const nlohmann::json &changes);
 
     // The member that sent the request this thread works on, a lease of that member needs no call back to it
     void set_caller(std::string member);

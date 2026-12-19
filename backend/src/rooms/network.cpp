@@ -274,7 +274,7 @@ namespace
         std::vector<ansekai::logs::Line> lines;
 
         // Changes of data the member holds come first: the other writes of the trip were made after them
-        for (const json &failed : ansekai::data::leases::write_changes(database, *member, changes))
+        for (const json &failed : ansekai::data::leases::write_changes(database, *member, game, changes))
         {
             lines.push_back({game, "rooms", true, "a change of the data of a player didn't reach the game: " + failed.dump()});
         }

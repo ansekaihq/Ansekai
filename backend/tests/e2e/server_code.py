@@ -1067,6 +1067,13 @@ end, { public = true })
     check(sensors.get("again") is True, f"a removed sensor gives its place back, got {sensors}")
     check(spent < 1, f"and its steps stay short, took {spent:.1f} seconds")
 
+    # Thousands of jobs would each take a place in the queue of runs every minute, the hooks of the sign ins of other games fell out of it
+    many = "\n".join(f'ansekai.every("job{index}", 60, function() end)' for index in range(70))
+    status, _, text = call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "many", "source": many}, cookie=owner)
+    created = json.loads(text)
+    status, _, text = call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": created.get("id")}, cookie=owner)
+    check(status == 400 and "at most 64 jobs" in text, f"a plugin has at most 64 jobs, got {status} {text}")
+
     status, body, spent = rpc("loud")
     check(status == 200 and body.get("result") is True and spent < 2, f"a print stops at the size of a line, got {status} {body} in {spent:.1f} seconds")
     check(rpc("hooks")[0] == 200, "and the server goes on")

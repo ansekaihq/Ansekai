@@ -73,6 +73,7 @@ constexpr std::size_t kMaxResultSize = 64 * 1024;
 constexpr int kMaxDepth = 32;
 constexpr int kMinEverySeconds = 60;
 constexpr int kMaxEverySeconds = 30 * 24 * 60 * 60;
+constexpr std::size_t kMaxJobs = 64; // Of one plugin, thousands would each take a place in the queue of runs every minute
 constexpr double kMaxSafeInteger = 9007199254740992.0;
 constexpr std::size_t kMaxCodeSize = 64;
 constexpr char kTurnMarker = 0; // Its address is what a handler yields while it waits for the turn on Player Data
@@ -1283,6 +1284,11 @@ namespace
             luaL_errorL(state, "a job runs every 60 seconds at most and every 30 days at least");
         }
 
+        if (static_cast<std::size_t>(std::ranges::count(context.handlers, std::string("job"), &ansekai::plugins::Handler::kind)) >= kMaxJobs)
+        {
+            luaL_errorL(state, "a plugin has at most %d jobs", static_cast<int>(kMaxJobs));
+        }
+
         context.handlers.push_back({"job", name, false, static_cast<int>(seconds)});
         context.references["job:" + name] = lua_ref(state, 3);
 
@@ -1876,12 +1882,14 @@ Compiled ansekai::plugins::compile(const std::string &source)
 /**
  * Run the top of the code to learn what it offers
  */
-Inspection ansekai::plugins::inspect(const std::string &name, const std::string &bytecode)
+Inspection ansekai::plugins::inspect(const std::string &name, const std::string &bytecode, const std::string &game_id)
 {
     Context context;
     Machine machine{open_machine(context)};
     Inspection result;
 
+    // The top of the code may make worlds, they count for the game like in any run
+    context.physics->game = game_id;
     load_code(machine.state, context, name, bytecode, result.error);
 
     if (context.timed_out)

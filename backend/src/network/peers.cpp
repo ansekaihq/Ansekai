@@ -975,6 +975,12 @@ namespace
                 put_u32(answer, call);
                 answer += encode_answer(ansekai::http::busy_response());
                 send_frame(server, id, answer);
+
+                // A write that found no memory closed the connection, its reference is gone
+                if (!server.connections.contains(id))
+                {
+                    return false;
+                }
             }
         }
     }

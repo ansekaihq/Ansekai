@@ -260,7 +260,8 @@ namespace
 
         const char *transport = session->via == Transport::Tcp ? "tcp" : "udp";
 
-        bool accepted = state.blocking.submit([&state, session, id, transport, ip = session->ip, channel = session->channel, text = std::move(text)]
+        // Each game is a lane of the threads, the calls of one game wait behind each other and not in front of the others
+        bool accepted = state.blocking.submit(session->game_id, [&state, session, id, transport, ip = session->ip, channel = session->channel, text = std::move(text)]
         {
             auto answer = std::make_shared<std::string>(state.handler(session->game_id, transport, ip, channel, text));
 
@@ -471,7 +472,7 @@ namespace
 } // namespace
 
 Server::Server(ServerOptions options, SessionTable &sessions, Handler handler)
-    : options_(std::move(options)), sessions_(sessions), handler_(std::move(handler)), blocking_(kBlockingThreads, kBlockingQueue)
+    : options_(std::move(options)), sessions_(sessions), handler_(std::move(handler)), blocking_(kBlockingThreads, kBlockingQueue, kBlockingQueue / 4)
 {
 }
 

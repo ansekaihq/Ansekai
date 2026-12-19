@@ -371,6 +371,9 @@ namespace
 
         definition.gravity = vector_option(state, 1, "gravity", {0, -9.81f});
 
+        // The handle comes first: running out of the memory of the code here, after Box2D gave a slot, would leave the slot with no one to give it back
+        void *memory = lua_newuserdatataggedwithmetatable(state, sizeof(WorldHandle), kWorldTag);
+        auto *handle = new (memory) WorldHandle{nullptr};
         b2WorldId id = b2_nullWorldId;
         bool share_used = false;
 
@@ -406,10 +409,7 @@ namespace
         }
 
         host.worlds++;
-
-        void *memory = lua_newuserdatataggedwithmetatable(state, sizeof(WorldHandle), kWorldTag);
-
-        auto *handle = new (memory) WorldHandle{std::make_shared<World>(host, id, bodies)};
+        handle->world = std::make_shared<World>(host, id, bodies);
 
         b2World_SetCustomFilterCallback(id, allow_pair, handle->world.get());
 

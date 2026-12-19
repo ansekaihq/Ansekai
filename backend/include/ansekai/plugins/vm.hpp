@@ -195,7 +195,7 @@ namespace ansekai::plugins
     Compiled compile(const std::string &source);
 
     // Run the top of the code to learn what it offers, it can't touch any data
-    Inspection inspect(const std::string &name, const std::string &bytecode);
+    Inspection inspect(const std::string &name, const std::string &bytecode, const std::string &game_id);
 
     // Run a handler in a fresh machine, nothing stays behind and nothing can reach another run
     RunResult run(const Run &request);

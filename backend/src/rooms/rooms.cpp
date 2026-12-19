@@ -61,6 +61,8 @@ using json = nlohmann::json;
  */
 constexpr unsigned kThreads = 4; // Their own threads, like loops, a busy room can't slow down the API
 constexpr std::size_t kQueue = 4096; // One game takes a quarter of it, the rooms of the others still find room
+constexpr std::size_t kMaxRemoteRooms = 10000;       // Rooms this server runs for other homes
+constexpr std::size_t kMaxRemoteRoomsOfHome = 5000;  // Of one home among them
 constexpr std::size_t kMaxEvents = 1024;        // Waiting in one room, a flood of messages is dropped above this
 constexpr std::size_t kEventsInStep = 256;      // Run before one tick, the rest wait for the next one
 constexpr std::chrono::milliseconds kEventsTime(20); // The events of one step stop after this, a flood of slow messages can't hold a thread for seconds
@@ -720,6 +722,15 @@ namespace
             }
 
             return rooms;
+        }
+
+        // Rooms this server runs for other homes, of one home or of all of them
+        std::size_t remote(const std::string *home)
+        {
+            std::scoped_lock lock(mutex_);
+
+            return static_cast<std::size_t>(std::ranges::count_if(rooms_, [home](const auto &entry)
+                                                                  { return entry.second->remote_room && !entry.second->finished && (!home || entry.second->home == *home); }));
         }
 
         std::vector<std::shared_ptr<Room>> all()
@@ -1611,6 +1622,12 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
  */
 std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, const std::string &home)
 {
+    // A home opens rooms here for its own plans, this server keeps a share of itself: one home can't fill it, all of them can't take all of it
+    if (host().remote(&home) >= kMaxRemoteRoomsOfHome || host().remote(nullptr) >= kMaxRemoteRooms)
+    {
+        return std::unexpected("server_full");
+    }
+
     static std::mutex mutex;
     static std::map<std::string, std::shared_ptr<const std::string>> cache; // By the hash of the source, every room of a template shares it
 

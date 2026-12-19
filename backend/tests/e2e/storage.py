@@ -172,6 +172,27 @@ def test_storage():
     check(files("url", {"id": small["id"]}, bob)[0] == 404, "no links to files that can't be read")
     check(files("url", {"id": small["id"], "expiresIn": 999999999})[0] == 400, "a link lives a week at most")
 
+    # Uploads on their way hold their room: two that each fit alone don't both start when they don't fit together
+    room = json.loads(call("GET", f"/api/game/usage?id={game_id}", cookie=owner)[2])["storage"]
+    owner_id = json.loads(call("GET", "/api/auth/me", cookie=owner)[2])["user"]["id"]
+    filler = room["accountLimit"] - room["accountUsed"] - 1500
+    sql(f"UPDATE users SET storage_bytes = storage_bytes + {filler} WHERE id = '{owner_id}'")
+
+    try:
+        held = socket.create_connection(("127.0.0.1", PORT), timeout=10)
+        head = "".join(f"{name}: {value}\r\n" for name, value in {**PANEL, **alice, "Content-Type": "application/octet-stream", "Content-Length": "1000"}.items())
+        held.sendall(f"POST /api/storage/upload?name=held.bin HTTP/1.1\r\nHost: x\r\n{head}\r\n".encode() + b"x" * 10)
+        time.sleep(0.5)
+        status, body = upload(b"y" * 1000, name="second.bin")
+        check(status == 403 and body.get("error") == "storage_full", f"the second upload doesn't fit next to the first one on its way, got {status} {body}")
+        held.close()
+        time.sleep(0.5)
+        status, body = upload(b"y" * 1000, name="second.bin")
+        check(status == 201, "once the first one is gone its room is free again")
+        check(files("delete", {"id": body["file"]["id"]})[0] == 200, "and the file of this check goes")
+    finally:
+        sql(f"UPDATE users SET storage_bytes = storage_bytes - {filler} WHERE id = '{owner_id}'")
+
     # The id stays when the bytes change, the old bytes go to the trash
     old_object = sql(f"SELECT object FROM storage_files WHERE id = '{small['id']}'")
     link = files("url", {"id": small["id"], "expiresIn": 60})[1]["url"]

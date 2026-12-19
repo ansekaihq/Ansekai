@@ -16,6 +16,7 @@ using ansekai::link::SessionTable;
  */
 constexpr std::size_t kIdSize = 16;
 constexpr std::size_t kMaxSessions = 100000;
+constexpr std::size_t kMaxSessionsOfGame = kMaxSessions / 4; // The players of one game can't keep the players of the others out
 constexpr uint64_t kWindow = 64;
 constexpr std::chrono::minutes kIdleLimit(5);
 
@@ -77,11 +78,19 @@ std::shared_ptr<Session> SessionTable::create(std::string game_id, Cipher cipher
 
     std::scoped_lock lock(mutex_);
 
-    if (sessions_.size() >= kMaxSessions)
+    std::size_t &held = of_game_[session->game_id];
+
+    if (sessions_.size() >= kMaxSessions || held >= kMaxSessionsOfGame)
     {
+        if (held == 0)
+        {
+            of_game_.erase(session->game_id);
+        }
+
         return nullptr;
     }
 
+    held++;
     sessions_.emplace(session->id, session);
 
     return session;
@@ -107,6 +116,7 @@ void SessionTable::remove_game(const std::string &game_id)
     std::scoped_lock lock(mutex_);
 
     std::erase_if(sessions_, [&game_id](const auto &session) { return session.second->game_id == game_id; });
+    of_game_.erase(game_id);
 }
 
 /**
@@ -118,5 +128,27 @@ void SessionTable::expire()
 
     std::scoped_lock lock(mutex_);
 
-    std::erase_if(sessions_, [oldest](const auto &session) { return session.second->last_seen < oldest; });
+    std::erase_if(sessions_, [this, oldest](const auto &session)
+    {
+        if (session.second->last_seen >= oldest)
+        {
+            return false;
+        }
+
+        forget(*session.second);
+        return true;
+    });
+}
+
+/**
+ * Forget a session in the count of its game
+ */
+void SessionTable::forget(const Session &session)
+{
+    auto found = of_game_.find(session.game_id);
+
+    if (found != of_game_.end() && --found->second == 0)
+    {
+        of_game_.erase(found);
+    }
 }

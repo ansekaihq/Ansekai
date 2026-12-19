@@ -20,6 +20,8 @@
 #include <charconv>
 #include <chrono>
 #include <format>
+#include <mutex>
+#include <unordered_map>
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -134,6 +136,60 @@ bool ansekai::storage::disk_full()
 /**
  * Do the bytes fit on the disk of the files and leave the reserve free
  */
+namespace
+{
+    std::mutex reserved_mutex;
+    uint64_t reserved_total = 0;
+    std::unordered_map<std::string, uint64_t> reserved_of; // By account
+} // namespace
+
+/**
+ * Give the room of an upload back
+ */
+ansekai::storage::Reservation::~Reservation()
+{
+    std::scoped_lock lock(reserved_mutex);
+
+    reserved_total -= std::min(reserved_total, bytes);
+
+    if (auto found = reserved_of.find(account); found != reserved_of.end() && (found->second -= std::min(found->second, bytes)) == 0)
+    {
+        reserved_of.erase(found);
+    }
+}
+
+/**
+ * Hold room for an upload
+ */
+std::shared_ptr<ansekai::storage::Reservation> ansekai::storage::reserve(uint64_t bytes, const std::string &account, int64_t account_used, int64_t account_limit,
+                                                                           std::string &refusal)
+{
+    std::scoped_lock lock(reserved_mutex);
+    uint64_t of_account = reserved_of.contains(account) ? reserved_of.at(account) : 0;
+
+    if (!has_room(reserved_total + bytes))
+    {
+        refusal = "disk_full";
+        return nullptr;
+    }
+
+    if (account_used + static_cast<int64_t>(of_account + bytes) > account_limit)
+    {
+        refusal = "storage_full";
+        return nullptr;
+    }
+
+    reserved_total += bytes;
+    reserved_of[account] += bytes;
+
+    auto reservation = std::make_shared<Reservation>();
+
+    reservation->bytes = bytes;
+    reservation->account = account;
+
+    return reservation;
+}
+
 bool ansekai::storage::has_room(uint64_t bytes)
 {
     std::error_code error;

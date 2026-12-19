@@ -52,6 +52,7 @@ constexpr std::size_t kCidSize = 18;
 constexpr std::size_t kMaxPacket = 1452;         // Bytes of one UDP packet this server writes
 constexpr std::size_t kMaxDatagram = 1100;       // A packet of a room above this goes on the stream, a datagram has to fit one packet
 constexpr std::size_t kMaxStreamBuffer = 1 << 20; // Bytes that wait on one stream, a player that doesn't read is dropped
+constexpr std::size_t kMaxCallBytes = 4 << 20;    // Calls of the modules that wait on one session, their count alone let a gigabyte wait
 constexpr std::size_t kMaxRoomPacket = 64 * 1024;
 constexpr std::size_t kMaxFileHead = 16 * 1024;     // The head of a file on a stream of its own, like a message of the WebSocket
 constexpr std::size_t kFileAhead = 512 * 1024;      // Bytes of a download that wait for their acks, the next piece waits above this
@@ -260,6 +261,7 @@ namespace ansekai::webtransport
         std::string ip;
         bool busy = false;                // A call of the modules runs, the next ones wait like on the WebSocket
         std::deque<std::string> calls;
+        std::size_t call_bytes = 0;       // What the calls that wait hold, a player that sends faster than they run is dropped
     };
 
     // A stream of QUIC as this server sees it
@@ -306,6 +308,7 @@ namespace ansekai::webtransport
         std::vector<std::string> cids;
         std::map<int64_t, Stream> streams;
         std::map<int64_t, Session> sessions; // By CONNECT stream
+        std::size_t opening = 0;             // Sessions of the modules whose key the pool checks now, they count for the limit too
         std::map<int64_t, std::string> requests; // Path and protocol of a CONNECT while its headers come
         std::map<int64_t, std::string> protocols;
         std::map<int64_t, std::string> methods;
@@ -462,12 +465,13 @@ namespace
     {
         if (session.module)
         {
-            if (session.calls.size() >= 256)
+            if (session.calls.size() >= 256 || session.call_bytes + packet.size() > kMaxCallBytes)
             {
                 connection.closing = true;
                 return;
             }
 
+            session.call_bytes += packet.size();
             session.calls.emplace_back(packet);
 
             if (!session.busy)
@@ -1039,6 +1043,9 @@ namespace
         uint64_t connection_id = connection.id;
         std::string ip = connection.peer_ip;
 
+        // The session is only made when the pool answers, CONNECTs that come before that count for the limit already
+        connection.opening++;
+
         bool accepted = state.pool->submit([&state, connection_id, stream_id, query = std::move(query), ip]
         {
             ansekai::http::Request request;
@@ -1062,6 +1069,8 @@ namespace
                 }
 
                 Connection &connection = *found->second;
+
+                connection.opening -= std::min<std::size_t>(connection.opening, 1);
 
                 if (status != 0)
                 {
@@ -1107,6 +1116,11 @@ namespace
             });
         });
 
+        if (!accepted)
+        {
+            connection.opening--;
+        }
+
         return accepted || respond(connection, stream_id, "503", false) == 0 ? 0 : NGHTTP3_ERR_CALLBACK_FAILURE;
     }
 
@@ -1138,6 +1152,7 @@ namespace
         std::string call = std::move(session->calls.front());
 
         session->calls.pop_front();
+        session->call_bytes -= std::min(session->call_bytes, call.size());
 
         bool accepted = state.pool->submit([&state, session_id, game_id = session->socket_game, ip = session->ip, channel = session->channel, call = std::move(call)]
         {
@@ -1187,7 +1202,7 @@ namespace
 
         bool module = path == ansekai::webtransport::kModulePath;
 
-        if (method != "CONNECT" || protocol != "webtransport" || (path != ansekai::webtransport::kPath && !module) || connection.sessions.size() >= kMaxSessions ||
+        if (method != "CONNECT" || protocol != "webtransport" || (path != ansekai::webtransport::kPath && !module) || connection.sessions.size() + connection.opening >= kMaxSessions ||
             !connection.server->options.rooms)
         {
             return respond(connection, stream_id, "404", false) == 0 ? 0 : NGHTTP3_ERR_CALLBACK_FAILURE;

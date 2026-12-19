@@ -393,8 +393,8 @@ namespace
     class Upload : public Exchange, public std::enable_shared_from_this<Upload>
     {
     public:
-        Upload(StreamContext context, NewFile file, Settings settings, bool metered)
-            : context_(context), file_(std::move(file)), settings_(std::move(settings)), metered_(metered)
+        Upload(StreamContext context, NewFile file, Settings settings, bool metered, std::shared_ptr<ansekai::storage::Reservation> reservation)
+            : context_(context), file_(std::move(file)), settings_(std::move(settings)), metered_(metered), reservation_(std::move(reservation))
         {
         }
 
@@ -526,6 +526,7 @@ namespace
         std::optional<kura::ObjectWriter> writer_;
         std::string holding_; // Kura needs the bytes until its callback
         std::optional<Response> failure_;
+        std::shared_ptr<ansekai::storage::Reservation> reservation_; // The room it holds until it ends
     };
 
     // Reads a file out of Kura in pieces, a reader keeps its bytes even if the file is replaced meanwhile
@@ -825,22 +826,19 @@ namespace
             return refuse(error_response(413, "file_too_large"));
         }
 
-        // The disk is never filled to the last byte, the store needs the rest for its log
-        if (!ansekai::storage::has_room(body_size))
-        {
-            return refuse(error_response(507, "disk_full"));
-        }
-
-        // A look before the bytes come, the commit checks again inside its transaction
-        // The cache on disk isn't counted here, the commit makes room in it when the file needs it
+        // A look before the bytes come, the commit checks again inside its transaction. The disk is never filled to the last byte, the store needs
+        // the rest for its log; the uploads on their way hold their room too. The cache on disk isn't counted here, the commit makes room in it
         const auto used = database.query("SELECT u.storage_bytes + u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {caller->game_id}).front();
+        std::string refusal;
+        auto reservation = ansekai::storage::reserve(body_size, *used[2], std::stoll(*used[0]) - old_size, ansekai::usage::account_limit(database, *used[2], *used[1]), refusal);
 
-        if (std::stoll(*used[0]) - old_size + static_cast<int64_t>(body_size) > ansekai::usage::account_limit(database, *used[2], *used[1]))
+        if (!reservation)
         {
-            return refuse(error_response(403, "storage_full"));
+            return refuse(refusal == "disk_full" ? error_response(507, "disk_full") : error_response(403, "storage_full"));
         }
 
-        return hinted(std::make_shared<Upload>(context, ansekai::storage::begin_file(database, std::move(file)), caller->settings, caller->metered), caller->access);
+        return hinted(std::make_shared<Upload>(context, ansekai::storage::begin_file(database, std::move(file)), caller->settings, caller->metered, std::move(reservation)),
+                      caller->access);
     }
 
     std::expected<std::shared_ptr<Exchange>, Response> open_download(const Request &request, uint64_t, StreamContext context)
