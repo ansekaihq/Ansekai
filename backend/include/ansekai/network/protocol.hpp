@@ -13,7 +13,7 @@ namespace ansekai::network::protocol
 {
     // 2: every member signs gossip, its calls and the hello of its connections with a key of its own, the main signs that key into its certificate
     // A member that has no key yet still speaks 1, so a network updates one server at a time; the release after the whole network has 2 stops reading 1
-    inline constexpr int kOldest = 1; // The oldest format this build still reads
+    inline constexpr int kOldest = 2; // The oldest format this build still reads: every member signs with a key of its own, the key of gossip alone opens nothing
     inline constexpr int kNewest = 2; // The newest format this build reads and can send
 
     inline constexpr std::string_view kHeader = "X-Ansekai-Protocol";

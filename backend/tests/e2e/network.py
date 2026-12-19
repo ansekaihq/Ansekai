@@ -50,6 +50,8 @@ def test_network(admin, path):
     check(network({"X-Ansekai-Admin": "0" * 16})[0] == 404, "the network page is part of the admin side")
 
     def join(body, base=BASE):
+        # A node names the formats it reads like a real one does, a body without them is a build from before formats had numbers
+        body = {"protocol": {"oldest": 2, "newest": 2}, **body}
         status, _, text = call("POST", "/api/network/join", body, extra={"X-Ansekai-Client": "203.0.113.7"}, base=base)
         return status, json.loads(text) if text else {}
 
@@ -64,7 +66,7 @@ def test_network(admin, path):
     status, _, text = call("POST", "/api/network/join", {"key": key, "name": "n7.example.com"}, extra={"X-Ansekai-Protocol": "9"})
     check(status == 426 and json.loads(text)["error"] == "protocol_unsupported", "a call in a format this build doesn't read is refused")
     status, body = network()
-    check(body["format"] == 2 and body["newestFormat"] == 2 and body["members"][0]["software"] == "1.14.1" and body["members"][0]["protocol"] == [1, 2],
+    check(body["format"] == 2 and body["newestFormat"] == 2 and body["members"][0]["software"] == "1.14.1" and body["members"][0]["protocol"] == [2, 2],
           "the network page shows the build and the formats of every member")
 
     # The join carries the keys of the network, a server outside a machine of a developer refuses plain HTTP
@@ -162,7 +164,7 @@ def test_network(admin, path):
             check(json.loads(text).get("role") == "node", "a node joins from .env")
 
             # The key of the network alone takes no place of a member: a name that is taken needs the secret of that node
-            status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url}, base=node_url)
+            status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url, "protocol": {"oldest": 2, "newest": 2}}, base=node_url)
             check(status == 409 and json.loads(text)["error"] == "name_taken", f"nobody joins under the name of a member, got {status} {text}")
 
             kept = sorted(main_sql("SELECT name FROM network_members").split("\n"))
@@ -219,11 +221,11 @@ def test_network(admin, path):
 
             # It knew the key of the network too, that turns as well: under another name it would be a member again at once
             outside = {"X-Ansekai-Client": "203.0.113.7"}
-            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": "http://127.0.0.1:4199"}, extra=outside)[2])["error"] == "wrong_key",
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": "http://127.0.0.1:4199", "protocol": {"oldest": 2, "newest": 2}}, extra=outside)[2])["error"] == "wrong_key",
                   "the key it knew admits nobody")
             key = network()[1]["key"]
             check(node_sql("SELECT network_secret FROM site_settings") == key.split(":")[2], "the others get the new key of the network for their releases")
-            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url}, extra=outside)[2])["error"] == "name_removed",
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url, "protocol": {"oldest": 2, "newest": 2}}, extra=outside)[2])["error"] == "name_removed",
                   "a node that was taken out can't come back by joining")
 
             def ask_key(name, secret, extra=None):
@@ -1116,7 +1118,7 @@ def test_member_keys(network, node_url, second_url):
     check(member_call(BASE, "/api/network/alert", alert, "http://nobody.test")[0] == 404, "nor one that names a member the network never had")
     check(member_call(node_url, "/api/network/rooms/beat", beat, node_url)[0] == 404, "a member takes no call in its own name either")
 
-    # The connections between members: the hello of the key of gossip alone is only for a member without a key
+    # The connections between members: the hello of the key of gossip alone was only for members from before member keys, the network reads no such format now
     gossip_key = main_sql("SELECT gossip_key FROM site_settings")
 
     def hello(name):
@@ -1133,7 +1135,7 @@ def test_member_keys(network, node_url, second_url):
         finally:
             connection.close()
 
-    check(hello("http://nobody.test") == b"AKP1", "the hello of the key of gossip still opens for a member without a key")
+    check(hello("http://nobody.test") == b"", "the hello of the key of gossip opens for nobody, every member signs its own")
     check(hello(second_url) == b"", "but not for a member that has one")
 
 
@@ -1498,7 +1500,7 @@ def test_rollouts(admin, path):
     try:
         # A fresh machine under the name of the first node of the network tests: a taken name only joins with the secret of its member,
         # this one starts empty, so the admin forgets the old member first; that leaves the name free, unlike taking it out
-        status, _, text = call("POST", "/api/network/join", {"key": key, "name": node_url}, extra={"X-Ansekai-Client": "203.0.113.7"})
+        status, _, text = call("POST", "/api/network/join", {"key": key, "name": node_url, "protocol": {"oldest": 2, "newest": 2}}, extra={"X-Ansekai-Client": "203.0.113.7"})
         check(status == 409 and json.loads(text)["error"] == "name_taken", f"a fresh machine can't take the name of a member, got {status} {text}")
         gossip_key = main_sql("SELECT gossip_key FROM site_settings")
         status, _, text = call("POST", "/api/admin/network/remove", {"name": node_url, "forget": True}, cookie=admin, extra={"X-Ansekai-Admin": path})

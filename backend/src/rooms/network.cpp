@@ -6,6 +6,7 @@
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/peers.hpp"
+#include "ansekai/network/protocol.hpp"
 #include "ansekai/network/updating.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/plugins/vm.hpp"
@@ -815,12 +816,18 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     auto settings = ansekai::site::settings();
     std::string text = body.dump(-1, ' ', false, json::error_handler_t::replace);
     std::string time = std::to_string(now_seconds());
-    std::string sign = ansekai::auth::hmac_sha256_hex(settings->gossip_key, signed_text(settings->node_name, time, path, text));
+    // The key of gossip only for members from before member keys, a network past them reads only the signature
+    std::string sign = ansekai::network::protocol::readable(1) ? ansekai::auth::hmac_sha256_hex(settings->gossip_key, signed_text(settings->node_name, time, path, text)) : "";
     std::string signature = settings->member_private.empty() ? "" : ansekai::auth::sign(settings->member_private, signed_text(settings->node_name, time, path, text));
     std::string url = address(member) + std::string(path);
     std::string answer;
     long status = 0;
-    ansekai::network::peers::Headers headers = {{std::string(kMemberHeader), settings->node_name}, {std::string(kTimeHeader), time}, {std::string(kSignHeader), sign}};
+    ansekai::network::peers::Headers headers = {{std::string(kMemberHeader), settings->node_name}, {std::string(kTimeHeader), time}};
+
+    if (!sign.empty())
+    {
+        headers.emplace_back(kSignHeader, sign);
+    }
 
     if (!signature.empty())
     {
@@ -908,7 +915,7 @@ std::optional<std::string> ansekai::rooms::network::caller(const Request &reques
                                                                                                                                              : std::nullopt;
     }
 
-    if (!ansekai::network::known_member(member))
+    if (!ansekai::network::known_member(member) || !ansekai::network::protocol::readable(1))
     {
         return std::nullopt;
     }

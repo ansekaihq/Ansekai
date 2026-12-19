@@ -9,6 +9,7 @@
 #include "ansekai/link/cipher.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/network.hpp"
+#include "ansekai/network/protocol.hpp"
 #include "ansekai/network/quic_client.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/webtransport/server.hpp"
@@ -473,6 +474,13 @@ namespace
             bool signs = !settings->member_private.empty() && !other.empty() &&
                          ansekai::network::certificate_key(nlohmann::json::parse(settings->certificate, nullptr, false)) == settings->member_public;
             auto exchange = signs ? ansekai::auth::exchange_keys() : ansekai::auth::SigningKeys{};
+
+            // Without keys on both sides the call takes HTTP, signed there, once nobody reads the hello of the key of gossip alone
+            if (!signs && !ansekai::network::protocol::readable(1))
+            {
+                return false;
+            }
+
             std::string hello(signs ? kSignedMagic : kMagic);
 
             hello.push_back(static_cast<char>(settings->node_name.size()));
@@ -836,7 +844,8 @@ namespace
         std::size_t name_size = static_cast<uint8_t>(data[kMagic.size()]);
         std::size_t size = kMagic.size() + 1 + name_size + 8 + kNonceSize + (signs ? kExchangeSize + kSignatureSize : kMacSize * 2);
 
-        if ((!signs && !data.starts_with(kMagic)) || settings->gossip_key.empty())
+        // The hello of the key of gossip alone is of a member from before member keys, a network that reads only signed formats takes none
+        if ((!signs && (!data.starts_with(kMagic) || !ansekai::network::protocol::readable(1))) || settings->gossip_key.empty())
         {
             return false;
         }

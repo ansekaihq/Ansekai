@@ -598,8 +598,10 @@ std::optional<Response> ansekai::site::gate(const Request &request)
         }
     }
 
-    // A call between servers in a format this build doesn't read gets a clear answer, not a guess at what it meant
-    if ((network || !request.header("X-Ansekai-Ticket").empty()) && !ansekai::network::protocol::readable(ansekai::network::protocol::of(request)))
+    // A call between servers in a format this build doesn't read gets a clear answer, not a guess at what it meant.
+    // A call that names no format is judged by its signature: the calls of members and release.sh never named one
+    if ((network || !request.header("X-Ansekai-Ticket").empty()) && !request.header(ansekai::network::protocol::kHeader).empty() &&
+        !ansekai::network::protocol::readable(ansekai::network::protocol::of(request)))
     {
         return ansekai::http::Response{.status = 426,
                                        .body = json{{"error", "protocol_unsupported"},
