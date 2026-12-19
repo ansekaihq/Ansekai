@@ -1044,6 +1044,29 @@ ansekai.rpc("loud", function()
 end, { public = true })
 """)
 
+    # Sensors on one spot with every other body: Box2D finds their overlaps outside the limit of pairs, a sensor for each body would be millions
+    install("sensors", """
+ansekai.rpc("sensors", function()
+  local world = ansekai.physics2d.world({ maxBodies = 4096 })
+  local made = 0
+  local last
+  local ok, message = pcall(function()
+    for _ = 1, 2048 do last = world:addCircle({ radius = 1, position = { 0, 0 }, sensor = true }) made += 1 end
+  end)
+  last:remove()
+  local again, why = pcall(function() world:addCircle({ radius = 1, position = { 0, 0 }, sensor = true }) end)
+  for _ = 1, 2048 - made do world:addCircle({ radius = 1, position = { 0, 0 } }) end
+  for _ = 1, 3 do world:step(1 / 60) end
+  return { made = made, refused = tostring(message), again = again, why = tostring(why) }
+end, { public = true })
+""")
+
+    status, body, spent = rpc("sensors")
+    sensors = body.get("result", {})
+    check(status == 200 and sensors.get("made") == 16 and "at most 16 sensors" in sensors.get("refused", ""), f"a world of 4096 bodies takes 16 sensors, got {status} {body}")
+    check(sensors.get("again") is True, f"a removed sensor gives its place back, got {sensors}")
+    check(spent < 1, f"and its steps stay short, took {spent:.1f} seconds")
+
     status, body, spent = rpc("loud")
     check(status == 200 and body.get("result") is True and spent < 2, f"a print stops at the size of a line, got {status} {body} in {spent:.1f} seconds")
     check(rpc("hooks")[0] == 200, "and the server goes on")

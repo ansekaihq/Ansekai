@@ -31,6 +31,8 @@ constexpr float kMaxSize = 10000.0f; // Meters, like in 3D
 constexpr int kSubSteps = 4; // What Box2D asks for, more is steadier and slower
 constexpr std::size_t kMaxContacts = 1024;
 constexpr int kMinPairs = 64; // Like in 3D, the pairs of shapes that touch in a world are twice its bodies at most
+constexpr int kSensorOverlaps = 65536; // Box2D finds the overlaps of sensors outside the limit of pairs, sensors times bodies stays below this
+constexpr int kMinSensors = 4;
 constexpr double kPi = 3.14159265358979323846;
 
 namespace
@@ -47,10 +49,14 @@ namespace
         int bodies = 0;
         int max_bodies;
         int max_pairs;
+        int sensors = 0;
+        int max_sensors;
         int pairs_left = 0; // New pairs this step may still make
         std::vector<std::pair<b2BodyId, b2BodyId>> last_contacts;
 
-        World(Host &owner, b2WorldId world, int limit) : host(&owner), game(owner.game), id(world), max_bodies(limit), max_pairs(std::max(limit * 2, kMinPairs))
+        World(Host &owner, b2WorldId world, int limit)
+            : host(&owner), game(owner.game), id(world), max_bodies(limit), max_pairs(std::max(limit * 2, kMinPairs)),
+              max_sensors(std::max(kSensorOverlaps / limit, kMinSensors))
         {
         }
 
@@ -439,6 +445,12 @@ namespace
         shape.material.restitution = static_cast<float>(number_option(state, 2, "restitution", 0, 0, 1));
         shape.isSensor = flag_option(state, 2, "sensor");
         shape.enableSensorEvents = true;  // A sensor only hears shapes that say so
+
+        if (shape.isSensor && world->sensors >= world->max_sensors)
+        {
+            luaL_errorL(state, "a world of %d bodies has at most %d sensors, a smaller maxBodies takes more", world->max_bodies, world->max_sensors);
+        }
+
         shape.enableContactEvents = true; // Off by default in Box2D, contacts() needs them
         shape.density = static_cast<float>(number_option(state, 2, "mass", area, 0.001, 1e6)) / area;
 
@@ -446,6 +458,7 @@ namespace
 
         make_shape(id, shape);
         world->bodies++;
+        world->sensors += shape.isSensor ? 1 : 0;
         push_body(state, world, id);
 
         return 1;
@@ -745,6 +758,14 @@ namespace
 
         if (b2Body_IsValid(body.id))
         {
+            b2ShapeId shape = b2_nullShapeId;
+
+            // Each body has one shape, a sensor gives its place back
+            if (b2Body_GetShapes(body.id, &shape, 1) == 1 && b2Shape_IsSensor(shape))
+            {
+                body.world->sensors--;
+            }
+
             b2DestroyBody(body.id);
             body.world->bodies--;
         }

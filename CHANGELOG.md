@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Security: the rooms of a server take turns by game, each game is a lane of their four threads, and the messages of one step stop after 20 ms, the rest wait for the next step. A free game with four rooms whose messages took most of their budget held every thread for seconds: a room of another game ticked 0 times in 3 seconds, now 48 of 48.
+- Security: a 2D world has 65536 divided by its `maxBodies` sensors, 4 at least: Box2D finds the overlaps of sensors outside the limit of pairs, and a step of 1024 sensors and 1024 bodies on one spot took about 200 ms, growing with the square.
+
 ## 1.14.1
 
 - Security: a call between members that names this server itself, or a name the network never had, is refused; the key of gossip that every member holds signed it, so one member could speak for the main and read and write the data of every game with a room there.

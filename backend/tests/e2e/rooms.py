@@ -708,6 +708,89 @@ end)
     check(usage is not None, "usage still reads")
 
 
+
+def test_room_fairness():
+    # A free game opens four rooms whose messages each take most of their budget and floods them: the rooms of another game on the server still tick
+    def game(email, name, plan=None):
+        owner = new_account(email)
+
+        if plan:
+            check(give_plan(owner, plan) == 200, f"plan for {name}")
+
+        game_id = json.loads(create_game(owner, name)[2])["game"]["id"]
+        key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+        check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, f"players of {name}")
+        return owner, game_id, key
+
+    def make(owner, game_id, name, source, **settings):
+        status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": name, "source": source, **settings}, cookie=owner)
+        check(status == 201, f"create {name}, got {status} {text}")
+        template = json.loads(text)["id"]
+        check(call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": template}, cookie=owner)[0] == 200, f"publish {name}")
+
+    def open_room(owner, game_id, template):
+        status, _, text = call("POST", "/api/game/rooms/open", {"gameId": game_id, "template": template}, cookie=owner)
+        check(status == 201, f"open {template}, got {status} {text}")
+        return json.loads(text)["id"]
+
+    hog_owner, hog_game, hog_key = game("hog.owner@example.com", "Hog Game")
+    make(hog_owner, hog_game, "hog", """
+ansekai.on("message", function(ctx, player, message)
+  local started = os.clock()
+  while os.clock() - started < 0.018 do end
+end)
+""", tickRate=8, maxPlayers=4)
+
+    calm_owner, calm_game, calm_key = game("calm.owner@example.com", "Calm Game", "live")
+    make(calm_owner, calm_game, "calm", """
+ansekai.tick(function(ctx, seconds)
+  ansekai.realtime.set("calm/ticks", ctx.tick)
+end)
+""", tickRate=16, maxPlayers=4)
+
+    calm_room = open_room(calm_owner, calm_game, "calm")
+
+    def ticks():
+        status, _, text = call("POST", "/api/realtime/get", {"path": "calm/ticks"}, extra=calm_key)
+        return json.loads(text)["node"]["value"] if status == 200 else 0
+
+    ending = time.time() + 5
+
+    while time.time() < ending and ticks() < 8:
+        time.sleep(0.1)
+
+    check(ticks() >= 8, "the calm room ticks")
+
+    sockets = []
+
+    for index in range(4):
+        room = open_room(hog_owner, hog_game, "hog")
+        session = json.loads(call("POST", "/api/players/register", {"email": f"hog{index}@example.com", "password": "a good password"}, extra=hog_key)[2])
+        player = {**hog_key, "Authorization": f"Bearer {session['token']}"}
+        status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=player)
+        check(status == 200, f"join a hog room, got {status} {text}")
+        sock = Socket(None, ticket=json.loads(text)["ticket"])
+        check(sock.status == 101, "the socket of a hog room opens")
+        sock.socket.sendall(sock.frame(1, json.dumps({"id": 1, "type": "hello"}).encode()))
+        sockets.append(sock)
+
+    time.sleep(0.5)
+
+    # A thousand messages in each, 18 ms each: sent at once, nobody waits for the answers
+    for sock in sockets:
+        sock.socket.sendall(b"".join(sock.frame(1, json.dumps({"id": 100 + index, "type": "message", "data": {"n": index}}).encode()) for index in range(1000)))
+
+    time.sleep(0.5)
+    before = ticks()
+    time.sleep(3)
+    after = ticks()
+
+    for sock in sockets:
+        sock.socket.close()
+
+    check(after - before >= 30, f"the calm room keeps ticking while the hog rooms are flooded, {after - before} ticks in 3 seconds at 16 a second")
+
+
 def test_fps_example():
     """The FPS of the examples of the Web SDK: its arena and its profile are Kumi graphs, two players in Node walk, shoot and die."""
     example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "SDKs", "web", "examples", "fps")

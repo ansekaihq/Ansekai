@@ -63,6 +63,7 @@ constexpr unsigned kThreads = 4; // Their own threads, like loops, a busy room c
 constexpr std::size_t kQueue = 4096;
 constexpr std::size_t kMaxEvents = 1024;        // Waiting in one room, a flood of messages is dropped above this
 constexpr std::size_t kEventsInStep = 256;      // Run before one tick, the rest wait for the next one
+constexpr std::chrono::milliseconds kEventsTime(20); // The events of one step stop after this, a flood of slow messages can't hold a thread for seconds
 constexpr int kMaxStrikes = 5;                  // Failures in a row, then the room ends
 constexpr std::chrono::microseconds kMaxTickBudget(50000);
 constexpr std::chrono::microseconds kEventBudget(20000);
@@ -892,7 +893,8 @@ namespace
                 continue;
             }
 
-            if (!room->busy.exchange(true) && !pool_.submit([this, room] { work(room); }))
+            // Each game is a lane of the pool: the threads take the rooms of the games in turn, the rooms of one game wait behind each other
+            if (!room->busy.exchange(true) && !pool_.submit(room->game_id, [this, room] { work(room); }))
             {
                 room->busy = false;
             }
@@ -1184,15 +1186,27 @@ namespace
             }
 
             int playing = 0;
+            std::size_t ran = 0;
+            auto events_started = Clock::now();
 
-            for (const Event &event : events)
+            for (; ran < events.size() && (ran == 0 || Clock::now() - events_started < kEventsTime); ran++)
             {
+                const Event &event = events[ran];
+
                 if (room->machine && room->machine->has(event.phase))
                 {
                     step(room, {.phase = event.phase, .player = event.player, .message = event.message, .budget = kEventBudget});
                 }
 
                 playing += event.phase == "join" || event.phase == "leave" ? 1 : 0;
+            }
+
+            // What didn't fit goes back in front, in its order, for the next step
+            if (ran < events.size())
+            {
+                std::scoped_lock lock(room->mutex);
+
+                room->events.insert(room->events.begin(), std::make_move_iterator(events.begin() + static_cast<std::ptrdiff_t>(ran)), std::make_move_iterator(events.end()));
             }
 
             // The count of the record only changes with the players
