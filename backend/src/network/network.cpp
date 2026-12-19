@@ -410,17 +410,18 @@ namespace
             return error_response(409, "name_removed");
         }
 
-        // A build from before member keys sends none, its certificate has none and the others take its word as before
+        // A build from before member keys sends none, its certificate has none and the others take its word as before:
+        // only while the network still reads their first format, past it every member signs with a key of its own
         std::string member_key = text_field(body, "memberKey");
 
-        if (!member_key.empty() && !member_key_text(member_key))
+        if (member_key.empty() ? !ansekai::network::protocol::readable(1) : !member_key_text(member_key))
         {
             return error_response(400, "invalid_member_key");
         }
 
         // A name that is taken is the same node only when it proves it with the secret of that node, the key of the network alone would let
         // anyone who has it take the place of a member: its certificate, its key and the calls the others make to it
-        auto taken = database.query("SELECT secret FROM network_members WHERE name = $1", {name});
+        auto taken = database.query("SELECT secret, COALESCE(member_key, '') FROM network_members WHERE name = $1", {name});
 
         if (!taken.empty())
         {
@@ -430,6 +431,17 @@ namespace
                 !same(text_field(body, "proof"), proof_of(*taken.front()[0], settings->network_id, name, time)))
             {
                 return error_response(409, "name_taken");
+            }
+
+            // The secret went through the seed the member joined with, its private key never left it: a kept key only changes with a signature of it,
+            // like on /api/network/key, and a join without one can't take it away so that a key of the seed could follow
+            const std::string &kept_key = *taken.front()[1];
+
+            if (!kept_key.empty() && member_key != kept_key &&
+                !ansekai::auth::verify_signature(kept_key, "member-key\n" + settings->network_id + "\n" + name + "\n" + std::to_string(time) + "\n" + member_key,
+                                                 text_field(body, "keySignature")))
+            {
+                return error_response(403, "key_signature");
             }
         }
 

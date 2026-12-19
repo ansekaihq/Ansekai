@@ -50,8 +50,8 @@ def test_network(admin, path):
     check(network({"X-Ansekai-Admin": "0" * 16})[0] == 404, "the network page is part of the admin side")
 
     def join(body, base=BASE):
-        # A node names the formats it reads like a real one does, a body without them is a build from before formats had numbers
-        body = {"protocol": {"oldest": 2, "newest": 2}, **body}
+        # A node names the formats it reads and the key it made like a real one does, a body without them is a build from before them
+        body = {"protocol": {"oldest": 2, "newest": 2}, "memberKey": fresh_key(), **body}
         status, _, text = call("POST", "/api/network/join", body, extra={"X-Ansekai-Client": "203.0.113.7"}, base=base)
         return status, json.loads(text) if text else {}
 
@@ -164,8 +164,26 @@ def test_network(admin, path):
             check(json.loads(text).get("role") == "node", "a node joins from .env")
 
             # The key of the network alone takes no place of a member: a name that is taken needs the secret of that node
-            status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url, "protocol": {"oldest": 2, "newest": 2}}, base=node_url)
+            status, _, text = call("POST", "/api/network/join", {"key": key, "name": second_url, "protocol": {"oldest": 2, "newest": 2}, "memberKey": fresh_key()}, base=node_url)
             check(status == 409 and json.loads(text)["error"] == "name_taken", f"nobody joins under the name of a member, got {status} {text}")
+
+            # The seed the node joined through passed the answer on and saw its secret: with it a join under that name gives it no key of its own,
+            # nor takes the key away so that a key of its own could follow
+            def rejoin(extra):
+                now = int(time.time())
+                network_id = main_sql("SELECT network_id FROM site_settings")
+                secret = node_sql("SELECT member_secret FROM site_settings")
+                proof = hmac.new(secret.encode(), f"{network_id}\n{node_url}\n{now}".encode(), hashlib.sha256).hexdigest()
+                body = {"key": key, "name": node_url, "time": now, "proof": proof, "protocol": {"oldest": 2, "newest": 2}, **extra}
+                status, _, text = call("POST", "/api/network/join", body)
+                return status, json.loads(text) if text else {}
+
+            held = main_sql(f"SELECT member_key FROM network_members WHERE name = '{node_url}'")
+            status, body = rejoin({"memberKey": fresh_key()})
+            check(status == 403 and body.get("error") == "key_signature", f"a join with the secret alone doesn't change the key of the member, got {status} {body}")
+            status, body = rejoin({})
+            check(status == 400, f"nor does one without a key take it away, got {status} {body}")
+            check(main_sql(f"SELECT member_key FROM network_members WHERE name = '{node_url}'") == held, "the key of the member stays")
 
             kept = sorted(main_sql("SELECT name FROM network_members").split("\n"))
             check(kept == sorted([MAIN_NAME, node_url, second_url]), f"the main admitted it through the first node, got {kept}")
@@ -221,11 +239,11 @@ def test_network(admin, path):
 
             # It knew the key of the network too, that turns as well: under another name it would be a member again at once
             outside = {"X-Ansekai-Client": "203.0.113.7"}
-            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": "http://127.0.0.1:4199", "protocol": {"oldest": 2, "newest": 2}}, extra=outside)[2])["error"] == "wrong_key",
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": "http://127.0.0.1:4199", "protocol": {"oldest": 2, "newest": 2}, "memberKey": fresh_key()}, extra=outside)[2])["error"] == "wrong_key",
                   "the key it knew admits nobody")
             key = network()[1]["key"]
             check(node_sql("SELECT network_secret FROM site_settings") == key.split(":")[2], "the others get the new key of the network for their releases")
-            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url, "protocol": {"oldest": 2, "newest": 2}}, extra=outside)[2])["error"] == "name_removed",
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": second_url, "protocol": {"oldest": 2, "newest": 2}, "memberKey": fresh_key()}, extra=outside)[2])["error"] == "name_removed",
                   "a node that was taken out can't come back by joining")
 
             def ask_key(name, secret, extra=None):
@@ -260,7 +278,8 @@ def test_network(admin, path):
         new_key = json.loads(text)["key"]
         check(status == 200 and new_key != key and new_key.split(":")[1] == key.split(":")[1], "the key rotates and the network stays")
         check(join({"key": key, "name": "n9.example.com"})[0] == 403, "the old key is refused")
-        status, admitted = join({"key": new_key, "name": "n9.example.com"})
+        n9_key = fresh_key()
+        status, admitted = join({"key": new_key, "name": "n9.example.com", "memberKey": n9_key})
         check(status == 200, "the new key admits")
 
         # A node that comes back under its name proves it with its secret, the key of the network alone would let anyone take its place
@@ -268,7 +287,8 @@ def test_network(admin, path):
         now = int(time.time())
         proof = hmac.new(admitted["memberSecret"].encode(), f"{admitted['network']}\nn9.example.com\n{now}".encode(), hashlib.sha256).hexdigest()
         check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": "0" * 64})[1].get("error") == "name_taken", "nor a wrong secret")
-        check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": proof})[0] == 200, "a node that comes back with its secret is the same node")
+        check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": proof})[1].get("error") == "key_signature", "and its secret with another key is no comeback")
+        check(join({"key": new_key, "name": "n9.example.com", "time": now, "proof": proof, "memberKey": n9_key})[0] == 200, "a node that comes back with its secret and its key is the same node")
 
         # The home of a game goes down, its pages wait and nothing moves
         stop_node(node)
@@ -1019,6 +1039,11 @@ def test_quotas(admin, node_url, homes):
     check(call("GET", "/api/network/usage", base=node_url)[0] == 404, "the main doesn't collect usage over HTTP anymore")
 
 
+def fresh_key():
+    # The public key a new node makes for itself, every join names one
+    return Ed25519PrivateKey.generate().public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
+
+
 def member_private(database):
     # The key a member signs with, a test that has it plays a member that was broken into
     return sql(database, "SELECT member_private FROM site_settings")
@@ -1500,7 +1525,7 @@ def test_rollouts(admin, path):
     try:
         # A fresh machine under the name of the first node of the network tests: a taken name only joins with the secret of its member,
         # this one starts empty, so the admin forgets the old member first; that leaves the name free, unlike taking it out
-        status, _, text = call("POST", "/api/network/join", {"key": key, "name": node_url, "protocol": {"oldest": 2, "newest": 2}}, extra={"X-Ansekai-Client": "203.0.113.7"})
+        status, _, text = call("POST", "/api/network/join", {"key": key, "name": node_url, "protocol": {"oldest": 2, "newest": 2}, "memberKey": fresh_key()}, extra={"X-Ansekai-Client": "203.0.113.7"})
         check(status == 409 and json.loads(text)["error"] == "name_taken", f"a fresh machine can't take the name of a member, got {status} {text}")
         gossip_key = main_sql("SELECT gossip_key FROM site_settings")
         status, _, text = call("POST", "/api/admin/network/remove", {"name": node_url, "forget": True}, cookie=admin, extra={"X-Ansekai-Admin": path})
