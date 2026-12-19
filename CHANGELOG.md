@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.14.4
+
 - Security: a plugin has at most 64 jobs, and the jobs and hooks of each game are a lane of their threads that takes at most a quarter of the queue; thousands of jobs of one game pushed the hooks of the sign ins of others out.
 - Security: a client that sends requests and reads no answers is closed once its answers pass what one connection may leave unread, the answers filled the memory of the writes every connection shares.
 - Security: one game holds at most a quarter of the link sessions of a server, and its link calls are a lane of their threads.
