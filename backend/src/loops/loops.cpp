@@ -74,6 +74,8 @@ constexpr std::chrono::seconds kBudgetWindow(1);
 constexpr std::chrono::milliseconds kStopCheck(5);
 constexpr const char *kStartedMessage = "started";
 
+constexpr std::size_t kMaxCachedCode = 4096; // Versions of loops kept compiled, the cache starts again past it
+
 namespace
 {
     struct Instance
@@ -660,6 +662,11 @@ namespace
 
         auto bytecode = std::make_shared<const std::string>(std::move(compiled.bytecode));
         std::scoped_lock lock(mutex);
+
+        if (cache.size() >= kMaxCachedCode)
+        {
+            cache.clear();
+        }
 
         cache.insert_or_assign(key, bytecode);
 

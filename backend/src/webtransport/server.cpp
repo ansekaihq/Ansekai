@@ -1273,6 +1273,10 @@ namespace
     {
         auto &connection = *static_cast<Connection *>(user_data);
 
+        // A stream reset before its headers ended leaves them here, a connection would gather them for good
+        connection.requests.erase(stream_id);
+        connection.protocols.erase(stream_id);
+        connection.methods.erase(stream_id);
         end_session(connection, stream_id);
 
         return 0;

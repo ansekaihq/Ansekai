@@ -149,6 +149,7 @@ PLAN = [
     Step(operations, operations.test_operations, needs="admin"),
     Step(security, security.test_second_factor, needs="admin"),
     Step(security, security.test_account_steps),
+    Step(security, security.test_email_move_ends_sessions),
     Step(security, security.test_hash_fairness, needs="admin"),
     Step(security, security.test_local_needs_secret, needs="admin"),
     Step(security, security.test_protocol_limits, needs="admin"),

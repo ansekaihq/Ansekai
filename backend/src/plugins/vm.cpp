@@ -73,6 +73,8 @@ constexpr std::size_t kMaxResultSize = 64 * 1024;
 constexpr int kMaxDepth = 32;
 constexpr int kMinEverySeconds = 60;
 constexpr int kMaxEverySeconds = 30 * 24 * 60 * 60;
+constexpr int kMaxRoomMessages = 1000;           // That a room sends in one step
+constexpr std::size_t kMaxRoomBytes = 4u << 20;   // Of them, a broadcast counts once for each player
 constexpr std::size_t kMaxJobs = 64; // Of one plugin, thousands would each take a place in the queue of runs every minute
 constexpr double kMaxSafeInteger = 9007199254740992.0;
 constexpr std::size_t kMaxCodeSize = 64;
@@ -116,6 +118,8 @@ namespace
         bool timed_out = false;
         bool database_failed = false;
         int api_calls = 0;
+        int room_messages = 0;        // Sent by a room in one step, its players read them all
+        std::size_t room_bytes = 0;
         std::optional<std::string> failure; // What ansekai.fail said, a pcall can't hide it
         std::vector<Handler> handlers;
         std::map<std::string, int> references; // Functions of the handlers
@@ -388,7 +392,15 @@ namespace
             return std::nullopt;
         }
 
-        return static_cast<int64_t>(luaL_checknumber(state, index));
+        // A double outside of int64 or NaN has no integer, casting it is undefined
+        double version = luaL_checknumber(state, index);
+
+        if (!std::isfinite(version) || version < 0 || version > 9e15)
+        {
+            luaL_errorL(state, "a version is a whole number");
+        }
+
+        return static_cast<int64_t>(version);
     }
 
     // A plugin belongs to one game, a player id from another game must not open a door there
@@ -690,18 +702,38 @@ namespace
         return text;
     }
 
+    // What a room sends in one step: each player reads it, a step that sends without end fills the memory of the writes of the server
+    std::string counted_message(lua_State *state, int index, std::size_t players)
+    {
+        Context &context = context_of(state);
+        std::string message = message_argument(state, index);
+
+        context.room_messages += 1;
+        context.room_bytes += message.size() * std::max<std::size_t>(players, 1);
+
+        if (context.room_messages > kMaxRoomMessages || context.room_bytes > kMaxRoomBytes)
+        {
+            luaL_errorL(state, "a room sends %d messages and %d MB in one step at most", kMaxRoomMessages, static_cast<int>(kMaxRoomBytes >> 20));
+        }
+
+        return message;
+    }
+
     int room_send(lua_State *state)
     {
         std::string player = text_argument(state, 1);
+        std::string message = counted_message(state, 2, 1);
 
-        lua_pushboolean(state, room_of(state).room_send(player, message_argument(state, 2)) ? 1 : 0);
+        lua_pushboolean(state, room_of(state).room_send(player, message) ? 1 : 0);
 
         return 1;
     }
 
     int room_broadcast(lua_State *state)
     {
-        room_of(state).room_broadcast(message_argument(state, 1));
+        std::string message = counted_message(state, 1, room_of(state).room_players().size());
+
+        room_of(state).room_broadcast(message);
 
         return 0;
     }
@@ -999,7 +1031,15 @@ namespace
 
     int storage_url(lua_State *state, Context &context)
     {
-        json body = storage_call(context, "storage.url", {{"id", text_argument(state, 1)}, {"expiresIn", static_cast<int64_t>(luaL_optnumber(state, 2, ansekai::storage::kDefaultUrlSeconds))}}, false);
+        double seconds = luaL_optnumber(state, 2, ansekai::storage::kDefaultUrlSeconds);
+
+        // Checked before the cast, NaN or a huge number has no integer
+        if (!std::isfinite(seconds) || seconds < 1 || seconds > ansekai::storage::kMaxUrlSeconds)
+        {
+            luaL_errorL(state, "expiresIn is between 1 second and a week");
+        }
+
+        json body = storage_call(context, "storage.url", {{"id", text_argument(state, 1)}, {"expiresIn", static_cast<int64_t>(seconds)}}, false);
 
         lua_pushstring(state, body["url"].get<std::string>().c_str());
 
@@ -1662,6 +1702,8 @@ TickResult LoopMachine::step(const Tick &tick)
     context.timed_out = false;
     context.database_failed = false;
     context.api_calls = 0;
+    context.room_messages = 0;
+    context.room_bytes = 0;
     context.failure.reset();
     context.logs.clear();
 

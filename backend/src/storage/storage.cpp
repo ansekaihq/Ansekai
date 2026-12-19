@@ -388,15 +388,16 @@ std::optional<File> ansekai::storage::find_file(Database &database, const std::s
  * Get the files of a game from the newest
  */
 FilePage ansekai::storage::list_files(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::optional<std::string> &folder,
-                                      const std::string &after, int limit)
+                                      const std::string &after, int limit, bool shared_only)
 {
-    // One more row tells if there is a next page
+    // One more row tells if there is a next page. The private files of another player are left out here, before the page and its cursor
+    // are cut, so neither tells anything about them
     auto rows = database.query("SELECT " ANSEKAI_FILE_COLUMNS " FROM storage_files f WHERE game_id = $1 AND ($2::uuid IS NULL OR owner_id = $2::uuid) "
                                "AND ($3::uuid IS NULL OR (created_at, id) < (SELECT created_at, id FROM storage_files WHERE id = $3::uuid)) "
-                               "AND ($5::text IS NULL OR folder = $5) "
+                               "AND ($5::text IS NULL OR folder = $5) AND (NOT $6 OR access <> 'private') "
                                "ORDER BY created_at DESC, id DESC LIMIT $4",
                                {game_id, owner_id ? Value(*owner_id) : std::nullopt, after.empty() ? std::nullopt : Value(after), std::to_string(limit + 1),
-                                folder ? Value(*folder) : std::nullopt});
+                                folder ? Value(*folder) : std::nullopt, shared_only ? "true" : "false"});
 
     FilePage page;
 
@@ -418,18 +419,18 @@ FilePage ansekai::storage::list_files(Database &database, const std::string &gam
  * Get the folders right under a folder
  */
 std::vector<ansekai::storage::Folder> ansekai::storage::list_folders(Database &database, const std::string &game_id, const std::optional<std::string> &owner_id,
-                                                                     const std::string &folder)
+                                                                     const std::string &folder, bool shared_only)
 {
     std::string prefix = folder.empty() ? "" : folder + "/";
 
     // Empty folders of the panel belong to nobody, a player only sees where its own files are
     auto rows = database.query("WITH paths AS ("
-                               "SELECT folder AS path, size FROM storage_files WHERE game_id = $1 AND ($2::uuid IS NULL OR owner_id = $2::uuid) "
+                               "SELECT folder AS path, size FROM storage_files WHERE game_id = $1 AND ($2::uuid IS NULL OR owner_id = $2::uuid) AND (NOT $4 OR access <> 'private') "
                                "UNION ALL SELECT path, NULL FROM storage_folders WHERE game_id = $1 AND $2::uuid IS NULL) "
                                "SELECT split_part(substr(path, length($3) + 1), '/', 1) AS name, count(size), COALESCE(sum(size), 0) FROM paths "
                                "WHERE length(path) > length($3) AND left(path, length($3)) = $3 "
                                "GROUP BY 1 ORDER BY lower(split_part(substr(path, length($3) + 1), '/', 1)), 1",
-                               {game_id, owner_id ? Value(*owner_id) : std::nullopt, prefix});
+                               {game_id, owner_id ? Value(*owner_id) : std::nullopt, prefix, shared_only ? "true" : "false"});
 
     std::vector<Folder> folders;
 

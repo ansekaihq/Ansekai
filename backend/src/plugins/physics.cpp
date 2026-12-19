@@ -779,9 +779,10 @@ namespace
             luaL_errorL(state, "only a kinematic body moves to a place");
         }
 
-        if (!std::isfinite(seconds) || seconds <= 0)
+        // A tiny time turns into a float of zero, the velocity of the body would be infinite
+        if (!std::isfinite(seconds) || seconds < 1.0 / 240 || seconds > 3600)
         {
-            luaL_errorL(state, "seconds must be more than zero");
+            luaL_errorL(state, "seconds must be between 1/240 and 3600");
         }
 
         bodies.MoveKinematic(body.id, JPH::RVec3(read_vector(state, 2, "position")), bodies.GetRotation(body.id), static_cast<float>(seconds));

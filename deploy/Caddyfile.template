@@ -3,6 +3,9 @@
 	email @EMAIL@
 	@LOCAL_CERTS@
 
+	# The admin API on a socket of Caddy's own folder: on localhost:2019 any process of the machine could change the sites, a reload still reaches it
+	admin unix//var/lib/caddy/admin.sock
+
 	servers {
 		@TRUSTED@
 

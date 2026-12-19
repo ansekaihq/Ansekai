@@ -2,13 +2,21 @@
 // An entry is a path, or an object with "file" and the settings of its kind
 
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, normalize, win32 } from "node:path";
 
 import { kinds, kindNames } from "./kinds.mjs";
 
 export const configName = "ansekai.json";
 
 export class ConfigError extends Error {}
+
+// A file of the repository stays in it: a repository anyone can open a pull request to could name ../../.ssh/id_ed25519, a push would send it
+// to the game and a pull would write over it
+export function insideRepository(file) {
+  const path = normalize(file);
+
+  return !isAbsolute(file) && !win32.isAbsolute(file) && !file.includes("\0") && path !== ".." && !path.startsWith("../") && !path.startsWith("..\\");
+}
 
 export async function readConfig(cwd) {
   let text;
@@ -50,6 +58,10 @@ export function entriesOf(config) {
 
       if (typeof entry !== "object" || entry === null || typeof entry.file !== "string" || entry.file === "") {
         throw new ConfigError(`${kind}.${name} in ${configName} needs a file`);
+      }
+
+      if (!insideRepository(entry.file)) {
+        throw new ConfigError(`${kind}.${name} in ${configName} is outside of the repository, a file is a path inside it`);
       }
 
       const settings = {};

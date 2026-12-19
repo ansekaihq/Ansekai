@@ -503,8 +503,14 @@ announce() {
 }
 
 # What the database of this server knows of its network: the key, the role, its own name, the main and the other members
+# As the role of the server, never as postgres: the server owns these tables, a view or a function of its own in their place would run
+# as a superuser and reach a shell. The password goes in the environment of psql, ps shows arguments to everyone
 network() {
-    runuser -u postgres -- psql -d ansekai -tAF '|' -c "$1" 2>/dev/null
+    local url
+    url=$(sed -n 's|^DATABASE_URL=||p' "$ETC/ansekai.env" 2>/dev/null | tail -1)
+    [[ $url =~ ^postgres(ql)?://([^:@/]+):([^@/]*)@([^:/]+)(:([0-9]+))?/([A-Za-z0-9_]+)$ ]] || return 1
+    PGUSER=${BASH_REMATCH[2]} PGPASSWORD=${BASH_REMATCH[3]} PGHOST=${BASH_REMATCH[4]} PGPORT=${BASH_REMATCH[6]:-5432} PGDATABASE=${BASH_REMATCH[7]} PGCONNECT_TIMEOUT=10 \
+        psql -X -tAF '|' -c "$1" 2>/dev/null
 }
 
 url_of() { [[ $1 == *://* ]] && echo "$1" || echo "https://$1"; }

@@ -90,8 +90,10 @@ def test_accounts():
     check(call("GET", "/api/auth/me")[0] == 401, "no cookie")
     check(call("GET", "/api/auth/me", cookie="ansekai_session=" + "0" * 64)[0] == 401, "unknown token")
 
+    # A taken email answers like a free one, the sign up must not tell which addresses have accounts
     status, _, text = call("POST", "/api/auth/register", {"email": email, "password": password, "acceptTerms": True})
-    check(status == 409 and "email_taken" in text, "email is unique")
+    check(status == 202 and "code" in json.loads(text), f"email is unique and the answer tells nothing, got {status} {text}")
+    check(mail_to(email, "account_exists") is not None, "the owner reads that the email has an account")
     status, _, text = call("POST", "/api/auth/register", {"email": "terms@example.com", "password": password})
     check(status == 400 and json.loads(text)["error"] == "terms_required", "no account without the terms accepted")
     check(call("POST", "/api/auth/register", {"email": "terms@example.com", "password": password, "acceptTerms": "yes"})[0] == 400, "only a ticked box counts")
@@ -140,7 +142,10 @@ def test_codes():
     check(mail_to(email, "welcome") is not None, "and the welcome comes after it")
     check(sql_count(f"SELECT count(*) FROM terms_acceptances a JOIN users u ON u.id = a.user_id WHERE u.email = '{email}' AND a.kind = 'sign_up' AND a.version <> ''") == "1",
           "the acceptance of the terms is kept with its version")
-    check(json.loads(call("POST", "/api/auth/register", {"email": email, "password": password, "acceptTerms": True})[2])["error"] == "email_taken", "a taken email gets no code")
+    before = len(code_mails(email, "sign_up_code"))
+    taken = json.loads(call("POST", "/api/auth/register", {"email": email, "password": password, "acceptTerms": True})[2])["code"]["ticket"]
+    check(len(code_mails(email, "sign_up_code")) == before, "a taken email gets no code")
+    check(call("POST", "/api/auth/register/code", {"ticket": taken, "code": "000000"})[0] == 401, "and its ticket opens nothing")
 
     # A sign in: the right password only sends the code, five wrong codes end the ticket
     check(call("POST", "/api/auth/login", {"email": email, "password": "wrong password"})[0] == 401, "a wrong password sends nothing")

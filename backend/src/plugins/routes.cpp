@@ -282,6 +282,8 @@ namespace
 
         // A full queue loses this run, a flood of sign ins must not grow it forever
         std::string lane = game_id;
+        std::string what = kind + " " + name;
+        std::string plugin = target.name;
         bool accepted = background().submit(lane, [game_id = std::move(game_id), target = std::move(target), kind = std::move(kind), name = std::move(name), params = std::move(params), player = std::move(player)]
         {
             try
@@ -301,9 +303,27 @@ namespace
             }
         });
 
+        // The game filled its own share of the queue: its developer reads it in the logs, once a minute at most
         if (!accepted)
         {
-            std::cerr << "plugin queue is full" << std::endl;
+            static std::mutex mutex;
+            static std::unordered_map<std::string, std::chrono::steady_clock::time_point> told;
+            auto now = std::chrono::steady_clock::now();
+            bool tell = false;
+
+            {
+                std::scoped_lock lock(mutex);
+                auto &last = told[lane];
+
+                tell = now - last >= std::chrono::minutes(1);
+                last = tell ? now : last;
+            }
+
+            if (tell)
+            {
+                ansekai::logs::write(ansekai::db::thread_connection(), "plugin",
+                                     {{lane, plugin, true, "the queue of the game was full, the " + what + " didn't run; the jobs and hooks of a game wait behind each other"}});
+            }
         }
     }
 

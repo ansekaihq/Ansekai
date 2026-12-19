@@ -125,6 +125,18 @@ def test_realtime():
     check(live("get", {"path": "events/summer/bonus"}, player)[0] == 200, "a rule reaches everything under it")
     check(live("get", {"path": "events/winter"}, player)[0] == 404, "the closest rule wins and server paths hide")
     check(live("list", {"path": "events"})[1]["entries"] == [], "lists follow the rules")
+    check(live("list", {"path": "events", "limit": 1})[1]["next"] is None, "a page that shows nothing names no path it hid")
+    seen, after = [], None
+
+    while True:
+        body = live("list", {"path": "events", "limit": 1, **({"after": after} if after else {})}, player)[1]
+        seen += [entry["path"] for entry in body["entries"]] + ([body["next"]] if body["next"] else [])
+        after = body["next"]
+
+        if after is None:
+            break
+
+    check("events/winter" not in seen and "events/summer/bonus" in seen, f"pages of one never name a server path, got {seen}")
     check([entry["path"] for entry in live("list", {"path": "events"}, player)[1]["entries"]] == ["events/summer/active", "events/summer/bonus"], "players see theirs")
     check(live("set", {"path": "rooms/1", "value": 1})[1]["error"] == "not_signed_in", "shared needs a player")
     check(live("set", {"path": "rooms/1", "value": {"open": True}}, player)[0] == 200, "players write shared paths")

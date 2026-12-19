@@ -82,6 +82,8 @@ constexpr std::chrono::seconds kSilentFor(10); // A player that answered pings a
 constexpr double kMaxPing = 5.0;        // Seconds, an answer later than this tells nothing
 constexpr double kPingSmoothing = 0.2;  // How much a new answer moves the ping
 
+constexpr std::size_t kMaxCachedCode = 1024; // Templates and sources of remote rooms kept compiled, each cache starts again past it
+
 namespace
 {
     std::atomic<ansekai::link::SessionTable *> sessions{nullptr}; // TCP and UDP clients of rooms live there
@@ -904,8 +906,11 @@ namespace
                 continue;
             }
 
-            // Each game is a lane of the pool: the threads take the rooms of the games in turn, the rooms of one game wait behind each other
-            if (!room->busy.exchange(true) && !pool_.submit(room->game_id, [this, room] { work(room); }))
+            // Each game is a lane of the pool: the threads take the rooms of the games in turn, the rooms of one game wait behind each other.
+            // The game of a remote room is what its home says, a home is one lane however many games it names
+            const std::string &lane = room->remote_room ? room->home : room->game_id;
+
+            if (!room->busy.exchange(true) && !pool_.submit((room->remote_room ? "home " : "") + lane, [this, room] { work(room); }))
             {
                 room->busy = false;
             }
@@ -1330,6 +1335,11 @@ namespace
         auto bytecode = std::make_shared<const std::string>(std::move(code.bytecode));
         std::scoped_lock lock(mutex);
 
+        if (cache.size() >= kMaxCachedCode)
+        {
+            cache.clear();
+        }
+
         cache.insert_or_assign(key, bytecode);
 
         return bytecode;
@@ -1655,6 +1665,11 @@ std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, 
 
         bytecode = std::make_shared<const std::string>(std::move(code.bytecode));
         std::scoped_lock lock(mutex);
+
+        if (cache.size() >= kMaxCachedCode)
+        {
+            cache.clear();
+        }
 
         cache.insert_or_assign(hash, bytecode);
     }

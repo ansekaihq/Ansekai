@@ -14,8 +14,24 @@
 - Security: the rooms of one game take at most a quarter of the queue of the room threads.
 - Security: a signed link is of the file as it was, new bytes or another access end every link made before.
 - Security: the second step of the admin raises an alert when it is turned on too, and an admin without a password sets one before turning it on.
-- Security: a new email ends the browsers that knew the account, like a new password.
+- Security: a new email ends the browsers that knew the account, every other session and the tokens of connected apps, like a new password; a stolen session went on after the move.
 - release.sh reads the old folder of its state only from plain files and only for a moment, a FIFO held it; the backup deletes only old dumps right in its folder.
+- Security: a sign up or a new email with an address that has an account answers like a free one, the owner of the address gets a mail that it has an account in place of a code; the answer told which addresses have accounts. The sign up and the guest upgrade of players still tell it, they have no code to wait for.
+- Security: no line break stays in the subject of a mail, the title of an alert a member sent added headers to the mail of the admin; a greeting only names a short plain name, a sentence or a link as a name went out in mails the site signs.
+- Security: ship.sh checks the signature of a release with the release.sh of the main before anything of the package runs, the script inside the package checked itself as root.
+- Security: the realtime database and the file list of another player only page through what the player may read: the cursor of a page named a hidden path or the id of a private file, and the folders of another player counted its private files with their sizes.
+- Security: a room sends at most 1000 messages and 4 MB in one step, a broadcast counts once for each player.
+- Security: the docs take the address of the visitor from Caddy like the panel, behind Cloudflare their limits counted the address of Cloudflare.
+- Security: the admin API of Caddy is on a socket in its own folder, not on localhost:2019 where any process of the machine could change the sites.
+- Security: the bytecode kept for loops and rooms starts again past 4096 and 1024 entries, a version or a source of a remote room stayed in memory for good.
+- Security: `moveTo` takes between 1/240 of a second and an hour, `realtime.set` a whole version and `storage.url` an `expiresIn` within a week; a tiny time made a body infinitely fast and NaN or a huge number became an integer in a way C++ leaves undefined.
+- Security: OAuth sends a wrong request to its consent page and not back to the program, anyone can register a client and the server led to its address without a click; an address of a client can't hide its host behind a name and an @.
+- Security: an HTTP/3 stream reset before its headers ended leaves nothing behind on its connection.
+- Security: release.sh reads the network as the role of the server and not as postgres, a view the server put in place of a table would have run as the superuser; the firewall takes no range of members wider than /16 or /48, a file the server writes opened gossip to everyone with 0.0.0.0/0.
+- Security: a game that fills its share of the plugin queue writes it in its logs once a minute, its jobs and hooks were dropped without a word.
+- Security: the numbers a member reports to the main count between 0 and ten million.
+- Security: the rooms a home opens on another server are one lane of its threads whatever games it names.
+- CLI: a file of `ansekai.json` stays inside the repository, by its path and by any link on the way; a repository could name `../../.ssh/id_ed25519` for a push to send.
 
 ## 1.14.3
 

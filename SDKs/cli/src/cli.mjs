@@ -1,8 +1,8 @@
 // ansekai init, status, pull, push and whoami: the Luau of a repository and the code of a game kept the same
 // The deploy key comes from ANSEKAI_DEPLOY_KEY, never from a file of the repository
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, join, relative, isAbsolute } from "node:path";
 
 import { Api, ApiError } from "./api.mjs";
 import { ConfigError, configName, entriesOf, readConfig, writeConfig } from "./config.mjs";
@@ -74,16 +74,39 @@ function parse(argv) {
 // Line endings of Windows don't make a file differ from the code of the game
 const same = (first, second) => first.replace(/\r\n/g, "\n") === second.replace(/\r\n/g, "\n");
 
+// A link inside the repository can point out of it like ../ can, where it ends is what must be inside
+async function within(cwd, path) {
+  const where = relative(await realpath(cwd), await realpath(path));
+
+  if (where.startsWith("..") || isAbsolute(where)) {
+    throw new Stop(`${relative(cwd, path)} leads outside of the repository`);
+  }
+}
+
 async function readLocal(cwd, file) {
   try {
-    return (await readFile(join(cwd, file), "utf8")).replace(/\r\n/g, "\n");
+    await realpath(join(cwd, file));
   } catch {
     return null;
   }
+
+  await within(cwd, join(cwd, file));
+
+  return (await readFile(join(cwd, file), "utf8")).replace(/\r\n/g, "\n");
 }
 
 async function writeLocal(cwd, file, text) {
   await mkdir(dirname(join(cwd, file)), { recursive: true });
+  await within(cwd, dirname(join(cwd, file)));
+
+  try {
+    await within(cwd, join(cwd, file));
+  } catch (error) {
+    if (error instanceof Stop) {
+      throw error;
+    }
+  }
+
   await writeFile(join(cwd, file), text);
 }
 

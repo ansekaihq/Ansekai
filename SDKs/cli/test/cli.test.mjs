@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -237,6 +237,23 @@ test("pull keeps changes here unless forced and adds what the game has with --al
   assert.notEqual(readFileSync(join(cwd, "profile.luau"), "utf8"), "-- my change\n");
   assert.equal(JSON.parse(readFileSync(join(cwd, "ansekai.json"), "utf8")).loops.weather, "server/loops/weather.luau");
   assert.ok(existsSync(join(cwd, "server/loops/weather.luau")));
+});
+
+test("a file stays inside the repository, by a path or by a link", async () => {
+  const cwd = folder();
+  const outside = folder();
+
+  writeFileSync(join(outside, "secret"), "a secret");
+
+  for (const file of ["../secret", "/etc/passwd", "server/../../secret", "C:\\Windows\\win.ini"]) {
+    writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { stolen: file } }));
+    assert.match((await run(cwd, ["push"])).err, /outside of the repository/, file);
+  }
+
+  symlinkSync(join(outside, "secret"), join(cwd, "linked.luau"));
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { stolen: "linked.luau" } }));
+  assert.match((await run(cwd, ["push"])).err, /linked.luau leads outside of the repository/);
+  assert.equal(readFileSync(join(outside, "secret"), "utf8"), "a secret");
 });
 
 test("the key goes only to the site the person named, over HTTPS", async () => {

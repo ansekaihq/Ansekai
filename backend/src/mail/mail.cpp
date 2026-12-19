@@ -1,11 +1,13 @@
 #include "ansekai/mail/mail.hpp"
 
+#include "ansekai/auth/codes.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <condition_variable>
@@ -114,9 +116,25 @@ namespace
         return lines;
     }
 
-    // A header with letters outside of ASCII, like a Turkish subject
-    std::string header_text(const std::string &text)
+    // The name anyone gives at sign up goes into a mail signed by the site: a sentence or a link there would read like ours, so only a
+    // short name of letters, digits and spaces is used, anything else gets a hello without it
+    std::string greeting_name(const std::string &name)
     {
+        bool plain = name.size() <= 32 && std::ranges::all_of(name, [](char letter)
+        {
+            auto byte = static_cast<unsigned char>(letter);
+            return byte >= 128 || std::isalnum(byte) || letter == ' ' || letter == '-' || letter == '\'' || letter == '_';
+        });
+
+        return plain ? name : "";
+    }
+
+    // A header with letters outside of ASCII, like a Turkish subject. A line break would end the header and start another one: the title of an
+    // alert a member sent could add headers to the mail of the admin, so none stays in any subject
+    std::string header_text(std::string text)
+    {
+        std::ranges::replace_if(text, [](char letter) { return letter == '\r' || letter == '\n'; }, ' ');
+
         bool plain = std::ranges::all_of(text, [](char letter) { return static_cast<unsigned char>(letter) < 128; });
 
         return plain ? text : "=?UTF-8?B?" + base64(text) + "?=";
@@ -161,7 +179,7 @@ namespace
     Content content_of(const std::string &template_name, const std::string &language, const json &values, const std::string &site)
     {
         bool tr = language == "tr";
-        std::string name = text_of(values, "name");
+        std::string name = greeting_name(text_of(values, "name"));
         std::string game = text_of(values, "game");
         std::string hello = name.empty() ? (tr ? "Merhaba," : "Hello,") : (tr ? "Merhaba " + name + "," : "Hi " + name + ",");
         std::string dashboard = site + "/dashboard";
@@ -319,6 +337,20 @@ namespace
             content.lines.push_back(tr ? "Hesabının e-postası artık " + text_of(values, "email") + ". Kodlar ve mailler bundan sonra oraya gidiyor, bu adres artık hesaba giriş açmıyor."
                                        : "The email of your account is now " + text_of(values, "email") + ". Codes and mails go there from now on, this address no longer opens the account.");
             content.note = tr ? "Bunu sen yapmadıysan hemen bu maile cevap yaz." : "If this wasn't you, answer this mail right away.";
+        }
+        else if (template_name == ansekai::mail::templates::kAccountExists)
+        {
+            bool sign_up = text_of(values, "purpose") == ansekai::auth::codes::kSignUp;
+
+            content.subject = tr ? "Bu e-postanın zaten bir hesabı var" : "This email already has an account";
+            content.title = tr ? "Hesabın zaten var" : "You already have an account";
+            content.lines.push_back(sign_up ? (tr ? "Bu adresle bir kayıt başlatıldı, ama bu e-postanın zaten bir Ansekai hesabı var. Kod gerekmiyor: giriş yap, şifreni hatırlamıyorsan sıfırla."
+                                                  : "Someone started a sign up with this address, but it already has an Ansekai account. No code is needed: sign in, or reset the password if you forgot it.")
+                                            : (tr ? "Başka bir hesap bu adrese taşınmak istedi, ama bu e-postanın zaten bir Ansekai hesabı var. Bir adres tek bir hesaba ait olabilir."
+                                                  : "Another account asked to move to this address, but it already has an Ansekai account. An address belongs to one account."));
+            content.note = tr ? "Bunu sen yapmadıysan bu maili görmezden gel, hesabında bir şey değişmedi." : "If this wasn't you, ignore this mail, nothing changed on your account.";
+            content.button = tr ? "Giriş yap" : "Sign in";
+            content.link = login;
         }
         else if (template_name == ansekai::mail::templates::kPreRegistered)
         {

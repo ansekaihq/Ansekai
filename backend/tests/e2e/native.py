@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -248,6 +249,33 @@ def test_native_tls():
             server.wait()
 
     check(group("tls", "localhost", str(TLS_PORT), "-").startswith("FAILED certificate_error"), "a certificate nobody vouches for is still refused")
+
+    # insecure_tls is for a server on this machine: the same server by an address of the network is checked, on TLS 1.3 and on TLS 1.2
+    # The address this machine reaches the network from, a socket of UDP sends nothing to find it
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            outside = probe.getsockname()[0]
+    except OSError:
+        outside = None
+
+    outside = None if not outside or outside.startswith("127.") else outside
+
+    for options, expected in ((["-tls1_3"], "X25519MLKEM768"), (["-tls1_2"], "TLS 1.2")):
+        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "6", "-accept", "4611", "-cert", certificate, "-key", key, *options],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        try:
+            time.sleep(0.6)
+            got = group("tls", "127.0.0.1", "4611", "insecure")
+            check(got == expected, f"insecure takes a server on this machine with {' '.join(options)}, got {got}")
+
+            if outside:
+                got = group("tls", outside, "4611", "insecure")
+                check(got.startswith("FAILED certificate_error"), f"insecure doesn't reach {outside} with {' '.join(options)}, got {got}")
+        finally:
+            server.kill()
+            server.wait()
 
     # A second connection comes back with the ticket of the first, without the certificate and still with the hybrid, a server without tickets gets a whole handshake
     for options, expected in ((["-tls1_3", "-groups", "X25519MLKEM768"], "X25519MLKEM768 resumed"), (["-tls1_3", "-groups", "X25519MLKEM768", "-num_tickets", "0"], "X25519MLKEM768 full")):

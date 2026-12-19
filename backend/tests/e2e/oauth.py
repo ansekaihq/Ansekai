@@ -92,6 +92,8 @@ def test_oauth():
     for bad in (["javascript:alert(1)"], ["http://evil.example/callback"], ["https://a.example/#x"], []):
         check(register(bad)[0] == 400, f"a redirect like {bad} is refused")
     check(register(["cursor://anysphere.cursor-retrieval/oauth/callback"])[0] == 201, "the scheme of an app is a way back")
+    for hidden in ("https://ansekai.dev@evil.example/cb", "http://localhost:80@evil.example/cb"):
+        check(register([hidden])[0] == 400, f"a name before an @ hides the host of {hidden}")
     check(register(logo_uri="http://a.example/logo.png")[0] == 400, "a logo comes over https")
     status, logo_client = register(logo_uri="https://a.example/logo.png")
     check(status == 201 and logo_client["logo_uri"] == "https://a.example/logo.png", "and is kept")
@@ -105,13 +107,13 @@ def test_oauth():
     check(status == 302 and location.endswith("/connect?error=unknown_client"), f"an unknown client, got {location}")
     status, location = authorize(client, ["games:read"], verifier, redirect="http://127.0.0.1:9999/other")
     check(status == 302 and location.endswith("/connect?error=unknown_redirect"), f"an address the client didn't register, got {location}")
+    # A wrong request stays here too: a client anyone registered would make the server a redirect to its address
     status, location = authorize(client, ["games:read"], verifier, code_challenge_method="plain")
-    check(location.startswith(REDIRECT) and location_values(location).get("error") == "invalid_request" and location_values(location).get("state") == "a state",
-          f"PKCE is not optional, got {location}")
+    check(status == 302 and location.endswith("/connect?error=invalid_request"), f"PKCE is not optional, got {location}")
     status, location = authorize(client, ["everything:please"], verifier)
-    check(location_values(location).get("error") == "invalid_scope", f"an unknown scope, got {location}")
+    check(location.endswith("/connect?error=invalid_scope"), f"an unknown scope, got {location}")
     status, location = authorize(client, ["games:read"], verifier, resource="https://other.example/mcp")
-    check(location_values(location).get("error") == "invalid_target", f"a token for another server, got {location}")
+    check(location.endswith("/connect?error=invalid_target"), f"a token for another server, got {location}")
 
     # Only a signed in person decides on the consent page, the user may give less but never more
     status, location = authorize(client, ["games:read", "code:read"], verifier)

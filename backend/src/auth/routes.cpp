@@ -218,14 +218,12 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
-        // A taken email is told before a code goes to it, the sign up couldn't finish anyway
-        if (!database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
-        {
-            return error_response(409, "email_taken");
-        }
+        // A taken email answers like a free one, or the sign up would tell which addresses have accounts: its owner reads in the mail that it has one
+        bool taken = !database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty();
 
         // Nothing is made until the code shows that the email is the one of who signs up
-        auto ticket = ansekai::auth::send_code(database, codes::kSignUp, {email, "", name, ansekai::auth::hash_password(password)});
+        auto ticket = taken ? ansekai::auth::send_taken(database, codes::kSignUp, email)
+                            : ansekai::auth::send_code(database, codes::kSignUp, {email, "", name, ansekai::auth::hash_password(password)});
 
         return ticket ? code_sent(*ticket, email) : error_response(429, "too_many_codes");
     }
@@ -492,11 +490,8 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
-        if (!database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
-        {
-            return error_response(409, "email_taken");
-        }
-
+        // A taken email answers like a free one after the password, the account couldn't tell whose addresses are here
+        bool taken = !database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty();
         auto password = password_of(database, user->id);
 
         if (password)
@@ -511,7 +506,7 @@ namespace
             return error_response(409, "password_required");
         }
 
-        auto ticket = ansekai::auth::send_code(database, codes::kEmail, {email, user->id, "", ""});
+        auto ticket = taken ? ansekai::auth::send_taken(database, codes::kEmail, email) : ansekai::auth::send_code(database, codes::kEmail, {email, user->id, "", ""});
 
         if (!ticket)
         {
@@ -589,8 +584,10 @@ namespace
         {
             database.query("UPDATE users SET email = $1, account_revision = account_revision + 1 WHERE id = $2", {result.ticket.email, user->id});
 
-            // The browsers that knew the account under its old address wait with strangers again, like after a new password
+            // The browsers that knew the account under its old address wait with strangers again, and every other session and token ends,
+            // like after a new password: a stolen one doesn't outlive the move
             database.query("DELETE FROM login_devices WHERE user_id::text = $1", {user->id});
+            database.query("DELETE FROM sessions WHERE user_id::text = $1 AND token_hash <> $2", {user->id, ansekai::auth::sha256_hex(request.cookie(kSessionCookie))});
         }
         catch (const ansekai::db::DatabaseError &error)
         {
@@ -603,6 +600,7 @@ namespace
         }
 
         ansekai::network::homes::push_user(database, user->id);
+        ansekai::oauth::end_all(user->id);
 
         // The old address hears where the account went, an owner who didn't do it knows at once
         if (!user->email.empty() && user->email != result.ticket.email)

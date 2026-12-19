@@ -112,6 +112,22 @@ def test_account_steps():
     check(told is not None and "steps.new@example.com" in mail_text(told), "the old address hears where the account went")
 
 
+def test_email_move_ends_sessions():
+    # A stolen session must not outlive a move of the account to another inbox, like it doesn't outlive a new password
+    email = "move.sessions@example.com"
+    kept = new_account(email)
+    status, headers, _ = sign_in({"email": email, "password": "a good password"})
+    stolen = session_cookie(headers)
+    check(status == 200 and stolen and call("GET", "/api/auth/me", cookie=stolen)[0] == 200, "a second session")
+
+    before = len(code_mails("move.sessions.new@example.com", "email_code"))
+    status, _, text = call("POST", "/api/account/email", {"email": "move.sessions.new@example.com", "password": "a good password"}, cookie=kept)
+    code = new_code("move.sessions.new@example.com", "email_code", before)
+    check(call("POST", "/api/account/email/code", {"ticket": json.loads(text)["code"]["ticket"], "code": code}, cookie=kept)[0] == 200, "the email moves")
+    check(call("GET", "/api/auth/me", cookie=stolen)[0] == 401, "the other session ended with the move")
+    check(call("GET", "/api/auth/me", cookie=kept)[0] == 200, "the one that moved it goes on")
+
+
 def test_hash_fairness(_admin, _path):
     # A flood of player sign ins through the public key of one game takes the hashes of the players of that game, not those of the admin or of other games
     owner = new_account("hashes@example.com")

@@ -121,10 +121,14 @@ def test_site(admin, path):
         status, _, text = call("POST", "/api/account/email/code", body, cookie=cookie)
         return status, json.loads(text) if text else {}
 
-    # A new email later goes the same way, an email of another account can't be taken
+    # A new email later goes the same way, an email of another account can't be taken: the answer looks like a free one, its owner reads why
     other = new_account("someone.else@example.com")
-    status, _, text = call("POST", "/api/account/email", {"email": "someone.else@example.com"}, cookie=admin)
-    check(status == 409 and json.loads(text)["error"] == "email_taken", "an email of another account is refused")
+    status, _, text = call("POST", "/api/account/email", {"email": "someone.else@example.com", "password": "a good password"}, cookie=admin)
+    check(status == 202 and "code" in json.loads(text), f"an email of another account answers like a free one, got {status} {text}")
+    check(mail_to("someone.else@example.com", "account_exists") is not None and not code_mails("someone.else@example.com", "email_code"),
+          "its owner learns that it has an account, no code goes there")
+    taken_ticket = json.loads(text)["code"]["ticket"]
+    check(email_code({"ticket": taken_ticket, "code": "000000"})[1].get("error") == "wrong_code", "and no code moves the account there")
     check(call("POST", "/api/account/email", {"email": "x"}, cookie=admin)[0] == 400, "and something that isn't an email")
     check(call("POST", "/api/account/email", {"email": "new@ansekai.test"})[0] == 401, "only for an account that is signed in")
     before = len(code_mails("new@ansekai.test", "email_code"))
@@ -546,7 +550,8 @@ def test_pre_registration(admin, path):
     check(register("bad", )[0] == 400 and register("short@example.com", password="x")[0] == 400, "the form is checked like a sign up")
     check(login("wait.one@example.com") == (403, {"error": "pre_registration_pending"}), "the one who asked learns that it waits")
     check(login("wait.one@example.com", "wrong password")[1]["error"] == "invalid_credentials", "a wrong password learns nothing")
-    check(register("site.user@example.com")[1].get("error") == "email_taken", "an account that is there")
+    status, _, text = call("POST", "/api/auth/register", {"email": "site.user@example.com", "password": "a good password", "acceptTerms": True})
+    check(status == 202 and "code" in json.loads(text), "an account that is there answers like a free address")
 
     # Only the admin sees and decides
     check(call("GET", "/api/admin/pre-registrations", cookie=admin)[0] == 404, "the list needs the path of the admin side")

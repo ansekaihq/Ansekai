@@ -6,6 +6,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cstdint>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -20,6 +22,11 @@ using ansekai::http::Response;
 using ansekai::http::RouteMode;
 using ansekai::http::Router;
 using json = nlohmann::json;
+
+/**
+ * Constants
+ */
+constexpr int64_t kMaxMemberNumber = 10'000'000; // Players or matches one member can count for
 
 namespace
 {
@@ -125,8 +132,9 @@ void ansekai::site::count_numbers(Database &database)
             continue;
         }
 
-        total.online += body["online"].get<int64_t>();
-        total.matches += body["matches"].get<int64_t>();
+        // A member can say anything: below zero would take from the others, a huge number would overflow the sum or show on the landing
+        total.online += std::clamp<int64_t>(body["online"].get<int64_t>(), 0, kMaxMemberNumber);
+        total.matches += std::clamp<int64_t>(body["matches"].get<int64_t>(), 0, kMaxMemberNumber);
     }
 
     std::lock_guard lock(numbers_mutex);

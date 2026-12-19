@@ -20,6 +20,7 @@ RELEASES=/opt/ansekai/releases
 ETC=/etc/ansekai
 UPDATE=/var/lib/ansekai/update    # The server's own folder, root only reads it
 SHIP=/var/lib/ansekai-release     # Root's folder: the script it runs and its log can't be swapped by the server
+CHECKER="$(dirname "$(readlink -f "$0")")/release.sh" # The release.sh of this main, it checks a package on the other server before anything of the package runs
 
 fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -49,6 +50,7 @@ manifest=$(readlink -f "$RELEASES/latest.json" 2>/dev/null || true)
 [[ -n $manifest && -f $manifest ]] || fail "no release here yet, make one with install.sh --release"
 package=$RELEASES/$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["package"])' "$manifest")
 [[ -f $package && -f $manifest.sig && -f $ETC/release-keys.json && -f $ETC/root.pub ]] || fail "the release or its keys are incomplete in $RELEASES and $ETC"
+[[ -f $CHECKER ]] || fail "$CHECKER is missing, ship.sh runs from the deploy folder next to it"
 
 echo "release $(basename "$package" .tar.gz), $(du -h "$package" | cut -f1), to ${#servers[@]} servers"
 logs=$(mktemp -d)
@@ -73,7 +75,7 @@ ship() {
     {
         # A run before this one unpacked there as root, the user only makes the folder again so that scp can write into it
         ssh "${ssh_options[@]}" "$server" "$sudo rm -rf $stage && mkdir -p $stage" &&
-            scp -q "${ssh_options[@]}" "$package" "$manifest" "$manifest.sig" "$ETC/release-keys.json" "$ETC/release-keys.json.sig" "$ETC/root.pub" "$server:$stage/" &&
+            scp -q "${ssh_options[@]}" "$package" "$manifest" "$manifest.sig" "$ETC/release-keys.json" "$ETC/release-keys.json.sig" "$ETC/root.pub" "$CHECKER" "$server:$stage/" &&
             ssh "${ssh_options[@]}" "$server" "$sudo bash -s" <<EOF
 set -euo pipefail
 trap 'rm -rf $stage' EXIT
@@ -86,6 +88,9 @@ install -m 644 $stage/release-keys.json $stage/release-keys.json.sig $ETC/
 # root.pub is given once; after that only the root key can change what a server trusts
 test -f $ETC/root.pub || install -m 644 $stage/root.pub $ETC/root.pub
 rm -rf $RELEASES/.ship && mkdir -p $RELEASES/.ship
+# The release.sh of this main checks the signature first, the one inside the package only runs once its package is signed: a package that
+# isn't would run its own script as root otherwise
+bash $stage/$(basename "$CHECKER") verify $RELEASES/$manifest_name
 tar -xzf $RELEASES/$name -C $RELEASES/.ship ./src/Ansekai/deploy
 echo "bash $RELEASES/.ship/src/Ansekai/deploy/release.sh install $RELEASES/$manifest_name $now -- $given" >$SHIP/ship.run
 rm -f $SHIP/ship.exit $SHIP/ship.log

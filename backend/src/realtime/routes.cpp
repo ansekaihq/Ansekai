@@ -51,6 +51,7 @@ constexpr int kTreePart = 200;
 
 namespace
 {
+    constexpr int kMaxScanned = 100000; // Paths a page looks through for ones the player can read, past them it ends there
     const char *access_name(Access access)
     {
         switch (access)
@@ -225,29 +226,51 @@ namespace
     }
 
     // Everything that the player can read at and under a path, one page of it
+    // The cursor is the last path the player can read: one of a path it can't read would name it, and a page of one would name them all
     json read_page(const std::string &game_id, const Rules &rules, const std::string &prefix, const std::string &after, int limit, bool signed_in)
     {
-        auto nodes = ansekai::realtime::list_nodes(ansekai::db::thread_connection(), game_id, prefix, after, limit + 1);
-        bool more = static_cast<int>(nodes.size()) > limit;
-
-        if (more)
-        {
-            nodes.resize(limit);
-        }
-
         json entries = json::array();
+        std::string cursor = after;
+        std::string last_read;
+        bool more = true;
+        int scanned = 0;
 
-        for (const Node &node : nodes)
+        while (more && static_cast<int>(entries.size()) < limit && scanned < kMaxScanned)
         {
-            if (Access access = rules.access_of(node.path); can_read(access, signed_in))
+            auto nodes = ansekai::realtime::list_nodes(ansekai::db::thread_connection(), game_id, prefix, cursor, limit + 1);
+
+            more = static_cast<int>(nodes.size()) > limit;
+
+            if (more)
             {
-                entries.push_back(node_json(node, access));
+                nodes.resize(limit);
             }
+
+            for (std::size_t index = 0; index < nodes.size(); index++)
+            {
+                const Node &node = nodes[index];
+
+                if (Access access = rules.access_of(node.path); can_read(access, signed_in))
+                {
+                    entries.push_back(node_json(node, access));
+                    last_read = node.path;
+
+                    // A full page with nodes after it in this batch: there is more, from this one on
+                    if (static_cast<int>(entries.size()) == limit)
+                    {
+                        more = more || index + 1 < nodes.size();
+                        break;
+                    }
+                }
+            }
+
+            scanned += static_cast<int>(nodes.size());
+            cursor = nodes.empty() ? cursor : nodes.back().path;
         }
 
         json page = {{"entries", entries}};
 
-        page["next"] = more ? json(nodes.back().path) : json(nullptr);
+        page["next"] = more && !last_read.empty() ? json(last_read) : json(nullptr);
 
         return page;
     }

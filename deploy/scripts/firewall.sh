@@ -32,8 +32,20 @@ fi
 declare -A wanted=()
 
 for address in $manual $written; do
-    # An IP of v4 or v6 with a range if it has one, nothing else reaches ufw
-    [[ "$address" =~ ^[0-9a-fA-F.:]+(/[0-9]+)?$ ]] && wanted[$address]=1
+    # An IP of v4 or v6 with a range if it has one, nothing else reaches ufw. A wide range isn't a member: 0.0.0.0/0, or two halves of it,
+    # would open gossip and the calls of members to everyone, and the file of members is written by the server
+    [[ "$address" =~ ^[0-9a-fA-F.:]+(/([0-9]+))?$ ]] || continue
+    prefix=${BASH_REMATCH[2]}
+
+    if [[ -n $prefix ]]; then
+        if [[ $address == *:* ]]; then
+            ((prefix >= 48 && prefix <= 128)) || continue
+        else
+            ((prefix >= 16 && prefix <= 32)) || continue
+        fi
+    fi
+
+    wanted[$address]=1
 done
 
 # What is open now, by the address of each rule of ours

@@ -291,6 +291,10 @@ end)
     listing = files("list", {"folder": "levels"}, bob)[1]
     check([entry["name"] for entry in listing["files"]] == ["two.dat"] and [folder["path"] for folder in listing["folders"]] == ["levels/forest"], "one folder down")
     check(len(files("list", {}, bob)[1]["files"]) == 3, "without a folder every folder counts")
+    # The private files of another player tell nothing: no folder, no count, no size, no cursor that is the id of one
+    listing = files("list", {"playerId": bob_id, "folder": ""}, alice)[1]
+    check(listing["files"] == [] and listing["folders"] == [], f"another player sees no private folder of bob, got {listing}")
+    check(files("list", {"playerId": bob_id, "limit": 1}, alice)[1]["next"] is None, "nor the id of a private file as the next page")
     check(files("list", {"folder": "a/../b"}, bob)[0] == 400, "a bad folder in a list")
     moved = files("update", {"id": forest["id"], "folder": "maps"}, bob)[1]["file"]
     check(moved["id"] == forest["id"] and moved["folder"] == "maps" and download(forest["id"], who=bob)[2] == b"lvl", "a moved file keeps its id and bytes")

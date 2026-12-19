@@ -133,6 +133,19 @@ on main 'bash /opt/deploy/ship.sh admin@node' || fail "an update failed"
 on main 'bash /opt/deploy/ship.sh admin@node' || fail "shipping the same release again failed"
 [[ $(current) == releases/20260101-000005 ]] || fail "the node runs $(current)"
 
+say "A package that isn't the signed one runs nothing of itself"
+# Its own release.sh would check its own signature as root: the one of the main checks it first, so the script inside never runs
+release 20260101-000006 0
+on main 'set -e
+stage=$(mktemp -d)
+tar -xzf /opt/ansekai/releases/ansekai-20260101-000006.tar.gz -C $stage
+printf "#!/usr/bin/env bash\ntouch /root/pwned\n" >$stage/src/Ansekai/deploy/release.sh
+tar -czf /opt/ansekai/releases/ansekai-20260101-000006.tar.gz -C $stage .
+rm -rf $stage'
+on main 'bash /opt/deploy/ship.sh admin@node' >/dev/null 2>&1 && fail "a package that isn't the signed one was shipped"
+on node 'test ! -e /root/pwned' || fail "the script inside a package that isn't the signed one ran as root"
+[[ $(current) == releases/20260101-000005 ]] || fail "the node runs $(current) after a package that isn't the signed one"
+
 say "The firewall follows the members the server writes"
 # The node was installed without a firewall, ufw comes here: ansekai-firewall does nothing while ufw is off
 on node 'systemctl is-enabled ansekai-firewall.timer >/dev/null' || fail "install.sh didn't turn on the timer of the firewall"
@@ -144,6 +157,10 @@ on node "printf '# written by the server\n%s\n2001:db8::7\nnot an address\n1.2.3
 [[ $(rules | grep -c "$main_ip ") -eq 3 ]] || fail "the main didn't get gossip and both ports of members: $(rules)"
 [[ $(rules | grep -c "2001:db8::7") -eq 3 ]] || fail "an address of v6 wasn't opened: $(rules)"
 ! rules | grep -qE "1\.2\.3\.4|not" || fail "a line that isn't an address reached ufw: $(rules)"
+# A range that isn't a member would open the ports to everyone, also as two halves
+on node "printf '%s\n0.0.0.0/0\n0.0.0.0/1\n128.0.0.0/1\n::/0\n10.0.0.0/8\n' $main_ip >/var/lib/ansekai/members && /usr/local/sbin/ansekai-firewall" >/dev/null
+! rules | grep -qE "0\.0\.0\.0/|128\.0\.0\.0/|::/0|Anywhere|10\.0\.0\.0/8" || fail "a wide range reached ufw: $(rules)"
+on node "printf '%s\n2001:db8::7\n' $main_ip >/var/lib/ansekai/members && /usr/local/sbin/ansekai-firewall" >/dev/null
 on node '/usr/local/sbin/ansekai-firewall' | grep -q opened && fail "a second run opened the same ports again"
 on node "printf '%s\n' $main_ip >/var/lib/ansekai/members && /usr/local/sbin/ansekai-firewall" | grep -q "closed the ports of members to 2001:db8::7" ||
     fail "a member that left wasn't closed"
@@ -154,30 +171,30 @@ on node "mv /var/lib/ansekai/members /var/lib/ansekai/real && ln -s /var/lib/ans
 on node 'rm -f /var/lib/ansekai/members /var/lib/ansekai/real && ufw --force disable >/dev/null'
 
 say "A rollout of the main: the node takes the newest release once its rooms ended"
-# The node knows its network like the server keeps it, the stand-in of the main gives the release like the server does
-on node "runuser -u postgres -- psql -q -d ansekai -c \"CREATE TABLE site_settings (network_id TEXT, network_secret TEXT, role TEXT, node_name TEXT);
+# The node knows its network like the server keeps it, in tables of its own role; the stand-in of the main gives the release like the server does
+on node "runuser -u postgres -- psql -q -d ansekai -c \"SET ROLE ansekai; CREATE TABLE site_settings (network_id TEXT, network_secret TEXT, role TEXT, node_name TEXT);
 INSERT INTO site_settings VALUES ('test', 'secret', 'node', 'node.test');
 CREATE TABLE network_members (name TEXT, role TEXT, last_seen TIMESTAMPTZ DEFAULT now());
 INSERT INTO network_members (name, role) VALUES ('http://main:8080', 'main');\""
 docker exec -d main python3 /opt/deploy/test/stub/main.py
 # The restart checks the release of the network before the server starts, there is nothing newer yet
 on node 'echo 2 >/opt/ansekai/current/src/Ansekai/backend/build/rooms && systemctl restart ansekai-backend'
-release 20260101-000006 0
+release 20260101-000007 0
 # What the server writes when the main asks, ansekai-release-take.path starts the take as root
-on node 'echo "{\"sequence\": 6, \"id\": 77}" >/var/lib/ansekai/update/take.json'
+on node 'echo "{\"sequence\": 7, \"id\": 77}" >/var/lib/ansekai/update/take.json'
 for _ in $(seq 1 30); do on node 'grep -q draining /var/lib/ansekai/update/take-state.json 2>/dev/null' && break; sleep 1; done
 on node 'grep -q draining /var/lib/ansekai/update/take-state.json' || fail "the take didn't start: $(on node 'cat /var/lib/ansekai/update/take-state.json; journalctl -u ansekai-release-take -n 20' 2>&1)"
 # A newer release comes out while the rooms end, the node takes that one
-release 20260101-000007 0
+release 20260101-000008 0
 
 # Not by the time: install.sh waits for Caddy three minutes on every run
 for _ in $(seq 1 120); do on node 'grep -qE "\"(done|failed)\"" /var/lib/ansekai/update/take-state.json' && break; sleep 5; done
 state=$(on node 'cat /var/lib/ansekai/update/take-state.json')
-python3 -c 'import json, sys; s = json.loads(sys.argv[1]); sys.exit(0 if s["id"] == 77 and s["state"] == "done" and s["sequence"] == 7 else 1)' "$state" || {
+python3 -c 'import json, sys; s = json.loads(sys.argv[1]); sys.exit(0 if s["id"] == 77 and s["state"] == "done" and s["sequence"] == 8 else 1)' "$state" || {
     on node 'tail -20 /var/lib/ansekai-release/take.log' || true
     fail "the take didn't install the newest release: $state"
 }
-[[ $(current) == releases/20260101-000007 ]] || fail "the node runs $(current)"
+[[ $(current) == releases/20260101-000008 ]] || fail "the node runs $(current)"
 on node 'grep -q "no room is left" /var/lib/ansekai-release/take.log' || fail "the take didn't wait for the rooms"
 on node 'test ! -e /var/lib/ansekai/update/request.json -a ! -e /var/lib/ansekai/update/take.json' || fail "the node still takes no rooms after the take"
 
@@ -187,10 +204,10 @@ on node 'test ! -e /etc/apt/sources.list.d/caddy-stable.list' || fail "the node 
 caddy_before=$(on node 'caddy version')
 # What install.sh --update-caddy leaves on the main, the main of the test builds nothing and never runs apt
 on main 'mkdir -p /etc/apt/sources.list.d && echo "# install.sh --update-caddy" >/etc/apt/sources.list.d/caddy-stable.list'
-release 20260101-000008 0
+release 20260101-000009 0
 on main 'grep -q "\"caddy\": \"upstream\"" /opt/ansekai/releases/latest.json' || fail "the release doesn't carry the Caddy of the main: $(on main 'cat /opt/ansekai/releases/latest.json')"
 on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "the update to the Caddy of its repository failed"
-[[ $(current) == releases/20260101-000008 ]] || fail "the node runs $(current)"
+[[ $(current) == releases/20260101-000009 ]] || fail "the node runs $(current)"
 on node 'test -f /etc/apt/sources.list.d/caddy-stable.list' || fail "the node didn't take the repository of Caddy"
 caddy_after=$(on node 'caddy version')
 on node 'v=$(caddy version | grep -oE "^v[0-9]+\.[0-9]+" | tr -d v); [[ $(printf "%s\n2.10\n" "$v" | sort -V | head -1) == 2.10 ]]' || fail "the node runs Caddy $caddy_after"
@@ -273,6 +290,11 @@ for _ in 1 2 3; do ansekai-os-check >/dev/null 2>&1; ansekai-backup >/dev/null 2
 [[ $(on node 'stat -c "%a %U" /root/canary; cat /root/canary') == $'600 root\ncanary' ]] || fail "root wrote through a link of the server: $(on node 'stat -c "%a %U" /root/canary; head -c 40 /root/canary')"
 on node 'test ! -L /var/lib/ansekai/os-updates.json && ls /var/lib/ansekai/backups/ansekai-*.dump >/dev/null && test "$(stat -c "%U %a" /var/lib/ansekai/backups/ansekai-*.dump | sort -u)" = "root 600"' ||
     fail "the check or the backup didn't write their own files: $(on node 'ls -la /var/lib/ansekai/os-updates.json /var/lib/ansekai/backups/')"
+
+say "Caddy takes its admin API on a socket"
+# On localhost:2019 any process of the machine could change the sites of Caddy, a reload still reaches it through the socket
+on node 'ss -ltn | grep -q ":2019 "' && fail "the admin API of Caddy listens on a port"
+on node 'test -S /var/lib/caddy/admin.sock && systemctl reload caddy && systemctl is-active --quiet caddy' || fail "Caddy doesn't reload through its socket: $(on node 'journalctl -u caddy -n 20 --no-pager')"
 
 say "The pages run apart from the server"
 # A hole in the panel or the docs would have read the settings of the server and the environment of its process: they run as a user of their own now

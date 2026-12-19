@@ -57,6 +57,17 @@ namespace
         return digits;
     }
 
+    // Each purpose counts its own: anyone can ask for a reset of any address, its codes must not use up the sign in of the owner
+    bool room_for_code(Database &database, const char *purpose, const std::string &email)
+    {
+        database.query("DELETE FROM email_codes WHERE created_at < now() - interval '1 day'");
+
+        auto lately = database.query(std::format("SELECT count(*) FROM email_codes WHERE email = $1 AND purpose = $2 AND created_at > now() - interval '{} minutes'", kWindowMinutes),
+                                     {email, purpose});
+
+        return std::stoi(*lately.front()[0]) < kMaxCodes;
+    }
+
     const char *template_of(const std::string &purpose)
     {
         if (purpose == ansekai::auth::codes::kSignUp)
@@ -78,13 +89,7 @@ namespace
  */
 std::optional<std::string> ansekai::auth::send_code(Database &database, const char *purpose, const CodeTicket &ticket)
 {
-    database.query("DELETE FROM email_codes WHERE created_at < now() - interval '1 day'");
-
-    // Each purpose counts its own: anyone can ask for a reset of any address, its codes must not use up the sign in of the owner
-    auto lately = database.query(std::format("SELECT count(*) FROM email_codes WHERE email = $1 AND purpose = $2 AND created_at > now() - interval '{} minutes'", kWindowMinutes),
-                                 {ticket.email, purpose});
-
-    if (std::stoi(*lately.front()[0]) >= kMaxCodes)
+    if (!room_for_code(database, purpose, ticket.email))
     {
         return std::nullopt;
     }
@@ -105,6 +110,27 @@ std::optional<std::string> ansekai::auth::send_code(Database &database, const ch
 
     ansekai::mail::send(database, ticket.email, template_of(purpose),
                         {{"name", ticket.display_name}, {"code", code.substr(0, 3) + " " + code.substr(3)}, {"minutes", kLifeMinutes}});
+
+    return token;
+}
+
+/**
+ * Tell an email that it has an account, where a code would have gone
+ */
+std::optional<std::string> ansekai::auth::send_taken(Database &database, const char *purpose, const std::string &email)
+{
+    if (!room_for_code(database, purpose, email))
+    {
+        return std::nullopt;
+    }
+
+    // The row counts toward the codes of the email, its hash is of no code
+    std::string token = random_token(kTicketSize);
+
+    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, code_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '{} minutes')", kLifeMinutes),
+                   {sha256_hex(token), purpose, email, random_token(kTicketSize)});
+
+    ansekai::mail::send(database, email, ansekai::mail::templates::kAccountExists, {{"purpose", purpose}});
 
     return token;
 }

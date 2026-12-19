@@ -443,6 +443,13 @@ namespace
             return false;
         }
 
+        // A name before an @ isn't the host: https://ansekai.dev@evil.example/ or http://localhost:80@evil.example/ go to evil.example,
+        // and the consent page would show the wrong one
+        if (std::size_t start = uri.find("://"); start != std::string_view::npos && uri.substr(start + 3, uri.find_first_of("/?", start + 3) - start - 3).contains('@'))
+        {
+            return false;
+        }
+
         if (uri.starts_with("https://"))
         {
             return uri.size() > 8;
@@ -776,8 +783,10 @@ namespace
             return consent_error("unknown_redirect");
         }
 
+        // A wrong request stays on the consent page with its error: anyone can register a client, sending its user back without a click
+        // would make this server a redirect to any address
         std::string state = request.query_value("state");
-        auto back = [&](std::string_view code) { return redirect_response(back_to(redirect, {{"error", std::string(code)}, {"state", state}})); };
+        auto back = [](std::string_view code) { return consent_error(code); };
 
         if (request.query_value("response_type") != "code")
         {

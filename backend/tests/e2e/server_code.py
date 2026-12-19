@@ -1074,6 +1074,36 @@ end, { public = true })
     status, _, text = call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": created.get("id")}, cookie=owner)
     check(status == 400 and "at most 64 jobs" in text, f"a plugin has at most 64 jobs, got {status} {text}")
 
+    # Numbers with no integer or a time that is zero as a float: NaN cast to an integer is undefined, a body moved in no time is infinitely fast
+    install("numbers", """
+ansekai.rpc("numbers", function()
+  local results = {}
+  local function try(name, f)
+    local ok, message = pcall(f)
+    results[name] = ok and "ok" or tostring(message)
+  end
+
+  local flat = ansekai.physics2d.world({ maxBodies = 4 })
+  local mover = flat:addCircle({ radius = 1, motion = "kinematic" })
+  try("move2d", function() mover:moveTo(vector.create(1, 0, 0), 1e-300) end)
+  local world = ansekai.physics.world({ maxBodies = 4 })
+  local box = world:addBox({ size = vector.create(1, 1, 1), motion = "kinematic" })
+  try("move3d", function() box:moveTo(vector.create(1, 0, 0), 1e-300) end)
+  try("version", function() ansekai.realtime.set("numbers", 1, 0 / 0) end)
+  try("huge", function() ansekai.realtime.set("numbers", 1, 1e300) end)
+  try("expires", function() ansekai.storage.url("00000000-0000-0000-0000-000000000000", 0 / 0) end)
+  return results
+end, { public = true })
+""")
+
+    status, body, _ = rpc("numbers")
+    numbers = body.get("result", {})
+    check(status == 200 and "between 1/240 and 3600" in numbers.get("move2d", "") and "between 1/240 and 3600" in numbers.get("move3d", ""),
+          f"moveTo takes no time that is zero as a float, got {status} {body}")
+    check("a version is a whole number" in numbers.get("version", "") and "a version is a whole number" in numbers.get("huge", ""),
+          f"a version is checked before it becomes an integer, got {numbers}")
+    check("expiresIn is between" in numbers.get("expires", ""), f"so is the time of a link, got {numbers}")
+
     status, body, spent = rpc("loud")
     check(status == 200 and body.get("result") is True and spent < 2, f"a print stops at the size of a line, got {status} {body} in {spent:.1f} seconds")
     check(rpc("hooks")[0] == 200, "and the server goes on")

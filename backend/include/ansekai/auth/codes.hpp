@@ -43,6 +43,10 @@ namespace ansekai::auth
     // Mail a new code and get the ticket for it, empty when the email got too many codes lately
     std::optional<std::string> send_code(db::Database &database, const char *purpose, const CodeTicket &ticket);
 
+    // In place of a code to an email that has an account: the answer looks like a code was sent, the owner reads that the account is there.
+    // It counts like a code, no code opens its ticket
+    std::optional<std::string> send_taken(db::Database &database, const char *purpose, const std::string &email);
+
     // Check a code against its ticket, a right one is used up
     CodeResult check_code(db::Database &database, const char *purpose, const std::string &ticket, const std::string &code);
 

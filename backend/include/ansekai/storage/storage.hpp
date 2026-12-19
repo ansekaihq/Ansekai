@@ -142,10 +142,13 @@ namespace ansekai::storage
 
     // Get the files of a game from the newest, an owner limits them to one player and a folder to one folder, without one every folder counts
     FilePage list_files(db::Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::optional<std::string> &folder,
-                        const std::string &after, int limit);
+                        const std::string &after, int limit,
+                        bool shared_only = false);
 
     // Get the folders right under a folder, with an owner only the ones that hold files of that player
-    std::vector<Folder> list_folders(db::Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::string &folder);
+    // shared_only leaves the private files out: another player sees neither them nor their folders, counts or sizes
+    std::vector<Folder> list_folders(db::Database &database, const std::string &game_id, const std::optional<std::string> &owner_id, const std::string &folder,
+                                     bool shared_only = false);
 
     // Make an empty folder, its parents show up by themselves
     void make_folder(db::Database &database, const std::string &game_id, const std::string &path);

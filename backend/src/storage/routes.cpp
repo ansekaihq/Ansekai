@@ -1102,8 +1102,9 @@ Response ansekai::storage::client_call(const GameAccess &access, std::string_vie
         }
 
         std::string owner = other.empty() ? player->id : other;
-        auto page = list_files(database, access.game_id, owner, folder, after, page_size(params));
-        auto folders = folder && after.empty() ? list_folders(database, access.game_id, owner, *folder) : std::vector<Folder>();
+        bool shared_only = owner != player->id;
+        auto page = list_files(database, access.game_id, owner, folder, after, page_size(params), shared_only);
+        auto folders = folder && after.empty() ? list_folders(database, access.game_id, owner, *folder, shared_only) : std::vector<Folder>();
 
         return page_json(page, [&player](const File &file)
                          { return readable(file, player); }, folders);
