@@ -44,7 +44,16 @@ count() { python3 -c 'import json, sys; value = json.load(open(sys.argv[1])).get
 
 key_id() { openssl pkey -pubin -in "$1" -outform DER | sha256sum | cut -c1-16; }
 
-seen() { cat "$STATE/$1" 2>/dev/null || echo 0; }
+# What this server saw last, a whole number: the value goes into (( )), where a[$(command)] would run as root
+seen() {
+    local value
+    value=$(cat "$STATE/$1" 2>/dev/null || echo 0)
+    [[ $value =~ ^[0-9]{1,18}$ ]] || fail "$STATE/$1 isn't a whole number"
+    echo "$value"
+}
+
+# A name of a release, the same rule as in a manifest: it goes into paths
+release_name() { [[ $1 =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ && $1 != *..* ]]; }
 
 # The folder of the release state is root's: in /var/lib/ansekai the server could swap a file for a link and have root write through it
 own_state() {
@@ -52,27 +61,43 @@ own_state() {
     chown root:root "$STATE"
     chmod 755 "$STATE"
 
-    # A server from before keeps what it saw, once
-    if [[ -d $OLD_STATE && ! -L $OLD_STATE && ! -f $STATE/release ]]; then
-        local name
-        for name in previous release keys manifest.json manifest.json.sig; do
-            [[ ! -f $OLD_STATE/$name || -L $OLD_STATE/$name ]] || cp "$OLD_STATE/$name" "$STATE/$name"
+    # A server from before keeps what it saw, once. The old folder is the server's, so only checked values come over, never a file:
+    # a link swapped in after a check would have root copy a secret, and a server installed from source never writes release here
+    if [[ -d $OLD_STATE && ! -L $OLD_STATE && ! -e $STATE/moved ]]; then
+        local name value
+        for name in release keys; do
+            value=$(head -c 32 -- "$OLD_STATE/$name" 2>/dev/null || true)
+            [[ ! $value =~ ^[0-9]{1,18}$ || -e $STATE/$name ]] || printf '%s\n' "$value" >"$STATE/$name"
         done
+        value=$(head -c 80 -- "$OLD_STATE/previous" 2>/dev/null || true)
+        value=${value%$'\n'}
+        ! release_name "$value" || [[ -e $STATE/previous ]] || printf '%s\n' "$value" >"$STATE/previous"
     fi
 
+    touch "$STATE/moved"
     rm -rf "$OLD_STATE"
 }
 
-# Write stdin to a file of the server's folder: a new file renamed over it, never through a link the server could have put there
+# Write stdin to a file of the server's folder: a new file renamed over it, never through a link the server could have put there.
+# The folder is the server's, it can swap any name in it: the mode and the owner go to the open file itself, no call follows a name but the rename
 put() {
-    local path=$1 owner=${2:-root:root} folder part
-    folder=$(dirname "$path")
-    [[ -d $folder && ! -L $folder ]] || fail "$folder isn't a folder"
-    part=$(mktemp "$folder/.part.XXXXXX")
-    cat >"$part"
-    chmod 644 "$part"
-    chown "$owner" "$part"
-    mv -fT "$part" "$path"
+    local path=$1 owner=${2:-root:root}
+    # The code comes as an argument, stdin is the content
+    python3 -c '
+import os, pwd, grp, sys
+path, owner = sys.argv[1], sys.argv[2]
+user, group = owner.split(":")
+folder = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+part = ".part." + os.urandom(8).hex()
+fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+try:
+    os.write(fd, sys.stdin.buffer.read())
+    os.fchown(fd, pwd.getpwnam(user).pw_uid, grp.getgrnam(group).gr_gid)
+    os.fchmod(fd, 0o644)
+finally:
+    os.close(fd)
+os.rename(part, os.path.basename(path), src_dir_fd=folder, dst_dir_fd=folder)
+' "$path" "$owner" || fail "can't write $path"
 }
 
 # The list of release keys, checked with the root key: the ids it lets sign, one per line
@@ -84,7 +109,9 @@ valid_keys() {
 
     local sequence
     sequence=$(count "$list" sequence) || fail "the list of release keys has no sequence"
-    ((sequence >= $(seen keys))) || fail "the list of release keys is older than one this server saw ($sequence < $(seen keys))"
+    local saw
+    saw=$(seen keys) || exit 1
+    ((sequence >= saw)) || fail "the list of release keys is older than one this server saw ($sequence < $saw)"
 
     python3 - "$list" <<'EOF'
 import json, sys
@@ -134,7 +161,9 @@ verify() {
     signer=$(field "$manifest" key)
 
     sequence=$(count "$manifest" sequence) || fail "$manifest has no sequence"
-    ((sequence >= $(seen release))) || fail "the release is older than one this server saw ($sequence < $(seen release))"
+    local saw
+    saw=$(seen release) || exit 1
+    ((sequence >= saw)) || fail "the release is older than one this server saw ($sequence < $saw)"
 
     package=$folder/$(field "$manifest" package)
     [[ -f $package ]] || fail "$package is missing"
@@ -262,7 +291,7 @@ apply() {
 rollback() {
     local previous
     previous=$(cat "$STATE/previous" 2>/dev/null || true)
-    [[ -n $previous && -d $RELEASES/$previous ]] || fail "there is no release before this one"
+    [[ -n $previous && -d $RELEASES/$previous ]] && release_name "$previous" || fail "there is no release before this one"
     switch "$previous"
     restart
     health || fail "the release before doesn't answer either, look at journalctl -u ansekai-backend"
@@ -463,7 +492,7 @@ keys() {
 # A new manifest for a release this main has, with a higher sequence: how a rollback reaches the servers
 announce() {
     local version=${1:-$(cat "$STATE/previous" 2>/dev/null || true)}
-    [[ -n $version && -f $RELEASES/ansekai-$version.tar.gz ]] || fail "there is no package of ${version:-a release before} here"
+    [[ -n $version && -f $RELEASES/ansekai-$version.tar.gz ]] && release_name "$version" || fail "there is no package of ${version:-a release before} here"
     sign_manifest "$version" "$RELEASES/ansekai-$version.tar.gz"
 }
 
@@ -550,7 +579,9 @@ find_release() (
     installed=$(field "$STATE/manifest.json" version 2>/dev/null || true)
     [[ $version != "$installed" ]] || { echo "release $version, nothing to take" >&2; exit 0; }
     # Members that are behind while the main is away have nothing newer for this server
-    ((best_sequence > $(seen release))) || { echo "release $installed, the members have nothing newer" >&2; exit 0; }
+    local saw
+    saw=$(seen release) || exit 1
+    ((best_sequence > saw)) || { echo "release $installed, the members have nothing newer" >&2; exit 0; }
 
     # A newer list of release keys comes first, it may be what lets the new release in
     if (($(count "$work/$best/release-keys.json" sequence) > $(count "$ETC/release-keys.json" sequence 2>/dev/null || echo 0))); then

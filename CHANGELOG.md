@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Security: release.sh takes only a whole number of what the server saw into `(( ))`, where `a[$(command)]` ran as root, and only a release name into paths. The old folder of its state, which belongs to the server and was read again on every run of a server installed from source, gives over only checked values once. A file root writes in a folder of the server gets its mode and owner on the open file, the server could swap it for a link and have root hand it a file of root. The deploy test has a scenario for both.
+- Security: the first format of gossip is only taken from a member the server knows, two made up names with the key of gossip were two accusers and took a member down; and no packet speaks for the server itself.
+- Security: the key of a member only changes with a signature of its old key, the secret alone went through the seed the member joined with and let that seed give it a key of its own; and a new member only takes a certificate with the key it made.
 - Security: the rooms of a server take turns by game, each game is a lane of their four threads, and the messages of one step stop after 20 ms, the rest wait for the next step. A free game with four rooms whose messages took most of their budget held every thread for seconds: a room of another game ticked 0 times in 3 seconds, now 48 of 48.
 - Security: a 2D world has 65536 divided by its `maxBodies` sensors, 4 at least: Box2D finds the overlaps of sensors outside the limit of pairs, and a step of 1024 sensors and 1024 bodies on one spot took about 200 ms, growing with the square.
 

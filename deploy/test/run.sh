@@ -232,5 +232,37 @@ on node 'test ! -e /tmp/pwned-status' || fail "a status of the server ran someth
 on node 'grep -q "can.t read" /tmp/drain.log' || fail "drain didn't refuse the status: $(on node 'cat /tmp/drain.log')"
 on node 'test ! -L /var/lib/ansekai-release -a "$(stat -c %U /var/lib/ansekai-release)" = root' || fail "the folder of ship.run isn't root's"
 
+say "What the server leaves in its folders runs nothing as root"
+# A server installed from source never wrote its release in root's folder: release.sh brought the old folder of the server over on every run,
+# a count went into (( )) and a name into paths. The server can also swap a file root writes in its folder for a link while root sets its owner
+on node 'rm -f /var/lib/ansekai-release/moved /var/lib/ansekai-release/release /var/lib/ansekai-release/keys /var/lib/ansekai-release/previous.bak;
+    cp /var/lib/ansekai-release/previous /var/lib/ansekai-release/previous.bak 2>/dev/null; rm -f /var/lib/ansekai-release/previous'
+on node 'mkdir -p /var/lib/ansekai/release && cd /var/lib/ansekai/release && printf "a[\x24(touch /tmp/pwned-old)]" >keys && cp keys release &&
+    printf "../../../tmp" >previous && ln -sf /etc/shadow manifest.json && chown -R ansekai:ansekai /var/lib/ansekai/release'
+on node 'ansekai-release update >/tmp/old-state.log 2>&1 || true'
+on node 'test ! -e /tmp/pwned-old' || fail "a count of the old folder ran something as root: $(on node 'cat /tmp/old-state.log')"
+on node 'test ! -e /var/lib/ansekai-release/previous' || fail "a name of the old folder came over: $(on node 'cat /var/lib/ansekai-release/previous')"
+on node '! grep -q "^root:" /var/lib/ansekai-release/* 2>/dev/null' || fail "a file the old folder linked to came over"
+on node 'test -e /var/lib/ansekai-release/moved -a ! -e /var/lib/ansekai/release' || fail "the old folder is still read"
+on node 'test ! -e /var/lib/ansekai-release/previous.bak || mv /var/lib/ansekai-release/previous.bak /var/lib/ansekai-release/previous'
+
+# Files of root that the server would like to own: every new file of a write in its folder becomes a link to one of them as soon as it appears
+on node 'install -m 600 -o root -g root /dev/null /root/canary'
+on node "cat >/tmp/swap.py <<'EOF'
+import os, time
+folder, ending = '/var/lib/ansekai/update', time.time() + 30
+while time.time() < ending:
+    for name in os.listdir(folder):
+        if name.startswith('.part.') or name.startswith('.tmp'):
+            try:
+                os.unlink(os.path.join(folder, name))
+                os.symlink('/root/canary', os.path.join(folder, name))
+            except OSError:
+                pass
+EOF
+runuser -u ansekai -- python3 /tmp/swap.py >/dev/null 2>&1 &
+for _ in 1 2 3 4 5 6 7 8 9 10; do timeout 10 ansekai-release drain 1 >/dev/null 2>&1; ansekai-release undrain >/dev/null 2>&1; done; wait"
+[[ $(on node 'stat -c "%a %U" /root/canary') == "600 root" ]] || fail "root set the mode or owner of a file the server linked: $(on node 'stat -c "%a %U" /root/canary')"
+
 printf '\n\033[32mok\033[0m, the deploy works on Debian 13 with systemd and sudo\n'
 [[ ${keep:-yes} == yes ]] || docker rm -f main node >/dev/null
