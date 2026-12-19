@@ -8,21 +8,31 @@ file=/var/lib/ansekai/os-updates.json
 mapfile -t waiting < <(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst / && /-security/ { print $2 }' | sort -u)
 
 python3 - "$file" "${waiting[@]}" <<'EOF'
-import json, os, sys, tempfile, time
+import json, os, sys, time
 
 path, names = sys.argv[1], sys.argv[2:]
+name = os.path.basename(path)
+
+# The folder is the server's, it can swap any name in it for a link: every call goes through the folder and the open file, none follows a link
+folder = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
 try:
-    seen = json.load(open(path)).get("packages", {})
-except (OSError, ValueError):
+    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)) as file:
+        seen = json.loads(file.read(1 << 20)).get("packages", {})
+except (OSError, ValueError, AttributeError):
+    seen = {}
+
+if not isinstance(seen, dict):
     seen = {}
 
 now = int(time.time())
-packages = {name: seen.get(name, now) for name in names}
-# A new file renamed over the old one: the folder is the server's, a fixed name could be a link it put there
-descriptor, part = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".part.")
+packages = {package: seen.get(package, now) for package in names}
+part = ".part." + os.urandom(8).hex()
+descriptor = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+
 with os.fdopen(descriptor, "w") as file:
     json.dump({"security": len(packages), "since": min(packages.values()) if packages else 0, "packages": packages}, file)
-os.chmod(part, 0o644)
-os.replace(part, path)
+    os.fchmod(file.fileno(), 0o644)
+
+os.rename(part, name, src_dir_fd=folder, dst_dir_fd=folder)
 EOF

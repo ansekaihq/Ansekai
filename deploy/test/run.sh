@@ -247,22 +247,28 @@ on node 'test -e /var/lib/ansekai-release/moved -a ! -e /var/lib/ansekai/release
 on node 'test ! -e /var/lib/ansekai-release/previous.bak || mv /var/lib/ansekai-release/previous.bak /var/lib/ansekai-release/previous'
 
 # Files of root that the server would like to own: every new file of a write in its folder becomes a link to one of them as soon as it appears
-on node 'install -m 600 -o root -g root /dev/null /root/canary'
+on node 'printf canary >/root/canary && chown root:root /root/canary && chmod 600 /root/canary'
 on node "cat >/tmp/swap.py <<'EOF'
 import os, time
-folder, ending = '/var/lib/ansekai/update', time.time() + 30
+folders, ending = ['/var/lib/ansekai/update', '/var/lib/ansekai', '/var/lib/ansekai/backups'], time.time() + 60
 while time.time() < ending:
-    for name in os.listdir(folder):
-        if name.startswith('.part.') or name.startswith('.tmp'):
-            try:
-                os.unlink(os.path.join(folder, name))
-                os.symlink('/root/canary', os.path.join(folder, name))
-            except OSError:
-                pass
+    for folder in folders:
+        for name in os.listdir(folder):
+            if name.startswith('.part.') or name.startswith('.tmp'):
+                try:
+                    os.unlink(os.path.join(folder, name))
+                    os.symlink('/root/canary', os.path.join(folder, name))
+                except OSError:
+                    pass
 EOF
+runuser -u ansekai -- ln -sf /root/canary /var/lib/ansekai/os-updates.json
 runuser -u ansekai -- python3 /tmp/swap.py >/dev/null 2>&1 &
-for _ in 1 2 3 4 5 6 7 8 9 10; do timeout 10 ansekai-release drain 1 >/dev/null 2>&1; ansekai-release undrain >/dev/null 2>&1; done; wait"
-[[ $(on node 'stat -c "%a %U" /root/canary') == "600 root" ]] || fail "root set the mode or owner of a file the server linked: $(on node 'stat -c "%a %U" /root/canary')"
+for _ in 1 2 3 4 5 6 7 8 9 10; do timeout 10 ansekai-release drain 1 >/dev/null 2>&1; ansekai-release undrain >/dev/null 2>&1; done
+# The check of the updates of the system and the backup of the database write in folders of the server as root too
+for _ in 1 2 3; do ansekai-os-check >/dev/null 2>&1; ansekai-backup >/dev/null 2>&1; done; wait"
+[[ $(on node 'stat -c "%a %U" /root/canary; cat /root/canary') == $'600 root\ncanary' ]] || fail "root wrote through a link of the server: $(on node 'stat -c "%a %U" /root/canary; head -c 40 /root/canary')"
+on node 'test ! -L /var/lib/ansekai/os-updates.json && ls /var/lib/ansekai/backups/ansekai-*.dump >/dev/null && test "$(stat -c "%U %a" /var/lib/ansekai/backups/ansekai-*.dump | sort -u)" = "root 600"' ||
+    fail "the check or the backup didn't write their own files: $(on node 'ls -la /var/lib/ansekai/os-updates.json /var/lib/ansekai/backups/')"
 
 say "The pages run apart from the server"
 # A hole in the panel or the docs would have read the settings of the server and the environment of its process: they run as a user of their own now
