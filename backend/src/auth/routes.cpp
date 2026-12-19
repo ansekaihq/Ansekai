@@ -218,12 +218,13 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
-        // A taken email answers like a free one, or the sign up would tell which addresses have accounts: its owner reads in the mail that it has one
+        // A taken email answers like a free one, or the sign up would tell which addresses have accounts: its owner reads in the mail that it has one.
+        // The hash runs on both ways, it takes a moment and its absence would tell the same by the time of the answer
         bool taken = !database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty();
+        std::string hash = ansekai::auth::hash_password(password);
 
         // Nothing is made until the code shows that the email is the one of who signs up
-        auto ticket = taken ? ansekai::auth::send_taken(database, codes::kSignUp, email)
-                            : ansekai::auth::send_code(database, codes::kSignUp, {email, "", name, ansekai::auth::hash_password(password)});
+        auto ticket = taken ? ansekai::auth::send_taken(database, codes::kSignUp, email) : ansekai::auth::send_code(database, codes::kSignUp, {email, "", name, hash});
 
         return ticket ? code_sent(*ticket, email) : error_response(429, "too_many_codes");
     }

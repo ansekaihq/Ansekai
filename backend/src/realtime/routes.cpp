@@ -4,12 +4,16 @@
 #include "ansekai/data/data.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/modules.hpp"
+#include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/realtime/realtime.hpp"
 #include "ansekai/rooms/watch.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
 
 #include <algorithm>
 #include <cctype>
@@ -48,10 +52,12 @@ constexpr std::size_t kMaxRules = 200;
 constexpr int kDefaultPage = 100;
 constexpr int kMaxPage = 200;
 constexpr int kTreePart = 200;
+constexpr int kScanBatch = 200;   // Paths one query of a page reads, whatever the limit: a limit of one would make a query of each path
+constexpr int kMaxScanned = 2000; // Paths a page looks through for ones the player can read, past them it gives a sealed cursor
+constexpr std::size_t kMaxCursorSize = 1024;
 
 namespace
 {
-    constexpr int kMaxScanned = 100000; // Paths a page looks through for ones the player can read, past them it ends there
     const char *access_name(Access access)
     {
         switch (access)
@@ -225,37 +231,142 @@ namespace
         return {.body = "{}"};
     }
 
+    std::string hex_of(std::string_view bytes)
+    {
+        constexpr std::string_view digits = "0123456789abcdef";
+        std::string text;
+
+        for (unsigned char byte : bytes)
+        {
+            text += digits[byte >> 4];
+            text += digits[byte & 15];
+        }
+
+        return text;
+    }
+
+    std::optional<std::string> bytes_of(std::string_view hex)
+    {
+        auto value = [](char digit) { return digit >= '0' && digit <= '9' ? digit - '0' : digit >= 'a' && digit <= 'f' ? digit - 'a' + 10 : -1; };
+        std::string bytes;
+
+        if (hex.size() % 2 != 0)
+        {
+            return std::nullopt;
+        }
+
+        for (std::size_t index = 0; index < hex.size(); index += 2)
+        {
+            int high = value(hex[index]);
+            int low = value(hex[index + 1]);
+
+            if (high < 0 || low < 0)
+            {
+                return std::nullopt;
+            }
+
+            bytes += static_cast<char>(high * 16 + low);
+        }
+
+        return bytes;
+    }
+
+    // The key of the sealed cursors of a game, from the secret of its tokens: a new secret ends the cursors with the tokens
+    std::string cursor_key(const GameAccess &access)
+    {
+        std::string secret = ansekai::players::token_settings(ansekai::db::thread_connection(), access.game_id).keys.secret;
+        unsigned char key[32];
+        unsigned int size = sizeof(key);
+        std::string_view label = "realtime cursor";
+
+        HMAC(EVP_sha256(), secret.data(), static_cast<int>(secret.size()), reinterpret_cast<const unsigned char *>(label.data()), label.size(), key,
+             &size);
+
+        return {reinterpret_cast<const char *>(key), size};
+    }
+
+    // A cursor that stops on a path the player can't read: the path is sealed, so the page can go on from there without naming it.
+    // It is bound to the game and the prefix it was made for
+    std::string seal_cursor(const std::string &key, const std::string &game_id, const std::string &prefix, const std::string &path)
+    {
+        std::string nonce(12, '\0');
+
+        RAND_bytes(reinterpret_cast<unsigned char *>(nonce.data()), static_cast<int>(nonce.size()));
+
+        std::string aad = game_id + "\n" + prefix;
+        std::string sealed(path.size() + 16, '\0');
+        int written = 0;
+        EVP_CIPHER_CTX *context = EVP_CIPHER_CTX_new();
+
+        EVP_EncryptInit_ex(context, EVP_aes_256_gcm(), nullptr, reinterpret_cast<const unsigned char *>(key.data()), reinterpret_cast<const unsigned char *>(nonce.data()));
+        EVP_EncryptUpdate(context, nullptr, &written, reinterpret_cast<const unsigned char *>(aad.data()), static_cast<int>(aad.size()));
+        EVP_EncryptUpdate(context, reinterpret_cast<unsigned char *>(sealed.data()), &written, reinterpret_cast<const unsigned char *>(path.data()), static_cast<int>(path.size()));
+        EVP_EncryptFinal_ex(context, reinterpret_cast<unsigned char *>(sealed.data()) + written, &written);
+        EVP_CIPHER_CTX_ctrl(context, EVP_CTRL_GCM_GET_TAG, 16, sealed.data() + path.size());
+        EVP_CIPHER_CTX_free(context);
+
+        return "~" + hex_of(nonce + sealed);
+    }
+
+    std::optional<std::string> open_cursor(const std::string &key, const std::string &game_id, const std::string &prefix, const std::string &cursor)
+    {
+        auto bytes = cursor.size() > 1 && cursor.size() <= kMaxCursorSize ? bytes_of(std::string_view(cursor).substr(1)) : std::nullopt;
+
+        if (!bytes || bytes->size() < 12 + 16)
+        {
+            return std::nullopt;
+        }
+
+        std::string aad = game_id + "\n" + prefix;
+        std::size_t size = bytes->size() - 12 - 16;
+        std::string path(size, '\0');
+        int written = 0;
+        EVP_CIPHER_CTX *context = EVP_CIPHER_CTX_new();
+        auto data = reinterpret_cast<const unsigned char *>(bytes->data());
+
+        EVP_DecryptInit_ex(context, EVP_aes_256_gcm(), nullptr, reinterpret_cast<const unsigned char *>(key.data()), data);
+        EVP_DecryptUpdate(context, nullptr, &written, reinterpret_cast<const unsigned char *>(aad.data()), static_cast<int>(aad.size()));
+        EVP_DecryptUpdate(context, reinterpret_cast<unsigned char *>(path.data()), &written, data + 12, static_cast<int>(size));
+        EVP_CIPHER_CTX_ctrl(context, EVP_CTRL_GCM_SET_TAG, 16, const_cast<unsigned char *>(data + 12 + size));
+        bool good = EVP_DecryptFinal_ex(context, reinterpret_cast<unsigned char *>(path.data()) + written, &written) == 1;
+        EVP_CIPHER_CTX_free(context);
+
+        return good && ansekai::realtime::valid_path(path) ? std::optional(path) : std::nullopt;
+    }
+
     // Everything that the player can read at and under a path, one page of it
-    // The cursor is the last path the player can read: one of a path it can't read would name it, and a page of one would name them all
-    json read_page(const std::string &game_id, const Rules &rules, const std::string &prefix, const std::string &after, int limit, bool signed_in)
+    // The cursor is the last path the player can read: one of a path it can't read would name it, and a page of one would name them all.
+    // A query reads a batch of paths whatever the limit, and a page looks through a bounded number of them: past it the cursor is sealed
+    json read_page(const GameAccess &access, const Rules &rules, const std::string &prefix, const std::string &after, int limit, bool signed_in)
     {
         json entries = json::array();
-        std::string cursor = after;
-        std::string last_read;
+        std::string cursor = after; // The last path looked at
         bool more = true;
         int scanned = 0;
 
         while (more && static_cast<int>(entries.size()) < limit && scanned < kMaxScanned)
         {
-            auto nodes = ansekai::realtime::list_nodes(ansekai::db::thread_connection(), game_id, prefix, cursor, limit + 1);
+            auto nodes = ansekai::realtime::list_nodes(ansekai::db::thread_connection(), access.game_id, prefix, cursor, kScanBatch + 1);
 
-            more = static_cast<int>(nodes.size()) > limit;
+            more = static_cast<int>(nodes.size()) > kScanBatch;
 
             if (more)
             {
-                nodes.resize(limit);
+                nodes.resize(kScanBatch);
             }
 
             for (std::size_t index = 0; index < nodes.size(); index++)
             {
                 const Node &node = nodes[index];
 
-                if (Access access = rules.access_of(node.path); can_read(access, signed_in))
-                {
-                    entries.push_back(node_json(node, access));
-                    last_read = node.path;
+                cursor = node.path;
+                scanned += 1;
 
-                    // A full page with nodes after it in this batch: there is more, from this one on
+                if (Access node_access = rules.access_of(node.path); can_read(node_access, signed_in))
+                {
+                    entries.push_back(node_json(node, node_access));
+
+                    // A full page with paths after it in this batch: there is more, from this one on
                     if (static_cast<int>(entries.size()) == limit)
                     {
                         more = more || index + 1 < nodes.size();
@@ -263,14 +374,23 @@ namespace
                     }
                 }
             }
-
-            scanned += static_cast<int>(nodes.size());
-            cursor = nodes.empty() ? cursor : nodes.back().path;
         }
 
         json page = {{"entries", entries}};
 
-        page["next"] = more && !last_read.empty() ? json(last_read) : json(nullptr);
+        // A full page ends on a path the player reads, one cut by the bound may end on one it doesn't
+        if (!more)
+        {
+            page["next"] = nullptr;
+        }
+        else if (static_cast<int>(entries.size()) == limit)
+        {
+            page["next"] = cursor;
+        }
+        else
+        {
+            page["next"] = seal_cursor(cursor_key(access), access.game_id, prefix, cursor);
+        }
 
         return page;
     }
@@ -313,7 +433,7 @@ namespace
         }
 
         int64_t revision = ansekai::realtime::current_revision(database, access.game_id);
-        json page = read_page(access.game_id, rules, path, "", kMaxPage, signed_in);
+        json page = read_page(access, rules, path, "", kMaxPage, signed_in);
 
         page["revision"] = revision;
 
@@ -353,6 +473,19 @@ namespace
             std::string after = text_field(params, "after");
             auto limit = params.find("limit");
 
+            // A sealed cursor stopped on a path the player can't read, it opens only for this game and this prefix
+            if (after.starts_with('~'))
+            {
+                auto opened = open_cursor(cursor_key(access), access.game_id, path, after);
+
+                if (!opened || !valid_prefix(path))
+                {
+                    return error_response(400, "invalid_cursor");
+                }
+
+                after = *opened;
+            }
+
             if (!valid_prefix(path) || !valid_prefix(after))
             {
                 return error_response(400, "invalid_path");
@@ -365,7 +498,7 @@ namespace
 
             int size = limit == params.end() ? kDefaultPage : static_cast<int>(std::min<int64_t>(limit->get<int64_t>(), kMaxPage));
 
-            return {.body = read_page(access.game_id, rules, path, after, size, signed_in).dump()};
+            return {.body = read_page(access, rules, path, after, size, signed_in).dump()};
         }
 
         std::string path = text_field(params, "path");
@@ -676,7 +809,7 @@ Response ansekai::realtime::server_call(const GameAccess &access, std::string_vi
 
         open.default_access = Access::Shared;
 
-        return {.body = read_page(access.game_id, open, path, "", kMaxPage, true).dump()};
+        return {.body = read_page(access, open, path, "", kMaxPage, true).dump()};
     }
 
     if (!valid_path(path))

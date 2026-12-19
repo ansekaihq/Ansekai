@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.14.5
+
+- Security: a page of the realtime database reads paths in batches of 200 whatever its limit and looks through 2000 at most, past them it gives a sealed cursor that goes on from where it stopped without naming the hidden path; a limit of one made one query of each hidden path, a single call could make a hundred thousand.
+- Security: a sign up hashes the password for a taken address too, it answered in milliseconds against the moment the hash takes and its time told that the address has an account.
+
 ## 1.14.4
 
 - Security: a plugin has at most 64 jobs, and the jobs and hooks of each game are a lane of their threads that takes at most a quarter of the queue; thousands of jobs of one game pushed the hooks of the sign ins of others out.

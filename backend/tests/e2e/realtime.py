@@ -137,6 +137,23 @@ def test_realtime():
             break
 
     check("events/winter" not in seen and "events/summer/bonus" in seen, f"pages of one never name a server path, got {seen}")
+
+    # A page reads paths in batches whatever its limit and looks through 2000 at most: past them the cursor is sealed, it goes on without naming
+    # the hidden path it stopped on. A limit of one made a query of each path, a hundred thousand hidden paths a hundred thousand queries
+    sql(DATABASE, f"INSERT INTO realtime_nodes (game_id, path, value, version) SELECT '{game_id}', 'events/winter/h' || lpad(n::text, 4, '0'), '1', 1 "
+                  f"FROM generate_series(1, 2500) n; INSERT INTO realtime_nodes (game_id, path, value, version) VALUES ('{game_id}', 'events/zz', '1', 1)")
+    started = time.time()
+    status, body = live("list", {"path": "events", "limit": 1, "after": "events/summer/bonus"}, player)
+    spent = time.time() - started
+    sealed = body.get("next") or ""
+    check(status == 200 and body["entries"] == [] and sealed.startswith("~") and "winter" not in sealed, f"a page cut by the bound gives a sealed cursor, got {status} {body}")
+    check(spent < 1, f"and it stays short, took {spent:.2f} seconds")
+    status, body = live("list", {"path": "events", "limit": 1, "after": sealed}, player)
+    check(status == 200 and [entry["path"] for entry in body["entries"]] == ["events/zz"], f"the sealed cursor goes on from where it stopped, got {status} {body}")
+    check(live("list", {"path": "events/winter", "limit": 1, "after": sealed}, player)[1].get("error") == "invalid_cursor", "a sealed cursor is of its prefix")
+    check(live("list", {"path": "events", "limit": 1, "after": sealed[:-2] + ("00" if not sealed.endswith("00") else "11")}, player)[1].get("error") == "invalid_cursor",
+          "and of nobody else")
+    sql(DATABASE, f"DELETE FROM realtime_nodes WHERE game_id = '{game_id}' AND (path LIKE 'events/winter/h%' OR path = 'events/zz')")
     check([entry["path"] for entry in live("list", {"path": "events"}, player)[1]["entries"]] == ["events/summer/active", "events/summer/bonus"], "players see theirs")
     check(live("set", {"path": "rooms/1", "value": 1})[1]["error"] == "not_signed_in", "shared needs a player")
     check(live("set", {"path": "rooms/1", "value": {"open": True}}, player)[0] == 200, "players write shared paths")

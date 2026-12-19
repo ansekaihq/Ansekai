@@ -94,6 +94,15 @@ def test_accounts():
     status, _, text = call("POST", "/api/auth/register", {"email": email, "password": password, "acceptTerms": True})
     check(status == 202 and "code" in json.loads(text), f"email is unique and the answer tells nothing, got {status} {text}")
     check(mail_to(email, "account_exists") is not None, "the owner reads that the email has an account")
+    # Nor does its time: the hash of the password runs on both ways, a taken address answered at once
+    def timed(address):
+        started = time.time()
+        call("POST", "/api/auth/register", {"email": address, "password": password, "acceptTerms": True})
+        return time.time() - started
+
+    free = min(timed(f"timing.{index}@example.com") for index in range(2))
+    taken = min(timed(email) for _ in range(2))  # Five codes of one purpose in 15 minutes, the test takes one more later
+    check(taken > free * 0.5, f"a taken email takes as long as a free one, {taken * 1000:.0f} ms against {free * 1000:.0f} ms")
     status, _, text = call("POST", "/api/auth/register", {"email": "terms@example.com", "password": password})
     check(status == 400 and json.loads(text)["error"] == "terms_required", "no account without the terms accepted")
     check(call("POST", "/api/auth/register", {"email": "terms@example.com", "password": password, "acceptTerms": "yes"})[0] == 400, "only a ticked box counts")
