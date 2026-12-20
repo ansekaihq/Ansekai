@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ansekai VERSION 1.14.5 LANGUAGES CXX)
+project(ansekai VERSION 1.15.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 

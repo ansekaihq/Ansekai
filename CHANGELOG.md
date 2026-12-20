@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.15.0
 
+- The SDK page of the panel and the Unity page of the docs install the package of 1.3.0.
 - Docs: the pages Worlds and Synced objects tell how a level is exported from Unity, Godot or an engine of your own, how a template opens its rooms with it, what `ansekai.room.world` can do, how AnsekaiSync syncs an object with no code, what the room checks and how the code of a room hears a cheat. Physics has `world:castShape`, Rooms the world of a template and the `cheat` handler, and the pages of the Unity, Godot and native SDKs point to both.
 - Landing: Physics says that a room checks every move of a synced player against the walls of a level exported from Unity or Godot.
 
