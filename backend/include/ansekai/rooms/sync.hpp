@@ -21,6 +21,12 @@ namespace ansekai::rooms
     inline constexpr int kMaxObjects = 256;          // Of a room, the system of its world has room for these
     inline constexpr int kMovesInStep = 8;           // Of one object in one step, a flood waits for the next one
     inline constexpr std::size_t kMaxSnapshotSize = 1000; // Fits a datagram of WebTransport
+    inline constexpr float kTouchMargin = 0.1f;         // A body of a player this close to an object of the world touches it
+    inline constexpr double kHoldSeconds = 1.0;         // A player holds an object of the world this long after its last touch
+    inline constexpr double kTakeAfter = 0.25;          // Another player takes it when the holder didn't touch it this long
+    inline constexpr float kTakeBelow = 2.0f;           // And it goes slower than this, in meters a second
+    inline constexpr float kHeldSpeed = 30;             // A held object goes this fast at most, a ball thrown at a goal is fast but no jump
+    inline constexpr double kSettled = 0.2;             // A door that stood still for the round trip of a player and this long is a wall to it
 
     // A move of an object of a player, from the binary packet 0x85
     struct Move
@@ -51,6 +57,7 @@ namespace ansekai::rooms
         std::vector<std::pair<std::string, nlohmann::json>> owner_events; // To one player: corrections
         std::vector<nlohmann::json> spawned;                              // To everyone
         std::vector<uint32_t> despawned;
+        std::vector<nlohmann::json> authority; // To everyone: who holds an object of the world now
         std::vector<Report> reports;
     };
 
@@ -69,8 +76,12 @@ namespace ansekai::rooms
         // A move came, it waits for the next step
         void move(const std::string &player, const Move &move);
 
-        // Check the moves that came against the world, with the clock of the room and the round trips of the players
-        SyncOutput step(const worlds::RoomWorld *world, double now, const std::map<std::string, double> &pings);
+        // The objects of the world that move become objects of the server, once when the room opens
+        void add_world(const worlds::RoomWorld &world);
+
+        // Check the moves that came against the world, with the clock of the room and the round trips of the players, then step the world by
+        // seconds: the objects of the players push, those of the server fall and roll
+        SyncOutput step(worlds::RoomWorld *world, double now, double seconds, const std::map<std::string, double> &pings);
 
         // The objects there are, for a player that just came
         std::vector<nlohmann::json> everything() const;
@@ -84,6 +95,9 @@ namespace ansekai::rooms
         // How much the moves of a player broke the rules lately, 0 to 1
         double suspicion(const std::string &player, double now) const;
 
+        // The player that holds an object of the world, empty while the server moves it or there is none of that key
+        std::string holder(const std::string &key) const;
+
         // Nothing to check or send: no objects, and the last one went long enough ago that every client knows, a full snapshot with nothing in it
         // tells a client that missed its despawn
         bool idle(double now) const;
@@ -92,7 +106,13 @@ namespace ansekai::rooms
         struct Object
         {
             uint32_t id = 0;
-            std::string owner;
+            std::string owner; // Empty for an object of the server
+            std::string key;   // Of an object of the world, the id its editor gave it
+            std::size_t index = 0; // Of an object of the world in the system of the room
+            bool server = false;
+            bool kinematic = false;   // An object of the world that only the code moves, like a door
+            double touched_at = 0;    // The last touch of its holder
+            double moved_at = 0;      // When it last moved, a door that just moved is no wall yet
             std::string prefab;
             nlohmann::json data;
             worlds::CastShape shape;
@@ -120,13 +140,18 @@ namespace ansekai::rooms
         };
 
         nlohmann::json spawned_json(const Object &object) const;
-        std::optional<Report> check(const Object &object, const Move &move, const worlds::RoomWorld *world, double rtt) const;
+        std::optional<Report> check(const Object &object, const Move &move, const worlds::RoomWorld *world, double rtt, double now) const;
+        std::vector<std::size_t> walls(double rtt, double now) const;
+        void give(Object &object, const std::string &player, double now, SyncOutput &output, worlds::RoomWorld &world);
+        void take_back(Object &object, SyncOutput &output, worlds::RoomWorld &world);
+        nlohmann::json authority_json(const Object &object) const;
         void blame(Report &report, double weight, double now);
 
         std::map<uint32_t, Object> objects_;
         std::map<std::string, Suspicion> suspicion_;
         std::vector<nlohmann::json> spawned_;
         std::vector<uint32_t> despawned_;
+        std::vector<uint32_t> released_; // Objects of the world whose holder left, the next step gives them back to the server
         uint32_t next_ = 1;
         double emptied_at_ = 0; // When the last object went
     };

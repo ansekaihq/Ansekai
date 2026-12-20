@@ -293,6 +293,7 @@ namespace
         ansekai::rooms::Sync sync;                  // Under the mutex: the answers of calls spawn into it, the job checks its moves
         std::set<std::string> sync_greet;           // Players that said hello and get every object with the next step, under the mutex
         Clock::time_point sync_full_at{};           // Every object goes to everyone now and then, a datagram that got lost doesn't stay lost
+        double sync_stepped_at = 0;                 // The world of the room moved on to this moment, under the mutex
         std::map<std::string, Clock::time_point> cheat_logged; // Only the job touches it: one line of the log a second for each player
         std::optional<double> kick_suspicion;                  // Of the template, a player with more is kicked
 
@@ -442,6 +443,13 @@ namespace
         ansekai::worlds::RoomWorld *room_world() override
         {
             return world.get();
+        }
+
+        std::string room_object_holder(const std::string &key) override
+        {
+            std::scoped_lock lock(mutex);
+
+            return sync.holder(key);
         }
 
         // The open channels of the players with the format each one asked for
@@ -605,7 +613,12 @@ namespace
                     return reports;
                 }
 
-                auto output = sync.step(world.get(), now, pings);
+                // The world steps with the sync, its time is what went by since the last one
+                double seconds = sync_stepped_at > 0 ? std::clamp(now - sync_stepped_at, 0.0, 0.25) : 0;
+
+                sync_stepped_at = now;
+
+                auto output = sync.step(world.get(), now, seconds, pings);
                 bool full = Clock::now() - sync_full_at >= kSyncFullEvery;
 
                 sync_full_at = full ? Clock::now() : sync_full_at;
@@ -629,6 +642,11 @@ namespace
                     for (uint32_t object : output.despawned)
                     {
                         sends.emplace_back(channel, event_bytes("sync.despawned", {{"object", object}}));
+                    }
+
+                    for (const json &held : output.authority)
+                    {
+                        sends.emplace_back(channel, event_bytes("sync.authority", held));
                     }
 
                     for (std::string &packet : sync.snapshot(player, now, full || greeted))
@@ -1256,6 +1274,11 @@ namespace
                 if (room->world_shapes)
                 {
                     room->world = std::make_unique<ansekai::worlds::RoomWorld>(room->world_shapes);
+
+                    // Its objects that move are objects of the server, every client hears of them when it says hello
+                    std::scoped_lock lock(room->mutex);
+
+                    room->sync.add_world(*room->world);
                 }
 
                 room->history = std::make_unique<ansekai::plugins::history::History>(room->rate);

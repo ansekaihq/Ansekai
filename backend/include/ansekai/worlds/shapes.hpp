@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace JPH
 {
@@ -42,6 +43,20 @@ namespace ansekai::worlds
 
     // Add the world to a system as still bodies on this object layer
     void add_bodies(JPH::PhysicsSystem &system, const Built &built, uint16_t layer);
+
+    // An object of the world that moves, as a room knows it
+    struct MovingObject
+    {
+        std::string key;
+        std::string name;
+        Motion motion = Motion::Dynamic;
+    };
+
+    // The objects of the world that move, in the order of the file
+    const std::vector<MovingObject> &moving_objects(const Built &built);
+
+    // Add them to a system on this object layer, awake: the ids of their bodies, in the order of the file, as Jolt writes a BodyID in 32 bits
+    std::vector<uint32_t> add_objects(JPH::PhysicsSystem &system, const Built &built, uint16_t layer);
 
     // Bytes the shapes of every world on this server take now
     int64_t total_memory();

@@ -35,6 +35,7 @@
  */
 using ansekai::worlds::Body;
 using ansekai::worlds::Built;
+using ansekai::worlds::Motion;
 using ansekai::worlds::ShapeType;
 using ansekai::worlds::World;
 using Made = std::expected<std::shared_ptr<const Built>, std::string>;
@@ -56,7 +57,20 @@ struct ansekai::worlds::Built
         float restitution = 0;
     };
 
+    // An object that moves: its shape is its own, every room makes a body of it
+    struct Object
+    {
+        JPH::Ref<JPH::Shape> shape;
+        JPH::Vec3 position = JPH::Vec3::sZero();
+        JPH::Quat rotation = JPH::Quat::sIdentity();
+        float mass = 1;
+        float friction = 0.6f;
+        float restitution = 0;
+    };
+
     std::vector<Part> parts;
+    std::vector<Object> objects;
+    std::vector<ansekai::worlds::MovingObject> moving; // The same objects, as a room knows them
     std::size_t bytes = 0;
 };
 
@@ -236,11 +250,32 @@ namespace
             }
         }
 
+        // An object keeps its own shape, around its own center, so it turns like the object in the editor
+        for (std::size_t index = 0; index < world.objects.size(); index++)
+        {
+            const auto &object = world.objects[index];
+            std::string what = std::format("objects[{}] ({})", index, object.key);
+            auto shape = convex_shape(object.body, world.data, what);
+
+            if (!shape)
+            {
+                return std::unexpected(shape.error());
+            }
+
+            built->objects.push_back({*shape, vec(object.body.position), quat(object.body.rotation), object.mass, object.body.friction, object.body.restitution});
+            built->moving.push_back({object.key, object.body.name, object.motion});
+        }
+
         JPH::Shape::VisitedShapes visited;
 
         for (const Built::Part &part : built->parts)
         {
             built->bytes += part.shape->GetStatsRecursive(visited).mSizeBytes;
+        }
+
+        for (const Built::Object &object : built->objects)
+        {
+            built->bytes += object.shape->GetStatsRecursive(visited).mSizeBytes;
         }
 
         if (built->bytes > ansekai::worlds::kMaxShapeMemory)
@@ -394,6 +429,45 @@ void ansekai::worlds::add_bodies(JPH::PhysicsSystem &system, const Built &built,
         settings.mRestitution = part.restitution;
         bodies.CreateAndAddBody(settings, JPH::EActivation::DontActivate);
     }
+}
+
+/**
+ * The objects of the world that move
+ */
+const std::vector<ansekai::worlds::MovingObject> &ansekai::worlds::moving_objects(const Built &built)
+{
+    return built.moving;
+}
+
+/**
+ * Add the objects that move to a system
+ */
+std::vector<uint32_t> ansekai::worlds::add_objects(JPH::PhysicsSystem &system, const Built &built, uint16_t layer)
+{
+    JPH::BodyInterface &bodies = system.GetBodyInterfaceNoLock();
+    std::vector<uint32_t> ids;
+
+    for (std::size_t index = 0; index < built.objects.size(); index++)
+    {
+        const Built::Object &object = built.objects[index];
+        bool kinematic = built.moving[index].motion == Motion::Kinematic;
+        JPH::BodyCreationSettings settings(object.shape, JPH::RVec3(object.position), object.rotation, kinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic,
+                                           layer);
+
+        settings.mFriction = object.friction;
+        settings.mRestitution = object.restitution;
+        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        settings.mMassPropertiesOverride.mMass = object.mass;
+
+        // A ball every player kicks moves fast, it must not go through a thin wall between two steps
+        settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
+
+        JPH::BodyID id = bodies.CreateAndAddBody(settings, JPH::EActivation::Activate);
+
+        ids.push_back(id.GetIndexAndSequenceNumber());
+    }
+
+    return ids;
 }
 
 /**

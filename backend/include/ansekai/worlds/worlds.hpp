@@ -17,6 +17,8 @@ namespace ansekai::worlds
 {
     inline constexpr std::size_t kMaxFileSize = 32 * 1024 * 1024;
     inline constexpr std::size_t kMaxBodies = 16384;
+    inline constexpr std::size_t kMaxObjects = 256; // Moving objects of a world, they count toward the synced objects of a room
+    inline constexpr std::size_t kMaxKeySize = 64;
     inline constexpr uint64_t kMaxTriangles = 2'000'000;
     inline constexpr std::size_t kMaxConvexPoints = 256;
     inline constexpr uint32_t kMaxHeightfieldSize = 2049;
@@ -61,10 +63,26 @@ namespace ansekai::worlds
         std::array<float, 3> scale{1, 1, 1}; // Heightfield: a step in x, y and z
     };
 
+    enum class Motion
+    {
+        Dynamic,  // Falls and gets pushed
+        Kinematic // Moves only where the code of the room sends it, like a door or a lift
+    };
+
+    // An object of the level that moves, the server moves it in the system of each room (part 2 of docs/worlds.md)
+    struct WorldObject
+    {
+        std::string key; // The id the editor gave it, a client finds its object by it
+        Body body;       // Its shape and where it starts, a box, sphere, capsule, cylinder or convex
+        Motion motion = Motion::Dynamic;
+        float mass = 1;
+    };
+
     // A file that passed every check
     struct World
     {
         std::vector<Body> bodies;
+        std::vector<WorldObject> objects;
         std::string data; // The binary part, the bodies name pieces of it
         nlohmann::json source = nlohmann::json::object();
         uint64_t triangles = 0;

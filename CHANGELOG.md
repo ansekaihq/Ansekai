@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Objects of the world, part 2 of docs/worlds.md: a world may have objects that move under `objects`, each with the `key` its editor gave it, dynamic like a ball or kinematic like a door. A room makes them as bodies of its own Jolt system and steps it, they reach every client in the snapshots and with `sync.spawned` and their key, and the objects of players are kinematic bodies in it that push them. The code of the room reaches one with `ansekai.room.world:object(key)`: `position`, `rotation`, `velocity`, `setPosition`, `setRotation`, `setVelocity`, `addImpulse`, `moveTo` for a door, and `owner`.
+- Sync: a player whose object touches a ball holds it, everyone hears `sync.authority`, and the moves of its client are checked with the shape of the ball; a second after the last touch the server moves it again from there. A closed door that stood still is a wall to a move, one that moved during the round trip of the player isn't yet; a ball and the bodies of other players never are.
+
 ## 1.15.0
 
 - The SDK page of the panel and the Unity page of the docs install the package of 1.3.0.

@@ -730,6 +730,161 @@ namespace
                                                 {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()}));
     }
 
+    // An object of the world that moves, a handle of the code keeps the room and the index of the object as its upvalues
+    std::size_t room_object_index(lua_State *state)
+    {
+        return static_cast<std::size_t>(lua_tointeger(state, lua_upvalueindex(2)));
+    }
+
+    JPH::Vec3 vec_of(const std::array<float, 3> &value)
+    {
+        return {value[0], value[1], value[2]};
+    }
+
+    // Rotations of the code are angles in radians around x, y and z, like those of its own worlds
+    std::array<float, 4> turn_of(JPH::Vec3 angles)
+    {
+        JPH::Quat turn = JPH::Quat::sEulerAngles(angles);
+
+        return {turn.GetX(), turn.GetY(), turn.GetZ(), turn.GetW()};
+    }
+
+    JPH::Vec3 angles_of(const std::array<float, 4> &rotation)
+    {
+        return JPH::Quat(rotation[0], rotation[1], rotation[2], rotation[3]).GetEulerAngles();
+    }
+
+    int room_object_position(lua_State *state)
+    {
+        push_vector(state, vec_of(room_world_of(state).state(room_object_index(state)).position));
+        return 1;
+    }
+
+    int room_object_rotation(lua_State *state)
+    {
+        push_vector(state, angles_of(room_world_of(state).state(room_object_index(state)).rotation));
+        return 1;
+    }
+
+    int room_object_velocity(lua_State *state)
+    {
+        push_vector(state, vec_of(room_world_of(state).state(room_object_index(state)).velocity));
+        return 1;
+    }
+
+    int room_object_set_position(lua_State *state)
+    {
+        auto &world = room_world_of(state);
+        std::size_t index = room_object_index(state);
+
+        world.place(index, array_of(read_vector(state, 2, "position")), world.state(index).rotation);
+        return 0;
+    }
+
+    int room_object_set_rotation(lua_State *state)
+    {
+        auto &world = room_world_of(state);
+        std::size_t index = room_object_index(state);
+
+        world.place(index, world.state(index).position, turn_of(read_vector(state, 2, "rotation")));
+        return 0;
+    }
+
+    int room_object_set_velocity(lua_State *state)
+    {
+        room_world_of(state).set_velocity(room_object_index(state), array_of(read_vector(state, 2, "velocity")));
+        return 0;
+    }
+
+    int room_object_add_impulse(lua_State *state)
+    {
+        room_world_of(state).add_impulse(room_object_index(state), array_of(read_vector(state, 2, "impulse")));
+        return 0;
+    }
+
+    // A kinematic object goes there in that time, turned to the rotation when one is given
+    int room_object_move_to(lua_State *state)
+    {
+        auto &world = room_world_of(state);
+        std::size_t index = room_object_index(state);
+        JPH::Vec3 position = read_vector(state, 2, "position");
+        double seconds = luaL_checknumber(state, 3);
+
+        if (!world.kinematic(index))
+        {
+            luaL_errorL(state, "moveTo moves a kinematic object, %s is dynamic", world.key(index).c_str());
+        }
+
+        if (!std::isfinite(seconds) || seconds < 0 || seconds > 3600)
+        {
+            luaL_errorL(state, "seconds must be 0 to 3600");
+        }
+
+        world.move_to(index, array_of(position), lua_isnoneornil(state, 4) ? world.state(index).rotation : turn_of(read_vector(state, 4, "rotation")), seconds);
+        return 0;
+    }
+
+    int room_object_key(lua_State *state)
+    {
+        lua_pushstring(state, room_world_of(state).key(room_object_index(state)).c_str());
+        return 1;
+    }
+
+    // The player that holds it now, nil while the server moves it
+    int room_object_owner(lua_State *state)
+    {
+        auto *room = static_cast<ansekai::plugins::RoomLink *>(lua_tolightuserdata(state, lua_upvalueindex(1)));
+        std::string holder = room->room_object_holder(room_world_of(state).key(room_object_index(state)));
+
+        if (holder.empty())
+        {
+            lua_pushnil(state);
+        }
+        else
+        {
+            lua_pushstring(state, holder.c_str());
+        }
+
+        return 1;
+    }
+
+    // ansekai.room.world:object(key), nil when the world has no object of that key
+    int room_world_object(lua_State *state)
+    {
+        auto &world = room_world_of(state);
+        auto index = world.find(luaL_checkstring(state, 2));
+
+        if (!index)
+        {
+            lua_pushnil(state);
+            return 1;
+        }
+
+        constexpr std::array<std::pair<const char *, lua_CFunction>, 10> kMethods = {{{"position", room_object_position},
+                                                                                     {"rotation", room_object_rotation},
+                                                                                     {"velocity", room_object_velocity},
+                                                                                     {"setPosition", room_object_set_position},
+                                                                                     {"setRotation", room_object_set_rotation},
+                                                                                     {"setVelocity", room_object_set_velocity},
+                                                                                     {"addImpulse", room_object_add_impulse},
+                                                                                     {"moveTo", room_object_move_to},
+                                                                                     {"key", room_object_key},
+                                                                                     {"owner", room_object_owner}}};
+
+        lua_createtable(state, 0, static_cast<int>(kMethods.size()));
+
+        for (const auto &[name, method] : kMethods)
+        {
+            lua_pushvalue(state, lua_upvalueindex(1));
+            lua_pushinteger(state, static_cast<int>(*index));
+            lua_pushcclosurek(state, method, name, 2, nullptr);
+            lua_setfield(state, -2, name);
+        }
+
+        lua_setreadonly(state, -1, 1);
+        return 1;
+    }
+
     // Move a shape from one place to another and get the first thing it hits, a player that walks through a wall would hit it on the way
     // A shape that starts inside something hits it at fraction 0, depth says how far it is in
     int cast_shape(lua_State *state)
@@ -1097,12 +1252,15 @@ void ansekai::plugins::physics::start()
  */
 void ansekai::plugins::physics::open_room_world(lua_State *state, RoomLink &room)
 {
-    lua_createtable(state, 0, 2);
+    lua_createtable(state, 0, 3);
     lua_pushlightuserdata(state, &room);
     lua_pushcclosurek(state, room_world_raycast, "raycast", 1, nullptr);
     lua_setfield(state, -2, "raycast");
     lua_pushlightuserdata(state, &room);
     lua_pushcclosurek(state, room_world_cast, "castShape", 1, nullptr);
     lua_setfield(state, -2, "castShape");
+    lua_pushlightuserdata(state, &room);
+    lua_pushcclosurek(state, room_world_object, "object", 1, nullptr);
+    lua_setfield(state, -2, "object");
     lua_setreadonly(state, -1, 1);
 }

@@ -302,3 +302,212 @@ end)
         return False
 
     check(logged("kicked", carol_id), "the log says why")
+
+
+def playground():
+    """A floor whose top is at y 0, a ball of the server that starts 3 m up at x 0, and a door at x 6 that the code of the room opens."""
+    return worlds.world_file_with_objects([
+        {"name": "Floor", "position": [0, -0.5, 0], "shape": {"type": "box", "halfExtents": [30, 0.5, 30]}},
+    ], [
+        {"key": "ball", "name": "Ball", "position": [0, 3, 0], "motion": "dynamic", "mass": 1, "friction": 0.5, "restitution": 0,
+         "shape": {"type": "sphere", "radius": 0.5}},
+        {"key": "door", "name": "Door", "position": [6, 1, 0], "motion": "kinematic", "shape": {"type": "box", "halfExtents": [0.25, 1, 1]}},
+    ])
+
+
+def test_world_objects():
+    """Objects of the server: a ball falls and rolls, the code kicks it and opens a door, a player that touches the ball holds it and is checked with
+    its shape, the server takes it back after the last touch, and a closed door is a wall while an open one is a way."""
+    owner = new_account("objects.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for objects of the server")
+    game_id = json.loads(create_game(owner, "Objects Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for objects")
+    session = json.loads(call("POST", "/api/players/register", {"email": "objects.alice@example.com", "password": "a good password"}, extra=key)[2])
+    alice_key = {**key, "Authorization": f"Bearer {session['token']}"}
+    alice_id = session["player"]["id"]
+    session = json.loads(call("POST", "/api/players/register", {"email": "objects.bob@example.com", "password": "a good password"}, extra=key)[2])
+    bob_key = {**key, "Authorization": f"Bearer {session['token']}"}
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    def read(path):
+        status, _, text = call("POST", "/api/realtime/get", {"path": path}, extra=key)
+        return json.loads(text)["node"]["value"] if status == 200 else None
+
+    # Objects need shapes that move, a mesh can't
+    mesh = worlds.world_file_with_objects([], [{"key": "rock", "position": [0, 0, 0], "shape": {"type": "mesh", "vertices": {"offset": 0, "count": 3},
+                                                                                             "indices": {"offset": 36, "count": 3}}}],
+                                          worlds.floats(0, 0, 0, 1, 0, 0, 0, 0, 1) + worlds.uints(0, 1, 2))
+    status, refused = worlds.upload_raw(owner, game_id, mesh, "Rocks")
+    check(status == 400 and "can't move" in refused.get("message", ""), f"a mesh can't move, got {status} {refused}")
+    twice = worlds.world_file_with_objects([], [{"key": "a", "position": [0, 0, 0], "shape": {"type": "sphere", "radius": 1}}] * 2)
+    status, refused = worlds.upload_raw(owner, game_id, twice, "Twice")
+    check(status == 400 and "key a is the key of another object" in refused.get("message", ""), f"a key is the key of one object, got {status} {refused}")
+
+    world = worlds.upload_world(owner, game_id, playground(), "Playground")["world"]
+    status, made = panel("templates/create", {"name": "playground", "tickRate": 32, "source": """
+ansekai.on("message", function(ctx, player, message)
+  local world = ansekai.room.world
+  local ball = world:object("ball")
+
+  if message.kind == "kick" then
+    ball:addImpulse(vector.create(4, 0, 0))
+  elseif message.kind == "open" then
+    world:object("door"):moveTo(vector.create(6, 3, 0), 0.4)
+  elseif message.kind == "close" then
+    world:object("door"):moveTo(vector.create(6, 1, 0), 0.4)
+  elseif message.kind == "reset" then
+    ball:setPosition(vector.create(0, 0.5, 0))
+    ball:setVelocity(vector.create(0, 0, 0))
+  elseif message.kind == "aside" then
+    ball:setPosition(vector.create(0, 0.5, -6))
+    ball:setVelocity(vector.create(0, 0, 0))
+  elseif message.kind == "who" then
+    ansekai.realtime.set("holder", ball:owner() or "nobody")
+  elseif message.kind == "look" then
+    local ok = pcall(function() ball:moveTo(vector.create(0, 0, 0), 1) end)
+    ansekai.realtime.set("look", { ball = ball:position().y, key = ball:key(), none = world:object("nothing") == nil, dynamicMoves = ok })
+  end
+end)
+"""})
+    template = made["id"]
+    check(panel("templates/save", {"templateId": template, "worldId": world["id"]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+          "a template with the playground")
+    room = panel("open", {"template": "playground"})[1]["id"]
+    status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=alice_key)
+    alice = Player(json.loads(text)["ticket"])
+    check(alice.call("hello")[0] == 200, "alice says hello")
+    status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=bob_key)
+    bob = Player(json.loads(text)["ticket"])
+    check(bob.call("hello")[0] == 200, "bob says hello")
+    alice.listen(1.6)
+
+    # Both objects of the world come with their keys, the ball falls onto the floor and stops there
+    spawned = {item.get("key"): item for item in alice.events_named("sync.spawned")}
+    check(set(spawned) == {"ball", "door"} and all(item["authority"] == "server" and item["owner"] == "" for item in spawned.values()),
+          f"the objects of the world with their keys, got {spawned}")
+    ball = spawned["ball"]["object"]
+    door = spawned["door"]["object"]
+    resting = alice.last_seen(ball)
+    check(resting is not None and abs(resting[1] - 0.5) < 0.05 and abs(resting[0]) < 0.05, f"the ball lies on the floor, got {resting}")
+
+    # The code of the room reads it, finds it by key and can't glide a dynamic one
+    check(alice.call("message", {"kind": "look"})[0] == 202, "a look")
+    alice.listen(0.4)
+    look = read("look")
+    check(look and abs(look["ball"] - 0.5) < 0.05 and look["key"] == "ball" and look["none"] is True and look["dynamicMoves"] is False,
+          f"the code sees the ball, got {look}")
+
+    # A kick from the code rolls it along x
+    check(alice.call("message", {"kind": "kick"})[0] == 202, "a kick")
+    alice.listen(0.6)
+    rolled = alice.last_seen(ball)
+    check(rolled is not None and rolled[0] > 0.8, f"the kick rolls the ball, got {rolled}")
+
+    # The door glides up in 0.4 seconds
+    check(alice.call("message", {"kind": "open"})[0] == 202, "open the door")
+    alice.listen(0.8)
+    opened = alice.last_seen(door)
+    check(opened is not None and abs(opened[1] - 3) < 0.05 and abs(opened[0] - 6) < 0.01, f"the door is open, got {opened}")
+    check(alice.call("message", {"kind": "close"})[0] == 202, "close the door")
+    alice.listen(1.0)
+
+    # The ball goes back to the middle, still, for the rest
+    check(alice.call("message", {"kind": "reset"})[0] == 202, "the ball goes back")
+    alice.listen(0.5)
+
+    # Alice walks her hero into the ball: a touch gives her the ball, everyone hears who holds it
+    status, reply = alice.call("sync.spawn", {"prefab": "Hero", "shape": {"kind": "capsule", "radius": 0.4, "height": 1, "center": [0, 0.9, 0]},
+                                              "maxSpeed": 8, "position": [-3, 0, 0]})
+    hero = reply.get("object")
+    check(status == 200 and hero, f"alice makes her hero, got {status} {reply}")
+    bob.listen(0.2)
+    clock = time.time()
+    frame = 0
+    epoch = 0
+    hero_at = -3.0
+
+    def tick(seconds=1 / 30):
+        nonlocal frame
+        frame += 1
+        alice.listen(seconds)
+        bob.listen(0.001)
+
+    def hero_to(x, speed=4.0):
+        """Walk the hero to x a frame at a time, it stops where a correction puts it."""
+        nonlocal hero_at, epoch
+
+        while abs(x - hero_at) > 0.001:
+            step = speed / 30
+            hero_at = x if abs(x - hero_at) <= step else hero_at + math.copysign(step, x - hero_at)
+            alice.move(hero, epoch, (hero_at, 0, 0), clock + frame / 30)
+            tick()
+
+            for correction in alice.events_named("sync.correction"):
+                if correction["object"] == hero and correction["epoch"] > epoch:
+                    epoch = correction["epoch"]
+                    hero_at = correction["position"][0]
+                    return
+
+    for _ in range(90):
+        if [item for item in alice.events_named("sync.authority") if item["object"] == ball]:
+            break
+        hero_to(hero_at + 0.2)
+
+    given = [item for item in alice.events_named("sync.authority") if item["object"] == ball]
+    check(given and given[0]["owner"] == alice_id and given[0]["epoch"] >= 1, f"a touch gives alice the ball, got {given}")
+    check([item for item in bob.events_named("sync.authority") if item["object"] == ball and item["owner"] == alice_id], "bob hears that alice holds it")
+    check(alice.call("message", {"kind": "who"})[0] == 202, "who holds it")
+    alice.listen(0.3)
+    check(read("holder") == alice_id, f"the code sees the holder, got {read('holder')}")
+
+    # She carries it a meter, her moves of the ball reach bob
+    ball_epoch = given[0]["epoch"]
+    ball_at = given[0]["position"][0]
+    start = ball_at
+
+    for _ in range(15):
+        ball_at += 1 / 15
+        hero_at += 1 / 15
+        alice.move(hero, epoch, (hero_at, 0, 0), clock + frame / 30)
+        alice.move(ball, ball_epoch, (ball_at, 0.5, 0), clock + frame / 30)
+        tick()
+
+    alice.move(ball, ball_epoch, (ball_at, 0.5, 0), clock + frame / 30)
+    tick(0.3)
+    carried = bob.last_seen(ball)
+    check(carried is not None and abs(carried[0] - ball_at) < 0.05 and ball_at > start + 0.9, f"bob sees the ball where alice carried it, got {carried} for {ball_at}")
+
+    # A throw through the closed door: the ball is checked with its own shape, the door stood still all along so it is a wall
+    while ball_at < 7.5:
+        ball_at += 0.6
+        alice.move(ball, ball_epoch, (ball_at, 0.5, 0), clock + frame / 30)
+        tick()
+
+    tick(0.3)
+    thrown = [item for item in alice.events_named("sync.correction") if item["object"] == ball]
+    check(thrown and thrown[-1]["position"][0] < 5.75, f"the ball comes back from the door, got {thrown}")
+
+    # Alice walks away, a second after her last touch the server has the ball again
+    hero_to(-2, speed=6)
+    tick(1.4)
+    back = [item for item in alice.events_named("sync.authority") if item["object"] == ball]
+    check(back and back[-1]["owner"] is None, f"the server takes the ball back, got {back}")
+
+    # Her hero walks into the closed door, a wall; the ball goes out of the way first
+    check(alice.call("message", {"kind": "aside"})[0] == 202, "the ball goes aside")
+    tick(0.4)
+    hero_to(8, speed=5)
+    stopped = [item for item in alice.events_named("sync.correction") if item["object"] == hero]
+    check(stopped and stopped[-1]["position"][0] < 5.75, f"the closed door stops the hero, got {stopped}")
+
+    # The door opens and settles up high, the hero walks under it
+    check(alice.call("message", {"kind": "open"})[0] == 202, "open the door again")
+    tick(1.2)
+    corrections = len(alice.events_named("sync.correction"))
+    hero_to(8, speed=5)
+    tick(0.3)
+    check(len(alice.events_named("sync.correction")) == corrections and hero_at > 7.9, f"the hero walks under the open door, at {hero_at}")

@@ -21,6 +21,28 @@ def world_file(bodies, data=b"", source=None, magic=b"AWLD", form=1, json_size=N
     return head + text + padding + data
 
 
+def world_file_with_objects(bodies, objects, data=b""):
+    """The file of a world with objects that move, part 2 of docs/worlds.md."""
+    text = json.dumps({"bodies": bodies, "objects": objects, "source": {"engine": "godot", "scene": "Test"}}).encode()
+    head = b"AWLD" + struct.pack("<II", 1, len(text))
+    padding = b"\0" * ((4 - (len(head) + len(text)) % 4) % 4)
+
+    return head + text + padding + data
+
+
+def upload_raw(cookie, game_id, file, name):
+    """An upload whose answer may be a refusal: the status and the JSON."""
+    ticket = json.loads(call("POST", "/api/worlds/ticket", {"gameId": game_id}, cookie=cookie)[2])["ticket"]
+    request = urllib.request.Request(f"{BASE}/api/worlds/upload?" + urllib.parse.urlencode({"name": name, "engine": "godot"}), data=file, method="POST",
+                                     headers={**PANEL, "X-Ansekai-Ticket": ticket, "Content-Type": "application/octet-stream"})
+
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read() or b"{}")
+
+
 def floats(*values):
     return struct.pack(f"<{len(values)}f", *values)
 

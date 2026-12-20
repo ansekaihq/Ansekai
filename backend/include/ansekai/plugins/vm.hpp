@@ -149,6 +149,12 @@ namespace ansekai::plugins
             return nullptr;
         }
 
+        // The player that holds an object of the world now, empty while the server moves it
+        virtual std::string room_object_holder(const std::string &key)
+        {
+            return "";
+        }
+
         // A room on another server than its game reaches the data of the game through the home of the game
         virtual bool remote() const
         {

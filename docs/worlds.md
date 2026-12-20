@@ -157,3 +157,61 @@ Every failed check adds to a **suspicion** of the player: a teleport 0.5, a wall
 | The template | `kickSuspicion`, between 0 and 1: a player that reaches it is kicked like with `room.kick`, nobody is kicked without it |
 
 What the check finds: walking through walls, standing inside them, speed and teleports. It doesn't find aim, seeing through walls while every position goes to everyone, flying where the developer didn't give a fall speed, or values the client keeps like health. Part 3 sends each player only what is near it.
+
+## Part 2: objects of the server
+
+Part 1 syncs what a player moves. Part 2 adds what the level moves: a ball every player kicks, a crate on a lift, a door the code of the room opens. These are placed in the scene, the same in every client, and no client decides where they are.
+
+### In the file
+
+A world names its moving objects next to its still bodies, under `objects`. Each one is an object with **AnsekaiSync** set to the authority **Server** in the scene:
+
+```json
+{ "key": "5f1c2a9e", "name": "Ball", "position": [0, 3, 0], "rotation": [0, 0, 0, 1], "motion": "dynamic",
+  "mass": 1.5, "friction": 0.4, "restitution": 0.6, "shape": { "type": "sphere", "radius": 0.5 } }
+```
+
+| Field | Means |
+| --- | --- |
+| `key` | The id the editor gave the object, the same in every build; a client finds its object by it |
+| `motion` | `dynamic` falls and gets pushed, `kinematic` moves only where the code of the room sends it, like a door or a lift |
+| `shape` | `box`, `sphere`, `capsule`, `cylinder` or `convex`; a mesh or a heightfield can't move |
+| `mass`, `friction`, `restitution` | Of a dynamic one |
+
+A world has at most 256 of them, they count toward the 256 objects of a room.
+
+### In a room
+
+The room makes them as bodies of its own Jolt system when it opens and steps that system every tick. The objects of players are kinematic bodies in the same system, moved to every place the room accepted, so a player that walks into a ball pushes it on the server. A snapshot carries the objects of the server like the others; a client that joins hears of each with `sync.spawned` and its `key`.
+
+The code of the room reaches them by key, `ansekai.room.world:object("Door")`:
+
+| Call | Does |
+| --- | --- |
+| `object:position()`, `rotation()`, `velocity()` | Where it is now |
+| `object:setPosition(v)`, `setRotation(v)`, `setVelocity(v)` | Puts it somewhere, sets its speed |
+| `object:addImpulse(v)` | Kicks a dynamic one |
+| `object:moveTo(position, seconds, rotation)` | Moves a kinematic one there in that time, it pushes what is in the way |
+| `object:owner()` | The player that holds it now, `nil` while the server does |
+
+### A player that pushes
+
+A ball drawn 100 ms behind the room reacts late to the player that runs into it. So a player that touches an object of the server gets it for that time: the room sends `sync.authority` with the owner and a new epoch, the client of that player moves it with its own physics and sends its moves, and the room checks them like the moves of any object of a player, walls and speed included. A second after the last touch, or when another player takes it while it is slow, it goes back to the server, which goes on from the last state it accepted, with its velocity.
+
+| Event | Holds |
+| --- | --- |
+| `sync.authority` | `object`, `owner` (`null` for the server), `epoch`, `position`, `rotation`, `velocity` |
+
+### Doors and lifts in the check
+
+A move is cast against the kinematic objects of the world too, like doors and lifts. A player sees a door a little in the past, so a door that moved in the last round trip of that player and 200 ms more is not a wall to it yet: a move through it goes without a report. A closed door that stood still all that time is a wall like any other. A ball, a crate and the bodies of other players are never walls.
+
+### Steps
+
+1. The file, the room system with dynamic and kinematic bodies, snapshots of them and the Luau calls.
+2. Touch: the handoff of authority and the check against moving bodies.
+3. The native SDK: `ANSEKAI_ROOM_SYNC_AUTHORITY`, an object it may move after a handoff.
+4. The panel draws the objects of a world in their own color.
+5. Unity: Export Scene writes the objects of the server, AnsekaiSync gets its authority and its key.
+6. Godot: the same.
+7. The docs.

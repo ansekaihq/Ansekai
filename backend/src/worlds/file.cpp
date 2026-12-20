@@ -1,9 +1,12 @@
 #include "ansekai/worlds/worlds.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <format>
 #include <optional>
+#include <set>
 
 /**
  * Usings
@@ -11,7 +14,9 @@
 using ansekai::worlds::Body;
 using ansekai::worlds::Part;
 using ansekai::worlds::ShapeType;
+using ansekai::worlds::Motion;
 using ansekai::worlds::World;
+using ansekai::worlds::WorldObject;
 using json = nlohmann::json;
 
 /**
@@ -365,6 +370,67 @@ namespace
         return body;
     }
 
+    // An object that moves: the shape and the place of a body, its key, how it moves and its mass
+    std::expected<WorldObject, std::string> read_object(const json &item, std::size_t index, const std::string &data, std::set<std::string> &keys)
+    {
+        uint64_t triangles = 0;
+        std::string what = std::format("objects[{}]", index);
+        auto body = read_body(item, index, data, triangles);
+
+        if (!body)
+        {
+            // The checks of a body name it by its list, this one is another
+            std::string error = body.error();
+
+            return std::unexpected(error.starts_with("bodies[") ? "objects" + error.substr(6) : error);
+        }
+
+        if (body->type == ShapeType::Mesh || body->type == ShapeType::Heightfield)
+        {
+            return std::unexpected(what + ": a mesh or a heightfield can't move, give it a box, sphere, capsule, cylinder or convex shape");
+        }
+
+        WorldObject object;
+        auto key = item.find("key");
+
+        object.body = std::move(*body);
+
+        if (key == item.end() || !key->is_string() || key->get<std::string>().empty() || key->get<std::string>().size() > ansekai::worlds::kMaxKeySize ||
+            !std::ranges::all_of(key->get<std::string>(), [](char letter) { return std::isalnum(static_cast<unsigned char>(letter)) || letter == '-' || letter == '_'; }))
+        {
+            return std::unexpected(std::format("{}: key must be 1 to {} letters, digits, - and _", what, ansekai::worlds::kMaxKeySize));
+        }
+
+        object.key = key->get<std::string>();
+
+        if (!keys.insert(object.key).second)
+        {
+            return std::unexpected(std::format("{}: key {} is the key of another object", what, object.key));
+        }
+
+        if (auto motion = item.find("motion"); motion != item.end())
+        {
+            if (!motion->is_string() || (*motion != "dynamic" && *motion != "kinematic"))
+            {
+                return std::unexpected(what + ": motion must be dynamic or kinematic");
+            }
+
+            object.motion = *motion == "kinematic" ? Motion::Kinematic : Motion::Dynamic;
+        }
+
+        if (auto mass = item.find("mass"); mass != item.end())
+        {
+            if (!mass->is_number() || !std::isfinite(mass->get<double>()) || mass->get<double>() < 0.01 || mass->get<double>() > 100000)
+            {
+                return std::unexpected(what + ": mass must be 0.01 to 100000 kilograms");
+            }
+
+            object.mass = mass->get<float>();
+        }
+
+        return object;
+    }
+
     void put_u32(std::string &bytes, uint32_t value)
     {
         bytes.append(reinterpret_cast<const char *>(&value), sizeof(value));
@@ -373,6 +439,47 @@ namespace
     json part_json(const Part &part)
     {
         return {{"offset", part.offset}, {"count", part.count}};
+    }
+
+    json body_json(const Body &body)
+    {
+        json shape = {{"type", type_name(body.type)}};
+
+        switch (body.type)
+        {
+        case ShapeType::Box:
+            shape["halfExtents"] = body.half_extents;
+            break;
+        case ShapeType::Sphere:
+            shape["radius"] = body.radius;
+            break;
+        case ShapeType::Capsule:
+        case ShapeType::Cylinder:
+            shape["radius"] = body.radius;
+            shape["halfHeight"] = body.half_height;
+            break;
+        case ShapeType::Convex:
+            shape["points"] = part_json(body.points);
+            break;
+        case ShapeType::Mesh:
+            shape["vertices"] = part_json(body.vertices);
+            shape["indices"] = part_json(body.indices);
+            break;
+        case ShapeType::Heightfield:
+            shape["samples"] = part_json(body.samples);
+            shape["size"] = body.size;
+            shape["scale"] = body.scale;
+            break;
+        }
+
+        json item = {{"position", body.position}, {"rotation", body.rotation}, {"friction", body.friction}, {"restitution", body.restitution}, {"shape", shape}};
+
+        if (!body.name.empty())
+        {
+            item["name"] = body.name;
+        }
+
+        return item;
     }
 } // namespace
 
@@ -438,6 +545,29 @@ std::expected<World, std::string> ansekai::worlds::parse(std::string_view file)
         world.bodies.push_back(std::move(*body));
     }
 
+    // The objects that move, a world of part 1 has none
+    if (auto objects = document.find("objects"); objects != document.end())
+    {
+        if (!objects->is_array() || objects->size() > kMaxObjects)
+        {
+            return std::unexpected(std::format("objects must be a list of {} at most", kMaxObjects));
+        }
+
+        std::set<std::string> keys;
+
+        for (std::size_t index = 0; index < objects->size(); index++)
+        {
+            auto object = read_object((*objects)[index], index, world.data, keys);
+
+            if (!object)
+            {
+                return std::unexpected(object.error());
+            }
+
+            world.objects.push_back(std::move(*object));
+        }
+    }
+
     // Where it came from, only for the panel to show
     if (auto source = document.find("source"); source != document.end() && source->is_object())
     {
@@ -459,49 +589,31 @@ std::expected<World, std::string> ansekai::worlds::parse(std::string_view file)
 std::string ansekai::worlds::write(const World &world)
 {
     json bodies = json::array();
+    json objects = json::array();
 
     for (const Body &body : world.bodies)
     {
-        json shape = {{"type", type_name(body.type)}};
-
-        switch (body.type)
-        {
-        case ShapeType::Box:
-            shape["halfExtents"] = body.half_extents;
-            break;
-        case ShapeType::Sphere:
-            shape["radius"] = body.radius;
-            break;
-        case ShapeType::Capsule:
-        case ShapeType::Cylinder:
-            shape["radius"] = body.radius;
-            shape["halfHeight"] = body.half_height;
-            break;
-        case ShapeType::Convex:
-            shape["points"] = part_json(body.points);
-            break;
-        case ShapeType::Mesh:
-            shape["vertices"] = part_json(body.vertices);
-            shape["indices"] = part_json(body.indices);
-            break;
-        case ShapeType::Heightfield:
-            shape["samples"] = part_json(body.samples);
-            shape["size"] = body.size;
-            shape["scale"] = body.scale;
-            break;
-        }
-
-        json item = {{"position", body.position}, {"rotation", body.rotation}, {"friction", body.friction}, {"restitution", body.restitution}, {"shape", shape}};
-
-        if (!body.name.empty())
-        {
-            item["name"] = body.name;
-        }
-
-        bodies.push_back(item);
+        bodies.push_back(body_json(body));
     }
 
-    std::string text = json{{"bodies", bodies}, {"source", world.source}}.dump();
+    for (const WorldObject &object : world.objects)
+    {
+        json item = body_json(object.body);
+
+        item["key"] = object.key;
+        item["motion"] = object.motion == Motion::Kinematic ? "kinematic" : "dynamic";
+        item["mass"] = object.mass;
+        objects.push_back(item);
+    }
+
+    json document = {{"bodies", bodies}, {"source", world.source}};
+
+    if (!objects.empty())
+    {
+        document["objects"] = objects;
+    }
+
+    std::string text = document.dump();
     std::string file(kMagic);
 
     put_u32(file, kFormat);
