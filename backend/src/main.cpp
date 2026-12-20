@@ -46,6 +46,7 @@
 #include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/webtransport/server.hpp"
+#include "ansekai/worlds/worlds.hpp"
 
 #include <curl/curl.h>
 
@@ -209,6 +210,7 @@ int main()
         ansekai::plugins::add_routes(server.router());
         ansekai::loops::add_routes(server.router());
         ansekai::rooms::add_routes(server.router(), config, sessions);
+        ansekai::worlds::add_routes(server.router());
 
         // A socket with a ticket belongs to a room, the rest to the modules of a game
         server.set_sockets({[](const ansekai::http::Request &request, std::string &game_id)

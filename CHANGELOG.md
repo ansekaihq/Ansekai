@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Worlds, part 1 of docs/worlds.md: a game keeps the still collision of its levels as worlds with versions, in one checked file of boxes, spheres, capsules, cylinders, convex hulls, meshes and heightfields. An exporter gets a ticket from `/api/worlds/ticket` that opens only the upload of a world of that game on its home, a deploy key that writes may get one. A world from an engine is locked, one of the panel is edited there; the last version to use a file sends it to the trash of the files.
+- Worlds: a server makes the Jolt shapes of a version once and shares them with every room that opens with it, outside of the memory of a room; the primitives of a material are one compound and its meshes one mesh, so a scene of thousands of colliders is a few bodies. An upload builds them once, a file Jolt can't make shapes of is refused there.
+- Physics: `world:castShape(shape, from, to)` moves a box, sphere or capsule through a world of Jolt and gives its first hit with the point, the normal, the fraction of the way and how deep a shape that starts inside something is.
+
 ## 1.14.5
 
 - Security: a page of the realtime database reads paths in batches of 200 whatever its limit and looks through 2000 at most, past them it gives a sealed cursor that goes on from where it stopped without naming the hidden path; a limit of one made one query of each hidden path, a single call could make a hundred thousand.

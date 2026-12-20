@@ -26,6 +26,9 @@ namespace ansekai::plugins::physics
         std::string game; // Whose machine it is, its 2D worlds count for that game
     };
 
+    // Set up Jolt once for the process, its memory goes through allocate()
+    void start();
+
     // Push the ansekai.physics table of Jolt, every world it makes counts against the host
     void open(lua_State *state, Host &host);
 

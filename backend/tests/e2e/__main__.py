@@ -43,6 +43,7 @@ import rooms
 import server_code
 import soak
 import storage
+import worlds
 import stress
 import usage
 import website
@@ -148,6 +149,7 @@ PLAN = [
     Step(alerts, alerts.test_watchdog),
     Step(operations, operations.test_operations, needs="admin"),
     Step(security, security.test_second_factor, needs="admin"),
+    Step(worlds, worlds.test_worlds),
     Step(security, security.test_account_steps),
     Step(security, security.test_email_move_ends_sessions),
     Step(security, security.test_hash_fairness, needs="admin"),

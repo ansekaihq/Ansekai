@@ -49,19 +49,22 @@ namespace
     };
 
     // Every request a key can make, the rest of the panel stays for a signed in owner
-    constexpr std::array<Route, 21> kRoutes = {{
+    constexpr std::array<Route, 26> kRoutes = {{
         {"GET", "/api/game/plugins", "read"},
         {"GET", "/api/game/plugin", "read"},
         {"GET", "/api/game/loops", "read"},
         {"GET", "/api/game/loop", "read"},
         {"GET", "/api/game/rooms", "read"},
         {"GET", "/api/game/room-template", "read"},
+        {"GET", "/api/game/worlds", "read"},
+        {"GET", "/api/game/world", "read"},
         {"POST", "/api/game/plugins/create", "write"},
         {"POST", "/api/game/plugins/save", "write"},
         {"POST", "/api/game/loops/create", "write"},
         {"POST", "/api/game/loops/save", "write"},
         {"POST", "/api/game/rooms/templates/create", "write"},
         {"POST", "/api/game/rooms/templates/save", "write"},
+        {"POST", "/api/worlds/ticket", "write"}, // The exporters of Unity and Godot, the ticket opens only the upload of a world
         {"POST", "/api/game/plugins/publish", "publish"},
         {"POST", "/api/game/plugins/rollback", "publish"},
         {"POST", "/api/game/loops/publish", "publish"},
@@ -71,6 +74,7 @@ namespace
         {"POST", "/api/game/plugins/delete", "delete"},
         {"POST", "/api/game/loops/delete", "delete"},
         {"POST", "/api/game/rooms/templates/delete", "delete"},
+        {"POST", "/api/game/worlds/delete", "delete"},
     }};
 
     bool is_uuid(std::string_view text)

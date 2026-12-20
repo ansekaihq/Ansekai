@@ -1,0 +1,42 @@
+#pragma once
+
+#include "ansekai/worlds/worlds.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <string>
+
+namespace JPH
+{
+    class PhysicsSystem;
+} // namespace JPH
+
+// The Jolt shapes of a world: made once on a server, shared by every room that opens with it (docs/worlds.md)
+namespace ansekai::worlds
+{
+    inline constexpr std::size_t kMaxShapeMemory = 512ull * 1024 * 1024; // What the shapes of one version may take, more is refused at the upload
+    inline constexpr std::size_t kKeptBuilt = 8;                         // Versions kept made while no room holds them
+
+    // The shapes of a version, Jolt never changes a shape once it is made, so rooms on many threads read them at once
+    struct Built;
+
+    // Make the shapes of a checked world, the error says why Jolt can't, like a convex hull of points on one plane
+    std::expected<std::shared_ptr<const Built>, std::string> build(const World &world);
+
+    // The shapes of a version of a game on this server: made from its file once while something holds them or they were used lately
+    std::expected<std::shared_ptr<const Built>, std::string> shared(const std::string &game_id, const std::string &hash);
+
+    // Bytes the shapes take
+    std::size_t memory(const Built &built);
+
+    // Bodies that adding the world to a system makes
+    std::size_t body_count(const Built &built);
+
+    // Add the world to a system as still bodies on this object layer
+    void add_bodies(JPH::PhysicsSystem &system, const Built &built, uint16_t layer);
+
+    // Bytes the shapes of every world on this server take now
+    int64_t total_memory();
+} // namespace ansekai::worlds

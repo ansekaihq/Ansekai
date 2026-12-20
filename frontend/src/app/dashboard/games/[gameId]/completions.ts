@@ -43,7 +43,7 @@ const physicsMembers: Completion[] = [
     "world",
     "world({ maxBodies = ${64} })",
     "(options?)",
-    "A world of Jolt Physics. Options: gravity (vector, -9.81 down), maxBodies (1024, 4096 at most). A world has addBox, addSphere, addCapsule, step, raycast, contacts, body and bodyCount, a body has position, rotation, velocity, setPosition, setVelocity, addForce, addImpulse, moveTo and remove. Its memory counts against the loop.",
+    "A world of Jolt Physics. Options: gravity (vector, -9.81 down), maxBodies (1024, 4096 at most). A world has addBox, addSphere, addCapsule, step, raycast, castShape (a box, sphere or capsule moved from one place to another, its first hit with depth), contacts, body and bodyCount, a body has position, rotation, velocity, setPosition, setVelocity, addForce, addImpulse, moveTo and remove. Its memory counts against the loop.",
   ),
 ];
 

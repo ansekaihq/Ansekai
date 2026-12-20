@@ -6,7 +6,8 @@
 #include <optional>
 
 // Deploy keys: a team gives one to a tool like the CLI, it reaches the code of one game and only what its scopes allow
-// read lists and reads plugins, room templates and loops, write makes and saves them, publish puts a version live or back, delete deletes them
+// read lists and reads plugins, room templates, loops and worlds, write makes and saves them and uploads a world, publish puts a version live or back,
+// delete deletes them
 namespace ansekai::auth
 {
     // The owner of the game of the key in the Authorization header, when this request is one the key may make

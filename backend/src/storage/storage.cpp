@@ -668,6 +668,59 @@ std::optional<std::string> ansekai::storage::read_bytes(const File &file)
 }
 
 /**
+ * Keep bytes under a name of their own
+ */
+bool ansekai::storage::put_object(const std::string &object, std::string bytes)
+{
+    tsunagi::Loop &loop = thread_loop();
+    auto written = wait_for<kura::ObjectInfo>(loop, [&](kura::Callback<kura::ObjectInfo> done)
+    {
+        store().put_bytes(loop, kBucket, object, std::move(bytes), {}, std::move(done));
+    });
+
+    if (!written)
+    {
+        std::cerr << "storing " << object << " failed: " << kura::describe(written.error()) << std::endl;
+    }
+
+    return written.has_value();
+}
+
+/**
+ * Read bytes kept under a name
+ */
+std::optional<std::string> ansekai::storage::get_object(const std::string &object, uint64_t max_size)
+{
+    tsunagi::Loop &loop = thread_loop();
+    auto reader = store().get(loop, kBucket, object);
+
+    if (!reader || reader->remaining() > max_size)
+    {
+        return std::nullopt;
+    }
+
+    std::string bytes(static_cast<std::size_t>(reader->remaining()), '\0');
+    std::size_t filled = 0;
+
+    while (filled < bytes.size())
+    {
+        auto count = wait_for<std::size_t>(loop, [&](kura::Callback<std::size_t> done)
+        {
+            reader->read(std::span<char>(bytes.data() + filled, bytes.size() - filled), std::move(done));
+        });
+
+        if (!count || *count == 0)
+        {
+            return std::nullopt;
+        }
+
+        filled += *count;
+    }
+
+    return bytes;
+}
+
+/**
  * Remove the bytes that are due and shrink the store now and then
  */
 void ansekai::storage::sweep(Database &database)

@@ -1,0 +1,207 @@
+"""Worlds: the file of a world checked to its last number, a ticket that opens only its upload, versions, and the bytes they leave behind."""
+
+import json
+import math
+import socket
+import struct
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from harness import *  # noqa: F401,F403
+
+
+def world_file(bodies, data=b"", source=None, magic=b"AWLD", form=1, json_size=None):
+    """The file of a world like the exporters write it: a head, the JSON of the bodies and the binary data after it."""
+    text = json.dumps({"bodies": bodies, "source": source or {"engine": "unity", "scene": "Test"}}).encode()
+    head = magic + struct.pack("<II", form, len(text) if json_size is None else json_size)
+    padding = b"\0" * ((4 - (len(head) + len(text)) % 4) % 4)
+
+    return head + text + padding + data
+
+
+def floats(*values):
+    return struct.pack(f"<{len(values)}f", *values)
+
+
+def uints(*values):
+    return struct.pack(f"<{len(values)}I", *values)
+
+
+def every_shape():
+    """A body of each of the seven shapes, the binary ones in one block of data."""
+    hull = floats(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1)
+    vertices = floats(0, 0, 0, 4, 0, 0, 0, 0, 4, 4, 0, 4)
+    indices = uints(0, 2, 1, 1, 2, 3)
+    samples = floats(*[0.5 * (row + column) for row in range(4) for column in range(4)])
+    data = hull + vertices + indices + samples
+    at_vertices = len(hull)
+    at_indices = at_vertices + len(vertices)
+    at_samples = at_indices + len(indices)
+
+    bodies = [
+        {"name": "Floor", "position": [0, -0.5, 0], "shape": {"type": "box", "halfExtents": [20, 0.5, 20]}},
+        {"name": "Ball", "position": [2, 1, 0], "rotation": [0, 0, 0, 1], "shape": {"type": "sphere", "radius": 0.5}},
+        {"name": "Pillar", "position": [-3, 1, 0], "friction": 0.2, "restitution": 0.4, "shape": {"type": "capsule", "radius": 0.4, "halfHeight": 1}},
+        {"name": "Drum", "position": [0, 1, 3], "rotation": [0, math.sin(0.4), 0, math.cos(0.4)], "shape": {"type": "cylinder", "radius": 0.6, "halfHeight": 0.8}},
+        {"name": "Rock", "position": [5, 0, 5], "shape": {"type": "convex", "points": {"offset": 0, "count": 5}}},
+        {"name": "Ramp", "position": [-8, 0, -8],
+         "shape": {"type": "mesh", "vertices": {"offset": at_vertices, "count": 4}, "indices": {"offset": at_indices, "count": 6}}},
+        {"name": "Hills", "position": [10, 0, 10], "shape": {"type": "heightfield", "size": 4, "scale": [2, 1, 2], "samples": {"offset": at_samples, "count": 16}}},
+    ]
+
+    return bodies, data
+
+
+def test_worlds():
+    owner = new_account("worlds.owner@example.com")
+    stranger = new_account("worlds.stranger@example.com")
+    check(give_plan(owner, "live") == 200, "plan for deploy keys")
+    game_id = json.loads(create_game(owner, "World Game")[2])["game"]["id"]
+
+    def panel(method, path, body=None, cookie=owner):
+        status, _, text = call(method, path, body, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def ticket(cookie=owner, extra=None, game=game_id):
+        status, _, text = call("POST", "/api/worlds/ticket", {"gameId": game}, cookie=cookie, extra=extra)
+        return status, json.loads(text) if text else {}
+
+    def upload(data, name="Arena", engine="unity", given=None):
+        if given is None:
+            given = ticket()[1]["ticket"]
+
+        query = urllib.parse.urlencode({"name": name, "engine": engine})
+        request = urllib.request.Request(f"{BASE}/api/worlds/upload?{query}", data=data, method="POST",
+                                         headers={**PANEL, "X-Ansekai-Ticket": given, "Content-Type": "application/octet-stream"})
+
+        try:
+            response = urllib.request.urlopen(request, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+
+        text = response.read().decode()
+        return response.status if hasattr(response, "status") else response.code, json.loads(text) if text else {}
+
+    def worlds():
+        return panel("GET", f"/api/game/worlds?id={game_id}")[1]
+
+    check(worlds()["worlds"] == [] and worlds()["limits"]["worlds"] == 20, "a game starts without worlds")
+    check(panel("GET", f"/api/game/worlds?id={game_id}", cookie=stranger)[0] == 404, "only the owner sees them")
+
+    # A world of the panel starts empty and is never locked
+    status, made = panel("POST", "/api/game/worlds/create", {"gameId": game_id, "name": "Sketch"})
+    check(status == 201 and made["world"]["locked"] is False and made["world"]["version"] == 0 and made["world"]["engine"] == "panel", f"a world of the panel, got {status} {made}")
+    check(panel("POST", "/api/game/worlds/create", {"gameId": game_id, "name": "Sketch"})[1].get("error") == "name_taken", "names are once in a game")
+
+    for bad in ("", " Lead", "a/b", "x" * 65, "<script>"):
+        check(panel("POST", "/api/game/worlds/create", {"gameId": game_id, "name": bad})[1].get("error") == "invalid_name", f"{bad!r} isn't a name")
+
+    check(panel("POST", "/api/game/worlds/create", {"gameId": game_id, "name": "Mine"}, cookie=stranger)[0] == 404, "nor in a game of someone else")
+
+    # The ticket says where the home is, here it is this server; it opens nothing but the upload
+    status, given = ticket()
+    check(status == 200 and given["url"] == "" and given["ticket"] and given["maxSize"] == 32 * 1024 * 1024, f"a ticket, got {status} {given}")
+    check(ticket(cookie=None)[0] == 401 and ticket(cookie=stranger)[0] == 404, "only for the owner")
+    check(call("GET", f"/api/game/worlds?id={game_id}", extra={"X-Ansekai-Ticket": given["ticket"]})[0] == 404, "the ticket of an upload opens no route of the panel")
+
+    # A file is checked to its last number before anything of it stays
+    bodies, data = every_shape()
+
+    def refused(file, reason, why):
+        status, body = upload(file)
+        check(status == 400 and body.get("error") == "invalid_world" and reason in body.get("message", ""), f"{why}, got {status} {body}")
+
+    refused(b"NOPE" + b"\0" * 20, "isn't the file of a world", "another file")
+    refused(world_file(bodies, data, form=2), "format 2", "a format from the future")
+    refused(world_file(bodies, data, json_size=10**6), "cut off", "a JSON longer than the file")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "box", "halfExtents": [1, float("nan"), 1]}}]), "list of bodies", "NaN isn't JSON")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "mesh", "vertices": {"offset": 0, "count": 3}, "indices": {"offset": 36, "count": 3}}}],
+                       floats(0, 0, 0, float("nan"), 0, 0, 0, 0, 1) + uints(0, 1, 2)), "isn't finite", "NaN in the data")
+    refused(world_file([{"position": [0, 1e9, 0], "shape": {"type": "sphere", "radius": 1}}]), "position", "a body 1000000 km away")
+    refused(world_file([{"position": [0, 0, 0], "rotation": [0, 0, 0, 1.5], "shape": {"type": "sphere", "radius": 1}}]), "quaternion", "a rotation that isn't one")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "sphere", "radius": 0}}]), "radius must be more than 0", "a shape of nothing")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "teapot"}}]), "needs a type", "an unknown shape")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "mesh", "vertices": {"offset": 0, "count": 3}, "indices": {"offset": 36, "count": 3}}}],
+                       floats(0, 0, 0, 1, 0, 0, 0, 0, 1) + uints(0, 1, 7)), "indices name vertex 7", "an index past the vertices")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "mesh", "vertices": {"offset": 0, "count": 3}, "indices": {"offset": 36, "count": 3000}}}],
+                       floats(0, 0, 0, 1, 0, 0, 0, 0, 1) + uints(0, 1, 2)), "outside of the data", "a part past the end of the data")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "convex", "points": {"offset": 2, "count": 4}}}], floats(*[0] * 13)), "outside of the data", "a part off its alignment")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "heightfield", "size": 4, "scale": [1, 1, 1], "samples": {"offset": 0, "count": 9}}}], floats(*[0] * 9)),
+            "size x size", "a heightfield with the wrong count")
+    refused(world_file([{"position": [0, 0, 0], "shape": {"type": "box", "halfExtents": [1, 1, 1]}}] * 16385), "16384 bodies", "too many bodies")
+    # Numbers that pass the checks of the file but make no shape in Jolt are refused at the upload too, never in a room
+    refused(world_file([{"name": "Flat", "position": [0, 0, 0], "shape": {"type": "convex", "points": {"offset": 0, "count": 4}}}], floats(*[1, 2, 3] * 4)),
+            "bodies[0] (Flat)", "a hull of one point four times")
+    check(worlds()["bytes"] == 0 and sql(DATABASE, "SELECT count(*) FROM storage_trash WHERE object LIKE 'worlds/%'") == "0", "a refused file leaves nothing")
+
+    # A file bigger than a world may be is refused from its head, none of its body is read
+    with socket.create_connection(("127.0.0.1", PORT), timeout=5) as raw:
+        head = (f"POST /api/worlds/upload?name=Big&engine=unity HTTP/1.1\r\nHost: x\r\nX-Ansekai-Ticket: {ticket()[1]['ticket']}\r\n"
+                f"X-Ansekai-Frontend: {PANEL['X-Ansekai-Frontend']}\r\nX-Ansekai-Client: 127.0.0.1\r\nContent-Length: {33 * 1024 * 1024}\r\n\r\n")
+        raw.sendall(head.encode())
+        answer = ""
+
+        # The head and the body of the answer may come in two pieces
+        while "world_too_large" not in answer:
+            piece = raw.recv(4096)
+
+            if not piece:
+                break
+
+            answer += piece.decode(errors="replace")
+    check(answer.startswith("HTTP/1.1 413") and "world_too_large" in answer, f"a file over 32 MB, got {answer[:120]}")
+
+    status, body = upload(world_file(bodies, data), given="x.y.z")
+    check(status == 401 and body.get("error") == "invalid_ticket", "a wrong ticket opens no upload")
+    check(upload(world_file(bodies, data), engine="unreal")[1].get("error") == "invalid_engine", "an export comes from Unity or Godot")
+    check(upload(world_file(bodies, data), name="Sketch")[1].get("error") == "world_of_the_panel", "an export never writes over a world of the panel")
+
+    # Every shape at once, as a locked world
+    first = world_file(bodies, data)
+    status, body = upload(first)
+    world = body.get("world", {})
+    check(status == 201 and body["version"] == 1 and world["locked"] is True and world["bodies"] == 7 and world["triangles"] == 2 and world["size"] == len(first),
+          f"a world of every shape, got {status} {body}")
+    status, body = upload(first)
+    check(status == 200 and body.get("unchanged") is True and body["version"] == 1, f"the same bytes again are no new version, got {status} {body}")
+
+    bodies[1]["shape"]["radius"] = 0.75
+    second = world_file(bodies, data)
+    status, body = upload(second)
+    check(status == 201 and body["version"] == 2, f"a changed scene is the next version, got {status} {body}")
+
+    status, detail = panel("GET", f"/api/game/world?id={game_id}&worldId={world['id']}")
+    versions = detail["world"]["versions"]
+    check(status == 200 and [version["version"] for version in versions] == [2, 1] and versions[1]["source"] == {"engine": "unity", "scene": "Test"}, f"the versions, got {detail}")
+
+    def file(version, cookie=owner):
+        request = urllib.request.Request(f"{BASE}/api/game/world/file?id={game_id}&worldId={world['id']}&version={version}",
+                                         headers={**PANEL, "Cookie": cookie or ""})
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, b""
+
+    check(file(1) == (200, first) and file(2) == (200, second), "each version gives its own bytes")
+    check(file(3)[0] == 404 and file(1, cookie=stranger)[0] == 404, "no version that isn't there, nor for someone else")
+
+    # A deploy key of the CI writes worlds with its ticket, one that may only read doesn't get one
+    status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "export", "scopes": ["read", "write"]}, cookie=owner)
+    writer = json.loads(text)["secret"]
+    status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "look", "scopes": ["read"]}, cookie=owner)
+    reader = json.loads(text)["secret"]
+    status, given = ticket(cookie=None, extra={"Authorization": f"Bearer {writer}"})
+    check(status == 200 and upload(world_file(bodies[:3], b""), name="From CI", engine="godot", given=given["ticket"])[0] == 201, f"a key that writes exports, got {status} {given}")
+    check(ticket(cookie=None, extra={"Authorization": f"Bearer {reader}"})[0] == 401, "a key that only reads gets no ticket")
+    check(call("GET", f"/api/game/worlds?id={game_id}", extra={"Authorization": f"Bearer {reader}"})[0] == 200, "but it lists the worlds")
+
+    # A new name, then the world goes and takes its bytes along
+    check(panel("POST", "/api/game/worlds/rename", {"gameId": game_id, "worldId": world["id"], "name": "Sketch"})[1].get("error") == "name_taken", "a rename to a taken name")
+    check(panel("POST", "/api/game/worlds/rename", {"gameId": game_id, "worldId": world["id"], "name": "Arena 2"})[0] == 200, "a new name")
+    check(panel("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": world["id"]}, cookie=stranger)[0] == 404, "nobody else deletes it")
+    check(panel("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": world["id"]})[0] == 200, "the owner does")
+    gone = sql(DATABASE, f"SELECT count(*) FROM storage_trash WHERE object LIKE 'worlds/{game_id}/%' AND due_at <= now()")
+    check(gone == "2", f"both of its files wait for the sweep, got {gone}")
+    check([item["name"] for item in worlds()["worlds"]] == ["From CI", "Sketch"], "the others stay")

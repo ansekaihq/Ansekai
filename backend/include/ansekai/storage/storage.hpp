@@ -181,6 +181,13 @@ namespace ansekai::storage
     // Read a small file into memory, on any thread, empty means that it failed
     std::optional<std::string> read_bytes(const File &file);
 
+    // Keep bytes that aren't a file of the module under a name of their own, like the file of a world, on any thread
+    // A row of storage_trash with the name takes them away like the bytes of a file
+    bool put_object(const std::string &object, std::string bytes);
+
+    // Read such bytes back, empty when they are missing, bigger than the limit or the disk failed
+    std::optional<std::string> get_object(const std::string &object, uint64_t max_size);
+
     // Remove the bytes that are due and shrink the store now and then, it runs on the ticker
     void sweep(db::Database &database);
 

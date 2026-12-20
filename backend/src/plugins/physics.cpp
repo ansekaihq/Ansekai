@@ -10,7 +10,10 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -28,6 +31,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -597,6 +601,98 @@ namespace
         return 1;
     }
 
+    // The shape a cast moves, made like the shape of a body: { shape = "box", size = ... }, "sphere" with radius or "capsule" with radius and height
+    JPH::Ref<JPH::Shape> cast_shape_of(lua_State *state, int options)
+    {
+        luaL_checktype(state, options, LUA_TTABLE);
+        lua_rawgetfield(state, options, "shape");
+
+        std::string kind = lua_isstring(state, -1) ? lua_tostring(state, -1) : "";
+
+        lua_pop(state, 1);
+
+        JPH::ShapeSettings::ShapeResult made;
+
+        if (kind == "box")
+        {
+            JPH::Vec3 size = vector_option(state, options, "size", JPH::Vec3::sReplicate(1));
+            JPH::Vec3 half(size_of(state, size.GetX(), "size") / 2, size_of(state, size.GetY(), "size") / 2, size_of(state, size.GetZ(), "size") / 2);
+
+            made = JPH::BoxShapeSettings(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin() * 0.5f)).Create();
+        }
+        else if (kind == "sphere")
+        {
+            made = JPH::SphereShapeSettings(size_of(state, number_option(state, options, "radius", 0.5, 0, kMaxSize), "radius")).Create();
+        }
+        else if (kind == "capsule")
+        {
+            float radius = size_of(state, number_option(state, options, "radius", 0.5, 0, kMaxSize), "radius");
+            float height = size_of(state, number_option(state, options, "height", 1, 0, kMaxSize), "height");
+
+            made = JPH::CapsuleShapeSettings(height / 2, radius).Create();
+        }
+        else
+        {
+            luaL_errorL(state, "shape is \"box\", \"sphere\" or \"capsule\"");
+        }
+
+        if (made.HasError())
+        {
+            luaL_errorL(state, "the shape can't be made");
+        }
+
+        return made.Get();
+    }
+
+    // Move a shape from one place to another and get the first thing it hits, a player that walks through a wall would hit it on the way
+    // A shape that starts inside something hits it at fraction 0, depth says how far it is in
+    int cast_shape(lua_State *state)
+    {
+        std::shared_ptr<World> world = shared_world(state, 1);
+        Paying paying(*world->host);
+
+        check_room(state, *world->host);
+
+        JPH::Ref<JPH::Shape> shape = cast_shape_of(state, 2);
+        JPH::Vec3 from = read_vector(state, 3, "from");
+        JPH::Vec3 to = read_vector(state, 4, "to");
+        JPH::Quat rotation = JPH::Quat::sEulerAngles(vector_option(state, 2, "rotation", JPH::Vec3::sZero()));
+        JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(shape, JPH::Vec3::sOne(), JPH::RMat44::sRotationTranslation(rotation, JPH::RVec3(from)), to - from);
+        JPH::ShapeCastSettings settings;
+
+        // A wall of one side counts from both, and a shape that starts inside something says how deep
+        settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
+        settings.mReturnDeepestPoint = true;
+
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+
+        world->system.GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(), collector);
+
+        if (!collector.HadHit())
+        {
+            lua_pushnil(state);
+            return 1;
+        }
+
+        const JPH::ShapeCastResult &hit = collector.mHit;
+        JPH::Vec3 axis = hit.mPenetrationAxis;
+        JPH::Vec3 normal = axis.LengthSq() > 1.0e-12f ? -axis.Normalized() : JPH::Vec3::sZero();
+
+        lua_createtable(state, 0, 5);
+        push_body(state, world, hit.mBodyID2);
+        lua_setfield(state, -2, "body");
+        push_vector(state, JPH::Vec3(hit.mContactPointOn2));
+        lua_setfield(state, -2, "point");
+        push_vector(state, normal);
+        lua_setfield(state, -2, "normal");
+        lua_pushnumber(state, hit.mFraction);
+        lua_setfield(state, -2, "fraction");
+        lua_pushnumber(state, std::max(hit.mPenetrationDepth, 0.0f));
+        lua_setfield(state, -2, "depth");
+
+        return 1;
+    }
+
     int list_contacts(lua_State *state)
     {
         std::shared_ptr<World> world = shared_world(state, 1);
@@ -873,6 +969,7 @@ void ansekai::plugins::physics::open(lua_State *state, Host &host)
                {"addCapsule", add_capsule},
                {"step", step_world},
                {"raycast", cast_ray},
+               {"castShape", cast_shape},
                {"contacts", list_contacts},
                {"body", find_body},
                {"bodyCount", count_bodies}});
@@ -899,4 +996,12 @@ void ansekai::plugins::physics::open(lua_State *state, Host &host)
     lua_pushcclosure(state, make_world, "world", 1);
     lua_setfield(state, -2, "world");
     lua_setreadonly(state, -1, 1);
+}
+
+/**
+ * Set up Jolt once for the process
+ */
+void ansekai::plugins::physics::start()
+{
+    start_jolt();
 }

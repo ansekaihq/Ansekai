@@ -966,6 +966,40 @@ end)
 
     check(cpu() > 0, "a plugin that a client calls counts for the CPU of its game")
 
+    # A shape moved through a wall hits it on the way, one beside it hits nothing, one that starts inside says how deep
+    install("plugins", "casts", """
+local function round(n) return math.floor(n * 100 + 0.5) / 100 end
+
+ansekai.rpc("casts", function()
+  local world = ansekai.physics.world({ maxBodies = 8 })
+  local wall = world:addBox({ size = vector.create(1, 4, 10), position = vector.create(5, 2, 0), motion = "static" })
+  local player = { shape = "capsule", radius = 0.4, height = 1 }
+  local through = world:castShape(player, vector.create(0, 1, 0), vector.create(10, 1, 0))
+  local beside = world:castShape(player, vector.create(0, 1, 8), vector.create(10, 1, 8))
+  local inside = world:castShape({ shape = "sphere", radius = 0.5 }, vector.create(5, 1, 0), vector.create(5, 1, 1))
+  -- A box 3 long in z beside the wall reaches it, turned to lie along x it passes
+  local straight = world:castShape({ shape = "box", size = { 0.2, 0.2, 3 } }, vector.create(0, 1, 6), vector.create(10, 1, 6))
+  local turned = world:castShape({ shape = "box", size = { 0.2, 0.2, 3 }, rotation = vector.create(0, math.pi / 2, 0) }, vector.create(0, 1, 6), vector.create(10, 1, 6))
+  local ok, problem = pcall(function() return world:castShape({ shape = "teapot" }, vector.create(0, 0, 0), vector.create(1, 0, 0)) end)
+  return {
+    through = { fraction = round(through.fraction), x = round(through.point.x), normal = round(through.normal.x), wall = through.body == wall },
+    beside = beside == nil,
+    inside = { fraction = inside.fraction, deep = inside.depth > 0 },
+    turned = turned == nil,
+    straight = straight ~= nil,
+    problem = tostring(problem),
+  }
+end, { public = true })
+""")
+    status, body = rpc("casts")
+    casts = body.get("result", {})
+    # The capsule of radius 0.4 reaches the face at x 4.5 when its center is at 4.1, 41% of the way
+    check(status == 200 and casts.get("through") == {"fraction": 0.41, "x": 4.5, "normal": -1, "wall": True}, f"a cast through a wall hits its near face, got {status} {body}")
+    check(casts.get("beside") is True and casts.get("straight") is True and casts.get("turned") is True,
+          f"a cast beside it hits nothing, a long box reaches the wall and turned along its way it passes, got {casts}")
+    check(casts.get("inside") == {"fraction": 0, "deep": True}, f"a cast that starts inside says so, got {casts}")
+    check("box" in casts.get("problem", ""), f"an unknown shape is an error, got {casts}")
+
 
 
 def test_hostile_arguments():

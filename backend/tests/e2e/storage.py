@@ -124,11 +124,12 @@ def test_storage():
     # Bigger than the plan without sending the bytes, the server refuses at the head
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
     connection.putrequest("POST", "/api/storage/upload?name=huge.bin")
-    for name, value in {**alice, "Content-Type": "application/octet-stream", "Content-Length": str(60 * 1000 * 1000)}.items():
+    for name, value in {**PANEL, **alice, "Content-Type": "application/octet-stream", "Content-Length": str(60 * 1000 * 1000)}.items():
         connection.putheader(name, value)
     connection.endheaders()
     response = connection.getresponse()
-    check(response.status == 413 and json.loads(response.read())["error"] == "file_too_large", "bigger than the plan allows")
+    answer = response.read()
+    check(response.status == 413 and json.loads(answer)["error"] == "file_too_large", f"bigger than the plan allows, got {response.status} {answer[:200]}")
     connection.close()
 
     # Who reads what
