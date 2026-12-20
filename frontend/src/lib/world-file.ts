@@ -1,4 +1,4 @@
-// The file of a world as the server keeps it (docs/worlds.md): "AWLD", the format, the JSON of the bodies and the binary data after it
+// The file of a world as the server keeps it (docs/worlds.md): "AWLD", the format, the JSON of the bodies and its objects that move, then the binary data
 // The server checked every number before it kept the file, this only reads it to draw it
 
 export type WorldShape =
@@ -11,6 +11,8 @@ export type WorldShape =
 
 export type WorldBody = {
   name: string;
+  motion?: "dynamic" | "kinematic"; // An object that moves, a still body has none
+  key?: string;
   position: [number, number, number];
   rotation: [number, number, number, number];
   shape: WorldShape;
@@ -33,7 +35,9 @@ export function readWorld(buffer: ArrayBuffer): WorldBody[] {
   const floats = (part: Part, per: number) => new Float32Array(buffer.slice(start + part.offset, start + part.offset + part.count * per * 4));
   const indices = (part: Part) => new Uint32Array(buffer.slice(start + part.offset, start + part.offset + part.count * 4));
 
-  return (document.bodies as Record<string, unknown>[]).map((body) => {
+  const objects = ((document.objects ?? []) as Record<string, unknown>[]).map((object): Record<string, unknown> => ({ ...object, motion: object.motion ?? "dynamic" }));
+
+  return [...(document.bodies as Record<string, unknown>[]), ...objects].map((body) => {
     const shape = body.shape as Record<string, unknown>;
     let read: WorldShape;
 
@@ -53,6 +57,8 @@ export function readWorld(buffer: ArrayBuffer): WorldBody[] {
 
     return {
       name: (body.name as string) ?? "",
+      motion: body.motion as WorldBody["motion"],
+      key: body.key as string | undefined,
       position: body.position as [number, number, number],
       rotation: (body.rotation as [number, number, number, number]) ?? [0, 0, 0, 1],
       shape: read,

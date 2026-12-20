@@ -24,6 +24,7 @@ const shapeNames: [string, string][] = [
   ["convex", "Convex hulls"],
   ["mesh", "Meshes"],
   ["heightfield", "Terrain"],
+  ["moving", "Moving objects"],
 ];
 
 export function WorldViewer({ gameId, worldId }: { gameId: string; worldId: string }) {
@@ -54,7 +55,9 @@ export function WorldViewer({ gameId, worldId }: { gameId: string; worldId: stri
     const next: Record<string, number> = {};
 
     for (const body of bodies) {
-      next[body.shape.type] = (next[body.shape.type] ?? 0) + 1;
+      const kind = body.motion ? "moving" : body.shape.type;
+
+      next[kind] = (next[kind] ?? 0) + 1;
     }
 
     setCounts(next);

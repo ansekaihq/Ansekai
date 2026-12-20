@@ -6,8 +6,9 @@ import { readWorld, type WorldBody } from "@/lib/world-file";
 
 import styles from "../../game.module.css";
 
-// Every line of collision has one color, light on the dark console
+// Every line of still collision has one color, light on the dark console, and what moves has the color of the brand
 const lineColor = 0xc9c3e6;
+const movingColor = 0x9b8cff;
 
 // Draws the file of a version: every body in its place, turned by its rotation; drag to turn around, scroll to come closer
 export function WorldScene({ url, onBodies }: { url: string; onBodies?: (bodies: WorldBody[]) => void }) {
@@ -107,7 +108,7 @@ export function WorldScene({ url, onBodies }: { url: string; onBodies?: (bodies:
 
         // Collision is drawn like the gizmos of an engine: the edges of its polygons, nothing filled, so what is behind and inside shows too.
         // Only edges between faces that turn, the diagonal that cuts a flat side in two triangles isn't one
-        const mesh = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 1), new THREE.LineBasicMaterial({ color: lineColor, transparent: true, opacity: 0.85 }));
+        const mesh = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 1), new THREE.LineBasicMaterial({ color: body.motion ? movingColor : lineColor, transparent: true, opacity: body.motion ? 1 : 0.85 }));
 
         geometry.dispose();
         mesh.position.set(...body.position);
