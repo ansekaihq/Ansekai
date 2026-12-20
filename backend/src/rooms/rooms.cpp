@@ -16,6 +16,7 @@
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/rooms/network.hpp"
 #include "ansekai/rooms/remote_data.hpp"
+#include "ansekai/rooms/sync.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/cpu.hpp"
 #include "ansekai/usage/spend.hpp"
@@ -31,8 +32,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <format>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -79,6 +82,7 @@ constexpr int kLogsInSecond = 20;
 constexpr int kOwnThreadRate = 128; // A room this fast gets a thread of its own, the pool can't keep its ticks on time
 constexpr std::chrono::microseconds kSpin(300); // The end of a wait for a tick of its own is spent awake, a sleep wakes too late
 constexpr std::chrono::seconds kPingEvery(1);
+constexpr std::chrono::seconds kSyncFullEvery(1); // Every synced object to every player, a snapshot lost in a datagram is fixed by the next one
 constexpr std::size_t kPingsKept = 4;   // A pong may answer one of the last few pings
 constexpr std::chrono::seconds kSilentFor(10); // A player that answered pings and stopped for this long lost its line, its seat goes
 constexpr double kMaxPing = 5.0;        // Seconds, an answer later than this tells nothing
@@ -174,6 +178,7 @@ namespace
         uint64_t seq = 0;    // Of an ack
         double time = 0;     // Of a pong
         double came = 0;     // When a pong came, the wait in the inbox is no part of the ping
+        ansekai::rooms::Move move; // Of a synced object
     };
 
     class Room final : public ansekai::plugins::RoomLink
@@ -285,6 +290,11 @@ namespace
 
         std::map<std::string, Seat> seats;
         ansekai::plugins::replica::Replica replica; // Only the job that holds busy touches it
+        ansekai::rooms::Sync sync;                  // Under the mutex: the answers of calls spawn into it, the job checks its moves
+        std::set<std::string> sync_greet;           // Players that said hello and get every object with the next step, under the mutex
+        Clock::time_point sync_full_at{};           // Every object goes to everyone now and then, a datagram that got lost doesn't stay lost
+        std::map<std::string, Clock::time_point> cheat_logged; // Only the job touches it: one line of the log a second for each player
+        std::optional<double> kick_suspicion;                  // Of the template, a player with more is kicked
 
         std::string room_id() const override
         {
@@ -572,7 +582,92 @@ namespace
                 {
                     take_pong(note.player, note.time, note.came);
                 }
+                else if (note.type == "move")
+                {
+                    sync.move(note.player, note.move);
+                }
             }
+        }
+
+        // The objects of the players after the tick: every move is checked against the world, everyone gets what changed, an owner its corrections
+        // The reports go back to the job, which logs them and kicks
+        std::vector<ansekai::rooms::Report> sync_step()
+        {
+            double now = wall_seconds();
+            std::vector<std::pair<std::shared_ptr<Channel>, std::string>> sends;
+            std::vector<ansekai::rooms::Report> reports;
+
+            {
+                std::scoped_lock lock(mutex);
+
+                if (sync.empty() && sync_greet.empty())
+                {
+                    return reports;
+                }
+
+                auto output = sync.step(world.get(), now, pings);
+                bool full = Clock::now() - sync_full_at >= kSyncFullEvery;
+
+                sync_full_at = full ? Clock::now() : sync_full_at;
+
+                for (const auto &[player, link] : connected)
+                {
+                    auto channel = link.lock();
+
+                    if (!channel || !seats[player].binary)
+                    {
+                        continue;
+                    }
+
+                    bool greeted = sync_greet.contains(player);
+
+                    for (const json &object : greeted ? sync.everything() : output.spawned)
+                    {
+                        sends.emplace_back(channel, event_bytes("sync.spawned", object));
+                    }
+
+                    for (uint32_t object : output.despawned)
+                    {
+                        sends.emplace_back(channel, event_bytes("sync.despawned", {{"object", object}}));
+                    }
+
+                    for (std::string &packet : sync.snapshot(player, now, full || greeted))
+                    {
+                        sends.emplace_back(channel, std::move(packet));
+                    }
+                }
+
+                for (const auto &[player, event] : output.owner_events)
+                {
+                    auto found = connected.find(player);
+
+                    if (auto channel = found != connected.end() ? found->second.lock() : nullptr; channel && seats[player].binary)
+                    {
+                        sends.emplace_back(std::move(channel), event_bytes("sync.correction", event));
+                    }
+                }
+
+                sync.sent();
+                sync_greet.clear();
+                reports = std::move(output.reports);
+
+                // The code of the room hears every report, it decides what a cheat costs
+                for (const auto &report : reports)
+                {
+                    if (events.size() < kMaxEvents)
+                    {
+                        events.push_back({"cheat", report.player,
+                                          json{{"object", report.object}, {"kind", report.kind}, {"by", report.by}, {"suspicion", report.suspicion}}.dump()});
+                    }
+                }
+            }
+
+            for (const auto &[channel, packet] : sends)
+            {
+                deliver(channel, true, packet);
+            }
+
+            return reports;
         }
 
         // came is when the pong reached the server, a pong that waited in the inbox would count the wait as ping
@@ -784,6 +879,27 @@ namespace
             tickets_.erase(found);
 
             return taken;
+        }
+
+        // A move that broke the rules: a line in the log, at most one a second for each player, the code of the room heard it already
+        void cheat(Room &room, const ansekai::rooms::Report &report)
+        {
+            // The template says what suspicion is too much, the player is out at once and can join again like after any kick
+            if (room.kick_suspicion && report.suspicion >= *room.kick_suspicion && room.room_kick(report.player))
+            {
+                log(room, false, std::format("kicked {} with a suspicion of {:.2f}", report.player, report.suspicion));
+            }
+
+            auto &last = room.cheat_logged[report.player];
+
+            if (Clock::now() - last < std::chrono::seconds(1))
+            {
+                return;
+            }
+
+            last = Clock::now();
+            log(room, false, std::format("cheat: {} moved object {} past the rule of {} by {:.2f} m, suspicion {:.2f}", report.player, report.object, report.kind, report.by,
+                                         report.suspicion));
         }
 
         void log(Room &room, bool failed, std::string message)
@@ -1184,6 +1300,7 @@ namespace
                         }
 
                         room->events.push_back({"leave", entry->first, ""});
+                        room->sync.forget(entry->first);
                         room->pings.erase(entry->first);
                         room->seats.erase(entry->first);
                         room->heard.erase(entry->first);
@@ -1306,7 +1423,19 @@ namespace
                             .budget = std::min(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::duration<double>(0.5 / room->rate)), kMaxTickBudget)});
             }
 
+            for (const auto &report : room->sync_step())
+            {
+                cheat(*room, report);
+            }
+
             room->sync_state();
+
+            // A room without a tick still steps often while it has synced objects, their moves wait for a step
+            {
+                std::scoped_lock lock(room->mutex);
+
+                room->quiet = room->machine && !room->machine->has("tick") && room->sync.empty();
+            }
         }
         catch (const std::exception &error)
         {
@@ -1500,7 +1629,7 @@ bool ansekai::rooms::extra_regions(Database &database, const std::string &game_i
 std::expected<std::string, std::string> ansekai::rooms::open(Database &database, const std::string &game_id, const std::string &template_name, const Options &options)
 {
     auto rows = database.query("SELECT t.id, t.live_version, t.tick_rate, t.max_players, t.empty_close, t.lifetime, u.plan, t.mode, t.delivery, t.encryption, t.key_exchange, "
-                               "v.world_hash FROM room_templates t JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id "
+                               "v.world_hash, t.kick_suspicion FROM room_templates t JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id "
                                "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version WHERE t.game_id = $1 AND t.name = $2",
                                {game_id, template_name});
 
@@ -1629,6 +1758,11 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
             spec["world"] = world_hash;
         }
 
+        if (row[12])
+        {
+            spec["kickSuspicion"] = std::stod(*row[12]);
+        }
+
         // A big world takes a while to fetch and build there
         auto started = ansekai::rooms::network::call(node, "/api/network/rooms/start", spec, world_hash.empty() ? std::chrono::seconds(10) : std::chrono::seconds(60));
 
@@ -1650,6 +1784,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     room->region = region;
     room->bytecode = std::move(bytecode);
     room->world_shapes = std::move(world_shapes);
+    room->kick_suspicion = row[12] ? std::optional(std::stod(*row[12])) : std::nullopt;
     room->data = options.data;
     room->rate = rate;
     room->max_players = std::stoi(*row[3]);
@@ -1731,6 +1866,11 @@ std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, 
     room->closes_at = Clock::now() + std::chrono::seconds(std::clamp<int64_t>(spec.value("lifetime", kDefaultLifetimeSeconds), 10, kMaxLifetimeSeconds));
     room->remote_room = true;
     room->home = home;
+
+    if (spec.contains("kickSuspicion") && spec["kickSuspicion"].is_number() && spec["kickSuspicion"].get<double>() > 0 && spec["kickSuspicion"].get<double>() < 1)
+    {
+        room->kick_suspicion = spec["kickSuspicion"].get<double>();
+    }
 
     if (!is_uuid(room->id) || !is_uuid(room->game_id) || host().find(room->id))
     {
@@ -2231,6 +2371,53 @@ namespace
     }
 
     // What a player says to its room, the same on every connection: hello, message or leave
+    // The body of a move: object, epoch and seq as varints, the time of the room as an f64, then position, rotation and velocity as f32
+    bool read_move(ansekai::wire::Reader &reader, ansekai::rooms::Move &move)
+    {
+        uint64_t object = 0;
+        uint64_t epoch = 0;
+
+        if (!reader.varint(object) || !reader.varint(epoch) || !reader.varint(move.seq) || !reader.f64(move.time) || object > UINT32_MAX || epoch > UINT32_MAX ||
+            !std::isfinite(move.time))
+        {
+            return false;
+        }
+
+        move.object = static_cast<uint32_t>(object);
+        move.epoch = static_cast<uint32_t>(epoch);
+
+        for (float *value : {&move.position[0], &move.position[1], &move.position[2], &move.rotation[0], &move.rotation[1], &move.rotation[2], &move.rotation[3],
+                             &move.velocity[0], &move.velocity[1], &move.velocity[2]})
+        {
+            if (!reader.f32(*value) || !std::isfinite(*value) || std::fabs(*value) > 1.0e5f)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // A move that came the slow way, a link or a socket that isn't the quick one
+    void take_move(const std::string &socket_game, ansekai::rooms::Move move)
+    {
+        auto target = socket_target(socket_game);
+        auto room = target ? host().find(target->first) : nullptr;
+
+        if (!room || room->finished)
+        {
+            return;
+        }
+
+        std::scoped_lock lock(room->mutex);
+
+        if (room->connected.contains(target->second) && !room->kicked.contains(target->second))
+        {
+            move.came = wall_seconds();
+            room->sync.move(target->second, move);
+        }
+    }
+
     json answer(const std::string &socket_game, const std::shared_ptr<Channel> &channel, const std::string &type, const json *data, bool binary, bool datagrams = false)
     {
         auto status = [](int code, json body) { return json{{"status", code}, {"body", std::move(body)}}; };
@@ -2266,6 +2453,8 @@ namespace
             {
                 room->events.push_back({"join", player, ""});
             }
+
+            room->sync_greet.insert(player);
 
             json players = json::array();
 
@@ -2330,9 +2519,31 @@ namespace
             room->greet(player, false);
             room->seats.erase(player);
             room->heard.erase(player);
+            room->sync.forget(player);
             room->events.push_back({"leave", player, ""});
 
             return status(200, json::object());
+        }
+
+        // Synced objects move in the binary format only, their moves and snapshots are packets of their own
+        if (type == "sync.spawn")
+        {
+            if (!room->seats[player].binary)
+            {
+                return status(400, {{"error", "sync_needs_binary"}});
+            }
+
+            auto spawned = room->sync.spawn(player, data ? *data : json(nullptr));
+
+            return spawned ? status(200, {{"object", *spawned}}) : status(400, {{"error", spawned.error()}});
+        }
+
+        if (type == "sync.despawn")
+        {
+            bool gone = data && data->is_object() && data->contains("object") && (*data)["object"].is_number_unsigned() &&
+                        room->sync.despawn(player, static_cast<uint32_t>(std::min<uint64_t>((*data)["object"].get<uint64_t>(), UINT32_MAX)));
+
+            return gone ? status(200, json::object()) : status(404, {{"error", "object_not_found"}});
         }
 
         return status(404, {{"error", "unknown_type"}});
@@ -2378,6 +2589,10 @@ namespace
         if (kind == kInput && reader.json(data))
         {
             answer(socket_game, channel, "message", &data, true);
+        }
+        else if (ansekai::rooms::Move move; kind == kMove && read_move(reader, move))
+        {
+            take_move(socket_game, move);
         }
         else if (uint64_t seq = 0; kind == kAck && reader.varint(seq))
         {
@@ -2460,6 +2675,11 @@ std::optional<std::string> ansekai::rooms::socket_quick(const std::string &socke
         {
             note.type = "message";
             note.message = data.dump();
+        }
+        else if (kind == kMove && read_move(reader, note.move))
+        {
+            note.type = "move";
+            note.move.came = wall_seconds();
         }
         else if (kind == kAck && reader.varint(note.seq))
         {

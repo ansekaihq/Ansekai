@@ -126,7 +126,7 @@ def test_rooms():
     check(panel("open", {"template": "draft"})[1]["error"] == "template_not_published", "a draft can't open")
     check(panel("open", {"template": "nothing"})[0] == 404, "a missing template")
     check(panel("templates/save", {"templateId": draft, "source": "ansekai.on('jump', function() end)"})[0] == 200, "save a template")
-    check("join, leave and message" in panel("templates/publish", {"templateId": draft})[1]["message"], "a room hears only its players")
+    check("join, leave, message and cheat" in panel("templates/publish", {"templateId": draft})[1]["message"], "a room hears only its players")
     panel("templates/save", {"templateId": draft, "source": "ansekai.on('join', function() end)\nansekai.on('join', function() end)"})
     check("twice" in panel("templates/publish", {"templateId": draft})[1]["message"], "one join")
     panel("templates/save", {"templateId": draft, "source": "ansekai.on('join', function() end)", "tickRate": 64, "emptyClose": 30})

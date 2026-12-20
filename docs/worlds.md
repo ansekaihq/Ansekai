@@ -105,29 +105,31 @@ An object placed in the scene has an id the editor gives it, the same in every b
 
 ### On the wire
 
-Positions don't go through `room.state`: that is JSON made for game data, with its 10000 keys. Sync has packets of its own in the binary protocol, on the unreliable road of the room where it has one (datagrams of WebTransport, UDP) and in order on the others:
+Positions don't go through `room.state`: that is JSON made for game data, with its 10000 keys. Sync is in the binary format of rooms only, a client of JSON gets `sync_needs_binary`.
 
-| Packet | Way | Holds |
+| What | Way | Holds |
 | --- | --- | --- |
-| spawn, despawn | both, reliable | An object, its prefab, its shape for the check, its owner |
-| move | client → room | The object, a sequence, the time of the room, position, rotation, velocity |
-| snapshot | room → clients | The time of the room and the objects that changed since what the client acknowledged |
-| correction | room → owner, reliable | The object, the sequence it answers and where the object is |
+| call `sync.spawn` | client → room, reliable | `prefab`, `data` (JSON up to 1 KB), `shape` (`kind` capsule, sphere or box, `radius`, `height` of the straight part, `size`, `center` from the place of the object), `maxSpeed`, `step`, `skin`, `position`, `rotation`; the reply is `{ object }` |
+| call `sync.despawn` | client → room, reliable | `{ object }` of its own |
+| `0x85` move | client → room, like an input | varint object, varint epoch, varint seq, f64 time of the room, then position, rotation (x, y, z, w) and velocity as `f32` |
+| event `sync.spawned` | room → everyone, reliable | `object`, `owner`, `prefab`, `data`, `position`, `rotation`; a player that says hello gets every object there is |
+| event `sync.despawned` | room → everyone, reliable | `{ object }`, also when its owner left |
+| `0x95` snapshot | room → everyone, like the state | f64 time, varint count, then for each object varint object and ten `f32`: position, rotation, velocity |
+| event `sync.correction` | room → owner, reliable | `object`, `epoch`, `seq` it answers, `position`, `rotation`, `velocity` |
 
-A position is three `float32`, a rotation the smallest three of its quaternion in 16 bits each. A snapshot carries what changed only, so a still object costs nothing after its first.
+A snapshot has the objects that moved since the last one and never those of the player it goes to; once a second it has all of them, so one lost in a datagram doesn't stay lost. A snapshot fits a datagram, more objects go in more packets. A player has at most 8 objects, a room 256.
 
 ### Checking a move
 
-The server keeps for every object of a player the last state it accepted. A move goes through, in this order:
+The server keeps for every object of a player the last state it accepted, and checks the moves of the object at the next tick of the room, at most 8 of them in one tick. A move goes through, in this order:
 
-1. **Time**: the time the move carries must fall between the time of the room less the round trip and a bit, and a little ahead. Outside of it the server takes its own time instead and counts it.
-2. **Speed**: the distance must fit in the speed the object may have for the time since the last move, plus a margin from the jitter of its ping. A move far past it is a teleport.
-3. **Path**: Jolt casts the shape of the object from the accepted position to the new one against the world. The shape is cast a little smaller than it is, by the skin of a character controller, and lifted by its step height, so stairs, slopes and touching a wall never count.
-4. **Inside**: at the new position the same shape must not sit deeper in the world than the margin.
+1. **Epoch and order**: a move of an older epoch was made before the client took the last correction, from a place that was refused, and is dropped without a word. So is one whose seq isn't newer.
+2. **Time**: the time a move may claim since the last accepted one is at most the time between their arrivals, plus 250 ms and half the round trip of the player. A client can't save up time to jump with.
+3. **Speed**: the distance must fit in `maxSpeed` for that time, ten percent more and 25 cm. More than three times that and a meter is a **teleport**, less is **speed**. An object without a speed has no speed check.
+4. **Path**: Jolt casts the shape of the object from the accepted place to the new one against the world. The shape is cast smaller by its `skin` (8 cm unless set) and, for a capsule or a box, lifted by its `step` (30 cm unless set), so touching a wall, a slope and stairs never count. A hit on the way is **wall**.
+5. **Inside**: at the new place the same shape must not sit deeper in the world than its skin, or it is **inside**.
 
-A move that passes becomes the accepted state and goes to the others. One that fails doesn't: the owner gets a correction with the last accepted state, and its client puts the object there.
-
-The speed, the skin and the step height come with the object when it spawns, read from its character controller or set on the component. An object without a speed has no speed check, only the path and inside.
+A move that passes becomes the accepted state and goes to the others. One that fails doesn't: the object takes the next epoch, its owner gets a correction with the last accepted state, and the moves still on their way are dropped as old.
 
 ### Lag
 
@@ -143,12 +145,12 @@ The speed, the skin and the step height come with the object when it spawns, rea
 
 ### Cheats
 
-Every failed check adds to a **suspicion** of the player, more for a move further past the limit, and the suspicion fades with time. It is shown from 0 to 1. It is a measure of how far and how often the moves of a player broke the rules, not a proven chance that they cheat.
+Every failed check adds to a **suspicion** of the player: a teleport 0.5, a wall 0.35, inside 0.25, speed 0.05 to 0.2 by how far past it went. The sum fades with time, about half of it is gone in 20 seconds, and it shows as `1 - e^-sum`, from 0 to 1. It is a measure of how far and how often the moves of a player broke the rules, not a proven chance that they cheat.
 
 | Where it goes | |
 | --- | --- |
-| The code of the room | `ansekai.on("cheat", function(ctx, player, report) end)`, with the object, what failed, by how much and the suspicion |
+| The code of the room | `ansekai.on("cheat", function(ctx, player, report) end)`, `report` has `object`, `kind`, `by` in meters and `suspicion` |
 | The logs of the room | A line for each report, at most one a second for each player |
-| The template | An optional suspicion that kicks the player, off by default |
+| The template | `kickSuspicion`, between 0 and 1: a player that reaches it is kicked like with `room.kick`, nobody is kicked without it |
 
 What the check finds: walking through walls, standing inside them, speed and teleports. It doesn't find aim, seeing through walls while every position goes to everyone, flying where the developer didn't give a fall speed, or values the client keeps like health. Part 3 sends each player only what is near it.

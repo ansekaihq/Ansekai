@@ -32,10 +32,12 @@ namespace ansekai::plugins::replica
     inline constexpr uint8_t kInput = 0x82; // Client: a message without a reply
     inline constexpr uint8_t kAck = 0x83;   // Client: the newest state it has
     inline constexpr uint8_t kPong = 0x84;  // Client: the time of a ping
+    inline constexpr uint8_t kMove = 0x85;  // Client: where one of its synced objects is now, without a reply
     inline constexpr uint8_t kReply = 0x91; // Server: id, status and body
     inline constexpr uint8_t kEvent = 0x92; // Server: name and data
     inline constexpr uint8_t kState = 0x93; // Server: a change of the state
     inline constexpr uint8_t kPing = 0x94;  // Server: the clock of the room and the ping of the player
+    inline constexpr uint8_t kSync = 0x95;  // Server: the synced objects that moved
 
     // What one player has of the state
     struct Viewer

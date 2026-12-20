@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sync, part 1 of docs/worlds.md: in the binary format a player makes objects with `sync.spawn` and moves them with the packet `0x85`, everyone else gets them in snapshots `0x95` and the events `sync.spawned` and `sync.despawned`. In a room with a world the server checks every move with a cast of the shape of the object: a jump, too much speed, a way through a wall or a place inside one is taken back with a `sync.correction` to its owner and a new epoch, so the moves still on their way are dropped. Each report adds to a suspicion of the player that fades with time; the code of the room hears it in `ansekai.on("cheat")`, the log keeps a line a second, and a template with `kickSuspicion` kicks a player that reaches it.
+
 - Alerts: a server is down only after gossip called it dead at two looks in a row, a minute; a few seconds of lost packets on a long road made a member dead and alive again and sent a mail each time. Gossip writes every change of a member in the log, with the probe that got no answer.
 
 - Worlds on templates: a template names a world of its game, publishing keeps the version the world has then and a new export reaches rooms only with the next publish. A room opens with the shapes of that version in a Jolt system of its own and its code reaches it as `ansekai.room.world` with `raycast` and `castShape`. A room on another server fetches the file from the home of the game in pieces, which gives it only to a member that runs a room with it. A world in use can't be deleted, a version of a template keeps the version of the world it opens with, and a rollback to a version whose world is gone is refused.

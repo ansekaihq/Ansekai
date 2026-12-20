@@ -1264,9 +1264,9 @@ namespace
 
             luaL_checktype(state, 2, LUA_TFUNCTION);
 
-            if (event != "join" && event != "leave" && event != "message")
+            if (event != "join" && event != "leave" && event != "message" && event != "cheat")
             {
-                luaL_errorL(state, "a room hears join, leave and message");
+                luaL_errorL(state, "a room hears join, leave, message and cheat");
             }
 
             if (context.references.contains(event))
@@ -1726,12 +1726,12 @@ TickResult LoopMachine::step(const Tick &tick)
         lua_pushinteger(target, tick.rate);
         lua_setfield(target, -2, "rate");
 
-        // A player event gives the player, a message gives what it sent too
-        if (tick.phase == "join" || tick.phase == "leave" || tick.phase == "message")
+        // A player event gives the player, a message gives what it sent too and a cheat its report
+        if (tick.phase == "join" || tick.phase == "leave" || tick.phase == "message" || tick.phase == "cheat")
         {
             lua_pushstring(target, tick.player.c_str());
 
-            if (tick.phase == "message")
+            if (tick.phase == "message" || tick.phase == "cheat")
             {
                 push_json(target, json::parse(tick.message, nullptr, false));
                 return 3;

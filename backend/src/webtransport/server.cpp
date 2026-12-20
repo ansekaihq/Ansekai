@@ -392,12 +392,12 @@ namespace
         return out;
     }
 
-    // A packet of a room for the player: the state and the pings may go as datagrams, the rest goes on the stream
+    // A packet of a room for the player: the state, the pings and the synced objects may go as datagrams, the rest goes on the stream
     void deliver(Connection &connection, Session &session, std::string_view packet)
     {
         uint8_t kind = packet.empty() ? 0 : static_cast<uint8_t>(packet.front());
 
-        if ((kind == ansekai::plugins::replica::kState || kind == ansekai::plugins::replica::kPing) && packet.size() <= kMaxDatagram)
+        if ((kind == ansekai::plugins::replica::kState || kind == ansekai::plugins::replica::kPing || kind == ansekai::plugins::replica::kSync) && packet.size() <= kMaxDatagram)
         {
             std::string datagram;
 

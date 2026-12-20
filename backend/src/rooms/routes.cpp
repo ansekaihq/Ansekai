@@ -439,13 +439,14 @@ namespace
         item["versions"] = versions;
 
         // The world the draft names and the one the live version opens with, a newer version of it reaches rooms with the next publish
-        auto world = database.query("SELECT w.id, w.name, w.version, v.world_version FROM room_templates t LEFT JOIN worlds w ON w.id = t.world_id "
+        auto world = database.query("SELECT w.id, w.name, w.version, v.world_version, t.kick_suspicion FROM room_templates t LEFT JOIN worlds w ON w.id = t.world_id "
                                     "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version AND v.world_id = t.world_id WHERE t.id = $1",
                                     {id});
         const Row &bound = world.front();
 
         item["world"] = bound[0] ? json{{"id", *bound[0]}, {"name", *bound[1]}, {"version", std::stoi(*bound[2])}, {"liveVersion", bound[3] ? json(std::stoi(*bound[3])) : json(nullptr)}}
                                  : json(nullptr);
+        item["kickSuspicion"] = bound[4] ? json(std::stod(*bound[4])) : json(nullptr);
 
         return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
     }
@@ -600,6 +601,18 @@ namespace
         }
 
         const auto &connection = settings.connection;
+
+        // The suspicion that kicks a player, between 0 and 1 without either end, null kicks nobody
+        if (auto kick = call.body.find("kickSuspicion"); kick != call.body.end())
+        {
+            if (!kick->is_null() && (!kick->is_number() || kick->get<double>() <= 0 || kick->get<double>() >= 1))
+            {
+                return error_response(400, "invalid_kick_suspicion");
+            }
+
+            database.query("UPDATE room_templates SET kick_suspicion = $2 WHERE id = $1",
+                           {call.item, kick->is_null() ? std::nullopt : Value(std::to_string(kick->get<double>()))});
+        }
 
         // A world of the same game, null takes it away, no field keeps the one there
         if (auto world = call.body.find("worldId"); world != call.body.end())

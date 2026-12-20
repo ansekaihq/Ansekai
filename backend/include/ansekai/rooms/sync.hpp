@@ -1,0 +1,128 @@
+#pragma once
+
+#include "ansekai/worlds/room_world.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+// Objects of a room that every client sees the same, the server checks each move of a player against the world of the room (docs/worlds.md)
+// One room has one, only the job that holds the room touches it, under the lock of the room
+namespace ansekai::rooms
+{
+    inline constexpr int kMaxObjectsOfPlayer = 8;
+    inline constexpr int kMaxObjects = 256;          // Of a room, the system of its world has room for these
+    inline constexpr int kMovesInStep = 8;           // Of one object in one step, a flood waits for the next one
+    inline constexpr std::size_t kMaxSnapshotSize = 1000; // Fits a datagram of WebTransport
+
+    // A move of an object of a player, from the binary packet 0x85
+    struct Move
+    {
+        uint32_t object = 0;
+        uint32_t epoch = 0; // The corrections the client took, a move of an older one came from a refused place
+        uint64_t seq = 0;
+        double time = 0; // The clock of the room when the client made it
+        std::array<float, 3> position{0, 0, 0};
+        std::array<float, 4> rotation{0, 0, 0, 1};
+        std::array<float, 3> velocity{0, 0, 0};
+        double came = 0; // When it reached the server
+    };
+
+    // A move that broke the rules, for the code of the room, its log and the kick
+    struct Report
+    {
+        std::string player;
+        uint32_t object = 0;
+        std::string kind; // speed, teleport, wall, inside
+        double by = 0;    // How far past the limit, in meters
+        double suspicion = 0;
+    };
+
+    // What a step leaves to send
+    struct SyncOutput
+    {
+        std::vector<std::pair<std::string, nlohmann::json>> owner_events; // To one player: corrections
+        std::vector<nlohmann::json> spawned;                              // To everyone
+        std::vector<uint32_t> despawned;
+        std::vector<Report> reports;
+    };
+
+    class Sync
+    {
+    public:
+        // A player makes an object it moves, the number of the object comes back at once and the others hear of it with the next step
+        std::expected<uint32_t, std::string> spawn(const std::string &player, const nlohmann::json &data);
+
+        // A player takes away one of its objects
+        bool despawn(const std::string &player, uint32_t object);
+
+        // A player left, its objects go with it
+        void forget(const std::string &player);
+
+        // A move came, it waits for the next step
+        void move(const std::string &player, const Move &move);
+
+        // Check the moves that came against the world, with the clock of the room and the round trips of the players
+        SyncOutput step(const worlds::RoomWorld *world, double now, const std::map<std::string, double> &pings);
+
+        // The objects there are, for a player that just came
+        std::vector<nlohmann::json> everything() const;
+
+        // The packets of what changed for one player, its own objects aren't in them; full sends everything
+        std::vector<std::string> snapshot(const std::string &viewer, double now, bool full) const;
+
+        // The snapshots of every player went out, nothing counts as changed anymore
+        void sent();
+
+        // How much the moves of a player broke the rules lately, 0 to 1
+        double suspicion(const std::string &player, double now) const;
+
+        bool empty() const;
+
+    private:
+        struct Object
+        {
+            uint32_t id = 0;
+            std::string owner;
+            std::string prefab;
+            nlohmann::json data;
+            worlds::CastShape shape;
+            std::array<float, 3> center{0, 0, 0}; // Of the shape, from the place of the object
+            float max_speed = 0;                  // 0 checks no speed
+            float step_height = 0.3f;
+            float skin = 0.08f;
+            std::array<float, 3> position{0, 0, 0};
+            std::array<float, 4> rotation{0, 0, 0, 1};
+            std::array<float, 3> velocity{0, 0, 0};
+            double time = 0;  // Of the accepted state, the clock of the room
+            double came = 0;  // When the accepted move reached the server
+            uint64_t seq = 0;
+            uint32_t epoch = 0;
+            bool changed = true; // Since the last snapshot
+            std::deque<Move> waiting;
+        };
+
+        struct Suspicion
+        {
+            double score = 0;
+            double at = 0;
+        };
+
+        nlohmann::json spawned_json(const Object &object) const;
+        std::optional<Report> check(const Object &object, const Move &move, const worlds::RoomWorld *world, double rtt) const;
+        void blame(Report &report, double weight, double now);
+
+        std::map<uint32_t, Object> objects_;
+        std::map<std::string, Suspicion> suspicion_;
+        std::vector<nlohmann::json> spawned_;
+        std::vector<uint32_t> despawned_;
+        uint32_t next_ = 1;
+    };
+} // namespace ansekai::rooms
