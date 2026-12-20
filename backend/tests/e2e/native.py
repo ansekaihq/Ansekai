@@ -449,12 +449,21 @@ end)
     sync_template = json.loads(text)["id"]
     check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": sync_template, "worldId": world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
           call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": sync_template}, cookie=owner)[0] == 200, "godot_sync with its world")
+    ball_world = worlds.upload_world(owner, game_id, worlds.world_file_with_objects(
+        [{"name": "Floor", "position": [0, -0.5, 0], "shape": {"type": "box", "halfExtents": [30, 0.5, 30]}}],
+        [{"key": "ball", "position": [0, 0.5, 0], "motion": "dynamic", "shape": {"type": "sphere", "radius": 0.5}}]), "Godot Ball")["world"]
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "godot_objects", "source": source, "tickRate": 32}, cookie=owner)
+    check(status == 201, f"template godot_objects, got {status} {text}")
+    objects_template = json.loads(text)["id"]
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": objects_template, "worldId": ball_world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
+          call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": objects_template}, cookie=owner)[0] == 200, "godot_objects with its ball")
     status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "godot export", "scopes": ["read", "write"]}, cookie=owner)
     check(status in (200, 201), f"a deploy key for the exporter of Godot, got {status} {text}")
 
     # The first run imports the project, that is when Godot finds the plugin
     subprocess.run([godot, "--headless", "--path", demo, "--import"], capture_output=True, text=True, timeout=300)
-    done = subprocess.run([godot, "--headless", "--path", demo, "--script", "res://test/e2e.gd", "--", BASE, game_key, "godot_room", game_id, json.loads(text)["secret"], "godot_sync"],
+    done = subprocess.run([godot, "--headless", "--path", demo, "--script", "res://test/e2e.gd", "--", BASE, game_key, "godot_room", game_id, json.loads(text)["secret"], "godot_sync",
+                           "godot_objects"],
                           capture_output=True, text=True, timeout=240)
     output = (done.stdout + done.stderr).strip()
 
