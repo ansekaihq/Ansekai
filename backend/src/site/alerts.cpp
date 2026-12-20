@@ -401,18 +401,32 @@ namespace
             return;
         }
 
-        // A member gossip calls dead is down, it comes back when gossip hears it again
+        // A member gossip calls dead for two looks is down, it comes back when gossip hears it again. A few seconds of lost packets on a long road
+        // make a member dead and alive again, that is in the log of gossip and tells nobody
+        static std::map<std::string, Clock::time_point> dead_since;
+
         for (const auto &[name, health] : ansekai::network::gossip::health())
         {
             std::string key = "member " + name;
 
             if (health.status == "dead")
             {
-                ansekai::site::alerts::raise(key, "The server " + name + " is down", "It stopped answering the other servers, its games and rooms can't be reached");
+                auto since = dead_since.try_emplace(name, Clock::now()).first->second;
+
+                // Dead at two looks in a row, a minute here and a few seconds in the tests
+                if (Clock::now() - since >= 2 * check_every)
+                {
+                    ansekai::site::alerts::raise(key, "The server " + name + " is down", "It stopped answering the other servers for a minute, its games and rooms can't be reached");
+                }
             }
-            else if (health.status == "alive")
+            else
             {
-                ansekai::site::alerts::clear(key);
+                dead_since.erase(name);
+
+                if (health.status == "alive")
+                {
+                    ansekai::site::alerts::clear(key);
+                }
             }
         }
     }

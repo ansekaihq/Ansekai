@@ -747,6 +747,12 @@ namespace
             member.address.reset();
         }
 
+        // Every change of a member goes in the log: a member that comes and goes shows when, and who said so
+        if (!added && member.status != update.status)
+        {
+            std::cerr << "gossip: " << update.name << " is " << status_text(update.status) << ", it was " << status_text(member.status) << std::endl;
+        }
+
         member.role = update.role;
         member.status = update.status;
 
@@ -782,6 +788,7 @@ namespace
 
         if (member != state.members.end() && member->second.status == Status::Alive)
         {
+            std::cerr << "gossip: no answer from " << name << ", not even through other members" << std::endl;
             apply(state, {name, member->second.role, member->second.region, member->second.port, Status::Suspect, member->second.incarnation});
         }
     }

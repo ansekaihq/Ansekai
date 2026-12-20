@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Alerts: a server is down only after gossip called it dead at two looks in a row, a minute; a few seconds of lost packets on a long road made a member dead and alive again and sent a mail each time. Gossip writes every change of a member in the log, with the probe that got no answer.
+
 - Worlds on templates: a template names a world of its game, publishing keeps the version the world has then and a new export reaches rooms only with the next publish. A room opens with the shapes of that version in a Jolt system of its own and its code reaches it as `ansekai.room.world` with `raycast` and `castShape`. A room on another server fetches the file from the home of the game in pieces, which gives it only to a member that runs a room with it. A world in use can't be deleted, a version of a template keeps the version of the world it opens with, and a rollback to a version whose world is gone is refused.
 
 - Worlds, part 1 of docs/worlds.md: a game keeps the still collision of its levels as worlds with versions, in one checked file of boxes, spheres, capsules, cylinders, convex hulls, meshes and heightfields. An exporter gets a ticket from `/api/worlds/ticket` that opens only the upload of a world of that game on its home, a deploy key that writes may get one. A world from an engine is locked, one of the panel is edited there; the last version to use a file sends it to the trash of the files.
