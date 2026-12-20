@@ -1,12 +1,18 @@
 # Ansekai
 
-Game backend with a web panel.
+A backend for games, with a web panel to run it. A game signs its players in, keeps their data, plays rooms with server code in Luau and Jolt or Box2D physics, matches players, keeps files, a cache and a realtime database, and gets texts and remote config, through one SDK on HTTP, WebSocket, WebTransport, TCP or UDP. One server runs it, or a network of servers in many regions where each game lives on a server of its own region.
 
-- `backend`: C++ server on [Tsunagi](https://github.com/ansekaihq/Tsunagi)
-- `frontend`: Next.js panel
-- `SDKs/cli`: the CLI that pushes Luau from a repository
+The server is C++ on [Tsunagi](https://github.com/ansekaihq/Tsunagi) and keeps its files in [Kura](https://github.com/ansekaihq/Kura). The panel and the site are Next.js. It runs at [ansekai.dev](https://ansekai.dev), and anyone may run it on their own servers.
 
-The SDKs have repositories of their own: [Ansekai-Native](https://github.com/ansekaihq/Ansekai-Native), [Ansekai-Web](https://github.com/ansekaihq/Ansekai-Web) and [Ansekai-Godot](https://github.com/ansekaihq/Ansekai-Godot). The end to end tests play them from `SDKs/native`, `SDKs/web` and `SDKs/godot` when they are cloned there.
+| Folder | Holds |
+| --- | --- |
+| `backend` | The server, its migrations and the end to end tests |
+| `frontend` | The panel, the site and the setup |
+| `deploy` | The scripts that set up and update servers, and their test |
+| `SDKs/cli` | The CLI that pushes Luau from a repository |
+| `docs` | Plans of the cluster, physics and rooms |
+
+The SDKs have repositories of their own: [Ansekai-Native](https://github.com/ansekaihq/Ansekai-Native), [Ansekai-Web](https://github.com/ansekaihq/Ansekai-Web), [Ansekai-Godot](https://github.com/ansekaihq/Ansekai-Godot) and [Ansekai-Unity](https://github.com/ansekaihq/Ansekai-Unity). The end to end tests play them from `SDKs/native`, `SDKs/web` and `SDKs/godot` when they are cloned there.
 
 Tsunagi and Kura must be next to this repository, or `TSUNAGI_DIR` and `KURA_DIR` must point to them. Kura keeps the files of the Storage module, in `backend/storage` unless `ANSEKAI_STORAGE_PATH` names another folder, and the disk part of the Cache in `backend/cache` unless `ANSEKAI_CACHE_PATH` does.
 
