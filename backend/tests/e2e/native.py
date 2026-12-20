@@ -513,6 +513,17 @@ end)
         check(call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": template_id}, cookie=owner)[0] == 200, f"publish {template}")
         check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": template_id, "playersOpen": True}, cookie=owner)[0] == 200, f"players open {template}")
 
+    # Synced objects in a room with a world whose wall has its near face at x 4.5, and a deploy key the exporter of the editor writes worlds with
+    world = worlds.upload_world(owner, game_id, worlds.arena(5), "Unity Wall")["world"]
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "unity_sync", "source": room_source, "tickRate": 32}, cookie=owner)
+    check(status == 201, f"template unity_sync, got {status} {text}")
+    sync_template = json.loads(text)["id"]
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": sync_template, "worldId": world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
+          call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": sync_template}, cookie=owner)[0] == 200, "unity_sync with its world")
+    status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "unity export", "scopes": ["read", "write"]}, cookie=owner)
+    check(status in (200, 201), f"a deploy key for the exporter, got {status} {text}")
+    deploy_key = json.loads(text)["secret"]
+
     # A game that has Unity off refuses the client by the name it says in every call
     off_id, off_key = native_game(owner, "Unity Off Game")
     check(call("POST", "/api/game/sdks", {"gameId": off_id, "sdks": ["web"]}, cookie=owner)[0] == 200, "Unity off for its game")
@@ -524,6 +535,7 @@ end)
     check(call("POST", "/api/game/sdks", {"gameId": webgl_id, "sdks": ["unity-webgl"]}, cookie=owner)[0] == 200, "only WebGL builds on for its game")
 
     environment = {**os.environ, "ANSEKAI_KEY_NONE": none_key, "ANSEKAI_KEY_ONLY_WEBGL": webgl_key, "ANSEKAI_LIB": os.path.abspath(library), "ANSEKAI_URL": BASE, "ANSEKAI_KEY": game_key, "ANSEKAI_KEY_OFF": off_key,
+                   "ANSEKAI_SYNC_TEMPLATE": "unity_sync", "ANSEKAI_GAME_ID": game_id, "ANSEKAI_DEPLOY_KEY": deploy_key,
                    "ANSEKAI_TLS_URL": f"https://localhost:{TLS_PORT}", "ANSEKAI_TLS_CA": server_environment["ANSEKAI_TLS_CERT"], "DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
     done = subprocess.run([dotnet, "test", project], capture_output=True, text=True, timeout=600, env=environment)
     output = (done.stdout + done.stderr).strip()
