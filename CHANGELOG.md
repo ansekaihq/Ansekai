@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Objects of the world, part 2 of docs/worlds.md: a world may have objects that move under `objects`, each with the `key` its editor gave it, dynamic like a ball or kinematic like a door. A room makes them as bodies of its own Jolt system and steps it, they reach every client in the snapshots and with `sync.spawned` and their key, and the objects of players are kinematic bodies in it that push them. The code of the room reaches one with `ansekai.room.world:object(key)`: `position`, `rotation`, `velocity`, `setPosition`, `setRotation`, `setVelocity`, `addImpulse`, `moveTo` for a door, and `owner`.
+- Docs: Worlds tells how objects that move are exported and moved by the code with `world:object(key)`, Synced objects how a touch hands one to a player and when a door is a wall, and the native page names `ANSEKAI_ROOM_SYNC_AUTHORITY`.
 - Panel: the 3D view of a world draws its objects that move in the color of the brand and counts them apart from the still bodies.
 - Sync: a player whose object touches a ball holds it, everyone hears `sync.authority`, and the moves of its client are checked with the shape of the ball; a second after the last touch the server moves it again from there. A closed door that stood still is a wall to a move, one that moved during the round trip of the player isn't yet; a ball and the bodies of other players never are.
 
