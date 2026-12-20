@@ -407,7 +407,7 @@ def test_native_timeline():
 
 
 def test_godot():
-    """The plugin for Godot in a real Godot without a screen: a guest, data with a Vector3, realtime, files, a cancel and a room with its state."""
+    """The plugin for Godot in a real Godot without a screen: a guest, data with a Vector3, realtime, files, a cancel, a room with its state, an exported world and synced bodies."""
     godot = os.environ.get("ANSEKAI_E2E_GODOT")
     demo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "SDKs", "godot", "demo")
 
@@ -441,12 +441,24 @@ end)
     check(call("POST", "/api/game/content/save", content, cookie=owner)[0] == 200 and call("POST", "/api/game/content/publish", {"gameId": game_id}, cookie=owner)[0] == 200,
           "content for Godot")
 
+    # A world whose wall has its near face at x 4.5 for synced bodies, and a deploy key the exporter of the editor writes worlds with
+    check(give_plan(owner, "live") == 200, "room for the worlds of Godot")
+    world = worlds.upload_world(owner, game_id, worlds.arena(5), "Godot Wall")["world"]
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "godot_sync", "source": source, "tickRate": 32}, cookie=owner)
+    check(status == 201, f"template godot_sync, got {status} {text}")
+    sync_template = json.loads(text)["id"]
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": sync_template, "worldId": world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
+          call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": sync_template}, cookie=owner)[0] == 200, "godot_sync with its world")
+    status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "godot export", "scopes": ["read", "write"]}, cookie=owner)
+    check(status in (200, 201), f"a deploy key for the exporter of Godot, got {status} {text}")
+
     # The first run imports the project, that is when Godot finds the plugin
     subprocess.run([godot, "--headless", "--path", demo, "--import"], capture_output=True, text=True, timeout=300)
-    done = subprocess.run([godot, "--headless", "--path", demo, "--script", "res://test/e2e.gd", "--", BASE, game_key, "godot_room"], capture_output=True, text=True, timeout=180)
+    done = subprocess.run([godot, "--headless", "--path", demo, "--script", "res://test/e2e.gd", "--", BASE, game_key, "godot_room", game_id, json.loads(text)["secret"], "godot_sync"],
+                          capture_output=True, text=True, timeout=240)
     output = (done.stdout + done.stderr).strip()
 
-    check(done.returncode == 0 and "\nok" in "\n" + done.stdout, f"Godot plays, got {output[-2000:]}")
+    check(done.returncode == 0 and "\nok" in "\n" + done.stdout and "SCRIPT ERROR" not in output, f"Godot plays, got {output[-2000:]}")
 
 
 def test_unity():
