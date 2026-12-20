@@ -84,7 +84,9 @@ namespace ansekai::rooms
         // How much the moves of a player broke the rules lately, 0 to 1
         double suspicion(const std::string &player, double now) const;
 
-        bool empty() const;
+        // Nothing to check or send: no objects, and the last one went long enough ago that every client knows, a full snapshot with nothing in it
+        // tells a client that missed its despawn
+        bool idle(double now) const;
 
     private:
         struct Object
@@ -105,6 +107,8 @@ namespace ansekai::rooms
             double came = 0;  // When the accepted move reached the server
             uint64_t seq = 0;
             uint32_t epoch = 0;
+            nlohmann::json correction; // The last one, sent again while moves of an older epoch keep coming: it got lost on the way
+            double corrected_at = 0;
             bool changed = true; // Since the last snapshot
             std::deque<Move> waiting;
         };
@@ -124,5 +128,6 @@ namespace ansekai::rooms
         std::vector<nlohmann::json> spawned_;
         std::vector<uint32_t> despawned_;
         uint32_t next_ = 1;
+        double emptied_at_ = 0; // When the last object went
     };
 } // namespace ansekai::rooms

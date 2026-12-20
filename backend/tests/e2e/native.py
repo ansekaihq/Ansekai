@@ -168,6 +168,17 @@ def test_native_sync():
         output = (done.stdout + done.stderr).strip()
         check(done.returncode == 0 and output.endswith("ok"), f"synced objects over {mode}: {output or f'exit {done.returncode}'}")
 
+    # UDP that loses a quarter of what the client receives: a spawn, a correction and a despawn may each get lost, and come again another way
+    faults = os.path.join(BUILT, "libansekai_netfault.so")
+
+    if os.path.exists(faults):
+        room = panel("open", {"template": "sync_udp"})[1]["id"]
+        lossy = {**os.environ, "LD_PRELOAD": faults, "ANSEKAI_TEST_UDP_LOSS": "0.25"}
+        done = subprocess.run([sync, secure, game_key, room, "native.sync.a.lossy@example.com", "native.sync.b.lossy@example.com", "a good password", certificate, "udp"],
+                              capture_output=True, text=True, timeout=180, env=lossy)
+        output = (done.stdout + done.stderr).strip()
+        check(done.returncode == 0 and output.endswith("ok"), f"synced objects over udp that loses a quarter: {output or f'exit {done.returncode}'}")
+
 
 def test_native_links():
     links = program("links")

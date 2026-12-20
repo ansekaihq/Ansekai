@@ -600,7 +600,7 @@ namespace
             {
                 std::scoped_lock lock(mutex);
 
-                if (sync.empty() && sync_greet.empty())
+                if (sync.idle(now) && sync_greet.empty())
                 {
                     return reports;
                 }
@@ -1434,7 +1434,7 @@ namespace
             {
                 std::scoped_lock lock(room->mutex);
 
-                room->quiet = room->machine && !room->machine->has("tick") && room->sync.empty();
+                room->quiet = room->machine && !room->machine->has("tick") && room->sync.idle(wall_seconds());
             }
         }
         catch (const std::exception &error)
@@ -2536,6 +2536,19 @@ namespace
             auto spawned = room->sync.spawn(player, data ? *data : json(nullptr));
 
             return spawned ? status(200, {{"object", *spawned}}) : status(400, {{"error", spawned.error()}});
+        }
+
+        // Every object there is, for a client that saw one in a snapshot it was never told of: an event of UDP may get lost, a call is asked again
+        if (type == "sync.list")
+        {
+            json objects = json::array();
+
+            for (json &object : room->sync.everything())
+            {
+                objects.push_back(std::move(object));
+            }
+
+            return status(200, {{"objects", objects}});
         }
 
         if (type == "sync.despawn")

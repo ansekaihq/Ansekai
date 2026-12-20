@@ -19,6 +19,7 @@ class Player:
         self.calls = 0
         self.events = []    # (name, data)
         self.snapshots = []  # {object: (position, rotation, velocity)}
+        self.fulls = []      # The count of every full snapshot
         self.seq = 0
 
     def send(self, payload):
@@ -30,7 +31,13 @@ class Player:
             data, index = wire_read(payload, index)
             self.events.append((name, data))
         elif payload[0] == 0x95:
-            index = 9
+            full = payload[9] == 1
+            index = 10
+
+            if full:
+                total, index = wire_read_varint(payload, index)
+                self.fulls.append(total)
+
             count, index = wire_read_varint(payload, index)
             objects = {}
 
@@ -206,9 +213,16 @@ end)
     bob.listen(1.2)
     check(bob.last_seen(hero)[0] < 4.5, f"bob never sees her beyond the wall, got {bob.last_seen(hero)}")
 
-    # Moves made before the correction came from the refused place, the next epoch starts from where she stood
-    walk([(7.3, 0, 1.5)])
-    check(len(alice.events_named("sync.correction")) == 1, "a move of the old epoch is dropped without a word")
+    # Moves made before the correction came from the refused place: dropped, and once a round trip passed the correction goes again,
+    # it may have been lost like a push of UDP
+    for x in (7.3, 7.4, 7.5):
+        clock += 1 / 30
+        alice.move(hero, 0, (x, 0, 1.5), clock)
+
+    alice.listen(0.3)
+    corrections = alice.events_named("sync.correction")
+    check(len(corrections) == 2 and corrections[1] == corrections[0], f"moves of the old epoch bring the same correction again, once, got {corrections}")
+    time.sleep(0.6)
     epoch = 1
     walk([(standing[0] - 0.2, 0, 1.5)])
     bob.listen(0.3)
@@ -218,7 +232,7 @@ end)
     walk([(standing[0] - 20, 0, 1.5)])
     corrections = alice.events_named("sync.correction")
     second = read(f"cheat/{alice_id}")
-    check(len(corrections) == 2 and corrections[1]["epoch"] == 2, f"a jump is corrected too, got {corrections}")
+    check(len(corrections) == 3 and corrections[2]["epoch"] == 2, f"a jump is corrected too, got {corrections}")
     check(second["kind"] == "teleport" and second["suspicion"] > report["suspicion"], f"and reported with more suspicion, got {second}")
 
     ending = time.time() + 5
@@ -228,6 +242,14 @@ end)
         time.sleep(0.2)
 
     check(time.time() < ending, "the log of the room has the reports")
+
+    # A client that saw an object in a snapshot it was never told of asks for every object, and a full snapshot says how many there are
+    status, listed = bob.call("sync.list")
+    check(status == 200 and [item["object"] for item in listed["objects"]] == [hero] and listed["objects"][0]["prefab"] == "Hero", f"the objects of the room, got {listed}")
+    bob.listen(1.2)
+    check(bob.fulls and bob.fulls[-1] == 1, f"bob gets full snapshots with one object of others in all, got {bob.fulls}")
+    alice.listen(1.2)
+    check(alice.fulls and alice.fulls[-1] == 0, f"alice gets them too, empty since her own isn't in them, got {alice.fulls}")
 
     # A player takes away one of its objects, only its own
     status, spare = alice.call("sync.spawn", {**capsule, "position": [0, 0, -3]})
@@ -240,6 +262,11 @@ end)
     alice.call("leave")
     bob.listen(0.4)
     check(hero in [item["object"] for item in bob.events_named("sync.despawned")], "bob hears that her hero is gone")
+
+    # The room has no objects now, full snapshots with nothing in them go on a while: a client that missed the last despawn learns it from them
+    bob.fulls.clear()
+    bob.listen(1.5)
+    check(0 in bob.fulls, f"full snapshots go on after the last object went, got {bob.fulls}")
 
     # A template can kick a player whose suspicion passes a line, nobody is kicked without one
     for wrong in (0, 1, 1.5, "high"):

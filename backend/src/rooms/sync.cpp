@@ -21,6 +21,8 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr double kTimeSlack = 0.25;          // Seconds a move may come later than the one before it, the jitter of a network
+constexpr double kCorrectAgain = 0.5;        // Seconds before a correction goes again to a client that still moves from the refused place
+constexpr double kFarewellSeconds = 5;       // Full snapshots go on this long after the last object went, its despawn may have been lost
 constexpr float kDistanceSlack = 0.25f;      // Meters a move may go past its speed, floats and the step of a client
 constexpr float kSpeedSlack = 1.1f;          // And ten percent of its speed
 constexpr float kTeleport = 3.0f;            // A move this many times past its limit is a jump
@@ -351,6 +353,11 @@ SyncOutput Sync::step(const worlds::RoomWorld *world, double now, const std::map
     output.spawned = std::exchange(spawned_, {});
     output.despawned = std::exchange(despawned_, {});
 
+    if (!output.despawned.empty() && objects_.empty())
+    {
+        emptied_at_ = now;
+    }
+
     for (auto &[id, object] : objects_)
     {
         int taken = 0;
@@ -361,7 +368,19 @@ SyncOutput Sync::step(const worlds::RoomWorld *world, double now, const std::map
 
             object.waiting.pop_front();
 
-            // A move from before the last correction came from a refused place, one that isn't newer came late
+            // A move from before the last correction came from a refused place, one that isn't newer came late. Moves of an older epoch that keep
+            // coming after a round trip mean the correction got lost, a UDP push isn't sent twice: it goes again, at most twice a second
+            if (move.epoch < object.epoch && !object.correction.is_null() && now - object.corrected_at >= kCorrectAgain)
+            {
+                auto ping = pings.find(object.owner);
+
+                if (now - object.corrected_at >= std::max(kCorrectAgain, 2 * (ping != pings.end() ? ping->second : 0.0)))
+                {
+                    object.corrected_at = now;
+                    output.owner_events.push_back({object.owner, object.correction});
+                }
+            }
+
             if (move.epoch != object.epoch || move.seq <= object.seq)
             {
                 continue;
@@ -399,13 +418,14 @@ SyncOutput Sync::step(const worlds::RoomWorld *world, double now, const std::map
             object.seq = move.seq;
             object.velocity = {0, 0, 0};
             object.waiting.clear();
-            output.owner_events.push_back({object.owner,
-                                           {{"object", id},
-                                            {"epoch", object.epoch},
-                                            {"seq", move.seq},
-                                            {"position", vector_json(object.position)},
-                                            {"rotation", json::array({object.rotation[0], object.rotation[1], object.rotation[2], object.rotation[3]})},
-                                            {"velocity", vector_json(object.velocity)}}});
+            object.correction = {{"object", id},
+                                 {"epoch", object.epoch},
+                                 {"seq", move.seq},
+                                 {"position", vector_json(object.position)},
+                                 {"rotation", json::array({object.rotation[0], object.rotation[1], object.rotation[2], object.rotation[3]})},
+                                 {"velocity", vector_json(object.velocity)}};
+            object.corrected_at = now;
+            output.owner_events.push_back({object.owner, object.correction});
             output.reports.push_back(*report);
             break;
         }
@@ -437,10 +457,12 @@ std::vector<std::string> Sync::snapshot(const std::string &viewer, double now, b
     std::vector<std::string> packets;
     ansekai::wire::Writer body;
     std::size_t count = 0;
+    auto total = static_cast<uint64_t>(std::ranges::count_if(objects_, [&viewer](const auto &entry) { return entry.second.owner != viewer; }));
 
-    auto close = [&]
+    auto close = [&](bool last)
     {
-        if (count == 0)
+        // A full snapshot goes even with nothing in it, a client that missed the despawn of the last object learns it from that
+        if (count == 0 && !(last && full && packets.empty()))
         {
             return;
         }
@@ -449,6 +471,14 @@ std::vector<std::string> Sync::snapshot(const std::string &viewer, double now, b
 
         packet.byte(ansekai::plugins::replica::kSync);
         packet.f64(now);
+        packet.byte(full ? 1 : 0);
+
+        // A full snapshot has every object but the viewer's own, cut in packets: each says how many there are in all, so a client that got
+        // them all drops the objects it has and the room hasn't, one that missed a part drops nothing
+        if (full)
+        {
+            packet.varint(total);
+        }
         packet.varint(count);
         packet.raw(body.take());
         packets.push_back(packet.take());
@@ -483,11 +513,11 @@ std::vector<std::string> Sync::snapshot(const std::string &viewer, double now, b
         // An entry is at most 45 bytes, a packet stays in one datagram
         if (++count * 45 + 20 > kMaxSnapshotSize)
         {
-            close();
+            close(false);
         }
     }
 
-    close();
+    close(true);
 
     return packets;
 }
@@ -513,9 +543,9 @@ double Sync::suspicion(const std::string &player, double now) const
     return found == suspicion_.end() ? 0 : 1 - std::exp(-found->second.score * std::exp(-(now - found->second.at) / kFadeSeconds));
 }
 
-bool Sync::empty() const
+bool Sync::idle(double now) const
 {
-    return objects_.empty() && spawned_.empty() && despawned_.empty();
+    return objects_.empty() && spawned_.empty() && despawned_.empty() && now - emptied_at_ >= kFarewellSeconds;
 }
 
 json Sync::spawned_json(const Object &object) const

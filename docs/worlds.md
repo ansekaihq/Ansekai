@@ -114,10 +114,13 @@ Positions don't go through `room.state`: that is JSON made for game data, with i
 | `0x85` move | client → room, like an input | varint object, varint epoch, varint seq, f64 time of the room, then position, rotation (x, y, z, w) and velocity as `f32` |
 | event `sync.spawned` | room → everyone, reliable | `object`, `owner`, `prefab`, `data`, `position`, `rotation`; a player that says hello gets every object there is |
 | event `sync.despawned` | room → everyone, reliable | `{ object }`, also when its owner left |
-| `0x95` snapshot | room → everyone, like the state | f64 time, varint count, then for each object varint object and ten `f32`: position, rotation, velocity |
+| `0x95` snapshot | room → everyone, like the state | f64 time, byte full, varint total of a full one, varint count, then for each object varint object and ten `f32`: position, rotation, velocity |
+| call `sync.list` | client → room, reliable | Every object there is as `objects`, for a client that saw one it was never told of |
 | event `sync.correction` | room → owner, reliable | `object`, `epoch`, `seq` it answers, `position`, `rotation`, `velocity` |
 
 A snapshot has the objects that moved since the last one and never those of the player it goes to; once a second it has all of them, so one lost in a datagram doesn't stay lost. A snapshot fits a datagram, more objects go in more packets. A player has at most 8 objects, a room 256.
+
+Over UDP a push of the room is sent once and may get lost, so no event is the only way to learn something. A full snapshot says how many objects there are in all its parts: a client that got every part drops the objects the room doesn't have, their despawn got lost. A client that sees an object it was never told of asks `sync.list`. And moves of an older epoch that keep coming half a second after a correction, or two round trips of the player, bring the same correction again, a client keeps sending its place every frame even when it stands still. The end to end tests run a client over UDP that loses a quarter of what it receives.
 
 ### Checking a move
 
