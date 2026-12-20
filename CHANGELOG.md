@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Panel: a Worlds tab under the server lists the worlds of a game with their bodies, triangles and size, makes an empty one, and shows a version in 3D the way an engine draws collision, as the edges of its shapes; a world from Unity or Godot says it is locked, with the scene and the engine it came from, the templates that open rooms with it and every version. The World card of a template picks its world, says which version its rooms open with until the next publish, and turns on the kick of a player whose suspicion reaches a level.
+
 - Sync, part 1 of docs/worlds.md: in the binary format a player makes objects with `sync.spawn` and moves them with the packet `0x85`, everyone else gets them in snapshots `0x95` and the events `sync.spawned` and `sync.despawned`. In a room with a world the server checks every move with a cast of the shape of the object: a jump, too much speed, a way through a wall or a place inside one is taken back with a `sync.correction` to its owner and a new epoch, so the moves still on their way are dropped. Each report adds to a suspicion of the player that fades with time; the code of the room hears it in `ansekai.on("cheat")`, the log keeps a line a second, and a template with `kickSuspicion` kicks a player that reaches it. Over UDP no event is the only way: a full snapshot says how many objects there are, `sync.list` gives them all, and moves of an older epoch that keep coming bring the correction again.
 
 - Alerts: a server is down only after gossip called it dead at two looks in a row, a minute; a few seconds of lost packets on a long road made a member dead and alive again and sent a mail each time. Gossip writes every change of a member in the log, with the probe that got no answer.

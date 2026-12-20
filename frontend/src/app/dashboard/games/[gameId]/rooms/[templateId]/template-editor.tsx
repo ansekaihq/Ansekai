@@ -13,8 +13,9 @@ import { ScriptArea } from "../../script-area";
 import styles from "../../game.module.css";
 import { duration, type RoomPlan, type RoomTemplate } from "../room-state";
 import { ConnectionSettings, modeLabels } from "./connection-settings";
+import { WorldSettings, type TemplateWorld } from "./world-settings";
 
-type Template = RoomTemplate & { source: string; graph: unknown; versions: { version: number; createdAt: string }[] };
+type Template = RoomTemplate & { source: string; graph: unknown; versions: { version: number; createdAt: string }[]; world: TemplateWorld; kickSuspicion: number | null };
 
 // What the side panel edits, it is saved with the code
 type Settings = { tickRate: number; maxPlayers: number; lifetimeMinutes: number; emptyClose: number | null; matchSize: number; matchWait: number; playersOpen: boolean };
@@ -348,6 +349,14 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
             {item.connection.mode === "websocket" ? "" : `, a browser over WebSocket`}. New players of open rooms take a change at once.
           </p>
         </section>
+
+        <WorldSettings
+          gameId={gameId}
+          templateId={templateId}
+          world={item.world}
+          kickSuspicion={item.kickSuspicion}
+          onSaved={(world, kickSuspicion) => setItem((current) => (current ? { ...current, world, kickSuspicion } : current))}
+        />
 
         <section className={styles.sideCard}>
           <h2>Matching</h2>

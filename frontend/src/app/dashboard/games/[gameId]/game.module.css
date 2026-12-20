@@ -436,6 +436,7 @@
   color: var(--ink);
   font: inherit;
   font-weight: 600;
+  text-decoration: none; /* A link that looks like a button, like View */
   cursor: pointer;
 }
 
@@ -1488,6 +1489,62 @@ a.pluginCard:hover {
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+/* A world drawn in the editor: the canvas fills what the bar leaves, a drag turns around it */
+.worldScene {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  cursor: grab;
+}
+
+.worldScene:active {
+  cursor: grabbing;
+}
+
+.worldScene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.worldScene .codeError {
+  position: absolute;
+  inset: auto 0 0;
+}
+
+.worldEmpty {
+  margin: auto;
+  max-width: 26rem;
+  padding: 2rem;
+  color: #a9a3bd;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.hint.worldSource {
+  margin-top: 0.8rem;
+}
+
+.worldLegend {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.9rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+
+.worldLegend li {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.worldLegend b {
+  margin-left: auto;
+  font-weight: 600;
 }
 
 .ideCode {

@@ -867,6 +867,8 @@ end)
     # A room on the node opens with the world of its template: the node fetches the file from the home in pieces, only while it runs a room with it
     world = worlds.upload_world(owner, game_id, worlds.arena(5), "Docks")["world"]
     world_hash = json.loads(call("GET", f"/api/game/world?id={game_id}&worldId={world['id']}", cookie=owner)[2])["world"]["versions"][0]["hash"]
+    drawn = urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/game/world/file?id={game_id}&worldId={world['id']}&version=1", headers={"Cookie": owner, **PANEL}), timeout=5).read()
+    check(drawn[:4] == b"AWLD", "the panel draws a world of a game on a node through the main")
     piece = {"game": game_id, "hash": world_hash, "offset": 0}
     check(member_call(BASE, "/api/network/worlds/piece", piece, node_url, node_key)[0] == 404, "a member without a room of the world gets none of it")
     status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "docks", "source": """

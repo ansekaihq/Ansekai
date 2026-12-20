@@ -19,6 +19,7 @@ export const gameModules: { id: string; label: string; path: string; group: (typ
   { id: "plugins", label: "Plugins", path: "/plugins", group: "server", deliveries: ["reliable", "reliable_unordered"] },
   { id: "loops", label: "Loops", path: "/loops", group: "server", deliveries: [] },
   { id: "rooms", label: "Rooms", path: "/rooms", group: "server", deliveries: [] },
+  { id: "worlds", label: "Worlds", path: "/worlds", group: "server", deliveries: [] },
 ];
 
 export const modes: { id: ModuleMode; label: string; text: string }[] = [
