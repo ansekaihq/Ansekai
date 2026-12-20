@@ -532,6 +532,15 @@ end)
     sync_template = json.loads(text)["id"]
     check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": sync_template, "worldId": world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
           call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": sync_template}, cookie=owner)[0] == 200, "unity_sync with its world")
+    # A world with a ball of the server on its floor, a touch hands it to the player
+    ball_world = worlds.upload_world(owner, game_id, worlds.world_file_with_objects(
+        [{"name": "Floor", "position": [0, -0.5, 0], "shape": {"type": "box", "halfExtents": [30, 0.5, 30]}}],
+        [{"key": "ball", "position": [0, 0.5, 0], "motion": "dynamic", "shape": {"type": "sphere", "radius": 0.5}}]), "Unity Ball")["world"]
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "unity_objects", "source": room_source, "tickRate": 32}, cookie=owner)
+    check(status == 201, f"template unity_objects, got {status} {text}")
+    objects_template = json.loads(text)["id"]
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": objects_template, "worldId": ball_world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
+          call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": objects_template}, cookie=owner)[0] == 200, "unity_objects with its ball")
     status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "unity export", "scopes": ["read", "write"]}, cookie=owner)
     check(status in (200, 201), f"a deploy key for the exporter, got {status} {text}")
     deploy_key = json.loads(text)["secret"]
@@ -547,7 +556,7 @@ end)
     check(call("POST", "/api/game/sdks", {"gameId": webgl_id, "sdks": ["unity-webgl"]}, cookie=owner)[0] == 200, "only WebGL builds on for its game")
 
     environment = {**os.environ, "ANSEKAI_KEY_NONE": none_key, "ANSEKAI_KEY_ONLY_WEBGL": webgl_key, "ANSEKAI_LIB": os.path.abspath(library), "ANSEKAI_URL": BASE, "ANSEKAI_KEY": game_key, "ANSEKAI_KEY_OFF": off_key,
-                   "ANSEKAI_SYNC_TEMPLATE": "unity_sync", "ANSEKAI_GAME_ID": game_id, "ANSEKAI_DEPLOY_KEY": deploy_key,
+                   "ANSEKAI_SYNC_TEMPLATE": "unity_sync", "ANSEKAI_SYNC_OBJECTS_TEMPLATE": "unity_objects", "ANSEKAI_GAME_ID": game_id, "ANSEKAI_DEPLOY_KEY": deploy_key,
                    "ANSEKAI_TLS_URL": f"https://localhost:{TLS_PORT}", "ANSEKAI_TLS_CA": server_environment["ANSEKAI_TLS_CERT"], "DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
     done = subprocess.run([dotnet, "test", project], capture_output=True, text=True, timeout=600, env=environment)
     output = (done.stdout + done.stderr).strip()
