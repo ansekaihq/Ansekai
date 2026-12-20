@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 
+import worlds
 from harness import *  # noqa: F401,F403
 
 # Built with: cmake -S SDKs/native -B SDKs/native/build -G Ninja && ninja -C SDKs/native/build
@@ -135,6 +136,37 @@ end)
         done = subprocess.run([rooms, url, game_key, email, "a good password", *extra], capture_output=True, text=True, timeout=180)
         output = (done.stdout + done.stderr).strip()
         check(done.returncode == 0 and output.endswith("ok"), f"{name}: {output or f'exit {done.returncode}'}")
+
+
+def test_native_sync():
+    """Synced objects through the C API: a hero walks to a wall and through it, another player draws it from the snapshots."""
+    sync = program("sync")
+
+    if not sync:
+        return
+
+    owner = new_account("native.sync@example.com")
+    check(give_plan(owner, "live") == 200, "plan for native sync")
+    game_id, game_key = native_game(owner, "Native Sync")
+    world = worlds.upload_world(owner, game_id, worlds.arena(5), "Arena")["world"]
+    certificate = server_environment["ANSEKAI_TLS_CERT"]
+    secure = f"https://localhost:{TLS_PORT}"
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    # Moves go as inputs: a frame on a WebSocket, a datagram of WebTransport, a sealed packet of UDP
+    for mode, url, extra in (("websocket", BASE, ()), ("webtransport", secure, (certificate, "webtransport")), ("udp", secure, (certificate, "udp"))):
+        status, made = panel("templates/create", {"name": f"sync_{mode}", "tickRate": 32, "connection": {"mode": mode}})
+        check(status == 201, f"a template over {mode}, got {status} {made}")
+        check(panel("templates/save", {"templateId": made["id"], "worldId": world["id"]})[0] == 200 and panel("templates/publish", {"templateId": made["id"]})[0] == 200,
+              f"its world, {mode}")
+        room = panel("open", {"template": f"sync_{mode}"})[1]["id"]
+        done = subprocess.run([sync, url, game_key, room, f"native.sync.a.{mode}@example.com", f"native.sync.b.{mode}@example.com", "a good password",
+                               *(extra or ("-", mode))], capture_output=True, text=True, timeout=120)
+        output = (done.stdout + done.stderr).strip()
+        check(done.returncode == 0 and output.endswith("ok"), f"synced objects over {mode}: {output or f'exit {done.returncode}'}")
 
 
 def test_native_links():

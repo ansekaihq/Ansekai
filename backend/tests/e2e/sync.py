@@ -229,6 +229,13 @@ end)
 
     check(time.time() < ending, "the log of the room has the reports")
 
+    # A player takes away one of its objects, only its own
+    status, spare = alice.call("sync.spawn", {**capsule, "position": [0, 0, -3]})
+    check(bob.call("sync.despawn", {"object": spare["object"]}) == (404, {"error": "object_not_found"}), "nobody else takes it away")
+    check(alice.call("sync.despawn", {"object": spare["object"]}) == (200, {}), "its owner does")
+    bob.listen(0.4)
+    check(spare["object"] in [item["object"] for item in bob.events_named("sync.despawned")], "and the others hear it")
+
     # Her objects go with her
     alice.call("leave")
     bob.listen(0.4)

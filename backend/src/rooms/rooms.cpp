@@ -2540,8 +2540,9 @@ namespace
 
         if (type == "sync.despawn")
         {
-            bool gone = data && data->is_object() && data->contains("object") && (*data)["object"].is_number_unsigned() &&
-                        room->sync.despawn(player, static_cast<uint32_t>(std::min<uint64_t>((*data)["object"].get<uint64_t>(), UINT32_MAX)));
+            // The binary format gives a number as a signed integer
+            bool gone = data && data->is_object() && data->contains("object") && (*data)["object"].is_number_integer() && (*data)["object"].get<int64_t>() >= 0 &&
+                        room->sync.despawn(player, static_cast<uint32_t>(std::min<int64_t>((*data)["object"].get<int64_t>(), UINT32_MAX)));
 
             return gone ? status(200, json::object()) : status(404, {{"error", "object_not_found"}});
         }

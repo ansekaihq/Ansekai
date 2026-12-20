@@ -94,6 +94,7 @@ PLAN = [
     Step(native, native.test_native_siv),
     Step(native, native.test_native_sdk),
     Step(native, native.test_native_rooms),
+    Step(native, native.test_native_sync),
     Step(native, native.test_native_links),
     Step(native, native.test_native_faults),
     Step(native, native.test_native_tls),
