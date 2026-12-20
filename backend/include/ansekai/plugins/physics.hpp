@@ -7,6 +7,11 @@
 
 struct lua_State;
 
+namespace ansekai::plugins
+{
+    class RoomLink;
+} // namespace ansekai::plugins
+
 namespace ansekai::plugins::physics
 {
     inline constexpr int kMaxWorlds = 4;          // In one machine, 2D and 3D together
@@ -31,6 +36,9 @@ namespace ansekai::plugins::physics
 
     // Push the ansekai.physics table of Jolt, every world it makes counts against the host
     void open(lua_State *state, Host &host);
+
+    // Push the table of ansekai.room.world: raycast and castShape against the world the room opened with, each call asks the room for it
+    void open_room_world(lua_State *state, RoomLink &room);
 
     // Push the ansekai.physics2d table of Box2D, the same host counts its worlds too
     void open_2d(lua_State *state, Host &host);

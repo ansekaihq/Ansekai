@@ -19,10 +19,15 @@
 #include "ansekai/usage/cpu.hpp"
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/metrics/metrics.hpp"
+#include "ansekai/storage/storage.hpp"
+#include "ansekai/worlds/worlds.hpp"
+
+#include <openssl/evp.h>
 
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -160,6 +165,26 @@ namespace
         curl_easy_reset(curl.get());
 
         return curl.get();
+    }
+
+    bool is_uuid(std::string_view text)
+    {
+        if (text.size() != 36)
+        {
+            return false;
+        }
+
+        for (std::size_t index = 0; index < text.size(); index++)
+        {
+            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+
+            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     std::string text_field(const json &body, const char *name)
@@ -701,6 +726,84 @@ namespace
     }
 
     // The home of a game opens a room here
+    constexpr uint64_t kWorldPiece = 8 * 1024 * 1024; // Of a world in one call, base64 makes it a third bigger and a call carries 32 MB
+
+    std::string to_base64(std::string_view bytes)
+    {
+        std::string text(4 * ((bytes.size() + 2) / 3), '\0');
+        int written = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(text.data()), reinterpret_cast<const unsigned char *>(bytes.data()), static_cast<int>(bytes.size()));
+
+        text.resize(static_cast<std::size_t>(written));
+
+        return text;
+    }
+
+    std::optional<std::string> from_base64(std::string_view text)
+    {
+        if (text.size() % 4 != 0)
+        {
+            return std::nullopt;
+        }
+
+        std::string bytes(3 * (text.size() / 4), '\0');
+        int written = EVP_DecodeBlock(reinterpret_cast<unsigned char *>(bytes.data()), reinterpret_cast<const unsigned char *>(text.data()), static_cast<int>(text.size()));
+
+        if (written < 0)
+        {
+            return std::nullopt;
+        }
+
+        // The block counts the padding as zeros, the size comes back without them
+        std::size_t padding = text.ends_with("==") ? 2 : text.ends_with("=") ? 1 : 0;
+
+        bytes.resize(static_cast<std::size_t>(written) - padding);
+
+        return bytes;
+    }
+
+    // A piece of the file of a world: only for a member that runs an open room of this game with this world, another member learns nothing of the level
+    Response world_piece(const Request &request)
+    {
+        auto member = ansekai::rooms::network::caller(request);
+        json body = json::parse(request.body, nullptr, false);
+
+        if (!member || !body.is_object() || !body["offset"].is_number_unsigned())
+        {
+            return error_response(404, "not_found");
+        }
+
+        std::string game = text_field(body, "game");
+        std::string hash = text_field(body, "hash");
+        auto &database = ansekai::db::thread_connection();
+
+        if (!is_uuid(game) || database.query("SELECT 1 FROM rooms r JOIN room_template_versions v ON v.template_id = r.template_id AND v.version = r.version "
+                                             "WHERE r.game_id = $1 AND r.node = $2 AND r.open AND v.world_hash = $3 LIMIT 1",
+                                             {game, *member, hash})
+                                     .empty())
+        {
+            return error_response(404, "not_found");
+        }
+
+        std::string object = ansekai::worlds::object_name(game, hash);
+        auto size = ansekai::storage::object_size(object);
+        uint64_t offset = body["offset"].get<uint64_t>();
+
+        if (!size || offset > *size)
+        {
+            return error_response(404, "not_found");
+        }
+
+        uint64_t length = std::min(kWorldPiece, *size - offset);
+        auto bytes = length == 0 ? std::optional<std::string>("") : ansekai::storage::get_object(object, kWorldPiece, std::pair(offset, length));
+
+        if (!bytes)
+        {
+            return error_response(500, "storage_failed");
+        }
+
+        return {.body = json{{"size", *size}, {"bytes", to_base64(*bytes)}}.dump()};
+    }
+
     Response room_start(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
@@ -1077,6 +1180,38 @@ void ansekai::rooms::network::run(std::stop_token stop)
 }
 
 /**
+ * The file of a world from the home of its game
+ */
+std::optional<std::string> ansekai::rooms::network::fetch_world(const std::string &home, const std::string &game_id, const std::string &hash)
+{
+    std::string file;
+    uint64_t size = 1;
+
+    while (file.size() < size)
+    {
+        auto answer = call(home, "/api/network/worlds/piece", {{"game", game_id}, {"hash", hash}, {"offset", file.size()}}, std::chrono::seconds(20));
+
+        if (!answer || !(*answer)["size"].is_number_unsigned() || !(*answer)["bytes"].is_string())
+        {
+            return std::nullopt;
+        }
+
+        size = (*answer)["size"].get<uint64_t>();
+        auto piece = from_base64((*answer)["bytes"].get<std::string>());
+
+        // A home that says more than a world may be, or sends nothing, is no file
+        if (size > ansekai::worlds::kMaxFileSize || !piece || (piece->empty() && file.size() < size))
+        {
+            return std::nullopt;
+        }
+
+        file += *piece;
+    }
+
+    return file.size() == size ? std::optional(std::move(file)) : std::nullopt;
+}
+
+/**
  * Add the routes that members call on each other
  */
 void ansekai::rooms::network::add_routes(Router &router)
@@ -1096,4 +1231,5 @@ void ansekai::rooms::network::add_routes(Router &router)
     add("/api/network/rooms/join", room_join);
     add("/api/network/rooms/add", room_add);
     add("/api/network/rooms/close", room_close);
+    add("/api/network/worlds/piece", world_piece);
 }

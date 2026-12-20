@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -185,8 +186,11 @@ namespace ansekai::storage
     // A row of storage_trash with the name takes them away like the bytes of a file
     bool put_object(const std::string &object, std::string bytes);
 
-    // Read such bytes back, empty when they are missing, bigger than the limit or the disk failed
-    std::optional<std::string> get_object(const std::string &object, uint64_t max_size);
+    // Read such bytes back, or a part of them, empty when they are missing, bigger than the limit or the disk failed
+    std::optional<std::string> get_object(const std::string &object, uint64_t max_size, std::optional<std::pair<uint64_t, uint64_t>> range = std::nullopt);
+
+    // The size of such bytes, empty when they are missing
+    std::optional<uint64_t> object_size(const std::string &object);
 
     // Remove the bytes that are due and shrink the store now and then, it runs on the ticker
     void sweep(db::Database &database);

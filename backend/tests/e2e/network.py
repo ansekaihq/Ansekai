@@ -33,6 +33,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCh
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+import worlds
 from harness import *  # noqa: F401,F403
 from clients import *  # noqa: F401,F403
 from wire import *  # noqa: F401,F403
@@ -862,6 +863,23 @@ end)
         panel("close", {"roomId": item["id"]})
 
     wait_for(lambda: listing()["open"] == [], "every room closes")
+
+    # A room on the node opens with the world of its template: the node fetches the file from the home in pieces, only while it runs a room with it
+    world = worlds.upload_world(owner, game_id, worlds.arena(5), "Docks")["world"]
+    world_hash = json.loads(call("GET", f"/api/game/world?id={game_id}&worldId={world['id']}", cookie=owner)[2])["world"]["versions"][0]["hash"]
+    piece = {"game": game_id, "hash": world_hash, "offset": 0}
+    check(member_call(BASE, "/api/network/worlds/piece", piece, node_url, node_key)[0] == 404, "a member without a room of the world gets none of it")
+    status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "docks", "source": """
+ansekai.start(function(ctx)
+  local wall = ansekai.room.world:castShape({ shape = "sphere", radius = 0.5 }, vector.create(0, 1, 0), vector.create(20, 1, 0))
+  ansekai.room.close({ wall = math.floor(wall.point.x * 100 + 0.5) / 100 })
+end)
+"""}, cookie=owner)
+    docks = json.loads(text)["id"]
+    check(panel("templates/save", {"templateId": docks, "worldId": world["id"]})[0] == 200 and panel("templates/publish", {"templateId": docks})[0] == 200, "a template with the world")
+    status, body = panel("open", {"template": "docks", "region": "Europe"})
+    check(status == 201, f"a room with a world on the node, got {status} {body}")
+    wait_for(lambda: main_sql(f"SELECT result::text FROM rooms WHERE id = '{body['id']}' AND NOT open") == '{"wall": 4.5}', "the room on the node measures the world of its home")
 
 
 def test_homes(admin, node_url):

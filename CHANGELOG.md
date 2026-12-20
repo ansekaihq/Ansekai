@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Worlds on templates: a template names a world of its game, publishing keeps the version the world has then and a new export reaches rooms only with the next publish. A room opens with the shapes of that version in a Jolt system of its own and its code reaches it as `ansekai.room.world` with `raycast` and `castShape`. A room on another server fetches the file from the home of the game in pieces, which gives it only to a member that runs a room with it. A world in use can't be deleted, a version of a template keeps the version of the world it opens with, and a rollback to a version whose world is gone is refused.
+
 - Worlds, part 1 of docs/worlds.md: a game keeps the still collision of its levels as worlds with versions, in one checked file of boxes, spheres, capsules, cylinders, convex hulls, meshes and heightfields. An exporter gets a ticket from `/api/worlds/ticket` that opens only the upload of a world of that game on its home, a deploy key that writes may get one. A world from an engine is locked, one of the panel is edited there; the last version to use a file sends it to the trash of the files.
 - Worlds: a server makes the Jolt shapes of a version once and shares them with every room that opens with it, outside of the memory of a room; the primitives of a material are one compound and its meshes one mesh, so a scene of thousands of colliders is a few bodies. An upload builds them once, a file Jolt can't make shapes of is refused there.
 - Physics: `world:castShape(shape, from, to)` moves a box, sphere or capsule through a world of Jolt and gives its first hit with the point, the normal, the fraction of the way and how deep a shape that starts inside something is.

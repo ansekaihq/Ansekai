@@ -251,8 +251,19 @@ namespace
         }
 
         json world = world_json(rows.front());
+        json templates = json::array();
+
+        // The templates that name it, with the version the live one opens with
+        for (const Row &row : database.query("SELECT t.id, t.name, v.world_version FROM room_templates t "
+                                             "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version AND v.world_id = t.world_id "
+                                             "WHERE t.world_id = $1 ORDER BY lower(t.name)",
+                                             {world_id}))
+        {
+            templates.push_back({{"id", *row[0]}, {"name", *row[1]}, {"liveVersion", row[2] ? json(std::stoi(*row[2])) : json(nullptr)}});
+        }
 
         world["versions"] = versions;
+        world["templates"] = templates;
 
         return {.body = json{{"world", world}}.dump()};
     }
@@ -366,8 +377,27 @@ namespace
             return error_response(404, "world_not_found");
         }
 
+        auto &database = ansekai::db::thread_connection();
+
+        // A template that names it, or whose live version opens with it, would have no world for its rooms
+        auto using_it = database.query("SELECT t.name FROM room_templates t WHERE t.game_id = $2 AND (t.world_id = $1 OR EXISTS (SELECT 1 FROM room_template_versions v "
+                                       "WHERE v.template_id = t.id AND v.version = t.live_version AND v.world_id = $1)) ORDER BY lower(t.name)",
+                                       {world_id, *game});
+
+        if (!using_it.empty())
+        {
+            json names = json::array();
+
+            for (const Row &row : using_it)
+            {
+                names.push_back(*row[0]);
+            }
+
+            return {.status = 409, .body = json{{"error", "world_in_use"}, {"templates", names}}.dump()};
+        }
+
         // The versions go with it, the last one to use a file sends it to the trash
-        if (ansekai::db::thread_connection().query("DELETE FROM worlds WHERE id = $1 AND game_id = $2 RETURNING id", {world_id, *game}).empty())
+        if (database.query("DELETE FROM worlds WHERE id = $1 AND game_id = $2 RETURNING id", {world_id, *game}).empty())
         {
             return error_response(404, "world_not_found");
         }
@@ -516,8 +546,10 @@ namespace
         database.query("UPDATE worlds SET version = $2, engine = $3, updated_at = now() WHERE id = $1", {world_id, std::to_string(version), engine});
         database.query("DELETE FROM storage_trash WHERE object = $1", {object});
 
-        // Old versions go, the trigger sends a file no version uses anymore to the trash
-        database.query("DELETE FROM world_versions WHERE world_id = $1 AND version <= $2", {world_id, std::to_string(version - ansekai::worlds::kKeptVersions)});
+        // Old versions go unless a version of a template opens with them, the trigger sends a file no version uses anymore to the trash
+        database.query("DELETE FROM world_versions w WHERE w.world_id = $1 AND w.version <= $2 AND NOT EXISTS (SELECT 1 FROM room_template_versions t "
+                       "WHERE t.world_id = w.world_id AND t.world_version = w.version)",
+                       {world_id, std::to_string(version - ansekai::worlds::kKeptVersions)});
         transaction.commit();
 
         auto made = database.query(world_query("w.id = $1"), {world_id});

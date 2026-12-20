@@ -44,6 +44,9 @@ namespace ansekai::rooms::network
     // Beats, lost rooms and matching on the current thread until the stop
     void run(std::stop_token stop);
 
+    // The file of a world from the home of its game, in pieces a call carries; the home gives it only to a member that runs a room with it
+    std::optional<std::string> fetch_world(const std::string &home, const std::string &game_id, const std::string &hash);
+
     // Send the beats now, a server that stops tells the homes of its rooms that they ended
     void send_beats_now();
 

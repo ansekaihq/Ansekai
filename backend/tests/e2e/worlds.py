@@ -4,6 +4,7 @@ import json
 import math
 import socket
 import struct
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -205,3 +206,110 @@ def test_worlds():
     gone = sql(DATABASE, f"SELECT count(*) FROM storage_trash WHERE object LIKE 'worlds/{game_id}/%' AND due_at <= now()")
     check(gone == "2", f"both of its files wait for the sweep, got {gone}")
     check([item["name"] for item in worlds()["worlds"]] == ["From CI", "Sketch"], "the others stay")
+
+
+def upload_world(cookie, game_id, file, name):
+    """An export from Unity: a ticket from the main, the file to the home of the game."""
+    ticket = json.loads(call("POST", "/api/worlds/ticket", {"gameId": game_id}, cookie=cookie)[2])["ticket"]
+    request = urllib.request.Request(f"{BASE}/api/worlds/upload?" + urllib.parse.urlencode({"name": name, "engine": "unity"}), data=file, method="POST",
+                                     headers={**PANEL, "X-Ansekai-Ticket": ticket, "Content-Type": "application/octet-stream"})
+
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.loads(response.read())
+
+
+def arena(wall_x):
+    """A floor whose top is at y 0 and a wall across x at wall_x, its near face half a meter before."""
+    return world_file([
+        {"name": "Floor", "position": [0, -0.5, 0], "shape": {"type": "box", "halfExtents": [30, 0.5, 30]}},
+        {"name": "Wall", "position": [wall_x, 3, 0], "shape": {"type": "box", "halfExtents": [0.5, 3, 10]}},
+    ])
+
+
+def test_room_worlds():
+    owner = new_account("roomworld.owner@example.com")
+    other = new_account("roomworld.other@example.com")
+    check(give_plan(owner, "live") == 200, "plan for rooms with worlds")
+    game_id = json.loads(create_game(owner, "World Rooms")[2])["game"]["id"]
+    other_game = json.loads(create_game(other, "Other World")[2])["game"]["id"]
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    def detail(template):
+        return json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={template}", cookie=owner)[2])["template"]
+
+    def played(template):
+        """Open a room, its start measures the world and closes it with what it found."""
+        status, _, text = call("POST", "/api/game/rooms/open", {"gameId": game_id, "template": template}, cookie=owner)
+        check(status == 201, f"open {template}, got {status} {text}")
+        room = json.loads(text)["id"]
+        ending = time.time() + 5
+
+        while time.time() < ending:
+            result = sql(DATABASE, f"SELECT result::text FROM rooms WHERE id = '{room}' AND NOT open")
+
+            if result:
+                return json.loads(result)
+
+            time.sleep(0.05)
+
+        check(False, f"the room of {template} didn't close")
+
+    first = upload_world(owner, game_id, arena(5), "Arena")["world"]
+    foreign = upload_world(other, other_game, arena(5), "Theirs")["world"]
+    empty = json.loads(call("POST", "/api/game/worlds/create", {"gameId": game_id, "name": "Blank"}, cookie=owner)[2])["world"]
+
+    source = """
+local function round(n) return math.floor(n * 100 + 0.5) / 100 end
+
+ansekai.start(function(ctx)
+  local world = ansekai.room.world
+
+  if world == nil then
+    ansekai.room.close({ world = false })
+    return
+  end
+
+  local down = world:raycast(vector.create(0, 10, 0), vector.create(0, -10, 0))
+  local wall = world:castShape({ shape = "capsule", radius = 0.4, height = 1 }, vector.create(0, 1, 0), vector.create(20, 1, 0))
+  local free = world:castShape({ shape = "sphere", radius = 0.5 }, vector.create(0, 1, 15), vector.create(20, 1, 15))
+  ansekai.room.close({ world = true, floor = round(down.point.y), wall = round(wall.point.x), free = free == nil })
+end)
+"""
+    status, made = panel("templates/create", {"name": "duel", "source": source})
+    template = made["id"]
+    check(panel("templates/publish", {"templateId": template})[0] == 200 and played("duel") == {"world": False}, "a template without a world has no room.world")
+
+    # A world of the same game only, an empty one can't be published, null takes it away
+    check(panel("templates/save", {"templateId": template, "worldId": foreign["id"]})[1].get("error") == "world_not_found", "a world of another game")
+    check(panel("templates/save", {"templateId": template, "worldId": "not a world"})[1].get("error") == "world_not_found", "something that isn't a world")
+    check(panel("templates/save", {"templateId": template, "worldId": empty["id"]})[0] == 200, "a world of the panel without a version yet")
+    check(panel("templates/publish", {"templateId": template})[1].get("error") == "world_empty", "can't be published")
+    check(panel("templates/save", {"templateId": template, "worldId": None})[0] == 200 and detail(template)["world"] is None, "null takes the world away")
+    check(panel("templates/save", {"templateId": template, "worldId": first["id"]})[0] == 200, "a world of the game")
+    check(detail(template)["world"] == {"id": first["id"], "name": "Arena", "version": 1, "liveVersion": None}, f"the draft names it, got {detail(template)['world']}")
+    check(panel("templates/publish", {"templateId": template})[0] == 200 and detail(template)["world"]["liveVersion"] == 1, "publishing keeps version 1")
+
+    # The code of the room reaches the world it opened with
+    check(played("duel") == {"world": True, "floor": 0, "wall": 4.5, "free": True}, "a room opens with its world")
+
+    # A new export doesn't move the level of a room until the template is published again
+    check(upload_world(owner, game_id, arena(8), "Arena")["version"] == 2, "the wall moves in version 2")
+    check(detail(template)["world"] == {"id": first["id"], "name": "Arena", "version": 2, "liveVersion": 1}, "the template says it is behind its world")
+    check(played("duel")["wall"] == 4.5, "a new room still opens with version 1")
+    check(panel("templates/publish", {"templateId": template})[0] == 200 and played("duel")["wall"] == 7.5, "the next publish takes version 2")
+
+    status, _, text = call("GET", f"/api/game/world?id={game_id}&worldId={first['id']}", cookie=owner)
+    check(json.loads(text)["world"]["templates"] == [{"id": template, "name": "duel", "liveVersion": 2}], f"a world says which templates open with it, got {text}")
+    status, _, text = call("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": first["id"]}, cookie=owner)
+    check(status == 409 and json.loads(text) == {"error": "world_in_use", "templates": ["duel"]}, f"a world in use stays, got {status} {text}")
+
+    # Once no template names it, it can go; a version of the template that opened with it can't come back
+    second = upload_world(owner, game_id, arena(3), "Arena B")["world"]
+    check(panel("templates/save", {"templateId": template, "worldId": second["id"]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200, "another world")
+    check(played("duel")["wall"] == 2.5, "rooms open with it")
+    check(call("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": first["id"]}, cookie=owner)[0] == 200, "the first world goes")
+    check(panel("templates/rollback", {"templateId": template, "version": 3})[1].get("error") == "world_gone", "a version whose world is gone doesn't come back")
+    check(panel("templates/rollback", {"templateId": template, "version": 1})[0] == 200 and played("duel") == {"world": False}, "one without a world does")

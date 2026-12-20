@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace JPH
@@ -25,8 +27,12 @@ namespace ansekai::worlds
     // Make the shapes of a checked world, the error says why Jolt can't, like a convex hull of points on one plane
     std::expected<std::shared_ptr<const Built>, std::string> build(const World &world);
 
+    // Where the bytes of a file come from when this server doesn't keep it, a room of another home fetches them from there
+    using Fetch = std::function<std::optional<std::string>()>;
+
     // The shapes of a version of a game on this server: made from its file once while something holds them or they were used lately
-    std::expected<std::shared_ptr<const Built>, std::string> shared(const std::string &game_id, const std::string &hash);
+    // Without a fetch the file is read from the store of this server
+    std::expected<std::shared_ptr<const Built>, std::string> shared(const std::string &game_id, const std::string &hash, const Fetch &fetch = {});
 
     // Bytes the shapes take
     std::size_t memory(const Built &built);

@@ -23,6 +23,11 @@ namespace ansekai::plugins::replica
     class Replica;
 } // namespace ansekai::plugins::replica
 
+namespace ansekai::worlds
+{
+    class RoomWorld;
+} // namespace ansekai::worlds
+
 namespace ansekai::plugins
 {
     struct Handler
@@ -134,6 +139,12 @@ namespace ansekai::plugins
 
         // The state its players see, only what changed goes to them
         virtual replica::Replica *room_state()
+        {
+            return nullptr;
+        }
+
+        // The world the room opened with, empty for a template without one
+        virtual worlds::RoomWorld *room_world()
         {
             return nullptr;
         }

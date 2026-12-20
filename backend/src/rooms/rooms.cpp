@@ -22,6 +22,8 @@
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/webtransport/server.hpp"
 #include "ansekai/wire/wire.hpp"
+#include "ansekai/worlds/room_world.hpp"
+#include "ansekai/worlds/shapes.hpp"
 #include "ansekai/metrics/metrics.hpp"
 
 #include <nlohmann/json.hpp>
@@ -228,6 +230,8 @@ namespace
         std::atomic<int64_t> waited_micros{0};
 
         // Only the job that holds busy touches these
+        std::shared_ptr<const ansekai::worlds::Built> world_shapes; // The world of its template, the rooms of the server share it
+        std::unique_ptr<ansekai::worlds::RoomWorld> world;          // Before the machine, so the machine that reaches it goes first
         std::unique_ptr<LoopMachine> machine;
         bool started = false;
         int strikes = 0;
@@ -423,6 +427,11 @@ namespace
         ansekai::plugins::replica::Replica *room_state() override
         {
             return &replica;
+        }
+
+        ansekai::worlds::RoomWorld *room_world() override
+        {
+            return world.get();
         }
 
         // The open channels of the players with the format each one asked for
@@ -1011,7 +1020,7 @@ namespace
         {
             ansekai::metrics::tick(room->remote_room ? std::string() : room->game_id, std::chrono::microseconds(result.micros), late, crashed);
         }
-        room->memory = room->machine->memory() + room->history->memory() + room->replica.memory();
+        room->memory = room->machine->memory() + room->history->memory() + room->replica.memory() + (room->world ? room->world->memory() : 0);
 
         if (Clock::now() - room->log_window >= std::chrono::seconds(1))
         {
@@ -1127,7 +1136,12 @@ namespace
             {
                 room->started = true;
 
-                // The history is there before the code, the code of the start can already record bodies
+                // The world and the history are there before the code, the code of the start can already cast and record bodies
+                if (room->world_shapes)
+                {
+                    room->world = std::make_unique<ansekai::worlds::RoomWorld>(room->world_shapes);
+                }
+
                 room->history = std::make_unique<ansekai::plugins::history::History>(room->rate);
                 room->history->begin(wall_seconds());
                 room->machine = std::make_unique<LoopMachine>(room->access, room->template_name, *room->bytecode, room.get());
@@ -1141,7 +1155,7 @@ namespace
                 }
 
                 room->quiet = !room->machine->has("tick");
-                room->memory = room->machine->memory() + room->history->memory() + room->replica.memory();
+                room->memory = room->machine->memory() + room->history->memory() + room->replica.memory() + (room->world ? room->world->memory() : 0);
                 room->metered_at = clock_milliseconds();
                 log(*room, false, "opened");
                 step(room, {.phase = "start", .player = "", .message = "", .budget = kStartBudget});
@@ -1485,8 +1499,9 @@ bool ansekai::rooms::extra_regions(Database &database, const std::string &game_i
  */
 std::expected<std::string, std::string> ansekai::rooms::open(Database &database, const std::string &game_id, const std::string &template_name, const Options &options)
 {
-    auto rows = database.query("SELECT t.id, t.live_version, t.tick_rate, t.max_players, t.empty_close, t.lifetime, u.plan, t.mode, t.delivery, t.encryption, t.key_exchange FROM room_templates t "
-                               "JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id WHERE t.game_id = $1 AND t.name = $2",
+    auto rows = database.query("SELECT t.id, t.live_version, t.tick_rate, t.max_players, t.empty_close, t.lifetime, u.plan, t.mode, t.delivery, t.encryption, t.key_exchange, "
+                               "v.world_hash FROM room_templates t JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id "
+                               "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version WHERE t.game_id = $1 AND t.name = $2",
                                {game_id, template_name});
 
     if (rows.empty())
@@ -1554,6 +1569,23 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
         return std::unexpected("template_not_published");
     }
 
+    // The world is made before the room exists, a room never starts without the level it was published with
+    std::shared_ptr<const ansekai::worlds::Built> world_shapes;
+    std::string world_hash = row[11] ? *row[11] : "";
+
+    if (!world_hash.empty() && node == settings->node_name)
+    {
+        auto shapes = ansekai::worlds::shared(game_id, world_hash);
+
+        if (!shapes)
+        {
+            std::cerr << "the world of " << template_name << " didn't load: " << shapes.error() << std::endl;
+            return std::unexpected("world_unavailable");
+        }
+
+        world_shapes = *shapes;
+    }
+
     // A plan with a lower limit than the template ticks at its own limit
     int rate = std::min(std::stoi(*row[2]), plan.max_room_tick_rate);
     ansekai::rooms::Connection connection = {*row[7], *row[8], *row[9], *row[10]};
@@ -1590,7 +1622,15 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
                      {"data", json::parse(options.data, nullptr, false)},
                      {"players", options.players},
                      {"connection", {{"mode", connection.mode}, {"delivery", connection.delivery}, {"encryption", connection.encryption}, {"keyExchange", connection.key_exchange}}}};
-        auto started = ansekai::rooms::network::call(node, "/api/network/rooms/start", spec);
+
+        // The server of the room fetches the file of the world from here by its hash
+        if (!world_hash.empty())
+        {
+            spec["world"] = world_hash;
+        }
+
+        // A big world takes a while to fetch and build there
+        auto started = ansekai::rooms::network::call(node, "/api/network/rooms/start", spec, world_hash.empty() ? std::chrono::seconds(10) : std::chrono::seconds(60));
 
         if (!started)
         {
@@ -1609,6 +1649,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     room->template_name = template_name;
     room->region = region;
     room->bytecode = std::move(bytecode);
+    room->world_shapes = std::move(world_shapes);
     room->data = options.data;
     room->rate = rate;
     room->max_players = std::stoi(*row[3]);
@@ -1694,6 +1735,25 @@ std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, 
     if (!is_uuid(room->id) || !is_uuid(room->game_id) || host().find(room->id))
     {
         return std::unexpected("invalid_request");
+    }
+
+    // The world comes from the home in pieces and stays only in memory, the shapes of the server keep it while its rooms run
+    if (std::string world = spec.value("world", std::string()); !world.empty())
+    {
+        if (world.size() != 64 || !std::ranges::all_of(world, [](char letter) { return std::isxdigit(static_cast<unsigned char>(letter)) != 0; }))
+        {
+            return std::unexpected("invalid_request");
+        }
+
+        auto shapes = ansekai::worlds::shared(room->game_id, world, [&] { return ansekai::rooms::network::fetch_world(home, room->game_id, world); });
+
+        if (!shapes)
+        {
+            std::cerr << "the world of a room of " << home << " didn't load: " << shapes.error() << std::endl;
+            return std::unexpected("world_unavailable");
+        }
+
+        room->world_shapes = *shapes;
     }
 
     // Only what the code needs to know about its game, every call to its data goes to the home

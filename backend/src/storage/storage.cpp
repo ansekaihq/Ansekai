@@ -689,10 +689,10 @@ bool ansekai::storage::put_object(const std::string &object, std::string bytes)
 /**
  * Read bytes kept under a name
  */
-std::optional<std::string> ansekai::storage::get_object(const std::string &object, uint64_t max_size)
+std::optional<std::string> ansekai::storage::get_object(const std::string &object, uint64_t max_size, std::optional<std::pair<uint64_t, uint64_t>> range)
 {
     tsunagi::Loop &loop = thread_loop();
-    auto reader = store().get(loop, kBucket, object);
+    auto reader = range ? store().get(loop, kBucket, object, kura::Range{range->first, range->second}) : store().get(loop, kBucket, object);
 
     if (!reader || reader->remaining() > max_size)
     {
@@ -718,6 +718,16 @@ std::optional<std::string> ansekai::storage::get_object(const std::string &objec
     }
 
     return bytes;
+}
+
+/**
+ * The size of bytes kept under a name
+ */
+std::optional<uint64_t> ansekai::storage::object_size(const std::string &object)
+{
+    auto info = store().head(kBucket, object);
+
+    return info ? std::optional(info->size) : std::nullopt;
 }
 
 /**

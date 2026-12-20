@@ -150,6 +150,7 @@ PLAN = [
     Step(operations, operations.test_operations, needs="admin"),
     Step(security, security.test_second_factor, needs="admin"),
     Step(worlds, worlds.test_worlds),
+    Step(worlds, worlds.test_room_worlds),
     Step(security, security.test_account_steps),
     Step(security, security.test_email_move_ends_sessions),
     Step(security, security.test_hash_fairness, needs="admin"),

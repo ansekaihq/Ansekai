@@ -29,6 +29,7 @@ using ansekai::db::Database;
 using ansekai::db::DatabaseError;
 using ansekai::db::Row;
 using ansekai::db::Transaction;
+using ansekai::db::Value;
 using ansekai::http::error_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
@@ -437,6 +438,15 @@ namespace
 
         item["versions"] = versions;
 
+        // The world the draft names and the one the live version opens with, a newer version of it reaches rooms with the next publish
+        auto world = database.query("SELECT w.id, w.name, w.version, v.world_version FROM room_templates t LEFT JOIN worlds w ON w.id = t.world_id "
+                                    "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version AND v.world_id = t.world_id WHERE t.id = $1",
+                                    {id});
+        const Row &bound = world.front();
+
+        item["world"] = bound[0] ? json{{"id", *bound[0]}, {"name", *bound[1]}, {"version", std::stoi(*bound[2])}, {"liveVersion", bound[3] ? json(std::stoi(*bound[3])) : json(nullptr)}}
+                                 : json(nullptr);
+
         return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
     }
 
@@ -591,6 +601,22 @@ namespace
 
         const auto &connection = settings.connection;
 
+        // A world of the same game, null takes it away, no field keeps the one there
+        if (auto world = call.body.find("worldId"); world != call.body.end())
+        {
+            if (world->is_null())
+            {
+                database.query("UPDATE room_templates SET world_id = NULL WHERE id = $1", {call.item});
+            }
+            else if (!world->is_string() || !is_uuid(world->get<std::string>()) ||
+                     database.query("UPDATE room_templates SET world_id = $2 WHERE id = $1 AND EXISTS (SELECT 1 FROM worlds WHERE id = $2 AND game_id = $3) RETURNING id",
+                                    {call.item, world->get<std::string>(), call.game})
+                         .empty())
+            {
+                return error_response(404, "world_not_found");
+            }
+        }
+
         // A save without a graph keeps the one there, like one without code keeps the code
         database.query("UPDATE room_templates SET tick_rate = $2, max_players = $3, empty_close = $4, lifetime = $5, source = $6, mode = $7, delivery = $8, encryption = $9, "
                        "key_exchange = $10, match_size = $11, match_wait = $12, players_open = $13, graph = CASE WHEN $14 THEN $15::jsonb ELSE graph END, updated_at = now() WHERE id = $1",
@@ -625,10 +651,22 @@ namespace
 
         if (!version)
         {
+            // The version keeps the world as it is now, a world without a version yet has nothing to open with
+            auto world = database.query("SELECT w.id, w.version, v.hash FROM room_templates t JOIN worlds w ON w.id = t.world_id "
+                                        "LEFT JOIN world_versions v ON v.world_id = w.id AND v.version = w.version WHERE t.id = $1",
+                                        {call.item});
+
+            if (!world.empty() && !world.front()[2])
+            {
+                return error_response(409, "world_empty");
+            }
+
             live = std::stoi(*database.query("SELECT COALESCE(max(version), 0) + 1 FROM room_template_versions WHERE template_id = $1", {call.item}).front()[0]);
 
-            database.query("INSERT INTO room_template_versions (template_id, version, source, graph) VALUES ($1, $2, $3, (SELECT graph FROM room_templates WHERE id = $1))",
-                           {call.item, std::to_string(live), source});
+            database.query("INSERT INTO room_template_versions (template_id, version, source, graph, world_id, world_version, world_hash) "
+                           "VALUES ($1, $2, $3, (SELECT graph FROM room_templates WHERE id = $1), $4, $5::int, $6)",
+                           {call.item, std::to_string(live), source, world.empty() ? std::nullopt : Value(*world.front()[0]),
+                            world.empty() ? std::nullopt : Value(*world.front()[1]), world.empty() ? std::nullopt : Value(*world.front()[2])});
             database.query("DELETE FROM room_template_versions WHERE template_id = $1 AND version <= $2", {call.item, std::to_string(live - kKeptVersions)});
         }
 
@@ -676,6 +714,15 @@ namespace
         if (rows.empty())
         {
             return error_response(404, "version_not_found");
+        }
+
+        // A version whose world was deleted since has nothing to open its rooms with
+        if (!database.query("SELECT 1 FROM room_template_versions v WHERE v.template_id = $1 AND v.version = $2 AND v.world_id IS NOT NULL "
+                            "AND NOT EXISTS (SELECT 1 FROM world_versions w WHERE w.world_id = v.world_id AND w.version = v.world_version)",
+                            {call.item, std::to_string(version->get<int64_t>())})
+                 .empty())
+        {
+            return error_response(409, "world_gone");
         }
 
         return put_live(database, call, *rows.front()[0], *rows.front()[1], version->get<int>());

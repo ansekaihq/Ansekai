@@ -86,7 +86,7 @@ A deploy key reaches them like the code of a game: `read` the worlds and a world
 
 A server turns a version into Jolt shapes once and keeps them while a room uses them: the primitives in one static compound, each mesh and heightfield a body of its own. Jolt shapes don't change once made and count their references, so every room of the server shares them and none pays for them out of its 16 MB. A room makes its own `PhysicsSystem` with those static bodies and the bodies of its synced objects.
 
-A room on another server gets the id, the version and the hash of the world with its spec, and fetches the file from the home of the game with a signed call if it doesn't have that hash yet.
+A room on another server gets the hash of the world with its spec. It fetches the file from the home of the game in pieces of 8 MB with signed calls and keeps only the shapes, in memory; the home gives a piece only to a member that runs an open room of that game with that world.
 
 The code of the room reaches the world too, `ansekai.room.world` has `raycast` and `castShape`.
 

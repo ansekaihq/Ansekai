@@ -1,5 +1,8 @@
 #include "ansekai/plugins/physics.hpp"
 
+#include "ansekai/plugins/vm.hpp"
+#include "ansekai/worlds/room_world.hpp"
+
 // Jolt.h comes first, every other header of Jolt needs it
 #include <Jolt/Jolt.h>
 
@@ -25,12 +28,14 @@
 #include "lualib.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -601,39 +606,62 @@ namespace
         return 1;
     }
 
-    // The shape a cast moves, made like the shape of a body: { shape = "box", size = ... }, "sphere" with radius or "capsule" with radius and height
-    JPH::Ref<JPH::Shape> cast_shape_of(lua_State *state, int options)
+    // The shape a cast moves, read like the shape of a body: { shape = "box", size = ... }, "sphere" with radius or "capsule" with radius and height
+    ansekai::worlds::CastShape read_cast_shape(lua_State *state, int options)
     {
         luaL_checktype(state, options, LUA_TTABLE);
         lua_rawgetfield(state, options, "shape");
 
         std::string kind = lua_isstring(state, -1) ? lua_tostring(state, -1) : "";
+        ansekai::worlds::CastShape shape;
 
         lua_pop(state, 1);
-
-        JPH::ShapeSettings::ShapeResult made;
 
         if (kind == "box")
         {
             JPH::Vec3 size = vector_option(state, options, "size", JPH::Vec3::sReplicate(1));
-            JPH::Vec3 half(size_of(state, size.GetX(), "size") / 2, size_of(state, size.GetY(), "size") / 2, size_of(state, size.GetZ(), "size") / 2);
 
-            made = JPH::BoxShapeSettings(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin() * 0.5f)).Create();
+            shape.kind = ansekai::worlds::CastShape::Kind::Box;
+            shape.half_extents = {size_of(state, size.GetX(), "size") / 2, size_of(state, size.GetY(), "size") / 2, size_of(state, size.GetZ(), "size") / 2};
         }
         else if (kind == "sphere")
         {
-            made = JPH::SphereShapeSettings(size_of(state, number_option(state, options, "radius", 0.5, 0, kMaxSize), "radius")).Create();
+            shape.radius = size_of(state, number_option(state, options, "radius", 0.5, 0, kMaxSize), "radius");
         }
         else if (kind == "capsule")
         {
-            float radius = size_of(state, number_option(state, options, "radius", 0.5, 0, kMaxSize), "radius");
-            float height = size_of(state, number_option(state, options, "height", 1, 0, kMaxSize), "height");
-
-            made = JPH::CapsuleShapeSettings(height / 2, radius).Create();
+            shape.kind = ansekai::worlds::CastShape::Kind::Capsule;
+            shape.radius = size_of(state, number_option(state, options, "radius", 0.5, 0, kMaxSize), "radius");
+            shape.half_height = size_of(state, number_option(state, options, "height", 1, 0, kMaxSize), "height") / 2; // Jolt counts half of the straight part
         }
         else
         {
             luaL_errorL(state, "shape is \"box\", \"sphere\" or \"capsule\"");
+        }
+
+        return shape;
+    }
+
+    JPH::Ref<JPH::Shape> cast_shape_of(lua_State *state, int options)
+    {
+        ansekai::worlds::CastShape shape = read_cast_shape(state, options);
+        JPH::ShapeSettings::ShapeResult made;
+
+        switch (shape.kind)
+        {
+        case ansekai::worlds::CastShape::Kind::Box:
+        {
+            JPH::Vec3 half(shape.half_extents[0], shape.half_extents[1], shape.half_extents[2]);
+
+            made = JPH::BoxShapeSettings(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin() * 0.5f)).Create();
+            break;
+        }
+        case ansekai::worlds::CastShape::Kind::Capsule:
+            made = JPH::CapsuleShapeSettings(shape.half_height, shape.radius).Create();
+            break;
+        case ansekai::worlds::CastShape::Kind::Sphere:
+            made = JPH::SphereShapeSettings(shape.radius).Create();
+            break;
         }
 
         if (made.HasError())
@@ -642,6 +670,64 @@ namespace
         }
 
         return made.Get();
+    }
+
+    ansekai::worlds::RoomWorld &room_world_of(lua_State *state)
+    {
+        auto *room = static_cast<ansekai::plugins::RoomLink *>(lua_tolightuserdata(state, lua_upvalueindex(1)));
+        ansekai::worlds::RoomWorld *world = room->room_world();
+
+        if (world == nullptr)
+        {
+            luaL_errorL(state, "the room has no world");
+        }
+
+        return *world;
+    }
+
+    std::array<float, 3> array_of(JPH::Vec3 value)
+    {
+        return {value.GetX(), value.GetY(), value.GetZ()};
+    }
+
+    int push_world_hit(lua_State *state, const std::optional<ansekai::worlds::Hit> &hit)
+    {
+        if (!hit)
+        {
+            lua_pushnil(state);
+            return 1;
+        }
+
+        lua_createtable(state, 0, 4);
+        push_vector(state, JPH::Vec3(hit->point[0], hit->point[1], hit->point[2]));
+        lua_setfield(state, -2, "point");
+        push_vector(state, JPH::Vec3(hit->normal[0], hit->normal[1], hit->normal[2]));
+        lua_setfield(state, -2, "normal");
+        lua_pushnumber(state, hit->fraction);
+        lua_setfield(state, -2, "fraction");
+        lua_pushnumber(state, hit->depth);
+        lua_setfield(state, -2, "depth");
+
+        return 1;
+    }
+
+    // ansekai.room.world:raycast(from, to)
+    int room_world_raycast(lua_State *state)
+    {
+        ansekai::worlds::RoomWorld &world = room_world_of(state);
+
+        return push_world_hit(state, world.raycast(array_of(read_vector(state, 2, "from")), array_of(read_vector(state, 3, "to"))));
+    }
+
+    // ansekai.room.world:castShape(shape, from, to)
+    int room_world_cast(lua_State *state)
+    {
+        ansekai::worlds::RoomWorld &world = room_world_of(state);
+        ansekai::worlds::CastShape shape = read_cast_shape(state, 2);
+        JPH::Quat rotation = JPH::Quat::sEulerAngles(vector_option(state, 2, "rotation", JPH::Vec3::sZero()));
+
+        return push_world_hit(state, world.cast(shape, array_of(read_vector(state, 3, "from")), array_of(read_vector(state, 4, "to")),
+                                                {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()}));
     }
 
     // Move a shape from one place to another and get the first thing it hits, a player that walks through a wall would hit it on the way
@@ -1004,4 +1090,19 @@ void ansekai::plugins::physics::open(lua_State *state, Host &host)
 void ansekai::plugins::physics::start()
 {
     start_jolt();
+}
+
+/**
+ * Push the table of the world of a room
+ */
+void ansekai::plugins::physics::open_room_world(lua_State *state, RoomLink &room)
+{
+    lua_createtable(state, 0, 2);
+    lua_pushlightuserdata(state, &room);
+    lua_pushcclosurek(state, room_world_raycast, "raycast", 1, nullptr);
+    lua_setfield(state, -2, "raycast");
+    lua_pushlightuserdata(state, &room);
+    lua_pushcclosurek(state, room_world_cast, "castShape", 1, nullptr);
+    lua_setfield(state, -2, "castShape");
+    lua_setreadonly(state, -1, 1);
 }

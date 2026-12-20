@@ -287,7 +287,7 @@ Made ansekai::worlds::build(const World &world)
 /**
  * The shapes of a version of a game on this server
  */
-Made ansekai::worlds::shared(const std::string &game_id, const std::string &hash)
+Made ansekai::worlds::shared(const std::string &game_id, const std::string &hash, const Fetch &fetch)
 {
     std::string key = game_id + "/" + hash;
     Cache &shapes = cache();
@@ -326,7 +326,9 @@ Made ansekai::worlds::shared(const std::string &game_id, const std::string &hash
     try
     {
         // A file is checked at its upload, a file that changed on the disk since isn't the same hash
-        if (auto bytes = ansekai::storage::get_object(object_name(game_id, hash), kMaxFileSize); bytes && ansekai::auth::sha256_hex(*bytes) == hash)
+        auto bytes = fetch ? fetch() : ansekai::storage::get_object(object_name(game_id, hash), kMaxFileSize);
+
+        if (bytes && ansekai::auth::sha256_hex(*bytes) == hash)
         {
             auto world = parse(*bytes);
 
