@@ -2,7 +2,10 @@
 
 import json
 import math
+import os
+import shutil
 import struct
+import subprocess
 import time
 
 import worlds
@@ -603,3 +606,41 @@ def test_interest():
 
     check([item for item in bob.events_named("sync.despawned") if item["object"] == hers], "far again, she goes from his screen")
     check(all(item["object"] != hers for item in bob.call("sync.list")[1]["objects"]), "and from his list")
+
+
+def test_web_sync():
+    """The Web SDK in Node: a hero walks to a wall and through it, the other player draws it, and a touch gives the ball of a world and takes it back."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk_sync.mjs")
+    built = os.path.join(os.path.dirname(script), "..", "..", "..", "SDKs", "web", "dist", "index.js")
+
+    if not shutil.which("node") or not os.path.exists(built):
+        print("skipped the Web SDK: no node or no build")
+        return
+
+    owner = new_account("websync.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for the Web SDK")
+    game_id = json.loads(create_game(owner, "Web Sync")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for the Web SDK")
+
+    for email in ("websync.alice@example.com", "websync.bob@example.com"):
+        check(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=key)[0] == 201, f"{email} registers")
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    wall = worlds.upload_world(owner, game_id, worlds.arena(5), "Wall")["world"]
+    ball = worlds.upload_world(owner, game_id, worlds.world_file_with_objects(
+        [{"name": "Floor", "position": [0, -0.5, 0], "shape": {"type": "box", "halfExtents": [30, 0.5, 30]}}],
+        [{"key": "ball", "position": [0, 0.5, 0], "motion": "dynamic", "shape": {"type": "sphere", "radius": 0.5}}]), "Ball")["world"]
+    rooms = []
+
+    for name, world in (("web_wall", wall), ("web_ball", ball)):
+        template = panel("templates/create", {"name": name, "tickRate": 32})[1]["id"]
+        check(panel("templates/save", {"templateId": template, "worldId": world["id"]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+              f"{name} with its world")
+        rooms.append(panel("open", {"template": name})[1]["id"])
+
+    run = subprocess.run(["node", script, BASE, key["X-Ansekai-Key"], "websync.alice@example.com", "websync.bob@example.com", *rooms], capture_output=True, text=True, timeout=90)
+    check(run.returncode == 0 and run.stdout.strip().endswith("ok"), f"the Web SDK syncs, got {(run.stdout + run.stderr)[-1500:]}")
