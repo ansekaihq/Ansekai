@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.16.0
 
+- The SDK page of the panel and the Unity page of the docs install the package of 1.4.0.
 - Docs: the Godot page tells that Cube Party moves its cubes as synced bodies and counts a gem by where the room accepted the cube.
 - Tests: Cube Party walks a synced cube onto a gem in the Web SDK, and the Godot step exports the arena of the demo and plays it, a gem counted and a cube past the wall put back.
 - Luau: `ansekai.room.sync.position(player)` and `ansekai.room.sync.objects(player)` read where the synced objects of a room are, as the room last accepted them, so a pickup counted on them passed the wall checks. Kumi has **Synced position** and **Synced objects**, the editor completes both, and the docs of Synced objects tell how.
-- Fix: with an interest radius, an object of the world a player held was despawned on the screen of that player.
 - Panel: a world made in the panel opens in an editor of worlds. Boxes, spheres, capsules, cylinders and ramps from the bar, moved, turned and sized with a gizmo or typed in, on snap steps; a shape can be still, dynamic or kinematic with its key and mass; undo, redo, duplicate and the keys of an engine; Save keeps the next version and an older one opens again. The docs of Worlds tell how.
 - Docs: Synced objects names the calls of the Web SDK and says a WebGL build has them, tells how Interest works and where the Cheats card is; the Web SDK page has a part on synced objects.
 - Worlds: `POST /api/game/worlds/save` keeps a file the panel made as the next version of a world of the panel, a locked world of an export ends with `world_locked`. The editor of the panel uses it.

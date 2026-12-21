@@ -162,7 +162,7 @@ func _ready():
         <h2>Unity</h2>
         <p className={styles.hint}>
           {game.sdks.includes("unity") || game.sdks.includes("unity-webgl")
-            ? `For Unity 2021.3 and newer, on Windows, macOS, Linux, Android, iOS and WebGL. In the Package Manager choose Add package from git URL and enter github.com/ansekaihq/Ansekai-Unity.git#upm/v1.3.0, then put an AnsekaiBehaviour on an object. Every call has an await twin. ${game.sdks.includes("unity") ? "" : "Unity is off for this game, its calls are refused outside WebGL. "}${game.sdks.includes("unity-webgl") ? "" : "Unity WebGL is off, a WebGL build is refused."}`
+            ? `For Unity 2021.3 and newer, on Windows, macOS, Linux, Android, iOS and WebGL. In the Package Manager choose Add package from git URL and enter github.com/ansekaihq/Ansekai-Unity.git#upm/v1.4.0, then put an AnsekaiBehaviour on an object. Every call has an await twin. ${game.sdks.includes("unity") ? "" : "Unity is off for this game, its calls are refused outside WebGL. "}${game.sdks.includes("unity-webgl") ? "" : "Unity WebGL is off, a WebGL build is refused."}`
             : "Unity and Unity WebGL are off for this game, their calls are refused. Turn them on above when your game ships the package."}
         </p>
         <pre className={styles.snippet}>
