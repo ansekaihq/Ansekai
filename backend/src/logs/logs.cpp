@@ -31,12 +31,12 @@ namespace
     // The tables of a server without ScyllaDB, the names of their columns differ a little
     std::string_view table_of(std::string_view source)
     {
-        return source == "loop" ? "loop_logs" : source == "room" ? "room_logs" : "plugin_logs";
+        return source == "loop" ? "loop_logs" : source == "room" ? "room_logs" : source == "cheat" ? "cheat_logs" : "plugin_logs";
     }
 
     std::string_view name_column(std::string_view source)
     {
-        return source == "loop" ? "loop_name" : source == "room" ? "template_name" : "plugin";
+        return source == "loop" ? "loop_name" : source == "room" || source == "cheat" ? "template_name" : "plugin";
     }
 
     // The size of the UTF-8 letter at index, 0 when the bytes there aren't one: no overlong forms, no surrogates, nothing above U+10FFFF

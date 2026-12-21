@@ -231,6 +231,7 @@ namespace
             count_bytes(static_cast<int64_t>(data.size()), 0);
         }
         std::vector<ansekai::logs::Line> beat_logs; // Under the mutex
+        std::vector<ansekai::logs::Line> beat_cheats; // Reports of cheats for the home of the game, under the mutex
         std::atomic<int64_t> waited_calls{0};       // Calls of the code that waited for the home since the last beat
         std::atomic<int64_t> waited_micros{0};
 
@@ -906,6 +907,8 @@ namespace
             if (room.kick_suspicion && report.suspicion >= *room.kick_suspicion && room.room_kick(report.player))
             {
                 log(room, false, std::format("kicked {} with a suspicion of {:.2f}", report.player, report.suspicion));
+                keep_cheat(room, report, true);
+                return;
             }
 
             auto &last = room.cheat_logged[report.player];
@@ -918,6 +921,42 @@ namespace
             last = Clock::now();
             log(room, false, std::format("cheat: {} moved object {} past the rule of {} by {:.2f} m, suspicion {:.2f}", report.player, report.object, report.kind, report.by,
                                          report.suspicion));
+            keep_cheat(room, report, false);
+        }
+
+        // A report for the panel, as JSON: the room, the player, what it broke, how far and how suspicious it is; failed says it was kicked
+        void keep_cheat(Room &room, const ansekai::rooms::Report &report, bool kicked)
+        {
+            ansekai::logs::Line line{room.game_id, room.template_name, kicked,
+                                     json{{"room", room.id}, {"player", report.player}, {"object", report.object}, {"kind", report.kind},
+                                          {"by", std::round(report.by * 100) / 100}, {"suspicion", std::round(report.suspicion * 100) / 100}, {"kicked", kicked}}
+                                         .dump()};
+
+            if (room.remote_room)
+            {
+                std::scoped_lock lock(room.mutex);
+
+                if (room.beat_cheats.size() < kMaxWaitingLogs)
+                {
+                    room.beat_cheats.push_back(std::move(line));
+                }
+
+                return;
+            }
+
+            std::scoped_lock lock(log_mutex_);
+
+            if (cheats_.size() < kMaxWaitingLogs)
+            {
+                cheats_.push_back(std::move(line));
+            }
+        }
+
+        std::vector<ansekai::logs::Line> take_cheats()
+        {
+            std::scoped_lock lock(log_mutex_);
+
+            return std::exchange(cheats_, {});
         }
 
         void log(Room &room, bool failed, std::string message)
@@ -997,6 +1036,7 @@ namespace
 
         std::mutex log_mutex_;
         std::vector<ansekai::logs::Line> logs_;
+        std::vector<ansekai::logs::Line> cheats_; // Reports of cheats of the rooms of this server for the panel, under the log mutex
 
         ansekai::core::ThreadPool pool_;
         std::vector<Own> own_;
@@ -1235,6 +1275,13 @@ namespace
                 for (auto &line : std::exchange(room->beat_logs, {}))
                 {
                     end["logs"].push_back({{"failed", line.failed}, {"message", std::move(line.message)}});
+                }
+
+                end["cheats"] = json::array();
+
+                for (auto &line : std::exchange(room->beat_cheats, {}))
+                {
+                    end["cheats"].push_back({{"failed", line.failed}, {"message", std::move(line.message)}});
                 }
             }
 
@@ -1996,6 +2043,13 @@ std::map<std::string, json> ansekai::rooms::collect_beats()
             for (auto &line : std::exchange(room->beat_logs, {}))
             {
                 entry["logs"].push_back({{"failed", line.failed}, {"message", std::move(line.message)}});
+            }
+
+            entry["cheats"] = json::array();
+
+            for (auto &line : std::exchange(room->beat_cheats, {}))
+            {
+                entry["cheats"].push_back({{"failed", line.failed}, {"message", std::move(line.message)}});
             }
         }
 
@@ -2927,6 +2981,11 @@ void ansekai::rooms::flush_logs(Database &database)
     if (!lines.empty())
     {
         ansekai::logs::write(database, "room", lines);
+    }
+
+    if (auto cheats = host().take_cheats(); !cheats.empty())
+    {
+        ansekai::logs::write(database, "cheat", cheats);
     }
 }
 

@@ -303,6 +303,16 @@ end)
 
     check(logged("kicked", carol_id), "the log says why")
 
+    # The panel lists the reports with the players they are about: alice went through the wall, carol was kicked
+    cheats = json.loads(call("GET", f"/api/game/rooms/cheats?id={game_id}", cookie=owner)[2])
+    walls = [item for item in cheats["reports"] if item["player"] == alice_id and item["kind"] == "wall"]
+    kicked = [item for item in cheats["reports"] if item["player"] == carol_id and item["kicked"]]
+    check(walls and walls[0]["template"] == "course" and len(walls[0]["room"]) == 36 and 0 < walls[0]["suspicion"] < 1 and walls[0]["by"] > 0 and walls[0]["at"],
+          f"the wall of alice is a report, got {[item for item in cheats['reports'] if item['player'] == alice_id]}")
+    check(kicked and kicked[0]["suspicion"] >= 0.5, f"carol is kicked in the reports, got {kicked}")
+    check(cheats["players"].get(alice_id) == "sync.alice@example.com", f"a report names its player, got {cheats['players']}")
+    check(call("GET", f"/api/game/rooms/cheats?id={game_id}", cookie=new_account("sync.stranger@example.com"))[0] == 404, "nobody else reads them")
+
 
 def playground():
     """A floor whose top is at y 0, a ball of the server that starts 3 m up at x 0, and a door at x 6 that the code of the room opens."""

@@ -570,6 +570,7 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
         std::vector<ansekai::logs::Line> lines;
+        std::vector<ansekai::logs::Line> cheats;
         json close = json::array();
 
         // A member says what a room used, the bill of a game of another account rides on it: nothing below zero, and no more than the time
@@ -599,6 +600,17 @@ namespace
                 if (lines.size() < kMaxBeatLogs && line.is_object())
                 {
                     lines.push_back({game, template_name, line.value("failed", false), line.value("message", std::string()).substr(0, kMaxBeatLogSize)});
+                }
+            }
+
+            // A report the panel reads as JSON, one cut short or of another shape is no report
+            for (const json &line : entry.value("cheats", json::array()))
+            {
+                std::string message = line.is_object() ? line.value("message", std::string()) : "";
+
+                if (cheats.size() < kMaxBeatLogs && message.size() <= kMaxBeatLogSize && json::parse(message, nullptr, false).is_object())
+                {
+                    cheats.push_back({game, template_name, line.value("failed", false), message});
                 }
             }
         };
@@ -648,6 +660,11 @@ namespace
         if (!lines.empty())
         {
             ansekai::logs::write(database, "room", lines);
+        }
+
+        if (!cheats.empty())
+        {
+            ansekai::logs::write(database, "cheat", cheats);
         }
 
         return {.body = json{{"close", close}}.dump()};

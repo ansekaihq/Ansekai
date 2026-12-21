@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cheats, part 3 of docs/worlds.md: every report of a room is kept 30 days like its logs, a room on another server sends its reports home with its beat. The Rooms page of the panel lists the players whose moves broke the rules, the most suspicious first with their worst suspicion and a kick, and a row opens its reports: what it broke, how far, how suspicious and in which room. `GET /api/game/rooms/cheats` gives them to a deploy key that reads too.
 - Objects of the world, part 2 of docs/worlds.md: a world may have objects that move under `objects`, each with the `key` its editor gave it, dynamic like a ball or kinematic like a door. A room makes them as bodies of its own Jolt system and steps it, they reach every client in the snapshots and with `sync.spawned` and their key, and the objects of players are kinematic bodies in it that push them. The code of the room reaches one with `ansekai.room.world:object(key)`: `position`, `rotation`, `velocity`, `setPosition`, `setRotation`, `setVelocity`, `addImpulse`, `moveTo` for a door, and `owner`.
 - Docs: Worlds tells how objects that move are exported and moved by the code with `world:object(key)`, Synced objects how a touch hands one to a player and when a door is a wall, and the native page names `ANSEKAI_ROOM_SYNC_AUTHORITY`.
 - Panel: the 3D view of a world draws its objects that move in the color of the brand and counts them apart from the still bodies.

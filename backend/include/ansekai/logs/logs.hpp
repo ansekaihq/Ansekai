@@ -18,7 +18,7 @@ namespace ansekai::logs
         std::string message;
     };
 
-    // Keep lines of plugins, loops or rooms, source is plugin, loop or room
+    // Keep lines of plugins, loops or rooms, source is plugin, loop or room; cheat keeps the reports of cheats of rooms, a line of JSON each
     // With ScyllaDB they live there for 30 days, without it this server keeps the last ones of every game
     // Lines are a help, not data: while ScyllaDB is away they are dropped, false tells that
     bool write(db::Database &database, std::string_view source, const std::vector<Line> &lines);

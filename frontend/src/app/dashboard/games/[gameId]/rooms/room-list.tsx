@@ -11,6 +11,7 @@ import { roomStarter } from "@/lib/starter-code";
 
 import styles from "../game.module.css";
 import { modeLabels } from "./[templateId]/connection-settings";
+import { CheatList } from "./cheat-list";
 import { closeReason, duration, nodeName, timeLeft, type RoomPlan, type RoomRecord, type RoomTemplate } from "./room-state";
 
 type Log = { template: string; failed: boolean; message: string; at: string };
@@ -346,6 +347,8 @@ export function RoomList({ gameId }: { gameId: string }) {
           </ul>
         </section>
       )}
+
+      <CheatList gameId={gameId} />
 
       <section className={styles.console} aria-label="Logs">
         <div className={styles.consoleBar}>

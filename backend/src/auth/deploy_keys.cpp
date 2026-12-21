@@ -55,6 +55,7 @@ namespace
         {"GET", "/api/game/loops", "read"},
         {"GET", "/api/game/loop", "read"},
         {"GET", "/api/game/rooms", "read"},
+        {"GET", "/api/game/rooms/cheats", "read"}, // A CI or a tool of the team reads the reports of cheats
         {"GET", "/api/game/room-template", "read"},
         {"GET", "/api/game/worlds", "read"},
         {"GET", "/api/game/world", "read"},

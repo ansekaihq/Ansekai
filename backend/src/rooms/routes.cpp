@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 #include <optional>
+#include <set>
 #include <string>
 
 /**
@@ -399,6 +400,61 @@ namespace
                              {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute},
                              {"dollarsPerMillionTicks", ansekai::usage::kDollarsPerMillionTicks}}
                             .dump()};
+    }
+
+    // The reports of cheats of the rooms of a game, newest first, and the players they are about: the panel lists them and who stands out
+    Response panel_cheats(const Request &request)
+    {
+        auto game = panel_game(request, request.query_value("id"));
+
+        if (!game)
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        json reports = json::array();
+        std::set<std::string> ids;
+
+        for (const json &line : ansekai::logs::recent(database, "cheat", *game))
+        {
+            json report = json::parse(line.value("message", std::string()), nullptr, false);
+
+            if (!report.is_object() || !report["player"].is_string())
+            {
+                continue;
+            }
+
+            report["template"] = line["name"];
+            report["at"] = line["at"];
+
+            if (is_uuid(report["player"].get<std::string>()))
+            {
+                ids.insert(report["player"].get<std::string>());
+            }
+
+            reports.push_back(std::move(report));
+        }
+
+        // A player with an email is shown by it, a guest by the start of its id
+        json players = json::object();
+
+        if (!ids.empty())
+        {
+            std::string list = "{";
+
+            for (const std::string &id : ids)
+            {
+                list += (list.size() > 1 ? "," : "") + id;
+            }
+
+            for (const Row &row : database.query("SELECT id, email FROM players WHERE game_id = $1 AND id = ANY($2::uuid[])", {*game, list + "}"}))
+            {
+                players[*row[0]] = row[1] ? json(*row[1]) : json(nullptr);
+            }
+        }
+
+        return {.body = json{{"reports", reports}, {"players", players}}.dump()};
     }
 
     Response panel_detail(const Request &request)
@@ -1150,6 +1206,7 @@ void ansekai::rooms::add_routes(Router &router, const core::Config &config, link
 
     router.add("GET", "/api/game/rooms", [](const Request &request) { return panel_list(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/room-template", [](const Request &request) { return panel_detail(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/game/rooms/cheats", [](const Request &request) { return panel_cheats(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/rooms/regions", [](const Request &request) { return panel_regions(request); }, RouteMode::Blocking);
 
     add("/api/game/rooms/templates/create", panel_create);

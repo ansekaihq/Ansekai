@@ -2094,6 +2094,67 @@ a.pluginCard:hover {
   background: var(--page);
 }
 
+/* A player whose moves broke the rules: a row that opens its reports, its worst suspicion as a bar */
+.cheatItem {
+  list-style: none;
+}
+
+.cheatRow {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cheatRow[aria-expanded="true"] {
+  background: var(--page);
+}
+
+.cheatMeter {
+  position: relative;
+  height: 0.45rem;
+  overflow: hidden;
+  border-radius: 0.25rem;
+  background: var(--line);
+}
+
+.cheatMeter i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 0.25rem;
+  background: linear-gradient(90deg, #9b8cff, #ff4d6d);
+}
+
+.cheatReports {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.3rem 0 0.6rem 4.1rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+}
+
+.cheatReports li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  align-items: center;
+  color: var(--ink-soft);
+}
+
+.cheatReports time {
+  min-width: 7.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cheatReports b {
+  min-width: 7rem;
+  color: var(--ink);
+}
+
 .roomRow code {
   font-size: 0.78rem;
 }
