@@ -28,6 +28,12 @@ namespace ansekai::rooms
     inline constexpr float kTakeBelow = 2.0f;           // And it goes slower than this, in meters a second
     inline constexpr float kHeldSpeed = 30;             // A held object goes this fast at most, a ball thrown at a goal is fast but no jump
     inline constexpr double kSettled = 0.2;             // A door that stood still for the round trip of a player and this long is a wall to it
+    inline constexpr double kWallRtt = 0.3;             // The longest round trip a closing door waits for, by the lowest one the player had
+    inline constexpr double kAirMost = 2.0;             // A player holds an object of the world up in the air with nothing under it this long at most, a ball glued to a body falls
+    inline constexpr double kHoldRest = 1.0;            // Then that player can't take it again for this long
+    inline constexpr float kGravity = 9.81f;            // A held object that touches nothing falls at least like this after the last touch
+    inline constexpr float kFloatSlack = 0.3f;          // Meters above its fall a held object may be
+    inline constexpr float kKickUp = 10;                // Meters a second up a touch gives at most, more is no kick
 
     // A move of an object of a player, from the binary packet 0x85
     struct Move
@@ -96,7 +102,14 @@ namespace ansekai::rooms
 
         // Check the moves that came against the world, with the clock of the room and the round trips of the players, then step the world by
         // seconds: the objects of the players push, those of the server fall and roll
-        SyncOutput step(worlds::RoomWorld *world, double now, double seconds, const std::map<std::string, double> &pings);
+        // The lowest round trip of each player decides when a door that moved is a wall to it, a ping made high on purpose buys no time
+        SyncOutput step(worlds::RoomWorld *world, double now, double seconds, const std::map<std::string, double> &pings, const std::map<std::string, double> &lowest);
+
+        // The code of the room moves an object of the world: a player that holds it lets go at once, the code wins
+        void reclaim(std::size_t index, worlds::RoomWorld &world);
+
+        // Whether a player hears of this object: one near it with an interest, or the one that held it last
+        bool sees(const std::string &viewer, uint32_t object) const;
 
         // The objects a player sees, for sync.list
         std::vector<nlohmann::json> everything(const std::string &viewer) const;
@@ -127,6 +140,13 @@ namespace ansekai::rooms
             bool server = false;
             bool kinematic = false;   // An object of the world that only the code moves, like a door
             double touched_at = 0;    // The last touch of its holder
+            double air_since = 0;     // When its holder lifted it off anything still, 0 while something holds it up
+            std::string last_holder;  // The one before, it hears that it let go
+            std::string rest_player;  // Held too long, it can't take it again until rest_until
+            double rest_until = 0;
+            std::array<float, 3> lift_from{0, 0, 0}; // Where it was at the last touch and how fast it went up, it falls from there
+            float lift_speed = 0;
+            double lift_at = 0;
             double moved_at = 0;      // When it last moved, a door that just moved is no wall yet
             std::string prefab;
             nlohmann::json data;
@@ -160,7 +180,7 @@ namespace ansekai::rooms
         // The packets of what changed for one player among what it sees, its own objects aren't in them; full sends all it sees, entering
         // objects go even when they didn't move, the player just started seeing them
         std::vector<std::string> snapshot(const std::string &viewer, double now, bool full, const std::set<uint32_t> &shown, const std::set<uint32_t> &entering) const;
-        std::optional<Report> check(const Object &object, const Move &move, const worlds::RoomWorld *world, double rtt, double now) const;
+        std::optional<Report> check(const Object &object, const Move &move, const worlds::RoomWorld *world, double rtt, double wall_rtt, double now) const;
         std::vector<std::size_t> walls(double rtt, double now) const;
         void give(Object &object, const std::string &player, double now, SyncOutput &output, worlds::RoomWorld &world);
         void take_back(Object &object, SyncOutput &output, worlds::RoomWorld &world);
@@ -172,6 +192,7 @@ namespace ansekai::rooms
         std::vector<nlohmann::json> spawned_;
         std::vector<uint32_t> despawned_;
         std::vector<uint32_t> released_; // Objects of the world whose holder left, the next step gives them back to the server
+        std::vector<nlohmann::json> reclaimed_; // Who holds what after the code took objects back, the next step tells it
         float interest_ = 0;
         std::map<std::string, std::set<uint32_t>> seen_; // What each player saw after the last step
         uint32_t next_ = 1;

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Security: the reader of world files found fields of a shape with `[]` on a JSON that can't change, a file without the `type` of a shape or the `offset` and `count` of a part read past the end of a map, and a free account could crash the server with one save from the panel. It finds them now. `tests/fuzz/world_fuzz` reads any file a panel could save, the nightly fuzzing runs it.
+- Sync: the code of a room wins over a player that holds an object of the world: `setPosition`, `setRotation`, `setVelocity` or `addImpulse` take it back from the player first, a ball put back in the middle after a goal stays there.
+- Sync: a held ball falls. One higher than a ball thrown at the last touch would be, with nothing under it, is taken back as `float`, and one a player holds up in the air with nothing under it goes back to the server after 2 seconds, that player can't take it for a second. On the floor a player dribbles as long as it likes.
+- Sync: `sync.authority` goes to the players that see the object and to the one that let it go, not past the interest of a template.
+- Sync: a door that moved is a wall after the lowest round trip a player had in the room, 300 ms at most, and 200 ms more; a ping made high on purpose buys no time through a door that just closed.
+- Privacy: a deploy key that reads gets the cheat reports with the ids of the players, only a person in the panel sees their emails.
+- Privacy: a deleted game takes its worlds, their files and its cheat reports along when it is purged after 60 days.
+- Docs: Synced objects and Worlds tell the rules of holding, `float`, and that the code wins over a holder.
+
 ## 1.16.0
 
 - The SDK page of the panel and the Unity page of the docs install the package of 1.4.0.

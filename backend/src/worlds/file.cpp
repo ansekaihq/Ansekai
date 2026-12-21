@@ -132,14 +132,24 @@ namespace
             auto field = body.find(name);
             Part part;
 
-            if (field == body.end() || !field->is_object() || !(*field)["offset"].is_number_unsigned() || !(*field)["count"].is_number_unsigned())
+            if (field == body.end() || !field->is_object())
             {
                 fail(std::format("{} needs an offset and a count", name));
                 return part;
             }
 
-            part.offset = (*field)["offset"].get<uint64_t>();
-            part.count = (*field)["count"].get<uint64_t>();
+            // A JSON that can't change only finds its keys: [] of a key it hasn't reads past the end of its map
+            auto offset = field->find("offset");
+            auto count = field->find("count");
+
+            if (offset == field->end() || count == field->end() || !offset->is_number_unsigned() || !count->is_number_unsigned())
+            {
+                fail(std::format("{} needs an offset and a count", name));
+                return part;
+            }
+
+            part.offset = offset->get<uint64_t>();
+            part.count = count->get<uint64_t>();
 
             if (part.offset % 4 != 0 || part.count > data_.size() / stride || part.offset > data_.size() - part.count * stride)
             {
@@ -262,7 +272,15 @@ namespace
         }
 
         auto shape = item.find("shape");
-        auto type = shape != item.end() && shape->is_object() && (*shape)["type"].is_string() ? shape_type((*shape)["type"].get<std::string>()) : std::nullopt;
+        std::optional<ShapeType> type;
+
+        if (shape != item.end() && shape->is_object())
+        {
+            if (auto kind = shape->find("type"); kind != shape->end() && kind->is_string())
+            {
+                type = shape_type(kind->get<std::string>());
+            }
+        }
 
         if (!type)
         {
@@ -334,7 +352,7 @@ namespace
         }
         case ShapeType::Heightfield:
         {
-            auto size = (*shape)["size"];
+            json size = shape->value("size", json());
 
             // Jolt cuts a heightfield in blocks of 2 and needs 2 of them
             if (!size.is_number_unsigned() || size.get<uint64_t>() < 4 || size.get<uint64_t>() > ansekai::worlds::kMaxHeightfieldSize)

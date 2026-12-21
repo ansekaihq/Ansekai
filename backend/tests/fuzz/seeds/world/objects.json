@@ -1,0 +1,1 @@
+{"bodies":[],"objects":[{"key":"ball","position":[0,1,0],"rotation":[0,0,0,1],"motion":"dynamic","mass":2,"shape":{"type":"sphere","radius":0.5}},{"key":"door","position":[3,1,0],"motion":"kinematic","shape":{"type":"capsule","radius":0.5,"halfHeight":1}}]}

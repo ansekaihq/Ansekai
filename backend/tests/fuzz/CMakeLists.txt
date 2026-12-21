@@ -4,6 +4,7 @@
 # The code of games: physics_fuzz writes calls of the physics API with any numbers, luau_fuzz runs any code in the sandbox
 # build-fuzz/tests/fuzz/physics_fuzz -max_len=1024 -timeout=10 corpus/physics
 # build-fuzz/tests/fuzz/luau_fuzz -max_len=2048 -timeout=10 -dict=tests/fuzz/luau.dict corpus/luau tests/fuzz/seeds/luau
+# The file of a world as the panel saves it: build-fuzz/tests/fuzz/world_fuzz -max_len=2048 -dict=tests/fuzz/world.dict corpus/world tests/fuzz/seeds/world
 function(ansekai_add_fuzzer name)
     add_executable(${name} ${name}.cpp)
     target_link_libraries(${name} PRIVATE ansekai_core)
@@ -16,3 +17,4 @@ ansekai_add_fuzzer(websocket_fuzz)
 ansekai_add_fuzzer(wire_fuzz)
 ansekai_add_fuzzer(physics_fuzz)
 ansekai_add_fuzzer(luau_fuzz)
+ansekai_add_fuzzer(world_fuzz)

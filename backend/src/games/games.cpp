@@ -173,8 +173,9 @@ bool ansekai::games::apply_game_limit(Database &database, const std::string &own
  */
 void ansekai::games::purge_game(Database &database, const std::string &game_id)
 {
-    // Children first, the usage of every month and the counters of the game stay
-    static constexpr std::array<std::string_view, 18> kTables = {"storage_files", "storage_folders", "room_logs", "rooms", "room_templates", "player_data", "players", "realtime_changes",
+    // Children first, the usage of every month and the counters of the game stay. The versions of a world go with it, the last one of a file sends it
+    // to the trash of the files and the sweep removes it from Kura
+    static constexpr std::array<std::string_view, 20> kTables = {"storage_files", "storage_folders", "room_logs", "cheat_logs", "rooms", "room_templates", "worlds", "player_data", "players", "realtime_changes",
                                                                 "realtime_nodes", "realtime_games", "plugin_handlers", "plugin_logs", "plugins",
                                                                 "loop_logs", "loops", "game_modules", "game_auth_methods", "game_tokens"};
     Transaction transaction(database);

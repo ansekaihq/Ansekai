@@ -10,7 +10,7 @@ type Report = { at: string; template: string; room: string; player: string; obje
 
 type Suspect = { id: string; name: string; reports: Report[]; worst: number; last: string; kicked: boolean };
 
-const kinds: Record<string, string> = { wall: "Through a wall", inside: "Inside a wall", speed: "Too fast", teleport: "A jump" };
+const kinds: Record<string, string> = { wall: "Through a wall", inside: "Inside a wall", speed: "Too fast", teleport: "A jump", float: "Floating" };
 
 // The players whose moves broke the rules in rooms with a world, the most suspicious first; a row opens its reports
 export function CheatList({ gameId }: { gameId: string }) {
@@ -61,7 +61,7 @@ export function CheatList({ gameId }: { gameId: string }) {
 
       {suspects.length === 0 ? (
         <p className={styles.hint}>
-          In a room whose template has a world, a move through a wall, inside one, too fast or a jump is taken back and shows up here with how suspicious its player is. Nothing yet.
+          In a room whose template has a world, a move through a wall, inside one, too fast, a jump or a held ball that floats is taken back and shows up here with how suspicious its player is. Nothing yet.
         </p>
       ) : (
         <ul className={styles.roomList} aria-label="Cheats">

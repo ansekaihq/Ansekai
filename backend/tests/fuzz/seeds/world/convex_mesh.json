@@ -1,0 +1,1 @@
+{"bodies":[{"position":[0,0,0],"shape":{"type":"convex","points":{"offset":0,"count":8}}},{"position":[1,0,0],"shape":{"type":"mesh","vertices":{"offset":0,"count":6},"indices":{"offset":2048,"count":6}}}]}

@@ -155,6 +155,11 @@ namespace ansekai::plugins
             return "";
         }
 
+        // The code moves an object of the world, a player that holds it lets go first
+        virtual void room_object_reclaim(std::size_t)
+        {
+        }
+
         // The synced objects of the room by id, of one owner or of all: {object, owner, prefab, key, position, rotation, velocity}, as the room
         // last accepted them
         virtual nlohmann::json room_synced(const std::optional<std::string> &)

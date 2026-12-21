@@ -278,6 +278,7 @@ namespace
         std::string close_reason;
         std::string close_result = "null";
         std::map<std::string, double> pings;            // Seconds there and back by player
+        std::map<std::string, double> lowest_pings;     // The lowest of them since the player came, a ping made high later changes nothing
         std::map<std::string, Clock::time_point> heard; // The last pong of the players whose client answers pings
         std::deque<double> ping_times;                  // The times the last pings carried
 
@@ -453,6 +454,16 @@ namespace
             return sync.holder(key);
         }
 
+        void room_object_reclaim(std::size_t index) override
+        {
+            std::scoped_lock lock(mutex);
+
+            if (world)
+            {
+                sync.reclaim(index, *world);
+            }
+        }
+
         json room_synced(const std::optional<std::string> &owner) override
         {
             std::scoped_lock lock(mutex);
@@ -626,7 +637,7 @@ namespace
 
                 sync_stepped_at = now;
 
-                auto output = sync.step(world.get(), now, seconds, pings);
+                auto output = sync.step(world.get(), now, seconds, pings, lowest_pings);
                 bool full = Clock::now() - sync_full_at >= kSyncFullEvery;
 
                 sync_full_at = full ? Clock::now() : sync_full_at;
@@ -654,9 +665,13 @@ namespace
                         sends.emplace_back(channel, event_bytes("sync.despawned", {{"object", object}}));
                     }
 
+                    // Who holds an object goes to those that see it and to the one that let it go, not past the interest
                     for (const json &held : output.authority)
                     {
-                        sends.emplace_back(channel, event_bytes("sync.authority", held));
+                        if (sync.sees(player, held["object"].get<uint32_t>()))
+                        {
+                            sends.emplace_back(channel, event_bytes("sync.authority", held));
+                        }
                     }
 
                     for (std::string &packet : view.packets)
@@ -709,6 +724,10 @@ namespace
             }
 
             heard[player] = Clock::now();
+
+            auto [least, first] = lowest_pings.try_emplace(player, sample);
+
+            least->second = first ? sample : std::min(least->second, sample);
 
             auto [entry, added] = pings.try_emplace(player, sample);
 
@@ -1381,6 +1400,7 @@ namespace
                         room->events.push_back({"leave", entry->first, ""});
                         room->sync.forget(entry->first);
                         room->pings.erase(entry->first);
+                        room->lowest_pings.erase(entry->first);
                         room->seats.erase(entry->first);
                         room->heard.erase(entry->first);
                         room->greet(entry->first, false);

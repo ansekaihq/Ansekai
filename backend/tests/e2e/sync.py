@@ -316,6 +316,12 @@ end)
     check(cheats["players"].get(alice_id) == "sync.alice@example.com", f"a report names its player, got {cheats['players']}")
     check(call("GET", f"/api/game/rooms/cheats?id={game_id}", cookie=new_account("sync.stranger@example.com"))[0] == 404, "nobody else reads them")
 
+    # A deploy key that reads gets the reports by the ids of the players, never their emails
+    status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "reports", "scopes": ["read"]}, cookie=owner)
+    status, _, text = call("GET", f"/api/game/rooms/cheats?id={game_id}", extra={"Authorization": f"Bearer {json.loads(text)['secret']}"})
+    keyed = json.loads(text)
+    check(status == 200 and keyed["reports"] and keyed["players"] == {} and "sync.alice@example.com" not in text, f"a deploy key reads no emails, got {status} {text[:300]}")
+
 
 def playground():
     """A floor whose top is at y 0, a ball of the server that starts 3 m up at x 0, and a door at x 6 that the code of the room opens."""
@@ -384,6 +390,10 @@ ansekai.on("message", function(ctx, player, message)
     local ok = pcall(function() ball:moveTo(vector.create(0, 0, 0), 1) end)
     ansekai.realtime.set("look", { ball = ball:position().y, key = ball:key(), none = world:object("nothing") == nil, dynamicMoves = ok })
   end
+end)
+
+ansekai.on("cheat", function(ctx, player, report)
+  ansekai.realtime.set("cheat/" .. report.kind, report.by)
 end)
 """})
     template = made["id"]
@@ -525,6 +535,76 @@ end)
     tick(0.3)
     check(len(alice.events_named("sync.correction")) == corrections and hero_at > 7.9, f"the hero walks under the open door, at {hero_at}")
 
+    def gives():
+        return [item for item in alice.events_named("sync.authority") if item["object"] == ball and item["owner"] == alice_id]
+
+    def take_ball():
+        """The ball goes to the middle and the hero walks to it from x -3 until a touch gives alice the ball; its epoch and when."""
+        before = len(gives())
+        hero_to(-3, speed=5)
+        check(alice.call("message", {"kind": "reset"})[0] == 202, "the ball goes to the middle")
+        tick(0.4)
+
+        for _ in range(60):
+            if len(gives()) > before:
+                break
+            hero_to(min(hero_at + 0.2, -0.85), speed=8)
+            tick()
+
+        check(len(gives()) > before, "a touch gives alice the ball again")
+        return gives()[-1]["epoch"], time.time()
+
+    # The code moves a ball alice holds: she lets go at once, the code wins over her moves
+    ball_epoch, given_at = take_ball()
+    check(alice.call("message", {"kind": "aside"})[0] == 202, "the code puts the held ball aside")
+    tick(0.3)
+    let_go = [item for item in alice.events_named("sync.authority") if item["object"] == ball and item["epoch"] > ball_epoch]
+    check(let_go and let_go[0]["owner"] is None and time.time() - given_at < 1.0, f"alice lets go of the ball the code moved, got {let_go}")
+    alice.move(ball, ball_epoch, (2, 0.5, 0), clock + frame / 30)
+    tick(0.3)
+    aside = bob.last_seen(ball)
+    check(aside is not None and abs(aside[2] + 6) < 0.1, f"the ball stays where the code put it, got {aside}")
+
+    # A ball alice holds that she lifts with nothing under it and no touch floats: it comes back and the report says so
+    ball_epoch, given_at = take_ball()
+    height = 0.5
+
+    for _ in range(30):
+        hero_at = max(hero_at - 0.15, -3)
+        height = min(height + 0.2, 4)
+        alice.move(hero, epoch, (hero_at, 0, 0), clock + frame / 30)
+        alice.move(ball, ball_epoch, (0, height, 0), clock + frame / 30)
+        tick()
+
+    tick(0.3)
+    floated = [item for item in alice.events_named("sync.correction") if item["object"] == ball and item["epoch"] > ball_epoch]
+    check(floated and floated[-1]["position"][1] < 2, f"a ball held up by nothing comes back, got {floated}")
+
+    # A ball glued to the side of the hero up in the air is hers two seconds at most, then she can't take it for a second though she still touches it
+    tick(1.2)
+    ball_epoch, given_at = take_ball()
+    taken_at = None
+    retaken_at = None
+    height = 0.5
+
+    while time.time() - given_at < 5:
+        hero_at += 1 / 30
+        height = min(height + 0.1, 1.2)
+        alice.move(hero, epoch, (hero_at, 0, 0), clock + frame / 30)
+        alice.move(ball, ball_epoch, (hero_at + 0.88, height, 0), clock + frame / 30)
+        tick()
+
+        for item in alice.events_named("sync.authority")[-3:]:
+            if item["object"] == ball and item["owner"] is None and item["epoch"] > ball_epoch and taken_at is None:
+                taken_at = time.time()
+            if item["object"] == ball and item["owner"] == alice_id and taken_at is not None and item["epoch"] > ball_epoch + 1 and retaken_at is None:
+                retaken_at = time.time()
+
+    check(taken_at is not None and 1.9 < taken_at - given_at < 3.2, f"the server takes the glued ball after two seconds, after {None if taken_at is None else taken_at - given_at}")
+    check(retaken_at is None or retaken_at - taken_at > 0.9, f"and she can't take it again for a second, after {None if retaken_at is None else retaken_at - taken_at}")
+
+    check(read("cheat/float") is not None, "the code of the room hears that the ball floated")
+
 
 def test_interest():
     """A template with an interest radius: each player hears only of the objects near its own, one that comes near is made on its screen and one
@@ -606,6 +686,37 @@ def test_interest():
 
     check([item for item in bob.events_named("sync.despawned") if item["object"] == hers], "far again, she goes from his screen")
     check(all(item["object"] != hers for item in bob.call("sync.list")[1]["objects"]), "and from his list")
+
+    # Who holds a ball goes only to those near it: bob far away doesn't hear that alice took it
+    field = worlds.upload_world(owner, game_id, playground(), "Field")["world"]
+    template = panel("templates/create", {"name": "far_ball", "tickRate": 32})[1]["id"]
+    check(panel("templates/save", {"templateId": template, "worldId": field["id"], "interestRadius": 8})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+          "a template with a ball and an interest")
+    room = panel("open", {"template": "far_ball"})[1]["id"]
+    alice = enter(player("interest.carol@example.com"))
+    bob = enter(player("interest.dave@example.com"))
+    hers = alice.call("sync.spawn", {"prefab": "Hero", "shape": shape, "maxSpeed": 8, "position": [-3, 0, 0]})[1]["object"]
+    his = bob.call("sync.spawn", {"prefab": "Hero", "shape": shape, "maxSpeed": 8, "position": [0, 0, 25]})[1]["object"]
+    clock = time.time()
+    frame = 0
+    x = -3.0
+
+    for _ in range(150):
+        frame += 1
+        x = min(x + 0.1, -0.85)
+        alice.move(hers, 0, (x, 0, 0), clock + frame / 30)
+        bob.move(his, 0, (0, 0, 25), clock + frame / 30)
+        alice.listen(1 / 60)
+        bob.listen(1 / 60)
+
+        if alice.events_named("sync.authority"):
+            break
+
+    for _ in range(10):
+        bob.listen(0.03)
+
+    check(alice.events_named("sync.authority"), "carol takes the ball")
+    check(not bob.events_named("sync.authority"), f"dave far away doesn't hear of it, got {bob.events_named('sync.authority')}")
 
 
 def test_sync_calls():

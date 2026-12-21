@@ -202,9 +202,13 @@ A ball drawn 100 ms behind the room reacts late to the player that runs into it.
 | --- | --- |
 | `sync.authority` | `object`, `owner` (`null` for the server), `epoch`, `position`, `rotation`, `velocity` |
 
+### Holding after 1.16.0
+
+The code of the room wins: a call that moves an object a player holds takes it back first. A held ball falls: between touches it may be no higher than a ball thrown at the last touch with its speed up then, 10 m/s at most, and 0.3 m more, a half round trip and 100 ms after the touch, unless something still is right under it (`float`). A ball held up in the air with nothing still under it goes back to the server after 2 s and its holder rests a second, so a ball glued to a body falls; on the floor a player holds it as long as it touches it.
+
 ### Doors and lifts in the check
 
-A move is cast against the kinematic objects of the world too, like doors and lifts. A player sees a door a little in the past, so a door that moved in the last round trip of that player and 200 ms more is not a wall to it yet: a move through it goes without a report. A closed door that stood still all that time is a wall like any other. A ball, a crate and the bodies of other players are never walls.
+A move is cast against the kinematic objects of the world too, like doors and lifts. A player sees a door a little in the past, so a door that moved in the last round trip of that player and 200 ms more is not a wall to it yet: a move through it goes without a report. A closed door that stood still all that time is a wall like any other. The round trip is the lowest the player had in the room, 300 ms at most, a ping made high later buys no time. A ball, a crate and the bodies of other players are never walls.
 
 ### Steps
 

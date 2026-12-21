@@ -281,7 +281,7 @@ void Sync::move(const std::string &player, const Move &move)
 /**
  * Check one move, a report when it broke a rule
  */
-std::optional<Report> Sync::check(const Object &object, const Move &move, const worlds::RoomWorld *world, double rtt, double now) const
+std::optional<Report> Sync::check(const Object &object, const Move &move, const worlds::RoomWorld *world, double rtt, double wall_rtt, double now) const
 {
     // The client says how long it took, the server says how long it took to arrive: a client can't claim more time than it had
     double claimed = std::max(move.time - object.time, 0.0);
@@ -313,7 +313,7 @@ std::optional<Report> Sync::check(const Object &object, const Move &move, const 
     }
 
     // The level and the doors that stood still long enough: a ball, the body of another player or a door that just moved is no wall
-    std::vector<std::size_t> solid = walls(rtt, now);
+    std::vector<std::size_t> solid = walls(wall_rtt, now);
 
     // An object of the world a player holds is checked with its own shape, touching is no hit within the skin of a ball
     if (object.server)
@@ -334,6 +334,28 @@ std::optional<Report> Sync::check(const Object &object, const Move &move, const 
             report.kind = "inside";
             report.by = hit->depth;
             return report;
+        }
+
+        // Between two touches nothing but the level holds it up: it falls at least like a ball thrown at the last touch, the moves of the
+        // client come a half round trip late. One that stays higher and has nothing under it floats
+        double since = now - object.lift_at - std::min(rtt, 0.5) - 0.1;
+
+        if (!object.kinematic && object.lift_at > 0 && since > 0)
+        {
+            float t = static_cast<float>(since);
+            float highest = object.lift_from[1] + std::max(object.lift_speed, 0.0f) * t - 0.5f * kGravity * t * t + kFloatSlack;
+
+            if (move.position[1] > highest)
+            {
+                auto below = world->cast_object(object.index, move.position, plus(move.position, {0, -0.06f, 0}), move.rotation, solid);
+
+                if (!below || below->fraction >= 1)
+                {
+                    report.kind = "float";
+                    report.by = move.position[1] - highest;
+                    return report;
+                }
+            }
         }
 
         return std::nullopt;
@@ -407,12 +429,13 @@ void Sync::add_world(const worlds::RoomWorld &world)
 /**
  * Check the moves that came
  */
-SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, const std::map<std::string, double> &pings)
+SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, const std::map<std::string, double> &pings, const std::map<std::string, double> &lowest)
 {
     SyncOutput output;
 
     output.spawned = std::exchange(spawned_, {});
     output.despawned = std::exchange(despawned_, {});
+    output.authority = std::exchange(reclaimed_, {});
 
     // The bodies of the objects of players that went leave the world, the objects of the world they held go back to the server
     if (world != nullptr)
@@ -480,7 +503,9 @@ SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, cons
             }
 
             auto ping = pings.find(object.owner);
-            auto report = check(object, move, world, ping != pings.end() ? ping->second : 0.2, now);
+            auto least = lowest.find(object.owner);
+            double rtt = ping != pings.end() ? ping->second : 0.2;
+            auto report = check(object, move, world, rtt, least != lowest.end() ? least->second : rtt, now);
 
             if (!report)
             {
@@ -501,7 +526,10 @@ SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, cons
             }
 
             // The owner goes back to the last accepted place and drops what it sent after, from the next epoch on
-            double weight = report->kind == "teleport" ? 0.5 : report->kind == "wall" ? 0.35 : report->kind == "inside" ? 0.25 : 0.05 + 0.15 * std::min(report->by, 1.0);
+            double weight = report->kind == "teleport"                              ? 0.5
+                            : report->kind == "wall"                                ? 0.35
+                            : report->kind == "inside" || report->kind == "float" ? 0.25
+                                                                                    : 0.05 + 0.15 * std::min(report->by, 1.0);
 
             blame(*report, weight, now);
             object.epoch++;
@@ -569,9 +597,33 @@ SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, cons
 
         std::vector<std::string> touchers;
 
+        // Held up in the air too long: the server has it again and that player rests, a ball glued to a body falls. On the floor a player dribbles
+        // as long as it likes
+        if (!object.owner.empty())
+        {
+            auto below = world->cast_object(object.index, object.position, plus(object.position, {0, -0.06f, 0}), object.rotation, {});
+
+            if (below && below->fraction < 1)
+            {
+                object.air_since = 0;
+            }
+            else if (object.air_since == 0)
+            {
+                object.air_since = now;
+            }
+            else if (now - object.air_since > kAirMost)
+            {
+                object.rest_player = object.owner;
+                object.rest_until = now + kHoldRest;
+                take_back(object, output, *world);
+                continue;
+            }
+        }
+
         for (uint32_t body : world->touching(object.index, kTouchMargin))
         {
-            if (auto found = objects_.find(body); found != objects_.end() && !found->second.server && std::ranges::find(touchers, found->second.owner) == touchers.end())
+            if (auto found = objects_.find(body); found != objects_.end() && !found->second.server && std::ranges::find(touchers, found->second.owner) == touchers.end() &&
+                                                  !(found->second.owner == object.rest_player && now < object.rest_until))
             {
                 touchers.push_back(found->second.owner);
             }
@@ -590,6 +642,9 @@ SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, cons
         if (std::ranges::find(touchers, object.owner) != touchers.end())
         {
             object.touched_at = now;
+            object.lift_from = object.position;
+            object.lift_speed = std::min(object.velocity[1], kKickUp);
+            object.lift_at = now;
         }
         else if (!touchers.empty() && now - object.touched_at > kTakeAfter &&
                  std::sqrt(object.velocity[0] * object.velocity[0] + object.velocity[1] * object.velocity[1] + object.velocity[2] * object.velocity[2]) < kTakeBelow)
@@ -610,7 +665,12 @@ SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, cons
  */
 void Sync::give(Object &object, const std::string &player, double now, SyncOutput &output, worlds::RoomWorld &world)
 {
+    object.last_holder = object.owner;
     object.owner = player;
+    object.air_since = 0;
+    object.lift_from = object.position;
+    object.lift_speed = std::min(object.velocity[1], kKickUp);
+    object.lift_at = now;
     object.epoch++;
     object.seq = 0;
     object.time = 0;
@@ -627,6 +687,7 @@ void Sync::give(Object &object, const std::string &player, double now, SyncOutpu
  */
 void Sync::take_back(Object &object, SyncOutput &output, worlds::RoomWorld &world)
 {
+    object.last_holder = object.owner;
     object.owner.clear();
     object.epoch++;
     object.correction = nullptr;
@@ -634,6 +695,28 @@ void Sync::take_back(Object &object, SyncOutput &output, worlds::RoomWorld &worl
     object.changed = true;
     world.let_go(object.index, object.velocity);
     output.authority.push_back(authority_json(object));
+}
+
+void Sync::reclaim(std::size_t index, worlds::RoomWorld &world)
+{
+    for (auto &[id, object] : objects_)
+    {
+        if (object.server && object.index == index && !object.owner.empty())
+        {
+            SyncOutput told;
+
+            take_back(object, told, world);
+            reclaimed_.insert(reclaimed_.end(), told.authority.begin(), told.authority.end());
+        }
+    }
+}
+
+bool Sync::sees(const std::string &viewer, uint32_t id) const
+{
+    auto object = objects_.find(id);
+    auto seen = seen_.find(viewer);
+
+    return object != objects_.end() && (object->second.owner == viewer || object->second.last_holder == viewer || (seen != seen_.end() && seen->second.contains(id)));
 }
 
 json Sync::authority_json(const Object &object) const
@@ -655,7 +738,7 @@ std::vector<std::size_t> Sync::walls(double rtt, double now) const
 
     for (const auto &[id, object] : objects_)
     {
-        if (object.server && object.kinematic && object.owner.empty() && now - object.moved_at >= std::min(rtt, 0.5) + kSettled)
+        if (object.server && object.kinematic && object.owner.empty() && now - object.moved_at >= std::min(rtt, kWallRtt) + kSettled)
         {
             solid.push_back(object.index);
         }

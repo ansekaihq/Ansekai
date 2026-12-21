@@ -772,9 +772,17 @@ namespace
         return 1;
     }
 
+    // The code moves an object of the world: a player that holds it lets go first, the code wins over its moves
+    ansekai::worlds::RoomWorld &room_world_taken(lua_State *state)
+    {
+        static_cast<ansekai::plugins::RoomLink *>(lua_tolightuserdata(state, lua_upvalueindex(1)))->room_object_reclaim(room_object_index(state));
+
+        return room_world_of(state);
+    }
+
     int room_object_set_position(lua_State *state)
     {
-        auto &world = room_world_of(state);
+        auto &world = room_world_taken(state);
         std::size_t index = room_object_index(state);
 
         world.place(index, array_of(read_vector(state, 2, "position")), world.state(index).rotation);
@@ -783,7 +791,7 @@ namespace
 
     int room_object_set_rotation(lua_State *state)
     {
-        auto &world = room_world_of(state);
+        auto &world = room_world_taken(state);
         std::size_t index = room_object_index(state);
 
         world.place(index, world.state(index).position, turn_of(read_vector(state, 2, "rotation")));
@@ -792,13 +800,13 @@ namespace
 
     int room_object_set_velocity(lua_State *state)
     {
-        room_world_of(state).set_velocity(room_object_index(state), array_of(read_vector(state, 2, "velocity")));
+        room_world_taken(state).set_velocity(room_object_index(state), array_of(read_vector(state, 2, "velocity")));
         return 0;
     }
 
     int room_object_add_impulse(lua_State *state)
     {
-        room_world_of(state).add_impulse(room_object_index(state), array_of(read_vector(state, 2, "impulse")));
+        room_world_taken(state).add_impulse(room_object_index(state), array_of(read_vector(state, 2, "impulse")));
         return 0;
     }
 

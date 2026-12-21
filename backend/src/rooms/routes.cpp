@@ -436,10 +436,12 @@ namespace
             reports.push_back(std::move(report));
         }
 
-        // A player with an email is shown by it, a guest by the start of its id
+        // A player with an email is shown by it, a guest by the start of its id. Only a person in the panel sees emails: a deploy key or the token of
+        // a program reads the reports by the ids of the players, an email is personal data a CI doesn't need
         json players = json::object();
+        bool person = request.header("Authorization").empty();
 
-        if (!ids.empty())
+        if (!ids.empty() && person)
         {
             std::string list = "{";
 

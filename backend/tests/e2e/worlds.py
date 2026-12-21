@@ -191,6 +191,24 @@ def test_worlds():
           f"the panel saves its world, got {status} {body}")
     check(save(sketch, world_file(bodies[:1]))[1].get("version") == 2, "a save is the next version")
     check(save(sketch, b"AWLD broken")[1].get("error") == "invalid_world", "a broken file is no version")
+
+    # A field a shape lacks is an error of the file, not a read past the end of the JSON: the server answers and lives on
+    floor = {"name": "Floor", "position": [0, 0, 0]}
+    lacking = [
+        {**floor, "shape": {"halfExtents": [1, 1, 1]}},
+        {**floor, "shape": {"type": "heightfield", "samples": {"offset": 0, "count": 16}, "scale": [1, 1, 1]}},
+        {**floor, "shape": {"type": "convex", "points": {"offset": 0}}},
+        {**floor, "shape": {"type": "convex", "points": {}}},
+        {**floor, "shape": {"type": "mesh", "vertices": {"count": 3}, "indices": {"offset": 0, "count": 3}}},
+    ]
+
+    for body in lacking:
+        status, answer = save(sketch, world_file([body], b"\0" * 64))
+        check(status == 400 and answer.get("error") == "invalid_world", f"a shape without a field of it, got {status} {answer}")
+
+    for shape in ({}, {"radius": 1}):
+        status, answer = save(sketch, world_file_with_objects([], [{"key": "a", "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "shape": shape}]))
+        check(status == 400 and answer.get("error") == "invalid_world", f"an object without the type of its shape, got {status} {answer}")
     check(save(sketch, world_file(bodies[:1]), cookie=stranger)[0] == 404, "nor a save in a game of someone else")
 
     # Every shape at once, as a locked world
@@ -349,3 +367,19 @@ end)
     check(call("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": first["id"]}, cookie=owner)[0] == 200, "the first world goes")
     check(panel("templates/rollback", {"templateId": template, "version": 3})[1].get("error") == "world_gone", "a version whose world is gone doesn't come back")
     check(panel("templates/rollback", {"templateId": template, "version": 1})[0] == 200 and played("duel") == {"world": False}, "one without a world does")
+
+    # A deleted game takes its worlds, their files and its cheat reports along when it is purged, like its players and saves
+    sql(DATABASE, f"INSERT INTO cheat_logs (game_id, template_name, message) VALUES ('{game_id}', 'duel', '{{\"player\":\"someone\"}}')")
+    name = json.loads(call("GET", f"/api/game?id={game_id}", cookie=owner)[2])["game"]["name"]
+    check(call("POST", "/api/game/delete", {"gameId": game_id, "name": name}, cookie=owner)[0] == 200, "the game of the worlds is deleted")
+    sql(DATABASE, f"UPDATE games SET deleted_at = now() - interval '61 days' WHERE id = '{game_id}'")
+    ending = time.time() + 30
+
+    while time.time() < ending and sql(DATABASE, f"SELECT purged_at IS NOT NULL FROM games WHERE id = '{game_id}'") != "t":
+        time.sleep(0.3)
+
+    check(sql(DATABASE, f"SELECT purged_at IS NOT NULL FROM games WHERE id = '{game_id}'") == "t", "it is purged after 60 days")
+    check(sql(DATABASE, f"SELECT count(*) FROM worlds WHERE game_id = '{game_id}'") == "0" and sql(DATABASE, f"SELECT count(*) FROM world_versions WHERE game_id = '{game_id}'") == "0",
+          "its worlds are gone")
+    check(sql(DATABASE, f"SELECT count(*) FROM storage_trash WHERE object LIKE 'worlds/{game_id}/%'") != "0", "their files wait for the sweep")
+    check(sql(DATABASE, f"SELECT count(*) FROM cheat_logs WHERE game_id = '{game_id}'") == "0", "and its cheat reports are gone")
