@@ -608,6 +608,72 @@ def test_interest():
     check(all(item["object"] != hers for item in bob.call("sync.list")[1]["objects"]), "and from his list")
 
 
+def test_sync_calls():
+    """The code of a room reads the synced objects: where the first one of a player is, the objects of a player and of everyone."""
+    owner = new_account("synccalls.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for the sync calls")
+    game_id = json.loads(create_game(owner, "Sync Calls")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for the sync calls")
+    session = json.loads(call("POST", "/api/players/register", {"email": "synccalls.alice@example.com", "password": "a good password"}, extra=key)[2])
+    alice_id = session["player"]["id"]
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    template = panel("templates/create", {"name": "where", "tickRate": 32, "source": """
+ansekai.on("message", function(ctx, player, message)
+  local mine = ansekai.room.sync.objects(player)
+  local first = mine[1]
+  local at = ansekai.room.sync.position(player)
+  ansekai.room.send(player, {
+    at = at and { x = at.x, y = at.y, z = at.z },
+    mine = #mine,
+    all = #ansekai.room.sync.objects(),
+    prefab = first and first.prefab,
+    owner = first and first.owner,
+    turn = first and first.rotation.y,
+    nobody = ansekai.room.sync.position("nobody") == nil,
+  })
+end)
+"""})[1]["id"]
+    check(panel("templates/publish", {"templateId": template})[0] == 200, "the template that reads synced objects")
+    room = panel("open", {"template": "where"})[1]["id"]
+    status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra={**key, "Authorization": f"Bearer {session['token']}"})
+    alice = Player(json.loads(text)["ticket"])
+    check(alice.call("hello")[0] == 200, "alice says hello")
+
+    def ask():
+        before = len(alice.events_named("room.message"))
+        alice.call("message", {"data": "where"})
+
+        for _ in range(40):
+            if len(alice.events_named("room.message")) > before:
+                return alice.events_named("room.message")[-1]
+
+            alice.listen(0.05)
+
+        return None
+
+    empty = ask()
+    check(empty is not None and empty.get("at") is None and empty["mine"] == 0 and empty["nobody"] is True, f"nothing synced yet, got {empty}")
+
+    # A quarter turn around y, the code reads it in radians
+    turn = (0, math.sin(math.pi / 4), 0, math.cos(math.pi / 4))
+    hero = alice.call("sync.spawn", {"prefab": "Hero", "shape": {"kind": "sphere", "radius": 0.4}, "position": [0, 0, 0], "rotation": list(turn)})[1]["object"]
+    clock = time.time()
+
+    for frame in range(1, 16):
+        alice.move(hero, 0, (frame * 0.1, 0, 0), clock + frame / 30, rotation=turn)
+        alice.listen(1 / 30)
+
+    alice.listen(0.2)
+    seen = ask()
+    check(seen is not None and seen["mine"] == 1 and seen["all"] == 1 and seen["prefab"] == "Hero" and seen["owner"] == alice_id, f"her object, got {seen}")
+    check(abs(seen["at"]["x"] - 1.5) < 0.01 and abs(seen["turn"] - math.pi / 2) < 0.01, f"where the room accepted it and its turn, got {seen}")
+
+
 def test_web_sync():
     """The Web SDK in Node: a hero walks to a wall and through it, the other player draws it, and a touch gives the ball of a world and takes it back."""
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdk_sync.mjs")

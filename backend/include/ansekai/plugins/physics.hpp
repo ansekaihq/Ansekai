@@ -40,6 +40,9 @@ namespace ansekai::plugins::physics
     // Push the table of ansekai.room.world: raycast and castShape against the world the room opened with, each call asks the room for it
     void open_room_world(lua_State *state, RoomLink &room);
 
+    // Push the table of ansekai.room.sync: where the synced objects of the room are, as the room last accepted them
+    void open_room_sync(lua_State *state, RoomLink &room);
+
     // Push the ansekai.physics2d table of Box2D, the same host counts its worlds too
     void open_2d(lua_State *state, Host &host);
 

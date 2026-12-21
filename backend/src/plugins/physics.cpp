@@ -1239,6 +1239,105 @@ void ansekai::plugins::physics::open(lua_State *state, Host &host)
     lua_setreadonly(state, -1, 1);
 }
 
+namespace
+{
+    ansekai::plugins::RoomLink &sync_room_of(lua_State *state)
+    {
+        return *static_cast<ansekai::plugins::RoomLink *>(lua_tolightuserdata(state, lua_upvalueindex(1)));
+    }
+
+    JPH::Vec3 vector_of(const nlohmann::json &value)
+    {
+        return JPH::Vec3(value[0].get<float>(), value[1].get<float>(), value[2].get<float>());
+    }
+
+    // A synced object as a table: its turn in radians around x, y and z like an object of the world, no owner for one the server moves
+    void push_synced(lua_State *state, const nlohmann::json &object)
+    {
+        const auto &rotation = object["rotation"];
+
+        lua_createtable(state, 0, 7);
+        lua_pushnumber(state, object["object"].get<double>());
+        lua_setfield(state, -2, "id");
+
+        if (!object["owner"].get<std::string>().empty())
+        {
+            lua_pushstring(state, object["owner"].get<std::string>().c_str());
+            lua_setfield(state, -2, "owner");
+        }
+
+        lua_pushstring(state, object["prefab"].get<std::string>().c_str());
+        lua_setfield(state, -2, "prefab");
+
+        if (object.contains("key"))
+        {
+            lua_pushstring(state, object["key"].get<std::string>().c_str());
+            lua_setfield(state, -2, "key");
+        }
+
+        push_vector(state, vector_of(object["position"]));
+        lua_setfield(state, -2, "position");
+        push_vector(state, angles_of({rotation[0].get<float>(), rotation[1].get<float>(), rotation[2].get<float>(), rotation[3].get<float>()}));
+        lua_setfield(state, -2, "rotation");
+        push_vector(state, vector_of(object["velocity"]));
+        lua_setfield(state, -2, "velocity");
+    }
+
+    int room_sync_objects(lua_State *state)
+    {
+        std::optional<std::string> owner;
+
+        if (!lua_isnoneornil(state, 1))
+        {
+            owner = luaL_checkstring(state, 1);
+        }
+
+        nlohmann::json objects = sync_room_of(state).room_synced(owner);
+
+        lua_createtable(state, static_cast<int>(objects.size()), 0);
+
+        for (std::size_t index = 0; index < objects.size(); index++)
+        {
+            push_synced(state, objects[index]);
+            lua_rawseti(state, -2, static_cast<int>(index + 1));
+        }
+
+        return 1;
+    }
+
+    // Where the first object of a player is, its character in most games
+    int room_sync_position(lua_State *state)
+    {
+        nlohmann::json objects = sync_room_of(state).room_synced(std::string(luaL_checkstring(state, 1)));
+
+        if (objects.empty())
+        {
+            lua_pushnil(state);
+        }
+        else
+        {
+            push_vector(state, vector_of(objects[0]["position"]));
+        }
+
+        return 1;
+    }
+}
+
+/**
+ * Push the table of ansekai.room.sync
+ */
+void ansekai::plugins::physics::open_room_sync(lua_State *state, RoomLink &room)
+{
+    lua_createtable(state, 0, 2);
+    lua_pushlightuserdata(state, &room);
+    lua_pushcclosurek(state, room_sync_objects, "objects", 1, nullptr);
+    lua_setfield(state, -2, "objects");
+    lua_pushlightuserdata(state, &room);
+    lua_pushcclosurek(state, room_sync_position, "position", 1, nullptr);
+    lua_setfield(state, -2, "position");
+    lua_setreadonly(state, -1, 1);
+}
+
 /**
  * Set up Jolt once for the process
  */

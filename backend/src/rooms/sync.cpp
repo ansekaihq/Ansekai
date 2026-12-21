@@ -799,6 +799,38 @@ View Sync::view(const std::string &viewer, bool greeted, const SyncOutput &outpu
 }
 
 /**
+ * The objects with their accepted state, for the code of the room
+ */
+json Sync::listing(const std::optional<std::string> &owner) const
+{
+    json listed = json::array();
+
+    for (const auto &[id, object] : objects_)
+    {
+        if (owner && object.owner != *owner)
+        {
+            continue;
+        }
+
+        json item = {{"object", id},
+                     {"owner", object.owner},
+                     {"prefab", object.prefab},
+                     {"position", vector_json(object.position)},
+                     {"rotation", json::array({object.rotation[0], object.rotation[1], object.rotation[2], object.rotation[3]})},
+                     {"velocity", vector_json(object.velocity)}};
+
+        if (object.server)
+        {
+            item["key"] = object.key;
+        }
+
+        listed.push_back(std::move(item));
+    }
+
+    return listed;
+}
+
+/**
  * The objects a player sees
  */
 std::vector<json> Sync::everything(const std::string &viewer) const

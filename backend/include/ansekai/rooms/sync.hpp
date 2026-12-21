@@ -101,6 +101,9 @@ namespace ansekai::rooms
         // The objects a player sees, for sync.list
         std::vector<nlohmann::json> everything(const std::string &viewer) const;
 
+        // Every object with where the room last accepted it, or those of one owner, by id: what the code of the room reads
+        nlohmann::json listing(const std::optional<std::string> &owner) const;
+
         // The snapshots of every player went out, nothing counts as changed anymore
         void sent();
 

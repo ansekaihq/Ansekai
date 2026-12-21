@@ -453,6 +453,13 @@ namespace
             return sync.holder(key);
         }
 
+        json room_synced(const std::optional<std::string> &owner) override
+        {
+            std::scoped_lock lock(mutex);
+
+            return sync.listing(owner);
+        }
+
         // The open channels of the players with the format each one asked for
         std::vector<std::pair<std::shared_ptr<Channel>, bool>> targets() const
         {

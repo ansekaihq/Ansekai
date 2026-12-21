@@ -150,9 +150,16 @@ namespace ansekai::plugins
         }
 
         // The player that holds an object of the world now, empty while the server moves it
-        virtual std::string room_object_holder(const std::string &key)
+        virtual std::string room_object_holder(const std::string &)
         {
             return "";
+        }
+
+        // The synced objects of the room by id, of one owner or of all: {object, owner, prefab, key, position, rotation, velocity}, as the room
+        // last accepted them
+        virtual nlohmann::json room_synced(const std::optional<std::string> &)
+        {
+            return nlohmann::json::array();
         }
 
         // A room on another server than its game reaches the data of the game through the home of the game

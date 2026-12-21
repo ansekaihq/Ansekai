@@ -71,6 +71,12 @@ const roomMembers: Completion[] = [
   call("broadcast", "broadcast(${message})", "(message)", "Sends a table to every player in the room."),
   call("kick", "kick(${player})", "(player)", "Sends a player out, its socket closes. It can join again."),
   call("close", "close(${result})", "(result?)", "Ends the room after this step, the stop function runs and the result is kept with its record."),
+  { label: "sync", detail: "Synced objects", info: "Where the synced objects are, as the room last accepted them.", type: "namespace" },
+];
+
+const syncMembers: Completion[] = [
+  call("position", "position(${player})", "(player)", "Where the first synced object of a player is, nil while it has none."),
+  call("objects", "objects(${player})", "(player?)", "The synced objects of a player, or of everyone: id, owner, prefab, key, position, rotation in radians and velocity."),
 ];
 
 const pluginMembers: Completion[] = [
@@ -192,7 +198,7 @@ const shared: Record<string, Completion[]> = {
 const kinds = {
   plugin: { top: topLevel(pluginBlocks), members: { ...shared, ansekai: [...pluginMembers, ...sharedMembers], ctx: pluginContext, event: eventMembers } as Record<string, Completion[]> },
   loop: { top: topLevel(loopBlocks), members: { ...shared, ansekai: [...loopMembers, ...sharedMembers], ctx: loopContext } as Record<string, Completion[]> },
-  room: { top: topLevel(roomBlocks), members: { ...shared, ansekai: [...loopMembers, ...roomEvents, ...sharedMembers], "ansekai.room": roomMembers, ctx: roomContext } as Record<string, Completion[]> },
+  room: { top: topLevel(roomBlocks), members: { ...shared, ansekai: [...loopMembers, ...roomEvents, ...sharedMembers], "ansekai.room": roomMembers, "ansekai.room.sync": syncMembers, ctx: roomContext } as Record<string, Completion[]> },
 };
 
 // The names that this file made itself, a function parameter counts too

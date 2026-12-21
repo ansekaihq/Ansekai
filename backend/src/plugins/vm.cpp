@@ -1541,6 +1541,9 @@ namespace
                 lua_setfield(state, -2, "world");
             }
 
+            ansekai::plugins::physics::open_room_sync(state, *context.room);
+            lua_setfield(state, -2, "sync");
+
             lua_setreadonly(state, -1, 1);
             lua_setfield(state, -2, "room");
 
