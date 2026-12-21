@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Docs: the Godot page tells that Cube Party moves its cubes as synced bodies and counts a gem by where the room accepted the cube.
 - Tests: Cube Party walks a synced cube onto a gem in the Web SDK, and the Godot step exports the arena of the demo and plays it, a gem counted and a cube past the wall put back.
 - Luau: `ansekai.room.sync.position(player)` and `ansekai.room.sync.objects(player)` read where the synced objects of a room are, as the room last accepted them, so a pickup counted on them passed the wall checks. Kumi has **Synced position** and **Synced objects**, the editor completes both, and the docs of Synced objects tell how.
 - Fix: with an interest radius, an object of the world a player held was despawned on the screen of that player.

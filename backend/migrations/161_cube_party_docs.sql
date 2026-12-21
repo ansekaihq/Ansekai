@@ -1,0 +1,5 @@
+-- Cube Party moves its cubes as synced bodies now: the Godot page tells what the demo shows
+
+UPDATE docs SET body = replace(body, $old$Its `main.gd` shows signing in as a guest, finding an arena with `rooms.list` or opening one with `rooms.create`, the state of the room on timelines and moves with `input` twenty times a second. Its room template is in `cubes.luau` and `cubes.kumi.json`, paste the Luau into a template called `cubes` in **Rooms** and publish it.$old$,
+  $new$Its cubes are synced bodies, `cube.tscn` with an **AnsekaiSync**, and its arena with a ball is in `main.tscn`: export that scene and pick the world in the template, then the room checks the walls and moves the ball. Its `main.gd` shows signing in as a guest, finding an arena with `rooms.list` or opening one with `rooms.create`, and the gems and scores from the state of the room. Its room template is in `cubes.luau` and `cubes.kumi.json`: it counts a gem by where the room accepted the cube, with **Synced position**. Paste the Luau into a template called `cubes` in **Rooms** and publish it.$new$)
+WHERE slug = 'godot-sdk';
