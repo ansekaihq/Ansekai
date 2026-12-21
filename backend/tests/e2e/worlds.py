@@ -1,5 +1,6 @@
 """Worlds: the file of a world checked to its last number, a ticket that opens only its upload, versions, and the bytes they leave behind."""
 
+import base64
 import json
 import math
 import socket
@@ -180,6 +181,18 @@ def test_worlds():
     check(upload(world_file(bodies, data), engine="unreal")[1].get("error") == "invalid_engine", "an export comes from Unity or Godot")
     check(upload(world_file(bodies, data), name="Sketch")[1].get("error") == "world_of_the_panel", "an export never writes over a world of the panel")
 
+    # The editor of the panel saves its own world as the next version, an export or someone else can't
+    def save(world_id, payload, cookie=owner):
+        return panel("POST", "/api/game/worlds/save", {"gameId": game_id, "worldId": world_id, "file": base64.b64encode(payload).decode()}, cookie=cookie)
+
+    sketch = made["world"]["id"]
+    status, body = save(sketch, world_file(bodies[:2]))
+    check(status == 201 and body["version"] == 1 and body["world"]["engine"] == "panel" and body["world"]["locked"] is False and body["world"]["bodies"] == 2,
+          f"the panel saves its world, got {status} {body}")
+    check(save(sketch, world_file(bodies[:1]))[1].get("version") == 2, "a save is the next version")
+    check(save(sketch, b"AWLD broken")[1].get("error") == "invalid_world", "a broken file is no version")
+    check(save(sketch, world_file(bodies[:1]), cookie=stranger)[0] == 404, "nor a save in a game of someone else")
+
     # Every shape at once, as a locked world
     first = world_file(bodies, data)
     status, body = upload(first)
@@ -188,6 +201,7 @@ def test_worlds():
           f"a world of every shape, got {status} {body}")
     status, body = upload(first)
     check(status == 200 and body.get("unchanged") is True and body["version"] == 1, f"the same bytes again are no new version, got {status} {body}")
+    check(save(world["id"], world_file(bodies[:1]))[1].get("error") == "world_locked", "the panel never saves over an export")
 
     bodies[1]["shape"]["radius"] = 0.75
     second = world_file(bodies, data)

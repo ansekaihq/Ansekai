@@ -12,6 +12,8 @@
 #include "ansekai/storage/storage.hpp"
 #include "ansekai/worlds/shapes.hpp"
 
+#include <openssl/evp.h>
+
 #include <tsunagi/core/loop.hpp>
 
 #include <atomic>
@@ -40,6 +42,7 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr std::size_t kMaxNameSize = 64;
+constexpr std::size_t kMaxPanelFile = 512 * 1024; // A world the editor of the panel saves, primitives only
 constexpr int kMaxUploads = 4; // At once on a server, each holds its file in memory until it is checked
 constexpr std::chrono::minutes kUploadTicket(10);
 constexpr std::string_view kUploadPurpose = "world_upload";
@@ -506,6 +509,12 @@ namespace
         std::string world_id;
         int version = 1;
 
+        // The panel saves only a world it made, the world must be there
+        if (engine == "panel" && (rows.empty() || *rows.front()[1] != "panel"))
+        {
+            return error_response(409, "world_locked");
+        }
+
         if (rows.empty())
         {
             if (std::stoi(*database.query("SELECT count(*) FROM worlds WHERE game_id = $1", {game_id}).front()[0]) >= ansekai::worlds::kMaxWorlds)
@@ -518,7 +527,7 @@ namespace
         else
         {
             // A world made in the panel is edited there, an export never writes over it
-            if (*rows.front()[1] == "panel")
+            if (*rows.front()[1] == "panel" && engine != "panel")
             {
                 return error_response(409, "world_of_the_panel");
             }
@@ -555,6 +564,58 @@ namespace
         auto made = database.query(world_query("w.id = $1"), {world_id});
 
         return {.status = 201, .body = json{{"world", world_json(made.front())}, {"version", version}}.dump()};
+    }
+
+    std::optional<std::string> from_base64(std::string_view text)
+    {
+        if (text.size() % 4 != 0)
+        {
+            return std::nullopt;
+        }
+
+        std::string bytes(3 * (text.size() / 4), '\0');
+        int written = EVP_DecodeBlock(reinterpret_cast<unsigned char *>(bytes.data()), reinterpret_cast<const unsigned char *>(text.data()), static_cast<int>(text.size()));
+
+        if (written < 0)
+        {
+            return std::nullopt;
+        }
+
+        // The block counts the padding as zeros, the size comes back without them
+        bytes.resize(static_cast<std::size_t>(written) - (text.ends_with("==") ? 2 : text.ends_with("=") ? 1 : 0));
+
+        return bytes;
+    }
+
+    // The editor of the panel saves a world it made as its next version: a file of primitives, small enough to go as base64 in JSON
+    Response save_world(const Request &request)
+    {
+        json body = json::parse(request.body, nullptr, false);
+        auto game = body.is_object() ? panel_game(request, text_field(body, "gameId")) : std::nullopt;
+        std::string world_id = body.is_object() ? text_field(body, "worldId") : "";
+        auto user = ansekai::auth::request_user(request);
+
+        if (!game || !user || !is_uuid(world_id))
+        {
+            return error_response(404, "world_not_found");
+        }
+
+        auto rows = ansekai::db::thread_connection().query("SELECT name FROM worlds WHERE id = $1 AND game_id = $2", {world_id, *game});
+
+        if (rows.empty())
+        {
+            return error_response(404, "world_not_found");
+        }
+
+        std::string text = body["file"].is_string() ? body["file"].get<std::string>() : "";
+        auto file = text.size() <= kMaxPanelFile / 3 * 4 + 4 ? from_base64(text) : std::nullopt;
+
+        if (!file)
+        {
+            return error_response(400, "invalid_world");
+        }
+
+        return keep_upload(user->id, *game, *rows.front()[0], "panel", *file);
     }
 
     // The body of an upload is held until it is whole, then it is checked and kept on the thread pool
@@ -688,6 +749,7 @@ void ansekai::worlds::add_routes(Router &router)
     router.add("GET", "/api/game/world", [](const Request &request) { return world_detail(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/world/file", [](const Request &request) { return world_file(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/worlds/create", [](const Request &request) { return create_world(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/worlds/save", [](const Request &request) { return save_world(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/worlds/rename", [](const Request &request) { return rename_world(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/worlds/delete", [](const Request &request) { return delete_world(request); }, RouteMode::Blocking);
     router.add("POST", "/api/worlds/ticket", [](const Request &request) { return upload_ticket(request); }, RouteMode::Blocking);
