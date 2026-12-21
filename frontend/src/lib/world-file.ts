@@ -13,6 +13,7 @@ export type WorldBody = {
   name: string;
   motion?: "dynamic" | "kinematic"; // An object that moves, a still body has none
   key?: string;
+  mass?: number; // Kilograms of an object that moves
   position: [number, number, number];
   rotation: [number, number, number, number];
   shape: WorldShape;
@@ -59,9 +60,30 @@ export function readWorld(buffer: ArrayBuffer): WorldBody[] {
       name: (body.name as string) ?? "",
       motion: body.motion as WorldBody["motion"],
       key: body.key as string | undefined,
+      mass: body.mass as number | undefined,
       position: body.position as [number, number, number],
       rotation: (body.rotation as [number, number, number, number]) ?? [0, 0, 0, 1],
       shape: read,
     };
   });
+}
+
+// A world of primitives as a file, the way the editor of the panel saves it: no binary data, so the JSON is the whole of it
+export function writeWorld(bodies: WorldBody[]): Uint8Array<ArrayBuffer> {
+  const place = (body: WorldBody) => ({ name: body.name, position: body.position, rotation: body.rotation, shape: body.shape });
+  const document = {
+    bodies: bodies.filter((body) => !body.motion).map(place),
+    objects: bodies.filter((body) => body.motion).map((body) => ({ ...place(body), key: body.key, motion: body.motion, mass: body.mass ?? 1 })),
+    source: { engine: "panel" },
+  };
+  const text = new TextEncoder().encode(JSON.stringify(document));
+  const file = new Uint8Array(Math.ceil((12 + text.length) / 4) * 4);
+  const view = new DataView(file.buffer);
+
+  file.set(new TextEncoder().encode("AWLD"));
+  view.setUint32(4, 1, true);
+  view.setUint32(8, text.length, true);
+  file.set(text, 12);
+
+  return file;
 }

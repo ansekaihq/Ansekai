@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Panel: a world made in the panel opens in an editor of worlds. Boxes, spheres, capsules, cylinders and ramps from the bar, moved, turned and sized with a gizmo or typed in, on snap steps; a shape can be still, dynamic or kinematic with its key and mass; undo, redo, duplicate and the keys of an engine; Save keeps the next version and an older one opens again. The docs of Worlds tell how.
 - Docs: Synced objects names the calls of the Web SDK and says a WebGL build has them, tells how Interest works and where the Cheats card is; the Web SDK page has a part on synced objects.
 - Worlds: `POST /api/game/worlds/save` keeps a file the panel made as the next version of a world of the panel, a locked world of an export ends with `world_locked`. The editor of the panel uses it.
 - Tests: the Web SDK in Node walks a hero through a wall, draws it for another player and holds the ball of a world.

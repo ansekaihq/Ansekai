@@ -11,6 +11,7 @@ import type { WorldBody } from "@/lib/world-file";
 
 import styles from "../../game.module.css";
 import { bytes, engineLabels, type World } from "../world-list";
+import { WorldEditor } from "./world-editor";
 import { WorldScene } from "./world-scene";
 
 type Version = { version: number; size: number; bodies: number; triangles: number; source: { engine?: string; version?: string; scene?: string }; createdAt: string };
@@ -34,22 +35,45 @@ export function WorldViewer({ gameId, worldId }: { gameId: string; worldId: stri
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ version: number | null; token: number } | null>(null); // The version in the editor of a world of the panel
+  const [dirty, setDirty] = useState(false);
+
+  const fetchWorld = useCallback(async () => {
+    const response = await fetch(`/api/game/world?id=${gameId}&worldId=${worldId}`);
+
+    if (!response.ok) {
+      router.replace(`/dashboard/games/${gameId}/worlds`);
+      return null;
+    }
+
+    return (await response.json()).world as Detail;
+  }, [gameId, worldId, router]);
 
   useEffect(() => {
     void (async () => {
-      const response = await fetch(`/api/game/world?id=${gameId}&worldId=${worldId}`);
+      const body = await fetchWorld();
 
-      if (!response.ok) {
-        router.replace(`/dashboard/games/${gameId}/worlds`);
-        return;
+      if (body) {
+        setWorld(body);
+        setShown(body.version > 0 ? body.version : null);
+        setOpened({ version: body.version > 0 ? body.version : null, token: 0 });
       }
-
-      const body = (await response.json()).world as Detail;
-
-      setWorld(body);
-      setShown(body.version > 0 ? body.version : null);
     })();
-  }, [gameId, worldId, router]);
+  }, [fetchWorld]);
+
+  // A save is the newest version, the editor keeps what it has
+  const saved = useCallback(
+    async (version: number) => {
+      setShown(version);
+
+      const body = await fetchWorld();
+
+      if (body) {
+        setWorld(body);
+      }
+    },
+    [fetchWorld],
+  );
 
   const counted = useCallback((bodies: WorldBody[]) => {
     const next: Record<string, number> = {};
@@ -76,12 +100,103 @@ export function WorldViewer({ gameId, worldId }: { gameId: string; worldId: stri
     router.push(`/dashboard/games/${gameId}/worlds`);
   }
 
-  if (!world) {
+  if (!world || !opened) {
     return null;
   }
 
   const version = world.versions.find((item) => item.version === shown);
   const source = version?.source;
+
+  const cards = (
+    <>
+      <section className={styles.sideCard}>
+        <h2>Templates</h2>
+
+        {world.templates.length === 0 ? (
+          <p className={`${styles.hint} ${styles.worldSource}`}>No template opens its rooms with this world. Pick it in the World card of a template.</p>
+        ) : (
+          <ul className={styles.versions} aria-label="Templates">
+            {world.templates.map((template) => (
+              <li key={template.id}>
+                <Link href={`/dashboard/games/${gameId}/rooms/${template.id}`} data-iris="off">
+                  <b>{template.name}</b>
+                </Link>
+                <small>{template.liveVersion === null ? "not published with it" : `rooms open with v${template.liveVersion}`}</small>
+                {template.liveVersion !== null && template.liveVersion < world.version && <span className={`${styles.accessTag} ${styles.accessServer}`}>Behind</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className={styles.sideCard}>
+        <h2>Versions</h2>
+
+        {world.versions.length === 0 ? (
+          <p className={`${styles.hint} ${styles.worldSource}`}>{world.locked ? "Every export is kept here." : "Every save is kept here."}</p>
+        ) : (
+          <ul className={styles.versions} aria-label="Versions">
+            {world.versions.map((item) => (
+              <li key={item.version}>
+                <b>v{item.version}</b>
+                <small>{timeAgo(item.createdAt)}</small>
+
+                {item.version === shown ? (
+                  <span className={`${styles.accessTag} ${styles.accessPublic}`}>{world.locked ? "Shown" : "Open"}</span>
+                ) : world.locked ? (
+                  <button type="button" onClick={() => setShown(item.version)}>
+                    Show
+                  </button>
+                ) : (
+                  // An older version opens in the editor, saved it is the newest again
+                  <button
+                    type="button"
+                    disabled={dirty}
+                    title={dirty ? "Save or undo the changes first" : undefined}
+                    onClick={() => {
+                      setShown(item.version);
+                      setOpened({ version: item.version, token: opened.token + 1 });
+                    }}
+                  >
+                    Open
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className={styles.sideCard}>
+        {problem && <p className={styles.error}>{problem}</p>}
+
+        <div className={styles.sideActions}>
+          <button className={styles.dangerButton} type="button" onClick={() => setAsking(true)}>
+            Delete
+          </button>
+
+          {asking && (
+            <ConfirmDialog
+              title="Delete this world?"
+              subject={world.name}
+              text="Every version is gone for good. A template that opens its rooms with it has to get another world first."
+              action="Delete"
+              onClose={() => setAsking(false)}
+              onConfirm={remove}
+            />
+          )}
+        </div>
+      </section>
+    </>
+  );
+
+  if (!world.locked) {
+    return (
+      <WorldEditor gameId={gameId} worldId={worldId} name={world.name} version={world.version} opened={opened} onSaved={saved} onDirty={setDirty}>
+        {cards}
+      </WorldEditor>
+    );
+  }
 
   return (
     <div className={styles.ideScreen}>
@@ -102,7 +217,7 @@ export function WorldViewer({ gameId, worldId }: { gameId: string; worldId: stri
         {shown !== null ? (
           <WorldScene key={shown} url={`/api/game/world/file?id=${gameId}&worldId=${worldId}&version=${shown}`} onBodies={counted} />
         ) : (
-          <p className={styles.worldEmpty}>This world has no shapes yet. The editor of worlds comes with the next part, an export from Unity or Godot fills a world of its own.</p>
+          <p className={styles.worldEmpty}>This world has no shapes yet.</p>
         )}
       </section>
 
@@ -150,71 +265,7 @@ export function WorldViewer({ gameId, worldId }: { gameId: string; worldId: stri
           </ul>
         </section>
 
-        <section className={styles.sideCard}>
-          <h2>Templates</h2>
-
-          {world.templates.length === 0 ? (
-            <p className={`${styles.hint} ${styles.worldSource}`}>No template opens its rooms with this world. Pick it in the World card of a template.</p>
-          ) : (
-            <ul className={styles.versions} aria-label="Templates">
-              {world.templates.map((template) => (
-                <li key={template.id}>
-                  <Link href={`/dashboard/games/${gameId}/rooms/${template.id}`} data-iris="off">
-                    <b>{template.name}</b>
-                  </Link>
-                  <small>{template.liveVersion === null ? "not published with it" : `rooms open with v${template.liveVersion}`}</small>
-                  {template.liveVersion !== null && template.liveVersion < world.version && <span className={`${styles.accessTag} ${styles.accessServer}`}>Behind</span>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className={styles.sideCard}>
-          <h2>Versions</h2>
-
-          {world.versions.length === 0 ? (
-            <p className={`${styles.hint} ${styles.worldSource}`}>Every export is kept here.</p>
-          ) : (
-            <ul className={styles.versions} aria-label="Versions">
-              {world.versions.map((item) => (
-                <li key={item.version}>
-                  <b>v{item.version}</b>
-                  <small>{timeAgo(item.createdAt)}</small>
-
-                  {item.version === shown ? (
-                    <span className={`${styles.accessTag} ${styles.accessPublic}`}>Shown</span>
-                  ) : (
-                    <button type="button" onClick={() => setShown(item.version)}>
-                      Show
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className={styles.sideCard}>
-          {problem && <p className={styles.error}>{problem}</p>}
-
-          <div className={styles.sideActions}>
-            <button className={styles.dangerButton} type="button" onClick={() => setAsking(true)}>
-              Delete
-            </button>
-
-            {asking && (
-              <ConfirmDialog
-                title="Delete this world?"
-                subject={world.name}
-                text="Every version is gone for good. A template that opens its rooms with it has to get another world first."
-                action="Delete"
-                onClose={() => setAsking(false)}
-                onConfirm={remove}
-              />
-            )}
-          </div>
-        </section>
+        {cards}
       </aside>
     </div>
   );

@@ -1514,6 +1514,237 @@ a.pluginCard:hover {
   inset: auto 0 0;
 }
 
+/* The editor of a world of the panel: a bar of tools under the title, groups of pills like the bar of an engine */
+.worldTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.55rem 0.9rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.worldGroup {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.worldView {
+  margin-left: auto;
+}
+
+.worldGroup button {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.3rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: #cfcade;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.worldGroup button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.worldGroup button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.worldGroup button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.worldGroup kbd {
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.75rem;
+  opacity: 0.5;
+}
+
+.worldIcon {
+  width: 0.95rem;
+  height: 0.95rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.consoleBar button:has(> .worldIcon) {
+  display: inline-flex;
+  padding: 0.4rem;
+}
+
+.worldHud {
+  margin: auto;
+  padding: 0 2rem 2rem;
+  color: #8e889e;
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.worldField {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.75rem;
+}
+
+.worldField > span {
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+}
+
+.worldTriple {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.worldNumber {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  min-width: 0;
+  height: 2.2rem;
+  padding: 0 0.45rem;
+  border: 2px solid transparent;
+  border-radius: 0.75rem;
+  background: var(--page);
+}
+
+.worldNumber:focus-within {
+  border-color: var(--brand);
+}
+
+.worldNumber b {
+  flex: none;
+  padding: 0 0.25rem;
+  border-radius: 0.3rem;
+  background: #8e889e;
+  color: #fff;
+  font-size: 0.68rem;
+}
+
+.worldNumber b[data-axis="X"] {
+  background: #e0566b;
+}
+
+.worldNumber b[data-axis="Y"] {
+  background: #3fb37f;
+}
+
+.worldNumber b[data-axis="Z"] {
+  background: #4f7cff;
+}
+
+.worldNumber input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.82rem;
+}
+
+.worldText {
+  width: 100%;
+  height: 2.3rem;
+  padding: 0 0.75rem;
+  border: 2px solid transparent;
+  border-radius: 0.85rem;
+  outline: 0;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.worldText:focus {
+  border-color: var(--brand);
+}
+
+.worldKey {
+  font-family: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+  font-size: 0.82rem;
+}
+
+.worldPair {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 0.35rem;
+}
+
+.worldPair .worldTriple {
+  grid-template-columns: 1fr;
+}
+
+.worldShapes {
+  display: grid;
+  gap: 2px;
+  max-height: 22rem;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.worldShapes button {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 0.7rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.worldShapes button:hover {
+  background: var(--page);
+}
+
+.worldShapes button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--brand) 10%, transparent);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.worldShapes i {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border: 1.5px solid #8f89a3;
+  border-radius: 2px;
+}
+
+.worldShapes i.worldMoving {
+  border-color: #9b8cff;
+  background: rgba(155, 140, 255, 0.2);
+}
+
+.worldShapes small {
+  margin-left: auto;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
 .worldEmpty {
   margin: auto;
   max-width: 26rem;
