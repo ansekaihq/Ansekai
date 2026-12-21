@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.1
 
 - Security: the reader of world files found fields of a shape with `[]` on a JSON that can't change, a file without the `type` of a shape or the `offset` and `count` of a part read past the end of a map, and a free account could crash the server with one save from the panel. It finds them now. `tests/fuzz/world_fuzz` reads any file a panel could save, the nightly fuzzing runs it.
 - Sync: the code of a room wins over a player that holds an object of the world: `setPosition`, `setRotation`, `setVelocity` or `addImpulse` take it back from the player first, a ball put back in the middle after a goal stays there.
