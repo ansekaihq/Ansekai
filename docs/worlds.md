@@ -8,7 +8,7 @@ It comes in three parts, each of them used before the next one starts:
 | --- | --- |
 | 1 | Worlds from Unity, a preview in the panel, a world on a template, objects a player moves with the check of their moves |
 | 2 | Objects the server moves, an object a player pushes, doors and lifts in the check, Godot |
-| 3 | An editor of worlds in the panel, the reports of cheats, what each player is sent (interest), maybe the Web SDK |
+| 3 | An editor of worlds in the panel, the reports of cheats, what each player is sent (interest), the Web SDK |
 
 ## A world
 
@@ -215,3 +215,21 @@ A move is cast against the kinematic objects of the world too, like doors and li
 5. Unity: Export Scene writes the objects of the server, AnsekaiSync gets its authority and its key.
 6. Godot: the same.
 7. The docs.
+
+## Part 3: the panel, interest and the Web SDK
+
+### Cheat reports
+
+Every report of a room is a line of the logs with the source `cheat`: `{room, player, object, kind, by, suspicion, kicked}`. It goes to ScyllaDB with the other logs of the game, or to `cheat_logs` without it, and is kept 30 days. A room on another server keeps its reports with its beat under `cheats` and the main server writes them, a kick always and the others at most once a second for each player. `GET /api/game/rooms/cheats?id=` gives the reports and the emails of the players, the **Cheats** card of the Rooms page groups them by player with the most suspicious first.
+
+### Interest
+
+A template may have `interest_radius` in meters. A player then gets only the objects within it of one of its own: a snapshot leaves the others out, an object that comes near is spawned for that player with its place even when it didn't move, and one that goes further than a tenth past the radius is despawned. `Sync` keeps what each player saw, so an object on the edge doesn't come and go. A player with no object of its own sees everything, and `sync.list` gives a player what it would see.
+
+### The Web SDK
+
+`room.syncSpawn`, `syncMove`, `syncSample` and `syncDespawn` speak the same packets as the native SDK: `0x85` for a move, `0x95` for a snapshot. A move is sent as it is over the WebSocket, TCP or UDP of Node, or as a datagram over WebTransport. A Unity WebGL build gets synced objects through the bridge to the Web SDK.
+
+### The editor of the panel
+
+A world made in the panel is edited there. The editor writes a file of primitives, boxes, spheres, capsules and cylinders, still or with a motion and a key, and `POST /api/game/worlds/save` keeps it as the next version with the same checks as an upload. A world from an export is never saved over, and an export never writes over a world of the panel.
