@@ -1,9 +1,9 @@
 // Two players of Cube Party, the room of the Godot demo, run by rooms.py against a real server
 // node sdk_cubes.mjs <url> <game key>
-// One walks onto a gem: it gets the point, the gem shows up somewhere else and both hear who got it
+// One walks its synced cube onto a gem: the room reads where the cube is, gives it the point, the gem shows up somewhere else and both hear who got it
 import assert from "node:assert/strict";
 
-import { createClient, memoryStorage } from "../../../SDKs/web/dist/index.js";
+import { createClient, memoryStorage, Vector3 } from "../../../SDKs/web/dist/index.js";
 
 const [url, gameKey] = process.argv.slice(2);
 const sleep = (ms) => new Promise((wait) => setTimeout(wait, ms));
@@ -42,13 +42,19 @@ const me = () => red.room.state.get(`players/${red.id}`);
 await until(() => me() && blue.room.state.get(`players/${red.id}`)?.name === "Red", "both see Red");
 await until(() => red.room.state.get("gems/1"), "the gems");
 
-// Walk to the first gem in steps the room allows
+// A cube like the one of the demos, then a walk to the first gem at 6 m a second
+const cube = await red.room.syncSpawn({ prefab: "res://cube.tscn", shape: { kind: "box", size: new Vector3(1, 1, 1), center: new Vector3(0, 0.5, 0) }, maxSpeed: 11 });
 const gem = red.room.state.get("gems/1");
-const start = me().at;
-const steps = Math.ceil(Math.hypot(gem.x - start.x, gem.z - start.z) / 0.15);
+const steps = Math.ceil(Math.hypot(gem.x, gem.z) / 0.15);
 
 for (let step = 1; step <= steps; step++) {
-  red.room.input({ kind: "move", at: { x: start.x + ((gem.x - start.x) * step) / steps, y: 0, z: start.z + ((gem.z - start.z) * step) / steps }, yaw: 0 });
+  red.room.syncMove(cube, new Vector3((gem.x * step) / steps, 0, (gem.z * step) / steps));
+  await sleep(25);
+}
+
+// Every frame, even standing on the gem
+for (let frame = 0; frame < 20 && !blue.heard.some((message) => message.kind === "pick"); frame++) {
+  red.room.syncMove(cube, new Vector3(gem.x, 0, gem.z));
   await sleep(25);
 }
 

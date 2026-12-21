@@ -1,6 +1,7 @@
 """The native SDK: its C API runs a whole session, rooms and a subscription that outlives a cut against the server."""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -468,6 +469,28 @@ end)
     output = (done.stdout + done.stderr).strip()
 
     check(done.returncode == 0 and "\nok" in "\n" + done.stdout and "SCRIPT ERROR" not in output, f"Godot plays, got {output[-2000:]}")
+
+    # Cube Party, the demo: its arena exported from main.tscn as the world of its template, then played by a guest
+    with open(os.path.join(demo, "cubes.luau")) as code, open(os.path.join(demo, "cubes.kumi.json")) as graph:
+        body = {"gameId": game_id, "name": "cubes", "source": code.read(), "graph": json.load(graph), "tickRate": 16, "maxPlayers": 16, "emptyClose": 60, "playersOpen": True}
+
+    status, _, made = call("POST", "/api/game/rooms/templates/create", body, cookie=owner)
+    check(status == 201, f"the cubes template, got {status} {made}")
+
+    def party(*args):
+        try:
+            run = subprocess.run([godot, "--headless", "--path", demo, "--script", "res://test/party.gd", "--", *args], capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired as late:
+            check(False, f"Cube Party {args[0]} ended in time, got {((late.stdout or b'').decode() + (late.stderr or b'').decode())[-2000:]}")
+
+        output = (run.stdout + run.stderr).strip()
+        check(run.returncode == 0 and "\nok" in "\n" + run.stdout and "SCRIPT ERROR" not in output, f"Cube Party {args[0]}, got {output[-2000:]}")
+        return run.stdout
+
+    arena = re.search(r"world ([0-9a-f-]{36})", party("export", BASE, game_id, json.loads(text)["secret"])).group(1)
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": json.loads(made)["id"], "worldId": arena}, cookie=owner)[0] == 200 and
+          call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": json.loads(made)["id"]}, cookie=owner)[0] == 200, "cubes with the arena")
+    party("play", BASE, game_key)
 
 
 def test_unity():
