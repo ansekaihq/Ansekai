@@ -495,7 +495,7 @@ namespace
         item["versions"] = versions;
 
         // The world the draft names and the one the live version opens with, a newer version of it reaches rooms with the next publish
-        auto world = database.query("SELECT w.id, w.name, w.version, v.world_version, t.kick_suspicion FROM room_templates t LEFT JOIN worlds w ON w.id = t.world_id "
+        auto world = database.query("SELECT w.id, w.name, w.version, v.world_version, t.kick_suspicion, t.interest_radius FROM room_templates t LEFT JOIN worlds w ON w.id = t.world_id "
                                     "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version AND v.world_id = t.world_id WHERE t.id = $1",
                                     {id});
         const Row &bound = world.front();
@@ -503,6 +503,7 @@ namespace
         item["world"] = bound[0] ? json{{"id", *bound[0]}, {"name", *bound[1]}, {"version", std::stoi(*bound[2])}, {"liveVersion", bound[3] ? json(std::stoi(*bound[3])) : json(nullptr)}}
                                  : json(nullptr);
         item["kickSuspicion"] = bound[4] ? json(std::stod(*bound[4])) : json(nullptr);
+        item["interestRadius"] = bound[5] ? json(std::stod(*bound[5])) : json(nullptr);
 
         return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
     }
@@ -668,6 +669,18 @@ namespace
 
             database.query("UPDATE room_templates SET kick_suspicion = $2 WHERE id = $1",
                            {call.item, kick->is_null() ? std::nullopt : Value(std::to_string(kick->get<double>()))});
+        }
+
+        // How far a player sees synced objects, 1 to 10000 meters, null sends every object to everyone
+        if (auto interest = call.body.find("interestRadius"); interest != call.body.end())
+        {
+            if (!interest->is_null() && (!interest->is_number() || interest->get<double>() < 1 || interest->get<double>() > 10000))
+            {
+                return error_response(400, "invalid_interest_radius");
+            }
+
+            database.query("UPDATE room_templates SET interest_radius = $2 WHERE id = $1",
+                           {call.item, interest->is_null() ? std::nullopt : Value(std::to_string(interest->get<double>()))});
         }
 
         // A world of the same game, null takes it away, no field keeps the one there

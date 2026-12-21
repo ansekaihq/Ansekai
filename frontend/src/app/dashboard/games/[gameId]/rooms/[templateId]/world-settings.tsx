@@ -10,19 +10,21 @@ import type { World } from "../../worlds/world-list";
 
 export type TemplateWorld = { id: string; name: string; version: number; liveVersion: number | null } | null;
 
-// The world of a template and the suspicion that kicks a player, saved at once like the connection
+// The world of a template, the suspicion that kicks a player and how far a player sees synced objects, saved at once like the connection
 export function WorldSettings({
   gameId,
   templateId,
   world,
   kickSuspicion,
+  interestRadius,
   onSaved,
 }: {
   gameId: string;
   templateId: string;
   world: TemplateWorld;
   kickSuspicion: number | null;
-  onSaved: (world: TemplateWorld, kickSuspicion: number | null) => void;
+  interestRadius: number | null;
+  onSaved: (world: TemplateWorld, kickSuspicion: number | null, interestRadius: number | null) => void;
 }) {
   const [worlds, setWorlds] = useState<World[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
@@ -37,7 +39,7 @@ export function WorldSettings({
     })();
   }, [gameId]);
 
-  async function save(change: { worldId?: string | null; kickSuspicion?: number | null }) {
+  async function save(change: { worldId?: string | null; kickSuspicion?: number | null; interestRadius?: number | null }) {
     setProblem(null);
 
     const response = await fetch("/api/game/rooms/templates/save", {
@@ -56,6 +58,7 @@ export function WorldSettings({
     onSaved(
       picked ? { id: picked.id, name: picked.name, version: picked.version, liveVersion: picked.id === world?.id ? world.liveVersion : null } : null,
       change.kickSuspicion === undefined ? kickSuspicion : change.kickSuspicion,
+      change.interestRadius === undefined ? interestRadius : change.interestRadius,
     );
   }
 
@@ -116,6 +119,35 @@ export function WorldSettings({
 
           <p className={styles.hint}>Every move through a wall, inside one, too fast or a jump adds to the suspicion of a player, it fades with time. The code of the room hears each one in ansekai.on(&quot;cheat&quot;).</p>
         </>
+      )}
+
+      <label className={styles.roomCheck}>
+        <input type="checkbox" checked={interestRadius !== null} onChange={(event) => void save({ interestRadius: event.target.checked ? 50 : null })} />
+        <span>Send each player only the synced objects near its own</span>
+      </label>
+
+      {interestRadius !== null && (
+        <label className={styles.roomField}>
+          <span>Within meters</span>
+          <input
+            type="number"
+            min={1}
+            max={10000}
+            step={5}
+            value={interestRadius}
+            onChange={(event) => {
+              const value = event.target.valueAsNumber;
+
+              if (value >= 1 && value <= 10000) {
+                void save({ interestRadius: value });
+              }
+            }}
+          />
+        </label>
+      )}
+
+      {interestRadius !== null && (
+        <p className={styles.hint}>An object that comes this near is made on the screen of a player, one that goes further away is taken away. Less to send, and no player sees what is behind the walls far from it.</p>
       )}
 
       {problem && <p className={styles.error}>{problem}</p>}

@@ -10,6 +10,7 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -61,9 +62,23 @@ namespace ansekai::rooms
         std::vector<Report> reports;
     };
 
+    // What one player gets in a step: the objects that came into its view, those that went out of it, and the packets of the snapshot
+    struct View
+    {
+        std::vector<nlohmann::json> spawned;
+        std::vector<uint32_t> despawned;
+        std::vector<std::string> packets;
+    };
+
     class Sync
     {
     public:
+        // A player gets only the objects this close to one of its own, 0 sends every object to everyone; a player with no object of its own sees all
+        void set_interest(float radius);
+
+        // What a player gets after a step: greeted is a player that just said hello and gets everything it sees, full a snapshot of all of it
+        View view(const std::string &viewer, bool greeted, const SyncOutput &output, double now, bool full);
+
         // A player makes an object it moves, the number of the object comes back at once and the others hear of it with the next step
         std::expected<uint32_t, std::string> spawn(const std::string &player, const nlohmann::json &data);
 
@@ -83,11 +98,8 @@ namespace ansekai::rooms
         // seconds: the objects of the players push, those of the server fall and roll
         SyncOutput step(worlds::RoomWorld *world, double now, double seconds, const std::map<std::string, double> &pings);
 
-        // The objects there are, for a player that just came
-        std::vector<nlohmann::json> everything() const;
-
-        // The packets of what changed for one player, its own objects aren't in them; full sends everything
-        std::vector<std::string> snapshot(const std::string &viewer, double now, bool full) const;
+        // The objects a player sees, for sync.list
+        std::vector<nlohmann::json> everything(const std::string &viewer) const;
 
         // The snapshots of every player went out, nothing counts as changed anymore
         void sent();
@@ -140,6 +152,11 @@ namespace ansekai::rooms
         };
 
         nlohmann::json spawned_json(const Object &object) const;
+        std::set<uint32_t> visible(const std::string &viewer) const;
+
+        // The packets of what changed for one player among what it sees, its own objects aren't in them; full sends all it sees, entering
+        // objects go even when they didn't move, the player just started seeing them
+        std::vector<std::string> snapshot(const std::string &viewer, double now, bool full, const std::set<uint32_t> &shown, const std::set<uint32_t> &entering) const;
         std::optional<Report> check(const Object &object, const Move &move, const worlds::RoomWorld *world, double rtt, double now) const;
         std::vector<std::size_t> walls(double rtt, double now) const;
         void give(Object &object, const std::string &player, double now, SyncOutput &output, worlds::RoomWorld &world);
@@ -152,6 +169,8 @@ namespace ansekai::rooms
         std::vector<nlohmann::json> spawned_;
         std::vector<uint32_t> despawned_;
         std::vector<uint32_t> released_; // Objects of the world whose holder left, the next step gives them back to the server
+        float interest_ = 0;
+        std::map<std::string, std::set<uint32_t>> seen_; // What each player saw after the last step
         uint32_t next_ = 1;
         double emptied_at_ = 0; // When the last object went
     };

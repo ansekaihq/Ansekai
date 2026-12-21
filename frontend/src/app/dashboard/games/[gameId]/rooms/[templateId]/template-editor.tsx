@@ -15,7 +15,7 @@ import { duration, type RoomPlan, type RoomTemplate } from "../room-state";
 import { ConnectionSettings, modeLabels } from "./connection-settings";
 import { WorldSettings, type TemplateWorld } from "./world-settings";
 
-type Template = RoomTemplate & { source: string; graph: unknown; versions: { version: number; createdAt: string }[]; world: TemplateWorld; kickSuspicion: number | null };
+type Template = RoomTemplate & { source: string; graph: unknown; versions: { version: number; createdAt: string }[]; world: TemplateWorld; kickSuspicion: number | null; interestRadius: number | null };
 
 // What the side panel edits, it is saved with the code
 type Settings = { tickRate: number; maxPlayers: number; lifetimeMinutes: number; emptyClose: number | null; matchSize: number; matchWait: number; playersOpen: boolean };
@@ -355,7 +355,8 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
           templateId={templateId}
           world={item.world}
           kickSuspicion={item.kickSuspicion}
-          onSaved={(world, kickSuspicion) => setItem((current) => (current ? { ...current, world, kickSuspicion } : current))}
+          interestRadius={item.interestRadius}
+          onSaved={(world, kickSuspicion, interestRadius) => setItem((current) => (current ? { ...current, world, kickSuspicion, interestRadius } : current))}
         />
 
         <section className={styles.sideCard}>

@@ -521,3 +521,85 @@ end)
     hero_to(8, speed=5)
     tick(0.3)
     check(len(alice.events_named("sync.correction")) == corrections and hero_at > 7.9, f"the hero walks under the open door, at {hero_at}")
+
+
+def test_interest():
+    """A template with an interest radius: each player hears only of the objects near its own, one that comes near is made on its screen and one
+    that goes away is taken away."""
+    owner = new_account("interest.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for interest")
+    game_id = json.loads(create_game(owner, "Interest Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for interest")
+
+    def player(email):
+        session = json.loads(call("POST", "/api/players/register", {"email": email, "password": "a good password"}, extra=key)[2])
+        return {**key, "Authorization": f"Bearer {session['token']}"}
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    world = worlds.upload_world(owner, game_id, course(), "Course")["world"]
+    template = panel("templates/create", {"name": "far", "tickRate": 32})[1]["id"]
+    check(panel("templates/save", {"templateId": template, "interestRadius": 0.5})[1].get("error") == "invalid_interest_radius", "half a meter is no radius")
+    check(panel("templates/save", {"templateId": template, "worldId": world["id"], "interestRadius": 20})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+          "a template that sends what is within 20 m")
+    check(json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={template}", cookie=owner)[2])["template"]["interestRadius"] == 20, "the template keeps it")
+    room = panel("open", {"template": "far"})[1]["id"]
+
+    def enter(who):
+        status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=who)
+        joined = Player(json.loads(text)["ticket"])
+        check(joined.call("hello")[0] == 200, "a player says hello")
+        return joined
+
+    alice = enter(player("interest.alice@example.com"))
+    bob = enter(player("interest.bob@example.com"))
+    shape = {"kind": "capsule", "radius": 0.4, "height": 1, "center": [0, 0.9, 0]}
+    hers = alice.call("sync.spawn", {"prefab": "Hero", "shape": shape, "maxSpeed": 8, "position": [0, 0, 15]})[1]["object"]
+    his = bob.call("sync.spawn", {"prefab": "Hero", "shape": shape, "maxSpeed": 8, "position": [0, 0, -10]})[1]["object"]
+    clock = time.time()
+    frame = 0
+    at = -10.0
+
+    def tick():
+        nonlocal frame
+        frame += 1
+        alice.move(hers, 0, (0, 0, 15), clock + frame / 30)
+        bob.move(his, 0, (0, 0, at), clock + frame / 30)
+        alice.listen(1 / 60)
+        bob.listen(1 / 60)
+
+    for _ in range(45):
+        tick()
+
+    # 25 m apart: neither hears of the other, nor gets it in a snapshot or a list
+    check(not [item for item in bob.events_named("sync.spawned") if item["object"] == hers], "bob doesn't hear of alice far away")
+    check(not [item for item in alice.events_named("sync.spawned") if item["object"] == his], "alice doesn't hear of bob far away")
+    check(bob.last_seen(hers) is None, "no snapshot of her reaches him")
+    check(all(item["object"] != hers for item in bob.call("sync.list")[1]["objects"]), "a list of bob hasn't her")
+
+    # Bob walks to 10 m of her, both hear of the other
+    while at < 5:
+        at = min(at + 5 / 30, 5)
+        tick()
+
+    for _ in range(15):
+        tick()
+
+    check([item for item in bob.events_named("sync.spawned") if item["object"] == hers], "near her, bob hears of her")
+    check([item for item in alice.events_named("sync.spawned") if item["object"] == his], "and she of him")
+    near = bob.last_seen(hers)
+    check(near is not None and abs(near[2] - 15) < 0.01, f"her place reaches him, got {near}")
+
+    # He walks back to 25 m, she goes from his screen
+    while at > -10:
+        at = max(at - 5 / 30, -10)
+        tick()
+
+    for _ in range(15):
+        tick()
+
+    check([item for item in bob.events_named("sync.despawned") if item["object"] == hers], "far again, she goes from his screen")
+    check(all(item["object"] != hers for item in bob.call("sync.list")[1]["objects"]), "and from his list")

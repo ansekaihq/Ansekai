@@ -14,6 +14,7 @@ using ansekai::rooms::Move;
 using ansekai::rooms::Report;
 using ansekai::rooms::Sync;
 using ansekai::rooms::SyncOutput;
+using ansekai::rooms::View;
 using ansekai::worlds::CastShape;
 using json = nlohmann::json;
 
@@ -233,6 +234,8 @@ bool Sync::despawn(const std::string &player, uint32_t object)
  */
 void Sync::forget(const std::string &player)
 {
+    seen_.erase(player);
+
     for (auto entry = objects_.begin(); entry != objects_.end();)
     {
         if (entry->second.owner == player && entry->second.server)
@@ -678,15 +681,121 @@ std::string Sync::holder(const std::string &key) const
 }
 
 /**
- * The objects there are
+ * How far a player sees
  */
-std::vector<json> Sync::everything() const
+void Sync::set_interest(float radius)
 {
-    std::vector<json> all;
+    interest_ = std::max(radius, 0.0f);
+}
+
+/**
+ * The objects a player sees: every one but its own, or with an interest those near one of its own; one it saw already stays a tenth further,
+ * an object on the edge doesn't come and go every step
+ */
+std::set<uint32_t> Sync::visible(const std::string &viewer) const
+{
+    std::vector<std::array<float, 3>> anchors;
+    std::set<uint32_t> shown;
+    auto seen = seen_.find(viewer);
 
     for (const auto &[id, object] : objects_)
     {
-        all.push_back(spawned_json(object));
+        if (object.owner == viewer)
+        {
+            anchors.push_back(object.position);
+        }
+    }
+
+    for (const auto &[id, object] : objects_)
+    {
+        if (object.owner == viewer)
+        {
+            continue;
+        }
+
+        if (interest_ <= 0 || anchors.empty())
+        {
+            shown.insert(id);
+            continue;
+        }
+
+        float reach = interest_ * (seen != seen_.end() && seen->second.contains(id) ? 1.1f : 1.0f);
+
+        if (std::ranges::any_of(anchors, [&](const auto &anchor) { return distance(anchor, object.position) <= reach; }))
+        {
+            shown.insert(id);
+        }
+    }
+
+    return shown;
+}
+
+/**
+ * What a player gets after a step
+ */
+View Sync::view(const std::string &viewer, bool greeted, const SyncOutput &output, double now, bool full)
+{
+    View view;
+    std::set<uint32_t> shown = visible(viewer);
+    std::set<uint32_t> &seen = seen_[viewer];
+    std::set<uint32_t> entering;
+
+    if (greeted)
+    {
+        for (uint32_t id : shown)
+        {
+            view.spawned.push_back(spawned_json(objects_.at(id)));
+        }
+    }
+    else
+    {
+        for (const json &spawned : output.spawned)
+        {
+            if (shown.contains(spawned["object"].get<uint32_t>()))
+            {
+                view.spawned.push_back(spawned);
+                entering.insert(spawned["object"].get<uint32_t>());
+            }
+        }
+
+        // An object that came near: the player hears of it as if it was just made
+        for (uint32_t id : shown)
+        {
+            if (!seen.contains(id) && !entering.contains(id))
+            {
+                view.spawned.push_back(spawned_json(objects_.at(id)));
+                entering.insert(id);
+            }
+        }
+    }
+
+    view.despawned = output.despawned;
+
+    // One that went too far goes from the screen of the player as if it was taken away
+    for (uint32_t id : seen)
+    {
+        if (!shown.contains(id) && objects_.contains(id))
+        {
+            view.despawned.push_back(id);
+        }
+    }
+
+    seen = shown;
+    view.packets = snapshot(viewer, now, full || greeted, shown, entering);
+
+    return view;
+}
+
+/**
+ * The objects a player sees
+ */
+std::vector<json> Sync::everything(const std::string &viewer) const
+{
+    std::vector<json> all;
+
+    for (uint32_t id : visible(viewer))
+    {
+        all.push_back(spawned_json(objects_.at(id)));
     }
 
     return all;
@@ -695,12 +804,12 @@ std::vector<json> Sync::everything() const
 /**
  * What changed for one player
  */
-std::vector<std::string> Sync::snapshot(const std::string &viewer, double now, bool full) const
+std::vector<std::string> Sync::snapshot(const std::string &viewer, double now, bool full, const std::set<uint32_t> &shown, const std::set<uint32_t> &entering) const
 {
     std::vector<std::string> packets;
     ansekai::wire::Writer body;
     std::size_t count = 0;
-    auto total = static_cast<uint64_t>(std::ranges::count_if(objects_, [&viewer](const auto &entry) { return entry.second.owner != viewer; }));
+    auto total = static_cast<uint64_t>(shown.size());
 
     auto close = [&](bool last)
     {
@@ -731,7 +840,7 @@ std::vector<std::string> Sync::snapshot(const std::string &viewer, double now, b
 
     for (const auto &[id, object] : objects_)
     {
-        if (object.owner == viewer || (!full && !object.changed))
+        if (object.owner == viewer || !shown.contains(id) || (!full && !object.changed && !entering.contains(id)))
         {
             continue;
         }

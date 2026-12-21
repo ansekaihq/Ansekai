@@ -633,14 +633,16 @@ namespace
                         continue;
                     }
 
-                    bool greeted = sync_greet.contains(player);
+                    // With an interest each player hears only of what is near its own objects, an object that comes near or goes away is made
+                    // or taken away on its screen
+                    auto view = sync.view(player, sync_greet.contains(player), output, now, full);
 
-                    for (const json &object : greeted ? sync.everything() : output.spawned)
+                    for (const json &object : view.spawned)
                     {
                         sends.emplace_back(channel, event_bytes("sync.spawned", object));
                     }
 
-                    for (uint32_t object : output.despawned)
+                    for (uint32_t object : view.despawned)
                     {
                         sends.emplace_back(channel, event_bytes("sync.despawned", {{"object", object}}));
                     }
@@ -650,7 +652,7 @@ namespace
                         sends.emplace_back(channel, event_bytes("sync.authority", held));
                     }
 
-                    for (std::string &packet : sync.snapshot(player, now, full || greeted))
+                    for (std::string &packet : view.packets)
                     {
                         sends.emplace_back(channel, std::move(packet));
                     }
@@ -1699,7 +1701,7 @@ bool ansekai::rooms::extra_regions(Database &database, const std::string &game_i
 std::expected<std::string, std::string> ansekai::rooms::open(Database &database, const std::string &game_id, const std::string &template_name, const Options &options)
 {
     auto rows = database.query("SELECT t.id, t.live_version, t.tick_rate, t.max_players, t.empty_close, t.lifetime, u.plan, t.mode, t.delivery, t.encryption, t.key_exchange, "
-                               "v.world_hash, t.kick_suspicion FROM room_templates t JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id "
+                               "v.world_hash, t.kick_suspicion, t.interest_radius FROM room_templates t JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id "
                                "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version WHERE t.game_id = $1 AND t.name = $2",
                                {game_id, template_name});
 
@@ -1833,6 +1835,11 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
             spec["kickSuspicion"] = std::stod(*row[12]);
         }
 
+        if (row[13])
+        {
+            spec["interestRadius"] = std::stod(*row[13]);
+        }
+
         // A big world takes a while to fetch and build there
         auto started = ansekai::rooms::network::call(node, "/api/network/rooms/start", spec, world_hash.empty() ? std::chrono::seconds(10) : std::chrono::seconds(60));
 
@@ -1855,6 +1862,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     room->bytecode = std::move(bytecode);
     room->world_shapes = std::move(world_shapes);
     room->kick_suspicion = row[12] ? std::optional(std::stod(*row[12])) : std::nullopt;
+    room->sync.set_interest(row[13] ? std::stof(*row[13]) : 0);
     room->data = options.data;
     room->rate = rate;
     room->max_players = std::stoi(*row[3]);
@@ -1940,6 +1948,11 @@ std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, 
     if (spec.contains("kickSuspicion") && spec["kickSuspicion"].is_number() && spec["kickSuspicion"].get<double>() > 0 && spec["kickSuspicion"].get<double>() < 1)
     {
         room->kick_suspicion = spec["kickSuspicion"].get<double>();
+    }
+
+    if (spec.contains("interestRadius") && spec["interestRadius"].is_number() && spec["interestRadius"].get<double>() >= 1 && spec["interestRadius"].get<double>() <= 10000)
+    {
+        room->sync.set_interest(spec["interestRadius"].get<float>());
     }
 
     if (!is_uuid(room->id) || !is_uuid(room->game_id) || host().find(room->id))
@@ -2620,7 +2633,7 @@ namespace
         {
             json objects = json::array();
 
-            for (json &object : room->sync.everything())
+            for (json &object : room->sync.everything(player))
             {
                 objects.push_back(std::move(object));
             }

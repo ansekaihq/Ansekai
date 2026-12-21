@@ -155,6 +155,7 @@ PLAN = [
     Step(worlds, worlds.test_room_worlds),
     Step(sync, sync.test_sync),
     Step(sync, sync.test_world_objects),
+    Step(sync, sync.test_interest),
     Step(security, security.test_account_steps),
     Step(security, security.test_email_move_ends_sessions),
     Step(security, security.test_hash_fairness, needs="admin"),
