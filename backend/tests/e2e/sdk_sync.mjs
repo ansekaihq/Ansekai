@@ -86,8 +86,10 @@ await theirs.leave();
 const room = await alice.rooms.join(ballRoom);
 const spawned = [];
 const authority = [];
+const dropped = [];
 
 room.on("syncSpawned", (object) => spawned.push(object));
+room.on("syncDespawned", (object) => dropped.push(object));
 room.on("syncAuthority", (event) => authority.push(event));
 await until(() => spawned.some((object) => object.key === "ball" && object.authority === "server"), "the ball of the world");
 
@@ -104,6 +106,13 @@ for (const started = Date.now(); !authority.length && Date.now() - started < 800
 
 if (!authority.length || authority[0].object !== ball || authority[0].owner !== me.id || !room.syncMove(ball, new Vector3(0.2, 0.5, 0))) {
   throw new Error(`a touch gives alice the ball: ${JSON.stringify(authority)}`);
+}
+
+// Holding it is no reason to take it from her screen
+await pause(400);
+
+if (dropped.includes(ball)) {
+  throw new Error("the ball she holds was despawned for her");
 }
 
 for (const started = Date.now(); authority.length < 2 && Date.now() - started < 8000; ) {

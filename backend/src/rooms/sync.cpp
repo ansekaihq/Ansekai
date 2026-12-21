@@ -771,16 +771,28 @@ View Sync::view(const std::string &viewer, bool greeted, const SyncOutput &outpu
 
     view.despawned = output.despawned;
 
+    // An object of the world this player holds stays on its screen, and when the server has it again the player knows it already
+    std::set<uint32_t> held;
+
+    for (const auto &[id, object] : objects_)
+    {
+        if (object.server && object.owner == viewer)
+        {
+            held.insert(id);
+        }
+    }
+
     // One that went too far goes from the screen of the player as if it was taken away
     for (uint32_t id : seen)
     {
-        if (!shown.contains(id) && objects_.contains(id))
+        if (!shown.contains(id) && !held.contains(id) && objects_.contains(id))
         {
             view.despawned.push_back(id);
         }
     }
 
     seen = shown;
+    seen.insert(held.begin(), held.end());
     view.packets = snapshot(viewer, now, full || greeted, shown, entering);
 
     return view;
