@@ -172,8 +172,11 @@ on node 'rm -f /var/lib/ansekai/members /var/lib/ansekai/real && ufw --force dis
 
 say "A rollout of the main: the node takes the newest release once its rooms ended"
 # The node knows its network like the server keeps it, in tables of its own role; the stand-in of the main gives the release like the server does
+# The server keeps the network secret locked with the key install.sh made, release.sh opens it
+sealed=$(on node "python3 -c 'import os; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; key = bytes.fromhex(open(\"/etc/ansekai/secret.key\").read().strip()); nonce = os.urandom(12); print(\"enc1:\" + (nonce + AESGCM(key).encrypt(nonce, b\"secret\", None)).hex())'")
+[[ $sealed == enc1:* ]] || fail "install.sh made no secret key or no python3-cryptography: $sealed"
 on node "runuser -u postgres -- psql -q -d ansekai -c \"SET ROLE ansekai; CREATE TABLE site_settings (network_id TEXT, network_secret TEXT, role TEXT, node_name TEXT);
-INSERT INTO site_settings VALUES ('test', 'secret', 'node', 'node.test');
+INSERT INTO site_settings VALUES ('test', '$sealed', 'node', 'node.test');
 CREATE TABLE network_members (name TEXT, role TEXT, last_seen TIMESTAMPTZ DEFAULT now());
 INSERT INTO network_members (name, role) VALUES ('http://main:8080', 'main');\""
 docker exec -d main python3 /opt/deploy/test/stub/main.py

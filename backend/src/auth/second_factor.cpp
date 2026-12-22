@@ -323,7 +323,7 @@ namespace
 
     Response admin_state(const Request &request)
     {
-        auto admin = ansekai::site::admin_of(request);
+        auto admin = ansekai::site::admin_before_second_step(request);
 
         return admin ? Response{.body = state_of(ansekai::db::thread_connection(), admin->id).dump()} : error_response(404, "not_found");
     }
@@ -331,7 +331,7 @@ namespace
     // A new secret waits for its first code, the app shows it from the link or the key typed in
     Response admin_start(const Request &request)
     {
-        auto admin = ansekai::site::admin_of(request);
+        auto admin = ansekai::site::admin_before_second_step(request);
 
         if (!admin)
         {
@@ -386,7 +386,7 @@ namespace
     // The first right code turns it on: recovery codes once, every other session of the admin closes
     Response admin_confirm(const Request &request)
     {
-        auto admin = ansekai::site::admin_of(request);
+        auto admin = ansekai::site::admin_before_second_step(request);
 
         if (!admin)
         {
@@ -416,7 +416,7 @@ namespace
     // Turning it off or new recovery codes take a code too, a session left open on another computer can't do either
     Response admin_change(const Request &request, bool disable)
     {
-        auto admin = ansekai::site::admin_of(request);
+        auto admin = ansekai::site::admin_before_second_step(request);
 
         if (!admin)
         {

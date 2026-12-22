@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -28,6 +29,12 @@ namespace ansekai::auth
 
     // Costs as much as a real check, so the time of a login doesn't tell if an email has an account
     void waste_password_check(std::string_view password, std::string_view game = {});
+
+    // Lock a text with AES-256-GCM under a key of 64 hex letters, the answer is hex text with a fresh nonce in front. A key that isn't one throws
+    std::string encrypt_text(std::string_view key, std::string_view text);
+
+    // Open what encrypt_text locked, nothing comes back when the key is wrong or the text was changed
+    std::optional<std::string> decrypt_text(std::string_view key, std::string_view locked);
 
     // An Ed25519 pair as hex text, whoever has the public half can check what the private half signed
     struct SigningKeys

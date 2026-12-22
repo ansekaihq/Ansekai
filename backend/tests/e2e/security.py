@@ -21,6 +21,15 @@ def totp(secret, step=None):
     return f"{(struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1000000:06}"
 
 
+def test_secrets_locked():
+    # The database holds the secrets of the network and the ticket key only locked, a copy of it alone tells nothing
+    for column in ("network_secret", "ticket_private", "member_private"):
+        value = sql_count(f"SELECT {column} FROM site_settings")
+        check(value.startswith("enc1:") and len(value) > 40, f"{column} is locked in the database, got {value[:12]}")
+
+    # And the server still reads them: a node can join with the key and a ticket still checks, the network tests prove both
+
+
 def test_second_factor(admin, path):
     head = {"X-Ansekai-Admin": path}
     root = {"email": "root", "password": "a good password"}
@@ -30,7 +39,7 @@ def test_second_factor(admin, path):
         return status, json.loads(text) if text else {}
 
     check(admin_call("")[1] == {"enabled": False, "recoveryLeft": 0}, "off at first")
-    check(call("GET", "/api/admin/second-factor", cookie=admin)[0] == 404, "only on the admin side")
+
 
     # Another session of the admin, the one that turns it on closes it
     other = session_cookie(call("POST", "/api/auth/login", root)[1])

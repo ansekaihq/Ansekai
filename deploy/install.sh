@@ -302,9 +302,9 @@ case "$mode" in
     build) apt-get install -y -q build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg xz-utils python3 \
         libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev ;;
     # Only what runs, the release brings what was built; the development packages pull the libraries the server links with
-    package | release) apt-get install -y -q curl ca-certificates gnupg rsync xz-utils python3 \
+    package | release) apt-get install -y -q curl ca-certificates gnupg rsync xz-utils python3 python3-cryptography \
         libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql caddy ;;
-    *) apt-get install -y -q build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg rsync xz-utils python3 \
+    *) apt-get install -y -q build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg rsync xz-utils python3 python3-cryptography \
         libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql caddy ;;
 esac
 
@@ -469,6 +469,16 @@ chown -R ansekai:ansekai "$DATA"
 chmod 750 "$DATA"
 chown root:ansekai "$ETC" "$ETC/tls"
 chmod 750 "$ETC" "$ETC/tls"
+
+# The key that locks the secrets in the database. An existing one stays: what it locked can't be opened without it, back it up with the database
+if [[ ! -s "$ETC/secret.key" ]]; then
+    umask 077
+    openssl rand -hex 32 >"$ETC/secret.key"
+    umask 022
+    echo "wrote $ETC/secret.key, back it up together with the database"
+fi
+chown root:ansekai "$ETC/secret.key"
+chmod 640 "$ETC/secret.key"
 
 if [[ $mode == release ]]; then
     say "Release"

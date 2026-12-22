@@ -150,6 +150,7 @@ PLAN = [
     Step(alerts, alerts.test_telegram, needs="admin"),
     Step(alerts, alerts.test_watchdog),
     Step(operations, operations.test_operations, needs="admin"),
+    Step(security, security.test_secrets_locked),
     Step(security, security.test_second_factor, needs="admin"),
     Step(worlds, worlds.test_worlds),
     Step(worlds, worlds.test_room_worlds),
@@ -272,6 +273,8 @@ def main():
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
         "GOOGLE_KEYS_URL": f"http://127.0.0.1:{GOOGLE_PORT}/certs",
         "ANSEKAI_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
+        "ANSEKAI_ADMIN_SECOND_STEP": "false",  # The admin of the tests signs in with a password alone, test_second_factor sets the step up by hand
+        "ANSEKAI_SECRET_KEY_FILE": os.path.join(tempfile.gettempdir(), "ansekai-e2e-secret.key"),  # The secrets of site_settings are locked in the tests too
         # Mails go to the server of the tests, never to the real one a developer put in .env
         "ANSEKAI_SMTP_HOST": "127.0.0.1",
         "ANSEKAI_SMTP_PORT": str(SMTP_PORT),

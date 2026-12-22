@@ -99,6 +99,24 @@ namespace
         ANSEKAI_CHECK(std::string(std::getenv("ANSEKAI_TEST_B")) == "two words");
         ANSEKAI_CHECK(std::string(std::getenv("ANSEKAI_TEST_C")) == "from process");
     }
+
+    void secrets_lock_and_open()
+    {
+        std::string key = ansekai::auth::random_token(32);
+        std::string locked = ansekai::auth::encrypt_text(key, "ticket private key");
+
+        ANSEKAI_CHECK(locked.find("ticket") == std::string::npos);
+        ANSEKAI_CHECK(ansekai::auth::decrypt_text(key, locked) == "ticket private key");
+        // A fresh nonce each time
+        ANSEKAI_CHECK(ansekai::auth::encrypt_text(key, "ticket private key") != locked);
+        // Another key, a changed text and a short text open nothing
+        ANSEKAI_CHECK(!ansekai::auth::decrypt_text(ansekai::auth::random_token(32), locked));
+        std::string changed = locked;
+        changed[30] = changed[30] == 'a' ? 'b' : 'a';
+        ANSEKAI_CHECK(!ansekai::auth::decrypt_text(key, changed));
+        ANSEKAI_CHECK(!ansekai::auth::decrypt_text(key, "abcd"));
+        ANSEKAI_CHECK(ansekai::auth::decrypt_text(key, ansekai::auth::encrypt_text(key, "")) == "");
+    }
 } // namespace
 
 int main()
@@ -110,6 +128,7 @@ int main()
     emails_are_normalized();
     cookies_and_queries_are_read();
     env_file_is_read();
+    secrets_lock_and_open();
 
     std::puts("ok");
 }

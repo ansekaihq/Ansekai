@@ -7,6 +7,7 @@
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/network/updating.hpp"
+#include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
@@ -299,8 +300,8 @@ namespace
         auto rows = database.query("UPDATE site_settings SET setup_done = true, role = 'node', language = $1, network_id = $2, network_secret = $3, node_name = $4, "
                                    "gossip_key = $5, region = $6, ticket_public = $7, certificate = $8, member_secret = $9, member_private = $10, member_public = $11 "
                                    "WHERE setup_done = false RETURNING id",
-                                   {language, key.id, key.secret, name, answer["gossipKey"].get<std::string>(), region, answer["ticketKey"].get<std::string>(),
-                                    answer["certificate"].dump(), answer["memberSecret"].get<std::string>(), own.private_key, own.public_key});
+                                   {language, key.id, ansekai::site::secrets::seal(key.secret), name, answer["gossipKey"].get<std::string>(), region, answer["ticketKey"].get<std::string>(),
+                                    answer["certificate"].dump(), ansekai::site::secrets::seal(answer["memberSecret"].get<std::string>()), ansekai::site::secrets::seal(own.private_key), own.public_key});
 
         if (rows.empty())
         {
@@ -672,7 +673,7 @@ namespace
 
         if (network_secret.size() == kSecretBytes * 2)
         {
-            database.query("UPDATE site_settings SET network_secret = $1", {network_secret});
+            database.query("UPDATE site_settings SET network_secret = $1", {ansekai::site::secrets::seal(network_secret)});
         }
 
         for (const auto &name : removed)
@@ -899,7 +900,7 @@ namespace
             }
 
             database.query("DELETE FROM network_members WHERE name = $1", {name});
-            database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::auth::random_token(kGossipKeyBytes), ansekai::auth::random_token(kSecretBytes)});
+            database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::auth::random_token(kGossipKeyBytes), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes))});
             transaction.commit();
         }
 
@@ -932,7 +933,7 @@ namespace
         auto &database = ansekai::db::thread_connection();
         std::string secret = ansekai::auth::random_token(kSecretBytes);
 
-        database.query("UPDATE site_settings SET network_secret = $1", {secret});
+        database.query("UPDATE site_settings SET network_secret = $1", {ansekai::site::secrets::seal(secret)});
         ansekai::site::load(database);
         push_keys(database);
 
@@ -1340,7 +1341,7 @@ void ansekai::network::start(Database &database, const Config &config)
         {
             auto keys = ansekai::auth::signing_keys();
 
-            database.query("UPDATE site_settings SET ticket_private = $1, ticket_public = $2", {keys.private_key, keys.public_key});
+            database.query("UPDATE site_settings SET ticket_private = $1, ticket_public = $2", {ansekai::site::secrets::seal(keys.private_key), keys.public_key});
         }
 
         // Every member signs with a pair of its own, one from before member keys makes it here and the main signs the public half into its certificate
@@ -1348,7 +1349,7 @@ void ansekai::network::start(Database &database, const Config &config)
         {
             auto own = ansekai::auth::signing_keys();
 
-            database.query("UPDATE site_settings SET member_private = $1, member_public = $2", {own.private_key, own.public_key});
+            database.query("UPDATE site_settings SET member_private = $1, member_public = $2", {ansekai::site::secrets::seal(own.private_key), own.public_key});
         }
 
         if (settings->role == "main")
@@ -1428,8 +1429,8 @@ void ansekai::network::create(Database &database, const Config &config, const st
 
     database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4, region = $5, ticket_private = $6, ticket_public = $7, "
                    "member_private = $8, member_public = $9 WHERE network_id = ''",
-                   {ansekai::auth::random_token(kIdBytes), ansekai::auth::random_token(kSecretBytes), name, ansekai::auth::random_token(kGossipKeyBytes), chosen,
-                    keys.private_key, keys.public_key, own.private_key, own.public_key});
+                   {ansekai::auth::random_token(kIdBytes), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes)), name, ansekai::auth::random_token(kGossipKeyBytes), chosen,
+                    ansekai::site::secrets::seal(keys.private_key), keys.public_key, ansekai::site::secrets::seal(own.private_key), own.public_key});
     std::string certificate = certify(keys.private_key, name, "main", chosen, own.public_key);
 
     database.query("UPDATE site_settings SET certificate = $1", {certificate});

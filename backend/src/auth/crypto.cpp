@@ -295,6 +295,68 @@ std::string ansekai::auth::sha256_hex(std::string_view text)
 }
 
 /**
+ * Lock a text with AES-256-GCM
+ */
+std::string ansekai::auth::encrypt_text(std::string_view key, std::string_view text)
+{
+    std::vector<unsigned char> key_bytes;
+
+    if (!from_hex(key, key_bytes) || key_bytes.size() != 32)
+    {
+        throw std::runtime_error("the secret key isn't 32 bytes of hex");
+    }
+
+    std::vector<unsigned char> out(12 + text.size() + 16);
+    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> context(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
+    int size = 0;
+    int total = 0;
+
+    if (RAND_bytes(out.data(), 12) != 1 || !context || EVP_EncryptInit_ex(context.get(), EVP_aes_256_gcm(), nullptr, key_bytes.data(), out.data()) != 1 ||
+        EVP_EncryptUpdate(context.get(), out.data() + 12, &size, reinterpret_cast<const unsigned char *>(text.data()), static_cast<int>(text.size())) != 1)
+    {
+        throw std::runtime_error("encrypting failed");
+    }
+
+    total = size;
+
+    if (EVP_EncryptFinal_ex(context.get(), out.data() + 12 + total, &size) != 1 || EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_GCM_GET_TAG, 16, out.data() + 12 + text.size()) != 1)
+    {
+        throw std::runtime_error("encrypting failed");
+    }
+
+    return to_hex(out.data(), out.size());
+}
+
+/**
+ * Open what encrypt_text locked
+ */
+std::optional<std::string> ansekai::auth::decrypt_text(std::string_view key, std::string_view locked)
+{
+    std::vector<unsigned char> key_bytes;
+    std::vector<unsigned char> in;
+
+    if (!from_hex(key, key_bytes) || key_bytes.size() != 32 || !from_hex(locked, in) || in.size() < 12 + 16)
+    {
+        return std::nullopt;
+    }
+
+    std::size_t length = in.size() - 12 - 16;
+    std::string text(length, '\0');
+    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> context(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
+    int size = 0;
+
+    if (!context || EVP_DecryptInit_ex(context.get(), EVP_aes_256_gcm(), nullptr, key_bytes.data(), in.data()) != 1 ||
+        EVP_DecryptUpdate(context.get(), reinterpret_cast<unsigned char *>(text.data()), &size, in.data() + 12, static_cast<int>(length)) != 1 ||
+        EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_GCM_SET_TAG, 16, in.data() + 12 + length) != 1 ||
+        EVP_DecryptFinal_ex(context.get(), reinterpret_cast<unsigned char *>(text.data()) + size, &size) != 1)
+    {
+        return std::nullopt;
+    }
+
+    return text;
+}
+
+/**
  * Sign a text with a key
  */
 std::string ansekai::auth::hmac_sha256_hex(std::string_view key, std::string_view text)

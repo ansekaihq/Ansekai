@@ -3,6 +3,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/mail/mail.hpp"
+#include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
@@ -90,9 +91,10 @@ namespace
     // The bot of the alerts of the admin side, empty while none is set
     std::string bot_token(Database &database)
     {
-        auto rows = database.query("SELECT COALESCE(alerts ->> 'telegramToken', '') FROM site_settings");
+        auto rows = database.query("SELECT alerts::text FROM site_settings");
+        json read = rows.empty() ? json() : json::parse(ansekai::site::secrets::open_alerts(*rows.front()[0]), nullptr, false);
 
-        return rows.empty() ? "" : *rows.front()[0];
+        return read.is_object() ? read.value("telegramToken", "") : "";
     }
 
     // The name of the bot for the link of the Account page, asked once for each token

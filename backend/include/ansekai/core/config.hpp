@@ -43,6 +43,8 @@ namespace ansekai::core
         int guest_sweep_seconds;    // How often idle guests are deleted, an hour, the tests make it a second
         std::string releases_path;     // The packages of releases this server has, members take them from here
         std::string release_state_path; // What release.sh installed here: its manifest and the sequences it saw
+        bool admin_second_step;         // An admin without a second step sets one up before anything else of the admin side opens, the tests of the panel turn it off
+        std::string secret_key_path;    // The key that locks the secrets of site_settings, 64 hex letters, made at the first start when the folder lets it
         std::string release_keys_path;  // The list of release keys, signed with the root key
         std::string update_path;        // release.sh asks for an update here and this server tells how many rooms are left
         int update_empty_seconds;       // An empty room of a server that updates closes after this, ten minutes, the tests make it shorter

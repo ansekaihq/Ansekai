@@ -8,6 +8,8 @@
 - Privacy: a server without ScyllaDB drops log lines and cheat reports older than 30 days too, a game that stopped printing kept its old ones for ever.
 - Landing: the stories section had made-up quotes. It is empty and off by default, and it shows only rows with a quote and a name.
 - Docs: Errors tells the limit on `email_taken`, Synced objects tells that a ball glued to the feet goes back.
+- Security: the secrets of `site_settings` (the network secret, the ticket and member keys, the Telegram token and the Discord webhook) are locked in the database with AES-256-GCM, under a key in `/etc/ansekai/secret.key`. `install.sh` makes the file, a server that has none makes it at its start. What was plain is locked at the next start. Back the file up with the database, a copy of the database on another server needs it. A server whose database is locked with another key doesn't start, it would make new keys over the ones it can't read. `release.sh` opens the network secret with the same file, `install.sh` adds `python3-cryptography` for it.
+- Security: an admin without a second step sees only its setup on the first visit, no other route of the admin side opens until the authenticator app is on. `ANSEKAI_ADMIN_SECOND_STEP=false` turns it off.
 
 ## 1.16.1
 

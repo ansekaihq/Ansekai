@@ -42,6 +42,18 @@ field() { python3 -c 'import json, sys; value = json.load(open(sys.argv[1])).get
 # A whole number of a JSON file, it fails on anything else: what goes into (( )) can't carry code like a[$(command)]
 count() { python3 -c 'import json, sys; value = json.load(open(sys.argv[1])).get(sys.argv[2]); whole = type(value) is int and value >= 0; whole and print(value); sys.exit(0 if whole else 1)' "$1" "$2"; }
 
+# A secret of site_settings, the server locks them with AES-256-GCM under $ETC/secret.key; a plain one from before the lock is as it is
+unlock() {
+    [[ $1 == enc1:* ]] || { printf '%s' "$1"; return 0; }
+    python3 - "$ETC/secret.key" "${1#enc1:}" <<'EOF'
+import sys
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+key = bytes.fromhex(open(sys.argv[1]).read().strip())
+raw = bytes.fromhex(sys.argv[2])
+print(AESGCM(key).decrypt(raw[:12], raw[12:], None).decode(), end="")
+EOF
+}
+
 key_id() { openssl pkey -pubin -in "$1" -outform DER | sha256sum | cut -c1-16; }
 
 # What this server saw last, a whole number: the value goes into (( )), where a[$(command)] would run as root
@@ -553,6 +565,7 @@ find_release() (
     settings=$(network "SELECT network_id, network_secret, role, node_name FROM site_settings LIMIT 1") || true
     IFS='|' read -r key_id key_secret role name <<<"$settings"
     [[ $role == node && -n $key_id ]] || { echo "not a node of a network, nothing to take" >&2; exit 0; }
+    key_secret=$(unlock "$key_secret") || { echo "the network secret can't be opened with $ETC/secret.key, nothing to take" >&2; exit 1; }
     key="ansekai-net:$key_id:$key_secret"
     main=$(network "SELECT name FROM network_members WHERE role = 'main' LIMIT 1")
 

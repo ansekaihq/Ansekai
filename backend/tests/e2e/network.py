@@ -254,8 +254,7 @@ def test_network(admin, path):
                 status, _, text = call("POST", "/api/network/key", {"name": name, "time": now, "proof": proof, **(extra or {})})
                 return status, json.loads(text)
 
-            second_secret = subprocess.run(["psql", *ADMIN, "-d", NODE_DATABASES[1], "-tAc", "SELECT member_secret FROM site_settings"], check=True,
-                                           capture_output=True, text=True).stdout.strip()
+            second_secret = sql(NODE_DATABASES[1], "SELECT member_secret FROM site_settings")
             check(ask_key(second_url, second_secret)[1].get("error") == "removed", "and it can't get the new key either")
             status, body = ask_key(node_url, node_sql("SELECT member_secret FROM site_settings"))
             check(status == 200 and body["gossipKey"] == new_key and second_url in body["removed"], "a node that was away asks for the key with its secret")

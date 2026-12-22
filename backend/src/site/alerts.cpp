@@ -7,6 +7,7 @@
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/rooms/network.hpp"
 #include "ansekai/scylla/scylla.hpp"
+#include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
@@ -564,7 +565,7 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
-        database.query("UPDATE site_settings SET alerts = $1::jsonb", {set.dump()});
+        database.query("UPDATE site_settings SET alerts = $1::jsonb", {ansekai::site::secrets::seal_alerts(set.dump())});
         ansekai::site::load(database);
 
         return {.body = admin_view().dump()};

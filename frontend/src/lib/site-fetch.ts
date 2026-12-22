@@ -66,7 +66,7 @@ export async function adminState(path: string, cookie: string, client: string | 
   }
 }
 
-export type AdminState = Site & { adminPath: string; region: string; nodeName: string; nameLocked: boolean; heartbeatUrl?: string };
+export type AdminState = Site & { adminPath: string; region: string; nodeName: string; nameLocked: boolean; heartbeatUrl?: string; secondStep?: boolean };
 
 // What gossip heard of a member, lastSeen is in milliseconds and 0 means never
 // Software is the build a member runs and protocol the formats it reads, both empty until it said so

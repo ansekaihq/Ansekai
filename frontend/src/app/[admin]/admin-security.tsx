@@ -12,7 +12,7 @@ type Words = (typeof dictionaries)["en"]["admin"];
 type State = { enabled: boolean; recoveryLeft: number };
 
 // The second step of the admin: an authenticator app, and recovery codes for when the phone is gone
-export function AdminSecurity({ words, adminPath }: { words: Words; adminPath: string }) {
+export function AdminSecurity({ words, adminPath, onEnabled }: { words: Words; adminPath: string; onEnabled?: () => void }) {
   const [state, setState] = useState<State | null>(null);
   const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
@@ -78,6 +78,11 @@ export function AdminSecurity({ words, adminPath }: { words: Words; adminPath: s
     if (answer) {
       setState({ enabled: answer.enabled, recoveryLeft: answer.recoveryLeft });
       setSetup(null);
+
+      if (answer.enabled) {
+        onEnabled?.();
+      }
+
       setCodes(answer.recoveryCodes ?? []);
     }
   }

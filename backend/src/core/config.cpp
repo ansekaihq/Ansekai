@@ -89,6 +89,8 @@ ansekai::core::Config ansekai::core::load_config()
     config.guest_sweep_seconds = std::max(1, std::stoi(env_or("ANSEKAI_GUEST_SWEEP", "3600")));
     config.releases_path = env_or("ANSEKAI_RELEASES_PATH", "/opt/ansekai/releases");
     config.release_state_path = env_or("ANSEKAI_RELEASE_STATE", "/var/lib/ansekai-release");
+    config.admin_second_step = env_or("ANSEKAI_ADMIN_SECOND_STEP", "true") != "false";
+    config.secret_key_path = env_or("ANSEKAI_SECRET_KEY_FILE", "/etc/ansekai/secret.key");
     config.release_keys_path = env_or("ANSEKAI_RELEASE_KEYS", "/etc/ansekai/release-keys.json");
     config.update_path = env_or("ANSEKAI_UPDATE_PATH", "/var/lib/ansekai/update");
     config.update_empty_seconds = std::max(1, std::stoi(env_or("ANSEKAI_UPDATE_EMPTY", "600")));

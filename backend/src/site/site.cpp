@@ -5,6 +5,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/auth/second_factor.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/http/server.hpp"
 #include "ansekai/limits/limits.hpp"
@@ -14,6 +15,7 @@
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/site/secrets.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
@@ -62,6 +64,7 @@ constexpr std::array<std::string_view, 10> kGamePaths = {"/api/players/", "/api/
 namespace
 {
     std::mutex mutex;
+    std::atomic<bool> second_step_required{true};
     std::shared_ptr<const Settings> current = std::make_shared<Settings>();
 
     bool loopback(std::string_view address)
@@ -230,13 +233,18 @@ namespace
 
     Response admin_state(const Request &request)
     {
-        if (!ansekai::site::admin_of(request))
+        auto admin = ansekai::site::admin_before_second_step(request);
+
+        if (!admin)
         {
             return error_response(404, "not_found");
         }
 
         auto settings = ansekai::site::settings();
         json body = settings_json(*settings, ansekai::site::is_local(request));
+
+        // The panel shows nothing but the setup of the second step while this is false
+        body["secondStep"] = !second_step_required.load() || ansekai::auth::second_factor::required(ansekai::db::thread_connection(), admin->id);
 
         body["adminPath"] = settings->admin_path;
         body["region"] = settings->region;
@@ -495,7 +503,7 @@ void ansekai::site::load(db::Database &database)
 
     const auto &row = rows.front();
     auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7],
-                                                           *row[8], *row[9], *row[10], *row[11], *row[12], *row[13], *row[14], *row[15], *row[16], *row[17]});
+                                                           *row[8], *row[9], secrets::open(*row[10]), *row[11], *row[12], *row[13], *row[14], secrets::open(*row[15]), *row[16], secrets::open(*row[17])});
 
     loaded->unlimited = *row[18] == "t";
     loaded->pre_registration = *row[19] == "t";
@@ -504,11 +512,11 @@ void ansekai::site::load(db::Database &database)
     loaded->heartbeat_url = *row[22];
     loaded->legal = *row[23];
     loaded->paddle_environment = *row[24];
-    loaded->alerts = *row[25];
+    loaded->alerts = secrets::open_alerts(*row[25]);
     loaded->payments_enabled = *row[26] == "t";
     loaded->payments_note = *row[27];
     loaded->plan_requests = *row[28] == "t";
-    loaded->member_private = *row[29];
+    loaded->member_private = secrets::open(*row[29]);
     loaded->member_public = *row[30];
     loaded->trials = *row[31];
     loaded->prices = *row[32];
@@ -527,6 +535,29 @@ void ansekai::site::load(db::Database &database)
  * The admin that knows the path of the admin side, everyone else sees a missing page
  */
 std::optional<ansekai::auth::User> ansekai::site::admin_of(const Request &request)
+{
+    auto admin = admin_before_second_step(request);
+
+    if (admin && second_step_required.load() && !ansekai::auth::second_factor::required(ansekai::db::thread_connection(), admin->id))
+    {
+        return std::nullopt;
+    }
+
+    return admin;
+}
+
+/**
+ * Turn the second step of admins on or off
+ */
+void ansekai::site::set_second_step_required(bool required)
+{
+    second_step_required.store(required);
+}
+
+/**
+ * The admin that knows the path, with or without a second step
+ */
+std::optional<ansekai::auth::User> ansekai::site::admin_before_second_step(const Request &request)
 {
     auto settings = ansekai::site::settings();
     std::string_view path = request.header(kAdminHeader);

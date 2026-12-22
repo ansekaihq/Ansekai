@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { adminNetwork, adminState } from "@/lib/site-fetch";
@@ -18,6 +18,11 @@ async function Admin({ params }: { params: Promise<{ admin: string }> }) {
   const cookie = (await cookies()).toString();
   const client = (await headers()).get("x-ansekai-client");
   const [state, network] = await Promise.all([adminState(admin, cookie, client), adminNetwork(admin, cookie, client)]);
+
+  // An admin without a second step sets it up on the first page
+  if (state?.secondStep === false) {
+    redirect(`/${admin}`);
+  }
 
   if (!state || !network) {
     notFound();

@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { adminState } from "@/lib/site-fetch";
 
 import { AdminPanel } from "./admin-panel";
+import { SecondStepGate } from "./second-step-gate";
 
 export const metadata: Metadata = {
   title: "Admin · Ansekai",
@@ -19,6 +20,10 @@ async function Admin({ params }: { params: Promise<{ admin: string }> }) {
 
   if (!state) {
     notFound();
+  }
+
+  if (state.secondStep === false) {
+    return <SecondStepGate adminPath={state.adminPath} language={state.language} />;
   }
 
   return <AdminPanel state={state} tab="site" />;

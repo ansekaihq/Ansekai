@@ -39,6 +39,7 @@
 #include "ansekai/rooms/watch.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/alerts.hpp"
+#include "ansekai/site/secrets.hpp"
 #include "ansekai/site/notify.hpp"
 #include "ansekai/site/operations.hpp"
 #include "ansekai/site/site.hpp"
@@ -134,6 +135,9 @@ int main()
         // PostgreSQL may restart with the server, like after an update of it, the start waits for it instead of failing at once
         ansekai::db::wait_for_database(std::chrono::seconds(config.database_wait_seconds));
         ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations");
+        ansekai::site::set_second_step_required(config.admin_second_step);
+        ansekai::site::secrets::configure(config.secret_key_path);
+        ansekai::site::secrets::seal_stored(ansekai::db::thread_connection());
         ansekai::site::load(ansekai::db::thread_connection());
         ansekai::network::start(ansekai::db::thread_connection(), config);
         ansekai::network::homes::load(ansekai::db::thread_connection());

@@ -522,7 +522,20 @@ def sql(database, text):
     if done.returncode != 0:
         raise RuntimeError(f"psql on {database} failed with {done.returncode}: {done.stderr.strip()}")
 
-    return done.stdout.strip()
+    return unlocked(done.stdout.strip())
+
+
+def unlocked(value):
+    # The secrets of site_settings are locked in the database, a test that plays a member or forges a ticket opens them with the key file of the servers
+    if not value.startswith("enc1:"):
+        return value
+
+    with open(os.path.join(tempfile.gettempdir(), "ansekai-e2e-secret.key")) as file:
+        key = bytes.fromhex(file.read().strip())
+
+    raw = bytes.fromhex(value[5:])
+
+    return AESGCM(key).decrypt(raw[:12], raw[12:], None).decode()
 
 
 def node_sql(text):
