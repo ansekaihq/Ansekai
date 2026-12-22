@@ -40,6 +40,9 @@ import styles from "./page.module.css";
 
 // Every word comes from the content of the site, the admin can change it and hide whole sections
 function Landing({ content: c, docsUrl, language, offers }: { content: LandingContent; docsUrl: string; language: string; offers: PublicOffers | null }) {
+  // A row left empty in the admin isn't a story
+  const stories = c.stories.items.filter((story) => story.quote.trim() && story.name.trim());
+
   return (
     <>
       {c.nav.visible && (
@@ -528,14 +531,14 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
           </section>
         )}
 
-        {c.stories.visible && (
+        {c.stories.visible && stories.length > 0 && (
           <section id="stories" className={styles.section}>
             <Reveal>
               <h2 className={styles.title}>{c.stories.title}</h2>
             </Reveal>
 
             <Reveal delay={100}>
-              <Stories items={c.stories.items} />
+              <Stories items={stories} />
             </Reveal>
           </section>
         )}

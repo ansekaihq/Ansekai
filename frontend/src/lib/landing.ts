@@ -353,14 +353,11 @@ const english: LandingContent = {
       },
     ],
   },
+  // Only words of real people go here; the row stays empty until a studio says something
   stories: {
-    visible: true,
-    title: "Studios that stopped babysitting servers",
-    items: [
-      { quote: "We moved three games over in a month and shut down the servers nobody wanted to touch.", name: "Mira Sol", role: "Technical director", studio: "Blackwell Forge" },
-      { quote: "Launch night went to six times the forecast. We spent it reading reviews instead of restarting boxes.", name: "Jonas Eide", role: "Lead engineer", studio: "Paper Comet" },
-      { quote: "Our designers run events from the panel now, so a season no longer waits for a patch.", name: "Aylin Demir", role: "Live ops lead", studio: "Tiny Harbor Co" },
-    ],
+    visible: false,
+    title: "What developers say",
+    items: [{ quote: "", name: "", role: "", studio: "" }],
   },
   pricing: {
     visible: true,
@@ -637,13 +634,9 @@ const turkish: LandingContent = {
     ],
   },
   stories: {
-    visible: true,
-    title: "Sunucu bekçiliğini bırakan stüdyolar",
-    items: [
-      { quote: "Üç oyunu bir ayda taşıdık ve kimsenin dokunmak istemediği sunucuları kapattık.", name: "Mira Sol", role: "Teknik direktör", studio: "Blackwell Forge" },
-      { quote: "Çıkış gecesi tahminin altı katına çıktı. Geceyi makine yeniden başlatarak değil yorum okuyarak geçirdik.", name: "Jonas Eide", role: "Baş mühendis", studio: "Paper Comet" },
-      { quote: "Tasarımcılarımız etkinlikleri artık panelden yönetiyor, bir sezon yama beklemiyor.", name: "Aylin Demir", role: "Canlı operasyon lideri", studio: "Tiny Harbor Co" },
-    ],
+    visible: false,
+    title: "Geliştiriciler ne diyor",
+    items: [{ quote: "", name: "", role: "", studio: "" }],
   },
   pricing: {
     visible: true,

@@ -6,6 +6,7 @@
 - Network: a server that still holds games can't be forgotten, a fresh install under its name would hold them with none of their data. The admin deletes them first, or removes the server so its name stays taken.
 - Sync: a ball glued to the feet on the floor goes back to the server. A body only pushes, so a held object that keeps coming toward the body of its holder is taken back and that player rests a second; pushing it along goes on as before.
 - Privacy: a server without ScyllaDB drops log lines and cheat reports older than 30 days too, a game that stopped printing kept its old ones for ever.
+- Landing: the stories section had made-up quotes. It is empty and off by default, and it shows only rows with a quote and a name.
 
 ## 1.16.1
 
