@@ -121,7 +121,7 @@ admin decide approve -> billing::give_plan -> approved
 | State | Where | Notes |
 |---|---|---|
 | Site settings | table `site_settings` (one row) and `current` (`shared_ptr<const Settings>`, mutex) | refresh with `site::load` |
-| Secret key | file `secret_key_path` (default `/etc/ansekai/secret.key`, 64 hex letters), read once by `secrets::configure` | made by `install.sh`; back it up together with the database |
+| Secret key | file `secret_key_path` (default `/etc/ansekai/secret.key`, 64 hex letters), read once by `secrets::configure` | made by `install.sh`; back it up apart from the database backups, a backup that leaks with its key gives both |
 | Alert queue `events`, `raised`, `active` | memory in `alerts.cpp`, one mutex | lost on restart; a problem that still holds is raised again by `check` |
 | Crash marker | file `<storage folder>/.running` | written by `started`, removed by `stopping` |
 | Telegram offset, bot name | memory in `notify.cpp` | `bot_mutex` guards the name |
@@ -171,7 +171,7 @@ Locks:
 - **Operations**: errors are caught and printed so the loop lives. A failed AWS ask still sets `aws_costs_checked_at` (no retry for one interval; the button can retry after one hour).
 - **Two-step writes** (pre-registration approve, plan request approve, doc create plus renumber) are not in one visible transaction; a crash between them can leave a half result (account made but request `pending`, uneven positions).
 - **Setup race**: `UPDATE ... WHERE setup_done = false RETURNING` lets only one setup win.
-- **Secret key missing**: the server keeps the secrets of `site_settings` as plain text and logs it; with a key it locks them at the next start (`secrets::seal_stored`). **Wrong key** (a database copied to another server without its key file): `secrets::seal_stored` throws and the server does not start until the right key file is back. An empty secret would otherwise make the start replace the ticket or member key for good.
+- **Secret key missing**: the server keeps the secrets (below) as plain text and logs it; with a key it locks them at the next start (`secrets::seal_stored`). **Wrong key** (a database copied to another server without its key file): `secrets::seal_stored` throws and the server does not start until the right key file is back. An empty secret would otherwise make the start replace the ticket or member key for good.
 
 ## 6. Security boundaries
 
@@ -188,7 +188,7 @@ What it checks:
 - Private site and nodes: 404 for anything not allowed, so nothing shows.
 - Input: JSON content type and object shape, lengths (docs, incident, plan request, hold reason), enum values, `is_uuid` before any uuid cast, regexes for Telegram token, chat and Discord webhook (`good_webhook` stops server-side requests to other hosts), `web_address` for docs and heartbeat URLs, `github_repo`/`version_api` for store URLs (https only, known hosts).
 - Numbers from a member are clamped to `kMaxMemberNumber`.
-- Secrets: `network_secret`, `ticket_private`, `member_secret`, `member_private` and the `telegramToken` and `discordWebhook` inside `site_settings.alerts` are locked in the database with AES-256-GCM (`secrets.cpp`, values start with `enc1:`). The key is in a file on the server (`secret_key_path`, `ANSEKAI_SECRET_KEY_FILE`), so a copy of the database alone tells nothing. `site::load` and the Telegram reader open them (`secrets::open`, `open_alerts`); every writer locks them first (`seal`, `seal_alerts`). Values from before the lock are read as they are and locked at the next start. Responses only show booleans. Settings JSON for the public never has secrets.
+- Secrets: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` and the `telegramToken` and `discordWebhook` inside `site_settings.alerts` are locked in the database with AES-256-GCM (`secrets.cpp`, values start with `enc1:`). The same lock covers two columns outside `site_settings`: `network_members.secret` (the secret the main keeps for each node, written by `network.cpp`) and `users.totp_secret` and `users.totp_pending` (the authenticator secret of an admin, written by `auth/second_factor.cpp`). The start checks only the five `site_settings` columns for a wrong key. The key is in a file on the server (`secret_key_path`, `ANSEKAI_SECRET_KEY_FILE`), so a copy of the database alone tells nothing. `site::load`, the Telegram reader, the network join and key routes and the second step open them (`secrets::open`, `open_alerts`); every writer locks them first (`seal`, `seal_alerts`). Values from before the lock are read as they are and locked at the next start (`seal_stored`, all the columns above). Responses only show booleans. Settings JSON for the public never has secrets.
 - Pre-registration: only someone who knows the password learns the state (`pre_registration_state`).
 - Setup needs a local request and is single use.
 - Behaviour notes: `users::list` search treats `%` and `_` as wildcards; a bad `role` in set up gives `invalid_region`.
@@ -211,7 +211,7 @@ There is no C++ unit test for this module. It is tested end to end, with Python 
 - `operations.py`: `test_operations` with `FakeOutside` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member side (gossip, numbers, alerts from nodes); `billing.py`, `oauth.py`, `native.py`, `faults.py` touch the gate and settings. Entry point: `__main__.py`.
 - `ANSEKAI_STATUS_MINUTE` makes the status loop fast in tests.
-- `backend/tests/auth_test.cpp` `secrets_lock_and_open` tests the AES-256-GCM part (`encrypt_text`, `decrypt_text`). `security.py` `test_secrets_locked` checks that `network_secret`, `ticket_private` and `member_private` start with `enc1:` in the database while the network tests still work. The e2e server runs with `ANSEKAI_SECRET_KEY_FILE` in a temp folder and `ANSEKAI_ADMIN_SECOND_STEP=false`.
+- `backend/tests/auth_test.cpp` `secrets_lock_and_open` tests the AES-256-GCM part (`encrypt_text`, `decrypt_text`). `security.py` `test_secrets_locked` checks that `network_secret`, `gossip_key`, `ticket_private`, `member_private` and every `network_members.secret` start with `enc1:` in the database while the network tests still work; `test_second_factor` checks the same for `users.totp_secret`. The e2e server runs with `ANSEKAI_SECRET_KEY_FILE` in a temp folder and `ANSEKAI_ADMIN_SECOND_STEP=false`.
 
 ## 9. How to add or change
 

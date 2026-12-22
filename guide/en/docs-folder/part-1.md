@@ -47,6 +47,10 @@ Weekly, at most 5 open PRs, no grouping.
 #### `updates` entry: github-actions in `/`
 Monthly. Keeps `actions/checkout`, `setup-node`, `cache`, `upload-artifact` versions fresh.
 
+### `.github/workflows/docs.yml` and `.github/scripts/check-links.py` — links of the markdown
+
+Runs on a push to `main` or a pull request that touches any `.md`, the workflow or the script. One job, `links`, runs `python3 .github/scripts/check-links.py`. The script takes the markdown git knows (`git ls-files --cached --others --exclude-standard "*.md"`, so build folders and downloads are left out) except `SDKs/`, which are repos of their own. It drops code blocks and inline code, then checks every relative link `](target)` (the part before `#`, URL-decoded so `%5Badmin%5D` works): the file must exist next to the markdown. Web links and `mailto:` are skipped. It prints every broken link and exits 1, or prints "every link leads somewhere". Run it locally from the repo root before a pull request that moves or renames files.
+
 ### `.github/workflows/sdks.yml` — tests the CLI
 
 Header comment: only the CLI is built here. The native SDK, the Web SDK and the Godot plugin are built in their own repos (Ansekai-Native, Ansekai-Web, Ansekai-Godot).

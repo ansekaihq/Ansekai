@@ -100,7 +100,7 @@ Two browser tabs saving the same module overwrite each other (whole config is se
 - Kumi recompiles the whole graph on every change; `onChange` is skipped when the graph JSON did not change. Big graphs cost CPU in the browser (no number measured).
 - `AccessRules` stops at 200 rules, `ModuleLimitsEditor` at 10.
 - `completions.ts` runs a regex scan of the whole text on each keystroke (`namesIn`).
-- `game.module.css` is about 4200 lines and `kumi.module.css` about 600; both load with the pages that import them.
+- `game.module.css` and `kumi.module.css` are large; both load with the pages that import them.
 
 ## Tests
 

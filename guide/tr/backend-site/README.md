@@ -67,7 +67,7 @@ O kimi çağırır: `auth` (kullanıcılar, parolalar, `request_user`), `billing
 | `src/site/docs.cpp` | veritabanındaki doküman sayfaları, sekiz route | [bölüm 1](part-1.md#srcsitedocscpp--veritabanında-saklanan-doküman-sayfaları) |
 | `src/site/notify.cpp` | geliştirici bildirimleri ve Telegram botu | [bölüm 1](part-1.md#srcsitenotifycpp--bildirimler-ve-telegram-botu) |
 | `src/site/alerts.cpp` | sunucu sorunları admin'lere, `/api/health` | [bölüm 1](part-1.md#srcsitealertscpp--sunucuların-sorunları-adminlere) |
-| `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | `site_settings` sırlarının AES-256-GCM ile kilitlenmesi (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`) | [bölüm 1](part-1.md#includeansekaisitesecretshpp-and-srcsitesecretscpp--sırlar-veritabanında-kilitli) |
+| `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | `site_settings` sırlarının, `network_members.secret` ve admin doğrulayıcı sırlarının AES-256-GCM ile kilitlenmesi (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`) | [bölüm 1](part-1.md#includeansekaisitesecretshpp-and-srcsitesecretscpp--sırlar-veritabanında-kilitli) |
 | `src/site/operations.cpp` | mağaza sürümleri, AWS maliyetleri, sunucu listesi | [bölüm 2](part-2.md#srcsiteoperationscpp--operations-sayfası-mağaza-sürümleri-aws-maliyetleri-sunucular) |
 | `src/site/plan_requests.cpp` | hesaplar yöneticiden plan ister | [bölüm 2](part-2.md#srcsiteplan_requestscpp--hesaplar-yöneticiden-plan-ister) |
 | `src/site/pre_registrations.cpp` | kayıt bekleme listesi | [bölüm 2](part-2.md#srcsitepre_registrationscpp--bekleme-listesi) |

@@ -149,7 +149,7 @@ Hesap sayfası rotaları.
 - `admin_path`: yönetim tarafının gizli yolu.
 - `content` ("{}"): ana sayfa içeriğinin JSON'u.
 - `role` ("main"): "main" ya da "node". Bir node'da site yoktur.
-- `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`: bu sunucunun ağ kimliği. `network_secret` veritabanında kilitlidir (`enc1:`).
+- `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`: bu sunucunun ağ kimliği. `network_secret` ve `gossip_key` veritabanında kilitlidir (`enc1:`).
 - `ticket_public`, `ticket_private` (özel olan yalnızca main'de): imzalı biletler için anahtarlar. `ticket_private` kilitlidir (`enc1:`).
 - `certificate`: main tarafından imzalanmış JSON.
 - `member_secret`: yalnızca node'da; main'e kim olduğunu kanıtlar. Kilitlidir (`enc1:`).
@@ -451,9 +451,9 @@ Stop istenince biten `condition_variable_any::wait_for(lock, stop, 5 s, ...)` il
 Beş rotayı kaydeder.
 ### `include/ansekai/site/secrets.hpp` ve `src/site/secrets.cpp` — sırlar veritabanında kilitli
 
-`site_settings` sırları veritabanında yalnızca kilitli tutulur: AES-256-GCM ile, bu sunucudaki bir dosyada duran anahtarla. Tek başına veritabanı kopyası bir şey söylemez. Her şey `ansekai::site::secrets` isim alanındadır.
+`site_settings` sırları, main'in node'ları için tuttuğu sırlar ve adminlerin doğrulayıcı sırları veritabanında yalnızca kilitli tutulur: AES-256-GCM ile, bu sunucudaki bir dosyada duran anahtarla. Tek başına veritabanı kopyası bir şey söylemez. Her şey `ansekai::site::secrets` isim alanındadır.
 
-Kilitli değerler: `network_secret`, `ticket_private`, `member_secret`, `member_private` ve `alerts` JSON'unun içindeki `telegramToken` ile `discordWebhook`. Kilitli değer `enc1:` ve ardından `auth::encrypt_text`'in yaptığı hex metindir (nonce başta gelir). Kilitten önceki düz değer olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir.
+Kilitli değerler: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` (`kColumns` sütunları), `alerts` JSON'unun içindeki `telegramToken` ile `discordWebhook`, `network_members` içindeki `secret` (main'de, node başına bir tane) ve `users` içindeki `totp_secret` ile `totp_pending`. Kilitli değer `enc1:` ve ardından `auth::encrypt_text`'in yaptığı hex metindir (nonce başta gelir). Kilitten önceki düz değer olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir.
 
 #### `configure(key_path)`
 Anahtar dosyasını okur: 64 hex harf. Dosya yoksa ve yol boş değilse bir tane yapar (32 rastgele bayt hex olarak, `O_CREAT | O_EXCL`, mod 0640), böylece kilitten önceki bir sunucunun ilk başlangıcı sorunsuz çalışır; yazma başarısız olursa dosya yeniden silinir. Hâlâ geçerli anahtar yoksa (yanlış uzunluk, dosyaya izin vermeyen klasör) `no secret key in <path>: ...` loglar ve sunucu sırlarını düz metin tutar. Anahtar bellekte bir mutex altında durur. `main.cpp` bunu `config.secret_key_path` ile çağırır (env `ANSEKAI_SECRET_KEY_FILE`, varsayılan `/etc/ansekai/secret.key`).
@@ -468,11 +468,11 @@ Boş değer, zaten `enc1:` ile başlayan değer veya hiç anahtar yoksa: değer 
 `alerts` JSON metnini alır, `telegramToken` ve `discordWebhook` string alanlarını (`kAlertSecrets`) kilitler veya açar ve JSON'u geri verir. JSON nesnesi olmayan metin değişmeden döner.
 
 #### `seal_stored(database)`
-Önce kilitli her sütunu dener: dosyadaki anahtarın açamadığı biri hata fırlatır (`"<column> of site_settings is locked with another key ..."`), böylece başlangıç başarısız olur. Bu olmasa açılamayan bir `ticket_private` veya `member_private` boş okunur ve `network::start` üstüne yeni bir çift yapar, eski anahtar kalıcı olarak kaybolurdu. Sonra anahtar yoksa durur. Anahtar varsa hâlâ düz ve boş olmayan `network_secret`, `ticket_private`, `member_secret` ve `member_private` değerlerini kilitler (`seal_column`), kilitleme `alerts` içeriğini değiştirdiyse onu geri yazar. `main.cpp` bunu `configure`'dan hemen sonra, `site::load`'dan önce çağırır.
+Önce kilitli her sütunu dener: dosyadaki anahtarın açamadığı biri hata fırlatır (`"<column> of site_settings is locked with another key ..."`), böylece başlangıç başarısız olur. Bu olmasa açılamayan bir `ticket_private` veya `member_private` boş okunur ve `network::start` üstüne yeni bir çift yapar, eski anahtar kalıcı olarak kaybolurdu. Bu kontrol yalnız `site_settings` içindeki beş `kColumns` sütununa bakar. Sonra anahtar yoksa durur. Anahtar varsa hâlâ düz ve boş olmayan `network_secret`, `gossip_key`, `ticket_private`, `member_secret` ve `member_private` değerlerini (`seal_column`), `enc1:` ile başlamayan boş olmayan her `network_members.secret` değerini, NULL olmayan ve `enc1:` ile başlamayan her `users.totp_secret` ve `users.totp_pending` değerini kilitler, kilitleme `alerts` içeriğini değiştirdiyse onu geri yazar. `main.cpp` bunu `configure`'dan hemen sonra, `site::load`'dan önce çağırır.
 
-Kim neyi çağırır: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` `seal_alerts` ile yazar), `notify.cpp` (bot token'ını `open_alerts` ile okur), `network.cpp` (ağ sırrı, bilet anahtarı, üye anahtarı ve üye sırrının her yazımı `seal` kullanır).
+Kim neyi çağırır: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` `seal_alerts` ile yazar), `notify.cpp` (bot token'ını `open_alerts` ile okur), `network.cpp` (ağ sırrı, gossip anahtarı, bilet anahtarı, üye anahtarı ve üye sırrının her yazımı `seal` kullanır, `join` içinde node sırrının `network_members`'a INSERT'ü de; katılımdaki isim kontrolü ve `/api/network/key` işleyicisi bu sırrı `proof_of`'tan önce `open` ile açar), `auth/second_factor.cpp` (`admin_start` `totp_pending`'i `seal` ile yazar, `check` sırrı `right_step`'ten önce açar; onaylama `totp_pending`'i SQL içinde `totp_secret`'a kopyalar, böylece kilitli kalır).
 
-Yedek: anahtar dosyası veritabanıyla birlikte yedeklenmelidir. Başka sunucuya kopyalanan veritabanı orada aynı anahtar dosyasını ister, yoksa sırlar boş metin olarak açılır. Dosyayı `deploy/install.sh` yapar (deploy rehberine bak).
+Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir. Başka sunucuya kopyalanan veritabanı orada aynı anahtar dosyasını ister, yoksa sırlar boş metin olarak açılır. Dosyayı `deploy/install.sh` yapar (deploy rehberine bak).
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -522,7 +522,7 @@ Yedek: anahtar dosyası veritabanıyla birlikte yedeklenmelidir. Başka sunucuya
 - `send`, kanal başına 10 sn'ye kadar bekler. Asla bir istek iş parçacığından çağırmayın; yalnızca kuyruğa koyan `raise` ya da `tell` kullanın.
 - `once = true` ile `notify::tell`, olayı göndermeden önce söylenmiş olarak işaretler; başarısız bir gönderim yeniden denenmez. Koşul bittiğinde `clear` çağırmalısınız, yoksa kullanıcı bunu bir daha asla duymaz.
 - `notify::tell` beş olay sabitinden birini almalıdır; bilinmeyen bir adın `settings_of(...)[event]` değeri null'dır (yukarıdaki belirsiz notuna bakın).
-- `settings.alerts` JSON'u Telegram token'ını ve Discord webhook'unu taşır; veritabanında kilitlidir (`enc1:`), `site::load` açar, yani `settings()` bellekte düz metin tutar. `admin_view` bunları gizler, tam ayarları asla bir cevaba koyma. `network_secret`, `ticket_private`, `member_secret`, `member_private` veya `alerts` yazan her yeni kod değeri önce `secrets::seal` ya da `seal_alerts` ile kilitlemelidir.
+- `settings.alerts` JSON'u Telegram token'ını ve Discord webhook'unu taşır; veritabanında kilitlidir (`enc1:`), `site::load` açar, yani `settings()` bellekte düz metin tutar. `admin_view` bunları gizler, tam ayarları asla bir cevaba koyma. `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `alerts`, `network_members.secret`, `users.totp_secret` veya `users.totp_pending` yazan her yeni kod değeri önce `secrets::seal` ya da `seal_alerts` ile kilitlemelidir.
 - İşaretçi dosya depolama klasöründe durur; depolama yolu değişirse bir çökme bir kez fark edilmez, yeni yolda temiz bir çalışma ise sorun değildir.
 - İstemciden gelen `docs` id'leri PostgreSQL'e ulaşmadan önce `is_uuid` kontrolünden geçmelidir, yoksa kötü bir çevirme 500 fırlatır.
 - `docs` slug değişimi herkese açık bağlantıları bozar; burada doküman sitesinin yönlendirmesi yoktur.

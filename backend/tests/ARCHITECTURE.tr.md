@@ -411,7 +411,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 ### `e2e/security.py`
 
-- `test_second_factor`: Yöneticinin ikinci adımını (TOTP artı kurtarma kodları) kanıtlar. İç `admin_call(route, body)` `/api/admin/second-factor<route>` adresini `X-Ansekai-Admin: <path>` başlığıyla çağırır.
+- `test_second_factor`: Yöneticinin ikinci adımını (TOTP artı kurtarma kodları) ve `users.totp_secret`'ın kilitli (`enc1:`) saklandığını kanıtlar. İç `admin_call(route, body)` `/api/admin/second-factor<route>` adresini `X-Ansekai-Admin: <path>` başlığıyla çağırır.
 - `test_account_steps`: Bir kimlik doğrulayıcı sırrı olan normal bir hesap için (`users.totp_secret` üzerinde doğrudan `main_sql` ile ayarlanmış): `/api/auth/forgot` ve `/api/auth/reset` ile parola sıfırlama bir ikinci faktör bileti döndürür ve oturum vermez; TOTP kodu onu tamamlar.
 - `test_email_move_ends_sessions`: Hesabın ikinci bir oturumu e-posta taşındıktan sonra çalışmayı bırakmalıdır (401), taşımayı yapan oturum ise devam eder.
 - `test_hash_fairness`: Parola özetleme (hashing) pahalıdır, bu yüzden onun için bir havuz vardır. 96 thread, `Flooded` oyununun anahtarıyla `/api/players/login` adresini doldurur.

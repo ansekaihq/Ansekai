@@ -61,8 +61,9 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 |---|---|---|
 | Kök anahtar (`root.key`, parola) | yalnız sahibin bilgisayarında | sürüm anahtarları listesini imzalar; onu tutan her sunucuya kod gönderebilir |
 | Sürüm anahtarı | main, `/etc/ansekai/release.key` | manifestleri imzalar |
-| Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members` (main), AES-256-GCM ile kilitli | üye çağrısı, katılım, sürüm indirme sahteciliği |
-| Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar; veritabanıyla birlikte yedekle |
+| Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members.secret` (main), AES-256-GCM ile kilitli | üye çağrısı, katılım, sürüm indirme sahteciliği |
+| Admin doğrulayıcı sırları | veritabanı `users.totp_secret`, `users.totp_pending`, AES-256-GCM ile kilitli | admin ikinci adımını geçmek |
+| Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
 | Ağ anahtarı (`ansekai-net:...`) | `site_settings`, env | ağa katılmak, sürüm indirmek |
 | Ana veritabanı (PostgreSQL) | main | hesaplar, oyunlar, oyuncular, fatura durumu |
 | Oyun API anahtarı | tasarım gereği açık | oyunu seçer; hiçbir şeyi kanıtlamaz |
@@ -86,7 +87,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ an
 | T | Siteler arası form gönderimi | her POST JSON içerik tipi ister; oturum çerezli ve yabancı `Origin`'li değiştiren metot 403 alır (`site::gate`) |
 | R | Kim ne yaptı | admin ve oyun olayları log ve uyarılara gider (`backend/src/logs`, `site/alerts.cpp`) |
 | I | Hesap sorgulama (enumeration) | alınmış ve boş e-posta için aynı cevap; olmayan hesap için sahte Argon2 kontrolü (`waste_password_check`) |
-| I | Veritabanındaki sırlar | ağ sırrı, bilet ve üye özel anahtarları, üye sırrı ve uyarı token'ları `site_settings` içinde bir dosyadaki anahtarla AES-256-GCM ile kilitlidir (`site/secrets.cpp`, `secret_key_path`), bu yüzden tek başına veritabanı kopyası hiçbirini göstermez; cevaplar sırlar için boolean gösterir; herkese açık ayarlar sır taşımaz (`site/ARCHITECTURE.md`) |
+| I | Veritabanındaki sırlar | `site_settings` içindeki ağ sırrı, gossip anahtarı, bilet ve üye özel anahtarları, üye sırrı ve uyarı token'ları, main'in `network_members.secret` içinde tuttuğu node sırları ve admin doğrulayıcı sırları (`users.totp_secret`, `users.totp_pending`) bir dosyadaki anahtarla AES-256-GCM ile kilitlidir (`site/secrets.cpp`, `secret_key_path`), bu yüzden tek başına veritabanı kopyası hiçbirini göstermez; kilitten önceki düz bir değer sonraki açılışta kilitlenir (`seal_stored`); cevaplar sırlar için boolean gösterir; herkese açık ayarlar sır taşımaz (`site/ARCHITECTURE.md`) |
 | D | Giriş kaba kuvveti | posta kodu başına 5 deneme; e-posta ve amaç başına 15 dakikada 5 kod; giriş sınırlayıcı adres başına 10, toplam 50 / 15 dk; ikinci adım bilet başına 5 deneme, 15 dakikada 10 hata (`auth/ARCHITECTURE.md`) |
 | D | Site route'larına istek seli | IP başına `site_limit` 3000/dk ve `kAuthPaths` üzerinde daha sıkı `auth_limit` 30/dk (`site/site.cpp` `limited`); her sunucuda adres başına nft guard (`deploy/guard/guard.nft.template`) |
 | D | Argon2 CPU/bellek tüketimi | 64 MiB, 3 tur, slot havuzu `clamp(çekirdek/2,1,4)`, oyunlar arası adil pay, slot için 1 sn bekleme (`auth/crypto.cpp`) |

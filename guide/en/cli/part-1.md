@@ -32,7 +32,7 @@ The key comes only from the environment variable `ANSEKAI_DEPLOY_KEY`, never fro
 
 ### `bin/ansekai.mjs` — the executable entry
 
-A 4-line script with a `node` shebang (this is the `bin` of `package.json`). It imports `main` from `../src/cli.mjs` and sets `process.exitCode` to what `main` returns, passing `process.argv.slice(2)` and an `io` object: `env` (process.env), `cwd`, `out` (stdout), `err` (stderr). Using `exitCode` instead of `process.exit` lets pending output flush. It uses top-level `await`. Note `io.fetch` is not passed here, so `Api` falls back to `globalThis.fetch`.
+A short script with a `node` shebang (this is the `bin` of `package.json`). It imports `main` from `../src/cli.mjs` and sets `process.exitCode` to what `main` returns, passing `process.argv.slice(2)` and an `io` object: `env` (process.env), `cwd`, `out` (stdout), `err` (stderr). Using `exitCode` instead of `process.exit` lets pending output flush. It uses top-level `await`. Note `io.fetch` is not passed here, so `Api` falls back to `globalThis.fetch`.
 
 ### `src/api.mjs` — HTTP client with the deploy key
 

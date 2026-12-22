@@ -74,7 +74,7 @@ Elle bir `Request` kurar: `theme=dark; ansekai_session=abc; other=1` değerli bi
 Geçici bir `ansekai_env_test` dosyası yazar: bir yorum, düz bir `KEY=value`, boşluklu ve tırnaklı bir `KEY = "two words"`, `=` içermeyen bir satır ("broken line") ve süreçte de tanımlı olan bir anahtar. `load_env_file` çağrılır. Kanıtlar: değerler okunur, tırnaklar ve boşluklar atılır, bozuk satırlar atlanır ve süreç ortamında zaten var olan bir değişkenin üzerine yazılmaz (`ANSEKAI_TEST_C` `from process` olarak kalır, yani gerçek ortam `.env` dosyasını yener). Yan etkiler: geçerli klasörde bir dosya oluşturur ve siler, ortam değişkenleri ayarlar.
 
 #### `secrets_lock_and_open()`
-`ansekai::auth::encrypt_text` ve `decrypt_text` fonksiyonlarını sınar; bunlar `site_settings` sırlarının kilitlenmesinin altındaki AES-256-GCM kısmıdır. Rastgele 64 harflik bir anahtarla: `ticket private key` metninin kilitli hali `ticket` kelimesini içermez; açınca metin geri gelir; aynı metni yeniden kilitlemek farklı bir cevap verir (yeni nonce); başka bir anahtar hiçbir şey açmaz; bir harfi değiştirilmiş kilitli metin hiçbir şey açmaz (etiket tutmaz); kısa bir metin (`abcd`) hiçbir şey açmaz; boş metin boş olarak kilitlenir ve açılır. Veritabanı ve sunucu yok, bu yüzden `site::secrets`'in kendisini sınamaz (onu e2e takımındaki `test_secrets_locked` sınar).
+`ansekai::auth::encrypt_text` ve `decrypt_text` fonksiyonlarını sınar; bunlar veritabanındaki sırların kilitlenmesinin altındaki AES-256-GCM kısmıdır. Rastgele 64 harflik bir anahtarla: `ticket private key` metninin kilitli hali `ticket` kelimesini içermez; açınca metin geri gelir; aynı metni yeniden kilitlemek farklı bir cevap verir (yeni nonce); başka bir anahtar hiçbir şey açmaz; bir harfi değiştirilmiş kilitli metin hiçbir şey açmaz (etiket tutmaz); kısa bir metin (`abcd`) hiçbir şey açmaz; boş metin boş olarak kilitlenir ve açılır. Veritabanı ve sunucu yok, bu yüzden `site::secrets`'in kendisini sınamaz (onu e2e takımındaki `test_secrets_locked` sınar).
 
 #### `main()`
 Sekiz testi sırayla çağırır ve `ok` yazar. Herhangi bir başarısızlık süreci abort eder, böylece ctest bunu bir çökme olarak görür.
@@ -397,7 +397,7 @@ Bir `UdpLink` yapar ve soketini, sunucuya bağlanmadan önce verilen yerel kayna
 | `E2E_ONLY` | env | Bir testi adıyla seçer |
 | `ANSEKAI_STATUS_MINUTE` | 1 | Durum testlerde her saniye sayar |
 | `ANSEKAI_ADMIN_SECOND_STEP` | false | Test admini ikinci adımsız girer |
-| `ANSEKAI_SECRET_KEY_FILE` | geçici klasördeki dosya | Testlerde `site_settings` sırlarını kilitleyen anahtar |
+| `ANSEKAI_SECRET_KEY_FILE` | geçici klasördeki dosya | Testlerde veritabanındaki sırları kilitleyen anahtar |
 | `ANSEKAI_GUEST_SWEEP` | 1 | Boştaki misafirler her tick'te kaldırılır |
 | `ANSEKAI_CACHE_MEMORY` | 3 (MB) | Testler doldurabilsin diye küçük cache |
 | `ANSEKAI_ALERTS_EVERY` | 2 | Uyarı döngüsü periyodu, saniye |

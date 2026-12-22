@@ -9,7 +9,7 @@ Küçük bir Node programıdır (Node 20+, ES modülleri, bağımlılık yok). B
 ## Parçalar ve nasıl konuşurlar
 
 ```
-bin/ansekai.mjs   4 satır: main(argv, {env, cwd, out, err}) -> process.exitCode
+bin/ansekai.mjs   main(argv, {env, cwd, out, err}) -> process.exitCode
       |
       v
 src/cli.mjs       parse, güvenlik yardımcıları, komutlar (init status push pull whoami), explain, main

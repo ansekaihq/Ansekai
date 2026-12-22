@@ -174,7 +174,7 @@ Called for forwarded panel requests (and by worlds). Only non-GET requests to `/
 
 ### `src/auth/second_factor.cpp` — TOTP second step for the admin
 
-Implements RFC 6238 TOTP (6 digits, 30 second step, HMAC-SHA1 through OpenSSL `EVP_Q_mac`) and 10 recovery codes. Only the admin side can turn it on. At the password sign in (`login`) the second step is asked only for the admin or an account without email; `reset_password` and `google_callback` ask it for any account that has `totp_secret`. Database columns used: `users.totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`; tables `second_factor_tickets` and `recovery_codes`.
+Implements RFC 6238 TOTP (6 digits, 30 second step, HMAC-SHA1 through OpenSSL `EVP_Q_mac`) and 10 recovery codes. Only the admin side can turn it on. At the password sign in (`login`) the second step is asked only for the admin or an account without email; `reset_password` and `google_callback` ask it for any account that has `totp_secret`. Database columns used: `users.totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`; tables `second_factor_tickets` and `recovery_codes`. `totp_secret` and `totp_pending` are kept locked with AES-256-GCM (`site::secrets`, values start with `enc1:`).
 
 #### Constants
 `kStepSeconds` 30; `kTicketMinutes` 5 (ticket life); `kTicketTries` 5 (tries per ticket); `kMaxFails` 10 and `kFailWindowMinutes` 15 (wrong codes per account before it waits); `kRecoveryCodes` 10; `kSessionCookie` (duplicate of the one in routes.cpp, needed to keep the current session when others are closed); `kBase32` the RFC 4648 alphabet.
@@ -204,7 +204,7 @@ Tries steps now-1, now, now+1 (clock drift) and accepts only a step greater than
 One SQL update: increments `second_factor_fails` inside the 15 minute window, or restarts the count at 1. When the count hits exactly 10 it sends an admin alert (`site::alerts::tell`): someone knows the password.
 
 #### `check(database, user_id, typed, secret_column = "totp_secret")`
-Loads the secret (column name is a trusted constant, "totp_secret" or "totp_pending"), last step and the locked flag. No secret gives Wrong; 10 or more fails in the window gives Locked. A 6 character code is tried as TOTP; the last step is moved with a conditional `UPDATE ... WHERE totp_last_step < $2` so two parallel requests with the same code cannot both win. A 10 character code is a recovery code (only for the real secret column, not the pending one): its hash is marked used with `used_at IS NULL` condition. Success resets the fail counter. Anything else calls `count_fail` and returns Wrong.
+Loads the secret (column name is a trusted constant, "totp_secret" or "totp_pending"), last step and the locked flag. No secret gives Wrong; 10 or more fails in the window gives Locked. A 6 character code is tried as TOTP: the secret is opened with `site::secrets::open` and given to `right_step`; the last step is moved with a conditional `UPDATE ... WHERE totp_last_step < $2` so two parallel requests with the same code cannot both win. A 10 character code is a recovery code (only for the real secret column, not the pending one): its hash is marked used with `used_at IS NULL` condition. Success resets the fail counter. Anything else calls `count_fail` and returns Wrong.
 
 #### `new_recovery_codes(database, user_id)`
 Deletes old codes, makes 10 random 10-char codes, stores only the SHA-256 hash of each, and returns them as `xxxxx-xxxxx` strings (the only time the user sees them).
@@ -225,10 +225,10 @@ Needs JSON and a string `ticket`. One SQL statement increments `attempts` for a 
 `site::admin_before_second_step(request)` gives the admin or the route answers 404 (the admin side is hidden). Returns `state_of`. It is not `admin_of`: an admin without a second step must be able to reach these routes to set one up, because `admin_of` answers 404 for that admin.
 
 #### `admin_start(request)` — POST /api/admin/second-factor/start
-404 if not admin; 409 `already_enabled`; 409 `password_required` if the admin has no password; then `check_password` with the typed `password` (a stolen session must not be able to enable it). Makes a 20 byte secret, stores it in `totp_pending`, and returns `{secret, uri}` where `uri` is an `otpauth://totp/...` link (the label is the username or email, the issuer is "Ansekai" plus the node name when set; the `escape` lambda percent-encodes anything except letters, digits, `-._`).
+404 if not admin; 409 `already_enabled`; 409 `password_required` if the admin has no password; then `check_password` with the typed `password` (a stolen session must not be able to enable it). Makes a 20 byte secret, stores it in `totp_pending` locked with `site::secrets::seal`, and returns the plain secret as `{secret, uri}` where `uri` is an `otpauth://totp/...` link (the label is the username or email, the issuer is "Ansekai" plus the node name when set; the `escape` lambda percent-encodes anything except letters, digits, `-._`).
 
 #### `admin_confirm(request)` — POST /api/admin/second-factor/confirm
-Checks a code against `totp_pending`. If right: moves pending to `totp_secret`, deletes every other session of the admin, makes recovery codes and returns the state plus `recoveryCodes`. Sends an alert that it was turned on.
+Checks a code against `totp_pending`. If right: moves pending to `totp_secret` (in SQL, so it stays locked), deletes every other session of the admin, makes recovery codes and returns the state plus `recoveryCodes`. Sends an alert that it was turned on.
 
 #### `admin_change(request, disable)` — disable and recovery routes
 Needs a right code from the active secret. `disable` true: clears the secret and pending, deletes recovery codes, sends an alert, returns the state. False: makes new recovery codes and returns them.

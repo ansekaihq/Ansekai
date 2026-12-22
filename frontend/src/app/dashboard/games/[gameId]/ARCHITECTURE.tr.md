@@ -100,7 +100,7 @@ Aynı modülü iki tarayıcı sekmesinde kaydederseniz biri ötekinin üstüne y
 - Kumi her değişimde tüm grafı yeniden derler; graf JSON'u değişmediyse `onChange` atlanır. Büyük graflar tarayıcıda CPU harcar (ölçülmüş sayı yok).
 - `AccessRules` 200 kuralda, `ModuleLimitsEditor` 10 kuralda durur.
 - `completions.ts` her tuşta tüm metni regex ile tarar (`namesIn`).
-- `game.module.css` yaklaşık 4200, `kumi.module.css` yaklaşık 600 satırdır; ikisi de onları import eden sayfalarla yüklenir.
+- `game.module.css` ve `kumi.module.css` büyüktür; ikisi de onları import eden sayfalarla yüklenir.
 
 ## Testler
 

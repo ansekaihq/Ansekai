@@ -73,6 +73,6 @@ Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 164". `backend/migr
 3. [Bölüm 1 "Baştan sona nasıl çalışır"](part-1.md#baştan-sona-nasıl-çalışır) ve ["Dikkat edilecekler"](part-1.md#dikkat-edilecekler).
 4. Bölüm 1 "Dosyalar" içinde `001` ile `041` (çekirdek tablolar: hesaplar, oyunlar, modüller, plugin'ler, room'lar).
 5. Bölüm 2 "Dosyalar", en yeni özellikler için (Content, world'ler, faturalama düzeltmeleri).
-6. Gerçek `backend/src/db/migrations.cpp` dosyasını oku; yaklaşık 80 satır.
+6. Gerçek `backend/src/db/migrations.cpp` dosyasını oku; kısadır.
 
 İngilizce sürüm: [../../en/backend-migrations/README.md](../../en/backend-migrations/README.md)

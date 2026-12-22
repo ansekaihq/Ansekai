@@ -4,7 +4,7 @@ Words first. **Ansekai** is the game backend. **Tsunagi** is the io_uring networ
 
 WebTransport is HTTP/3 on QUIC on UDP. This module lets browsers get a reliable stream plus lossy datagrams, and lets members call each other over QUIC. Detailed per-function notes: [guide/en/backend-webtransport/part-1.md](../../../guide/en/backend-webtransport/part-1.md). Index: [guide/en/backend-webtransport/README.md](../../../guide/en/backend-webtransport/README.md). Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
 
-Files: [../../include/ansekai/webtransport/server.hpp](../../include/ansekai/webtransport/server.hpp) (public face, 68 lines) and [server.cpp](server.cpp) (everything else).
+Files: [../../include/ansekai/webtransport/server.hpp](../../include/ansekai/webtransport/server.hpp) (public face) and [server.cpp](server.cpp) (everything else).
 
 ## 1. The parts and how they talk
 

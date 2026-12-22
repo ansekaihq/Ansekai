@@ -32,7 +32,7 @@ Anahtar yalnızca `ANSEKAI_DEPLOY_KEY` ortam değişkeninden gelir, hiçbir zama
 
 ### `bin/ansekai.mjs` — çalıştırılabilir giriş noktası
 
-`node` shebang'li 4 satırlık bir betiktir (`package.json`'daki `bin` budur). `main`'i `../src/cli.mjs` içinden içe aktarır ve `process.exitCode` değerini `main`'in döndürdüğü değere ayarlar; ona `process.argv.slice(2)` ve bir `io` nesnesi verir: `env` (process.env), `cwd`, `out` (stdout), `err` (stderr). `process.exit` yerine `exitCode` kullanmak bekleyen çıktının boşaltılmasını (flush) sağlar. Üst düzey (top-level) `await` kullanır. Not: `io.fetch` burada geçirilmez, bu yüzden `Api` `globalThis.fetch`'e geri döner.
+`node` shebang'li kısa bir betiktir (`package.json`'daki `bin` budur). `main`'i `../src/cli.mjs` içinden içe aktarır ve `process.exitCode` değerini `main`'in döndürdüğü değere ayarlar; ona `process.argv.slice(2)` ve bir `io` nesnesi verir: `env` (process.env), `cwd`, `out` (stdout), `err` (stderr). `process.exit` yerine `exitCode` kullanmak bekleyen çıktının boşaltılmasını (flush) sağlar. Üst düzey (top-level) `await` kullanır. Not: `io.fetch` burada geçirilmez, bu yüzden `Api` `globalThis.fetch`'e geri döner.
 
 ### `src/api.mjs` — deploy key'li HTTP istemcisi
 

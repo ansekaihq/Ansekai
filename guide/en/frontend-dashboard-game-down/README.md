@@ -32,6 +32,6 @@ Architecture: [ARCHITECTURE.md](../../../frontend/src/app/dashboard/games/[gameI
 ## Reading order
 
 1. [part-1.md](part-1.md), the section "How it works from start to finish".
-2. `page.tsx` (about 50 lines).
+2. `page.tsx`.
 3. `getGame` and `getGames` in `frontend/src/lib/auth.ts`.
 4. [ARCHITECTURE.md](../../../frontend/src/app/dashboard/games/[gameId]/down/ARCHITECTURE.md).

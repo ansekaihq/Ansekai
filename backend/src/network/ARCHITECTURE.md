@@ -117,8 +117,8 @@ rollouts::step every rollout_check_seconds
 
 | State | Where | Notes |
 |---|---|---|
-| Network id, secret, gossip key, role, name, region, ticket keys, own certificate, member secret and key pair, `peer_transport` | database table `site_settings` (one row), cached by `site::load` | changed inside a `Transaction`, then `site::load` |
-| Members, their certificates, member secrets and keys | table `network_members` | the main writes it in `join`; nodes copy it in `store_join` |
+| Network id, secret, gossip key, role, name, region, ticket keys, own certificate, member secret and key pair, `peer_transport` | database table `site_settings` (one row), cached by `site::load` | changed inside a `Transaction`, then `site::load`; the network secret, gossip key, ticket and member private keys and member secret are written locked with `site::secrets::seal` (AES-256-GCM, `site/ARCHITECTURE.md`) and `site::load` opens them |
+| Members, their certificates, member secrets and keys | table `network_members` | the main writes it in `join`, the secret locked with `seal`, and opens it with `secrets::open` before it checks a proof (join name check, `/api/network/key`); nodes copy the members in `store_join` without secrets |
 | Removed names | table `network_removed` | a removed name is never admitted again |
 | Home of a game, pending/ready, `home_stopped`, `purged` | table `games` | `place`, `open_remote`, `sweep_pending`, `stop_remote` |
 | Account copy on a node, delivered revision | `users` (node) and `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user` |

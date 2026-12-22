@@ -6,7 +6,7 @@
 
 Bu modül sunucuya ulaşmanın bir yolu daha ekler: **WebTransport**. WebTransport = HTTP/3, HTTP/3 QUIC üstünde, QUIC de UDP üstünde çalışır. Tarayıcı bunu kullanabilir. Böylece tarayıcı oyunu, yerel (native) oyunun TCP + UDP ile aldığını alır: güvenilir bir akış (stream) ve kaybolabilen datagramlar.
 
-Modül iki dosyadır: küçük bir genel başlık (`server.hpp`) ve büyük bir gerçekleme (`server.cpp`, yaklaşık 2380 satır). **ngtcp2** (QUIC), **nghttp3** (HTTP/3) ve **OpenSSL** (TLS 1.3) kullanır.
+Modül iki dosyadır: küçük bir genel başlık (`server.hpp`) ve büyük bir gerçekleme (`server.cpp`). **ngtcp2** (QUIC), **nghttp3** (HTTP/3) ve **OpenSSL** (TLS 1.3) kullanır.
 
 Aynı `Server` sınıfı üç iş yapar:
 

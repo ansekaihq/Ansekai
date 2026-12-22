@@ -199,7 +199,7 @@ Human size. Uses thousands so a megabyte matches the plan page. A value at or ab
 
 ### `Ansekai/frontend/src/lib/i18n.ts` — texts of the site in English and Turkish
 
-A 1700-line data file. It holds every text outside the landing page for the two languages. The landing page texts live elsewhere (`landing.ts`).
+A large data file. It holds every text outside the landing page for the two languages. The landing page texts live elsewhere (`landing.ts`).
 
 #### `type Language`
 `"en" | "tr"`.

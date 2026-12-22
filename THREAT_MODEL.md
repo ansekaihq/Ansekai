@@ -61,8 +61,9 @@ Contents:
 |---|---|---|
 | Root key (`root.key`, passphrase) | owner's computer only | signs the list of release keys; whoever holds it can get code onto every server |
 | Release key | main, `/etc/ansekai/release.key` | signs manifests |
-| Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members` (main), locked with AES-256-GCM | forge member calls, join, read releases |
-| Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database; back it up with the database |
+| Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members.secret` (main), locked with AES-256-GCM | forge member calls, join, read releases |
+| Admin authenticator secrets | database `users.totp_secret`, `users.totp_pending`, locked with AES-256-GCM | pass the admin second step |
+| Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database; back it up apart from the database backups, a backup that leaks with its key gives both |
 | Network key (`ansekai-net:...`) | `site_settings`, env | join the network, download releases |
 | Master database (PostgreSQL) | main | accounts, games, players, billing state |
 | Game API key | public by design | picks a game; proves nothing |
@@ -86,7 +87,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 | T | Cross-site form posts | every POST needs a JSON content type; foreign `Origin` with a session cookie on a changing method gives 403 (`site::gate`) |
 | R | Who did what | admin and game events go to logs and alerts (`backend/src/logs`, `site/alerts.cpp`) |
 | I | Account enumeration | same answer for taken and free e-mail; fake Argon2 check for missing accounts (`waste_password_check`) |
-| I | Secrets in the database | the network secret, ticket and member private keys, member secret and the alert tokens are locked in `site_settings` with AES-256-GCM under a key in a file (`site/secrets.cpp`, `secret_key_path`), so a copy of the database alone shows none; responses show booleans for secrets; settings for the public never carry them (`site/ARCHITECTURE.md`) |
+| I | Secrets in the database | the network secret, gossip key, ticket and member private keys, member secret and the alert tokens in `site_settings`, the node secrets the main keeps in `network_members.secret` and the admin authenticator secrets (`users.totp_secret`, `users.totp_pending`) are locked with AES-256-GCM under a key in a file (`site/secrets.cpp`, `secret_key_path`), so a copy of the database alone shows none; a plain value from before the lock is locked at the next start (`seal_stored`); responses show booleans for secrets; settings for the public never carry them (`site/ARCHITECTURE.md`) |
 | D | Login brute force | 5 tries per mail code; 5 codes per e-mail and purpose in 15 min; login limiter 10 per address and 50 total in 15 min; second step 5 tries per ticket, 10 fails per 15 min (`auth/ARCHITECTURE.md`) |
 | D | Request flood on site routes | per-IP `site_limit` 3000/min and stricter `auth_limit` 30/min on `kAuthPaths` (`site/site.cpp` `limited`); nft guard per address on every server (`deploy/guard/guard.nft.template`) |
 | D | Argon2 CPU/memory exhaustion | 64 MiB, 3 iterations, slot pool `clamp(cores/2,1,4)`, fair share between games, 1 s wait for a slot (`auth/crypto.cpp`) |

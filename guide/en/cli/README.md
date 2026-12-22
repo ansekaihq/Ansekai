@@ -40,7 +40,7 @@ The login is a **deploy key**, a secret made on the Settings page of the game on
 
 | File | What it holds | Details |
 | --- | --- | --- |
-| `bin/ansekai.mjs` | The executable entry, 4 lines, calls `main` and sets the exit code | [part-1](part-1.md#binansekaimjs--the-executable-entry) |
+| `bin/ansekai.mjs` | The executable entry, calls `main` and sets the exit code | [part-1](part-1.md#binansekaimjs--the-executable-entry) |
 | `src/api.mjs` | `ApiError` and `Api`: HTTP client with the key, JSON in and out | [part-1](part-1.md#srcapimjs--http-client-with-the-deploy-key) |
 | `src/kinds.mjs` | `kinds` and `kindNames`: the table of routes and settings for plugins, rooms, loops | [part-1](part-1.md#srckindsmjs--the-three-kinds-of-server-code-and-their-routes) |
 | `src/config.mjs` | `readConfig`, `entriesOf`, `writeConfig`, `insideRepository`: reading and checking `ansekai.json` | [part-1](part-1.md#srcconfigmjs--reading-and-checking-ansekaijson) |

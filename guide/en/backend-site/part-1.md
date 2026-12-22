@@ -149,7 +149,7 @@ A copy of the row of `site_settings`, kept in memory so a request never waits fo
 - `admin_path`: the hidden path of the admin side.
 - `content` ("{}"): JSON of the landing content.
 - `role` ("main"): "main" or "node". A node has no site.
-- `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`: network identity of this server. `network_secret` is locked in the database (`enc1:`).
+- `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`: network identity of this server. `network_secret` and `gossip_key` are locked in the database (`enc1:`).
 - `ticket_public`, `ticket_private` (only the main has the private one): keys for signed tickets. `ticket_private` is locked (`enc1:`).
 - `certificate`: JSON signed by the main.
 - `member_secret`: only on a node; proves to the main who it is. Locked (`enc1:`).
@@ -451,9 +451,9 @@ Loop with `condition_variable_any::wait_for(lock, stop, 5 s, ...)` that ends whe
 Registers the five routes.
 ### `include/ansekai/site/secrets.hpp` and `src/site/secrets.cpp` — secrets locked in the database
 
-The secrets of `site_settings` are kept in the database only locked, with AES-256-GCM, under a key that lives in a file on this server. A copy of the database alone tells nothing. Everything is in the namespace `ansekai::site::secrets`.
+The secrets of `site_settings`, the secrets the main keeps for its nodes and the authenticator secrets of admins are kept in the database only locked, with AES-256-GCM, under a key that lives in a file on this server. A copy of the database alone tells nothing. Everything is in the namespace `ansekai::site::secrets`.
 
-Locked values: `network_secret`, `ticket_private`, `member_secret`, `member_private`, and `telegramToken` and `discordWebhook` inside the `alerts` JSON. A locked value is `enc1:` followed by the hex text that `auth::encrypt_text` makes (the nonce comes first). A plain value from before the lock is read as it is and is locked at the next start.
+Locked values: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` (the columns of `kColumns`), `telegramToken` and `discordWebhook` inside the `alerts` JSON, `secret` of `network_members` (on the main, one per node) and `totp_secret` and `totp_pending` of `users`. A locked value is `enc1:` followed by the hex text that `auth::encrypt_text` makes (the nonce comes first). A plain value from before the lock is read as it is and is locked at the next start.
 
 #### `configure(key_path)`
 Reads the key file: 64 hex letters. If the file is not there and the path is not empty, it makes one (32 random bytes as hex, `O_CREAT | O_EXCL`, mode 0640), so the first start of a server from before the lock just works; a failed write removes the file again. If there is still no valid key (wrong length, folder that does not allow the file), it logs `no secret key in <path>: ...` and the server keeps its secrets as plain text. The key is kept in memory under a mutex. `main.cpp` calls it with `config.secret_key_path` (env `ANSEKAI_SECRET_KEY_FILE`, default `/etc/ansekai/secret.key`).
@@ -468,11 +468,11 @@ A value that does not start with `enc1:` comes back as it is (a plain value from
 Take the JSON text of `alerts`, lock or open its string fields `telegramToken` and `discordWebhook` (`kAlertSecrets`) and give the JSON back. A text that is not a JSON object comes back unchanged.
 
 #### `seal_stored(database)`
-First it checks every locked column: one that the key in the file cannot open throws (`"<column> of site_settings is locked with another key ..."`), so the start fails. Without this an unopenable `ticket_private` or `member_private` would read as empty and `network::start` would make a new pair over it, which loses the old key for good. Then, without a key, it stops. With one it locks each of `network_secret`, `ticket_private`, `member_secret` and `member_private` that is still plain and not empty (`seal_column`), and writes `alerts` back if locking changed it. `main.cpp` calls it right after `configure`, before `site::load`.
+First it checks every locked column: one that the key in the file cannot open throws (`"<column> of site_settings is locked with another key ..."`), so the start fails. Without this an unopenable `ticket_private` or `member_private` would read as empty and `network::start` would make a new pair over it, which loses the old key for good. This check covers only the five `kColumns` of `site_settings`. Then, without a key, it stops. With one it locks each of `network_secret`, `gossip_key`, `ticket_private`, `member_secret` and `member_private` that is still plain and not empty (`seal_column`), every non-empty `network_members.secret` that does not start with `enc1:`, every `users.totp_secret` and `users.totp_pending` that is not NULL and does not start with `enc1:`, and writes `alerts` back if locking changed it. `main.cpp` calls it right after `configure`, before `site::load`.
 
-Who calls what: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` writes with `seal_alerts`), `notify.cpp` (reads the bot token through `open_alerts`), `network.cpp` (every write of the network secret, the ticket key, the member key and the member secret uses `seal`).
+Who calls what: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` writes with `seal_alerts`), `notify.cpp` (reads the bot token through `open_alerts`), `network.cpp` (every write of the network secret, the gossip key, the ticket key, the member key and the member secret uses `seal`, so does the INSERT of a node secret into `network_members` in `join`; the join name check and the `/api/network/key` handler `open` that secret before `proof_of`), `auth/second_factor.cpp` (`admin_start` writes `totp_pending` with `seal`, `check` opens the secret before `right_step`; confirming copies `totp_pending` into `totp_secret` in SQL, so it stays locked).
 
-Backup: the key file must be backed up together with the database. A database copied to another server needs the same key file there, otherwise the secrets open as empty text. `deploy/install.sh` makes the file (see the deploy guide).
+Backup: back the key file up apart from the database backups, a backup that leaks with its key gives both. A database copied to another server needs the same key file there, otherwise the secrets open as empty text. `deploy/install.sh` makes the file (see the deploy guide).
 
 ## Settings, constants and limits
 
@@ -522,7 +522,7 @@ Backup: the key file must be backed up together with the database. A database co
 - `send` blocks for up to 10 s per channel. Never call it from a request thread; use `raise` or `tell`, which only queue.
 - `notify::tell` with `once = true` marks the event as told before sending; a failed send is not retried. You must call `clear` when the condition ends or the user will never hear of it again.
 - `notify::tell` must get one of the five event constants; `settings_of(...)[event]` of an unknown name is null (see the unclear note above).
-- `settings.alerts` JSON holds the Telegram token and the Discord webhook; in the database they are locked (`enc1:`), `site::load` opens them, so `settings()` holds plain text in memory. `admin_view` hides them, never put the full settings in a response. Any new code that writes `network_secret`, `ticket_private`, `member_secret`, `member_private` or `alerts` must lock the value with `secrets::seal` or `seal_alerts` first.
+- `settings.alerts` JSON holds the Telegram token and the Discord webhook; in the database they are locked (`enc1:`), `site::load` opens them, so `settings()` holds plain text in memory. `admin_view` hides them, never put the full settings in a response. Any new code that writes `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `alerts`, `network_members.secret`, `users.totp_secret` or `users.totp_pending` must lock the value with `secrets::seal` or `seal_alerts` first.
 - The marker file lives in the storage folder; if the storage path changes, a crash is not noticed once, and a clean run on a new path is fine.
 - `docs` ids from the client must pass `is_uuid` before reaching PostgreSQL, otherwise a bad cast throws a 500.
 - `docs` slug change breaks public links; the docs site has no redirects here.

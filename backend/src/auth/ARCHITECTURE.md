@@ -35,7 +35,7 @@ The module answers "who is asking, and what may they do?". Headers are in `backe
 | `accounts.cpp` | `User`, create and find users, sessions, Google identity link | `Database`, `crypto` |
 | `codes.cpp` | one-time e-mail codes with tickets | `Database`, `crypto`, `mail` |
 | `google.cpp` | consent URL, code to profile | libcurl, OpenSSL |
-| `second_factor.cpp` | admin TOTP and recovery codes, second-step tickets | `Database`, `crypto`, `site` (admin, alerts) |
+| `second_factor.cpp` | admin TOTP and recovery codes, second-step tickets | `Database`, `crypto`, `site` (admin, alerts, secrets) |
 | `deploy_keys.cpp` | key CRUD, allow-list, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
 | `plans.cpp` | plan limits, global unlimited flag | nothing |
 | `routes.cpp` | HTTP handlers, limiter, `request_user`, `refuse_held` | all of the above, `site`, `oauth`, `limits`, `network::homes` |
@@ -114,7 +114,7 @@ change_email_code : (Google-only accounts: current-address code first) -> check_
 
 | State | Where | Notes |
 |---|---|---|
-| Accounts | Postgres `users` (columns include `password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision`) | Only on main. |
+| Accounts | Postgres `users` (columns include `password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision`) | Only on main. `totp_secret` and `totp_pending` are locked with `site::secrets` (AES-256-GCM): `admin_start` seals the pending secret, `check` opens it before `right_step`. |
 | Google link | Postgres `identities` (provider `google`) | Made in one transaction with the user row. |
 | Sessions | Postgres `sessions` (token hash, expiry 30 days) | Raw token only in the cookie. |
 | Known browsers | Postgres `login_devices` (hash, newest 10, max 180 days) | Softens the rate limit. |
@@ -173,7 +173,7 @@ What it checks:
 - `refuse_held`: a suspended account cannot change panel data; a locked game (over the plan's game limit) answers 423 except for delete.
 - Banned accounts: `session_user` returns nothing, so they are signed out everywhere.
 - Admins must have a second step: `site::admin_of` returns nothing for an admin without TOTP (404 on every admin route), so a new admin signs in, sets TOTP up through `/api/admin/second-factor/*` (these routes use `site::admin_before_second_step`) and only then gets the admin side. `config.admin_second_step` (default true) is switched off only by the tests.
-- `encrypt_text` and `decrypt_text` lock text with AES-256-GCM under a key of 64 hex letters (a fresh nonce each time, in front of the hex answer); a wrong key or a changed text gives nothing back. `site/secrets.cpp` uses them for the secrets of `site_settings`.
+- `encrypt_text` and `decrypt_text` lock text with AES-256-GCM under a key of 64 hex letters (a fresh nonce each time, in front of the hex answer); a wrong key or a changed text gives nothing back. `site/secrets.cpp` uses them for the secrets of `site_settings`, `network_members.secret` and the admin authenticator secrets (`users.totp_secret`, `users.totp_pending`).
 
 ## 7. Performance limits
 
@@ -189,7 +189,7 @@ What it checks:
 
 - `backend/tests/auth_test.cpp` (unit, target `auth_test`): `passwords_verify`, `same_password_gets_a_new_salt`, `broken_hashes_do_not_verify`, `tokens_are_unique_hex`, `emails_are_normalized` (the same file also tests cookies, queries and the env file of other modules). Also `secrets_lock_and_open`: `encrypt_text` hides the text, a fresh nonce each time, `decrypt_text` opens it, and a wrong key, a changed text and a short text open nothing.
 - `backend/tests/e2e/accounts.py` (a real server): `test_mails`, `test_accounts`, `test_codes`, `test_cors`, `test_sql_injection`, `test_google`, `test_order`, `test_profile`.
-- `backend/tests/e2e/security.py`: `test_second_factor`, `test_account_steps`, `test_email_move_ends_sessions`, `test_hash_fairness`, `test_account_limits`, `test_code_race`, `test_reset_spam`, `test_known_device` (and other protocol tests). `test_secrets_locked` is there too (the secrets of `site_settings` start with `enc1:`). The e2e server runs with `ANSEKAI_ADMIN_SECOND_STEP=false`; `test_second_factor` sets the step up by hand.
+- `backend/tests/e2e/security.py`: `test_second_factor`, `test_account_steps`, `test_email_move_ends_sessions`, `test_hash_fairness`, `test_account_limits`, `test_code_race`, `test_reset_spam`, `test_known_device` (and other protocol tests). `test_secrets_locked` is there too (the secrets of `site_settings` and `network_members` start with `enc1:`), and `test_second_factor` checks that `totp_secret` starts with `enc1:`. The e2e server runs with `ANSEKAI_ADMIN_SECOND_STEP=false`; `test_second_factor` sets the step up by hand.
 - `backend/tests/e2e/server_code.py`: `test_deploy_keys`.
 - `backend/tests/e2e/oauth.py`: `test_oauth`, `test_mcp` (use `request_user` through OAuth).
 - No fuzzer in `backend/tests/fuzz` targets this module (checked by the file list).

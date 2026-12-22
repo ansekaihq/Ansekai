@@ -108,7 +108,7 @@ Cloudflare cron her dakika -> `watch()` -> her sunucuya `check` (3 deneme, 20 sn
 | --- | --- | --- | --- |
 | Kurulum seçenekleri | `/etc/ansekai/install.conf` | root | `install.sh` (hatırlanmayanlar: `take_ports`, `now`, `update_caddy`, `mode`, `manifest`) |
 | Sunucu ayarları, sırlar | `/etc/ansekai/ansekai.env` | `root:ansekai` 640 | `install.sh` şablondan; `set_env` sadece kendi anahtarlarını düzenler |
-| Sır anahtarı | `/etc/ansekai/secret.key` | `root:ansekai` 640 | `install.sh` (`openssl rand -hex 32`, var olan kalır); `site::secrets::configure` okur; veritabanıyla birlikte yedekle |
+| Sır anahtarı | `/etc/ansekai/secret.key` | `root:ansekai` 640 | `install.sh` (`openssl rand -hex 32`, var olan kalır); `site::secrets::configure` okur; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
 | Panel/docs ayarları | `/etc/ansekai/panel.env`, `docs.env` | `root:root` 600 | `install.sh`, her çalışmada |
 | Sertifika | `/etc/ansekai/tls/{cert,key}.pem`, `tls.env` | `root:ansekai` 640 | `sync-certs.sh` |
 | Kök açık anahtar, anahtar listesi | `/etc/ansekai/root.pub`, `release-keys.json(.sig)` | root | elle, `release.sh keys` |

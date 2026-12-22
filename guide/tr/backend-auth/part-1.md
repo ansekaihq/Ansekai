@@ -251,7 +251,7 @@ Yeni X25519 çifti, hex. Üyeler arasında tek bir bağlantı için kullanılır
 Paylaşılan 32 baytlık sırrı hex olarak türetir. Anahtarlardan biri geçerli 32 baytlık hex değilse ya da OpenSSL reddederse (tamamı sıfır ya da küçük grup genel anahtarı) `""` döndürür. İki taraf da aynı sırrı alır.
 
 #### `encrypt_text(key, text)`
-Metni AES-256-GCM ile kilitler. `key` 64 hex harftir (32 bayt), yoksa fırlatır. Nonce 12 rastgele bayttır; cevap önce nonce, sonra kilitli baytlar ve etiket olan hex metindir. Aynı metin her seferinde farklı cevap verir. `site/secrets.cpp`, `site_settings` sırları için kullanır.
+Metni AES-256-GCM ile kilitler. `key` 64 hex harftir (32 bayt), yoksa fırlatır. Nonce 12 rastgele bayttır; cevap önce nonce, sonra kilitli baytlar ve etiket olan hex metindir. Aynı metin her seferinde farklı cevap verir. `site/secrets.cpp`, `site_settings` sırları, `network_members.secret` ve admin doğrulayıcı sırları için kullanır.
 
 #### `decrypt_text(key, locked)`
 `encrypt_text`'in yaptığını açar ve `std::optional<std::string>` döndürür. Anahtar yanlışsa, metin değiştiyse, metin çok kısaysa veya hex değilse hiçbir şey dönmez (etiket kontrol edilir).

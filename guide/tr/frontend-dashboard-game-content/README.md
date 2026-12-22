@@ -47,7 +47,7 @@ Sözler: **main** = paneli ve API'yi sunan merkezi Ansekai sunucusu. **draft** =
 ## Yeni biri için okuma sırası
 
 1. Bu README, sonra [part-1](part-1.md) içindeki "Bu bölüm nedir" ve akış şeması.
-2. `page.tsx` (43 satır, kolay).
+2. `page.tsx` (kolay).
 3. `content-editor.tsx` içindeki küçük yardımcılar: `readValue`, `shownValue`, `parseCsv`, `csvCell`.
 4. `TextCell` ve `ConfigRow`, sonra `ContentEditor` (önce `send`).
 5. Akışlar, hata durumları ve tarifler için [ARCHITECTURE.tr.md](../../../frontend/src/app/dashboard/games/[gameId]/content/ARCHITECTURE.tr.md).

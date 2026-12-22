@@ -14,6 +14,7 @@ Words: **Ansekai** = the game backend. **Tsunagi** = io_uring network engine. **
    |                 +-- fuzz        (docker, no DB)
    |                 +-- sanitizers  (matrix tsan | asan, docker)
    +-- sdks.yml -----+-- cli         (runner, node 22)
+   +-- docs.yml -----+-- links       (runner, python3 .github/scripts/check-links.py)
    +-- dependabot.yml (GitHub service, opens PRs)
 
  docker jobs:  backend-ci.sh <mode>  reads  deploy/install.sh (versions)

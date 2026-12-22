@@ -82,6 +82,13 @@ ctest --test-dir backend/build --output-on-failure
 
 The `e2e` test creates and drops the `ansekai_test` database, it needs a local PostgreSQL that trusts the `postgres` user.
 
+## Documentation
+
+- [Guide](guide/README.md), Turkish [guide/README.tr.md](guide/README.tr.md): every module, file and function in plain words, next to the `ARCHITECTURE.md` files
+- [CONTRIBUTING.md](CONTRIBUTING.md), Turkish [CONTRIBUTING.tr.md](CONTRIBUTING.tr.md): how to change the code and send it
+- [THREAT_MODEL.md](THREAT_MODEL.md), Turkish [THREAT_MODEL.tr.md](THREAT_MODEL.tr.md): what is trusted, what is attacked and what stops it
+- [SECURITY.md](SECURITY.md): how to report a security problem
+
 ## License
 
 | Part | License |

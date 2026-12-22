@@ -35,7 +35,7 @@ Modül "kim istek yapıyor ve ne yapabilir?" sorusuna cevap verir. Başlıklar `
 | `accounts.cpp` | `User`, kullanıcı oluşturma ve bulma, oturumlar, Google kimlik bağı | `Database`, `crypto` |
 | `codes.cpp` | ticket'lı tek kullanımlık e-posta kodları | `Database`, `crypto`, `mail` |
 | `google.cpp` | onay adresi, koddan profile | libcurl, OpenSSL |
-| `second_factor.cpp` | admin TOTP ve kurtarma kodları, ikinci adım ticket'ları | `Database`, `crypto`, `site` (admin, uyarılar) |
+| `second_factor.cpp` | admin TOTP ve kurtarma kodları, ikinci adım ticket'ları | `Database`, `crypto`, `site` (admin, uyarılar, sırlar) |
 | `deploy_keys.cpp` | anahtar işlemleri, izin listesi, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
 | `plans.cpp` | plan limitleri, genel unlimited bayrağı | hiçbir şey |
 | `routes.cpp` | HTTP işleyicileri, limiter, `request_user`, `refuse_held` | yukarıdakilerin hepsi, `site`, `oauth`, `limits`, `network::homes` |
@@ -114,7 +114,7 @@ change_email_code : (yalnız Google hesapları: önce mevcut adresin kodu) -> ch
 
 | Durum | Nerede | Not |
 |---|---|---|
-| Hesaplar | Postgres `users` (`password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision` gibi kolonlar) | Yalnızca main'de. |
+| Hesaplar | Postgres `users` (`password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision` gibi kolonlar) | Yalnızca main'de. `totp_secret` ve `totp_pending` `site::secrets` ile kilitlidir (AES-256-GCM): `admin_start` bekleyen sırrı kilitler, `check` onu `right_step`'ten önce açar. |
 | Google bağı | Postgres `identities` (provider `google`) | Kullanıcı satırıyla aynı transaction'da yapılır. |
 | Oturumlar | Postgres `sessions` (token özeti, 30 gün ömür) | Ham token yalnızca cookie'de. |
 | Bilinen tarayıcılar | Postgres `login_devices` (özet, en yeni 10, en çok 180 gün) | Hız sınırını yumuşatır. |
@@ -173,7 +173,7 @@ Neyi kontrol eder:
 - `refuse_held`: askıya alınmış hesap panel verisini değiştiremez; kilitli oyun (planın oyun limitini aşan) silme dışında 423 verir.
 - Banned hesaplar: `session_user` boş döner, yani her yerden çıkarılırlar.
 - Adminlerin ikinci adımı olmalı: `site::admin_of` TOTP'si olmayan admin için hiçbir şey vermez (her admin route'unda 404), bu yüzden yeni admin girer, TOTP'yi `/api/admin/second-factor/*` ile kurar (bu route'lar `site::admin_before_second_step` kullanır) ve admin tarafı ancak sonra açılır. `config.admin_second_step` (varsayılan true) yalnız testlerde kapatılır.
-- `encrypt_text` ve `decrypt_text`, metni 64 hex harflik anahtarla AES-256-GCM ile kilitler (her seferinde yeni nonce, hex cevabın başında); yanlış anahtar veya değişmiş metin hiçbir şey döndürmez. `site/secrets.cpp` bunları `site_settings` sırları için kullanır.
+- `encrypt_text` ve `decrypt_text`, metni 64 hex harflik anahtarla AES-256-GCM ile kilitler (her seferinde yeni nonce, hex cevabın başında); yanlış anahtar veya değişmiş metin hiçbir şey döndürmez. `site/secrets.cpp` bunları `site_settings` sırları, `network_members.secret` ve admin doğrulayıcı sırları (`users.totp_secret`, `users.totp_pending`) için kullanır.
 
 ## 7. Performans sınırları
 
@@ -189,7 +189,7 @@ Neyi kontrol eder:
 
 - `backend/tests/auth_test.cpp` (birim, hedef `auth_test`): `passwords_verify`, `same_password_gets_a_new_salt`, `broken_hashes_do_not_verify`, `tokens_are_unique_hex`, `emails_are_normalized` (aynı dosya başka modüllerin cookie, sorgu ve env dosyası testlerini de içerir). Ayrıca `secrets_lock_and_open`: `encrypt_text` metni gizler, her seferinde yeni nonce, `decrypt_text` açar; yanlış anahtar, değişmiş metin ve kısa metin hiçbir şey açmaz.
 - `backend/tests/e2e/accounts.py` (gerçek sunucu): `test_mails`, `test_accounts`, `test_codes`, `test_cors`, `test_sql_injection`, `test_google`, `test_order`, `test_profile`.
-- `backend/tests/e2e/security.py`: `test_second_factor`, `test_account_steps`, `test_email_move_ends_sessions`, `test_hash_fairness`, `test_account_limits`, `test_code_race`, `test_reset_spam`, `test_known_device` (ve başka protokol testleri). `test_secrets_locked` da burada (`site_settings` sırları `enc1:` ile başlar). E2E sunucusu `ANSEKAI_ADMIN_SECOND_STEP=false` ile çalışır; `test_second_factor` adımı elle kurar.
+- `backend/tests/e2e/security.py`: `test_second_factor`, `test_account_steps`, `test_email_move_ends_sessions`, `test_hash_fairness`, `test_account_limits`, `test_code_race`, `test_reset_spam`, `test_known_device` (ve başka protokol testleri). `test_secrets_locked` da burada (`site_settings` ve `network_members` sırları `enc1:` ile başlar), `test_second_factor` da `totp_secret`'ın `enc1:` ile başladığını kontrol eder. E2E sunucusu `ANSEKAI_ADMIN_SECOND_STEP=false` ile çalışır; `test_second_factor` adımı elle kurar.
 - `backend/tests/e2e/server_code.py`: `test_deploy_keys`.
 - `backend/tests/e2e/oauth.py`: `test_oauth`, `test_mcp` (`request_user`'ı OAuth üzerinden kullanır).
 - `backend/tests/fuzz` içindeki hiçbir fuzzer bu modülü hedeflemez (dosya listesine bakılarak kontrol edildi).

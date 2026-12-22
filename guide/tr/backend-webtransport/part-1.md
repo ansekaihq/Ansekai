@@ -4,7 +4,7 @@
 
 Ansekai bir oyun backend'idir. Bir oyunun odaları vardır (oda = oyuncuların katıldığı, çalışan bir maç) ve oyuncular odayla bir aktarım yolu (transport) üzerinden konuşur. Bu modül bir aktarım yolu daha ekler: **WebTransport**. WebTransport, QUIC üzerinde çalışan HTTP/3'tür; QUIC de UDP üzerinde çalışır. Tarayıcı bunu kullanabilir; böylece tarayıcı oyunu, yerel (native) bir oyunun TCP ve UDP ile elde ettiği "güvenilir akış + kayıplı datagram" karışımını elde eder.
 
-Modül iki dosyadan oluşur: genel başlık dosyası `server.hpp` (68 satır) ve gerçekleştirme dosyası `server.cpp` (yaklaşık 2380 satır). Üç kütüphane kullanır: **ngtcp2** (QUIC protokolü), **nghttp3** (QUIC üzerinde HTTP/3) ve **OpenSSL** (TLS 1.3). UDP soketi ve olay döngüsü (event loop) **Tsunagi**'den gelir (projenin io_uring ağ motoru). Sunucu tek iş parçacığında (thread) ve tek bir Tsunagi döngüsüyle çalışır. Veritabanı gerektiren işler kendi iş parçacığı havuzuna (thread pool) gider ve `loop->post` ile döngüye geri döner.
+Modül iki dosyadan oluşur: genel başlık dosyası `server.hpp` ve gerçekleştirme dosyası `server.cpp`. Üç kütüphane kullanır: **ngtcp2** (QUIC protokolü), **nghttp3** (QUIC üzerinde HTTP/3) ve **OpenSSL** (TLS 1.3). UDP soketi ve olay döngüsü (event loop) **Tsunagi**'den gelir (projenin io_uring ağ motoru). Sunucu tek iş parçacığında (thread) ve tek bir Tsunagi döngüsüyle çalışır. Veritabanı gerektiren işler kendi iş parçacığı havuzuna (thread pool) gider ve `loop->post` ile döngüye geri döner.
 
 Aynı sunucu sınıfı üç iş yapar; hangisi olduğu seçeneklerle ve istemcinin TLS el sıkışması (handshake) sırasında sunduğu ALPN adıyla belirlenir:
 

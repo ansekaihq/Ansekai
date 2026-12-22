@@ -50,7 +50,7 @@ Also see the [settings table](part-1.md#settings-constants-and-limits), [things 
 ## Reading order for a newcomer
 
 1. This README, then the intro of [part-1.md](part-1.md).
-2. `page.tsx` (60 lines): what is checked on the server.
+2. `page.tsx`: what is checked on the server.
 3. `balance-view.tsx`: `Props`, then the state, then `useEffect` (Paddle), `topUp`, `saveStops`, `history`, then the JSX.
 4. [ARCHITECTURE.md](../../../frontend/src/app/dashboard/balance/ARCHITECTURE.md) for flows, failures and change recipes.
 5. `../backend-billing/README.md` for what the backend does with these calls.

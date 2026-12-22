@@ -70,7 +70,7 @@ TLS ve link portları
 - `tcp_port`, `udp_port`: link portları.
 - `insecure_link`: TLS olmadan anahtar verir. Yalnızca geliştiricinin makinesi için.
 - `admin_second_step`: admin tarafı açılmadan önce her admin ikinci adım (TOTP) kurmalıdır. Varsayılan true; testler kapatır.
-- `secret_key_path`: `site_settings` sırlarını kilitleyen anahtarın dosyası (64 hex harf). Varsayılan `/etc/ansekai/secret.key`. Core yalnız yolu tutar; dosyayı `site::secrets::configure` okur.
+- `secret_key_path`: veritabanındaki sırları (`site_settings`, `network_members` içindeki node sırları, admin doğrulayıcı sırları) kilitleyen anahtarın dosyası (64 hex harf). Varsayılan `/etc/ansekai/secret.key`. Core yalnız yolu tutar; dosyayı `site::secrets::configure` okur.
 
 Panel ve site
 - `login_enabled`: false olursa panele giriş ve kayıt kapanır; zaten açık olan oturumlar çalışmaya devam eder.

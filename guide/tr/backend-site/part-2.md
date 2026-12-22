@@ -406,7 +406,7 @@ Flood sınırı. `kAuthPaths` içindeki yollar için auth sınırını, aksi hal
 
 `site_settings` tablosunun tek satırını (33 sütun) yeni bir `Settings` içine okur, eş (peer) taşımasını ayarlar (`network::peers::set_transport`, bilinmiyorsa varsayılan Http), `auth::set_everyone_unlimited(unlimited && role == "main")` ayarlar (yalnızca main karar verir; node'lar planları main'den öğrenir) ve `current` değerini mutex altında değiştirir. Tabloda satır yoksa döner ve eski kopyayı korur. Başlangıçta ve neredeyse her ayar değişikliğinden sonra birçok modül (network, billing, setup) tarafından çağrılır.
 
-Sır kolonları (`network_secret`, `ticket_private`, `member_secret`, `member_private`) ve `alerts` burada `secrets::open` ve `secrets::open_alerts` ile açılır, böylece bellekteki `Settings` kopyası düz değerler tutar.
+Sır kolonları (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`) ve `alerts` burada `secrets::open` ve `secrets::open_alerts` ile açılır, böylece bellekteki `Settings` kopyası düz değerler tutar.
 
 #### `site::admin_of(request)`
 
@@ -546,7 +546,7 @@ Kendi iş parçacığındaki döngü: her turda, kurulumu yapılmışsa ve rol `
 | `ANSEKAI_SITE_LIMIT` (`site_limit`) | 3000 / dakika / IP | Site ve panel yolları için flood sınırı |
 | `ANSEKAI_AUTH_LIMIT` (`auth_limit`) | 30 / dakika / IP | `kAuthPaths` içindeki giriş türü yollar için sınır |
 | `ANSEKAI_ADMIN_SECOND_STEP` (`admin_second_step`) | true | Her admin TOTP kurmalı; yalnız tam olarak `false` metni kapatır (testler) |
-| `ANSEKAI_SECRET_KEY_FILE` (`secret_key_path`) | `/etc/ansekai/secret.key` | `site_settings` sırlarını kilitleyen anahtarın dosyası |
+| `ANSEKAI_SECRET_KEY_FILE` (`secret_key_path`) | `/etc/ansekai/secret.key` | Veritabanındaki sırları kilitleyen anahtarın dosyası |
 | `kSiteWait` / `kAuthWait` | 10 sn / 120 sn | Flood yapan bir adresin ne kadar bekleyeceği |
 | `kMaxContent` | 120 KB | Landing içeriği JSON'u |
 | `kAdminPathBytes` | 8 (16 onaltılık karakter) | Kurulumda üretilen rastgele yönetici yolu |

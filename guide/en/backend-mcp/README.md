@@ -10,7 +10,7 @@ It lives at one URL, `/mcp`. Each call is one HTTP POST with one request and one
 
 The main idea: a tool is not new logic. Almost every tool calls a route of the **panel API** (the HTTP API under `/api/game/...` that the Ansekai web panel uses) inside the same process, with the same OAuth token. So the assistant can never do more than the scopes and games the user allowed when they connected it. A **scope** is a named permission like `games:read` or `code:write`. **Kumi** is the server-side scripting of Ansekai (Luau plugins, loops and room templates). A **plugin** is server code that answers client calls, a **loop** is code that runs every tick, a **room template** describes a game room.
 
-The module is one file, `backend/src/mcp/mcp.cpp` (900 lines), with a one-function header `backend/include/ansekai/mcp/mcp.hpp`.
+The module is one file, `backend/src/mcp/mcp.cpp`, with a one-function header `backend/include/ansekai/mcp/mcp.hpp`.
 
 ## Where it sits
 

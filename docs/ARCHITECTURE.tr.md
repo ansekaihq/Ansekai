@@ -14,6 +14,7 @@ Kelimeler: **Ansekai** = oyun backend'i. **Tsunagi** = io_uring ağ motoru. **Ku
    |                 +-- fuzz        (docker, veritabanı yok)
    |                 +-- sanitizers  (matrix tsan | asan, docker)
    +-- sdks.yml -----+-- cli         (runner, node 22)
+   +-- docs.yml -----+-- links       (runner, python3 .github/scripts/check-links.py)
    +-- dependabot.yml (GitHub servisi, PR açar)
 
  docker işleri: backend-ci.sh <mode>  okur   deploy/install.sh (sürümler)

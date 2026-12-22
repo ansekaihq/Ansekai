@@ -151,7 +151,7 @@ What it checks:
 - Every fetcher is a fresh HTTP call (`no-store`); a page that calls several of them makes several calls in a row or parallel, as the page decides.
 - `useRegions` makes up to 5 requests per region, in parallel across regions, once per page load.
 - `readWorld` copies binary parts with `slice`, which briefly doubles memory for big meshes.
-- `i18n.ts` (about 1700 lines) and `landing.ts` are large.
+- `i18n.ts` and `landing.ts` are large.
 - `monthsInYear` is 10: a year is priced as ten months.
 
 ## How it is tested

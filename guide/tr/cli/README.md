@@ -40,7 +40,7 @@ Giriş bilgisi bir **deploy key**'dir; panelde oyunun Settings sayfasında üret
 
 | Dosya | Ne barındırır | Ayrıntı |
 | --- | --- | --- |
-| `bin/ansekai.mjs` | Çalıştırılabilir giriş, 4 satır, `main`'i çağırır ve çıkış kodunu ayarlar | [part-1](part-1.md#binansekaimjs--çalıştırılabilir-giriş-noktası) |
+| `bin/ansekai.mjs` | Çalıştırılabilir giriş, `main`'i çağırır ve çıkış kodunu ayarlar | [part-1](part-1.md#binansekaimjs--çalıştırılabilir-giriş-noktası) |
 | `src/api.mjs` | `ApiError` ve `Api`: anahtarlı HTTP istemcisi, JSON girer çıkar | [part-1](part-1.md#srcapimjs--deploy-keyli-http-istemcisi) |
 | `src/kinds.mjs` | `kinds` ve `kindNames`: plugin, rooms, loops için rota ve ayar tablosu | [part-1](part-1.md#srckindsmjs--üç-sunucu-kodu-türü-ve-rotaları) |
 | `src/config.mjs` | `readConfig`, `entriesOf`, `writeConfig`, `insideRepository`: `ansekai.json` okuma ve denetleme | [part-1](part-1.md#srcconfigmjs--ansekaijson-dosyasını-okuma-ve-denetleme) |

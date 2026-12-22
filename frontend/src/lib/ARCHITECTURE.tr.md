@@ -151,7 +151,7 @@ Neyi denetler:
 - Her çekici yeni bir HTTP çağrısıdır (`no-store`); birkaç tanesini çağıran sayfa, sayfanın kararına göre art arda veya paralel birkaç çağrı yapar.
 - `useRegions` bölge başına en fazla 5 istek yapar, bölgeler arası paralel, sayfa yüklemesi başına bir kez.
 - `readWorld` ikili parçaları `slice` ile kopyalar; büyük mesh'lerde belleği kısa süre iki katına çıkarır.
-- `i18n.ts` (yaklaşık 1700 satır) ve `landing.ts` büyüktür.
+- `i18n.ts` ve `landing.ts` büyüktür.
 - `monthsInYear` 10'dur: bir yıl on ay fiyatlanır.
 
 ## Nasıl test edilir

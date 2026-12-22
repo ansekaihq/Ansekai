@@ -50,7 +50,7 @@ Ayrıca bkz. part-1.md içindeki [ayarlar tablosu](part-1.md#ayarlar-sabitler-ve
 ## Yeni gelen için okuma sırası
 
 1. Bu README, sonra [part-1.md](part-1.md) girişi.
-2. `page.tsx` (60 satır): sunucuda neler denetleniyor.
+2. `page.tsx`: sunucuda neler denetleniyor.
 3. `balance-view.tsx`: önce `Props`, sonra state, sonra `useEffect` (Paddle), `topUp`, `saveStops`, `history`, en son JSX.
 4. Akışlar, hatalar ve değişiklik tarifleri için [ARCHITECTURE.tr.md](../../../frontend/src/app/dashboard/balance/ARCHITECTURE.tr.md).
 5. Backend bu çağrılarla ne yapıyor görmek için `../backend-billing/README.md`.

@@ -4,7 +4,7 @@
 
 WebTransport = QUIC üstünde HTTP/3, o da UDP üstünde. Bu modül tarayıcılara güvenilir akış + kaybolabilen datagram verir, üyelerin birbirini QUIC ile çağırmasını da sağlar. Fonksiyon fonksiyon ayrıntılı notlar: [guide/tr/backend-webtransport/part-1.md](../../../guide/tr/backend-webtransport/part-1.md). Dizin: [guide/tr/backend-webtransport/README.md](../../../guide/tr/backend-webtransport/README.md). İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Dosyalar: [../../include/ansekai/webtransport/server.hpp](../../include/ansekai/webtransport/server.hpp) (genel yüz, 68 satır) ve [server.cpp](server.cpp) (geri kalan her şey).
+Dosyalar: [../../include/ansekai/webtransport/server.hpp](../../include/ansekai/webtransport/server.hpp) (genel yüz) ve [server.cpp](server.cpp) (geri kalan her şey).
 
 ## 1. Parçalar ve nasıl konuşurlar
 

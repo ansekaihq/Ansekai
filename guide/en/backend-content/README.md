@@ -13,7 +13,7 @@ It works as "draft, then publish":
 2. The developer presses publish. The draft is frozen into a numbered **version**, and that version becomes **live**.
 3. The game client asks for the live version in its language and gets one JSON answer with an **etag** (a short fingerprint of the body). Next time it sends the etag back. If the version did not change, the server answers `304` with no body.
 
-The code is small: two source files and two headers, about 1000 lines in total.
+The code is small: two source files and two headers.
 
 ## Where it sits in the system
 

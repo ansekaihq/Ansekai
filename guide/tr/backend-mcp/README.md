@@ -10,7 +10,7 @@ Tek bir adreste durur: `/mcp`. Her çağrı bir HTTP POST'tur: bir istek, bir ce
 
 Ana fikir şu: bir tool yeni bir mantık değildir. Hemen hemen her tool, aynı process'in içinde, aynı OAuth token ile **panel API**'sinin (Ansekai web panelinin kullandığı `/api/game/...` altındaki HTTP API) bir route'unu çağırır. Yani asistan, kullanıcının bağlanırken izin verdiği scope'lardan ve oyunlardan fazlasını asla yapamaz. **Scope**, `games:read` ya da `code:write` gibi adı olan bir izindir. **Kumi**, Ansekai'nin sunucu tarafı betiğidir (Luau plugin'leri, loop'lar ve oda şablonları). **Plugin**, istemci çağrılarına cevap veren sunucu kodudur, **loop** her tick'te çalışan koddur, **oda şablonu** (room template) bir oyun odasını tarif eder.
 
-Modül tek dosyadır: `backend/src/mcp/mcp.cpp` (900 satır). Başlığı tek fonksiyonluktur: `backend/include/ansekai/mcp/mcp.hpp`.
+Modül tek dosyadır: `backend/src/mcp/mcp.cpp`. Başlığı tek fonksiyonluktur: `backend/include/ansekai/mcp/mcp.hpp`.
 
 ## Sistemde yeri
 

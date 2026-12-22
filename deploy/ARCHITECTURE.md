@@ -108,7 +108,7 @@ Cloudflare cron every minute -> `watch()` -> `check` each server (3 tries, 20 s 
 | --- | --- | --- | --- |
 | Install options | `/etc/ansekai/install.conf` | root | `install.sh` (not remembered: `take_ports`, `now`, `update_caddy`, `mode`, `manifest`) |
 | Server settings, secrets | `/etc/ansekai/ansekai.env` | `root:ansekai` 640 | `install.sh` from template; `set_env` only edits its own keys |
-| Secret key | `/etc/ansekai/secret.key` | `root:ansekai` 640 | `install.sh` (`openssl rand -hex 32`, an existing one stays); read by `site::secrets::configure`; back it up with the database |
+| Secret key | `/etc/ansekai/secret.key` | `root:ansekai` 640 | `install.sh` (`openssl rand -hex 32`, an existing one stays); read by `site::secrets::configure`; back it up apart from the database backups, a backup that leaks with its key gives both |
 | Panel/docs settings | `/etc/ansekai/panel.env`, `docs.env` | `root:root` 600 | `install.sh`, every run |
 | Certificate | `/etc/ansekai/tls/{cert,key}.pem`, `tls.env` | `root:ansekai` 640 | `sync-certs.sh` |
 | Root public key, key list | `/etc/ansekai/root.pub`, `release-keys.json(.sig)` | root | by hand, `release.sh keys` |

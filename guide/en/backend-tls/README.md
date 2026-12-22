@@ -4,7 +4,7 @@
 
 Ansekai is the game backend (main server, node servers, panel, games). Tsunagi is its io_uring network engine: it moves raw bytes on sockets. TLS is the encryption used by HTTPS.
 
-`backend-tls` is a tiny wrapper around OpenSSL (two classes, about 150 lines). It does encryption and decryption only. It never touches a socket. You give it encrypted bytes and get plain bytes, or the other way round. The caller does the real network work. This fits Tsunagi because OpenSSL never blocks.
+`backend-tls` is a tiny wrapper around OpenSSL (two classes). It does encryption and decryption only. It never touches a socket. You give it encrypted bytes and get plain bytes, or the other way round. The caller does the real network work. This fits Tsunagi because OpenSSL never blocks.
 
 ## Where it sits
 

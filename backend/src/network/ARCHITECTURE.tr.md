@@ -117,8 +117,8 @@ rollouts::step her rollout_check_seconds
 
 | Durum | Nerede | Not |
 |---|---|---|
-| Ağ id'si, secret, gossip key, role, name, region, ticket anahtarları, kendi sertifikası, member secret ve anahtar çifti, `peer_transport` | veritabanı tablosu `site_settings` (tek satır), `site::load` ile önbelleğe alınır | `Transaction` içinde değişir, sonra `site::load` |
-| Üyeler, sertifikaları, member secret ve anahtarları | tablo `network_members` | main `join` içinde yazar; node'lar `store_join` ile kopyalar |
+| Ağ id'si, secret, gossip key, role, name, region, ticket anahtarları, kendi sertifikası, member secret ve anahtar çifti, `peer_transport` | veritabanı tablosu `site_settings` (tek satır), `site::load` ile önbelleğe alınır | `Transaction` içinde değişir, sonra `site::load`; network secret, gossip key, ticket ve member özel anahtarları ve member secret `site::secrets::seal` ile kilitli yazılır (AES-256-GCM, `site/ARCHITECTURE.tr.md`), `site::load` açar |
+| Üyeler, sertifikaları, member secret ve anahtarları | tablo `network_members` | main `join` içinde yazar, secret'ı `seal` ile kilitler ve bir proof'u kontrol etmeden önce `secrets::open` ile açar (katılımda isim kontrolü, `/api/network/key`); node'lar üyeleri `store_join` ile secret olmadan kopyalar |
 | Çıkarılmış isimler | tablo `network_removed` | çıkarılmış isim bir daha kabul edilmez |
 | Oyunun home'u, pending/ready, `home_stopped`, `purged` | tablo `games` | `place`, `open_remote`, `sweep_pending`, `stop_remote` |
 | Node'daki hesap kopyası, teslim edilen revision | `users` (node) ve `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user` |

@@ -49,7 +49,7 @@ Useful anchors inside part 1: [Settings, constants and limits](part-1.md#setting
 ## Reading order for a newcomer
 
 1. This README, then the "What this part is" and flow diagram in [part-1](part-1.md).
-2. `page.tsx` (43 lines, easy).
+2. `page.tsx` (easy).
 3. The small helpers in `content-editor.tsx`: `readValue`, `shownValue`, `parseCsv`, `csvCell`.
 4. `TextCell` and `ConfigRow`, then `ContentEditor` (`send` first).
 5. [ARCHITECTURE.md](../../../frontend/src/app/dashboard/games/[gameId]/content/ARCHITECTURE.md) for flows, failure and the recipes.

@@ -174,7 +174,7 @@ Kimin istek yaptığını söyleyen tek fonksiyon. Bir node üzerinde (`site::se
 
 ### `src/auth/second_factor.cpp` — admin için TOTP ikinci adımı
 
-RFC 6238 TOTP'yi (6 hane, 30 saniyelik adım, OpenSSL `EVP_Q_mac` üzerinden HMAC-SHA1) ve 10 kurtarma kodunu uygular. Yalnızca admin tarafı bunu açabilir. Şifreyle girişte (`login`) ikinci adım yalnızca admin veya e-postasız hesap için istenir; `reset_password` ve `google_callback` bunu `totp_secret` değeri olan her hesap için ister. Kullanılan veritabanı sütunları: `users.totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`; tablolar `second_factor_tickets` ve `recovery_codes`.
+RFC 6238 TOTP'yi (6 hane, 30 saniyelik adım, OpenSSL `EVP_Q_mac` üzerinden HMAC-SHA1) ve 10 kurtarma kodunu uygular. Yalnızca admin tarafı bunu açabilir. Şifreyle girişte (`login`) ikinci adım yalnızca admin veya e-postasız hesap için istenir; `reset_password` ve `google_callback` bunu `totp_secret` değeri olan her hesap için ister. Kullanılan veritabanı sütunları: `users.totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`; tablolar `second_factor_tickets` ve `recovery_codes`. `totp_secret` ve `totp_pending` AES-256-GCM ile kilitli tutulur (`site::secrets`, değerler `enc1:` ile başlar).
 
 #### Sabitler
 `kStepSeconds` 30; `kTicketMinutes` 5 (bilet ömrü); `kTicketTries` 5 (bilet başına deneme); `kMaxFails` 10 ve `kFailWindowMinutes` 15 (hesap beklemeye geçmeden önceki yanlış kod sayısı); `kRecoveryCodes` 10; `kSessionCookie` (routes.cpp'dekinin kopyası, diğerleri kapatılırken mevcut oturumu korumak için gerekir); `kBase32` RFC 4648 alfabesi.
@@ -204,7 +204,7 @@ now-1, now, now+1 adımlarını dener (saat kayması) ve yalnızca `last_step` d
 Tek bir SQL güncellemesi: 15 dakikalık pencere içinde `second_factor_fails` değerini artırır veya sayımı 1'den yeniden başlatır. Sayım tam 10'a ulaştığında bir admin uyarısı yollar (`site::alerts::tell`): biri şifreyi biliyor.
 
 #### `check(database, user_id, typed, secret_column = "totp_secret")`
-Sırrı (sütun adı güvenilir bir sabittir, "totp_secret" veya "totp_pending"), son adımı ve kilit bayrağını yükler. Sır yoksa Wrong verir; pencerede 10 veya daha fazla hata varsa Locked verir. 6 karakterlik bir kod TOTP olarak denenir; son adım koşullu bir `UPDATE ... WHERE totp_last_step < $2` ile ilerletilir, böylece aynı kodla iki paralel istek ikisi de kazanamaz. 10 karakterlik bir kod kurtarma kodudur (yalnızca gerçek sır sütunu için, bekleyen için değil): özeti `used_at IS NULL` koşuluyla kullanıldı olarak işaretlenir. Başarı hata sayacını sıfırlar. Başka her şey `count_fail` çağırır ve Wrong döndürür.
+Sırrı (sütun adı güvenilir bir sabittir, "totp_secret" veya "totp_pending"), son adımı ve kilit bayrağını yükler. Sır yoksa Wrong verir; pencerede 10 veya daha fazla hata varsa Locked verir. 6 karakterlik bir kod TOTP olarak denenir: sır `site::secrets::open` ile açılır ve `right_step`'e verilir; son adım koşullu bir `UPDATE ... WHERE totp_last_step < $2` ile ilerletilir, böylece aynı kodla iki paralel istek ikisi de kazanamaz. 10 karakterlik bir kod kurtarma kodudur (yalnızca gerçek sır sütunu için, bekleyen için değil): özeti `used_at IS NULL` koşuluyla kullanıldı olarak işaretlenir. Başarı hata sayacını sıfırlar. Başka her şey `count_fail` çağırır ve Wrong döndürür.
 
 #### `new_recovery_codes(database, user_id)`
 Eski kodları siler, 10 rastgele 10 karakterlik kod üretir, her birinin yalnızca SHA-256 özetini saklar ve onları `xxxxx-xxxxx` metinleri olarak döndürür (kullanıcının onları gördüğü tek an).
@@ -225,10 +225,10 @@ JSON ve metin bir `ticket` gerekir. Tek bir SQL ifadesi, canlı bir bilet (süre
 `site::admin_before_second_step(request)` admini verir, yoksa rota 404 cevaplar (admin tarafı gizlidir). `state_of` döndürür. `admin_of` değildir: ikinci adımı olmayan admin kurmak için bu route'lara ulaşabilmelidir, çünkü `admin_of` o admine 404 verir.
 
 #### `admin_start(request)` — POST /api/admin/second-factor/start
-Admin değilse 404; 409 `already_enabled`; adminin şifresi yoksa 409 `password_required`; sonra yazılan `password` ile `check_password` (çalınmış bir oturum bunu açabilmemeli). 20 baytlık bir sır üretir, `totp_pending` içine saklar ve `{secret, uri}` döndürür; burada `uri` bir `otpauth://totp/...` bağlantısıdır (etiket kullanıcı adı veya e-posta, yayıncı (issuer) "Ansekai" artı ayarlıysa node adıdır; `escape` lambda'sı harfler, rakamlar ve `-._` dışındaki her şeyi yüzde ile kodlar).
+Admin değilse 404; 409 `already_enabled`; adminin şifresi yoksa 409 `password_required`; sonra yazılan `password` ile `check_password` (çalınmış bir oturum bunu açabilmemeli). 20 baytlık bir sır üretir, `site::secrets::seal` ile kilitleyip `totp_pending` içine saklar ve düz sırrı `{secret, uri}` olarak döndürür; burada `uri` bir `otpauth://totp/...` bağlantısıdır (etiket kullanıcı adı veya e-posta, yayıncı (issuer) "Ansekai" artı ayarlıysa node adıdır; `escape` lambda'sı harfler, rakamlar ve `-._` dışındaki her şeyi yüzde ile kodlar).
 
 #### `admin_confirm(request)` — POST /api/admin/second-factor/confirm
-Bir kodu `totp_pending` ile karşılaştırır. Doğruysa: bekleyeni `totp_secret` içine taşır, adminin diğer tüm oturumlarını siler, kurtarma kodlarını üretir ve durumu artı `recoveryCodes` döndürür. Açıldığına dair bir uyarı gönderir.
+Bir kodu `totp_pending` ile karşılaştırır. Doğruysa: bekleyeni `totp_secret` içine taşır (SQL içinde, böylece kilitli kalır), adminin diğer tüm oturumlarını siler, kurtarma kodlarını üretir ve durumu artı `recoveryCodes` döndürür. Açıldığına dair bir uyarı gönderir.
 
 #### `admin_change(request, disable)` — kapatma ve kurtarma rotaları
 Etkin sırdan doğru bir kod gerekir. `disable` true: sırrı ve bekleyeni temizler, kurtarma kodlarını siler, bir uyarı gönderir, durumu döndürür. False: yeni kurtarma kodları üretir ve onları döndürür.

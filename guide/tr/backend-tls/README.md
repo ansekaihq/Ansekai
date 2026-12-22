@@ -4,7 +4,7 @@
 
 Ansekai oyun backend'idir (main sunucu, node sunucuları, panel, oyunlar). Tsunagi onun io_uring ağ motorudur: soketlerde ham baytları taşır. TLS, HTTPS'in kullandığı şifrelemedir.
 
-`backend-tls`, OpenSSL etrafında çok küçük bir sarmalayıcıdır (iki sınıf, yaklaşık 150 satır). Sadece şifreler ve çözer. Sokete hiç dokunmaz. Ona şifreli bayt verirsin, düz bayt alırsın, ya da tersi. Asıl ağ işini çağıran yapar. OpenSSL hiç bloklamadığı için Tsunagi ile uyumludur.
+`backend-tls`, OpenSSL etrafında çok küçük bir sarmalayıcıdır (iki sınıf). Sadece şifreler ve çözer. Sokete hiç dokunmaz. Ona şifreli bayt verirsin, düz bayt alırsın, ya da tersi. Asıl ağ işini çağıran yapar. OpenSSL hiç bloklamadığı için Tsunagi ile uyumludur.
 
 ## Sistemde nerede durur
 

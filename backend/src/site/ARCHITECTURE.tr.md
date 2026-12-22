@@ -121,7 +121,7 @@ admin decide approve -> billing::give_plan -> approved
 | Durum | Nerede | Not |
 |---|---|---|
 | Site ayarları | `site_settings` tablosu (tek satır) ve `current` (`shared_ptr<const Settings>`, mutex) | `site::load` ile tazele |
-| Sır anahtarı | `secret_key_path` dosyası (varsayılan `/etc/ansekai/secret.key`, 64 hex harf), `secrets::configure` bir kez okur | `install.sh` yapar; veritabanıyla birlikte yedekle |
+| Sır anahtarı | `secret_key_path` dosyası (varsayılan `/etc/ansekai/secret.key`, 64 hex harf), `secrets::configure` bir kez okur | `install.sh` yapar; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
 | Uyarı kuyruğu `events`, `raised`, `active` | `alerts.cpp` belleği, tek mutex | yeniden başlatınca kaybolur; hâlâ süren sorunu `check` tekrar yükseltir |
 | Çökme işareti | dosya `<storage klasörü>/.running` | `started` yazar, `stopping` siler |
 | Telegram offset'i, bot adı | `notify.cpp` belleği | adı `bot_mutex` korur |
@@ -171,7 +171,7 @@ Kilitler:
 - **Operations**: hatalar yakalanıp yazdırılır, döngü yaşar. Başarısız bir AWS sorusu yine de `aws_costs_checked_at`'ı ayarlar (bir aralık boyunca yeniden denenmez; düğme bir saat sonra deneyebilir).
 - **İki adımlı yazmalar** (pre-registration approve, plan request approve, doc create ve yeniden numaralama) görünür tek bir transaction içinde değildir; aradaki çökme yarım sonuç bırakabilir (hesap yapılmış ama istek `pending`, pozisyonlar düzensiz).
 - **Kurulum yarışı**: `UPDATE ... WHERE setup_done = false RETURNING` sayesinde sadece bir kurulum kazanır.
-- **Sır anahtarı yok**: sunucu `site_settings` sırlarını düz metin tutar ve bunu loglar; anahtar varsa bir sonraki başlangıçta kilitler (`secrets::seal_stored`). **Yanlış anahtar** (anahtar dosyası olmadan başka sunucuya kopyalanan veritabanı): `secrets::seal_stored` hata fırlatır ve doğru anahtar dosyası dönene kadar sunucu açılmaz. Boş bir sır, başlangıcın ticket veya üye anahtarını kalıcı olarak değiştirmesine yol açardı.
+- **Sır anahtarı yok**: sunucu sırları (aşağıda) düz metin tutar ve bunu loglar; anahtar varsa bir sonraki başlangıçta kilitler (`secrets::seal_stored`). **Yanlış anahtar** (anahtar dosyası olmadan başka sunucuya kopyalanan veritabanı): `secrets::seal_stored` hata fırlatır ve doğru anahtar dosyası dönene kadar sunucu açılmaz. Boş bir sır, başlangıcın ticket veya üye anahtarını kalıcı olarak değiştirmesine yol açardı.
 
 ## 6. Güvenlik sınırları
 
@@ -188,7 +188,7 @@ Neyi kontrol eder:
 - Özel site ve node'lar: izin verilmeyen her şeye 404, hiçbir şey görünmez.
 - Girdi: JSON içerik türü ve nesne şekli, uzunluklar (docs, olay, plan isteği, askıya alma nedeni), enum değerleri, uuid cast'inden önce `is_uuid`, Telegram token, chat ve Discord webhook için regex'ler (`good_webhook` başka sunuculara sunucu taraflı istekleri engeller), docs ve heartbeat URL'leri için `web_address`, mağaza URL'leri için `github_repo`/`version_api` (sadece https, bilinen sunucular).
 - Bir member'dan gelen sayılar `kMaxMemberNumber`'a kırpılır.
-- Sırlar: `network_secret`, `ticket_private`, `member_secret`, `member_private` ile `site_settings.alerts` içindeki `telegramToken` ve `discordWebhook` veritabanında AES-256-GCM ile kilitlidir (`secrets.cpp`, değerler `enc1:` ile başlar). Anahtar sunucudaki bir dosyadadır (`secret_key_path`, `ANSEKAI_SECRET_KEY_FILE`), bu yüzden tek başına veritabanı kopyası bir şey söylemez. `site::load` ve Telegram okuyucusu bunları açar (`secrets::open`, `open_alerts`); her yazan önce kilitler (`seal`, `seal_alerts`). Kilitten önceki değerler olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir. Cevaplar sadece boolean gösterir. Herkese açık ayar JSON'unda sır yoktur.
+- Sırlar: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` ile `site_settings.alerts` içindeki `telegramToken` ve `discordWebhook` veritabanında AES-256-GCM ile kilitlidir (`secrets.cpp`, değerler `enc1:` ile başlar). Aynı kilit `site_settings` dışındaki iki yeri de kapsar: `network_members.secret` (main'in her node için tuttuğu sır, `network.cpp` yazar) ile `users.totp_secret` ve `users.totp_pending` (bir adminin doğrulayıcı sırrı, `auth/second_factor.cpp` yazar). Başlangıç yanlış anahtar için yalnız beş `site_settings` sütununa bakar. Anahtar sunucudaki bir dosyadadır (`secret_key_path`, `ANSEKAI_SECRET_KEY_FILE`), bu yüzden tek başına veritabanı kopyası bir şey söylemez. `site::load`, Telegram okuyucusu, ağ katılım ve anahtar route'ları ve ikinci adım bunları açar (`secrets::open`, `open_alerts`); her yazan önce kilitler (`seal`, `seal_alerts`). Kilitten önceki değerler olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir (`seal_stored`, yukarıdaki bütün sütunlar). Cevaplar sadece boolean gösterir. Herkese açık ayar JSON'unda sır yoktur.
 - Pre-registration: durumu sadece parolayı bilen öğrenir (`pre_registration_state`).
 - Kurulum local istek ister ve tek kullanımlıktır.
 - Davranış notları: `users::list` aramasında `%` ve `_` joker sayılır; kurulumda kötü bir `role` için `invalid_region` çıkar.
@@ -211,7 +211,7 @@ Bu modül için C++ birim testi yok. Uçtan uca test edilir, `backend/tests/e2e/
 - `operations.py`: `FakeOutside` ile `test_operations` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member tarafı (gossip, sayılar, node'lardan uyarılar); `billing.py`, `oauth.py`, `native.py`, `faults.py` gate ve ayarlara dokunur. Giriş noktası: `__main__.py`.
 - `ANSEKAI_STATUS_MINUTE` testlerde durum döngüsünü hızlandırır.
-- `backend/tests/auth_test.cpp` içindeki `secrets_lock_and_open` AES-256-GCM kısmını (`encrypt_text`, `decrypt_text`) sınar. `security.py` içindeki `test_secrets_locked`, `network_secret`, `ticket_private` ve `member_private` değerlerinin veritabanında `enc1:` ile başladığını, ağ testlerinin yine de çalıştığını kontrol eder. E2E sunucusu geçici klasörde `ANSEKAI_SECRET_KEY_FILE` ve `ANSEKAI_ADMIN_SECOND_STEP=false` ile çalışır.
+- `backend/tests/auth_test.cpp` içindeki `secrets_lock_and_open` AES-256-GCM kısmını (`encrypt_text`, `decrypt_text`) sınar. `security.py` içindeki `test_secrets_locked`, `network_secret`, `gossip_key`, `ticket_private`, `member_private` ve her `network_members.secret` değerinin veritabanında `enc1:` ile başladığını, ağ testlerinin yine de çalıştığını kontrol eder; `test_second_factor` aynısını `users.totp_secret` için kontrol eder. E2E sunucusu geçici klasörde `ANSEKAI_SECRET_KEY_FILE` ve `ANSEKAI_ADMIN_SECOND_STEP=false` ile çalışır.
 
 ## 9. Nasıl eklenir ya da değiştirilir
 

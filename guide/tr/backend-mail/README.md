@@ -53,7 +53,7 @@ Diğer belgeler: [ARCHITECTURE.tr.md](../../../backend/src/mail/ARCHITECTURE.tr.
 ## Yeni gelen için okuma sırası
 
 1. Bu sayfa, sonra [part-1.md](part-1.md) dosyasının ilk bölümleri ("Bu bölüm nedir", "Baştan sona nasıl çalışır").
-2. `mail.hpp` (62 satır): şablonlar ve altı herkese açık fonksiyon.
+2. `mail.hpp`: şablonlar ve altı herkese açık fonksiyon.
 3. `mail.cpp` içinde `send`, `send_to_user`, sonra `send_waiting` ve `run`: kuyruk.
 4. `content_of`, sonra `html_of`, `message_of`, `deliver`: mailin kendisi.
 5. Hatalar, güvenlik ve "nasıl eklenir" tarifleri için [ARCHITECTURE.tr.md](../../../backend/src/mail/ARCHITECTURE.tr.md).

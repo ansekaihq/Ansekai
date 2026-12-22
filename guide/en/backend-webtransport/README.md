@@ -6,7 +6,7 @@
 
 This module is one more way to reach the server: **WebTransport**. WebTransport is HTTP/3, HTTP/3 runs on QUIC, QUIC runs on UDP. A browser can use it. So a browser game gets what a native game gets with TCP plus UDP: a reliable stream and lossy datagrams.
 
-The module is two files: a small public header (`server.hpp`) and one big implementation (`server.cpp`, about 2380 lines). It uses **ngtcp2** (QUIC), **nghttp3** (HTTP/3) and **OpenSSL** (TLS 1.3).
+The module is two files: a small public header (`server.hpp`) and one big implementation (`server.cpp`). It uses **ngtcp2** (QUIC), **nghttp3** (HTTP/3) and **OpenSSL** (TLS 1.3).
 
 The same `Server` class does three jobs:
 

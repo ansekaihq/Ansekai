@@ -70,7 +70,7 @@ TLS and link ports
 - `tcp_port`, `udp_port`: the link ports.
 - `insecure_link`: hands out keys without TLS. Only for a developer's machine.
 - `admin_second_step`: every admin must set up a second step (TOTP) before the admin side opens. Default true; tests turn it off.
-- `secret_key_path`: the file with the key that locks the secrets of `site_settings` (64 hex letters). Default `/etc/ansekai/secret.key`. Core only holds the path; `site::secrets::configure` reads the file.
+- `secret_key_path`: the file with the key that locks the secrets in the database (`site_settings`, the node secrets in `network_members`, the admin authenticator secrets) (64 hex letters). Default `/etc/ansekai/secret.key`. Core only holds the path; `site::secrets::configure` reads the file.
 
 Panel and site
 - `login_enabled`: false closes signing in and signing up for the panel; sessions that are already open keep working.

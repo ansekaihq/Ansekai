@@ -411,7 +411,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 ### `e2e/security.py`
 
-- `test_second_factor`: Proves the admin's second step (TOTP plus recovery codes). Inner `admin_call(route, body)` calls `/api/admin/second-factor<route>` with the `X-Ansekai-Admin: <path>` header.
+- `test_second_factor`: Proves the admin's second step (TOTP plus recovery codes), and that `users.totp_secret` is stored locked (`enc1:`). Inner `admin_call(route, body)` calls `/api/admin/second-factor<route>` with the `X-Ansekai-Admin: <path>` header.
 - `test_account_steps`: For a normal account with an authenticator secret (set directly with `main_sql` on `users.totp_secret`): a password reset through `/api/auth/forgot` and `/api/auth/reset` returns a second-factor ticket and no session; the TOTP code finishes it.
 - `test_email_move_ends_sessions`: A second session of the account must stop working (401) after the email moves, while the session that did the move continues.
 - `test_hash_fairness`: Password hashing is expensive, so there is a pool for it. 96 threads flood `/api/players/login` with the key of a game `Flooded`.

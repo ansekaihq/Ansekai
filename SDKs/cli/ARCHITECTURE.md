@@ -9,7 +9,7 @@ A small Node program (Node 20+, ES modules, no dependencies) that keeps the Luau
 ## The parts and how they talk
 
 ```
-bin/ansekai.mjs   4 lines: main(argv, {env, cwd, out, err}) -> process.exitCode
+bin/ansekai.mjs   main(argv, {env, cwd, out, err}) -> process.exitCode
       |
       v
 src/cli.mjs       parse, safety helpers, commands (init status push pull whoami), explain, main

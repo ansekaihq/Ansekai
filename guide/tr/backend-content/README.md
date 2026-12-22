@@ -13,7 +13,7 @@ Ansekai bir oyun backend platformudur. Oyun geliştiricisi oyununu bir web panel
 2. Geliştirici yayınla düğmesine basar. Taslak numaralı bir **sürüme (version)** dondurulur ve bu sürüm **canlı (live)** olur.
 3. Oyun istemcisi canlı sürümü kendi dilinde ister ve tek bir JSON cevabı alır. Cevapta bir **etag** (gövdenin kısa parmak izi) vardır. İstemci bir sonraki sefer etag'i geri yollar. Sürüm değişmediyse sunucu gövdesiz `304` verir.
 
-Kod küçüktür: iki kaynak dosya ve iki başlık dosyası, toplam yaklaşık 1000 satır.
+Kod küçüktür: iki kaynak dosya ve iki başlık dosyası.
 
 ## Sistemde nerede durur
 

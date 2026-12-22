@@ -251,7 +251,7 @@ New X25519 pair, hex. Used for one connection between members and then dropped (
 Derives the shared 32-byte secret as hex. Returns `""` if either key is not valid 32-byte hex, or OpenSSL refuses (all-zero or small-group public key). Both sides get the same secret.
 
 #### `encrypt_text(key, text)`
-Locks a text with AES-256-GCM. `key` is 64 hex letters (32 bytes), else it throws. The nonce is 12 random bytes; the answer is hex text with the nonce first, then the locked bytes and the tag. The same text gives a different answer each time. Used by `site/secrets.cpp` for the secrets of `site_settings`.
+Locks a text with AES-256-GCM. `key` is 64 hex letters (32 bytes), else it throws. The nonce is 12 random bytes; the answer is hex text with the nonce first, then the locked bytes and the tag. The same text gives a different answer each time. Used by `site/secrets.cpp` for the secrets of `site_settings`, `network_members.secret` and the admin authenticator secrets.
 
 #### `decrypt_text(key, locked)`
 Opens what `encrypt_text` made and returns `std::optional<std::string>`. Nothing comes back when the key is wrong, the text was changed, the text is too short or it is not hex (the tag is checked).

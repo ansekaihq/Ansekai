@@ -47,6 +47,10 @@ Haftalık, en fazla 5 açık PR, gruplama yok.
 #### `updates` girdisi: `/` içinde github-actions
 Aylık. `actions/checkout`, `setup-node`, `cache`, `upload-artifact` sürümlerini güncel tutar.
 
+### `.github/workflows/docs.yml` ve `.github/scripts/check-links.py` — markdown linkleri
+
+`main`'e push'ta veya herhangi bir `.md` dosyasına, workflow'a ya da betiğe dokunan pull request'te çalışır. Tek iş, `links`, `python3 .github/scripts/check-links.py` çalıştırır. Betik git'in bildiği markdown dosyalarını alır (`git ls-files --cached --others --exclude-standard "*.md"`, böylece build klasörleri ve indirilenler dışarıda kalır), kendi repoları olan `SDKs/` hariç. Kod bloklarını ve satır içi kodu atar, sonra her göreli linki `](hedef)` kontrol eder (`#`'den önceki kısım, URL çözülmüş, böylece `%5Badmin%5D` çalışır): dosya markdown'ın yanında var olmalıdır. Web linkleri ve `mailto:` atlanır. Her kırık linki yazar ve 1 ile çıkar, ya da "every link leads somewhere" yazar. Dosya taşıyan veya yeniden adlandıran bir pull request'ten önce repo kökünden yerelde çalıştır.
+
 ### `.github/workflows/sdks.yml` — CLI'yi test eder
 
 Başlık yorumu: burada yalnızca CLI derlenir. Native SDK, Web SDK ve Godot eklentisi kendi repolarında derlenir (Ansekai-Native, Ansekai-Web, Ansekai-Godot).

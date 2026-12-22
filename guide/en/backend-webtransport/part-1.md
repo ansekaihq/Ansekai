@@ -4,7 +4,7 @@
 
 Ansekai is a game backend. A game has rooms (a room = a running match that players join), and players talk to a room over some transport. This module adds one more transport: **WebTransport**. WebTransport is HTTP/3 running on QUIC, and QUIC runs on UDP. A browser can use it, so a browser game can get the same "reliable stream + lossy datagram" mix that a native game gets with TCP and UDP.
 
-The module is two files: the public header `server.hpp` (68 lines) and the implementation `server.cpp` (about 2380 lines). It uses three libraries: **ngtcp2** (the QUIC protocol), **nghttp3** (HTTP/3 on top of QUIC) and **OpenSSL** (TLS 1.3). The UDP socket and the event loop come from **Tsunagi** (the io_uring network engine of the project). The server runs on one thread with one Tsunagi loop. Work that needs the database goes to a thread pool of its own and comes back to the loop with `loop->post`.
+The module is two files: the public header `server.hpp` and the implementation `server.cpp`. It uses three libraries: **ngtcp2** (the QUIC protocol), **nghttp3** (HTTP/3 on top of QUIC) and **OpenSSL** (TLS 1.3). The UDP socket and the event loop come from **Tsunagi** (the io_uring network engine of the project). The server runs on one thread with one Tsunagi loop. Work that needs the database goes to a thread pool of its own and comes back to the loop with `loop->post`.
 
 The same server class does three jobs, chosen by options and by the ALPN name the client offers during the TLS handshake:
 

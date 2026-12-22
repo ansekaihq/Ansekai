@@ -53,7 +53,7 @@ Other docs: [ARCHITECTURE.md](../../../backend/src/mail/ARCHITECTURE.md) (how th
 ## Reading order for a newcomer
 
 1. This page, then the first sections of [part-1.md](part-1.md) ("What this part is", "How it works from start to finish").
-2. `mail.hpp` (62 lines): templates and the six public functions.
+2. `mail.hpp`: templates and the six public functions.
 3. `send`, `send_to_user`, then `send_waiting` and `run` in `mail.cpp`: the queue.
 4. `content_of`, then `html_of`, `message_of`, `deliver`: the mail itself.
 5. [ARCHITECTURE.md](../../../backend/src/mail/ARCHITECTURE.md) for failures, security and the "how to add" recipes.

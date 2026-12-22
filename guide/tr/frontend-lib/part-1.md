@@ -199,7 +199,7 @@ GB 1e9, MB 1e6, KB 1e3. Bilerek ondalık (decimal) birimler.
 
 ### `Ansekai/frontend/src/lib/i18n.ts` — sitenin İngilizce ve Türkçe metinleri
 
-1700 satırlık bir veri dosyası. İki dil için açılış sayfası dışındaki her metni tutar. Açılış sayfası metinleri başka yerdedir (`landing.ts`).
+Büyük bir veri dosyası. İki dil için açılış sayfası dışındaki her metni tutar. Açılış sayfası metinleri başka yerdedir (`landing.ts`).
 
 #### `type Language`
 `"en" | "tr"`.

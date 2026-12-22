@@ -74,7 +74,7 @@ Builds a `Request` by hand: a `Cookie` header `theme=dark; ansekai_session=abc; 
 Writes a temporary file `ansekai_env_test` with a comment, a plain `KEY=value`, a padded and quoted `KEY = "two words"`, a line with no `=` ("broken line"), and a key that is also set in the process. Calls `load_env_file`. Proves: values are read, quotes and spaces are stripped, broken lines are skipped, and a variable already in the process environment is not overwritten (`ANSEKAI_TEST_C` stays `from process`, so a real environment beats the `.env` file). Side effects: it creates and removes a file in the current directory and sets environment variables.
 
 #### `secrets_lock_and_open()`
-Tests `ansekai::auth::encrypt_text` and `decrypt_text`, the AES-256-GCM part under the locking of the secrets of `site_settings`. With a random 64-letter key: the locked text of `ticket private key` does not contain the word `ticket`; opening it gives the text back; locking the same text again gives a different answer (a fresh nonce); another key opens nothing; a locked text with one letter changed opens nothing (the tag fails); a short text (`abcd`) opens nothing; an empty text locks and opens as empty. No database and no server, so it does not test `site::secrets` itself (that is `test_secrets_locked` in the e2e suite).
+Tests `ansekai::auth::encrypt_text` and `decrypt_text`, the AES-256-GCM part under the locking of the secrets in the database. With a random 64-letter key: the locked text of `ticket private key` does not contain the word `ticket`; opening it gives the text back; locking the same text again gives a different answer (a fresh nonce); another key opens nothing; a locked text with one letter changed opens nothing (the tag fails); a short text (`abcd`) opens nothing; an empty text locks and opens as empty. No database and no server, so it does not test `site::secrets` itself (that is `test_secrets_locked` in the e2e suite).
 
 #### `main()`
 Calls the eight tests in order and prints `ok`. Any failure aborts the process, so ctest sees a crash.
@@ -397,7 +397,7 @@ Makes a `UdpLink` and replaces its socket with one bound to a given local source
 | `E2E_ONLY` | env | Pick a test by name |
 | `ANSEKAI_STATUS_MINUTE` | 1 | Status counts every second in tests |
 | `ANSEKAI_ADMIN_SECOND_STEP` | false | The test admin signs in without a second step |
-| `ANSEKAI_SECRET_KEY_FILE` | temp folder file | Key that locks the secrets of `site_settings` in the tests |
+| `ANSEKAI_SECRET_KEY_FILE` | temp folder file | Key that locks the secrets in the database in the tests |
 | `ANSEKAI_GUEST_SWEEP` | 1 | Idle guests removed at every tick |
 | `ANSEKAI_CACHE_MEMORY` | 3 (MB) | Small cache so tests can fill it |
 | `ANSEKAI_ALERTS_EVERY` | 2 | Alert loop period in seconds |

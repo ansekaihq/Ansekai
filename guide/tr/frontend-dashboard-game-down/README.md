@@ -32,6 +32,6 @@ Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/dashboard/games/[gameId]/
 ## Okuma sırası
 
 1. [part-1.md](part-1.md), "Baştan sona nasıl çalışır" bölümü.
-2. `page.tsx` (yaklaşık 50 satır).
+2. `page.tsx`.
 3. `frontend/src/lib/auth.ts` içinde `getGame` ve `getGames`.
 4. [ARCHITECTURE.tr.md](../../../frontend/src/app/dashboard/games/[gameId]/down/ARCHITECTURE.tr.md).

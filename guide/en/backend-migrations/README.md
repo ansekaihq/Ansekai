@@ -73,6 +73,6 @@ Note: part-1 is titled "001 to 127" and part-2 "128 to 164". The folder `backend
 3. [part-1 "How it works"](part-1.md#how-it-works-from-start-to-finish) and ["Things that bite"](part-1.md#things-that-bite).
 4. Part-1 "Files" for `001` to `041` (the core tables: accounts, games, modules, plugins, rooms).
 5. Part-2 "Files" for the newest features (Content, worlds, billing fixes).
-6. Read the real `backend/src/db/migrations.cpp`; it is about 80 lines.
+6. Read the real `backend/src/db/migrations.cpp`; it is short.
 
 Turkish version: [../../tr/backend-migrations/README.md](../../tr/backend-migrations/README.md)
