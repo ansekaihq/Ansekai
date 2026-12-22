@@ -5,7 +5,8 @@
 #include <string>
 #include <string_view>
 
-// The secrets of site_settings (the network secret, the ticket and member keys, the tokens of the alerts) are locked in the database with a key that lives
+// The secrets of site_settings (the network secret, the gossip key, the ticket and member keys, the tokens of the alerts), the secrets the main keeps for
+// its nodes and the authenticator secrets of admins are locked in the database with a key that lives
 // in a file on this server, so a copy of the database alone tells nothing. A value from before the lock is still read as it is and locked at the next start
 namespace ansekai::site::secrets
 {

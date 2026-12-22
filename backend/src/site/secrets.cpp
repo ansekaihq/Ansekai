@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -27,7 +28,7 @@ namespace
     std::mutex mutex;
     std::string key; // Empty while the server has none
 
-    constexpr std::array<const char *, 4> kColumns{"network_secret", "ticket_private", "member_secret", "member_private"};
+    constexpr std::array<const char *, 5> kColumns{"network_secret", "gossip_key", "ticket_private", "member_secret", "member_private"};
 
     bool locked(std::string_view value)
     {
@@ -202,6 +203,20 @@ void ansekai::site::secrets::seal_stored(db::Database &database)
     for (const char *column : kColumns)
     {
         seal_column(database, column);
+    }
+
+    // The secrets the main keeps for each node, and the authenticator secrets of admins
+    for (const auto &row : database.query("SELECT name, secret FROM network_members WHERE secret <> '' AND secret NOT LIKE 'enc1:%'"))
+    {
+        database.query("UPDATE network_members SET secret = $1 WHERE name = $2", {seal(*row[1]), *row[0]});
+    }
+
+    for (const char *column : {"totp_secret", "totp_pending"})
+    {
+        for (const auto &row : database.query(std::format("SELECT id::text, {0} FROM users WHERE {0} IS NOT NULL AND {0} NOT LIKE 'enc1:%'", column)))
+        {
+            database.query(std::format("UPDATE users SET {} = $1 WHERE id::text = $2", column), {seal(*row[1]), *row[0]});
+        }
     }
 
     auto rows = database.query("SELECT alerts::text FROM site_settings");

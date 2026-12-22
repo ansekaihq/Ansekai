@@ -3,6 +3,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/site/alerts.hpp"
+#include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <nlohmann/json.hpp>
@@ -216,7 +217,7 @@ namespace
 
         if (code.size() == 6)
         {
-            if (auto step = right_step(*rows.front()[0], code, std::stoll(*rows.front()[1])))
+            if (auto step = right_step(ansekai::site::secrets::open(*rows.front()[0]), code, std::stoll(*rows.front()[1])))
             {
                 // Two requests with the same code: only one moves the step
                 auto moved = database.query("UPDATE users SET totp_last_step = $2, second_factor_fails = 0 WHERE id::text = $1 AND totp_last_step < $2 RETURNING 1",
@@ -365,7 +366,7 @@ namespace
         std::string label = admin->username.empty() ? admin->email : admin->username;
         std::string host = ansekai::site::settings()->node_name.empty() ? "Ansekai" : "Ansekai " + ansekai::site::settings()->node_name;
 
-        database.query("UPDATE users SET totp_pending = $2 WHERE id::text = $1", {admin->id, secret});
+        database.query("UPDATE users SET totp_pending = $2 WHERE id::text = $1", {admin->id, ansekai::site::secrets::seal(secret)});
 
         auto escape = [](const std::string &text)
         {

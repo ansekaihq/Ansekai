@@ -300,7 +300,7 @@ namespace
         auto rows = database.query("UPDATE site_settings SET setup_done = true, role = 'node', language = $1, network_id = $2, network_secret = $3, node_name = $4, "
                                    "gossip_key = $5, region = $6, ticket_public = $7, certificate = $8, member_secret = $9, member_private = $10, member_public = $11 "
                                    "WHERE setup_done = false RETURNING id",
-                                   {language, key.id, ansekai::site::secrets::seal(key.secret), name, answer["gossipKey"].get<std::string>(), region, answer["ticketKey"].get<std::string>(),
+                                   {language, key.id, ansekai::site::secrets::seal(key.secret), name, ansekai::site::secrets::seal(answer["gossipKey"].get<std::string>()), region, answer["ticketKey"].get<std::string>(),
                                     answer["certificate"].dump(), ansekai::site::secrets::seal(answer["memberSecret"].get<std::string>()), ansekai::site::secrets::seal(own.private_key), own.public_key});
 
         if (rows.empty())
@@ -429,7 +429,7 @@ namespace
             int64_t time = body.contains("time") && body["time"].is_number_integer() ? body["time"].get<int64_t>() : 0;
 
             if (name == settings->node_name || taken.front()[0]->empty() || std::abs(time - now_seconds()) > kMaxProofAge ||
-                !same(text_field(body, "proof"), proof_of(*taken.front()[0], settings->network_id, name, time)))
+                !same(text_field(body, "proof"), proof_of(ansekai::site::secrets::open(*taken.front()[0]), settings->network_id, name, time)))
             {
                 return error_response(409, "name_taken");
             }
@@ -455,7 +455,7 @@ namespace
                                    "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', region = $3, certificate = $4, secret = $5, member_key = $6, "
                                    "gossip_port = CASE WHEN $2::int = 0 THEN network_members.gossip_port ELSE $2::int END "
                                    "WHERE network_members.role = 'node' RETURNING name",
-                                   {name, std::to_string(gossip_port), region, certificate, secret, member_key});
+                                   {name, std::to_string(gossip_port), region, certificate, ansekai::site::secrets::seal(secret), member_key});
 
         if (rows.empty())
         {
@@ -669,7 +669,7 @@ namespace
     {
         Transaction transaction(database);
 
-        database.query("UPDATE site_settings SET gossip_key = $1", {gossip_key});
+        database.query("UPDATE site_settings SET gossip_key = $1", {ansekai::site::secrets::seal(gossip_key)});
 
         if (network_secret.size() == kSecretBytes * 2)
         {
@@ -762,7 +762,7 @@ namespace
 
         auto rows = database.query("SELECT secret, role, region, member_key, certificate FROM network_members WHERE name = $1 AND secret <> ''", {name});
 
-        if (rows.empty() || std::abs(time - now_seconds()) > kMaxProofAge || !same(text_field(body, "proof"), proof_of(*rows.front()[0], settings->network_id, name, time)))
+        if (rows.empty() || std::abs(time - now_seconds()) > kMaxProofAge || !same(text_field(body, "proof"), proof_of(ansekai::site::secrets::open(*rows.front()[0]), settings->network_id, name, time)))
         {
             return error_response(403, "wrong_proof");
         }
@@ -900,7 +900,7 @@ namespace
             }
 
             database.query("DELETE FROM network_members WHERE name = $1", {name});
-            database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::auth::random_token(kGossipKeyBytes), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes))});
+            database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::site::secrets::seal(ansekai::auth::random_token(kGossipKeyBytes)), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes))});
             transaction.commit();
         }
 
@@ -1334,7 +1334,7 @@ void ansekai::network::start(Database &database, const Config &config)
     {
         std::string region = ansekai::network::clean_region(config.region);
 
-        database.query("UPDATE site_settings SET gossip_key = $1 WHERE gossip_key = ''", {ansekai::auth::random_token(kGossipKeyBytes)});
+        database.query("UPDATE site_settings SET gossip_key = $1 WHERE gossip_key = ''", {ansekai::site::secrets::seal(ansekai::auth::random_token(kGossipKeyBytes))});
 
         // A main from before tickets makes its pair, only it ever signs
         if (settings->role == "main" && settings->ticket_private.empty())
@@ -1429,7 +1429,7 @@ void ansekai::network::create(Database &database, const Config &config, const st
 
     database.query("UPDATE site_settings SET network_id = $1, network_secret = $2, node_name = $3, gossip_key = $4, region = $5, ticket_private = $6, ticket_public = $7, "
                    "member_private = $8, member_public = $9 WHERE network_id = ''",
-                   {ansekai::auth::random_token(kIdBytes), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes)), name, ansekai::auth::random_token(kGossipKeyBytes), chosen,
+                   {ansekai::auth::random_token(kIdBytes), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes)), name, ansekai::site::secrets::seal(ansekai::auth::random_token(kGossipKeyBytes)), chosen,
                     ansekai::site::secrets::seal(keys.private_key), keys.public_key, ansekai::site::secrets::seal(own.private_key), own.public_key});
     std::string certificate = certify(keys.private_key, name, "main", chosen, own.public_key);
 

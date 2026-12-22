@@ -470,12 +470,13 @@ chmod 750 "$DATA"
 chown root:ansekai "$ETC" "$ETC/tls"
 chmod 750 "$ETC" "$ETC/tls"
 
-# The key that locks the secrets in the database. An existing one stays: what it locked can't be opened without it, back it up with the database
+# The key that locks the secrets in the database. An existing one stays: what it locked can't be opened without it. Back it up, but not next to the
+# backups of the database: a backup that leaks with its key gives both
 if [[ ! -s "$ETC/secret.key" ]]; then
     umask 077
     openssl rand -hex 32 >"$ETC/secret.key"
     umask 022
-    echo "wrote $ETC/secret.key, back it up together with the database"
+    echo "wrote $ETC/secret.key, back it up apart from the backups of the database"
 fi
 chown root:ansekai "$ETC/secret.key"
 chmod 640 "$ETC/secret.key"

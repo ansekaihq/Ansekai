@@ -23,9 +23,12 @@ def totp(secret, step=None):
 
 def test_secrets_locked():
     # The database holds the secrets of the network and the ticket key only locked, a copy of it alone tells nothing
-    for column in ("network_secret", "ticket_private", "member_private"):
+    for column in ("network_secret", "gossip_key", "ticket_private", "member_private"):
         value = sql_count(f"SELECT {column} FROM site_settings")
         check(value.startswith("enc1:") and len(value) > 40, f"{column} is locked in the database, got {value[:12]}")
+
+    for value in sql_count("SELECT secret FROM network_members WHERE secret <> ''").split():
+        check(value.startswith("enc1:"), "the secrets the main keeps for its nodes are locked")
 
     # And the server still reads them: a node can join with the key and a ticket still checks, the network tests prove both
 
@@ -57,6 +60,7 @@ def test_second_factor(admin, path):
     status, confirmed = admin_call("/confirm", {"code": totp(secret)})
     codes = confirmed.get("recoveryCodes", [])
     check(status == 200 and confirmed["enabled"] and len(codes) == 10 and confirmed["recoveryLeft"] == 10, f"the first right code turns it on, got {confirmed}")
+    check(sql_count("SELECT totp_secret FROM users WHERE username = 'root'").startswith("enc1:"), "the secret of the app is locked in the database")
     check(admin_call("")[0] == 200, "this session stays")
     check(call("GET", "/api/auth/me", cookie=other)[0] == 401, "every other session of the admin closes")
     check(admin_call("/start", {})[0] == 409, "a second secret can't replace the first one")

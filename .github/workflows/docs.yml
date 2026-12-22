@@ -1,0 +1,27 @@
+# The guides, the architecture files and the threat model link each other and the code: a link that leads nowhere fails the build
+
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths: ["**.md", ".github/workflows/docs.yml", ".github/scripts/check-links.py"]
+  pull_request:
+    paths: ["**.md", ".github/workflows/docs.yml", ".github/scripts/check-links.py"]
+  workflow_dispatch:
+
+# Read only, a job that writes asks for it on its own
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: Links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - run: python3 .github/scripts/check-links.py

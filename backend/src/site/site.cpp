@@ -503,7 +503,7 @@ void ansekai::site::load(db::Database &database)
 
     const auto &row = rows.front();
     auto loaded = std::make_shared<Settings>(Settings{*row[0] == "t", *row[1], *row[2] == "t", *row[3] == "t", *row[4] == "t", *row[5] == "t", *row[6], *row[7],
-                                                           *row[8], *row[9], secrets::open(*row[10]), *row[11], *row[12], *row[13], *row[14], secrets::open(*row[15]), *row[16], secrets::open(*row[17])});
+                                                           *row[8], *row[9], secrets::open(*row[10]), *row[11], secrets::open(*row[12]), *row[13], *row[14], secrets::open(*row[15]), *row[16], secrets::open(*row[17])});
 
     loaded->unlimited = *row[18] == "t";
     loaded->pre_registration = *row[19] == "t";
