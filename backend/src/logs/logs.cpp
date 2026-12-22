@@ -193,3 +193,14 @@ json ansekai::logs::recent(Database &database, std::string_view source, const st
 
     return lines;
 }
+
+/**
+ * Drop the old lines of a server without ScyllaDB
+ */
+void ansekai::logs::sweep(Database &database)
+{
+    for (std::string_view source : {"plugin", "loop", "room", "cheat"})
+    {
+        database.query(std::format("DELETE FROM {} WHERE created_at < now() - make_interval(days => $1)", table_of(source)), {std::to_string(kDaysBack)});
+    }
+}

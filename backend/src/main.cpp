@@ -14,6 +14,7 @@
 #include "ansekai/games/routes.hpp"
 #include "ansekai/http/server.hpp"
 #include "ansekai/link/server.hpp"
+#include "ansekai/logs/logs.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/mcp/mcp.hpp"
@@ -395,11 +396,12 @@ int main()
                 tick_step("storage", [] { ansekai::storage::sweep(ansekai::db::thread_connection()); });
                 tick_step("cache", [] { ansekai::cache::sweep(); });
 
-                // Every server deletes the guests of the games it holds, the games that turned it on
+                // Every server deletes the guests of the games it holds, the games that turned it on, and its log lines past 30 days
                 if (std::chrono::steady_clock::now() - guests_swept >= guest_sweep)
                 {
                     guests_swept = std::chrono::steady_clock::now();
                     tick_step("guests", [] { ansekai::players::delete_idle_guests(ansekai::db::thread_connection()); });
+                    tick_step("old logs", [] { ansekai::logs::sweep(ansekai::db::thread_connection()); });
                 }
 
                 if (stop.stop_requested())

@@ -150,6 +150,20 @@ end)
     check(any(line["failed"] and "first:" in line["message"] for line in logs()), "the owner sees the crash with its line")
     check(any("hello from" in line["message"] for line in logs()), "the owner sees the logs")
 
+    # A server without ScyllaDB keeps lines 30 days too, a game that stopped printing doesn't keep its old ones for ever
+    for table, column in (("plugin_logs", "plugin"), ("loop_logs", "loop_name"), ("room_logs", "template_name"), ("cheat_logs", "template_name")):
+        sql(DATABASE, f"INSERT INTO {table} (game_id, {column}, message, created_at) VALUES ('{game_id}', 'old', 'a month ago', now() - interval '31 days'), "
+                      f"('{game_id}', 'old', 'last week', now() - interval '7 days')")
+
+    old_lines = "SELECT count(*) FROM (SELECT message FROM plugin_logs UNION ALL SELECT message FROM loop_logs UNION ALL SELECT message FROM room_logs " \
+                "UNION ALL SELECT message FROM cheat_logs) lines WHERE message = '{}'"
+    ending = time.time() + 10
+
+    while time.time() < ending and sql(DATABASE, old_lines.format("a month ago")) != "0":
+        time.sleep(0.3)
+
+    check(sql(DATABASE, old_lines.format("a month ago")) == "0" and sql(DATABASE, old_lines.format("last week")) == "4", "lines older than 30 days go, newer ones stay")
+
     # The fence
     fence = install("fence", """
 local escapes = {
