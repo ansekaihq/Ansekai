@@ -1,0 +1,107 @@
+# usage: architecture
+
+Detailed per-symbol docs: [guide/en/backend-usage/part-1.md](../../../guide/en/backend-usage/part-1.md). Index: [README](../../../guide/en/backend-usage/README.md). Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
+
+## What it is
+
+The module that counts how much each game uses, prices it in dollars, and enforces spending and cloud-save limits. Words: "main" is the central server (billing, mail); a "node" is another server; "home" is the server a game lives on; a "plugin" is a Luau script run on demand; a "loop" is a Luau script that ticks on a timer; a "room" is a live play session.
+
+## Parts
+
+Sources: `backend/src/usage/{cpu,spend,accounts,usage}.cpp`, headers in `backend/include/ansekai/usage/{cpu,spend,usage}.hpp`.
+
+- `cpu.cpp`: `cpu::Scope`, one-second windows per game.
+- `usage.cpp`: `Meter` (in-memory counters and flush), price math (`costs_of`), `month_spend`, `fits_plan`, route `GET /api/game/usage`.
+- `spend.cpp`: `parse_rules`, `check_limits`, blocked and stopped sets, `over_limit`, `standing_of`, `rules_of`, `region_multiplier`, overage mail (`tell_once`).
+- `accounts.cpp`: ScyllaDB sharing (`tell`, `learn`, `tell_months`), `account_limit`, `saves_fit`, `account_totals`, and the `share` thread loop.
+
+How they talk: other modules call `meter().add_*` -> `Meter`. `share` calls `check_limits` -> `month_spend` (reads PostgreSQL, `Meter::pending`, `remote_month` from ScyllaDB). `fits_plan` -> `saves_fit` -> `account_limit` (uses `elsewhere` from `learn`).
+
+## Data flows
+
+```
+callers (players, plugins, loops, rooms, storage, realtime, cache, content)
+   | meter().add_read/add_write/add_run/add_tick/add_ticks/add_files/add_loop_memory
+   v
+Meter.games_ (memory)  <--- hold_flush() readers: month_spend, game_usage
+   | flush(db), main.cpp "usage" tick and at shutdown
+   v
+PostgreSQL realtime_usage / plugin_usage / loop_usage / storage_usage  (game, month)
+```
+
+```
+share() thread, every 2 s (kSharePeriod)
+  ScyllaDB connected and node named?
+    tell()        -> account_usage   (whole bytes, rewrite all every 60 s)
+    learn()       -> elsewhere{others, here, servers, fetched}
+    tell_months() -> monthly_usage, monthly_compute (every 30 s)
+  every spend_every s:
+    check_limits(db)
+       owners with enforced rules -> month_spend -> overage
+       overage shared by game weight -> blocked / stopped sets
+       newly stopped -> loops::stop_game ; newly blocked/reached -> tell_once (mail, main only)
+```
+
+```
+write that grows data -> fits_plan(old,new) -> saves_fit -> account_limit
+        (fresh: plan - others; stale > 15 s: here + left / servers)
+        -> cache::make_room if saves push the cache out
+```
+
+## State
+
+- Memory: `Meter::games_` (guarded by `mutex_`), `blocked` and `stopped` sets in `spend.cpp` (shared mutex), `elsewhere` and `shared_at` (atomic) in `accounts.cpp`, the CPU `windows` map and a `thread_local` `Running` in `cpu.cpp`.
+- PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
+- ScyllaDB: `account_usage`, `monthly_usage`, `monthly_compute`.
+- Files: none.
+- Memory state is rebuilt after a restart: the blocked set at the next `check_limits`, `elsewhere` at the next `learn`.
+
+## Threads and locks
+
+- `share` runs on its own `std::jthread` with `db::thread_connection()` (started in `main.cpp`).
+- `Meter::flush_mutex_` is always taken before `mutex_`. Never the reverse.
+- `hold_flush()` is held while `month_spend` and `game_usage` read the database and `pending()` together, so no count is seen twice or not at all.
+- `blocked`/`stopped`: shared lock on reads (`over_limit` on every client request), unique lock when replaced. `loops::stop_game` and mail are called outside the lock.
+- `cpu.cpp` has one mutex for the windows map. The scope state is thread-local.
+- `Meter::add_*` is thread safe.
+
+## Failure and recovery
+
+- `Meter::flush` failure: remaining games (the failing one included) go back into the live map and the exception is rethrown. Usage is not dropped.
+- A deleted game inserts nothing in `flush` (insert selects from `games`), so it does not block others.
+- ScyllaDB down: `tell` retries (it records `written` only on success), `learn` returns false, `shared_at` stops moving. After 15 s (`kStaleAfter`) `account_limit` gives each server an even part of what is left. `tell_months` ignores failed inserts and repeats every 30 s.
+- Exceptions in the `share` loop are printed and the loop goes on. `check_limits` runs even without a network.
+- `parse_rules` never throws; bad JSON gives rules that are not enforced.
+- The sets are rebuilt on every check, so a game is unblocked when the check no longer lists it. Stopped loops are not restarted by the system.
+
+## Security boundaries
+
+- `game_usage` needs a signed-in user (`auth::request_user`) and checks the id is a UUID and the game is that user's (`games::find_game`). Else 401 `not_signed_in` or 404 `game_not_found`.
+- Spend rules come from the main through `users.spend_rules`; they are parsed defensively (types checked, `multiplier` at least 1, `hard` at least `account`).
+- Overage mail is sent only by the main and once per account/game/month (`overage_notices`).
+- Data from ScyllaDB (other nodes) is trusted as numbers; it is only added up (unclear: no signature check is visible in this module).
+- Sign in and Player Data stay open when a game is over its limit (`players/routes.cpp` skips `auth` and `data`).
+
+## Performance limits
+
+- Counting is in memory; only a flush writes to PostgreSQL (one transaction per game).
+- `over_limit` is a shared lock plus a set lookup, on every client request.
+- `learn` reads accounts 100 at a time (`kAccountsPerQuery`).
+- `check_limits` runs per enforced owner, each calling `month_spend` (several queries). Frequency: `config.spend_check_seconds` (env `ANSEKAI_SPEND_CHECK_EVERY`, default 30, minimum 1).
+- Cloud-save limit is soft across servers: writes inside one share period can pass it.
+- `cpu::percent` can be above 100 (threads add up).
+
+## Tests
+
+- `backend/tests/e2e/billing.py` (sets `ANSEKAI_SPEND_CHECK_EVERY`, fills `plugin_usage`, checks the overage limit and the weekly charge).
+- `backend/tests/e2e/security.py` and `backend/tests/e2e/__main__.py` touch it.
+- No unit test file for this module was found (unclear: none outside `tests/e2e`).
+
+## How to add or change
+
+- **New priced resource:** price constant; field in `Traffic`, `Month` (and `operator+`), `Costs`; `costs_of`; a `Meter::add_x` and the put-back block and upsert in `flush`; a new migration (never edit old ones); update the `ANSEKAI_MONTH_*` macros and `month_from` together; `remote_month` and `tell_months` if nodes must share it; JSON of `game_usage`.
+- **Change a price:** edit the constant. The panel reads `prices` from the route.
+- **Change overage sharing or limits:** `check_limits` in `spend.cpp`. New rule fields: `parse_rules` and `SpendRules`.
+- **Count CPU for new work:** `ansekai::usage::cpu::Scope cpu(game_id);` at the start (or no game, then `charge(game_id)`).
+- **Count an event from another module:** call `ansekai::usage::meter().add_*`.
+- **Add a changelog line** under Unreleased in `CHANGELOG.md`.

@@ -1,0 +1,280 @@
+# backend-root — bölüm 1: derleme dosyaları ve sunucunun giriş noktası
+
+## Bu bölüm nedir
+
+Ansekai bir oyun arka ucudur (backend): oyunlara hesap, veri, oda, eklenti, dosya ve daha fazlasını sağlayan tek bir C++ sunucu programıdır. Bu bölüm, backend klasörünün (`Ansekai/backend`) üç üst düzey dosyasını anlatır: derleme tarifi olan `CMakeLists.txt`, Luau kütüphanesi için küçük bir yama betiği olan `cmake/luau-saturate.cmake` ve programın başlangıcı olan `src/main.cpp`.
+
+Önce birkaç terim. **Tsunagi**, Ansekai'nin üzerinde durduğu io_uring ağ motorudur (kardeş klasör, `Tsunagi`). **Kura**, Storage modülünün dosyalarını tutan nesne deposudur (object store) (kardeş klasör, `Kura`). **main**, bir ağın patron olan tek sunucusudur (sürümleri imzalar ve ana veritabanına sahiptir); **node** ise ağın diğer tüm sunucularıdır. **Home**, bir oyunun yaşadığı sunucudur; diğer sunucular o oyuna home'u üzerinden ulaşır. **Room** (oda), oyuncuların canlı bir maçıdır. **Plugin** (eklenti), bir geliştiricinin yüklediği Luau betiğidir (Luau = Lua'ya benzeyen küçük, güvenli bir betik dili); **loop** ise sunucuda tekrar tekrar çalışan koddur. **Module** (modül), `src/` altındaki bir özellik klasörüdür (auth, rooms, storage...). **Self packet** ve **link** sunucusu oyun istemcisi aktarımına (transport) aittir: "link", oyun istemcilerinin bağlandığı TCP/UDP sunucusudur.
+
+CMake dosyaları her şeyin nasıl derlenip bağlanacağını belirler. `main.cpp` içinde oyun mantığı yoktur. Yalnızca modülleri birbirine bağlar: ayarları okur, veritabanını açar, her HTTP rotasını (route) kaydeder, her arka plan iş parçacığını (thread) başlatır, sonra bekler. Ayrıca sunucunun nasıl duracağına da karar verir.
+
+Not: plan `include/ansekai/version.hpp` dosyasını listeler, ancak bu dosya ağaçta yoktur. Sürüm numarası bunun yerine CMake'ten gelir (aşağıda `ANSEKAI_VERSION` bölümüne bakın).
+
+## Baştan sona nasıl çalışır
+
+Derleme zamanı:
+
+```
+CMakeLists.txt
+  |- add Tsunagi (../../Tsunagi) and Kura (../../Kura)
+  |- find system libs (OpenSSL, libpq, curl, ngtcp2/nghttp3, cassandra)
+  |- download nlohmann_json, Luau (patched by luau-saturate.cmake), Jolt, Box2D
+  |- ansekai_core  = every src/*.cpp except main.cpp  (static library)
+  |- ansekai       = main.cpp + ansekai_core          (the server program)
+  |- tests/        = unit tests + e2e   (and tests/fuzz when ANSEKAI_FUZZ=ON)
+```
+
+Çalışma zamanı (`src/main.cpp` içindeki `main()`), sırasıyla:
+
+```
+block SIGTERM/SIGINT in this thread (all later threads inherit it)
+load .env, load Config, set frontend secret
+read release state, configure updating + network
+curl_global_init
+start watchdog thread  (so slow migrations still count as "starting")
+configure DB -> wait for DB -> run migrations
+load site settings, start network, load homes
+configure billing/alerts/operations/metrics
+start Scylla, open storage, open cache
+create SessionTable, HTTP server, add ALL routes
+set socket callbacks (WebSocket), create link server
+start threads: link, webtransport, peers tcp/quic, usage sharing, homes jobs,
+               rollouts, gossip
+resume loops, load leases, forget lost rooms
+start threads: billing, operations, mail, alerts, metrics, status, telegram,
+               rooms network, remote data, watch, ticker
+start signal thread (waits for SIGTERM/SIGINT)
+server.run()   <- blocks here, serving HTTP
+```
+
+Durma: sinyal iş parçacığı uyanır, odaları durdurur, ticker'ı durdurur, bekleyen sayıları ve günlükleri (log) birkaç yeniden denemeyle veritabanına yazar, uzak veriyi (remote data) boşaltır (flush), uyarı modülüne (alerts) durduğunu bildirir, sonra `std::_Exit` çağırır (yıkıcı fonksiyonlar (destructor) çalışmaz).
+
+## Dosyalar
+
+### `backend/CMakeLists.txt` — derleme tarifi
+
+`ansekai` adında, sürümü 1.16.1 olan, yalnızca C++ dilinde tek bir CMake projesi. İçinde fonksiyon yoktur; adımlardan oluşan bir listedir. Her adım aşağıda kaynak sırasıyla anlatılmıştır.
+
+#### `cmake_minimum_required(VERSION 3.25)`
+İlk satır. 3.25'ten eski CMake projeyi yapılandırmayı reddeder.
+
+#### `project(ansekai VERSION 1.16.1 LANGUAGES CXX)`
+Projeyi adlandırır ve `PROJECT_VERSION` değerini belirler. Bu numara daha sonra koda `ANSEKAI_VERSION` makrosu olarak geçirilir. `network/protocol.cpp` içinde (üyelerin birbirine söylediği yazılım metni, bazen sonuna " · release N" eklenir) ve `mcp/mcp.cpp` içinde (MCP istemcilerine gönderilen `serverInfo` sürümü) kullanılır. Yeni bir sürüm çıkarmak için bu tek satırı değiştirirsiniz.
+
+#### `CMAKE_EXPORT_COMPILE_COMMANDS ON`
+`compile_commands.json` dosyasını yazar; böylece editörler ve araçlar (clangd) derleme bayraklarını bilir.
+
+#### `TSUNAGI_DIR` (önbellek değişkeni, cache variable)
+Tsunagi kaynağının yolu; varsayılanı backend klasörüne göre `../../Tsunagi`. cmake komut satırında değiştirilebilir.
+
+#### `CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON`
+Release derlemeleri için bağlama zamanı optimizasyonunu (link-time optimization) açar. Bir yorum, Tsunagi'nin bu seçimi onu kullanan projeye bıraktığını söyler.
+
+#### Seçenek `ANSEKAI_FUZZ` (varsayılan OFF)
+`tests/fuzz` içindeki fuzzer'ları derler. ON olduğunda `TSUNAGI_SANITIZE` değerini ON'a zorlar ve her derlemeye `-fsanitize=fuzzer-no-link` ekler. clang (libFuzzer) gerekir.
+
+#### Seçenek `TSUNAGI_SANITIZE` (varsayılan OFF)
+Derleme ve bağlama bayraklarına `-fsanitize=address,undefined -fno-omit-frame-pointer` ekler. Bu projede ve Tsunagi'de aynı olmalıdır, yoksa birbirine bağlanamazlar. Sıraya dikkat: `ANSEKAI_FUZZ` bloğu önce çalışır ve değeri FORCE ile ayarlar, bu yüzden bu `if` onu görür.
+
+#### `add_subdirectory(${TSUNAGI_DIR} tsunagi)`
+Tsunagi motorunu `tsunagi` hedefi (target) olarak derler.
+
+#### `KURA_DIR` ve `add_subdirectory(${KURA_DIR} kura)`
+Kura için aynısı, varsayılan `../../Kura`. Sanitizer bayraklarından sonra eklenir, böylece onları o da alır. Kura, Tsunagi ile aynı döngüleri (loop) kullanır.
+
+#### `ANSEKAI_SOURCES`
+`file(GLOB_RECURSE ... CONFIGURE_DEPENDS src/*.cpp)` `src/` altındaki her .cpp dosyasını bulur, sonra `main.cpp` listeden çıkarılır. Yani yeni bir .cpp dosyası otomatik alınır (CONFIGURE_DEPENDS derlemenin yeni dosyaları fark etmesini sağlar). main.cpp dışarıda tutulur, çünkü testler `ansekai_core` ile bağlanır ve her birinin kendi `main` fonksiyonu vardır.
+
+#### Sistem bağımlılıkları
+- `Threads` ve `OpenSSL 3.2` (zorunlu; yoruma göre Argon2 parola özetleme 3.2 ile gelir).
+- `PkgConfig`, ardından şunlar için `pkg_check_modules`: `libpq` (PostgreSQL, hedef `PkgConfig::PQ`), `libcurl` (`CURL`), `libngtcp2 libngtcp2_crypto_ossl libnghttp3` (`QUIC`: WebTransport, yani QUIC üzerinde HTTP/3, OpenSSL'in TLS'ini kullanır) ve `cassandra` (`CASSANDRA`: kullanım ve günlüklerin gittiği ScyllaDB ile konuşan DataStax sürücüsü).
+Hepsi REQUIRED'dır, biri eksikse yapılandırma (configure) başarısız olur.
+
+#### nlohmann_json (FetchContent)
+JSON kütüphanesi 3.12.0'ı GitHub'dan tarball (`json.tar.xz`) olarak indirir, SHA256 özetiyle doğrulanır. Buradaki her indirme `DOWNLOAD_EXTRACT_TIMESTAMP TRUE` kullanır (çıkarılan dosyalar çıkarma zamanını alır, böylece değişen bir indirme yeniden derlemeyi tetikler). Kodun her yerinde JSON için kullanılır.
+
+#### Luau (FetchContent)
+Eklentiler Luau'da çalışır. Yalnızca yorumlayıcı kütüphaneleri derlensin diye `LUAU_BUILD_CLI` ve `LUAU_BUILD_TESTS` OFF yapılır. Sürüm 0.746, özet doğrulamalı, `EXCLUDE_FROM_ALL` (yalnızca bağlanan şey derlenir). `PATCH_COMMAND`, indirilen kaynak üzerinde `cmake/luau-saturate.cmake` çalıştırır (sonraki dosyaya bakın). Kullanılan hedefler: `Luau.VM`, `Luau.Compiler`. Yorum: yalnızca yorumlayıcı derlenir, makine kodu üreten bir şey yoktur (JIT yok).
+
+#### Jolt fiziği (FetchContent)
+Loop'lar ve eklentiler için 3B fizik; onu isteyen kodun adımı içinde tek iş parçacıklıdır. Ayarlar:
+- `USE_SSE4_1` ve `USE_SSE4_2` ON, bir döngü `USE_AVX`, `USE_AVX2`, `USE_AVX512`, `USE_LZCNT`, `USE_TZCNT`, `USE_F16C`, `USE_FMADD` ve diğerlerini (`GENERATE_DEBUG_SYMBOLS`, `OVERRIDE_CXX_FLAGS`, `ENABLE_ALL_WARNINGS`, `DEBUG_RENDERER_IN_DEBUG_AND_RELEASE`, `PROFILER_IN_DEBUG_AND_RELEASE`, `ENABLE_OBJECT_STREAM`, `ENABLE_INSTALL`, `FLOATING_POINT_EXCEPTIONS_ENABLED`, `INTERPROCEDURAL_OPTIMIZATION`, `USE_ASSERTS`) OFF yapar. Yorumdan nedeni: son on yılın her x86-64 sunucusunda çalışır ve aynı adımlar hepsinde aynı sonucu verir.
+- `CROSS_PLATFORM_DETERMINISTIC` ON: her makinede aynı simülasyon sonucu (adımları yeniden oynatan senkronizasyon ve hile önleme için önemlidir).
+- `CPP_RTTI_ENABLED`, `TSUNAGI_SANITIZE` değerini izler: UBSan'ın vptr denetimi tür bilgisine ihtiyaç duyar, normal derleme bunu dışarıda tutar.
+- Sürüm v5.3.0, özet doğrulamalı, `SOURCE_SUBDIR Build` (Jolt'un CMake'i `Build` klasöründedir), `EXCLUDE_FROM_ALL`.
+- Kullanıma sunulduktan sonra: `TSUNAGI_SANITIZE` açıksa `Jolt` hedefine `-fno-sanitize=vptr` eklenir. Yorum şunu açıklar: Jolt, düz bir `ShapeFilter` üzerinde bir `SimShapeFilterWrapper` çağırmayı bilerek yapar; vptr denetimi bunu işaretler ve bir bastırma dosyası (suppression file) bunu gizleyemez (belleğe bakmak için bir pipe ister ve onsuz ölür), bu yüzden denetim Jolt'un dışında, bizim kodumuzda kalır.
+
+#### Box2D (FetchContent)
+2B fizik, v3.1.1, özet doğrulamalı, `EXCLUDE_FROM_ALL`. `BOX2D_AVX2` OFF (yalnızca SSE2, eski makineler çalışsın diye), `BOX2D_SANITIZE` OFF. Sonra `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=1024)`: Box2D tüm sürecin her dünyasını (world) tek bir dizide tutar ve yoğun bir sunucuda her loop'un bir dünyası olduğunda varsayılan 128 çok az kalır.
+
+#### Hedef `ansekai_core` (statik kütüphane)
+main.cpp dışındaki tüm kaynakları tutar.
+- Açık (public) include klasörü: `include` (başlıklar `"ansekai/..."` olarak kullanılır).
+- Açık bağlama kütüphaneleri: `tsunagi kura Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d`. PUBLIC olduğu için çalıştırılabilir dosya ve testler de bunları alır.
+- Özel (private) uyarılar: `-Wall -Wextra`.
+- Özel tanım `ANSEKAI_SOURCE_DIR` = backend klasörünün yolu. Kod bunu `.env`, `migrations/`, `cql/`, `mail/*.png` ile varsayılan `storage/` ve `cache/` klasörlerini bulmak için kullanır.
+- Açık tanım `ANSEKAI_VERSION` = proje sürüm metni; yorumun dediği gibi: "Members tell each other which build they run".
+
+#### Hedef `ansekai` (çalıştırılabilir dosya)
+`src/main.cpp` dosyasından derlenir, `ansekai_core` ile özel olarak bağlanır, uyarılar açıktır ve kendi `ANSEKAI_SOURCE_DIR` tanımı vardır (main.cpp onu kullanır). Systemd `build/ansekai` dosyasını çalıştırır (bkz. `deploy/systemd/ansekai-backend.service`: `ExecStart=/opt/ansekai/src/Ansekai/backend/build/ansekai`, `WatchdogSec=60`).
+
+#### Testler
+`enable_testing()` ve `add_subdirectory(tests)`. `ANSEKAI_FUZZ` ON ise `tests/fuzz` de eklenir. (`tests/CMakeLists.txt`, `ansekai_core` ile bağlanan birim testlerini ve derlenmiş `ansekai` dosyasını Python ile çalıştıran bir `e2e` testini tanımlar; yerel bir PostgreSQL gerekir.)
+
+### `backend/cmake/luau-saturate.cmake` — Luau için bir yama
+
+Bu bir CMake betiğidir (normal bir hedef değil). Luau indirildikten sonra `FetchContent_Declare(luau ... PATCH_COMMAND ...)` tarafından, çalışma klasörü Luau kaynağı olacak şekilde çalıştırılır. Fonksiyonu yoktur; yukarıdan aşağıya çalışır.
+
+Neden var: Luau bir double'ı int'e düz bir C dönüşümüyle (cast) çevirir. C++'ta sayı aralığın dışındaysa bu tanımsızdır (undefined). Yorum gerçek bir örnek verir: `buffer.create(2^31)` ARM'de `INT_MAX`, x86'da `INT_MIN` verdi. Eklentilerin fuzzer'ı bunu buldu. Yama iki dönüşümü de sınırlamaya (clamp) çevirir ve NaN 0 olur, her makinede aynı şekilde.
+
+Adımlar:
+1. `file(READ VM/src/lnumutils.h text)` Luau başlığını okur.
+2. İlk `string(REPLACE ...)`, `luai_num2int(i, d) ((i) = (int)(d))` makrosunu `luai_saturate_int(double)` satır içi (inline) fonksiyonuyla değiştirir: NaN 0 verir, 2147483647.0 ve üstü INT max verir, -2147483648.0 ve altı INT min verir, aksi halde normal dönüşüm yapılır. Makro artık onu çağırır.
+3. İkinci `string(REPLACE ...)`, `luai_num2long` için aynısını `int64_t` ve `luai_saturate_long` fonksiyonuyla yapar (sınırlar artı/eksi 2^63).
+4. `string(FIND "${text}" "luai_saturate_long" patched)`: metin bulunmazsa değiştirmeler eşleşmemiştir. O zaman `message(FATAL_ERROR ...)` betiğe yeniden bakmanızı söyler. Bu, o satırları değiştiren bir Luau yükseltmesini yakalar. (Yalnızca long değiştirmesi denetlenir; yalnızca int satırı değişirse hata sessizce geçer: bkz. "Isıran şeyler".)
+5. `file(WRITE VM/src/lnumutils.h ...)` yamalanmış başlığı geri yazar.
+
+Kim çağırır: yalnızca `CMakeLists.txt`, Luau'nun her yeni indirilişinde bir kez.
+
+### `backend/src/main.cpp` — programın başlangıcı ve durması
+
+Neredeyse her modülün başlıklarını içerir (include), sonra üç sabit, bir zayıf (weak) sembol, iki yardımcı ve `main` tanımlar. Projede başka hiçbir şey bu dosyaya çağrı yapmaz; giriş noktasıdır.
+
+#### `using ansekai::http::Request` / `Response`
+`/api/hello` lambda'sı ile yönlendirme (forward) ve soket lambda'ları tarafından kullanılan kısa adlar.
+
+#### `kTickPeriod` (`constexpr std::chrono::seconds`, 5)
+Ticker iş parçacığının işlerini ne sıklıkla çalıştırdığı.
+
+#### `kLastWriteTries` (`constexpr int`, 4)
+Durma dizisinin bekleyen sayıları veritabanına kaç kez yazmayı denediği. Denemeler bir saniye arayla yapılır (döngüde 1100 ms'lik uyku).
+
+#### `kRoomsStopFor` (`constexpr std::chrono::seconds`, 20)
+`rooms::stop_all` çağrısının en çok ne kadar sürebileceği. Yorum: systemd durma için 90 saniye bekler ve son yazmalar odalardan sonra yine de sığmalıdır.
+
+#### `__lsan_do_recoverable_leak_check` (zayıf extern "C" fonksiyon)
+`__attribute__((weak))` ile bildirilir. Sanitizer'lı (LeakSanitizer) bir derlemede gerçek bir fonksiyona işaret eder; normal derlemede null göstericidir. Durma kodu çağırmadan önce null olup olmadığına bakar.
+
+#### `tick_step(const char *name, Step step)` (şablon, anonim isim alanında)
+Ticker'ın bir adımını try/catch içinde çalıştırır. Adım bir `std::exception` fırlatırsa stderr'e `tick failed at <name>: <what>` yazar ve devam eder. Neden: başarısız tek bir adım (örneğin bir günlük satırını reddeden veritabanı) kullanım yazma gibi diğer adımların çalışmasını engellememelidir. Hiçbir şey döndürmez. Yalnızca ticker iş parçacığı çağırır. Yalnızca `std::exception` yakalanır; diğer istisna türleri kaçar (ve o iş parçacığının lambda'sını bir terminate ile bitirir).
+
+#### `write_waiting()` (anonim isim alanı)
+Bellekte bekleyeni veritabanına yazar: önce `usage::meter().flush(...)` (faturayı kullanım belirler), sonra `loops::flush_logs(...)`, sonra `rooms::flush_logs(...)`. `db::thread_connection()` kullanır (iş parçacığı başına bir veritabanı bağlantısı). `db::DatabaseError` fırlatabilir; çağıran bunu ele alır. Yalnızca sinyal iş parçacığı durma sırasında çağırır.
+
+#### `int main()`
+
+Başlangıç bir `std::exception` fırlatırsa `EXIT_FAILURE` döndürür (`startup failed: ...` yazar). Normal hayatta asla dönmez: `server.run()` bloklar ve durma yolu `std::_Exit(EXIT_SUCCESS)` ile biter.
+
+Adım adım:
+
+1. **Sinyaller.** SIGTERM ve SIGINT içeren bir sinyal kümesi oluşturur ve `pthread_sigmask` ile engeller. Sonradan oluşturulan iş parçacıkları engeli devralır, böylece bunları yalnızca ayrılmış sinyal iş parçacığı (`sigwait` ile) alır. Bu, herhangi bir iş parçacığı oluşturulmadan önce yapılmalıdır.
+
+2. **Ayarlar.** `core::load_env_file(ANSEKAI_SOURCE_DIR "/.env")` .env dosyasını yükler, sonra `core::load_config()` ortamdan bir `Config` nesnesi kurar. `http::set_frontend_secret(config.frontend_secret)`, Caddy'nin (web vekili, proxy) ve panelin (web yönetim sitesi) ziyaretçilerini adlandırmak için kullandığı ortak sırrı saklar. Boşsa stderr'e bir uyarı gider: kimse "bu makine" olarak tanınamaz, bu yüzden kurulum açılamaz ve özel bir site hiç kimseye görünmez. Metin, `install.sh` dosyasının bunu yazdığını söyler.
+
+3. **Ağ ayarları.** `network::protocol::read_release(config.release_state_path)` kayıtlı sürüm durumunu okur; `network::updating::configure(config)` ve `network::configure(config)` bu modüllere ayarlarını verir.
+
+4. **curl.** `curl_global_init(CURL_GLOBAL_DEFAULT)`. Herhangi bir iş parçacığı curl kullanmadan önce çalışmalıdır, bu yüzden erkendir, aşağıdaki iş parçacıklarından önce.
+
+5. **Watchdog iş parçacığı.** Bir `std::jthread`, `core::watchdog::run(stop, config)` çalıştırır. systemd sunucu takılınca onu yeniden başlatır (`WATCHDOG_USEC` değerini okur ve `WATCHDOG=1` mesajları gönderir, bkz. `core/watchdog.cpp`). Veritabanı işinden önce başlar, böylece yavaş migration'lar takılma değil "başlıyor" sayılır.
+
+6. **Veritabanı.** `db::configure(url, timeout)`, sonra `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL aynı anda yeniden başlıyor olabilir, örneğin kendi güncellemesinden sonra, bu yüzden başlangıç başarısız olmak yerine bekler), sonra `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations")` `backend/migrations` içindeki SQL dosyalarını uygular.
+
+7. **Durumu yükleme.** `site::load` (site ayarları), `network::start(conn, config)` (ağa katıl/kendini tanıt), `network::homes::load` (hangi oyun hangi sunucuda yaşıyor), sonra `billing`, `site::alerts`, `site::operations`, `metrics` için `configure` çağrıları ve `site::alerts::started()`.
+
+8. **ScyllaDB.** `scylla::start(config, ANSEKAI_SOURCE_DIR "/cql")`: tüm ağın kullanımı ve günlükleri. Yorum, küme yokken bile sunucunun başlamaya devam ettiğini söyler.
+
+9. **Depolama ve önbellek.** `storage::open(path)` ve `cache::open(path, config.cache_memory)`. `config.storage_path` / `config.cache_path` boşsa varsayılanlar `<source dir>/storage` ve `<source dir>/cache` olur.
+
+10. **Oturumlar ve HTTP sunucusu.** `link::SessionTable sessions;` HTTP tarafı ile link sunucusu arasında paylaşılır. `http::Server server({...})` adres, port, TLS sertifikası ve anahtarı, TLS adresi (`config.link_address`) ve TLS portundan kurulur.
+
+11. **Rotalar.** `server.router()` üzerinde kaydedilir:
+    - `GET /api/hello`, `{"message":"Hello from Ansekai"}` döndürür (basit bir sağlık/merhaba rotası).
+    - `set_gate(site::gate)`: kurulumdan önce yalnızca bu makineye yanıt verilir; özel bir site paneli de ona bağlı tutar.
+    - `site::` rotaları: `add_routes`, `add_user_routes`, `add_doc_routes`, `add_pre_registration_routes`, `add_plan_request_routes`, `add_status_routes`, `add_numbers_routes`, `add_observe_routes`.
+    - `network::add_routes`, `network::releases::add_routes`, `network::rollouts::add_routes`, `network::homes::add_routes`.
+    - `set_forward(...)`: main'in paneli başka sunuculardaki oyunlara doğru istek gönderdiğinde kullanılan lambda. Önce `auth::refuse_held(request)` çağırır; bir yanıt döndürürse (hesap bekletiliyor), o döndürülür. Aksi halde `network::homes::forward(request)` isteği oyunun home'una gönderir.
+    - Sonra `auth` (rotalar, dağıtım anahtarları (deploy keys), ikinci faktör), `oauth`, `mcp`, `billing`, `site::alerts`, `site::notify`, `site::operations`, `metrics`, `games`, `players` (`sessions` alır), `data`, `realtime`, `storage`, `cache`, `content`, `usage`, `plugins`, `loops`, `rooms` (`sessions` alır), `worlds`.
+    - Sıra yalnızca iki modülün aynı yolu sahiplenebileceği yerlerde önemlidir (belirsiz: yinelenenler için yönlendirici kuralları `http/` içindedir, burada okunmadı).
+
+12. **WebSocket geri çağrıları (callback).** `server.set_sockets({...})` yedi geri çağrı verir:
+    1. kabul (accept): sorgu boş olmayan bir `ticket` içeriyorsa `rooms::socket_accept` (soket bir odaya aittir), yoksa `players::socket_accept` (bir oyunun modülleri).
+    2. mesaj: `game_id`, `rooms::kSocketPrefix` (`"room:"`) ile başlıyorsa `rooms::socket_message`, yoksa `players::socket_message`.
+    3. kapandı: `rooms::socket_closed` veya `players::clients_stopped`.
+    4. `storage::open_tunnel` (soket üzerinden dosya akışları).
+    5. hızlı kabul: `rooms::socket_accept_quick`.
+    6. hızlı mesaj: oda soketleri için `rooms::socket_quick`, yoksa `std::nullopt`.
+    7. ret: `rooms::socket_refusal(message, binary)`.
+    Yani `game_id` metni aynı zamanda bir işaret görevi görür: oda kodu önüne `"room:"` koyar.
+
+13. **Link sunucusu ve iş parçacıkları.** `link::Server link({address, tcp_port, udp_port}, sessions, callback)` oyun istemcileri için TCP/UDP sunucusudur. Geri çağrı yine `kSocketPrefix` ile ayrılır: odalar için `rooms::link_message`, modüller için `players::link_call`. `link_thread`, `link.run()` çalıştırır ve istisnada `link server failed` yazar.
+
+14. **WebTransport.** Yalnızca `config.tls_certificate` boş değilse ve `config.webtransport_port != 0` ise oluşturulur: tarayıcılardaki odalar için UDP üzerinde, TLS sertifikasını kullanan bir `webtransport::Server`; `config.link_address` adresine bağlanır ve `files` geri çağrısı `storage::open_tunnel` olur. Oluşturulamaması yalnızca günlüğe yazılır (`webtransport failed`), sunucu onsuz devam eder. `webtransport_thread`, varsa onu çalıştırır.
+
+15. **Eş (peer) iş parçacıkları.** `config.peer_port != 0` ise `peers_tcp`, `network::peers::serve_tcp(gossip_address, peer_port, router)` çalıştırır ve `peers_quic`, `serve_quic(... certificate, key, router)` çalıştırır. Diğer üyeler bu sunucuyu bu portlardan çağırır; HTTP onlar için de açık kalır. Hatalar günlüğe yazılır.
+
+16. **Arka plan işleri (stop-token iş parçacıkları).** `usage_sharing` (`usage::share`, her `config.spend_check_seconds` sürede: diğerlerine hesapların neyi kullandığını söyle, başka yerlerdeki kullanımı öğren, aşım sınırını geçen oyunları tut), `network_jobs` (`homes::run`: main, home'u hemen yanıt vermeyen oyunları bitirir), `rollouts_thread` (`rollouts::run`: main her imzalı sürümü node'larına taşır), `gossip_thread` (`gossip::run`: üyeler birbirini izler; bir ağda olmayan sunucu içeride bekler).
+
+17. **Devam ettirme (resume).** Bunlar başladıktan sonra: `loops::resume`, `data::leases::load`, `rooms::forget_lost`: çalışmakta olan loop'ları yeniden başlat, veri kiralarını (data leases) yükle ve bir çökmede kaybolan odaları unut. Bunlar sunucular başladıktan sonra ana iş parçacığında çalışır.
+
+18. **Daha fazla iş parçacığı.** `billing_thread` (`billing::run`: Paddle ile ödenen planlar; main, biten bir ayın kullanımını ücretlendirir), `operations_thread`, sonra `mail::configure(config)` ve `mail_thread` (postalar arka planda gider, posta sunucusu ayarlanmamışsa hiç gitmez), `alerts_thread`, `metrics_thread` (her dakika bir grafik noktası), `status_thread` (`site::run_status`, aralık `config.status_minute_seconds`: main, açılış sayfasının durumu için her bölgenin dakikalarını sayar), `telegram_thread` (uyarılar için Telegram botu), `rooms_thread` (`rooms::network::run`: eşleştirme ve başka sunuculardaki odalar), `remote_data_thread` (`rooms::remote_data::run`: başka sunuculardaki oyunların odaları yazmaları gönderir ve kopyaları taze tutar), `watch_thread` (`rooms::watch::run`: home'lar oda sunucularına neyin değiştiğini söyler).
+
+19. **Ticker iş parçacığı.** Her `kTickPeriod` (5 sn) sürede bir stop token ile `condition_variable_any` üzerinde bekler (böylece durdurma isteği onu hemen uyandırır), sonra her biri `tick_step` içinde şunları çalıştırır: `plugins::run_due_jobs` (ad "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`, `storage::sweep` (çöp), `cache::sweep`. Neden: son birkaç saniyenin sayıları bir çökmede kaybolurdu ve veritabanı her mesaj için ödeme yapmaz. Ayrıca her `config.guest_sweep_seconds` sürede `players::delete_idle_guests` ve `logs::sweep` çalıştırır (yoruma göre 30 günden eski günlük satırları). `guests_swept`, "şimdi eksi periyot" ile başlar, bu yüzden ilk süpürme ilk tick'te olur.
+
+20. **Sinyal iş parçacığı.** `sigwait`, SIGTERM veya SIGINT gelene kadar bloklar, `stopping on SIGTERM/SIGINT` yazar, sonra:
+    - `rooms::stop_all(kRoomsStopFor)`: odalar kendi kendilerine bitecekleri gibi biter, kodları tuttuklarını `stop` içinde kaydeder, home'lar bittiklerini duyar.
+    - `rooms::network::send_beats_now()`.
+    - `ticker_thread.request_stop()` ve `join()`, böylece hiçbir tick son yazmayla aynı anda çalışmaz.
+    - `write_waiting()` üzerinde yeniden deneme döngüsü. `db::DatabaseError` durumunda: `unavailable()` değilse veya deneme sayısı `kLastWriteTries` değerine ulaştıysa `the last write failed` yazar ve vazgeçer; aksi halde 1100 ms uyur ve yeniden dener. Başka bir `std::exception` hemen vazgeçirir. Bir yorum, yazma başarısız olunca bekleyenin geri konduğunu söyler, yani yeniden deneme hiçbir şey kaybettirmez.
+    - `rooms::remote_data::flush_all()` (başka sunuculardaki oyunların odaları son değişikliklerini gönderir ve oyuncularının verisini geri verir), `site::alerts::stopping()`.
+    - Sızıntı denetimi sembolü varsa `__lsan_do_recoverable_leak_check()` çalıştırılır (çıkıştan önce yapılır, çünkü yıkıcılar çalışmayacaktır).
+    - `std::cout.flush()` sonra `std::_Exit(EXIT_SUCCESS)`. Diğer iş parçacıkları hâlâ çalışır, bu yüzden süreç yıkıcılar olmadan çıkar. O anda çalışan bir istek bağlantısıyla birlikte biter; istemci ya da bir vekil yeniden dener.
+
+21. **Hizmet verme.** `listening on http://<address>:<port>` yazar ve bloklayan `server.run()` çağrısını yapar.
+
+## Ayarlar, sabitler ve sınırlar
+
+| Ad | Değer | Anlamı |
+|---|---|---|
+| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.16.1 | Derlemeye gömülen sürüm metni |
+| `ANSEKAI_SOURCE_DIR` | backend klasörünün yolu | `.env`, `migrations`, `cql`, `mail`, varsayılan `storage`/`cache` nerede durur |
+| `TSUNAGI_DIR` | `../../Tsunagi` | Tsunagi kaynak yolu, değiştirilebilir |
+| `KURA_DIR` | `../../Kura` | Kura kaynak yolu, değiştirilebilir |
+| `ANSEKAI_FUZZ` | OFF | Fuzzer'ları derle; sanitizer'ları zorlar; yalnızca clang |
+| `TSUNAGI_SANITIZE` | OFF | Her yerde ASan + UBSan |
+| OpenSSL en düşük sürüm | 3.2 | Argon2 için |
+| nlohmann_json | 3.12.0 | Özetle sabitlenmiş indirme |
+| Luau | 0.746 | Özetle sabitlenmiş, yamalı |
+| Jolt | v5.3.0 | Özetle sabitlenmiş, en çok SSE4.2, deterministik |
+| Box2D | v3.1.1 | Özetle sabitlenmiş, `B2_MAX_WORLDS=1024` |
+| `CROSS_PLATFORM_DETERMINISTIC` | ON | Her makinede aynı fizik |
+| `kTickPeriod` | 5 sn | Ticker aralığı |
+| `kLastWriteTries` | 4 | Durma sırasında bekleyen veriyi yazma denemesi |
+| yeniden deneme uykusu | 1100 ms | Bu denemeler arasındaki bekleme |
+| `kRoomsStopFor` | 20 sn | Durma sırasında odalara verilen süre (systemd 90 sn'ye izin verir) |
+| `WatchdogSec` (servis dosyası) | 60 | Süresinde watchdog mesajı gelmezse systemd yeniden başlatır |
+| kullanılan `config.*` | aşağıdaki listeye bakın | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds` (varsayılanları `core/config` içindedir, burada okunmadı) |
+
+## Isıran şeyler
+
+- Sinyaller `main` başlar başlamaz engellenir. Bu engelden önce oluşturulan herhangi bir iş parçacığı SIGTERM'i varsayılan olarak alır. Engeli her şeyin üstünde tutun.
+- `curl_global_init`, herhangi bir iş parçacığı curl kullanmadan önce çalışmalıdır. İş parçacığı oluşturmayı onun üstüne taşımayın.
+- Watchdog iş parçacığı bilerek veritabanı beklemesinden ve migration'lardan önce başlar. Ondan önce yavaş bir iş eklerseniz systemd (`WatchdogSec=60`) sunucuyu başlangıç sırasında öldürebilir.
+- Durma sırası önemlidir: önce odalar durur (veritabanına kaydederler), sonra ticker join edilir (hiçbir tick son yazmayla yarışmasın), sonra son yazma, sonra uzak veri boşaltma. Ticker hâlâ çalışabilirken `write_waiting` çağırmayın.
+- Süreç `std::_Exit` ile çıkar, yani yıkıcılar hiç çalışmaz. Kaydedilmesi gereken her şey durma dizisinde kaydedilmelidir. 20 sn'lik oda durdurma artı 4 yeniden deneme (yaklaşık 3 sn uyku) systemd'in 90 sn'sinin altında kalır.
+- `tick_step` yalnızca `std::exception` yakalar.
+- WebSocket geri çağrıları `game_id` değerinin `"room:"` önekine (`rooms::kSocketPrefix`) göre ayrılır. Gerçek bir oyun kimliği asla onunla başlamamalıdır.
+- `main.cpp`, `ansekai_core` dışında adıyla tutulur. Yeniden adlandırır veya taşırsanız `list(REMOVE_ITEM ...)` satırını güncelleyin, yoksa her testte iki `main` fonksiyonu olur.
+- `luau-saturate.cmake` yalnızca long dönüşümünü doğrular (`luai_saturate_long`). Bir Luau yükseltmesi yalnızca int dönüşüm satırını değiştirirse, int sınırlaması eksik olsa da denetim yine geçer (ikinci metin bulunmuştur). Luau'yu yükselttikten sonra iki değiştirmeyi de elle denetleyin.
+- Bağımlılıklar yapılandırma zamanında, sabitlenmiş özetlerle indirilir. Bir sürümü değiştirmek yeni SHA256'yı da gerektirir, yoksa yapılandırma başarısız olur.
+- Sanitizer bayrakları Ansekai, Tsunagi ve Kura arasında eşleşmelidir. Sanitize seçeneği onların `add_subdirectory` çağrılarından önce gelmelidir; zaten öyledir.
+- `ANSEKAI_SOURCE_DIR` ikiliye gömülü mutlak bir yoldur. İkili çalışma zamanında `migrations/`, `cql/`, `.env` dosyalarını orada bekler (dağıtım kaynağı `/opt/ansekai/src/Ansekai/backend` altına koyar).
+- Plan adını verse de `include/ansekai/version.hpp` yoktur; aramayın, sürüm CMake tanımıdır.
+
+## Nasıl değiştirilir
+
+- **Sürümü yükseltmek:** `backend/CMakeLists.txt` içindeki `project(ansekai VERSION ...)` satırını düzenleyin. `ANSEKAI_VERSION` kendiliğinden izler. (Bakımcının proje kuralı: yükseltmeden önce sorun ve bir CHANGELOG satırı ekleyin.)
+- **HTTP rotaları olan yeni bir modül eklemek:** `src/<module>/*.cpp` ve `include/ansekai/<module>/*.hpp` oluşturun (glob, yeniden yapılandırmadan sonra .cpp dosyasını bulur), ona bir `add_routes(http::Router &)` fonksiyonu verin, başlığı `main.cpp` başında include edin ve rota bloğunda diğerleriyle birlikte çağırın. Ayarlara ihtiyacı varsa kullanılmadan önce bir `configure(config)` çağrısı ekleyin.
+- **Yeni bir arka plan işi eklemek:** `main` içinde diğerlerinin yanına bir `std::jthread name([](std::stop_token stop) { ansekai::mymodule::run(stop); });` ekleyin ve stop token tetiklendiğinde `run` dönsün. Yalnızca birkaç saniyede bir çalışması gerekiyorsa ve ucuzsa, onun yerine ticker'a bir `tick_step("name", [] { ... });` ekleyin. Durma sırasında veritabanına ulaşması gereken veriyi bellekte tutuyorsa, flush'ını `write_waiting()` ve ticker'a da ekleyin.
+- **Yeni bir kütüphane bağımlılığı eklemek:** `CMakeLists.txt` içine `pkg_check_modules(X REQUIRED IMPORTED_TARGET ...)` (veya `URL_HASH` ile sabitlenmiş bir `FetchContent_Declare`) ekleyin ve hedefi `target_link_libraries(ansekai_core PUBLIC ...)` içine ekleyin.
+- **Luau'yu yükseltmek:** `FetchContent_Declare(luau ...)` içindeki URL ve `URL_HASH` değerini değiştirin, yapılandırın ve `luau-saturate.cmake` FATAL_ERROR ile başarısız olursa yeni sürümün `VM/src/lnumutils.h` dosyasını okuyup iki `string(REPLACE ...)` desenini güncelleyin.
+- **Birim testi eklemek:** `backend/tests/CMakeLists.txt` içine `ansekai_add_test(name name.cpp)` ekleyin.

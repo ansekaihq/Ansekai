@@ -1,0 +1,327 @@
+# backend-cache — part 1: the hybrid key/value cache and its routes
+
+## What this part is
+
+Ansekai is a backend for games. A game developer makes a "game" in the Ansekai panel, and the players of that game talk to the Ansekai server. This module is the **cache**: a small key/value store. A game (or a plugin, a Luau script that runs on the server) can save a JSON value under a name, give it a time to live (TTL), and read it back later. Typical use: a counter, a short-lived token, a leaderboard snapshot.
+
+The cache is **hybrid**. Every key lives on one of two **tiers**, and the game picks the tier for each key:
+
+- `Memory`: fast and small. The plan of the account owns a part of the server's memory.
+- `Disk`: larger and a little slower. It is stored in a **Kura** store (Kura = the Ansekai object store, built on **Tsunagi**, the io_uring network/file engine). Disk bytes of the cache count against the account's **cloud saves** (Player Data, Realtime Database and files). So the cache on disk uses the same space budget.
+
+The cache never survives a restart. On start the disk store is emptied. It is a cache, not a database.
+
+The part has four files. `cache.hpp` / `cache.cpp` hold the store itself (no HTTP). `routes.hpp` / `routes.cpp` hold the HTTP routes for game clients (`/api/cache/...`) and for the panel (`/api/game/cache...`), plus helpers that turn a game id into the account and plan limits.
+
+Words used below: **main** = the central server; **node** = one server of the fleet (this cache is per process, so each node has its own cache); **plugin** = Luau script run in a sandbox; **account** = the user who owns games; **plan** = the account's subscription, which has `cache_memory` and `cache_disk` numbers.
+
+## How it works from start to finish
+
+```
+startup (main.cpp)           open(path, memory_budget)   -> opens Kura store, wipes old objects
+                             add_routes(router)          -> registers HTTP routes
+ticker (main.cpp)            sweep()                     -> removes expired keys, compacts disk now and then
+
+client / plugin call
+  HTTP POST /api/cache/set  -> http_call -> client_call -> run_call -> cache::set
+  WebSocket/other transport -> players/routes.cpp calls client_call directly
+  plugin (Luau) in plugins/vm.cpp -> calls cache::get / set / remove / increment directly
+
+cache::set
+  lock the stripe of the key (keys written one at a time)
+  if only_new and key exists -> Exists
+  store_value:
+     disk tier? write object into Kura FIRST (no lock held)
+     take the big mutex
+       find old item, compute size, make room (fit_memory or fit_game + fit_disk)
+       cannot fit -> Full, new object deleted
+       else make/update the item, counters, expiry
+     release the mutex, delete garbage objects from Kura
+  tell rooms::watch::cache_changed (so watchers see the change)
+```
+
+Data structures inside `cache.cpp` (all under one global `mutex`):
+
+```
+items         id -> Item (the owner of every item)
+memory_order  list of memory items, newest first (all accounts together)
+accounts[a]   memory, disk, guarantee, disk_order (newest first)
+games[g]      Usage (memory, disk, keys)
+node          Usage of the whole server
+expiries      multimap end-time -> Item (sorted, so sweep only looks at the front)
+```
+
+Two lock levels: 64 **stripes** (one mutex per hash bucket of the key id) make writes of the same key wait for each other; the single `mutex` protects all the tables. The rule: the big mutex is never held while the disk works. Disk objects that must be deleted are collected in a `objects` vector and deleted after the lock is released (`forget`).
+
+## Files
+
+### `backend/include/ansekai/cache/cache.hpp` — public API of the store
+
+This header declares the limits, the data types and the functions. It includes only `<cstdint>`, `<optional>`, `<string>`, `<string_view>`. It lives in namespace `ansekai::cache`.
+
+#### `kMaxValueSize`
+`12 * 1024` bytes. The biggest JSON value (as text) a client may write. A request is 16 KB like Player Data, so 12 KB leaves room for the rest of the request. Used in `routes.cpp` (`run_call`) which answers 413 `value_too_large`.
+
+#### `kMaxTtlSeconds`
+30 days in seconds. The biggest TTL a client may ask for. Checked in `read_write` (routes.cpp).
+
+#### `kEntryOverhead`
+96 bytes. The guess of what the bookkeeping of one key costs. It is added to every key's size in `store_value`, so many tiny keys cannot cheat the limits.
+
+#### `enum class Tier`
+`Memory` or `Disk`. See above. The game picks it for every key.
+
+#### `struct Key`
+Three strings: `game` (game id), `player` (player id; empty means "the whole game", a shared key), `name` (key name). Built in `routes.cpp` `run_call` and in `plugins/vm.cpp`.
+
+#### `struct Entry`
+What a read or write gives back: `key` (the name), `value` (JSON text), `tier`, `expires_at` (milliseconds since 1970, 0 = never).
+
+#### `struct Owner`
+The account a write counts for and what its plan allows: `account` (user id), `memory` (the guaranteed memory part), `disk` (the plan's disk part), `disk_room` (free space left in the account's cloud saves, not counting the cache on disk), `game_disk` (the game's own disk limit; -1 means "all of the plan"). Built by `owner_of`.
+
+#### `struct Write`
+What a write asks for: `value` (JSON text), `tier`, `ttl_seconds` (0 = never expires), `only_new` (do nothing if the key exists).
+
+#### `enum class Result`
+`Done`, `Exists` (only_new but key was there), `NotANumber` (increment on a non-number), `Full` (no room even after dropping old keys), `Failed` (disk write failed).
+
+#### `struct Usage`
+`memory`, `disk`, `keys`: counters (bytes, bytes, count).
+
+#### Function declarations
+`open`, `tier_named`, `tier_name`, `get`, `set`, `increment`, `remove`, `drop_game`, `game_usage`, `shrink_game`, `disk_bytes`, `make_room`, `node_usage`, `memory_budget`, `sweep`. Each is explained at its definition in `cache.cpp` below.
+
+### `backend/include/ansekai/cache/routes.hpp` — public API of the routes
+
+Includes the cache header, `db/database.hpp`, `http/router.hpp`, `players/players.hpp` and forward-declares nlohmann json. Declares four functions: `add_routes`, `owner_of`, `expiry_json`, `client_call`. Defined in `routes.cpp`.
+
+### `backend/src/cache/cache.cpp` — the store
+
+Holds all state in file-local globals inside an anonymous namespace, plus the public functions. It uses `core/disk.hpp` (`thread_loop`, `wait_for`: run a Kura async call and block the current thread until it finishes) and `rooms/watch.hpp` (`cache_changed`).
+
+File-level constants (outside the namespace):
+- `kBucket` = `"cache"`: the Kura bucket name for cache objects.
+- `kStripes` = 64: number of key mutexes.
+- `kSweepBatch` = 10000: the most keys one `sweep` removes.
+- `kCompactEvery` = 120: every 120th sweep also compacts the disk store (same idea as the file store).
+- `kCompactBelow` = 0.5: the compact threshold passed to Kura `compact` (unclear: exact meaning is defined in Kura, it looks like a live-data ratio).
+
+#### `Order` and `Expiries` (private aliases)
+`Order` is `std::list<Item *>`, a recency list. `Expiries` is `std::multimap<int64_t, Item *>`, end time to item (many keys may end at the same millisecond). The top of the file also has `using` lines that bring `Entry`, `Key`, `Owner`, `Result`, `Tier`, `Usage`, `Write`, `thread_loop`, `wait_for` and `json` into scope. `routes.cpp` has the same kind of `using` block (`error_response`, `Request`, `Response`, `RouteMode`, `Router`, `GameAccess`, `Player`, `SessionState`, `json`).
+
+#### `struct Item` (private)
+One stored key. Fields: `id`, `game`, `account`, `name`, `tier`, `value` (only for memory), `object` (only for disk; every write gets a new object name so a late delete can never hit a newer value), `size`, `expires_at`, `order` (iterator into the recency list), `expiry` (iterator into `expiries`, or `end()` when it never expires).
+
+#### `struct Account` (private)
+Per account: `memory` and `disk` bytes used, `guarantee` (the plan's memory part, refreshed by the last write), `disk_order` (the account's disk items, newest first).
+
+#### Globals (private)
+`mutex` (never held while the disk works), `items`, `memory_order`, `expiries`, `accounts`, `games`, `node`, `budget` (memory limit of this server), `store` (Kura store), `next_object` (counter for object names like `o17`), `stripes`.
+
+#### `now_ms()`
+Current time in milliseconds since 1970.
+
+#### `id_of(key)`
+Joins game, player and name with a zero character. A zero char cannot be part of an id or key name, so two different keys never give the same id. (Key names are validated by `data::valid_key` in routes.)
+
+#### `stripe_of(id)`
+Hash of the id modulo 64 gives the mutex. Two keys may share a stripe by chance; that only makes them wait, it is harmless.
+
+#### `expired(item, now)`
+True when `expires_at` is set and not in the future.
+
+#### `count(item, sign)`
+Adds (`+1`) or subtracts (`-1`) the item's size and key count to the account, game and node totals, on the right tier. Note `accounts[...]` and `games[...]` create entries if missing.
+
+#### `order_of(item)`
+Returns the recency list of the item: `memory_order` for memory, the account's `disk_order` for disk.
+
+#### `unlink(item, objects)`
+Removes an item from everything: counters, recency list, expiry map, the `items` table. Disk object names go into `objects` for the caller to delete after unlocking. Erases the game entry when its key count reaches zero. Copies the id first because erasing frees the item. Caller must hold `mutex`.
+
+#### `forget(objects)`
+Deletes disk objects from Kura one by one, waiting for each. Failures are only logged (garbage stays until the next start; the key is already gone from the table). Does nothing when `store` is not open. Must be called **without** `mutex`.
+
+#### `find(id, objects)`
+Looks up a live item. If it is expired it is unlinked on the spot and `nullptr` returned. Caller holds `mutex`.
+
+#### `set_expiry(item, expires_at)`
+Moves the item in the `expiries` map: removes the old entry, sets the new time, inserts if non-zero.
+
+#### `touch(item)`
+Moves the item to the front of its recency list (most recently used).
+
+#### `fit_memory(grow, keep)`
+Makes room for `grow` bytes in node memory. While `node.memory + grow > budget` it walks `memory_order` from oldest and drops the first item whose account uses more than its guarantee (`account.memory > account.guarantee`), skipping `keep` (the key being rewritten). Returns false when no such victim exists. Meaning: an account inside its guaranteed part is safe; only accounts above it can be evicted. Dropped memory items have no disk object, so they use a throwaway `none` vector.
+
+#### `fit_disk(account, grow, cap, keep, objects)`
+While the account's disk use plus `grow` is above `cap`, drops the account's oldest disk item (not `keep`). False if none left.
+
+#### `fit_game(account, game, grow, cap, keep, objects)`
+Same but the limit is the game's disk total (`games[game].disk`) and victims are only items of that game.
+
+#### `make_item(owner, key, id, tier)`
+Creates a new empty `Item`, pushes it at the front of its recency list, registers it in `items`. Returns the raw pointer. Counters are not touched yet.
+
+#### `entry_of(item, value)`
+Builds an `Entry` from an item and a value text.
+
+#### `read_object(object)`
+Reads a whole disk object from Kura into a string: opens a reader, loops `reader->read` until `remaining()` bytes are filled. Returns nullopt if the object is gone or a read fails or returns 0 bytes.
+
+#### `read(id)`
+The read path. Under `mutex`: find (drops expired), `touch`; memory items return at once. Disk items copy `object` and metadata, then the lock is released, expired disk objects are deleted, and the value is read from Kura. A reader keeps working if a newer write deletes the object meanwhile (the open reader still holds it; if the open fails the read returns nullopt = a miss).
+
+#### `store_value(owner, key, id, value, tier, expires_at, entry)`
+The write path; the stripe of the key must be held. Steps:
+1. `size = id.size() + value.size() + kEntryOverhead`.
+2. For disk: new object name `"o" + counter`, written into Kura **before** the lock. Failure returns `Failed`.
+3. Under `mutex`: find the old item, store `owner.memory` as the account guarantee, take the old size (only if same tier). Memory: `fit_memory`. Disk: the game limit first (`fit_game`, only when `owner.game_disk >= 0`), then the account limit (`fit_disk` with cap = min(plan disk, max(disk_room, 0))).
+4. If it does not fit: `Full`, and the freshly written object is queued for deletion.
+5. Otherwise: a key moving to the other tier is unlinked and made again; an existing same-tier key is un-counted, touched, and its old object queued for deletion. Then size, value/object, counters and expiry are set and `entry` filled.
+6. After unlock, delete queued objects.
+Edge: in the same-tier case the old item is `keep`, so it is never its own victim.
+
+#### `expiry_of(ttl_seconds)`
+`now + ttl*1000` in ms, or 0 when ttl is not positive.
+
+#### `open(path, memory_budget)`
+Called once in `main.cpp` at startup (path from config, default `<source dir>/cache`; budget from `config.cache_memory`). Saves the budget, creates a temporary Tsunagi `Loop` (64 entries), opens the Kura store, creates the `cache` bucket if missing, then deletes every object the last run left (loops listing pages and removing until empty or a remove fails), then compacts (failure only logged), and keeps the store. Throws `std::runtime_error` if the store cannot open or the bucket cannot be made.
+
+#### `tier_named(name)`
+`"memory"` -> Memory, `"disk"` -> Disk, otherwise nullopt. Used by `read_write` and plugins.
+
+#### `tier_name(tier)`
+Reverse: gives `"memory"` or `"disk"`.
+
+#### `get(key)`
+Public read: `read(id_of(key))`. Returns nullopt when missing or expired. Callers: `routes.cpp` `run_call`, `plugins/vm.cpp`.
+
+#### `set(owner, key, write, entry)`
+Takes the stripe, handles `only_new` (check under mutex, delete any expired garbage, return `Exists`), calls `store_value`, and on `Done` calls `rooms::watch::cache_changed(game, player, name, value)`. Note: the `only_new` check and the write are protected together by the stripe, so two "only if absent" writes cannot both win.
+
+#### `increment(owner, key, amount, write, entry)`
+Adds a number in one step. Holds the stripe, reads the current value. Missing key starts at 0. A non-number (or invalid JSON) gives `NotANumber`. If the current value is an integer and `amount` is whole and both are below 9e15 in absolute value, integer math is used (so whole counters stay whole); otherwise double math, and a non-finite sum gives `NotANumber`. An existing key keeps its tier; a new one uses `write.tier`. The end time stays unless `write.ttl_seconds > 0` gives a new one. Then `store_value` and a `cache_changed` notification. Note: the stripe is held across read and write so two increments cannot lose an update.
+
+#### `remove(key)`
+Takes the stripe, unlinks the item if live, deletes its object, and notifies `cache_changed(..., nullopt)`. Returns false if it was not there.
+
+#### `drop_game(game)`
+Forgets every key of a game (scans all items under the lock; returns early if the game has no entry). No watch notification. Callers: `network/homes.cpp`, `games/routes.cpp` (game stopped or deleted), and `panel_clear`.
+
+#### `game_usage(game)`
+Copy of the game's `Usage`, or zeros. Callers: `usage/usage.cpp`, `panel_usage`.
+
+#### `shrink_game(game, disk_bytes)`
+While the game's disk use is over the limit, finds the game's oldest disk item (scanning each account's `disk_order` from the old end; a game lives in one account) and unlinks it. Stops if no victim. Used by `panel_settings`.
+
+#### `disk_bytes(account)`
+Disk bytes the cache of the account uses on this node. Used by `usage/accounts.cpp` so the cache counts as part of cloud saves.
+
+#### `make_room(account, bytes)`
+Drops the account's oldest disk items until at least `bytes` are freed. Returns true if enough was freed (also true when the account is unknown and `bytes <= 0`). Used in `usage/accounts.cpp` when cloud saves need space ("cloud saves come before the cache").
+
+#### `node_usage()` and `memory_budget()`
+Copy of the whole-node `Usage`, and the budget given to `open`.
+
+#### `sweep()`
+Called by the ticker in `main.cpp` (step name `cache`). Does nothing if the store is not open. Removes up to 10000 expired keys from the front of `expiries`, deletes their objects, and every 120th call compacts the Kura store (failure logged). The static counter `sweeps` is only used by the ticker thread.
+
+### `backend/src/cache/routes.cpp` — HTTP routes and limit lookup
+
+Everything in the anonymous namespace is private; the four public functions follow.
+
+#### `game_disk_limit(database, game_id)` (private)
+Reads the `cache` module settings of the game (`games::find_module`), parses JSON, and returns `maxDisk` if it is an integer, else nullopt (meaning "all of the plan").
+
+#### `is_uuid(text)` (private)
+True for a 36-char text with dashes at positions 8, 13, 18, 23 and hex digits elsewhere.
+
+#### `text_field(body, name)` (private)
+String field of a JSON object, or empty string when missing or not a string.
+
+#### `entry_json(entry)` (private)
+JSON `{key, value (parsed), tier, expiresAt}`. Note `json::parse(entry.value)` is called without the no-throw flag, so a broken stored value would throw (values are checked with `data::storable` at write time).
+
+#### `result_answer(result, entry)` (private)
+Maps `Result` to HTTP: Exists -> 409 `key_exists`, NotANumber -> 409 `not_a_number`, Full -> 403 `cache_full`, Failed -> 503 `cache_unavailable`, Done -> `{"entry": ...}`.
+
+#### `read_write(params, write)` (private)
+Reads the optional `tier` (string `memory`/`disk`), `ttl` (integer 0..`kMaxTtlSeconds`) and `onlyIfAbsent` (boolean). Null counts as absent. Returns false on any bad value.
+
+#### `run_call(access, player, method, params)` (private)
+The heart of a client call. Steps:
+1. `key` must pass `data::valid_key`, else 400 `invalid_key_name`.
+2. `shared: true` makes a game-wide key (empty player); otherwise the key is the player's own.
+3. `cache.get`: 404 `key_not_found` if missing; meters a read (`usage::meter().add_read`); returns the entry.
+4. Any other method on a shared key: 403 `read_only_key` (game-wide keys are written only by server code such as plugins).
+5. `cache.delete`: 404 if missing, else `{}`.
+6. Read options (400 `invalid_options`).
+7. `cache.set`: `value` required and must pass `data::storable` (400 `invalid_value`); larger than 12 KB gives 413 `value_too_large`; meters a write; asks `owner_of` for limits for the chosen tier, then `cache::set`.
+8. `cache.increment`: optional `by` (default 1), must be a finite number (400 `invalid_amount`). It always asks `owner_of` with `Tier::Disk`, because an existing key keeps its tier and the disk room must be known in case it is on disk.
+9. Otherwise 404 `unknown_method`.
+Note: `increment` does not meter a write (unclear: whether that is intended).
+
+#### `http_call(request, method)` (private)
+For the plain HTTP routes: parse body as a JSON object and check content type (`auth::is_json`) else 400 `invalid_request`; `players::request_access(request, "cache")` identifies the game (401 `invalid_key` if not); `players::check_gate` can stop the request (for example a blocked or limited game); then `client_call` with the session token from `players::request_token`. The answer goes through `players::name_protocol`.
+
+#### `panel_usage(request)` (private)
+GET for the panel. Needs a signed-in user (401), `id` query must be a UUID of a game that user owns (404 `game_not_found`). Returns memory, disk, keys of the game, `accountDisk`, plan limits `memoryLimit` and `diskLimit`, `gameDiskLimit` (own limit capped by the plan, else the plan) and `ownDiskLimit` (whether the game set its own). It does not list keys: they come and go too fast.
+
+#### `panel_settings(request)` (private)
+POST: sets the game's own disk limit. Body `gameId` and `maxDisk`. `maxDisk` null or missing gives all of the plan again; an integer must be between 0 and the plan's `cache_disk` (400 `invalid_limit`). Saves it as module settings `cache` (`games::set_module_settings`); then, if a number was set, `shrink_game` drops the oldest disk keys right away. Answers `{"maxDisk": value-or-null}`.
+
+#### `panel_clear(request)` (private)
+POST: the owner clears every key of the game (`drop_game`). Answers `{}`.
+
+#### `owner_of(database, game_id, tier)`
+Runs one SQL query joining `games` and `users`: gets the account id, the plan and `storage_bytes + file_bytes` (cloud saves used). Builds `Owner` with the plan's `cache_memory` and `cache_disk`. For the disk tier only, it sets `disk_room = usage::account_limit(...) - saves used` and `game_disk = min(own limit, plan disk)` if the game set one. The query's `.front()` assumes the game exists (unclear: what happens if it does not; the callers have already found the game by key). Callers: `run_call`, `plugins/vm.cpp`.
+
+#### `expiry_json(expires_at)`
+Null when 0, otherwise an ISO text like `2026-12-21T10:00:00Z` (seconds precision, UTC).
+
+#### `client_call(access, method, params, token)`
+Looks up the player session (`players::session_player`): Missing -> 401 `not_signed_in`, Expired -> 401 `token_expired`; Active -> `run_call`. Called by `http_call` and by `players/routes.cpp` (every connection mode ends here).
+
+#### `add_routes(router)`
+Registers `POST /api/cache/get`, `/set`, `/delete`, `/increment` through `players::add_client_route`, each bound to its method name. Panel routes: `GET /api/game/cache`, `POST /api/game/cache/clear`, `POST /api/game/cache/settings`, all `RouteMode::Blocking` (they use the database). Called in `main.cpp`.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+|---|---|---|
+| `kMaxValueSize` | 12 KB | largest JSON value text |
+| `kMaxTtlSeconds` | 30 days | longest TTL |
+| `kEntryOverhead` | 96 bytes | bookkeeping cost added to every key |
+| `kBucket` | `cache` | Kura bucket |
+| `kStripes` | 64 | per-key write mutexes |
+| `kSweepBatch` | 10000 | expired keys removed per sweep |
+| `kCompactEvery` | 120 | sweeps between compactions |
+| `kCompactBelow` | 0.5 | compact threshold given to Kura |
+| `config.cache_path` | default `<source>/cache` | where the disk store lives (main.cpp) |
+| `config.cache_memory` | server memory budget | passed to `open` as `memory_budget` |
+| plan `cache_memory` / `cache_disk` | per plan | guaranteed memory part / disk part of an account |
+| game setting `maxDisk` | integer or none | the game's own disk limit, inside module `cache` settings |
+
+## Things that bite
+
+- Lock order: stripe first, then the big `mutex`. Never call `forget` or any Kura call while holding `mutex`.
+- `unlink` only collects disk objects; if you forget to call `forget(objects)` after unlocking, garbage stays until restart.
+- Disk objects are written before the lock and deleted after it. If the write ends in `Full`, the new object is queued for deletion; keep that.
+- Memory eviction only removes keys of accounts above their guarantee. If the whole node is full of guaranteed memory, a write gets `Full`.
+- The guarantee of an account is refreshed only by its last write (`account.guarantee = owner.memory`). An account that never wrote has guarantee 0.
+- `increment` calls `owner_of` with `Tier::Disk` always, so it runs the extra disk-room computation even for memory keys.
+- Shared (game-wide) keys can be read by clients but only written by server code (plugins); clients get 403 `read_only_key`.
+- `drop_game`, `shrink_game` and `sweep` remove keys without calling `cache_changed`, so room watchers are not told.
+- The cache is per node and per process; it is wiped at start.
+- `disk_room` can be negative; `store_value` clamps it with `max(..., 0)`.
+- Key ids use a zero character as separator. Never let a game id, player id or key name contain one.
+
+## How to change it
+
+1. **Add a new client method (for example `cache.exists`)**: add a `add("/api/cache/exists", "cache.exists")` line in `add_routes` (routes.cpp), add an `if (method == "cache.exists")` branch in `run_call` before the write-only part if it is a read, and, if other transports use method names, check `players/routes.cpp` (it calls `client_call`). Add a function in `cache.hpp`/`cache.cpp` if the store needs it.
+2. **Change a limit (value size, TTL)**: edit `kMaxValueSize` or `kMaxTtlSeconds` in `cache.hpp`. Keep `kMaxValueSize` below the request limit.
+3. **Add a new write option (for example a "keep TTL" flag)**: add a field to `Write` in `cache.hpp`, parse it in `read_write` (routes.cpp), and use it in `set` or `increment` in `cache.cpp`.
+4. **Add a new result**: add it to `enum class Result`, return it from the store, and map it to a status in `result_answer`. Also check `plugins/vm.cpp` (`check_cache`) so plugins get a message for it.
+5. **Change how eviction chooses victims**: edit `fit_memory`, `fit_disk` or `fit_game` in `cache.cpp`; keep the "never evict `keep`" rule and keep everything under `mutex`.

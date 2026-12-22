@@ -1,0 +1,158 @@
+# Billing modülünün mimarisi
+
+Kısaca: billing, Paddle üzerinden plan satar, her hesabı doğru planda tutar, aşımı (plan üstü kullanımı) tahsil eder ve ön ödemeli bakiyeleri tutar. Sadece **main** sunucu (hesapları elinde tutan sunucu) faturalar. **Node** (filonun diğer sunucuları) burada hiçbir şey yapmaz. **Home**, bir oyunun sahibi olan sunucudur. Para her zaman `int64_t` cent olarak tutulur. Paddle ödeme şirketidir: kartları, faturaları ve vergileri o tutar. Webhook'lar, Paddle'ın bize attığı HTTP çağrılarıdır.
+
+Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/part-1.md), [bölüm 2](../../../guide/tr/backend-billing/part-2.md), [bölüm 3](../../../guide/tr/backend-billing/part-3.md). Dizin: [README](../../../guide/tr/backend-billing/README.md). İngilizcesi: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Parçalar ve nasıl konuşurlar
+
+```
+ header'lar (backend/include/ansekai/billing/)
+   billing.hpp   money.hpp   paddle.hpp
+ kaynaklar (bu klasör)
+   billing.cpp  ------------> money.cpp     saf hesaplar, veritabanı yok, saat yok
+        |  \---------------> paddle.cpp     libcurl istemcisi + webhook imza kontrolü
+        |                        |
+        |                        +--> auth (hmac_sha256_hex, same_text), site::settings (environment)
+        +--> db (Database, Transaction, thread_connection)
+        +--> auth (planlar, request_user), usage (month_spend, standing_of)
+        +--> games::enforce_game_limit, loops::apply_plan, network::homes::push_user
+        +--> site (ayarlar, load, alerts, notify, mail, accepted_terms)
+```
+
+- `paddle.cpp`: üç global (`sandbox`, `production`, `fallback`), `call`, `call_in`, `problem`, `signed_by_paddle`.
+- `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome`.
+- `billing.cpp`: geri kalan her şey. Yardımcılar anonim namespace içindedir. Herkese açık fonksiyonlar sondadır: `configure`, `enabled`, `refresh_limits`, `give_plan`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
+
+Dışarıdan çağıranlar: `main.cpp` (`configure`, `add_routes`, `run` çalıştıran bir `std::jthread`), `site/users.cpp` ve `site/plan_requests.cpp` (`give_plan`, `cancel_plan`), `games/routes.cpp` (`subscribed`, `refresh_limits`).
+
+## Ana veri akışları
+
+### Plan satın alma
+
+```
+ tarayıcı           billing.cpp                         Paddle
+   | POST /api/billing/checkout |                          |
+   |--------------------------->| read_choice (kontroller) |
+   |                            | customer_of --POST /customers--> 
+   |<-- {customerId, priceId} --|                          |
+   | Paddle.js açılır, kullanıcı öder -------------------->|
+   |                            |<-- POST /api/billing/paddle (webhook)
+   |                            | signed_by_paddle? (değilse 401)
+   |                            | BEGIN
+   |                            |  INSERT billing_events ON CONFLICT DO NOTHING (bir kez)
+   |                            |  store_subscription -> settle_account -> users.plan
+   |                            | COMMIT
+   |                            | refresh_rules, end_second_trial, bildirimler, announce
+```
+
+Abonelik checkout rotasında oluşturulmaz. Webhook, tarayıcı ne derse desin, aboneliği Paddle müşterisine göre yerleştirir.
+
+### Haftalık aşım tahsilatı (main thread'i `run`)
+
+```
+ run (5 sn'de bir) -> run_once -> charge_usage
+    owed():  month_range, plan_of_month, owed_for_month   (money.cpp)
+    pay_from_balance (pay_oldest_first) -> balance_entries kind 'use'
+    add_charge   -> overage_charges içine satır (kullanıcı satırı kilitli, hiçbir şey gönderilmez)
+    send_charge  -> POST /subscriptions/{id}/charge
+        charge_outcome(status): Charged -> 'charged'
+                                Refused -> 'failed' (tekrar denenir, en çok 6)
+                                Unknown -> 'unsure' (asla körlemesine tekrar gönderilmez)
+    sonra: webhook transaction.completed -> take_transaction satırı abonelik + tutar ile eşler
+           settle_unsure, 'unsure' olanları Paddle işlemlerini listeleyerek çözer
+```
+
+### Top-up (ön ödemeli bakiye)
+
+```
+ POST /api/billing/topup -> Paddle POST /transactions (özel satır) + balance_topups 'pending'
+ webhook transaction.completed -> take_topup: 'paid', balance_entries 'topup' (source topup:<id>, benzersiz)
+ iade/chargeback webhook'u -> take_adjustment -> refund_topup: balance_entries 'refund'
+```
+
+### Harcama kuralları
+
+```
+ her para değişikliği -> refresh_rules -> rules_for -> users.spend_rules (sadece farklıysa)
+                                       -> account_revision + 1 -> homes::push_user
+ refresh_limits (public) aynısını yapar ama push ETMEZ: homes'a haber vermek çağıranın işidir
+```
+
+### Admin plan verir ya da bitirir
+
+`give_plan`: transaction, kullanıcıyı kilitle, `plan_gifts` satırı ekle, `settle_account`, commit, sonra `announce` ve `refresh_limits`. `cancel_plan`: borçlu olunanı tahsil et, Paddle aboneliklerini hemen iptal et, sonra bir transaction'da gift'leri bitir ve hesabı yeniden yerleştir, sonra `announce` ve `refresh_limits`.
+
+## Durum ve nerede yaşadığı
+
+| Durum | Nerede | Not |
+|---|---|---|
+| Hesabın planı, harcama kuralları, limitler, stop'lar | veritabanı: `users` (`plan`, `spend_rules`, `account_revision`) | `settle_account` ve `refresh_rules` yazar |
+| Abonelikler, müşteriler | `billing_subscriptions`, `billing_customers` | ortama göre |
+| Görülen webhook olayları, tekrar oynatmalar | `billing_events`, `billing_replays` | idempotency |
+| Tahsilatlar ve haftalık takvim | `overage_charges`, `overage_weeks`, `overage_notices` | durumlar: waiting, charged, failed, unsure, uncollectible |
+| Bakiye | `balance_topups`, `balance_entries` | kayıt türleri `topup`, `use`, `refund`; benzersiz `source` |
+| Paddle'da görülen para | `billing_transactions`, `billing_adjustments` | gelir sayfası, iadeler |
+| Gift'ler, plan geçmişi, harcama örnekleri | `plan_gifts`, `plan_history`, `spend_samples` | örnekler saatlik, 40 gün saklanır |
+| Admin ayarları | `site_settings` (`payments_enabled`, `paddle_environment`, `prices`, `trials`, notlar) | `site::settings()` ile okunur |
+| Süreç belleği | `settings` (süreler, iki `Account`), Paddle fiyat önbelleği (`offers`), iki atomic, `paddle.cpp` içindeki `Endpoint` globalleri | yeniden başlatınca kaybolur, yeniden kurulur |
+| Dosyalar | yok | env dosyasını başlangıçta `core::Config` okur |
+
+Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql` ve `120_balance.sql` (ve sonrakiler) oluşturdu. (unclear: billing tablolarına dokunan migration'ların tam listesi)
+
+## Thread'ler ve kilitler
+
+- HTTP rota işleyicileri worker thread'lerde `RouteMode::Blocking` olarak çalışır. Veritabanını ya da Paddle'ı bekleyebilirler (çağrı başına en çok 20 sn, `kTimeoutSeconds`).
+- Bir `std::jthread`, `billing::run` çalıştırır. Her 5 sn'de (`kRunEvery`) ya da durdurma isteğinde uyanır.
+- Önemli veritabanı kilidi, kullanıcı satırındaki `SELECT ... FOR UPDATE`'tir. Para fonksiyonları önce kullanıcı satırını kilitler (`add_charge`, `pay_from_balance`, `give_plan`, `settle_account`, limit rotaları). İç içe `Transaction`'lar savepoint olur. Deadlock olmasın diye bu sırayı koruyun.
+- `offers_mutex`, Paddle fiyat önbelleğini korur. `current_offers` HTTP çağrıları sırasında da onu tutar, bu yüzden diğer çağıranlar bekler.
+- `refused_webhooks` ve `refusals_checked_at` `std::atomic`'tir. Compare-and-swap sayesinde bekleyen bildirimleri Paddle'a sadece bir thread sorar.
+- `paid_topups` `thread_local`'dır: webhook transaction'ında dolar, commit'ten sonra okunur.
+- `paddle.cpp` içindeki `Endpoint` globalleri ve `billing.cpp` içindeki `settings` kilitsizdir. Başlangıçta `configure` tarafından bir kez yazılırlar.
+
+## Nasıl bozulur ve nasıl toparlanır
+
+- **Webhook işleyicisi hata fırlatırsa**: transaction geri alınır, "olay görüldü" satırı da dahil. Yanıt 2xx olmaz, Paddle olayı yeniden gönderir. Hiçbir şey yarım kalmaz.
+- **Webhook iki kez ya da sırasız gelirse**: `billing_events` (bir kez), `updated_at` ile korunan upsert'ler, `balance_entries` içinde benzersiz `source`.
+- **Kayıp webhook'lar**: `check_overdue`, dönemi bitmiş abonelikleri Paddle'a sorar. `replay_failed`, başarısız bildirimleri yeniden oynatmasını ister (bildirim başına en çok 5, sonra alarm).
+- **Cevapsız tahsilat**: `Unknown`, `unsure` olur. `settle_unsure` 10 dakika sonra aboneliğin işlemlerini listeler ve `charged` ya da `failed` yapar.
+- **Başarısız tahsilat**: `attempts` saat beklenip yeniden denenir, en çok `kMaxChargeAttempts` (6) kez. Sonra admin'e alarm gider.
+- **Paddle fiyatlar için kapalıysa**: fiyat önbelleği eski teklifleri tutar ve bir dakika sonra yeniden dener.
+- **`run` içindeki istisnalar**: her parçanın kendi try/catch'i var, loglanır, döngü devam eder. `refresh_everyone`, bir kez başarılı olana kadar yeniden denenir.
+- **`cancel_plan` kısmi hata**: önceki Paddle iptalleri iptal kalır. Fonksiyon `PaddleFailed` döner ve başka bir şey değişmez.
+- **env dosyasında bozuk fiyat listesi**: `parse_prices` hata fırlatır, sunucu başlamaz.
+
+## Güvenlik sınırları
+
+- **Güvenilen**: env dosyası, admin (admin rotaları başkasına 404 verir), veritabanı.
+- **Güvenilmeyen**: her webhook gövdesi. `signed_by_paddle`, `ts:rawbody` üzerinde HMAC-SHA256 kontrol eder, sabit zamanlı karşılaştırma ve iki yönde 300 sn zaman penceresi ile. Diğer ortamın olayları `{ignored}` yanıtı alır. Üst üste 5 reddten sonra billing Paddle'a sorar ve admin'e alarm verebilir.
+- **Güvenilmeyen**: tarayıcıdan gelen girdi. Her rota oturum açmayı, ödemelerin açık olmasını, JSON'u, aralıkları (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop tabanları), şartların kabulünü ve oyunun sahibini kontrol eder.
+- **Hız sınırı**: hesap başına saatte `kTopupsPerHour` = 10 top-up denemesi.
+- Paddle JSON alanları `text` ve `amount_of` ile okunur, bunlar tuhaf biçimlerde hata fırlatmaz. Bizim bilmediğimiz bir Paddle fiyatı atlanır.
+- Paddle API anahtarı ve webhook gizli anahtarı asla loglanmaz. Ödemeleri ya da fiyatları değiştirmek admin'e mail attırır.
+- Kart verisi Ansekai'ye hiç ulaşmaz.
+
+## Performans sınırları
+
+- Paddle çağrıları bloklayıcıdır, 20 sn'ye kadar sürer. Bir ağ ya da tick thread'inden asla çağırmayın.
+- Paddle fiyat önbelleği `kOffersFor` (10 dk) kadar tutulur. Mutex altında yavaş bir Paddle bütün fiyat okuyucularını yavaşlatır.
+- `check_overdue` her turda en çok 100 abonelik işler. `replay_failed` her turda 200 bildirim okur.
+- Turlar: kullanım turu her `billing_usage_seconds` (600), kontrol turu her `billing_check_seconds` (3600), aşım her `billing_week_seconds` (604800).
+- (unclear: yük sayıları; bu modülde ölçülmüş bir sayı yok.)
+
+## Nasıl test edilir
+
+- `backend/tests/billing_test.cpp`: `money.cpp`'nin birim testleri: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, hepsi `main`'den çağrılır. Bkz. [tests ARCHITECTURE](../../tests/ARCHITECTURE.tr.md).
+- `backend/tests/e2e/billing.py`: sahte bir Paddle (`paddle_api_url`) ve imzalı webhook'larla uçtan uca: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_trials`, `test_prices`.
+- `backend/tests/e2e/website.py` ve `alerts.py` de billing rotalarına dokunur.
+
+## Nasıl eklenir ya da değiştirilir
+
+- **Yeni para kuralı**: `money.hpp` ve `money.cpp` içine saf fonksiyon, `billing_test.cpp` içine test, sonra `billing.cpp` içinde kullan.
+- **Yeni Paddle çağrısı**: `paddle.cpp`'de değişiklik gerekmez. `paddle::call` kullanın, hata olunca `paddle::problem(answer)` gösterin. Yoldaki kullanıcı metnini percent-encode edin.
+- **Yeni webhook olay türü**: `billing.cpp` içine bir `take_xxx` yazın, `webhook` içinde aynı transaction'da çağırın, idempotent yapın, türü `replay_failed` içindeki listeye ekleyin.
+- **Yeni rota**: işleyiciyi anonim namespace'e yazın (`auth::request_user`, `enabled()`, `auth::is_json` kontrolleri), `add_routes` içinde `RouteMode::Blocking` ile kaydedin. Para değişikliğinde: bir `Transaction` içinde kullanıcı satırını kilitleyin, commit edin, sonra `refresh_rules`.
+- **Yeni admin ayarı**: YENİ bir migration (eskisini asla düzenlemeyin), `open_plan_requests` gibi bir işleyici, `switch_payments` içinde bir anahtar dalı, `admin_payments` içinde gösterim.
+- **Limit değiştirme**: `billing.cpp` başındaki sabitler ve `billing.hpp` içindeki `kMaxGiftMonths`. Süreler `configure` içinde okunan config değerleridir.
+- **Yeni ücretli plan**: planlar `auth/plans.hpp` içinde yaşar. Burada `price_places` içine ekleyin. `settle_account` ve `rules_for` `rank`'i izler.
+- **Her özellik** ayrıca `CHANGELOG.md` içinde Unreleased altına bir satır ekler.

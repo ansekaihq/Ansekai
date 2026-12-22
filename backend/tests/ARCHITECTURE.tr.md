@@ -1,0 +1,595 @@
+# ARCHITECTURE: backend/tests
+
+Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçaların birbiriyle nasıl konuştuğunu ve nasıl değiştirileceğini anlatır. Fonksiyon fonksiyon ayrıntı guide'ın part dosyalarındadır, bkz. [modül indeksi](../../guide/tr/backend-tests/README.md). İngilizce sürüm: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Önce kısa sözlük. **Ansekai** oyun backend'idir (`ansekai` sunucu programı). **Tsunagi** onun io_uring ağ motorudur. **Kura** nesne deposudur. **Kumi** Luau'ya dönüşen görsel betiklemedir. **main** bir filonun ilk sunucusu, **node** ona katılan başka bir sunucu, **home** bir oyunun yaşadığı sunucudur. **Module (modül)** oyunun açılıp kapanabilen bir özelliği, **link** bir oyun istemcisinin doğrudan şifreli TCP/UDP bağlantısı (**Self packet** biçimini konuşur), **room (oda)** canlı bir maç, **world** yüklenmiş bir fizik sahnesi, **sync** isteğe bağlı nesne eşitlemesidir.
+
+## 1. Parçalar ve birbirleriyle konuşmaları
+
+```
+CTest ---------------------------+       .github/scripts/backend-ci.sh
+  |                              |         (modlar e2e | tsan | asan | fuzz)
+  v                              v                    |
+8 birim programı           e2e çalıştırıcı <----------+
+(http_test, auth_test,     e2e/__main__.py            |
+ limits_test, tokens_test,   |                        v
+ realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
+ billing_test,               |                  fuzz/machine.hpp, check.hpp
+ thread_pool_test)           |
+   |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
+   v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
+ ansekai_core                +--> wire.py      ikili oda biçimi, QUIC varint'leri
+ (sunucu kütüphanesi)        +--> faultproxy.py  FaultProxy (up | down | hang)
+                             +--> 28 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
+                             +--> *.mjs        Web SDK'yı oynayan Node betikleri
+                                  (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
+```
+
+- **Birim testleri** düz `main()` programlarıdır. `ansekai_core` ile bağlanırlar (`CMakeLists.txt` içindeki `ansekai_add_test`'e bakın) ve `ANSEKAI_CHECK` kullanırlar. Bu makro `file:line: check failed: <metin>` yazar ve `std::abort()` çağırır (aynı makro `billing_test.cpp` başında yeniden yazılmıştır; her dosyanın kendi kopyası vardır). Okuma: [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestscmakeliststxt--birim-testlerini-ve-e2e-testini-cteste-kaydeder).
+- **e2e çalıştırıcı** bir çalışmanın tüm ömrünü yönetir: adımları seçer, veritabanlarını hazırlar, sahteleri ve sunucuyu başlatır, adımları koşar, temizler. Okuma: [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2e__main__py--e2e-çalıştırıcı-plan-ad-seçimi-ortam-sunucu-başlatma-ve-durdurma).
+- **`harness.py`** alet çantasıdır. Her takım `from harness import *` yapar. Portları tanımlar (`PORT` 4100 main HTTP, `GOOGLE_PORT` 4101, `TLS_PORT` 4102, `TCP_PORT` 4103, `UDP_PORT` 4104, `GOSSIP_PORT` 4105, `SMTP_PORT` 4106, `PEER_PORT` 4107, `PADDLE_PORT` 4108, `DATABASE_PROXY_PORT` 4117, `SCYLLA_PROXY_PORT` 4118), HTTP çağırıcı `call`'u, `check`'i, hesap yardımcılarını (`new_account`, `give_plan`, `create_game`, `game_detail`), SQL yardımcılarını (`sql`, `main_sql`, `node_sql`, `cql`, `scylla_rows`) ve node başlatıcıları (`start_node`, `stop_node`, `start_node_again`, `forget_member`). Okuma: [part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2eharnesspy--her-e2e-dosyasının-ortak-tabanı).
+- **`clients.py`** test istemcilerini tutar. Bunlar araçtır, test değildir. Okuma: [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2eclientspy--test-istemcileri-mühürlü-tcp-ve-udp-linkleri-websocket-istemcisi-ml-kem-yardımcısı-limit-yardımcıları).
+- **Takımlar** `test_*` fonksiyonları olan dosyalardır. Sıraları ve bağımlılıkları `PLAN` içindedir.
+- **Node betikleri** (`*.mjs`) bir takım tarafından alt süreç olarak başlatılır (örneğin `sdk_room.mjs`'i `rooms.py`, `sdk_sync.mjs`'i `sync.py`, `sdk_files.mjs`'i `storage.py`, `load_room.mjs`'i `load.py`, `kumi.mjs`'i `kumi.py`). Python testi, bastıklarını ya da çıkış kodunu kontrol eder.
+- **Fuzzer'lar** sadece clang ve `-DANSEKAI_FUZZ=ON` ile derlenen ayrı programlardır (`fuzz/CMakeLists.txt`, `ansekai_add_fuzzer` fonksiyonu). `FUZZ_CHECK`'i (`check.hpp`) ve kod fuzzer'ları için `fuzz::run_loop`'u (`machine.hpp`) paylaşırlar. Okuma: [part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzcmakeliststxt--fuzzerlar-nasıl-derlenir).
+
+## 2. Ana veri akışları
+
+### 2.1 Bir e2e çalışması
+
+```
+python3 tests/e2e <ansekai programı> [adlar...]
+   |
+   v
+pick(names)         adlar: bir takım ("rooms"), bir test ("test_webtransport" ya da "webtransport"); ad yoksa named=True olmayan tüm adımlar;
+   |                istenen adımların "needs" dediği şeyi veren adımlar önce eklenir (needs "admin" -> website.test_setup)
+   v
+main(): dropdb/createdb (PostgreSQL), ScyllaDB keyspace ansekai_test silinir
+   |    thread'ler başlar: FakeGoogle, FakePaddle, alerts Receiver, operations sahtesi, FakeSmtp
+   |    FaultProxy 4117 -> PostgreSQL 5432, FaultProxy 4118 -> ScyllaDB
+   |    environment kurulur (DATABASE_URL proxy üzerinden, portlar, sırlar, geçici klasörler, kendi yapılmış TLS sertifikası)
+   |    Popen([program], env=environment); server_environment = onun kopyası
+   v
+wait_for_server() -> run(steps): her adım = bir test_xxx(); running["test"] = ad; süre ölçülür; bir satır basılır
+   |
+   v
+finally: stop_nodes(); main durdurulur (server_process içindeki, yeniden başlatılmış olabilir); sahteler kapanır; dropdb --force; keyspace silinir
+```
+
+### 2.2 Tipik bir e2e testi
+
+```
+test_xxx()
+  new_account("a@example.com")        -> POST /api/auth/register, sahte SMTP'den mail kodu, POST .../code -> oturum cookie'si
+  give_plan(cookie, "live")           -> UPDATE users SET plan=..., account_revision = account_revision + 1   (doğrudan SQL, çünkü ödeme frontend'de yaşar)
+  create_game(cookie, "ad")           -> POST /api/games
+  game_detail(cookie, id)["apiKey"]   -> oyun anahtarı
+  call(method, path, body, cookie=..., extra={"X-Ansekai-Key": key})  -> (status, headers, text)
+  check(condition, "ne kanıtlar")     -> yanlışsa: "FAILED in <test>: <ad>", çıkış 1
+```
+
+`call` her zaman "panel başlıklarını" ekler (`X-Ansekai-Frontend` sırrı ve `X-Ansekai-Client: 127.0.0.1`), çünkü sunucu ziyaretçi adresine sadece frontend sırrı doğruysa güvenir. `extra` bunları ezebilir. Zaman aşımı 5 sn; zaman aşımında `dump_stacks` (main'in gdb stack dökümü) çalışır ve hata fırlatılır.
+
+### 2.3 Bir hata testi
+
+```
+test -> proxies["database"].set("down")  -> FaultProxy açık her çifti kapatır, yenilerini reddeder
+     -> call(...) -> sunucu hata cevabı verir (takılmaz, çökmez)    [timed() takılmayı bir cevap sayar]
+     -> proxies["database"].set("up")    -> back(cookie) /api/games 200 verene kadar bekler
+```
+
+### 2.4 Fuzzing
+
+```
+libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
+   http_request_fuzz -> parse_request + route'ların kullandığı yardımcılar; websocket_fuzz -> read_frame döngüsü; wire_fuzz -> wire::Reader skip/json;
+   world_fuzz -> worlds::parse; luau_fuzz / physics_fuzz -> gerçek sandbox içinde fuzz::run_loop(source, ticks, seconds)
+   bozulan kural -> FUZZ_CHECK -> std::abort() -> libFuzzer girdiyi findings/ içine kaydeder
+```
+
+## 3. Durum ve nerede yaşadığı
+
+| Durum | Nerede | Ömrü |
+|---|---|---|
+| Test PostgreSQL veritabanı `ansekai_test` (+ node'lar için `ansekai_test_node1..3`) | localhost PostgreSQL, kullanıcı `postgres` | başta silinip yaratılır, sonda `dropdb --force` |
+| ScyllaDB keyspace `ansekai_test` | `ansekai-scylla-dev` ScyllaDB konteyneri (env `E2E_SCYLLA_CONTAINER`, port `E2E_SCYLLA_PORT` varsayılan 9142) | başta ve sonda silinir; `E2E_NO_SCYLLA` ile kapanır |
+| `running["test"]`, `server_process`, `server_environment`, `nodes`, `proxies`, `mails`, `heartbeats`, `google_claims`, `google_keys` | `harness.py` içindeki modül düzeyi dict ve listeler (Python sürecinin belleği) | bir çalışma |
+| Sahte servis durumu (sahte Paddle abonelikleri, uyarıların `received` mesajları, tutulan mailler) | sahte sunucuların belleği (daemon thread'ler) | bir çalışma |
+| Geçici klasörler (releases, sertifika, dosyalar, cache, members dosyası, node başına klasörler) | `main` içindeki yerel değişkenlerin canlı tuttuğu Python `tempfile` klasörleri | `main` dönünce silinir |
+| Stack dökümleri | `E2E_STACKS` ya da geçici klasörde `ansekai-stacks-<pid>.txt` | çalışmadan sonra kalır |
+| Fuzz corpus ve bulgular | `corpus/...` klasörleri ve `findings/` (CI) | corpus CI cache'inde gece gece büyür |
+| Python `__pycache__` | `e2e/__pycache__` | derleme artığı, kaynak değil |
+
+Çalıştırıcının anahtarları (ortam değişkenleri): `E2E_ONLY` (tek test), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `ANSEKAI_E2E_CHROMIUM` (WebTransport için gerçek tarayıcı, `NODE_PATH` içinde playwright-core ister). İsteğe bağlı parçalar kendini atlar: `aioquic` yoksa WebTransport, `SDKs/native/build/ansekai_smoke` yoksa native SDK testleri, ScyllaDB yoksa ScyllaDB testleri.
+
+## 4. Thread'ler ve kilitler
+
+- **Test kodu tek thread'lidir.** `run(steps)` adımları Python sürecinin ana thread'inde tek tek koşar.
+- **Sahteler daemon thread'lerde çalışır** (`allow_reuse_address` ile `ThreadingHTTPServer` ya da `ThreadingTCPServer`). Paylaşılan listeler korunur: `mails`, `mails_lock` ile (sahte SMTP ekler, testler `mail_to` ile yoklar). Alerts `Receiver`'ı ve sahte Paddle, listelerini testin yoklaması için tutar (`waited`, `wait_until`).
+- **`FaultProxy`**'nin bir accept thread'i ve her bağlantı çifti için bir `pump` thread'i vardır; hepsi `mode` ve `connections`'ı koruyan bir `lock` altındadır. `set("down")` her çiftin iki ucunu da bu kilit altında kapatır.
+- **Alt süreçler**: main sunucu, node'lar (`start_node`), Node.js betikleri, `psql`, `openssl`, `docker exec`. Node'lar `nodes` içinde izlenir, böylece `stop_nodes` `finally` içinde bitirebilir.
+- **Thread'li birim testleri**: `realtime_test::test_hub_threads` (dört thread, her biri 2000 tur, `Hub` üzerinde), `thread_pool_test` (`lanes_take_turns`, `lane_limit`, `std::promise`/`std::future` kapıları kullanır), `limits_test::a_flood_keeps_blocks` (`Limiter` üzerinde büyük bir sel). ThreadSanitizer ve AddressSanitizer'ın izlediği yerler bunlardır.
+- **Sanitizer derlemeleri** (`backend-ci.sh`'in `tsan`, `asan` modları) aynı e2e planını koşar. TSan, Cassandra sürücüsünü ve libuv'yi yok sayar (`tsan.supp`).
+
+## 5. Nasıl bozulur, nasıl toparlanır
+
+- **Bir kontrolün başarısızlığı**: hemen çıkış kodu 1, mesaj `FAILED in <test>: <ad>`. "Hatadan sonra devam" yoktur. `main` içindeki `finally` yine de node'ları ve sunucuyu durdurur, veritabanlarını siler.
+- **Takılan sunucu**: `call` 5 sn sonra hata fırlatır ve `dump_stacks` çalışma başına bir kez `gdb -p <pid> -batch ... thread apply all bt` çalıştırır, tüm thread'lerin stack'lerini bir dosyaya yazar.
+- **Veritabanı kesintileri** simüle edilir, gerçek değildir (`FaultProxy`). `faults.py` şunları kapsar: PostgreSQL kapalı, ScyllaDB kapalı, takılan proxy'nin arkasında sessiz oyuncu, veritabanından önce başlayan node, descriptor sınırı (`prlimit`), dolu disk (kullanıcı namespace'inde küçük disk) ve öldürülmüş main (`SIGKILL`, sonra `restart_main`). `test_main_crash` ve `test_disk_full` planın sonunda çalışır, çünkü main başka bir süreç olur.
+- **Testlerde sunucu zaman aşımı**: `faults.environment()` `ANSEKAI_DATABASE_TIMEOUT`'u 3 saniyeye ayarlar, böylece takılma çabuk cevap olur.
+- **Sanitizer'lar**: bir sanitizer bulgusu `findings/` içine yazılır ve testler geçse bile CI işini düşürür (TSan/UBSan için `halt_on_error=0` her şeyi toplamak için koşuyu sürdürür).
+- **Fuzzer'lar**: libFuzzer, bir kuralı bozan ya da `-timeout=10` veya `-rss_limit_mb=4096` sınırına çarpan girdiyi `findings/` içine kaydeder; yavaş birimleri betik siler.
+
+## 6. Güvenlik sınırları
+
+Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sınır değildir. Testlerin neye güvendiği ve neyi kontrol ettiği:
+
+- **Testlerin güvendikleri**: yerel makine, parolasız PostgreSQL kullanıcısı `postgres` (`ADMIN` argümanları), kendi yapılmış bir günlük TLS sertifikası (`tls_context`'te doğrulama kapalı), `ANSEKAI_INSECURE_NETWORK=true` (üyeler arasında her test sunucusu düz HTTP konuşur), sahte frontend sırrı `test-frontend-secret`.
+- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör ve yavaş istemci savunmaları (`security.py`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Ürün davranışı olmayan, sadece teste özel kestirmeler**: `give_plan` planı doğrudan PostgreSQL'e yazar; sahte Google sadece `code=good` ve `client_secret=test-secret` kabul eder; `FakeSmtp` her maili tutar.
+
+## 7. Performans sınırları
+
+- CTest, `e2e` testini `TIMEOUT 900` saniye ile koşar (`CMakeLists.txt` içinde).
+- `named=True` adımlar uzun ya da ağırdır ve sadece istenince çalışır: `fuzz` (`test_network_fuzz`), `soak` (sızıntı izlemeli saatlerce karışık trafik), `load` (`test_room_load`, `load_room.mjs` botları 40'lık gruplarla girer), `latency` (`test_remote_latency`, loopback portlarında `tc netem` kullanır), `stress` (`test_http_stress`, açık bağlantılarda 64 istemci).
+- CI (`backend.yml`): e2e işi (zaman aşımı 120 dakika) `backend/**` ya da `frontend/**` dosyalarına dokunan `main` push'unda ve gece cron'u `23 2 * * *` ile çalışır; fuzz işi (zaman aşımı 90 dakika) gece cron'unda ve elle çalışır; sanitizer işleri (TSan ve ASan+UBSan, her biri 180 dakika) haftalık cron `41 3 * * 0` ile ve elle çalışır.
+- Fuzzer'lar her biri `FUZZ_SECONDS` (varsayılan 300) süre, `-timeout=10 -rss_limit_mb=4096 -max_len=2048` ile koşar.
+- Cache belleği 3 MB (`ANSEKAI_CACHE_MEMORY=3`), durum ve misafir süpürmeleri 1 dakikaya (`ANSEKAI_STATUS_MINUTE=1`, `ANSEKAI_GUEST_SWEEP=1`) ayarlıdır; böylece testler şeyleri çabuk doldurup görebilir.
+
+## 8. Testlerin kendisi nasıl test edilir
+
+(unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
+
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
+- Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
+- Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
+
+## 9. Nasıl eklenir ya da değiştirilir
+
+**C++ birim testi ekleme.** (1) Uygun `*_test.cpp` içine bir `static void my_check()` koyun (ya da yeni dosya açın) ve `main()` içinden çağırın. (2) `ANSEKAI_CHECK(...)` kullanın. (3) Yeni dosya için `CMakeLists.txt`'e `ansekai_add_test(my_test my_test.cpp)` ekleyin. (4) Derleyin ve `ctest -R my_test` çalıştırın. Unutmayın: sunucu yok, veritabanı yok; sadece `ansekai_core` ile bağlanın.
+
+**Var olan bir e2e takımına test ekleme.** (1) Takım dosyasına `def test_my_thing():` yazın. `new_account`, `give_plan`, `create_game`, `game_detail`, `call`, `check("...")` kullanın. Her `check`'e neyi kanıtladığını söyleyen bir ad verin, çünkü hata olunca bu ad basılır. (2) `e2e/__main__.py` içindeki `PLAN`'a `Step(suite, suite.test_my_thing)` olarak kaydedin. Admin cookie'si ve gizli yol gerekiyorsa `needs="admin"` ekleyin (`test_setup` bunları verir). Network testlerinden önce koyun (network kurulumu her isteğin gördüğünü değiştirir). (3) Ağır ya da yavaşsa `named=True` ekleyin. (4) Sadece onu koşun: `python3 tests/e2e build/ansekai my_thing`.
+
+**Yeni takım dosyası ekleme.** `from harness import *` ile (gerekirse `clients`/`wire` ile) `e2e/my_suite.py` yazın, `__main__.py` içinde `import my_suite` yapın, `Step`'leri ekleyin. Sahte bir dış servis gerekiyorsa `alerts.py` (`start_receiver`, `environment`) ya da `billing.py` (`start_paddle`, `environment`) kalıbını kopyalayın: sahte bir daemon `ThreadingHTTPServer` başlatır, `environment()` ona işaret eden ek sunucu env'i döner, `main()` bunu birleştirir.
+
+**Hata ekleme.** `proxies["database"]` ya da `proxies["scylla"]` kullanın ve `.set("down" | "hang" | "up")` çağırın; takılabilecek çağrıları `timed(...)` içine alın; modu her zaman `up`'a geri çevirin ve toparlanmayı beklemek için `back(cookie)` kullanın. `test_disk_full` ve `test_main_crash`'ten önce koyun.
+
+**Node testi ekleme.** `start_node(index, **env)` `(process, url)` döner; her zaman `stop_node(process)` çağırın (ya da `finally` içindeki `stop_nodes()`'a güvenin). Bir node adı yeniden kullanılacaksa `forget_member` kullanın.
+
+**Node betiği ekleme.** `sdk_x.mjs` dosyasını diğerlerinin yanına koyun, Python testinden `subprocess` ile çalıştırın, JSON basın ve çıktıyı Python'da kontrol edin.
+
+**Fuzzer ekleme.** `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)` ile `fuzz/my_fuzz.cpp` yazın, `check.hpp`'yi include edin ve `FUZZ_CHECK` kullanın; `fuzz/CMakeLists.txt` içine `ansekai_add_fuzzer(my_fuzz)` ekleyin; adını `backend-ci.sh`'teki (fuzz modu) `cmake --build ... --target` listesine ekleyin. Girdi anahtar kelimeler içeriyorsa `fuzz/seeds/` altına tohumlar ve bir `.dict` ekleyin.
+
+**Bastırma ekleme.** Sadece üçüncü taraf kod için ve nedenini söyleyen bir yorumla: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` vb.).
+
+**Port ya da sabit değiştirme.** Portlar `harness.py` içindedir; çalıştırıcı ve `start_node` oradan okur. Tek yerde değiştirin ve diğer takımlarda düz yazılmış sayıları arayın (bazı testler 4100 ile 4223 aralığındaki portları adıyla anar, örneğin `latency.py` node portlarında `tc netem` kullanır).
+
+## 10. Açık noktalar
+
+- (unclear: CI'nın C++ birim testlerini `ctest` ile koşup koşmadığı; `backend-ci.sh` test adımında doğrudan `tests/e2e` çağırır ve `ctest` çağrısı yoktur.)
+- (unclear: her takım dosyasında yıldızla içe aktarılan adlardan hangilerinin kullanılmadığı; part dosyaları bunu `accounts.py` için not eder.)
+
+## Test kataloğu
+
+Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler. Her birinin daha uzun anlatımı bağlantılı part'tadır. (Bu kısa biçimdir; her satır, part dosyasındaki anlatımın açılışıdır.)
+
+### `auth_test.cpp`
+
+- `passwords_verify`: `hash_password("correct horse")` çıktısının `argon2id$` ile başlayan bir dize olduğunu (hash biçimi `argon2id$` ardından parametreler, salt ve hash'tir), düz parolanın hash'in içinde geçmediğini, doğru parolanın doğrulandığını, bir harf farklı bir parolanın ve boş parolanın doğrulanmadığını ...
+- `same_password_gets_a_new_salt`: Aynı parolayı iki kez hash'lemek iki farklı dize vermelidir. Bu, her seferinde rastgele bir salt kullanıldığını kanıtlar (böylece aynı parolaya sahip iki kullanıcının saklanan hash'i aynı olmaz).
+- `broken_hashes_do_not_verify`: `verify_password`, bozuk saklanmış hash'ler için çökmemeli, false döndürmelidir: boş dize, başka bir algoritma adı (`bcrypt$...`), eksik alanlar (`argon2id$1`) ve doğru görünen ama salt/hash'i geçerli hex olmayan bir dize (`zz`).
+- `tokens_are_unique_hex`: `random_token(32)` 32 rastgele baytı hex olarak, yani 64 karakter döndürür; iki çağrı birbirinden farklıdır.
+- `emails_are_normalized`: `normalize_email` geçerli bir adresi küçük harfe çevirir (`Admin@Example.COM` `admin@example.com` olur) ve kötü adresler için boş dize döndürür: boş, `@` yok, `@` öncesinde hiçbir şey yok, alan adında nokta yok (`a@b`), sonda nokta (`a@b.`), içinde boşluk ve içinde satır başı/yeni satır karakteri ...
+- `cookies_and_queries_are_read`: Elle bir `Request` kurar: `theme=dark; ansekai_session=abc; other=1` değerli bir `Cookie` başlığı ve `code=4%2F0A%20b&state=xyz&empty=` sorgu dizesi.
+- `env_file_is_read`: Geçici bir `ansekai_env_test` dosyası yazar: bir yorum, düz bir `KEY=value`, boşluklu ve tırnaklı bir `KEY = "two words"`, `=` içermeyen bir satır ("broken line") ve süreçte de tanımlı olan bir anahtar.
+
+[part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestsauth_testcpp--parolalar-tokenlar-e-postalar-cookieler-ve-env-dosyası-için-birim-testleri)
+
+### `billing_test.cpp`
+
+- `owed_months`: `owed_for_month` argümanları: kullanılan sent, dahil olan (kredi) sent, limit sent, zaten tahsil edilmiş sent.
+- `plans_of_months`: `plan_of_month(hesabın o ayda sahip olduğu planlar, şimdiki plan)` kredisi sayılacak planı seçer.
+- `ranges`: `month_range("2026-12")` `("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")` çiftini verir: Aralık bir sonraki yıla taşar.
+- `balances`: `pay_oldest_first(borç haritası, bakiye)` önceden ödenmiş bakiyeyi önce en eski aya harcar.
+- `outcomes`: `charge_outcome(http status)` 200 ve 201 için `Outcome::Charged` döndürür; 0 (cevap yok), 408 (zaman aşımı) ve 502 (Paddle hatası) için `Outcome::Unknown` döndürür, çünkü Paddle tahsilatı zaten yapmış olabilir ve idempotency anahtarları yoktur, bu yüzden tahsilat körü körüne tekrar gönderilmez; 400 ...
+
+[part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestsbilling_testcpp--faturalamanın-para-kuralları-için-birim-testleri)
+
+### `e2e/accounts.py`
+
+- `test_mails`: Hesap maillerini kanıtlar. `mail.owner@example.com` ile kayıt olur (`sign_up` yardımcısı e-posta kodu adımını tamamlar) ve şunları kontrol eder: konusu `Welcome to Ansekai` olan bir `welcome` maili, From `Ansekai <no-reply@ansekai.test>` ve Reply-To `support@ansekai.test` (yapılandırma adresleri) ...
+- `test_accounts`: Temel hesap kuralları. `Player@Example.com` kaydeder ve şunları kontrol eder: 201, e-posta küçük harfe normalize edilmiş, cookie'de `HttpOnly` ve `SameSite=Lax` var, `/api/auth/me` cookie ile çalışır (200), cookie olmadan (401) ve sahte token ile (401) başarısız olur.
+- `test_codes`: E-posta kodu adımı. İç yardımcı `first(path, body, kind)`: o türden mailleri sayar, post eder, 202 ve `Set-Cookie` olmamasını bekler, ticket'ı ve mailden gelen yeni kodu döndürür.
+- `test_cors`: CORS, başka sitelerden yapılan çağrılar için tarayıcı kurallarıdır. Oyun oyuncu uç noktaları tarayıcı oyunlarına açık olmalı, panel uç noktaları olmamalıdır.
+- `test_sql_injection`: İçinde `' OR 1=1; DROP TABLE users; --` bulunan bir e-postayla giriş gönderir ve 401 bekler (200 değil, çökme değil), ve `/api/auth/me` hâlâ 401 cevaplar (yani sunucu ve tablolar hâlâ ayaktadır).
+- `test_google`: Harness'in sahte Google sunucusunu kullanarak Google ile giriş (`google_claims`, o sahte sunucunun id token'ına koyduğu claim'lerin dict'idir; `CLIENT_ID` test client id'sidir).
+- `test_order`: HTTP pipelining: tek bir TCP bağlantısı panel başlıklarıyla dört isteği bir anda gönderir (bir giriş POST'u, bir `GET /api/hello`, bir başka giriş POST'u ve `Connection: close` ile bir `GET /api/hello`).
+- `test_profile`: Bir hesabın adı ve avatarı, her biri yalnızca kendi sahibi için. İki hesap kullanır (`owner`, `stranger`).
+
+[part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2eaccountspy--panel-hesaplarının-e2e-testleri-kayıt-mailler-kodlar-cors-sql-enjeksiyonu-google-sıralama-profil)
+
+### `e2e/alerts.py`
+
+- `test_alerts`: `website.test_setup` içinden admin cookie'sini ve gizli admin yolunu (`path`) alır; admin istekleri `X-Ansekai-Admin: <path>` başlığına ihtiyaç duyar.
+- `test_watchdog`: systemd bir servise bir Unix datagram soketi (`NOTIFY_SOCKET`) ve bir süre (`WATCHDOG_USEC`) verir; servis ona düzenli olarak `WATCHDOG=1` göndermelidir, aksi halde systemd onu yeniden başlatır.
+- `test_telegram`: Bir geliştiricinin Telegram'ını hesabına bağlama. `telegram.developer@example.com` hesabını oluşturur, bot token'ını ve chat'i admin API'siyle ayarlar.
+
+[part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2ealertspy--apihealth-uyarı-kanalları-discord-telegram-e-posta-node-bekçisi-watchdog-ve-telegram-bağlama-için-e2e-testleri)
+
+### `e2e/billing.py`
+
+- `test_billing`: Büyük olan. `billing(path, body, cookie)` kullanır (`/api/billing...` için bir iç yardımcı).
+- `test_plan_ends`: Ücretli bir plan bittiğinde ne olur (admin gerekir). İç yardımcılar: `me`, `subscribe(email, sub_id)` (bir hesap, ödeme, abonelik ve 3 oyun yapar), `locked_ids`.
+- `test_balance`: Önceden ödenmiş bakiye ("top-up"). Varsayılanlar: `cents` 0, `stopRegionsCents` 200, `stopGameCents` 50, `amounts` `[1000, 2500, 5000]`.
+- `test_solo_balance`: Top-up yapan ücretsiz bir `solo` hesap. Duraklar (stops): 100'ün altında `regionsCents` veya 50'nin altında `gameCents` `invalid_amount` verir; regions game'in altındaysa `regions_below_game` verir; (300, 100) kaydedilir.
+- `test_revenue`: Admin gelir sayfası. Admin başlığı olmadan `GET /api/admin/revenue` 404'tür; başlıkla ortam `sandbox`'tır.
+- `test_payment_attacks`: Para üzerinde düşmanca istekler. İç `billing(cookie, route, body, extra, content_type)`.
+- `test_billing_fixes`: Düzeltilmiş para hataları için gerileme (regression) testleri. İç yardımcılar: `billing(cookie, ...)`, `subscribe(cookie, sub_id, plan, status, price)`, `runs(game, count, months_back)` (bu ay veya daha önceki bir ay için `plugin_usage` içine SQL insert/ekleme), `charges(user_id)` (`transaction_id` ...
+- `test_trials`: Denemeler için admin anahtarı. `GET /api/admin/payments` `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` gösterir (Paddle'dan okunur) ve live `trial: None` taşır.
+- `test_prices`: Admin satılan fiyatları seçer. İç yardımcılar `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
+
+[part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2ebillingpy--sahte-bir-paddle-ile-ödenen-planların-e2e-testleri-ödeme-checkout-webhook-iptal-aşım-tahsilatları-bakiye-denemeler-trial-fiyatlar)
+
+### `e2e/connections.py`
+
+- `test_tls`: `TLS_PORT` üzerinde HTTPS'in çalıştığını, engelleyen (blocking) bir route'un (kayıt) ve bir oturumun HTTPS üzerinden çalıştığını, `openssl s_client -groups X25519MLKEM768` komutunun hibrit kuantum sonrası grupta anlaştığını ve TLS portuna gönderilen düz metin HTTP'nin "Hello" almadığını kanıtlar.
+- `test_links`: Büyük link testi. Sırayla şunları kanıtlar: Her oyun HTTPS üzerinden link açabilir (201); UDP modüllü bir oyunda düz HTTP üzerinden cevap 403 `tls_required` ("anahtarlar TLS olmadan asla çıkmaz"); anahtar yoksa 401.
+- `test_link_new_address`: UDP için amplifikasyon önleme kuralını kanıtlar. Gerçek bir oturumun paketi yeni bir adresten gelirse, o adres paketin bayt sayısının en fazla 3 katını ve bir probe (tür 4, 16 bayt) alır.
+- `test_limits`: Modül başına limitler. Şunları kanıtlar: doğrulama (bilinmeyen scope, boş pencere, kötü adres, 10'dan fazla kural, nesne olmayan değer 400 verir; yabancı 404 alır; oturumsuz 401 alır); `N requests per window` kuralı 429 `rate_limited` ve `Retry-After` ile engeller; engel modülü tüm route'larda ...
+- `test_exclusive_connections`: SDK anahtarlarını ve `exclusive` anahtarını kanıtlar. Kapsadıkları: yeni oyunda SDK'lar `web, godot, unity, unity-webgl` olur; yalnızca bilinen SDK adları kabul edilir; kapatılmış bir SDK'nın `X-Ansekai-SDK` başlığı 403 `sdk_off` alır (adın her harf büyüklüğü; native SDK ve tarayıcılar devam eder); ...
+
+[part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2econnectionspy--tls-tcpudp-linkleri-limitler-exclusive-bağlantılar)
+
+### `e2e/content.py`
+
+- `test_content`: İç yardımcılar: `save(body, cookie)` `/api/game/content/save` adresine gönderir; `post(route, body, cookie)` diğer içerik route'larına gönderir; `fetch(language, etag, game_key)` herkese açık route'u oyun anahtarı ve `If-None-Match` ile okur.
+- `test_content_module`: Content'in "diğerleri gibi bir modül" olduğunu kanıtlar: varsayılanlar (mode http, sdkAccess true, boş limitler); yalnızca HTTP'ye izin verilir (websocket, webtransport, tcp, udp 400 verir ve bunun için `/api/link/session` 400 verir); bir kural seli 429 ile durdurur; engel ve izin listeleri 403 ...
+- `test_content_storage`: Content'in bulut kayıtları (cloud saves) depolamasına sayıldığını kanıtlar. Taslak ve saklanan her sürüm paketi `game_storage.content_bytes` ve `users.storage_bytes` içinde sayılır; bir metni silmek baytlarını serbest bırakır; kullanım route'u `storage.content` gösterir; hesap dolduğunda (SQL ile 1 ...
+
+[part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2econtentpy--yerelleştirme-metinleri-ve-uzaktan-config)
+
+### `e2e/faults.py`
+
+- `test_database_outage`: PostgreSQL `down` olur: panel ve bir oyuncunun kaydı 2 sn'den kısa sürede 503 `database_unavailable` alır; `/api/health`, `failing` içinde `database` listeleyerek 503 verir; adminler Discord'da "Problem: PostgreSQL doesn't answer" mesajını duyar; sunucu yaşar.
+- `test_scylla_outage`: ScyllaDB yoksa atlanır (bir satır yazdırır). `down` ve `hang` için: oyuncular yine 2 sn'nin altında kaydolur (kullanım ve loglar için asla beklemezler), adminler sorunu duyar, health `scylla` listeler, panel yine çalışır, sonra "Resolved" gelir.
+- `test_main_crash`: Bir oda sırasında main'e SIGKILL gönderilir, `server_environment` ile yeniden başlatılır; adminler "started again after it stopped without a shutdown" mesajını duyar; ölen sürecin odası SQL'de kapatılır (`rooms.open = f`) ve ona katılmak 404 `room_not_found` verir; kayıtlar veritabanında olanla ...
+- `test_silent_player`: `hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi).
+- `test_start_waits_for_database`: Veritabanı proxy'si `down` olan bir node başlatır: 3 sn sonra hâlâ yaşıyordur (bekler); `up` olunca başlar.
+- `test_file_limit`: Node 1'i başlatır, `prlimit` ile descriptor limitini mevcut+40'a düşürür, 300'e kadar bağlantı açar, sonra sunucunun yaşadığını, 3 sn'de 1 sn'den az CPU kullandığını (boşa dönmediğini) ve sel kapandıktan sonra `/api/site`'a tekrar cevap verdiğini kanıtlar.
+- `test_disk_full`: Kullanıcı isim alanları (user namespaces) gerekir: `unshare -Urm ... mount tmpfs` başarısız olursa atlanır.
+
+[part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2efaultspy--sunucu-çalışırken-veritabanları-disk-descriptorlar-ve-süreçler-arızalanır)
+
+### `e2e/fuzz.py`
+
+- `test_network_fuzz`: Çıktı klasörünü oluşturur, fuzzer'ı çalıştırır, sayıları ve durumları yazdırır, sonra sunucunun cevap vermeyi hiç bırakmadığını ve hiçbir route'un 500 cevaplamadığını kontrol eder.
+
+[part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2efuzzpy--rastgele-düşmanca-istekler)
+
+### `e2e/games.py`
+
+- `test_games`: Şunları kanıtlar: oyun route'ları oturum ister; hesaplar `solo` ile ve oyun limiti 1 ile başlar; ad doğrulama (boş, 60 karakterden uzun, kontrol karakterleri, JSON olmayan content type hepsi 400); oluşturma adı kırpar; solo limiti 403 `game_limit` verir; bilinmeyen plan 400; başka site türünden ...
+- `test_game_limit_race`: Sekiz thread solo bir hesapta aynı anda oyun oluşturur: tam olarak biri 201, yedisi 403 alır ve yalnızca bir oyun vardır.
+- `test_modules`: Oyun detayını ve modül ayarlarını kanıtlar: auth gerekir; başkasının oyunu 404; kötü id 404; varsayılanlar (reliable, http, chacha20_poly1305, metotlar kapalı, 32 karakterlik anahtar); yabancı değiştiremez; geçersiz delivery'ler (`smoke`; auth kaybolamaz veya düşürülemez olduğu için `unreliable` ve ...
+- `test_players`: Şunları kanıtlar: kapalı metot 403 verir; anahtar gerekir (hiç yok veya yanlış 401 verir); JSON olmayan 400; kötü e-posta veya kısa parola 400; kayıt e-postayı küçük harfe çevirir ve hash'i asla döndürmez; `/api/players/me` oyuncu token'ı ister (panel cookie'si token değildir); çift e-posta 409 ...
+- `test_sdk_access`: Bir modül üzerindeki `sdkAccess`'i kanıtlar: varsayılan true; boolean olmalı; false iken giriş, kayıt, `me` 403 `sdk_disabled` verir, link anahtarı yok, ama panel oyuncuları yine okur; UDP'de de aynısı; oturumlar kapatılmış modülden sağ çıkar.
+
+[part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2egamespy--oyunlar-modüller-oyuncular-sdk-erişimi)
+
+### `e2e/kumi.mjs`
+
+- Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): panelin Kumi derleyicisine Node köprüsü. [part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2ekumimjs--panelin-kumi-derleyicisine-node-köprüsü)
+
+### `e2e/kumi.py`
+
+- `test_kumi`: İç yardımcılar `panel`, `detail`, `rpc`. Şunları kanıtlar: dokümanlarda bir `kumi` sayfası vardır ve `luau` sayfası ona işaret eder; `SUM` sorunsuz derlenir; bir grafikten oluşturulan plugin, grafiği ve kaynağı kaydedildiği gibi tutar; yayın `sum` handler'ını üretir; sürümde `kumi: True` vardır; ...
+
+[part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2ekumipy--kaydedilen-yayınlanan-ve-çalıştırılan-kumi-grafikleri)
+
+### `e2e/latency.py`
+
+- `test_remote_latency`: Neyi kanıtlar: home'a yavaş bir bağlantısı olan bir node üzerindeki oda tick hızını korur, hiçbir tick bir gidiş-dönüşü beklemez, home'daki bir değişiklik node kopyasına bir saniye içinde push ile ulaşır ve hiçbir oyuncu adımı kaybolmaz ya da iki kez sayılmaz.
+- `test_remote_shutdown`: Neyi kanıtlar: temiz biçimde duran bir node, çıkmadan önce son değişikliklerini gönderir ve ödünç aldığı oyuncu verisini home'a geri verir.
+- `test_remote_crash`: Neyi kanıtlar: bir node oyuncu verisini tutarken ölürse (SIGKILL), home'a yapılan bir yazma uzun beklemez (4 sn altında), veriyi geri alır, yazmayı saklar ve oyuncu home'daki bir odada devam edebilir.
+- `test_remote_hang`: Neyi kanıtlar: cevap vermeyi bırakan bir node (SIGSTOP, bozuk bir ağ gibi), uyandığında home'un daha yeni yazmasının üzerine yazamaz.
+- `test_remote_move`: Neyi kanıtlar: önce Europe'ta sonra Asia'da oynayan bir oyuncu hiç steps kaybetmez; veri node'dan node'a home üzerinden taşınır.
+
+[part 3](../../guide/tr/backend-tests/part-3.md#ansekaibackendtestse2elatencypy--yavaş-ağda-uzak-nodelardaki-odalar-ve-node-arızaları)
+
+### `e2e/load.py`
+
+- `test_room_load`: Neyi kanıtlar: oyuncular her aşamada katılabilir (tek sert denetim her satır için `joined > 0`); gerisi bir rapordur.
+
+[part 3](../../guide/tr/backend-tests/part-3.md#ansekaibackendtestse2eloadpy--oda-yük-testi-sürücüsü)
+
+### `e2e/load_room.mjs`
+
+- Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): `load.py` için tek bir bot süreci. [part 3](../../guide/tr/backend-tests/part-3.md#ansekaibackendtestse2eload_roommjs--loadpy-için-tek-bir-bot-süreci)
+
+### `e2e/metrics.py`
+
+- `test_metrics`: Sırayla kanıtlar: 1. Bu makineden `GET /metrics`, `text/plain` içerik türüyle 200 döndürür ve şu seri adlarını içerir: `ansekai_requests_total{class="5xx"}`, `ansekai_request_duration_seconds_bucket{le="+Inf"}`, `ansekai_db_queries_total`, `process_resident_memory_bytes`, `ansekai_connections`, ...
+
+[part 3](../../guide/tr/backend-tests/part-3.md#ansekaibackendtestse2emetricspy--grafikler-ve-prometheus-metrics)
+
+### `e2e/native.py`
+
+- `test_native_sdk`: Neyi kanıtlar: tüm istemci oturumu (kayıt, veri vb., `ansekai_smoke` içinde yapılır) düz HTTP üzerinden, test sertifikasıyla TLS üzerinden, "insecure" (güvensiz; geliştirici sunucusu, denetim yok) TLS üzerinden çalışır ve güvenilmeyen bir sertifika reddedilir.
+- `test_native_rooms`: Neyi kanıtlar: odalar C API üzerinden her bağlantı kipinde, ML-KEM çeşidiyle çalışır ve düz HTTP üzerindeki bir UDP odası websocket'e geri düşer (fallback).
+- `test_native_sync`: Neyi kanıtlar: C API üzerinden senkronlanan nesneler: bir kahraman (hero) bir duvara yürür ve içinden geçer, başka bir oyuncu bunu anlık görüntülerden çizer; websocket, webtransport ve udp üzerinde ve %25 paket kaybıyla UDP üzerinde.
+- `test_native_links`: Neyi kanıtlar: data ve realtime modülleri sunucunun sunduğu her şifre ve anahtar değişimi birleşimiyle çalışır ve yalnızca UDP olan bir modül tarayıcı kipine geri düşer.
+- `test_native_faults`: Neyi kanıtlar: bir test kütüphanesinin (`libansekai_netfault.so`, `LD_PRELOAD` ile yüklenir) yarattığı ağ arızaları doğru ele alınır.
+- `test_native_tls`: Neyi kanıtlar: SDK'nın TLS'i önce X25519MLKEM768'i (kuantum sonrası (post-quantum) hibrit anahtar değişimi) sunar, sunucuda yoksa X25519 kullanır, eski bir sunucuda TLS 1.2 kullanır; güvenilmeyen bir sertifika reddedilir; `insecure` kipi yalnızca bu makinedeki bir sunucu için çalışır; oturum ...
+- `test_native_files`: Neyi kanıtlar: depolama modülü yalnızca bir WebSocket'e izin verse ve oyun Web SDK göndermese bile dosya (storage) baytları HTTP üzerinden gider; çeşitli yollar çalışır; dokümanlar native SDK'dan söz eder.
+- `test_native_timeline`: Neyi kanıtlar: C API'nin zaman çizelgesi (timeline) oda anlık görüntülerini harmanlar ve açıları kısa yoldan döndürür.
+- `test_godot`: Neyi kanıtlar: Godot eklentisi gerçek bir başsız (headless) Godot içinde uçtan uca çalışır.
+- `test_unity`: Neyi kanıtlar: Unity paket çekirdeği (editör dışında `dotnet` ile derlenir) gerçek native kütüphaneye ve bu sunucuya karşı geçer.
+- `test_native_siv`: Neyi kanıtlar: SDK içindeki AES-GCM-SIV kodu başka bir gerçeklemeyle (Python `cryptography` kütüphanesinin `AESGCMSIV` sınıfı) uyuşur.
+- `test_native_reconnect`: Neyi kanıtlar: bir istemcinin gerçek zamanlı aboneliği, sunucunun oyunun her soketini kesmesinden sağ çıkar.
+
+[part 3](../../guide/tr/backend-tests/part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-ve-unity-uçtan-uca-testleri)
+
+### `e2e/network.py`
+
+- `test_network`: Büyük hikâye testi. `admin` yönetici çerezidir, `path` gizli yönetici yoludur (`X-Ansekai-Admin` başlığında gönderilir).
+- `test_updates`: "Update drain" (güncelleme boşaltma) mekanizmasının çalıştığını kanıtlar. Yeni bir sürüm almak istenen node yeni oda açmaz, çalışan odaların bitmesine izin verir ve odalar bitince kurulum yapar.
+- `test_peer_transports`: Üyelerin birbirini TCP, QUIC ya da HTTP üzerinden çağırabildiğini ve rotaların bunu umursamadığını kanıtlar.
+- `test_peer_strangers`: Peer portunun yabancılara karşı güvenli olduğunu kanıtlar. Hello göndermeden 300 düz TCP bağlantısı açar; 256'dan fazlası açık kalamaz (`held <= 256`); HTTP çöpü gönderen bir bağlantı hemen kapatılır; üyeler birbirine hâlâ ulaşır; tüm sessiz bağlantılar birkaç saniye sonra kapatılır.
+- `test_room_network`: En uzun test: main'in bir oyunu, başka bir bölgedeki bir node üzerinde oda çalıştırır.
+- `test_homes`: `{"local": id, "remote": id}` döndürür. Yöneticiye `live` planı verir.
+- `test_quotas`: Bulut kayıt kotasının sunucular arasında sayıldığını kanıtlar. Her sunucu ScyllaDB `account_usage` tablosuna (account, node, storage_bytes) kendi satırını yazar.
+- `test_member_keys`: Her üyenin kendi imza anahtarı olduğunu ve ele geçirilmiş bir üyenin başkası adına konuşamayacağını kanıtlar.
+- `test_gossip_attacks`: Gossip'in paylaşılan anahtarla bile taklit edilemeyeceğini kanıtlar. Uydurma üyeler (`http://evil.test`, sahte imzalı sahte bir sertifika) yok sayılır; bir üye başka birini ölü ilan edemez (`alive` kalır); iki uydurma ad iki suçlayan değildir (node 2 saniyelik sorgulama boyunca `alive` kalır); ...
+- `test_delete_games`: Oyun silmeyi kanıtlar. Yardımcılar `create` (bir oyun yapar ve e-posta/şifreyi açar), `wait_until`, `delete`.
+- `test_holds`: Hesaplar üzerindeki yönetici hold'larını (suspend, ban) kanıtlar. Node'u döndürür (yeniden başlamış olabilir).
+- `test_releases`: Node'lar için sürüm indirme rotalarını kanıtlar. `/api/network/release`, `X-Ansekai-Network-Key` içinde ağ anahtarı gerektirir (yoksa ya da yanlışsa 403, sürüm yoksa 404).
+- `test_rollouts`: İmzalı bir sürümün node'lar arasında otomatik dağıtımını (rollout) kanıtlar. Yardımcılar `rollout`, `change`, `wait_for`, `sign(sequence)` (sahte bir `latest.json` yazar), `member`, `answer` (root update unit yanıtlamış gibi `take-state.json` yazar).
+
+[part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar)
+
+### `e2e/oauth.py`
+
+- `test_oauth`: İddialar, sırayla: Metadata: `/.well-known/oauth-authorization-server` içinde `issuer`, `token_endpoint`, `code_challenge_methods_supported == ["S256"]` vardır; `/.well-known/oauth-protected-resource/mcp` kaynağı `PUBLIC/mcp` olarak adlandırır.
+- `test_mcp`: İddialar: token olmadan `/mcp` 401 verir ve `WWW-Authenticate` kaynak metadata'sını gösterir; ölü bir token `error="invalid_token"` verir; `GET /mcp` 405 verir.
+
+[part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2eoauthpy--oauth-21-ve-mcp-sunucusu)
+
+### `e2e/operations.py`
+
+- `test_operations`: İddialar: sayfa yalnızca yöneticiye açıktır (yönetici yolu olmadan 404). AWS maliyetleri başlangıçta bir kez geldi (`configured`, `problem` yok); istekte filtre yoktu ve REGION'a göre gruplandı; bu ay toplamı 2.0, her iki bölgeyle.
+
+[part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2eoperationspy--sahte-bir-dış-dünyayla-yönetici-operations-sayfası)
+
+### `e2e/players.py`
+
+- `test_tokens`: Üç token türünü ve ömür ayarını kanıtlar. Ayarlar `opaque`, `days` 30, açık anahtar uzunluğu 64 hex ile başlar ve panel ayrıntısı asla "secret" ya da "private" içermez.
+- `test_guests`: Misafir hesaplarını kanıtlar. Misafirler varsayılan olarak kapalıdır (403 `method_disabled`); panel `emailPassword`, `guest`, `guestDays`, `google`, `googleClients` içeren `authMethods` görür.
+- `test_google_players`: Google ile girişi kanıtlar. Test, `google_id_token(claims, kid, signer, alg)` ile ve `google_key` anahtarlarıyla kendi sahte Google ID token'larını üretir; sunucu Google anahtarlarını bir sahteden alır (`google_key_fetches` alımları sayar).
+- `test_guest_cleanup`: Boşta kalmış misafirlerin temizliğini (sweep) kanıtlar. Yardımcılar `new_guest`, `players_left`, `age(player_id, days)` (veritabanında `created_at`, `last_seen_at`, `last_sign_in_at` değerlerini yeniden yazar), `idle(days)` (`GET /api/game/idle-guests`), `cleanup(days)` (`POST ...
+- `test_player_list`: `GET /api/game/players` yolunu kanıtlar. Oturum gerektirir (401), yalnızca kendi oyunu (404), kötü id 404, `page=0` ve `page=abc` 400 verir, 254 karakterden uzun arama 400 verir.
+- `test_player_actions`: `/api/game/player/` altındaki `delete`, `reset-sessions`, `reset-password` panel eylemlerini kanıtlar.
+- `test_player_data`: Player Data'yı (`/api/data/get|set|increment|list|delete`), oyuncu başına anahtar-değer kayıtlarını kanıtlar.
+
+[part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2eplayerspy--tokenlar-misafirler-google-misafir-temizliği-oyuncu-listesi-ve-eylemleri-player-data)
+
+### `e2e/realtime.py`
+
+- `test_realtime`: Tüm Realtime modülünü tek uzun bir senaryoda kanıtlar. `__main__.py` içinden `Step(realtime, realtime.test_realtime)` olarak çağrılır.
+
+[part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2erealtimepy--realtime-database-ve-ittiği-değişiklikler)
+
+### `e2e/rooms.py`
+
+- `test_rooms`: Bu bölümdeki en büyük test. `Step(rooms, rooms.test_rooms)` ile çağrılır.
+- `test_room_fairness`: Odalarını dolduran bir oyunun başka bir oyunun odalarını durdurmadığını kanıtlar.
+- `test_fps_example`: FPS örneğini `SDKs/web/examples/fps` içinden yükler (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), arena'yı bir oda şablonu olarak yayımlar (tick 32, en fazla 12 oyuncu, `playersOpen`) ve profile'ı bir eklenti olarak yayımlar, Player Data kurallarını ayarlar (`kills`, ...
+- `test_cubes_example`: Godot demo odası Cube Party için aynı fikir (`SDKs/godot/demo/cubes.luau` ve `cubes.kumi.json`): tick 16, en fazla 16, `emptyClose` 60, `playersOpen` olan bir şablon.
+- `test_webtransport`: Odaları ve modülleri WebTransport (bir tarayıcıda QUIC/HTTP3) üzerinden `aioquic` Python kitaplığıyla test eder; kurulu değilse atlanır.
+
+[part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2eroomspy--odalar-şablonlar-eşleştirme-gecikme-telafisi-durum-biçimleri-webtransport)
+
+### `e2e/sdk_cubes.mjs`
+
+- Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): iki Web SDK oyuncusu Cube Party oynar. [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2esdk_cubesmjs--iki-web-sdk-oyuncusu-cube-party-oynar)
+
+### `e2e/sdk_files.mjs`
+
+- Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): depolama yolunda Web SDK dosya aktarımı. [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2esdk_filesmjs--depolama-yolunda-web-sdk-dosya-aktarımı)
+
+### `e2e/sdk_fps.mjs`
+
+- Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): iki oyuncu FPS örneğini oynar. [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2esdk_fpsmjs--iki-oyuncu-fps-örneğini-oynar)
+
+### `e2e/sdk_room.mjs`
+
+- Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): bir odanın içinde Web SDK, gördüğünü yazdırır. [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2esdk_roommjs--bir-odanın-içinde-web-sdk-gördüğünü-yazdırır)
+
+### `e2e/sdk_sync.mjs`
+
+- Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): Web SDK'nın senkronize nesneleri. [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2esdk_syncmjs--web-sdknın-senkronize-nesneleri)
+
+### `e2e/security.py`
+
+- `test_second_factor`: Yöneticinin ikinci adımını (TOTP artı kurtarma kodları) kanıtlar. İç `admin_call(route, body)` `/api/admin/second-factor<route>` adresini `X-Ansekai-Admin: <path>` başlığıyla çağırır.
+- `test_account_steps`: Bir kimlik doğrulayıcı sırrı olan normal bir hesap için (`users.totp_secret` üzerinde doğrudan `main_sql` ile ayarlanmış): `/api/auth/forgot` ve `/api/auth/reset` ile parola sıfırlama bir ikinci faktör bileti döndürür ve oturum vermez; TOTP kodu onu tamamlar.
+- `test_email_move_ends_sessions`: Hesabın ikinci bir oturumu e-posta taşındıktan sonra çalışmayı bırakmalıdır (401), taşımayı yapan oturum ise devam eder.
+- `test_hash_fairness`: Parola özetleme (hashing) pahalıdır, bu yüzden onun için bir havuz vardır. 96 thread, `Flooded` oyununun anahtarıyla `/api/players/login` adresini doldurur.
+- `test_local_needs_secret`: `/api/site` içindeki "local" bayrağı yalnızca doğru frontend sırrına sahip bir bağlantı için doğrudur.
+- `test_protocol_limits`: `aioquic` kullanır (ve içeride `asyncio`, `ssl` içe aktarır). Yerel `Client` sınıfı bir `ConnectionTerminated` kaydeder.
+- `test_site_limits`: Panel ziyaretçisini `X-Ansekai-Client` ile adlandırır. Tek bir adresten dakikada yaklaşık otuz oturum açma denemesine izin verilir (31. deneme 429'dur; ilk 25 değildir); sonra `Retry-After` 60'ın üstündedir.
+- `test_account_limits`: Tek bir adresten bir hesap için on yanlış parola 401'dir, on birincisi `too_many_logins` ile 429'dur ve `Retry-After` 600'ün üzerindedir.
+- `test_foreign_origin`: `/api/account/name` adresine `Origin: https://sg-1.public.test` ya da `Origin: null` taşıyan bir çerezli istek 403 verir.
+- `test_slow_clients`: `PORT`a açılmış sessiz bir soket ve yarım yazılmış bir istek sunucu tarafından kapatılır (50 sn zaman aşımıyla kontrol edilir); normal bir istek yine çalışır.
+- `test_slow_body`: `/mcp` üzerinde 20 KB'lık bir baş 431 alır. Sınırına yakın bir baş (15000 dolgu) ve ardından her seferinde 20 bayt gönderilen 600.000 baytlık bir gövde yine de bütün olarak ulaşır ve 431 olmayan bir 4xx cevabı alır (eklentileri kaydetme rotası).
+- `test_unread_answers`: Hiçbir cevap okunmadan 3000 boru hattıyla `GET /api/site` isteği gönderilir. Diğer istemciler yine de `/api/hello` için 200 almalıdır ve dolduran bağlantı sunucu tarafından 6 sn içinde kapatılmalıdır (okunmamış cevapları bağlantı başına sınırı geçtiğinde).
+- `test_code_race`: Tek bir biletin 40 yanlış sıfırlama kodu aynı anda gönderilir (bir `threading.Barrier`).
+- `test_reset_spam`: Tek bir adres için altı sıfırlama isteğinin her biri 202'dir; sahip yine de girişte bir `sign_in_code` alır (202) ve oturum açabilir.
+- `test_known_device`: Bir oturum açma, `HttpOnly` ile bir `ansekai_device` çerezi koyar. Beş adresten elli yanlış parola sonrası, çerezsiz bir tarayıcı 429 alır, çerezli olan 202 alır (kod adımı).
+
+[part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2esecuritypy--ikinci-faktör-hız-sınırları-ve-yavaş-istemci-savunmaları)
+
+### `e2e/server_code.py`
+
+- `test_plugins`: En büyük test. `PLAN` tarafından billing testlerinden sonra `Step(server_code, server_code.test_plugins)` olarak çağrılır.
+- `test_loops`: Loop'ları kanıtlar: `ansekai.start`, `ansekai.tick(ctx, seconds)` ve `ansekai.stop` içeren, sahibi tarafından başlatılan ve sunucu tarafından bir tick hızında (saniyede 1 ile 60, plana göre sınırlı) çalıştırılan Luau betikleri.
+- `test_physics`: Luau içindeki fizik API'sini kanıtlar: `ansekai.physics.world` (Jolt, 3D) ve `ansekai.physics2d.world` (Box2D, 2D).
+- `test_hostile_arguments`: Ücretsiz bir planda bile bir oyunun, host fonksiyonlarına kötü argümanlar vererek sunucuyu çökertemeyeceğini kanıtlar.
+- `test_plugin_settings`: Plugin başına modül ayarlarını kanıtlar: bir plugin normalde `plugins` modülünün ayarlarını izler, ama `plugin:<pluginId>` modül anahtarı altında kendi ayarlarını alabilir.
+- `test_deploy_keys`: Deploy key'leri kanıtlar: bir oyun sahibinin CLI ya da CI gibi araçlar için yaptığı, tek bir oyuna bağlı, `read`, `write`, `publish`, `delete` kapsamlarına (scope) sahip gizli anahtarlar (ön ek `ansekai_dk_`).
+- `test_cli`: `SDKs/cli/bin/ansekai.mjs` komut satırı aracını (`node` ile çalıştırılır) bu sunucuya karşı kanıtlar.
+
+[part 6](../../guide/tr/backend-tests/part-6.md#ansekaibackendtestse2eserver_codepy--plugin-loop-fizik-düşmanca-kod-plugin-ayarları-deploy-key-ve-cli-testleri)
+
+### `e2e/storage.py`
+
+- `test_storage`: Files modülünü HTTP ve panel üzerinden kanıtlar. `PLAN` tarafından `test_exclusive_connections`'tan sonra çağrılır.
+- `test_file_tunnels`: Dosya baytlarının kendi WebSocket'inde (`/api/socket/file`) ve bir WebTransport stream'inde HTTP ile aynı kontrollerle taşınabildiğini kanıtlar.
+- `test_cache`: Cache modülünü kanıtlar: oyuncu başına (ve `shared` ile oyun başına) bir anahtar/değer deposu, bir bellek katmanı ve bir disk katmanıyla.
+
+[part 6](../../guide/tr/backend-tests/part-6.md#ansekaibackendtestse2estoragepy--dosyalar-storage-modülü-ve-cache-testleri)
+
+### `e2e/soak.py`
+
+- `test_soak`: Test (yalnızca adıyla). Ortamı okur, `Soak`'ı kurar, `server_process["pid"]` (`harness` içinden; çalışan sunucunun pid'i) kullanarak `rate` hızında `seconds` kadar çalışır, toplamları, sayıya göre sıralı hataları ve eylem başına durum sayılarını yazdırır.
+
+[part 6](../../guide/tr/backend-tests/part-6.md#ansekaibackendtestse2esoakpy--sızıntı-izlemeli-saatlerce-süren-sabit-karışık-trafik)
+
+### `e2e/stress.py`
+
+- `test_http_stress`: Yalnızca adıyla çalışan test. Bir sahip ve bir oyun kurar, `email_password`'ü açar, 64 oyuncu kaydeder (`stress0..63@example.com`) ve token'larını tutar.
+
+[part 6](../../guide/tr/backend-tests/part-6.md#ansekaibackendtestse2estresspy--kalıcı-bağlantılarda-64-istemci-hiçbir-istek-asılı-kalmamalı)
+
+### `e2e/sync.py`
+
+- `test_sync`: Ana sync yolunu Alice, Bob ve Carol oyuncularıyla kanıtlar: Başta yalnızca oyuncu yetkisi (player authority) kabul edilir (`"server"` için `invalid_authority`); kötü bir şekil `invalid_object` verir.
+- `test_world_objects`: Sunucu sahipli nesneleri kanıtlar: Bir mesh nesnesi yüklemede reddedilir ("can't move"); aynı anahtarlı iki nesne reddedilir ("key a is the key of another object").
+- `test_interest`: İlgi yarıçapını (`interestRadius`) kanıtlar: yalnızca bir oyuncunun yakınındakini gönderen bir şablon.
+- `test_sync_calls`: Oda kodunun senkronize nesneleri okuyabildiğini kanıtlar: `ansekai.room.sync.objects(player)`, `.objects()` (hepsi), `.position(player)` (kimse için ya da hiçbir şeyi olmayan oyuncu için nil döndürür), `first.prefab`, `first.owner`, `first.rotation.y` (radyan olarak okunur; çeyrek tur pi/2 verir).
+- `test_web_sync`: Web SDK'sını Node içinde `e2e/sdk_sync.mjs` üzerinden çalıştırır. `node` ya da derlenmiş `SDKs/web/dist/index.js` yoksa atlanır (bir satır yazdırır).
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2esyncpy--senkronize-nesnelerin-testleri-hareketler-hile-sunucu-sahipli-nesneler-ilgi-alanı-sdk)
+
+### `e2e/usage.py`
+
+- `test_usage`: Oyunların kullandığı şeylerin muhasebesini kanıtlar: Bir oyunun kullanımı sahibini gerektirir (yabancı için 404, hesapsız için 401).
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2eusagepy--kullanım-sayıları-ve-depolama-duvarı)
+
+### `e2e/website.py`
+
+- `test_setup`: İlk çalıştırma kurulumunu kanıtlar: Yeni bir sunucu `/api/site` isteğine yerelde `setup: false, local: true` cevaplar; uzaktan bir ziyaretçi yalnızca `{"setup": false, "local": false, "public": false}` öğrenir; oyun API'si bile yabancılar için 404'tür; ön yüz sırrı olmayan yerel bir bağlantı ...
+- `test_site`: En büyük website testi. Kanıtlar: Ayarlar: site kapanır (`public: False`) ve sonra açılır.
+- `test_docs`: Doküman sistemini kanıtlar: İlk herkese açık doküman seti (introduction, getting-started, ai-assistants, how-it-works, artı rooms, player-data, errors); sunucu işletenler için sayfalar (admin-side, writing-docs, installing, configuration, cluster) yalnızca yöneticinin listeleyebildiği taslaklardır.
+- `test_status`: Durum sayfasını ve olayları (incident) kanıtlar: `/api/site/status` 90 günü ve `operational` değerini gösterir.
+- `test_pre_registration`: Kayıtlar için bekleme listesini kanıtlar: Varsayılan olarak kapalı; ayar boolean olmalıdır; belirtilmeyen ayar kalır.
+- `test_numbers`: Açılış sayfasındaki sayılar şeridini (`/api/site/numbers`) kanıtlar: main her dakika sayar (testlerde bir saniye); `games` hazır ve silinmemiş oyunların sayısına eşittir, `matches` bir tamsayıdır, `uptime` (0,1] aralığındadır; bağlı bir istemci `online` değerini artırır ve ayrılmak düşürür; `rooms` ...
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2ewebsitepy--site-kurulum-yönetici-tarafı-dokümanlar-durum-ön-kayıt-sayılar)
+
+### `e2e/worlds.py`
+
+- `test_worlds`: World depolamasını ve yüklemeyi kanıtlar: Başta boş liste; sınır `worlds` 20'dir; yalnızca sahibi onları görür.
+- `test_room_worlds`: Şablonları ve world'leri birlikte kanıtlar: Oda kodu `ansekai.room.world` değerini okuyan (world olmadan nil; world ile, aşağı raycast zemin 0'ı, duvara bir kapsül atışı (capsule cast) x 4.5'i, serbest bir yol nil verir) ve odayı sonuçla kapatan bir şablon.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2eworldspy--world-dosyaları-yüklemeler-sürümler-ve-worldlü-odalar)
+
+### `fuzz/http_request_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Girdiyi tam boyutunda bir `std::string` içine kopyalar (böylece sonun ötesine okuma yakalanır).
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzhttp_request_fuzzcpp--http-istek-ayrıştırıcısını-fuzz-eder)
+
+### `fuzz/luau_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: 4096 baytı aşan girdileri yok sayar. Baytları Luau kodu olarak ele alır ve `fuzz::run_loop` üzerinden iki-bir-arada çalıştırır: bir kez üst düzeyde ve bir kez `ansekai.tick(function(ctx, seconds) ... end)` içinde, 1/60 sn'lik 3 tick için.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzluau_fuzzcpp--luau-kum-havuzunu-herhangi-bir-kodla-fuzz-eder)
+
+### `fuzz/physics_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Her biri `try(function() ... end)` içine sarılmış (bir `pcall`, yani hata yalnızca API'nin cevabıdır ve sonraki çağrı devam eder) en fazla 64 çağrı üretir.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzphysics_fuzzcpp--oyun-kodunun-fizik-apisini-fuzz-eder)
+
+### `fuzz/websocket_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Girdiyi kopyalar; `Done` olmayan bir `FrameStatus` gelene kadar `ansekai::http::read_frame` çağıran bir döngü çalıştırır.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzwebsocket_fuzzcpp--websocket-çerçeve-okuyucusunu-fuzz-eder)
+
+### `fuzz/wire_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Aynı baytlar üzerinde `wire::Reader::skip` ve `wire::Reader::json` çalıştırır. Sözler: okuma çalışıyorsa atlama da çalışır; ikisi de aynı ofsette biter ve atlanan görünüm ilk baytlara eşittir.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzwire_fuzzcpp--oda-ikili-biçimi-okuyucusunu-ve-yazıcısını-fuzz-eder)
+
+### `fuzz/world_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: `ansekai::worlds::parse` çağırır. Bir ret boş olmayan bir mesaj taşımalıdır.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzworld_fuzzcpp--world-dosyası-okuyucusunu-fuzz-eder)
+
+### `http_test.cpp`
+
+- `parses_a_whole_request`: Eksiksiz bir GET isteğinin `ParseStatus::Done` olarak ayrıştığını ve `consumed` değerinin tüm uzunluğa eşit olduğunu kanıtlar.
+- `reads_the_body`: `Content-Length: 5` olan ve ardından `helloGET` gelen bir POST. Gövdenin tam olarak `hello` olduğunu ve `consumed` değerinin toplamdan 3 fazla baytın (`GET`) çıkarılmış hali olduğunu kanıtlar.
+- `waits_for_more_bytes`: Kesik bir istek satırının (`GET / HT`) ve `Content-Length` değerinden kısa bir gövdenin hata değil `Incomplete` verdiğini kanıtlar.
+- `refuses_bad_requests`: Şunların `Invalid` olduğunu kanıtlar: HTTP sürümü yok (`NOT HTTP`), `/` ile başlamayan yol, iki noktası olmayan başlık satırı, sayı olmayan `Content-Length`.
+- `refuses_big_requests`: Boyut sınırlarını kanıtlar. `ansekai::http::kMaxRequestSize` (16 KiB) değerinden uzun ve başlık sonu olmayan veri `TooLarge` verir.
+- `reads_connection_close`: `Connection: Close` (büyük C, herhangi bir harf biçimi) değerinin `keep_alive()` sonucunu false yaptığını kanıtlar.
+- `router_finds_handlers_and_errors`: `/ok` (gövde olarak `fine` döndürür) ve `/bad` (`std::runtime_error` fırlatır) ile bir `Router` kurar.
+- `writes_the_head`: Gövdesi `abc` olan varsayılan bir yanıt için `response_head(response, true)` çıktısının `HTTP/1.1 200 OK` ile başladığını, `Content-Length: 3` ve `Connection: keep-alive` içerdiğini ve boş satırla (`\r\n\r\n`) bittiğini kanıtlar.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-ve-response-head)
+
+### `limits_test.cpp`
+
+- `networks_match`: `network_contains` için IPv4'ü (`/8`, `/25`, önek olmayan tam adres, her şeyi eşleyen `/0`), IPv6'yı (`/32`), IPv4'e eşlenmiş IPv6'yı (`::ffff:1.2.3.9` bir IPv4 ağıyla eşleşir) ve olumsuzları kanıtlar: bir IPv6 adresi hiçbir zaman IPv4 ağıyla eşleşmez, anlamsız metin (`not an ip`) false verir ve ...
+- `bad_policies_are_refused`: Yerel lambda `rule(scope, window, max, block)` tek kurallı bir JSON politikası kurar.
+- `block_time_is_kept`: Politika: aynı IP kapsamı, pencere 10 sn, en çok 3, engel 60 sn. 100. saniyedeki üç istek geçer (`status == 0`).
+- `scopes_count_differently`: `Scope::SameIp` adres başına saydığını (iki IP'nin her biri kendi sayacını alır) ve `Scope::AnyIp` tüm adresleri birlikte saydığını (tek hak ilk IP tarafından kullanılınca ikinci IP reddedilir) kanıtlar.
+- `games_do_not_share_counts`: `check` fonksiyonunun ilk argümanı bir oyun anahtarıdır. Aynı IP ve aynı politikaya sahip iki oyunun ayrı sayaçları olduğunu kanıtlar.
+- `the_window_slides`: Politika: 10 sn pencere, en çok 4. 109.0'daki dört istek geçer.
+- `lists_win_over_rules`: `10.0.0.0/8` izin listesiyle, içerideki adres geçer, dışarıdaki `ip_blocked` koduyla 403 alır.
+- `a_flood_keeps_blocks`: Büyük bellek güvenliği testi. Limiter IP tabloları tutar; milyonlarca yeni adres belleği doldurur, bu yüzden eski girişleri en uzun süredir görülmeyenden başlayarak atar.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-ve-ip-kuralları)
+
+### `realtime_test.cpp`
+
+- `test_paths`: `valid_path` fonksiyonunu kanıtlar: `config/version` ve `a.b:c-d_e/1` kabul edilir (harfler, rakamlar, `. : - _ /`).
+- `test_rules`: `defaultAccess` ve bir `paths` haritası olan JSON kurallarını ayrıştırır. `access_of(path)` fonksiyonunu kanıtlar: listede olmayan yol varsayılanı alır (`Players`); bir kural kendi yoluna ve altındaki her şeye uygulanır (`a`, `a/z` için geçerlidir; `a/b`, `a/b/c` için geçerlidir; en uzun eşleşme ...
+- `test_frames`: WebSocket kodunu kanıtlar: `socket_accept_key`, RFC 6455'teki örnek için doğru cevabı verir (`dGhlIHNhbXBsZSBub25jZQ==` girdisi `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=` verir).
+- `test_hub`: Tek thread'li Hub testi. `hub.channel(game, callback)` bir kanal döndürür; callback metni ve bir bool alır.
+- `test_hub_threads`: Dört thread, her biri 2000 tur yapar: bir kanal oluştur, `a`'ya abone ol, `a/b`'ye publish et.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsrealtime_testcpp--gerçek-zamanlı-yollar-erişim-kuralları-websocket-çerçeveleri-hub)
+
+### `rooms_test.cpp`
+
+- `values_round_trip`: İkili biçimi kanıtlar: Metin (`Ömer`), tamsayılar, bir ondalık sayı, negatif ve büyük sayı içeren bir dizi, bir bool ve null içeren bir JSON nesnesi `Writer` ve `to_json` üzerinden birebir gidip gelir ve baytlar `value.dump()` çıktısından kısadır.
+- `reliable_players_get_only_changes`: Güvenilir bir izleyicisi (TCP benzeri) olan oda. `replica.set(key, bytes)` değişiklikleri hazırlar (stage); `flush()` onları işler (commit); `delta(viewer, time, binary)` o izleyici için paketi yapar.
+- `unreliable_players_resend_until_acked`: `reliable = false` olan izleyici (UDP benzeri, paketler kaybolabilir). İlk paket "kaybolur".
+- `history_looks_back`: `History(4)` 4 kare tutar (argüman kare sayısıdır; test, 0.25 sn aralıkla 0 ile 2.25 arasındaki karelerden sonra tutulan en eskinin 1.25 olduğunu gösterir).
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsrooms_testcpp--wire-formatı-oda-durumu-replicası-vuruş-kontrolü-geçmişi)
+
+### `thread_pool_test.cpp`
+
+- `lanes_take_turns`: 1 thread'li ve 16'lık kuyruklu pool. Tek thread, başladığını bildirdikten sonra bir kapıda (`shared_future`) bekleyen ilk `flood` işiyle meşgul tutulur.
+- `lane_limit`: Pool `(1, 8, 2)`: 1 thread, kuyruk 8, şerit başına en çok 2 bekleyen iş. Thread tutulurken `flood` 2 iş kuyruğa alabilir ve üçüncü `submit` false döndürür; `quiet` ve şeritsiz bir iş hâlâ sığar.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendteststhread_pool_testcpp--şeritli-adil-thread-pool)
+
+### `tokens_test.cpp`
+
+- `every_type_expires_on_time`: Her token türü için: 1999 zamanında geçerli, tam 2000'de ve 9999'da `Expired`. Yani bitiş anının kendisi zaten süresi dolmuş sayılır.
+- `zero_never_ends`: Bitişi 0 olan claim'ler: her tür için 4.000.000.000 zamanında bile geçerlidir. Farklı bir oyun id'si için kontrol `Invalid` verir.
+- `other_games_and_changed_tokens_fail`: Her tür için: yanlış oyun id'si `Invalid` verir; başka bir `make_token_keys()` çağrısından gelen anahtarlar `Invalid` verir; her 7. konumdaki tek bir karakteri değiştirmek hiçbir zaman `Valid` vermez.
+- `a_forged_old_token_is_invalid`: Başka anahtarlarla imzalanmış ve zamanı 9999 olan (bitişi geçmiş) bir token `Expired` değil `Invalid` olmalıdır.
+- `no_algorithm_tricks`: Bir EdDSA token'ının başlığını `{"alg":"none","typ":"JWT"}` (base64) ile değiştirir: `Invalid`.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendteststokens_testcpp--oyuncu-tokenları-jwt-ve-paseto)
+

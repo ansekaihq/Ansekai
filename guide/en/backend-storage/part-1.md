@@ -1,0 +1,409 @@
+# backend-storage — part 1: the file storage (database rows, Kura bytes, upload/download routes)
+
+## What this part is
+
+Ansekai is a backend for games. A game developer makes a "game" in the panel, and the players of that game talk to the Ansekai server. **Storage** is the module that keeps **files** for a game: avatars, screenshots, level files, anything a player or the developer uploads. Each file has a name, a content type (like `image/png`), a size, an owner (a player, or nobody when the panel or server code made it), an access level, and an optional folder.
+
+A file is two things at once. The **row** (who, what name, what size, what access) lives in the PostgreSQL tables `storage_files`, `storage_folders` and `storage_trash`. The **bytes** live in **Kura** (Kura = the Ansekai object store, built on **Tsunagi**, the io_uring network and file engine). All games share one Kura bucket called `files`. The Kura key of a file is `<gameId>/<fileId>/<random>` (the random part is 16 hex characters), called the file's `object`. The object name is never shown to anyone. The file id (a UUID) is what finds a file, for the whole life of the file.
+
+The part has four files. `storage.hpp` and `storage.cpp` hold the logic with no HTTP: opening the store, disk-space reservations, validation of names and folders, database queries, signed links, and the sweep that deletes dead bytes. `routes.hpp` and `routes.cpp` hold the HTTP side: the JSON calls (`info`, `list`, `url`, `update`, `delete`), the streamed upload and download, the panel routes, and the "tunnel" that lets the same upload and download work over a WebSocket or a WebTransport stream.
+
+Words used below: **main** = the central Ansekai server. **node** = one server of the fleet that hosts games. **home** = the node a game lives on; a game's files live on its home. **plugin** = a Luau script that runs on the server for a game (it uses `server_call`). **module** = one feature of a game (storage is one module, with its own settings). **plan** = the subscription of the account that owns the game; it limits file size and total space. **account** = the user that owns games. **cloud saves** = the account-wide space budget shared by Player Data, Realtime Database, cache on disk and files. **world** = a physics scene file (worlds also keep their bytes through `put_object`). **Exchange** = the HTTP layer's object for a streamed body (it has `write`, `finish`, `read`).
+
+## How it works from start to finish
+
+```
+startup (main.cpp)      storage::open(path)        -> opens Kura store, makes bucket "files"
+                        storage::add_routes(router)
+                        open_tunnel handed to the WebSocket and WebTransport servers
+ticker (main.cpp)       storage::sweep(db)         -> removes dead bytes, compacts now and then
+
+UPLOAD  (HTTP POST /api/storage/upload, or a tunnel head {"method":"upload"})
+  open_tunnel (tunnel only): build a fake HTTP head, run site::gate
+  open_upload
+     caller_of      : who is this? game key (+ player token) or panel cookie
+     checks         : folder, content type, name, access, size vs plan
+     reserve        : hold disk + account room for the bytes
+     begin_file     : pick id + object name, insert storage_trash row (due in 1 day)
+     -> Upload exchange
+  Upload::write  (each piece) -> Kura writer
+  Upload::finish -> Kura writer finishes -> thread pool -> commit_file
+     commit_file (one transaction): count limit, INSERT/UPDATE storage_files,
+                  storage-full check, DELETE the trash row, COMMIT
+     fail -> trash row due now, so the next sweep drops the bytes
+
+DOWNLOAD (HTTP GET /api/storage/file, or a tunnel head {"method":"download"})
+  open_download: find file, signed link OR key/cookie, readable?, gate, ETag, Range
+  Download::finish -> headers ; Download::read -> pieces of 256 KiB, metered
+
+JSON CALLS (POST /api/storage/info|list|url|update|delete)
+  http_call -> client_call(access, "storage.xxx", params, token)
+  (WebSocket etc. call client_call directly; plugins call server_call)
+
+SWEEP: rows of storage_trash with due_at <= now -> Kura remove -> delete the row
+```
+
+The key idea: **bytes first, row second**. The bytes are written to Kura, and only when they are safely on disk does `commit_file` make the file visible. Before writing, a `storage_trash` row says "if nothing claims these bytes in a day, delete them". The commit removes that row. A deleted or replaced file also leaves its object in the trash (see the Things that bite section).
+
+## Files
+
+### `include/ansekai/storage/storage.hpp` — public interface of the storage logic
+
+Declares constants, the data types (`Settings`, `File`, `FilePage`, `Folder`, `NewFile`, `Commit`, `Reservation`) and every function of `storage.cpp`. Headers include only what they need; Kura is forward declared.
+
+#### `kBucket`
+The name of the one Kura bucket: `"files"`. Every game shares it. A key starts with the game id. Used everywhere bytes are read, written or removed.
+
+#### `kMaxNameSize`, `kMaxFolderSize`, `kMaxFolderPart`, `kMaxFolderDepth`
+Limits of names and folder paths: name up to 255 bytes, folder path up to 512 bytes, one folder part up to 100 bytes, at most 16 levels. Used by `valid_name` and `clean_folder`.
+
+#### `kMaxReadSize`
+1 MiB. The most `read_bytes` will read into memory at once (for server code such as plugins).
+
+#### `kMaxUrlSeconds`, `kDefaultUrlSeconds`
+Longest life of a signed link (7 days) and the default (1 hour). Used by `sign_url` and by `url_json` in routes.cpp.
+
+#### `struct Settings`
+What a game's storage module allows. Fields: `player_uploads` (true: players may upload; false: only the panel), `max_file_size` (default 10,000,000 bytes), `default_access` (`"private"`), `max_files_per_player` (100), `file_road` (`"auto"`: where the bytes travel). The plan has the last word on size (see `max_file_size`). Built by `parse_settings`.
+
+#### `struct File`
+One file row: `id`, `game_id`, `owner_id` (empty for a file of the panel or server code), `name`, `content_type`, `size`, `etag`, `access` (`private`, `players` or `public`), `folder` (like `avatars/2026`, empty means the root), `object` (Kura key, never shown), `created_at`, `updated_at` (UTC ISO strings).
+
+#### `struct FilePage`
+A page of a list: `files` and `next`, the id to pass as `after` for the next page (empty at the end).
+
+#### `struct Folder`
+A folder directly under the open one: `name`, `path`, and `files` and `bytes` counted at any depth inside it.
+
+#### `struct NewFile`
+What an upload asks to become: `id`, `game_id`, `owner_id`, `name`, `content_type`, `access`, `folder`, `object`, and `replace` (true when the id already exists and only its bytes change).
+
+#### `enum class Commit`
+Result of `commit_file`: `Done`, `NotFound` (replace of a file that is gone, or an unexpected error), `StorageFull` (the plan's space is full), `TooManyFiles` (the player is at its file limit).
+
+#### Declared functions
+`open`, `store`, `disk_full`, `has_room`, `Reservation` plus `reserve`, `known_access`, `valid_name`, `clean_folder`, `valid_content_type`, `parse_settings`, `known_file_road`, `file_road`, `max_file_size`, `find_file`, `list_files`, `list_folders`, `make_folder`, `move_folder`, `delete_folder`, `begin_file`, `commit_file`, `update_file`, `delete_file`, `sign_url`, `signature_valid`, `read_bytes`, `put_object`, `get_object`, `object_size`, `sweep`, `file_json`, `folder_json`. Each is explained under `storage.cpp` below.
+
+### `include/ansekai/storage/routes.hpp` — public interface of the HTTP side
+
+Includes the router, the stream types and `players.hpp`.
+
+#### `add_routes(http::Router &router)`
+Registers all `/api/storage/...` routes (game clients) and `/api/game/storage...` routes (panel). Called once from `main.cpp`.
+
+#### `open_tunnel(head, peer, secure, context, body_size)`
+Opens an upload or download from a JSON head instead of an HTTP head. The head is JSON: `{"method":"upload","key","token","size","name","access","folder","id","contentType"}` or `{"method":"download","key","token","id","offset","length"}`. It runs on the thread pool. `body_size` is set to the number of bytes of an upload. A returned `Response` (the error side of the `std::expected`) means "no". Called through function pointers handed to the WebSocket and WebTransport servers in `main.cpp`.
+
+#### `file_road(const players::GameAccess &)`
+Where the bytes of files of a game client go, from the module settings and the connection mode.
+
+#### `client_call(access, method, params, token)`
+Runs one JSON call of a game client. A public file answers without a player.
+
+#### `server_call(access, method, params)`
+Runs one JSON call of a plugin (called from `plugins/vm.cpp`; `client_call` is also called from `players/routes.cpp` for the non-HTTP connections). It stands on the side of the server, so it reaches every file of its game.
+
+### `src/storage/storage.cpp` — the logic: store, reservations, validation, queries, links, sweep
+
+#### Constants of the file
+- `kMinFileSize` = 1000: smallest `maxFileSize` setting that `parse_settings` accepts.
+- `kMaxFilesPerPlayer` = 10000: biggest `maxFilesPerPlayer` setting it accepts.
+- `kSweepBatch` = 200: rows removed per sweep.
+- `kCompactEvery` = 120: compaction every 120th sweep (the ticker in `main.cpp` runs the sweep every `kTickPeriod` = 5 seconds, so a compaction about every 10 minutes).
+- `kCompactBelow` = 0.5: a Kura segment with less than half live bytes is rewritten.
+- `kMaxContentTypeSize` = 127.
+- `kMaxReserve` = 512 MiB, `kReserveShare` = 20: the space uploads leave free (the smaller of 512 MiB and a twentieth of the disk), because the Kura log and a compaction need it.
+- Macro `ANSEKAI_FILE_COLUMNS`: the list of columns every file query selects, in the order `file_from` expects. `owner_id` becomes empty text when NULL, and the two timestamps are formatted as UTC `YYYY-MM-DDTHH:MM:SSZ`.
+
+#### Private state: `opened_store`, `opened_path`
+The Kura store and its path, set by `open`. Global to the process.
+
+#### `file_from(const Row &)` (private)
+Turns a database row (12 columns in the order of `ANSEKAI_FILE_COLUMNS`) into a `File`. Uses `std::stoll` for size. It dereferences every column, so a NULL column would be a bug (the macro removes NULL from `owner_id`).
+
+#### `signature_of(database, file, expires)` (private)
+HMAC-SHA256 hex of `id.expires.etag.access`, keyed by the game's token secret (`players::token_settings(...).keys.secret`). Because the etag and the access are inside, **new bytes or a changed access kill every link made before**. Called by `sign_url` and `signature_valid`.
+
+#### `unix_now()` (private)
+Current time in seconds since the epoch.
+
+#### `open(path)`
+Opens the Kura store on a private Tsunagi loop (64 entries), waiting for the async result with `wait_for`. If the bucket `files` is missing it creates it. Throws `std::runtime_error` if the store or bucket fails. Runs before the server starts (`main.cpp`, path from `config.storage_path` or `<source>/storage`). Stores the store and path in the globals.
+
+#### `disk_full()`
+True when `has_room(0)` is false, meaning the disk is under its reserve. `write_failure` in routes.cpp uses it to decide between "storage_failed" and "disk_full".
+
+#### Reservation state: `reserved_mutex`, `reserved_total`, `reserved_of`
+A mutex, the total of reserved bytes, and a map account id to reserved bytes. They count uploads on their way.
+
+#### `Reservation::~Reservation()`
+Gives the reserved room back, under the mutex: subtracts `bytes` from the total (never below zero) and from the account entry, erasing the entry at zero. The `Upload` exchange holds the reservation by `shared_ptr`, so the room is freed when the upload object dies, however it ends.
+
+#### `reserve(bytes, account, account_used, account_limit, refusal)`
+Holds room for an upload. Under the mutex it checks two things. First `has_room(reserved_total + bytes)`: if not, `refusal = "disk_full"`. Then `account_used + reserved_of_account + bytes > account_limit`: if so, `refusal = "storage_full"`. Both return `nullptr`. Otherwise it adds to the totals and returns a `Reservation`. Why it exists: uploads that each fit alone could fill the disk together. Called only by `open_upload`.
+
+#### `has_room(bytes)`
+Asks `std::filesystem::space` for the store's path. The reserve is `min(512 MiB, capacity/20)`. It returns true if `available >= reserve` and `available - reserve >= bytes`. If the disk cannot be asked (error), it returns true: "the write tells".
+
+#### `store()`
+Returns the open Kura store. Dereferences `opened_store` with no check, so it must only be called after `open`.
+
+#### `known_access(access)`
+True for `private`, `players`, `public`.
+
+#### `valid_name(name)`
+A name must be 1 to 255 bytes with no control characters (below 0x20), no 0x7f, no `"` and no backslash. It goes into headers and the panel, so these characters could break them. The name is only shown; the id finds the file.
+
+#### `clean_folder(folder)`
+Strips slashes at both ends, then checks: total size at most 512; every part non-empty, at most 100 bytes, not `.` or `..`, no leading or trailing space, no control characters or backslash; depth at most 16. Returns the cleaned path, or `nullopt` when it cannot be used. Empty input gives an empty string (the root), which is valid. Example: `"/avatars/2026/"` becomes `"avatars/2026"`; `"a/../b"` gives `nullopt`.
+
+#### `valid_content_type(type)`
+Needs a slash that is not first or last, size at most 127, and only letters, digits and `/ + - . ; = _` and space. It goes back out as a header, so only header-safe letters are allowed.
+
+#### `parse_settings(text)`
+Parses the module's settings JSON with no throw. A non-object gives defaults. Keys: `playerUploads` (bool), `maxFileSize` (integer, at least 1000), `defaultAccess` (a known access), `fileRoad` (a known road), `maxFilesPerPlayer` (integer 1 to 10000). Bad values fall back to the defaults.
+
+#### `known_file_road(road)`
+True for `auto`, `http`, `websocket`, `webtransport`.
+
+#### `file_road(settings, mode)`
+If the setting is not `auto`, the setting; otherwise the connection mode string of the module (`mode`).
+
+#### `max_file_size(database, game_id, settings)`
+Looks up the plan of the game's owner and returns the smaller of the setting and `find_plan(plan)->max_file_size`. Returns 0 when the game is not found. (It dereferences `find_plan`'s result without checking.)
+
+#### `find_file(database, id)`
+`SELECT` one row of `storage_files` by id. Empty means no such file. Note: it does not check the game; callers compare `game_id`.
+
+#### `list_files(database, game_id, owner_id, folder, after, limit, shared_only)`
+Lists files newest first (`created_at DESC, id DESC`) with keyset paging: `after` is the id of the last file of the previous page, and the query uses `(created_at, id) < (that file's)`. It asks for `limit + 1` rows; the extra row only decides whether `next` is set (`next` is the id of the last file in the page). Filters: `owner_id` (optional), `folder` (optional; exactly that folder, not its children), `shared_only` (leaves out `private` files in SQL, before paging, so the page and cursor tell nothing about private files of others).
+
+#### `list_folders(database, game_id, owner_id, folder, shared_only)`
+Gives the folders right under `folder`, with count and total bytes of everything at any depth inside. It builds a CTE `paths` of the folder column of files plus the rows of `storage_folders` (empty folders; only when no owner is asked, because empty folders belong to nobody). Then it cuts the first path part after the prefix with `split_part`, groups and sorts by lowercased name. Example: files in `a/b` and `a/c/d` listed under `a` give folders `a/b` and `a/c`.
+
+#### `make_folder(database, game_id, path)`
+Inserts into `storage_folders`, ignoring duplicates. Parent folders show up by themselves because `list_folders` cuts paths.
+
+#### `move_folder(database, game_id, from, to)`
+Returns false if `from` or `to` is empty, they are equal, or `to` is inside `from`. In one transaction it rewrites `folder` of all files at or under `from`, copies the empty-folder rows to the new prefix, and deletes the old rows. Returns true. Prefix rewrite uses `substr(folder, length(from)+1)`.
+
+#### `delete_folder(database, game_id, path)`
+Empty path gives 0. In one transaction it deletes every file row at or under the path (`DELETE ... RETURNING`, counted by a CTE) and the empty-folder rows. Returns how many files went. The bytes are not deleted here; see Things that bite.
+
+#### `begin_file(database, file)`
+Picks an id when empty (`gen_random_uuid()`), builds `object = game_id/id/<random>`, where `<random>` is `auth::random_token(8)` (8 random bytes as 16 hex characters), and inserts a `storage_trash` row due in one day. Returns the completed `NewFile`. Why: if the server dies mid-upload, the sweep cleans the bytes later.
+
+#### `commit_file(database, file, size, etag, settings, result)`
+Makes the upload visible in one transaction.
+1. If there is an owner and this is not a replace: lock the player row (`FOR UPDATE`) so two uploads cannot both take the last place, count the player's files, return `TooManyFiles` at the limit.
+2. A replace does `UPDATE storage_files` (name only changes when non-empty, new content type, size, etag, object) restricted to the id and game, and to the owner when there is one. A new file does `INSERT`. No row returned gives `NotFound`.
+3. Asks the account's used space (`storage_bytes + file_bytes`); the database trigger already counted this row. If `usage::saves_fit` says no, returns `StorageFull`.
+4. Deletes the trash row for the new object and commits. Returns `Done`.
+Early returns leave the `Transaction` to roll back when it goes out of scope (it is not committed). The caller then marks the new bytes due.
+
+#### `update_file(database, game_id, id, name, access, folder, result)`
+`UPDATE` with `COALESCE`: only given fields change; `updated_at = now()`. Returns false when no row. Changing access changes the link signature (access is signed).
+
+#### `delete_file(database, game_id, id)`
+Deletes the row. Returns whether a row went. The bytes leave with the next sweep: a database trigger puts the object into `storage_trash` (the trigger `count_storage_files` in `020_storage.sql` inserts the old object into `storage_trash` with `due_at = now()` on a DELETE, or on an UPDATE that changes the object; it also moves the account's `file_bytes` counters).
+
+#### `sign_url(database, file, seconds)`
+Clamps seconds to 1..7 days and returns `/api/storage/file?id=...&expires=...&signature=...`. Anyone with the link can read the file until it expires.
+
+#### `signature_valid(database, file, expires, signature)`
+Parses `expires` strictly (digits only), rejects past times, recomputes the signature, and compares with `CRYPTO_memcmp` (constant time).
+
+#### `read_bytes(file)`
+For server code. Refuses files bigger than 1 MiB. Uses the thread's own loop (`thread_loop()`), gets a reader from Kura and fills a string in a loop. Returns empty on any failure or a short read. Called by `plugins/vm.cpp`.
+
+#### `put_object(object, bytes)`
+Writes bytes into the bucket under a name of the caller's choice (not a file of the module, for example a world file). Prints to stderr on failure; returns whether it worked. A `storage_trash` row with that name removes them later. Called by `worlds/routes.cpp`.
+
+#### `get_object(object, max_size, range)`
+Reads such bytes, or a byte range `(offset, length)`. Empty when missing, when `remaining()` is above `max_size`, or when the disk fails. Called by `worlds/shapes.cpp`, `worlds/routes.cpp`, `rooms/network.cpp`.
+
+#### `object_size(object)`
+Size by Kura `head`, empty when missing. Called by `rooms/network.cpp`.
+
+#### `sweep(database)`
+Runs on the ticker. If the store is not open it returns. It takes up to 200 trash rows with `due_at <= now()`, oldest first, removes each object from Kura, then deletes the row. A `NotFound` from Kura counts as removed ("bytes that never arrived are just as gone"). Another error prints and stops the loop (the row stays for the next try). Every 120th call it also compacts the store (`kCompactBelow` = 0.5); a `Busy` result is ignored, other errors are printed.
+
+#### `file_json(file)` and `folder_json(folder)`
+JSON as the SDK sees it. File keys: `id`, `name`, `contentType`, `size`, `etag`, `access`, `folder`, `ownerId` (null when no owner), `createdAt`, `updatedAt`. Folder keys: `name`, `path`, `files`, `bytes`. The Kura object name is never included.
+
+### `src/storage/routes.cpp` — the HTTP side
+
+#### File constants
+`kReadPiece` = 256 KiB (bytes per read to the socket), `kDefaultPageSize` = 50, `kMaxPageSize` = 100, `kMaxSettingFileSize` = 5,000,000,000 (biggest `maxFileSize` the panel will save).
+
+#### `write_failure(error)` (private)
+Maps a Kura write error to a response: `TooLarge` gives 413 `file_too_large`; else if `disk_full()` 507 `disk_full`; else 500 `storage_failed`.
+
+#### `named(response, access)` (private)
+Adds header `X-Ansekai-Files` (where this game wants file bytes to go, from `file_road(access)`) and runs `players::name_protocol`. Every answer to a game client goes through it.
+
+#### `struct Range` (private)
+`offset` and `length` of a byte range.
+
+#### `is_uuid(text)` (private)
+36 characters, dashes at 8, 13, 18, 23, hex elsewhere. Guards every id before it reaches SQL (`::uuid` casts would throw otherwise).
+
+#### `text_field(body, name)` and `optional_text(body, name)` (private)
+Read a string field of a JSON object: the first gives an empty string when missing or not a string; the second gives `nullopt`.
+
+#### `page_size(body)` (private)
+Reads `limit`, clamped to 1..100; default 50 when missing or not an integer.
+
+#### `readable(file, player)` (private)
+True when the file is `public`, or there is a player and the file is `players` or owned by that player. A private file of someone else looks the same as a file that is not there.
+
+#### `session_of(game_id, token, player)` (private)
+Empty token: no player, no error. Otherwise `players::session_player` gives `Missing` (401 `not_signed_in`), `Expired` (401 `token_expired`) or `Active` (fills `player`). Returns a response only on failure.
+
+#### `page_json(page, shown, folders)` (private)
+Builds `{files, folders, next}`; each file passes through the `shown` filter (used to hide files the caller cannot read).
+
+#### `folder_param(params, folder)` (private)
+No `folder` key or null: returns true and leaves `folder` empty (meaning "every folder"). A string is cleaned by `clean_folder`; a non-string or invalid path returns false. An empty string means the root.
+
+#### `url_json(file, params)` (private)
+Reads `expiresIn` (seconds, default one hour); outside 1..7 days gives 400 `invalid_expiry`. Returns `{url}` from `sign_url`.
+
+#### `update_json(game_id, file, params)` (private)
+Reads optional `name`, `access`, `folder`; validates each (400 `invalid_folder`, `invalid_file_name`, `invalid_access`); calls `update_file`; 404 `file_not_found` if gone; returns `{file}`. Shared by clients, plugins and the panel.
+
+#### `file_of(game_id, params)` (private)
+Reads `id`, checks it is a UUID, finds the file and returns it only if it belongs to the game. Authorization (who may do what) is decided before by the caller.
+
+#### `http_call(request, method)` (private)
+Handler of the five JSON routes. Needs a JSON body that is an object (400 `invalid_request`). `players::request_access(request, "storage")` finds the game by key (401 `invalid_key`), then `check_gate` (stopped game, limits, addresses). Calls `client_call` and wraps with `named`.
+
+#### `parse_range(header, size, invalid)` (private)
+Parses one `Range: bytes=...` header. Several ranges or a bad form give `nullopt` (the whole file is sent). Forms: `first-last`, `first-` (to the end), `-N` (the last N bytes). The last is clamped to the size. If the start is at or past the size, or the suffix form is used on an empty file, `invalid` is set (the caller answers 416). Example: `bytes=0-99` on a 1000 byte file gives offset 0 length 100.
+
+#### `url_encode(text)` (private)
+Percent-encodes everything except letters, digits and `-._~`. Used to build the fake query in `open_tunnel`.
+
+#### `shown_inline(content_type)` (private)
+Decides inline versus attachment. Strips parameters after `;`, trims, lowercases. Inline only for `audio/*`, `video/*`, and a fixed list (png, jpeg, gif, webp, avif, bmp, x-icon, vnd.microsoft.icon, text/plain, application/json). HTML and SVG are never inline, because opened on the site they would run script with the opener's session.
+
+#### `disposition(name, content_type)` (private)
+Builds `Content-Disposition`: `inline` or `attachment`, an ASCII `filename` (non-ASCII bytes become `_`) and RFC 5987 `filename*=UTF-8''...`.
+
+#### `class Upload : Exchange` (private)
+Takes the body of an upload into Kura. Members: context, `NewFile`, `Settings`, `metered_`, a Kura `ObjectWriter`, `holding_` (bytes kept alive until Kura's callback), `failure_`, and the `Reservation`.
+- `write(bytes, done)`: opens `cpu::Scope` for the game (CPU accounting); if already failed or the writer cannot start, `done(false)`. Otherwise keeps the bytes and writes; on error stores a `write_failure` response.
+- `finish(answer)`: if failed, answers with the stored failure. Else finishes the writer; on success it submits `commit` to the thread pool (`context_.blocking.submit`), and posts the answer back on the loop. If the pool is busy it answers `busy_response` (the trash row will clean up later).
+- `start()` (private): lazily creates the Kura writer with the content type; stores a failure if it cannot.
+- `commit(size, etag)` (private, thread pool): calls `commit_file` in try/catch (an exception counts as `NotFound`). On `Done`: if metered, `usage::meter().add_files(game, 0, size)`; answers 200 for a replace or 201 for a new file with `{file}`. Otherwise sets the new object's trash row due now (best effort) and answers 403 `storage_full`, 403 `too_many_files`, or 404 `file_not_found`.
+
+#### `class Download : Exchange` (private)
+Reads a file out of Kura in pieces. A Kura reader keeps its bytes even if the file is replaced meanwhile.
+- `finish(answer)`: opens a Kura reader (with the range if any); 404 `file_not_found` when Kura says NotFound, else 500 `storage_failed`. Builds the response: status 206 with a range else 200, the content type, length, and headers `ETag`, `Accept-Ranges: bytes`, `Cache-Control` (public one hour for public files, private max-age 0 else), `Content-Disposition`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Referrer-Policy: no-referrer`, and `Content-Range` for ranges.
+- `read(piece)`: reads up to 256 KiB; end or error sends an empty piece; when metered it adds the byte count to the game's file traffic (`add_files(game, bytes, 0)`).
+
+#### `struct Caller` (private)
+Who sends an upload or download: `game_id`, `settings`, `player` (signed-in player of a client), `panel` (true for the panel), `metered` (only game clients cost money), `access` (of a client).
+
+#### `class Hinted : Exchange` and `hinted(exchange, access)` (private)
+A wrapper that forwards to an inner exchange and runs the final response through `named`, so uploads and downloads also carry the `X-Ansekai-Files` header. `hinted` wraps only when there is an access (a game client); the panel is not wrapped.
+
+#### `caller_of(request, panel_game)` (private)
+Decides who calls. If there is an `X-Ansekai-Key` header or a `key` query value: `players::find_access` (401 `invalid_key`), `check_gate` with an empty mode (HTTP stays open for the bytes whatever the module wants), parse settings, and the session of the token (a player, optional). Else the panel: `auth::request_user` (401), on a node the ticket of the main must name this game (404 `game_not_found`), `games::find_game` (404), and if the game's home is another server the main answers 421 `wrong_home` with the home URL. Panel callers have `panel = true`, `metered = false`.
+
+#### `open_upload(request, body_size, context)` (private)
+The long gate before an upload, in order: caller; folder; content type default `application/octet-stream`; a client needs a player (401) and `player_uploads` (403 `uploads_disabled`); the panel may name a `playerId` (must exist in the game, else 404 `player_not_found`); content type valid; `id` query means replace (the file must be in this game, and a client must own it, else 404; the owner stays the old owner, and a client keeps itself); default access from settings; name valid unless a replace without a name; access known; `body_size` at most `max_file_size`; then the reservation (disk full gives 507, else 403 `storage_full`) using the account's used space minus the old size on a replace. At last `begin_file` and the `Upload`. All refusals go through `players::client_cors`.
+
+#### `open_download(request, size, context)` (private)
+Finds the file by `id` (404). If a `signature` is given and valid, the link is enough (an img tag cannot send headers); then it still loads the game access and runs `check_gate`, because a link must not skip a stopped game, overage limit or the address rules (404 when the game access is gone). A signature that is present but invalid gives 403 `link_expired`. With no signature: `caller_of`, the file must belong to the game and be `readable` for a client (panel sees all). Then `If-None-Match` equal to the etag gives 304. Then `parse_range` (416 with `Content-Range: bytes */size` when invalid). Returns a `Download`.
+
+#### `panel_game(request, game_id)` (private)
+Panel user plus a UUID game id, then `games::find_game` for that user.
+
+#### `panel_list(request)` (private)
+`GET /api/game/storage?id=&playerId=&after=&folder=`. Validates, lists a page (50), folders only on the first page, and adds the whole game's `count` and `bytes`. Returns `{files, folders, folder, next, count, bytes}`.
+
+#### `panel_change(request, run)` (private)
+Common frame of panel calls on one file: JSON body, game by `gameId`, file by `fileId`, then runs the lambda.
+
+#### `folder_call(request, run)` (private)
+Common frame of panel folder calls: JSON body, game by `gameId`, then runs the lambda with the game id and body.
+
+#### `change_settings(request)` (private)
+`POST /api/game/storage/settings`. Needs `playerUploads` (bool), `maxFileSize` (1000 to 5,000,000,000), `maxFilesPerPlayer` (1 to 10000), `defaultAccess`, optional `fileRoad` (default `auto`); else 400 `invalid_settings`. Saves with `games::set_module_settings(..., "storage", ...)`; 404 when the game is not the user's.
+
+#### `storage::client_call(access, method, params, token)`
+`storage.list`: needs a signed-in player (401). `playerId` lists another player; then `shared_only` is true (private files and their folders hidden). Default owner is the caller. Returns files and, on the first page with a folder given, folders. Other methods (`info`, `url`, `update`, `delete`): `id` must be a UUID (400 `invalid_file`); the file must exist in the game and be `readable` (else 404). `info` and `url` stop there. `update` and `delete` need the player to be the owner (403 `not_your_file`). Unknown method gives 404 `unknown_method`.
+
+#### `storage::server_call(access, method, params)`
+Like `client_call` with no player rules: `storage.list` can filter by any `playerId`, shows everything (private too); the other methods find the file in the game and run `info`, `url`, `update` or `delete`.
+
+#### `storage::open_tunnel(head, peer, secure, context, body_size)`
+Parses the JSON head (400 `bad_request`). Header injection guard: `key`, `token`, `contentType` must not contain CR or LF. For `upload`: `size` is required (unsigned number, else 400 `invalid_size`); copies `name` (always), `access`, `folder`, `id` (when not empty) into a query string; sets `body_size`; builds a fake `POST /api/storage/upload` head with `Content-Length` and `Content-Type`. For `download`: query `id`; `GET /api/storage/file`; `offset` and `length` become a `Range` header. Unknown method gives 400 `unknown_method`. Adds `Host: tunnel`, `X-Ansekai-Key` and `Authorization: Bearer`. It parses it with `http::parse_head`, sets `peer` and `secure`, runs `site::gate` (so the same gate applies), then calls `open_upload` or `open_download`. This way one set of checks serves every transport.
+
+#### `storage::add_routes(router)`
+Registers:
+- `POST /api/storage/info`, `/list`, `/url`, `/update`, `/delete` via `players::add_client_route` calling `http_call`.
+- `POST /api/storage/upload` and `GET /api/storage/file` as stream routes, plus CORS preflight for both.
+- Panel (all `RouteMode::Blocking`): `GET /api/game/storage`, `POST /api/game/storage/settings`, `/update`, `/delete`, `/folder` (make; 201 `{path}`; the path must not be empty), `/folder/move` (answers `{path}` of the target; 400 `invalid_folder` on a bad path or a move into itself), `/folder/delete` (returns `{files}` count), `/url`.
+
+#### `storage::file_road(access)`
+`file_road(parse_settings(access.settings), access.mode)`.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+|---|---|---|
+| `kBucket` | `files` | the one Kura bucket |
+| `kMaxNameSize` | 255 | longest file name |
+| `kMaxFolderSize` | 512 | longest folder path |
+| `kMaxFolderPart` | 100 | longest folder part |
+| `kMaxFolderDepth` | 16 | deepest folder |
+| `kMaxReadSize` | 1 MiB | most `read_bytes` reads |
+| `kMaxUrlSeconds` | 604800 (7 days) | longest signed link |
+| `kDefaultUrlSeconds` | 3600 | default signed link |
+| `kMinFileSize` | 1000 | smallest `maxFileSize` setting |
+| `kMaxFilesPerPlayer` | 10000 | biggest `maxFilesPerPlayer` setting |
+| `kSweepBatch` | 200 | trash rows per sweep |
+| `kCompactEvery` | 120 | sweeps between compactions |
+| `kCompactBelow` | 0.5 | segment rewritten below this live share |
+| `kMaxContentTypeSize` | 127 | longest content type |
+| `kMaxReserve` / `kReserveShare` | 512 MiB / 20 | free space kept: min(512 MiB, disk/20) |
+| `kReadPiece` | 256 KiB | download read size |
+| `kDefaultPageSize` / `kMaxPageSize` | 50 / 100 | list page sizes |
+| `kMaxSettingFileSize` | 5,000,000,000 | biggest `maxFileSize` the panel saves |
+| `Settings.player_uploads` | true | players may upload |
+| `Settings.max_file_size` | 10,000,000 | per-file limit (also capped by plan) |
+| `Settings.default_access` | `private` | access of a file with none given |
+| `Settings.max_files_per_player` | 100 | per-player file count |
+| `Settings.file_road` | `auto` | `auto`, `http`, `websocket`, `webtransport` |
+| trash delay (in `begin_file`) | 1 day | when abandoned bytes are swept |
+
+Access levels: `private` (owner and the panel), `players` (any signed-in player of the game), `public` (anyone).
+
+## Things that bite
+
+- **Bytes first, row second.** `commit_file` is the only place a file becomes visible. If you add a path that writes bytes, you must also add a `storage_trash` row first and remove it on commit.
+- **Failed commits must mark the object due.** `Upload::commit` sets `due_at = now()` on failure. Without it, the bytes would live a day.
+- **Never call `store()` before `open`.** It dereferences a null pointer. `sweep` checks; `store()` does not.
+- **Reservation lifetime.** The room is returned in the destructor of `Reservation`, held by the `Upload`. If you copy the bytes count elsewhere, do not double release.
+- **Locks.** `reserved_mutex` is held during `has_room` (a filesystem call); keep it short. `commit_file` locks the player row (`FOR UPDATE`); keep the order players row, then files, to avoid deadlocks. The transaction is not committed on early returns, it relies on rollback in the destructor.
+- **Threads.** The `Upload::commit` and all database work run on the thread pool with `db::thread_connection()`; Kura calls run on the loop. `read_bytes`, `put_object`, `get_object`, `sweep` use `thread_loop()` and block on `wait_for`, so they must not run on the network loop.
+- **Links carry the etag and access.** Replacing bytes or changing access invalidates old links on purpose.
+- **A signed link still passes the gate.** It does not skip stopped games, limits or address rules.
+- **Metering.** Only game clients are metered (`metered`); the panel is free. Download bytes are added per piece; upload bytes on commit.
+- **UUID check before SQL.** Every id from a client goes through `is_uuid`. Skip it and a bad id throws in a `::uuid` cast.
+- **Replace keeps the owner.** A client can only replace its own file; the panel can replace any file of the game.
+- **Folders are just text.** A file's folder is a column; `storage_folders` only holds empty folders. Moving a folder rewrites prefixes with `substr`.
+- **Inline types are a security list.** Adding HTML or SVG to `shown_inline` would let uploaded script run on the site origin. `Content-Security-Policy: sandbox` is a second guard.
+- **Tunnel newline guard.** `open_tunnel` builds raw header text from JSON. The CR/LF check on `key`, `token`, `contentType` stops header injection; other values go through `url_encode`.
+- **Migration names.** The tables come from `020_storage.sql` and `021_storage_folders.sql`; migrations are append-only, never edit them.
+
+## How to change it
+
+1. **Add a new JSON call (e.g. `storage.copy`).** In `routes.cpp`, add the method name to the check in `client_call` and handle it (after the ownership checks), then add a branch in `server_call`; register the route with `add("/api/storage/copy", "storage.copy")` in `add_routes`. If the logic needs SQL, add a function to `storage.hpp` and `storage.cpp`. Write the CHANGELOG line.
+2. **Add a new file field (e.g. a description).** Add a column in a NEW migration (never edit `020`), add it to `File`, to `ANSEKAI_FILE_COLUMNS` and to `file_from` (same order), to the `INSERT` and `UPDATE` in `commit_file` and `update_file`, to `file_json`, and parse it in `open_upload` and `update_json`.
+3. **Add a new setting.** Add the field to `Settings`, read it in `parse_settings` with a range check, check and save it in `change_settings`, and use it where needed. Panel UI and SDKs read the JSON key.
+4. **Add a new access level.** Change `known_access`, `readable`, the SQL in `list_files` and `list_folders` (the `access <> 'private'` filters), and think about the signature (access is signed).
+5. **Allow a new inline type.** Add it to the `kShown` array in `shown_inline` (and change the array size). Only types that cannot run script.
+6. **Add a new transport field to the tunnel.** Add the key in the `open_tunnel` loop that copies query fields; make sure `open_upload` reads it with `request.query_value`.

@@ -1,0 +1,469 @@
+# Ansekai tehdit modeli
+
+English version: [THREAT_MODEL.md](THREAT_MODEL.md). Bir güvenlik sorununu özel olarak bildirin, bkz. [SECURITY.md](SECURITY.md).
+
+Bu dosya Ansekai'nin neyi koruduğunu, kimin saldırabileceğini, kodun buna karşı ne yaptığını anlatır. Planlardan değil, `backend/src`, `deploy/` ve `guide/en/` altındaki rehberlerdeki koddan yazılmıştır. Bir önlem burada dosya yoluyla anılmıyorsa, var olduğu iddia edilmez.
+
+Yöntem: her alan için STRIDE. S = kimlik sahteciliği, T = kurcalama, R = inkâr, I = bilgi sızması, D = hizmet engelleme, E = yetki yükseltme.
+
+Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bilet imzalama anahtarı). **Node** diğer her sunucudur. İkisi de **üyedir** (member). **Home** bir oyunun ömür boyu yaşadığı üyedir. **Oda** (room) canlı bir maçtır. **Plugin** oyun sahibinin Luau betiğidir. **Link** doğrudan şifreli oyun bağlantısıdır (Self paketi). **World** yüklenmiş bir fizik sahnesidir.
+
+İçindekiler:
+1. Güven sınırları ve varlıklar
+2. Main sunucu
+3. Node sunucular (roller, imzalı node çağrıları, gossip)
+4. Admin paneli
+5. Oyuncuya dönük yüzey ve route tablosu
+6. Luau ve Kumi plugin sandbox'ı
+7. Odalar, sync ve world hile koruması
+8. Depolama, Kura ve cache
+9. Faturalama ve Paddle
+10. OAuth ve MCP
+11. Deploy, sürüm imzalama ve kök anahtar
+
+---
+
+## 1. Güven sınırları ve varlıklar
+
+### Aktörler
+
+| Aktör | Güvenilen konu | Güvenilmeyen konu |
+|---|---|---|
+| Kök anahtar sahibi (sahip, sunucu dışı) | her sunucunun kuracağı şey | yok |
+| Main sunucu süreci | ana veritabanı, bilet imzalama anahtarı, ağ anahtarı | yok |
+| Admin (`is_admin`) | site ayarları, kullanıcılar, ödemeler, ağ | panelin ötesinde sahiplerin oyun verisi |
+| Oyun sahibi (giriş yapmış panel kullanıcısı) | kendi oyunları, kodu, ayarları | başka sahiplerin oyunları (404 döner) |
+| Node sunucu | üzerine yerleşen oyunlar, sahiplerin hesap kopyası | main'in sırları, başka node'ların oyunları |
+| Oyun istemcisi / oyuncu | kendi oturumu, kendi verisi, oyun anahtarının açık route'ları | geri kalan her şey; her gövde, başlık ve token düşmandır |
+| Sahibin Luau kodu | sandbox API'sinin verdiği | işletim sistemi, başka oyunlar, API dışında veritabanı |
+| İnternetteki herkes | açık route'lar | geri kalan her şey |
+
+### Güven sınırları
+
+```
+ internet ---> Caddy / panel (Next.js, kullanıcı ansekai-web) ---> ansekai sunucusu (kullanıcı ansekai)
+   oyuncular: HTTPS, WebSocket, WebTransport, Self paketleri (TCP/UDP)
+   üyeler:    gossip (UDP), peer TCP, QUIC (ansekai-peer), biletli HTTPS
+   root:      release.sh / ansekai-release (root) <-- /var/lib/ansekai dosyaları --> sunucu
+   sahibin bilgisayarı: root.key (hiçbir sunucuda yok)
+```
+
+1. İnternet - sunucu: route düzeyinde bir kontrol geçene kadar her istek düşmandır.
+2. Frontend - sunucu: `X-Ansekai-Frontend` sırrı, bir loopback isteğinin gerçekten panelden veya Caddy'den gelip gelmediğine karar verir (`backend/src/http`, `site::is_local`).
+3. Sunucu - root: sunucu kullanıcısı `take.json` ve `status.json` yazar; root kodu `/var/lib/ansekai` içindeki her dosyaya güvenmez (`deploy/ARCHITECTURE.md` bölüm 6).
+4. Üye - üye: imzalı biletler, imzalı gossip, imzalı peer hello. Bir üyeye adresi yüzünden güvenilmez.
+5. Plugin - host: limitli Luau sandbox (bölüm 6).
+6. Home - oda sunucusu: uzak bir oda sunucusuna home'un kısıtladığı kadar güvenilir (bölüm 7).
+
+### Varlıklar
+
+| Varlık | Nerede | Neden önemli |
+|---|---|---|
+| Kök anahtar (`root.key`, parola) | yalnız sahibin bilgisayarında | sürüm anahtarları listesini imzalar; onu tutan her sunucuya kod gönderebilir |
+| Sürüm anahtarı | main, `/etc/ansekai/release.key` | manifestleri imzalar |
+| Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members` (main), AES-256-GCM ile kilitli | üye çağrısı, katılım, sürüm indirme sahteciliği |
+| Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar; veritabanıyla birlikte yedekle |
+| Ağ anahtarı (`ansekai-net:...`) | `site_settings`, env | ağa katılmak, sürüm indirmek |
+| Ana veritabanı (PostgreSQL) | main | hesaplar, oyunlar, oyuncular, fatura durumu |
+| Oyun API anahtarı | tasarım gereği açık | oyunu seçer; hiçbir şeyi kanıtlamaz |
+| Oyun token sırrı | oyun başına, veritabanı | oyuncu tokenlarını, depolama linklerini, realtime imleçlerini imzalar |
+| Oyuncu parolaları ve oturumları | veritabanı (Argon2id özetleri, token'ın SHA-256'sı) | hesap ele geçirme |
+| Paddle API anahtarı ve webhook sırrı | env dosyası | ödemeler |
+| Telegram token'ı | `site_settings.alerts` (`site/ARCHITECTURE.md`) | uyarı kanalı |
+| Oyuncu dosyaları ve bulut kayıtları | Kura (`config.storage_path`) ve PostgreSQL | oyuncu gizliliği |
+| Oda ve link erişilebilirliği | tüm sunucular | ürünün kendisi |
+
+---
+
+## 2. Main sunucu
+
+Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ anahtarını verir.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Panelden veya "yerel"den geliyormuş gibi sahte istek (setup, `/metrics`) | `http::from_frontend` loopback ve sabit zamanlı sır eşleşmesi ister, `backend/src/http`; `site::is_local`, `backend/src/site/site.cpp` |
+| S | Çalınmış tarayıcı oturumu | çerezler yalnız token'ın SHA-256'sını saklar; `SameSite`; hassas adımlarda parola yeniden sorulur; parola veya e-posta değişimi diğer oturumları ve OAuth tokenlarını bitirir (`backend/src/auth/ARCHITECTURE.md`) |
+| T | Siteler arası form gönderimi | her POST JSON içerik tipi ister; oturum çerezli ve yabancı `Origin`'li değiştiren metot 403 alır (`site::gate`) |
+| R | Kim ne yaptı | admin ve oyun olayları log ve uyarılara gider (`backend/src/logs`, `site/alerts.cpp`) |
+| I | Hesap sorgulama (enumeration) | alınmış ve boş e-posta için aynı cevap; olmayan hesap için sahte Argon2 kontrolü (`waste_password_check`) |
+| I | Veritabanındaki sırlar | ağ sırrı, bilet ve üye özel anahtarları, üye sırrı ve uyarı token'ları `site_settings` içinde bir dosyadaki anahtarla AES-256-GCM ile kilitlidir (`site/secrets.cpp`, `secret_key_path`), bu yüzden tek başına veritabanı kopyası hiçbirini göstermez; cevaplar sırlar için boolean gösterir; herkese açık ayarlar sır taşımaz (`site/ARCHITECTURE.md`) |
+| D | Giriş kaba kuvveti | posta kodu başına 5 deneme; e-posta ve amaç başına 15 dakikada 5 kod; giriş sınırlayıcı adres başına 10, toplam 50 / 15 dk; ikinci adım bilet başına 5 deneme, 15 dakikada 10 hata (`auth/ARCHITECTURE.md`) |
+| D | Site route'larına istek seli | IP başına `site_limit` 3000/dk ve `kAuthPaths` üzerinde daha sıkı `auth_limit` 30/dk (`site/site.cpp` `limited`); her sunucuda adres başına nft guard (`deploy/guard/guard.nft.template`) |
+| D | Argon2 CPU/bellek tüketimi | 64 MiB, 3 tur, slot havuzu `clamp(çekirdek/2,1,4)`, oyunlar arası adil pay, slot için 1 sn bekleme (`auth/crypto.cpp`) |
+| E | Yasaklı veya askıdaki kullanıcı erişimi korur | banlı için `session_user` boş döner; `refuse_held` askıdaki hesabın değişikliklerini engeller |
+| E | SQL enjeksiyonu | tüm SQL parametre kullanır; tek metin yapıştırma (`auth/second_factor.cpp` içinde `secret_column`) sabit kalmalı |
+| E | Sahte Google girişi | panel girişi Google'dan TLS ile doğrudan alınan id token'ın iddialarını kullanır (`auth/ARCHITECTURE.md`) |
+
+---
+
+## 3. Node sunucular
+
+### Roller
+
+- **Main**: panel, admin, hesap veritabanı, bilet imzalama, sürümler.
+- **Node**: oyunları barındırır (oyunun **home**'u ömür boyu sabittir), sahibin hesap kopyası vardır, site yoktur. Node; oyun route'u, ağ route'u, biletli panel çağrısı veya `/api/site` olmayan her şeye 404 verir (`site::gate`).
+- **Home**: oyunun verisinin ve plugin'lerinin çalıştığı üye. Main, uzak bir oyun için panel çağrılarını 60 sn'lik biletle iletir (`network/homes.cpp`). Yanlış üyeye ulaşan istemci 421 `wrong_home` alır.
+
+### İmzalı node çağrıları
+
+- Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
+- Adresinde bilet taşıyabilen tek route `/api/storage/file`'dır (`kFileRoute`).
+- Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok); yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır.
+- Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256 bağlantı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer` ile QUIC, veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
+- Katılım: ağ anahtarı sabit zamanlı karşılaştırılır; ağ, ad ve zaman üzerinde üye sırrıyla HMAC kanıtı (60 sn); main'in imzaladığı sertifika; yeni üye anahtarı eskisiyle imzalanmalı; kaldırılmış adlar sonsuza dek reddedilir (`network_removed`).
+- Adlar gerçek alan adı olmalı (`allowed_address`); `insecure_network` bunu yalnız geliştirici makinelerinde gevşetir.
+
+### Gossip
+
+SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar belleği, 60 sn zaman sapması sınırı ve format 2'de üye anahtarıyla imza var. Bilinmeyen üyeler veya değişen rol/bölge için sertifika gerekir; üyenin kendi build bilgisi yalnız kendisinden kabul edilir; "down" iddiası 30 sn içinde iki suçlayan ister; başkasının ilettiği "alive" üyenin kendi damgasını ister (`network/ARCHITECTURE.md` bölüm 6).
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Sahte node katılır | ağ anahtarı, HMAC kanıtı, main'in bilet açık anahtarına giden sertifika zinciri; katılan her alanı yeniden kontrol eder (`network/network.cpp`) |
+| S | Sahte gossip | MAC + tekrar + imza + sertifika |
+| S | Sahte üye çağrısı | imzalı biletler, Ed25519 arayan imzası |
+| T | Değiştirilmiş node çağrısı | imza bilet metnini kapsar; peer çerçeveleri AEAD |
+| R | Üye bir eylemi inkâr eder | imzalar üyeyi adlandırır |
+| I | Node main sırlarını öğrenir | node yalnız `store_join`'in verdiğini tutar: sertifika, bilet açık anahtarı, üye sırrı, gossip anahtarı, üye listesi |
+| D | Ölü veya yalancı üye | üye başına devre kesici, en fazla 16 uçuşta çağrı, cevapsızlıktan sonra 10 sn "dinlenme" (`homes.cpp`); `down` 2 suçlayan ister |
+| D | Yavaş veya takılı katılım | bekleyen oyun oluşturmalar 10 sn'de bir denenir, 2 dakika sonra bırakılır (`sweep_pending`) |
+| E | Çalınmış üye sırrı | hırsız kaldırılana kadar anahtar isteyebilir; `admin_remove` gossip anahtarını ve ağ sırrını döndürür |
+| E | Oda sunucusu home'a yalan söyler | beat'ler son beat'ten bu yana geçen süreyle kısıtlanır, loglar sınırlı, `home_batch` yalnız o oyunun açık odası olan üyelerden, modüller `kModules`'te, okumalar `kReadCalls`'ta |
+
+Diğer: Üye route'ları kendilerini gizlemek için asla 403, hep 404 döner. `POST /api/network/release/take` `from_main(request)` ile korunur.
+
+---
+
+## 4. Admin paneli
+
+Parçalar: gizli yol, admin başlığı, TOTP, kurulum sihirbazı, yalnız yerel kapılar.
+
+- **Kurulum sihirbazı** (`POST /api/setup`, `site/site.cpp`): yalnız `is_local` (loopback ve frontend sırrı) olan istekte ve yalnız `setup_done = false` iken. Yazma `UPDATE ... WHERE setup_done = false RETURNING id` olduğundan yalnız bir kurulum kazanır. Kurulum admin yolunu üretir (`random_token(kAdminPathBytes)`).
+- **Gizli admin yolu**: panel `X-Ansekai-Admin: <yol>` gönderir; `admin_of` bunu saklanan yolla sabit zamanlı karşılaştırır, sonra `is_admin` olan giriş yapmış kullanıcı ister; aksi halde route 404 `not_found` döner (`site::admin_of`). Tüm `/api/admin/*` route'ları buradan geçer.
+- **TOTP**: her admin bir doğrulayıcı uygulaması ve kurtarma kodları kurmak zorundadır (ikinci adımı olmayan admin `admin_of`'tan hiçbir şey alamaz, yalnız kurulum route'ları `admin_before_second_step` kullanır; `auth/second_factor.cpp`, `/api/admin/second-factor/*`). Açıkken giriş ikinci adım bileti döndürür; bilet başına 5 deneme, 15 dakikada 10 hata; TOTP adımı tek kullanımlık (`UPDATE ... WHERE totp_last_step < $2`); kurtarma kodları tek kullanımlık (`used_at IS NULL`). Açma/kapama parolayı yeniden sorar (`check_password`).
+- **Admin girişi posta kodu istemez**, bilerek: bozuk bir posta sunucusu, onu düzeltecek kişiyi dışarıda bırakmasın (`auth/routes.cpp`).
+- **Özel site ve node'lar**: izin verilmeyen her şeye 404 (`site::gate`).
+- **`/metrics`** `is_local` veya env dosyasındaki bearer token ister (`metrics/metrics.cpp` `may_scrape`).
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Admin yolunu tahmin | 64 rastgele bit; sabit zamanlı karşılaştırma; uyumsuzlukta 404; ayrıca giriş ve `is_admin` |
+| S | Çalınmış admin parolası | Argon2id, giriş sınırlayıcı, her admin için zorunlu TOTP ikinci adımı |
+| T | Admin'e siteler arası istek | JSON içerik tipi şart; `Origin` kontrolü; `SameSite` çerezler |
+| E | İkinci admin oluşturma | `create_admin` yalnız kurulumdan erişilir |
+| E | Dışarıdan yerel kurulum | `is_local` loopback ve frontend sırrı ister; başlık ileten proxy bunu taklit edemez (`site::is_local` yorumu) |
+| I | Ayar sızıntısı | sırlar herkese açık ayar JSON'unda yok; `good_webhook` diğer host'lara sunucu taraflı istekleri keser; `web_address`, `github_repo`, `version_api` giden URL'leri sınırlar (https, bilinen host'lar) |
+| D | Çok sayıda admin çağrısı | site ile aynı IP başına sınır |
+| E | Admin kilitleme | yol + giriş dışında yok |
+
+---
+
+## 5. Oyuncuya dönük yüzey
+
+### Kimlik modeli
+
+- **Oyun API anahtarı** (`X-Ansekai-Key` veya `key`) tasarım gereği açıktır (CORS bilerek açık). Yalnız oyunu seçer (`players::request_access`).
+- **Oyuncu token'ı** oyuncuyu kanıtlar. Token tipleri tam kontrol edilir (`alg: none` yok, `CRYPTO_memcmp` ile HMAC, Ed25519, PASETO ön-kodlama); `iss` = `ansekai`, `aud` = oyun id, `exp`. İmzalı token'ın bir oturum satırı da olmalı ve satır birleşimi oyun id'sini içerir (`players/ARCHITECTURE.md`).
+- **Biletler**: oda bileti tek kullanımlık, 60 sn, onu üreten sunucunun belleğinde (`rooms/ARCHITECTURE.md`). Depolama linki, `id.expires.etag.access` metninin oyunun token sırrıyla HMAC-SHA256'sıdır, en fazla 7 gün. World yükleme bileti `world.<user>.<game>.<until>.<hmac>` veya amacı `world_upload` olan üye biletidir.
+- **Linkler** (TCP/UDP üzerinde Self paketi): oturum anahtarı = HKDF(KEM sırrı, tuz = TLS anahtarı); `config.insecure_link` olmadıkça yalnız TLS üzerinden; AEAD etiketi tekrar penceresinden önce kontrol edilir; hatada cevap yok; UDP yükseltmesi 3x kuralı ve problarla sınırlı; 100000 oturum, oyun başına 25000 (`link/ARCHITECTURE.md`).
+- **WebTransport**: TLS 1.3, ALPN `h3`, adrese bağlı Retry tokenları, `kMaxSessions`; oda biletleri `rooms::socket_accept` ile, modül anahtarları `players::socket_accept` ile (`webtransport/ARCHITECTURE.md`).
+
+### Kapı (gate)
+
+Her istemci route'u `request_access` sonra `check_gate` çağırır (`players/routes.cpp` `refused`), şu sırayla: oyun durdurulmuş (403 `game_stopped`), SDK kapalı (403 `sdk_disabled`), motor SDK'sı kapalı (403 `sdk_off`), `auth` ve `data` dışında aşım limiti (403 `overage_limit`), yanlış bağlantı modu (403 `wrong_connection`), sonra `limits`'ten oyun-ve-modül başına IP politikası (`backend/src/limits`).
+
+`src/limits` ayrıntıları: izin ve engel listeleri (CIDR, liste başına en fazla 100), en fazla 10 kural, 7 güne kadar pencere, 30 güne kadar engel süresi, 1.000.000'a kadar istek; IP başına veya genel kapsam; IPv6 /64 başına sayılır; izin/engel listeleri kurallara üstündür; 16 parçada (shard) her biri en fazla 200.000 sayaç, eskiler önce atılır, engelli anahtarlar seli atlatır; rastgele tohum anahtarların tek bir parçaya yöneltilmesini önler (`limits/ARCHITECTURE.md`). Sayaçlar bellekte tutulur. Kurallar oyun ve modül başına oyun sahibi tarafından panelde ayarlanır. Ayrı sabit bir sınır, register ve upgrade'i oyun ve IP başına saatte 100 e-posta cevabıyla korur (`players/routes.cpp` `kEmailChecks`). İş ayrıca havuzla sınırlıdır: link sunucusunda şerit (oyun) başına 64 kuyruklu iş, HTTP'de oyun başına şeritler (`http/ARCHITECTURE.md`).
+
+### Route tablosu
+
+Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu oturumu (`session_player`). **Gate** = yukarıdaki `check_gate`, modülün `limits` politikası dahil. "Panel" = oyunun giriş yapmış sahibi (`panel_game` veya `games::find_game`; sahibi olmayan 404 `game_not_found` alır).
+
+#### Oyuncu route'ları (`players::add_client_route`: CPU kapsamı, açık CORS)
+
+| Route | Kim çağırabilir | Auth kontrolü | Limit |
+|---|---|---|---|
+| `POST /api/players/register` | oyun anahtarı olan herkes | Key, Gate; gövde JSON | Gate; game+IP başına saatte 100 e-posta cevabı; Argon2 slot havuzu |
+| `POST /api/players/login` | aynı | Key, Gate; parola 8-128; bilinmeyen e-postada sahte özet | Gate; Argon2 havuzu |
+| `POST /api/players/guest` | aynı | Key, Gate | Gate; boşta misafirler sahip ayarıyla temizlenir |
+| `POST /api/players/google` | aynı | Key, Gate; `kid`'li RS256, issuer, audience, süre, `email_verified`, token en fazla 4096 | Gate |
+| `POST /api/players/upgrade` | girişli misafir | Key, Gate, bearer token | Gate; saatte 100 e-posta cevabı |
+| `POST /api/players/logout`, `GET /api/players/me` | oyuncu | Key, Token | Gate (token çağrıları) |
+| `POST /api/link/session` | anahtarı olan herkes (TLS) | Key, Gate; insecure_link yoksa `tls_required` | 100000 oturum, oyun başına 25000 |
+| `GET /api/link/webtransport` | herkes | yok (açık bağlantı bilgisi) | site sınırı oyun yollarına uygulanmaz |
+| `GET /api/network/ping` | herkes | yok | guard dışında yok |
+| `GET /api/network/home` | anahtarı olan herkes | yalnız Key araması | guard dışında yok |
+| `POST /api/data/get,list,set,delete,increment` | oyuncu | Key (modül `data`), Token, anahtar başına Access kuralları, anahtar/değer kontrolleri (`valid_key`, `storable`) | Gate; değer sınırları |
+| `POST /api/cache/get,set,delete,increment` | oyuncu | Key (`cache`), Token; paylaşılan anahtarlar salt okunur (403 `read_only_key`) | Gate; 12 KB değer, TTL en fazla 30 gün |
+| `POST /api/realtime/get,list,set,delete,sync` | oyuncu | Key (`realtime`), Token; `Server` yolları yok gibi görünür (404); yazma `Shared` ister; mühürlü imleçler | Gate; boyut 4096; plan depolama (403 `storage_full`) |
+| `POST /api/plugins/call` | oyuncu, açık rpc için herkes | Key (`plugins`), `call_access`, açık olmayan rpc için Token, sonra Gate | Gate; sandbox limitleri (bölüm 6) |
+| `POST /api/storage/info,list,url,update,delete` | oyuncu | Key (`storage`), Token (`session_of`), `readable` / `not_your_file` ile sahiplik | Gate; plan limitleri |
+| `POST /api/storage/upload` (akış) | oyuncu | Key, Token, Gate, `valid_content_type`, plana karşı boyut | plan alanı, disk rezervasyonu, 1 günlük çöp satırı |
+| `GET /api/storage/file` (akış) | imzalı link sahibi, veya key ile token, veya panel | HMAC link (sabit zamanlı, en fazla 7 gün) sonra Gate; aksi halde `readable` | linkler için de Gate |
+| `GET /api/content` | anahtarı olan herkes | Key (`content`), Gate | Gate |
+| `POST /api/rooms/join,current,match,cancel,create,list,regions` | oyuncu | Key (`rooms`), Token (`session_player`), Gate; ayarlıysa `tls_required` | eşleşme 120 sn bekleme; oda limitleri (bölüm 7) |
+| `POST /api/rooms/link` | oda bileti sahibi | tek kullanımlık 60 sn bilet, TLS | bilet ömrü |
+| Link ve WebTransport mesajları | oturum sahibi | AEAD oturum / bilet, sonra `players::link_call` / `socket_message` aynı Gate'i uygular | oturum başına 32 bekleyen, 64 saklı cevap |
+
+#### Panel route aileleri (giriş yapmış sahip; admin route'ları ayrıca gizli yol ister)
+
+| Route ailesi | Kim çağırabilir | Auth kontrolü | Limit |
+|---|---|---|---|
+| `/api/auth/*`, `/api/account/*` | herkes (kayıt, giriş, sıfırlama) / girişli kullanıcı | kod ve parola kontrolleri, `is_json`; Google state çerezi | IP başına `auth_limit` 30/dk; kod ve giriş sınırlayıcıları |
+| `/api/games`, `/api/game`, `/api/game/*` (modüller, limitler, sdk'lar, tokenlar, oyuncular, plugin'ler, loop'lar, odalar, world'ler, data, cache, storage, content, usage, metrics) | oyun sahibi | `request_user` + sahiplik; `refuse_held`; kilitli oyun 423; sahibi olmayan 404 | IP başına `site_limit` 3000/dk |
+| `/api/deploy-keys*` | sahip (yalnız çerez oturumu) | bir anahtar asla anahtar yönetemez | site sınırı |
+| `/api/deploy/whoami` ve 26 `kRoutes` | deploy anahtarı | anahtar özeti, kapsam read/write/publish/delete, oyun id; node'da ve banlı sahip için reddedilir (`auth/deploy_keys.cpp`) | route kapsamı |
+| `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | `kTopupsPerHour` 10 |
+| `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
+| `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404 | site sınırı |
+| `/api/plan-requests` | sahip | giriş | site sınırı |
+| `/api/oauth/*`, `/oauth/*`, `/mcp` | bölüm 10'a bakın | | |
+| `/api/game/ticket`, `/api/regions` | sahip / herkes | giriş ve sahiplik | site sınırı |
+| `/metrics` | yerel panel veya scraper | `is_local` veya bearer token | yok |
+| `/api/health`, `/api/site*`, `/api/docs*` | herkes | yok | `/api/site` site sınırından muaf |
+
+#### Üye route'ları (diğer herkese 404)
+
+| Route | Kim çağırabilir | Auth kontrolü |
+|---|---|---|
+| `POST /api/network/join` | herhangi bir seed üzerinden yeni üye (node main'e iletir) | ağ anahtarı (sabit zamanlı), ad, bölge, format, HMAC kanıtı (60 sn), kaldırılmamış |
+| `POST /api/network/key`, `/rekey` | üye | üye sırrıyla HMAC kanıtı; yeni anahtar eskisiyle imzalı; `/rekey` bilet ister |
+| `POST /api/network/update` | main'den node'a | bilet |
+| `GET /api/network/release`, `/release/package` | üyeler | `X-Ansekai-Network-Key`; katı paket adı regex'i |
+| `POST /api/network/release/take`, `GET .../take` | yalnız main | `from_main`, bilet ("-","-") |
+| `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main'den node'a | amacı `create`/`drop`/`stop`/`user` olan `t3` üye bileti; rol `node` olmalı |
+| `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | üyeler | `rooms::network::caller` (imza veya HMAC), oda sahiplik kontrolleri |
+| `POST /api/network/data/take,apply` | üyeler | `caller`; oyun için token, değişiklik sırası, süre |
+| `POST /api/network/worlds/piece` | üyeler | `caller`; üyenin o world'ün odası olmalı |
+| `GET /api/network/numbers` | main | bilet (user ve game `-`), rol `node` olmalı |
+| `GET /api/network/metrics` | main | (`metrics/metrics.cpp` `member_metrics`) |
+| `POST /api/network/alert` | node'lar | `rooms::network::caller` |
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Sahte oyuncu token'ı | tam başlık metni, sabit zamanlı HMAC, imza kontrolleri, oyuna bağlı oturum satırı |
+| S | API anahtarı kötüye kullanımı | anahtar açık; gerçek güç token ister; kapı sırası ucuz kontrolleri öne alır |
+| T | Self paketlerinin tekrarı | yön baytlı sayaç nonce'u, etiketten sonra 64 bitlik tekrar penceresi |
+| R | Oyuncu eylemi inkâr eder | plugin ve oda logları (yalnız sahip) |
+| I | Başka oyuncuların verisinin varlığı | özel veri ve dosyalar 404 döner |
+| I | Yüklenen dosya tarayıcıda script çalıştırır | `shown_inline` yalnız güvenli tipler; `Content-Security-Policy: sandbox`, `nosniff` |
+| D | Kayıt/giriş seli | adil paylı Argon2 havuzu, Gate, e-posta sınırı, guard nft |
+| D | Çok sayıda oturum | oyun başına 25000 üst sınır |
+| D | Link portlarına çöp | sessizce atılır; 16 KiB üstü TCP çerçevesi bağlantıyı kapatır; sessiz bağlantılar 30 sn sonra kapanır |
+| E | Oyuncu sahip route'u çağırır | sahip route'ları çerezli kullanıcı ister; anahtar ve tokenlar onlarla eşleşmez |
+| E | Hız-limit anahtarı çakışması | `Limiter`'a geçirilen `owner` |
+
+---
+
+## 6. Luau ve Kumi plugin sandbox'ı
+
+Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir. Kumi grafikleri yalnız veridir: sunucu grafiği hiç çalıştırmaz ve okumaz; yalnız üretilen Luau çalışır (`kumi/ARCHITECTURE.md`, grafik en fazla 512 KiB).
+
+### Sandbox ne yapar
+
+- Luau (yerel kod değil): her çalıştırma için özel ayırıcıyla `lua_newstate` (`plugins/vm.cpp`), `luaL_sandbox`, `luaL_sandboxthread`, `debug` kaldırılmış, `ansekai` API tabloları elle salt okunur yapılmış, zaman için `interrupt` kancası. Bytecode yalnız `compile`'dan geldiyse güvenilir; yabancı baytlar asla yüklenmemeli.
+- Her çalıştırmada taze sandbox (rpc, hook, job): makine kapsam sonunda kapanır (`Machine`). Loop'lar ve odalar adımlar arasında makineyi canlı tutar (`LoopMachine`), yani tasarım gereği durum tutarlar, 8 yerine 16 MiB ile.
+- Çalıştırma başına tek işlem: `execute` bir `Transaction` açar; yalnız `Done` sonucu commit eder. `Failed`, `TimedOut`, `OutOfMemory`, `Crashed` ve deneme çalıştırmaları geri alınır, tutulan realtime değişiklikleri onlarla birlikte atılır (`plugins/ARCHITECTURE.md`). Kodun üst kısmında veritabanı erişimi yoktur.
+- Panel kaydet ve test: girişli sahip, UUID, oyunun sahibi, plugin oyuna ait.
+
+### Limitler (`plugins/vm.cpp`, `plugins/ARCHITECTURE.md`)
+
+| Limit | Değer |
+|---|---|
+| Bellek | çalıştırma başına 8 MiB, loop makinesi başına 16 MiB (Luau ve fizik birlikte) |
+| Kod süresi | 100 ms (sunucu çağrısı bekleme süresi geri eklenir); duvar saati 5 sn; loop adımı 1 sn |
+| Sunucu API çağrıları | çalıştırma başına 100, loop adımı başına 50 |
+| Loglar | 20 satır, her biri 500 bayt |
+| Sonuç / tablo derinliği | 64 KiB / 32 |
+| Kaynak boyutu | 64 KiB; oyun başına 50 plugin; plugin başına 64 job; job aralığı 60 sn ile 30 gün |
+| Oda gönderimleri | adım başına 1000 mesaj ve 4 MiB |
+| Havuz | 4 thread, kuyruk 1024, oyun başına 256 |
+| Fizik | makine başına 4 world, world başına 4096 gövde, adım 0,25 sn'de kesilir, adım başına 1024 temas |
+| Hatalı job | sıradaki turuna kadar yeniden denenmez (`next_run` önce ilerletilir) |
+
+İstemcilere hatalar: `Failed` plugin'in koduyla 422, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, diğerleri ayrıntısız 500 `plugin_error`; ayrıntılar yalnız sahibin loglarına gider. Oyuncu id'leri tam 36 karakterdir ve veritabanında kontrol edilir (`player_argument`). Fizik seçenekleri sonlu ve aralıkta olmalı; metatable'lar kod çalıştıramasın diye ham okuma (`lua_rawgetfield`).
+
+### Testler
+
+`backend/tests/fuzz/luau_fuzz.cpp` (sandbox üzerinden düşmanca Luau), `backend/tests/fuzz/physics_fuzz.cpp`.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Kod başka oyuncu gibi davranır | `player_argument` id ve oyunu kontrol eder; arayanın `GameAccess`'i zaten kontrol edilmiş |
+| T | Kod başka oyunları bozar | çalıştırma başına tek oyun id'si; hatada Transaction geri alır |
+| T | Metatable hileleri, global değişimi | salt okunur API, ham okumalar, sandbox'lı globaller |
+| I | Oyunu dışına okuma | veritabanı erişimi yalnız API üzerinden |
+| D | Sonsuz döngü veya bellek bombası | interrupt kancası ve ayırıcı limiti |
+| D | Tek oyunun kuyruk seli | oyun şeridi başına 256; dolunca veya kullanım limitini aşınca atılır |
+| D | Çok sayıda küçük job | plugin başına 64, en az 60 sn |
+| E | Host'a kaçış | Luau VM, API'de `os.execute`/io yok, `debug` kaldırılmış |
+| E | Yabancı bytecode | yalnız `compile` çıktısı yüklenir |
+
+---
+
+## 7. Odalar, sync ve world hile koruması
+
+### Odalar neye güvenir
+
+- **Home ve oda sunucusu**: odalar home'dan başka bir üyede çalışabilir. Üyeler yalnız imzalarla birbirine güvenir (bölüm 3). Home, beat sayılarını son beat'ten bu yana geçen süre (artı 10 sn) çarpı bir limitle kısar; loglar en fazla 1000 satır ve 2000 karakter; `home_beat` yalnız açık ve o üyedeki odaları günceller; `home_batch` yalnız oyunun açık odası olan (veya son 10 dakikada kapanmış) üyeleri, `kModules`'taki modülleri, `kReadCalls`'taki okumaları kabul eder. 30 sn beat göndermeyen oda sunucusu kapatılır (`rooms/ARCHITECTURE.md`).
+- **Biletler** tek kullanımlık, 60 sn; **atılan oyuncu** odanın ömrü boyunca atılmış kalır (`kicked` kümesi).
+- **Şablon kodu** canlıya çıkmadan önce bir `Draft` odada derlenir ve deneme çalıştırılır; Luau plugin sandbox'ında zaman bütçeleriyle çalışır (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
+- **Limitler**: odada 1000 oyuncu, sunucuda 10000 uzak oda (home başına 5000), 1024 bekleyen olay, tick başına 256 olay, adım başına 20 ms olay, üst üste `kMaxStrikes` = 5 çökme odayı bitirir, eşleşme 2 dakika sonra vazgeçer.
+
+### Sync ve hile koruması (`rooms/sync.cpp`, `worlds/room_world.cpp`, Jolt)
+
+İki tür senkron nesne: **oyuncu nesneleri** (oyuncunun sahip olduğu ve hareket ettirdiği) ve **sunucu nesneleri** (world'den gelen, fizikle hareket eden veya dokunan oyuncunun tuttuğu).
+
+Her kabul edilen durumun bir **epoch**'u ve **seq**'i vardır. `Sync::check` bir `Report` veya hiçbir şey döndürür:
+
+1. **Zaman**: hareket yalnız `min(iddia edilen, ulaşan)` saniyeyi talep edebilir; `ulaşan` = sunucuya varış farkı + `kTimeSlack` 0,25 sn + (kısıtlı) gidiş-dönüşün yarısı. İstemci sahip olduğundan fazla zaman iddia edemez.
+2. **Hız**: izin verilen mesafe = azami hız x saniye x 1,1 + 0,25 m; ötesi `speed`, 3 katı artı 1 m'nin ötesi `teleport`. Tutulan sunucu nesneleri `kHeldSpeed` 30 m/s kullanır.
+3. **Duvar**: yol boyunca Jolt şekil taraması (`RoomWorld::cast`, `CastShape` kutu, küre, kapsül; tutulan nesneler için `cast_object`); sondan önce bir çarpma (fraction 0 ile 1 arası) `wall`.
+4. **İçinde**: bitiş noktasında tarama; deri (skin) payından derin olması `inside`.
+5. **Süzülme** (tutulan nesneler): nesne, son dokunuşta fırlatılmış bir topun çıkabileceği yüksekten yüksekte kalamaz, altında bir şey yoksa.
+6. `min(rtt, kWallRtt) + kSettled` kadar kımıldamamış kapılar duvar sayılır; yeni hareket etmiş kapı sayılmaz (istemci görüşü bir gidiş-dönüş geridir).
+
+Kural ihlalinde **epoch artar**, sunucu son iyi yerle bir **düzeltme** gönderir (geri alma budur) ve eski epoch'un hareketleri, istemci yeni epoch'u onaylayana kadar yok sayılır. Her rapor, oyuncu başına `kFadeSeconds` 30 sn ile sönümlenen bir **şüphe puanına** eklenir; şablon `kick_suspicion` (0 ile 1) ayarlayabilir, daha fazlası olan oyuncu atılır (yeniden katılabilir). Raporlar loglanır ve sahibin hile raporu için saklanır (`/api/game/rooms/cheats`); e-postalar orada yalnız insana gösterilir, deploy anahtarına değil.
+
+**Tutma kuralları** (`give`, `take_back`, `reclaim`): serbest bir sunucu nesnesi, `kTouchMargin` 0,1 m içinde ona dokunan ilk oyuncuya `give` edilir; tutan, herhangi bir oyuncu gibi aynı kurallarla kontrol edilir. Sunucu şu durumlarda `take_back` yapar: tutan `kHoldSeconds` 1 sn dokunmadı; altında `kAirMost` 2 sn hiçbir şey yok (tutan `kHoldRest` dinlenir); nesne tutanın gövdesine `kPullMost` 1 m'den fazla çekildi (ayağa yapışmış top); veya tutan ayrıldı. Başka bir dokunan, ancak tutan `kTakeAfter` 0,25 sn dokunmadıysa ve nesne `kTakeBelow` 2 m/s'den yavaşsa alabilir. `give` ve `take_back` ikisi de epoch'u artırır ve seq'i sıfırlar, yani istemci yetki mesajını izlemelidir. `reclaim`, odanın Luau kodu bir world nesnesini hareket ettirince çağrılır: tutan hemen bırakır ("kod kazanır").
+
+Girdi sınırları: oyuncu başına 8 nesne, oda başına 256, adım başına nesne başına 8 hareket, snapshot 1000 bayt, `kMaxData` 1024 bayt veri, `kMaxCoordinate` 100000, şekil boyutu en fazla 20, prefab adı 128.
+
+### World'ler
+
+Yüklenen sahne dosyaları (`AWLD`): dışa aktarıcıya güvenilmez. Yükleme, giriş yapmış sahipten veya `write` yetkili deploy anahtarından bir bilet (HMAC, süre, amaç) ister; tüm dosya yeniden ayrıştırılıp yeniden kurulur; her sayı sonlu ve aralıkta olmalı; limitler: dosya başına 32 MB, 16384 gövde, 256 nesne, 2.000.000 üçgen, oyun başına 20 world ve 512 MB, sunucuda aynı anda 4 yükleme, sürüm başına 512 MB şekil belleği. Saklanan dosya sha256 ile adreslenir ve `shared` tarafından yeniden kontrol edilir. `storage_trash` satırı `put_object`'ten önce vardır, böylece çökme kalıcı yetim bırakmaz. Bir üye, world parçasını yalnız o world'ün odası varsa sunar.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Başka oyuncunun nesnesini hareket ettirme | hareketler sahip olunan veya tutulan nesnelere uygulanır; sahip oturum oyuncusudur |
+| T | Hız, ışınlanma, uçma, noclip | yukarıdaki 1-5 kontroller, düzeltme ve epoch |
+| T | Sahte saatle hız hilesi | `min(iddia, ulaşan)` saniye |
+| T | Topu ayağa yapıştırma veya duvara fırlatma | çekme limiti, hava limiti, `inside` ve `float` kontrolleri, tutma süresi limitleri |
+| R | Hileci inkâr eder | panelde tür, metre, şüphe, atıldı bayrağı içeren hile raporları |
+| I | Gizli nesneler sızar | `set_interest` yarıçapı yalnız yakın nesneleri gönderir |
+| D | Çok sayıda nesne veya hareket | yukarıdaki sınırlar; adım 0,25 sn'de kesilir |
+| D | Dev world yükleme | boyut sınırları, saklamadan önce ayrıştırma/kurma, aynı anda 4 yükleme |
+| E | Oyuncu tutarken oda Luau'su world nesnesi yazar | `reclaim` kodun kazanmasını sağlar |
+| E | `Sync::suspicion` kullanılmıyor | atma kuralı `Report.suspicion` kullanır |
+
+Hile koruması senkron nesneleri kapsar. Plugin ve oda şablonlarındaki oyun mantığı sahibin kodudur. Duvar ve inside kontrolleri bir world dosyası kullanır; world'süz oda zaman ve hız kontrollerini alır.
+
+---
+
+## 8. Depolama, Kura ve cache
+
+### Depolama (`storage/`, dosyalar Kura'da, satırlar PostgreSQL'de)
+
+- Bir dosya yalnız `storage_files` satırı varsa vardır; satırsız Kura anahtarı çöptür ve sonra süpürülür (`storage_trash`, 1 gün sonra, tick başına 200 satır, her 120. çağrıda sıkıştırma).
+- Kimlik: oyuncular için oyun anahtarı artı token; panel için `auth::request_user` artı `games::find_game`; node main'in biletini kontrol eder; yanlış home 421 verir.
+- Yetkilendirme: başka oyuncunun özel dosyaları yok gibi görünür (`readable`); güncelleme/silme için `not_your_file`; istemciler yalnız kendi dosyalarını değiştirebilir; özel dosyalar sayfalamadan önce SQL'de süzülür, imleçler hiçbir şey sızdırmaz.
+- Girdi: her `::uuid` dönüşümünden önce `is_uuid`; `valid_name`, `clean_folder`, `valid_content_type`; başlık güvenliği (kontrol karakteri veya tırnak yok; tünelde CR ve LF reddedilir).
+- Cevap güvenliği: `shown_inline` yalnız script çalıştıramayan tiplere izin verir; `Content-Security-Policy: sandbox`; `nosniff`; `no-referrer`. Kura'daki nesne adları istemcilere asla gönderilmez.
+- İmzalı linkler: `id.expires.etag.access` HMAC-SHA256, sabit zamanlı karşılaştırma, en fazla 7 gün. Link hangi dosya olduğunu kanıtlar, oyunu değil: durdurulmuş oyun, aşım limiti, adres ve hız kuralları linkler için de geçerlidir.
+- Alan: disk rezervasyonu (507 `disk_full`), hesap alanı (`usage::saves_fit`, 403 `storage_full`), dosya sayıları.
+
+### Cache (`cache/`)
+
+- Hibrit cache; anahtarlar `data::valid_key`, değerler `data::storable`, 12 KB değer, TTL en fazla 30 gün, `by` sonlu olmalı. Kimlik oyun anahtarı artı token'dan gelir; paylaşılan (oyun geneli) anahtarları istemciler okuyabilir ama yalnız sunucu kodu yazar (403 `read_only_key`).
+- Anahtar id'leri oyun, oyuncu ve adı sıfır karakteriyle birleştirir; sıfır karakteri bunların içinde bulunamaz. Her anahtarda `kEntryOverhead` 96 bayt vardır, böylece çok küçük anahtarlar hile yapamaz; bellek garantisi bir hesabın, kendi payı içindeki başka hesabı atmasını önler; diskte bulut kayıtları cache'ten önce gelir.
+- Disk katmanı Kura `cache` kovasındadır ve `open` başlangıçta her nesneyi siler.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Başka oyuncunun dosyasını veya anahtarını kullanma | token artı sahiplik kontrolleri; cache anahtarları oyuncuyu içerir |
+| T | Dosya üzerine yazma | `not_your_file`; yalnız kendi dosyasını değiştirme |
+| I | İmleç veya id tahminiyle özel dosya | SQL'de `shared_only`; 403 yerine 404; id'ler UUID |
+| I | İndirmede script | CSP sandbox, nosniff, satır içi tip izin listesi |
+| D | Disk doldurma | rezervasyonlar, plan limitleri, dosya başına boyut limitleri, çöp süpürme |
+| D | Cache tahliye saldırısı | hesap başına bellek garantisi; ödünç kuralları; kayıt ek yükü |
+| D | Kura kilit çekişmesi | Kura çalışırken kilit tutulmaz |
+| E | Kura anahtar alanından kaçış | anahtarlar `<gameId>/<fileId>/<random>`; adlar istemciden gelmez |
+
+Kura'nın kendisi ayrı bir repodur (`../Kura`); bu dosya iç yapısını kapsamaz.
+
+---
+
+## 9. Faturalama ve Paddle
+
+Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdurmalar, webhook'lar, admin anahtarı (`backend/src/billing/billing.cpp`).
+
+- **Webhook'lar** (`POST /api/billing/paddle`): `signed_by_paddle`, `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı karşılaştırma, iki yönde 300 sn pencere kontrol eder. Diğer ortamın olayları `{ignored}` döner. Art arda 5 reddedişten sonra faturalama Paddle'a sorar ve admini uyarabilir. Bizce bilinmeyen Paddle fiyatı atlanır; JSON alanları `text` ve `amount_of` ile okunur, tuhaf şekillerde asla hata atmaz.
+- **Tarayıcı girdisi**: giriş, ödemeler açık, JSON, aralıklar (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, durdurma tabanları), şartlar kabul, oyun sahipliği; hesap başına saatte 10 bakiye yükleme denemesi (`kTopupsPerHour`).
+- **Sırlar**: Paddle API anahtarı ve webhook sırrı asla loglanmaz; ödemeleri veya fiyatları değiştirmek admine posta atar. Kart verisi Ansekai'ye hiç ulaşmaz.
+- **Admin**: ödemeler, fiyatlar, gelir ve ödeme anahtarı admin route'larıdır (diğer herkese 404).
+- **Harcama kontrolü**: plan limitleri, aşım ve durdurmalar (`usage::over_limit`) giriş ve kayıtlar sürerken maliyetli işi durdurur (`players/routes.cpp` kapısı).
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Sahte webhook | HMAC, zaman penceresi, ortam kontrolü |
+| T | Eski webhook'un tekrarı | 300 sn pencere |
+| R | Ücrete itiraz | Paddle satıcı kaydıdır (merchant of record); harcama satırları tutulur |
+| I | Kart veya token sızıntısı | kart verisi yok, sır loglanmaz |
+| D | Webhook seli | imza kontrolü ucuzdur ve ilk çalışır |
+| E | Ücretsiz planı yükseltme | admin hediyeleri ve plan değişimi admin route'larıdır; `POST /api/plan` sahip route'udur |
+| E | Ödemelerin yanlışlıkla açılması | anahtar değişimi admine posta atar |
+
+---
+
+## 10. OAuth ve MCP
+
+Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MCP ucu `/mcp` (`backend/src/mcp`).
+
+- **Onay**: yalnız giriş yapmış çerezli kullanıcı onaylayabilir (`panel_user` herhangi bir `Authorization` başlığını reddeder, yani bir token asla onaylayamaz). Onay sayfası `/connect`.
+- **Yetkilendirme kodu**: yalnız PKCE S256 (challenge 43 karakter, verifier 43-128), tam yönlendirme eşleşmesi, `good_redirect` kuralları (https, loopback, uygulama şeması; host'ta `@` yok; `javascript` ve benzeri yok), resource `public_url` veya `public_url/mcp` olmalı, kapsamlar bilinen ve sunulanların alt kümesi, oyunlar sahip olunan ve silinmemiş. Kodlar tek kullanımlık; yeniden kullanım token ailesini öldürür.
+- **Tokenlar**: erişim 1 saat (`kAccessSeconds`), yenileme 30 gün (`kRefreshDays`); SHA-256 olarak saklanır; asla admin değil (`is_admin = false`); banlı kullanıcılar reddedilir; node'lar token reddeder; parola değişiminde `end_all`. Kullanılmayan dinamik istemciler 30 gün sonra silinir.
+- **Route izin listesi**: `kRoutes` (70 route) her route'u bir kapsama eşler (`games:read/write`, `code:read/write/publish/delete`, `data:read/write`, `kScopes` içinde 12 kapsam). Oyun silme, oyun sırları, hesap ve adminin her şeyi listede yok. Sınırlı oyunlu bir yetki `/api/games` çağıramaz.
+- **MCP** (`mcp/mcp.cpp`): ayrıştırmadan önce token'ı kontrol eder; araç listelenmeden veya çağrılmadan önce kapsamı kontrol eder (kapsamı olmayan araç bilinmiyormuş gibi görünür); `call_api` yalnız `/api/games`, `/api/game` veya `/api/game/*` üzerinde GET veya POST kabul eder; doğrudan veritabanı araçları `reaches_game` / `owns` ile süzer; yalnız `Authorization` başlığını iletir, çerezleri asla; `search_docs` yalnız yayımlanmış belgeleri okur (sorgu en fazla 200 bayt ve 8 kelime).
+- CORS `*`: token, register, revoke ve metadata cevaplarında (orada çerez yok) ve `/mcp` üzerinde.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Kötü niyetli istemci başka uygulama gibi görünür | onay ekranı istemciyi gösterir; tam yönlendirme eşleşmesi; PKCE |
+| S | Çalınmış yenileme token'ı | kod yeniden kullanımı aileyi öldürür; iptal uçları; parola değişiminde `end_all` |
+| T | MCP verisi (log, belge, oyun içeriği) üzerinden prompt enjeksiyonu ile asistanın canlı oyunu değiştirmesi | kapsamlar bir token'ın yapabileceğini sınırlar; `kInstructions` asistana kullanıcıya sormasını söyler |
+| I | Token başka oyunlara ulaşır | oyunlar her çağrıda kontrol edilir; sınırlı yetkiler |
+| D | Çok sayıda MCP çağrısı | normal site sınırı |
+| E | Token admin olur | `is_admin = false`; admin route'ları tokenların taşımadığı gizli yol başlığı ister |
+
+---
+
+## 11. Deploy, sürüm imzalama ve kök anahtar
+
+`deploy/ARCHITECTURE.md` ve betiklerden.
+
+### Güven zinciri
+
+`root.pub` (sahibi tarafından sunucuya bir kez konur) -> imzalı anahtar listesi `release-keys.json(.sig)` (imza, sıra görülenden küçük değil) -> listedeki sürüm anahtarı (iptal edilmemiş) -> manifest imzası -> paket sha256, `arch` `uname -m`'e eşit, `glibc` daha yeni değil. Anahtarlar Ed25519'dur; kök anahtar `release-keys.sh init` ile AES-256 şifreli özel anahtarla üretilir ve betik, anahtarın sahibin bilgisayarında kalması, asla bir sunucuda olmaması gerektiğini söyler. Sıralar hiç düşmez; başka sunuculara geri alma, eski paket için daha yüksek sıralı yeni bir manifesttir (`release.sh announce`).
+
+### Kurulum ve güncelleme
+
+- `install.sh` (ayrıca `push.sh`, `ship.sh`) sahibi tarafından root olarak çalıştırılır; her adım tekrarlanabilir. İlk kontroller: root, portlar, işletim sistemi, çekirdek 6.0+, OpenSSL 3.5+.
+- Node'lar çeker: `find_release` önce main'e, sonra en fazla 8 üyeye sorar, en yüksek sırayı tutar, **herhangi bir alanı kullanmadan önce imzayı doğrular**, indirir, doğrular, odaları boşaltır, kurar, sağlığı kontrol eder, hatada geri alır. Sunucu hiçbir şeyi kendisi kurmaz: `take.json` yazar; bir path unit'i `ansekai-release take`'i root olarak çalıştırır.
+- Root kodu sunucunun klasörlerine düşman gözüyle bakar: `put`, `O_NOFOLLOW` ve `O_EXCL` ile Python, yeniden adlandırmalı `.part` dosyaları, `timeout 5` ile `old_value`, sembolik bağlı `members` dosyası yok sayılır; test adımı 15 bunu bir değiştirici (swapper) ile saldırır.
+- Adlar ve sayılar: `release_name` regex'i, `..` yok; `count` yalnız negatif olmayan tamsayı kabul eder; `seen` 1 ile 18 hane kabul eder; bir üyenin cevabının JSON şekli bir şey yazılmadan önce kontrol edilir.
+- Sırlar komut satırı argümanlarında asla geçmez; üyelere ağ anahtarı süreç ikamesiyle başlık dosyası olarak gider.
+- Servisler: `ansekai-backend` `ansekai` olarak `ProtectSystem=strict` ile çalışır, yalnız `/var/lib/ansekai` yazar; panel ve docs `ansekai-web` olarak `/etc/ansekai` ve `/var/lib/*` için `InaccessiblePaths` ile çalışır; Caddy admin API'si unix soketinde; adres başına nft guard sınırları ve SYN cookie'leri (`deploy/guard/`); önce SSH olan ufw; Cloudflare ile 443 yalnız onun aralıklarından; `firewall.sh` yalnız üye listesindeki IP'leri kabul eder (256'dan fazla satır yok sayılır).
+- `hold-release` bayrağı bir sunucuda güncellemeleri elle durdurur.
+- Cloudflare Worker (`deploy/watch/worker.js`) bant dışı bir çalışma süresi uyarısıdır.
+- `deploy/test/run.sh`, iki Debian 13 konteynerinde 17 adım çalıştırır; sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri ve symlink değiştirici dahil.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Bir üyeden sahte sürüm | yukarıdaki zincir; imza kullanmadan önce kontrol edilir; "yalancı üye" testi |
+| T | Yolda değişen paket | manifest imzası, sha256, arch/glibc kontrolü |
+| T | Sunucu kullanıcısı root için dosya değiştirir | `O_NOFOLLOW`, `.part` artı yeniden adlandırma, `timeout`, katı adlar |
+| R | Sürümü kim gönderdi | imzalı manifestler, sıralar |
+| I | Kök anahtar sızıntısı | anahtar sunucu dışında, parola |
+| D | Kötü sürüm filoyu düşürür | önce canary sonra dalgalar; sağlık kontrolü; `rollback`; düşürme yalnız yeni daha yüksek sıra ile; `ship.sh` hatada sonraki dalgaları durdurur |
+| D | Boşaltma hiç bitmez | son tarih + 2 dk, veya 30 sn'de durum yok, veya eski durum: kurulum devam eder |
+| E | Ele geçirilmiş sürüm anahtarı | anahtar listesi iptal edebilir (`--revoke`) |
+| E | Ele geçirilmiş main kötü sürüm imzalar | main sürüm anahtarını tutar, kök anahtarı değil |
+
+Yedekler: `deploy/scripts/backup.sh` gece dökümü alır, 14 gün tutar.
+
+---
+
+Bu belge 2026-12-21 tarihindeki kod durumundan yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
+
+## Bildirim
+
+Bir güvenlik sorununu özel olarak bildirin, bkz. [SECURITY.md](SECURITY.md).

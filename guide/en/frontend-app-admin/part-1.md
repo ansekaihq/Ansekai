@@ -1,0 +1,318 @@
+# frontend-app-admin — part 1: the admin panel and its setup cards
+
+## What this part is
+
+Ansekai is a backend for games. It has a website with a hidden admin area. This module is the admin area of the website. It is written in React (Next.js, "use client" components). The folder is `Ansekai/frontend/src/app/[admin]`. The `[admin]` name is a dynamic route segment: the real URL prefix is a secret "admin path" chosen at setup (called `adminPath` in the code). Every request the admin screens make carries that path in the header `X-Ansekai-Admin`, so the server can check that the caller knows the hidden path.
+
+This part (chunk 0) has ten files: the big shell `admin-panel.tsx` that draws the side menu and all tabs, and nine smaller "cards" that the shell shows: alerts, admin email, legal data, metrics graphs, payments, prices, rollout (release roll-out to nodes) and second-factor security and the second-step gate. The remaining files of the folder (docs editor, incidents, operations, revenue, pre-registrations, plan requests, game picker, CSS, `page.tsx` files) are in part 2.
+
+Project words used here. **main** = the one server that owns the accounts and settings. **node** = an extra server that joins the network of the main and runs game rooms. **network** / **member** = the main plus its nodes; every server is a "member". **room** = one running match of a game. **Paddle** = the payment company the site sells plans through. **landing** = the public front page of the site. **plan** = a subscription level (solo is free; the others are paid, for example studio). **Tsunagi** = the io_uring network engine under the servers. This part only talks to HTTP routes under `/api/admin/...`; it never touches Tsunagi directly.
+
+## How it works from start to finish
+
+```
+browser opens /<adminPath>/<tab>
+   |
+   v
+<tab>/page.tsx (server component, part 2) loads AdminState (and NetworkState for "network")
+   |
+   v
+<AdminPanel state tab network>            admin-panel.tsx
+   |-- side menu (SideMenu) -> links to every tab
+   |-- tab "site"    : switches + docs URL + heartbeat URL  -> POST /api/admin/settings
+   |-- tab "setup"   : AdminEmail, AdminSecurity, AdminAlerts, AdminPayments(+AdminPrices), AdminLegal,
+   |                   then language/access/region/name card -> POST /api/admin/setup
+   |-- tab "landing" : section editor (Field tree)            -> POST /api/admin/content
+   |-- tab "network" : Network (key, transport, members) + AdminRollout
+   |-- tab "users"   : Users (list, hold, gift, cancel plan)
+   |-- tab "observe" : Observe (numbers, polled every 5 s)
+   |-- tab "stats"   : AdminMetrics (graphs, polled every 60 s)
+   |-- other tabs    : components from part 2
+```
+
+Each card fetches its own data when it appears (`useEffect` + `fetch`), keeps it in `useState`, and posts changes back. Secrets (Telegram token, Discord webhook, payment keys) are only written, never shown back. The server answers with the new state, and the card replaces its own copy with it.
+
+The common pattern in all cards: `fetch` with `headers: { "X-Ansekai-Admin": adminPath }`, `cache: "no-store"` for reads (the users list is the exception: it has no cache option), a `try/catch` that turns any network failure into a "failed" message, and a status line with `role="status"` (or `role="alert"` for problems) so screen readers hear it.
+
+The text of every label comes from the dictionary `dictionaries[language].admin` (file `@/lib/i18n`), passed in as `words`. Every card has `type Words = (typeof dictionaries)["en"]["admin"]`. Languages are en and tr.
+
+## Files
+
+### `Ansekai/frontend/src/app/[admin]/admin-alerts.tsx` — where server problems are sent (email, Telegram, Discord)
+
+A form card. The main watches the servers and finds "problems" (for example a dead node). This card chooses where a problem is told: the email of the admins, a Telegram chat, a Discord channel. It lists the current problems at the top. Secrets are write-only: the inputs are `type="password"`, they start empty, and an empty field means "keep what is stored".
+
+Rendered by `AdminPanel` in the "setup" tab.
+
+#### `type Words`
+Alias of the English admin dictionary type.
+
+#### `type Alerts`
+Shape the server returns: `email` (bool, email alerts on), `telegram` (bool, a Telegram token is stored), `telegramChat` (string, chat id, shown in full), `discord` (bool, a webhook is stored), `problems` (list of `{ title, detail }`).
+
+#### `AdminAlerts({ words, adminPath })`
+The component. State: `alerts` (last server answer, null until loaded), `email` (checkbox), `token`, `chat`, `webhook` (inputs), `status` (text under the buttons), `problem` (is the status an error). It returns `null` until `alerts` loaded, so a failed load shows nothing.
+- On mount (`useEffect`, depends on `adminPath`): `GET /api/admin/alerts`. On success it fills `alerts`, the `email` checkbox and the `chat` input. A failed request is ignored silently.
+- `post(path, body)` (inner helper): sends a POST with JSON, parses the answer (empty object if the body is not JSON), returns `{ ok, answer }`. It does not catch network errors; callers wrap it.
+- `save(event)`: form submit. Builds `{ email, telegramChat }`, adds `telegramToken` only if the token input is not empty, adds `discordWebhook` only if the webhook input is not empty. POST `/api/admin/alerts`. On success it stores the answer, clears the two secret inputs and shows "saved". On failure it maps the server error code to a text: `invalid_telegram_token`, `invalid_telegram_chat`, `invalid_discord_webhook`, otherwise a generic "failed", and marks `problem`.
+- `remove(field)`: sends `{ [field]: "" }` (an empty string is the way to delete a secret) for `telegramToken` or `discordWebhook`. On success replaces `alerts`. Silent on failure.
+- `test()`: POST `/api/admin/alerts/test` with `{}`. The server answers `sent: { email, telegram, discord }` booleans. The card shows `Name: ✓ · Name: ✗`. If the call failed, nothing was sent, or any channel failed, it is marked as a problem. If nothing is configured it shows the "none" text.
+The remove buttons appear only while a secret is stored (`alerts.telegram` / `alerts.discord`). Edge case: the placeholder of the secret inputs says "set" when a secret exists.
+
+### `Ansekai/frontend/src/app/[admin]/admin-email.tsx` — the admin's own email, changed with a mailed code
+
+Two exports. The first card changes the admin's email in two steps (type new email + password, then type the 6-digit code that was mailed). The second is a small banner shown on other tabs while the admin has no email at all (older setups created the admin without one; payments and site mails need it).
+
+#### `type Words`
+English admin dictionary type.
+
+#### `AdminEmail({ words, language })`
+Rendered in the "setup" tab. It uses `dictionaries[language].setup.errors` to turn server error codes into texts (the same table the setup wizard uses). State: `email` (current email; `null` = loading, `""` = none), `typed` (new email), `password`, `ticket` (opaque id the server gives after step one; while it is set, the code form is shown), `code`, `pending`, `message`.
+- On mount: `GET /api/auth/me`, takes `user.email`, defaults to `""`.
+- `post(path, body)`: sets `pending`, clears the message, POSTs JSON. A non-OK answer shows `errors[answer.error]` or the generic failed text and returns `null`. A network error does the same. On success returns the parsed answer.
+- `send(event)`: step one. POST `/api/account/email` with `{ email: typed, password }`. The password is required so a stolen session alone cannot move the account to another inbox. On `answer.code` it keeps `answer.code.ticket`, clears password and code, and shows "code sent to {email}".
+- `confirm(event)`: step two. POST `/api/account/email/code` with `{ ticket, code }` where the code has every non-digit removed (so "123 456" works). On `answer.email` it stores the new email, drops the ticket and shows "saved".
+The code input: `inputMode="numeric"`, `autoComplete="one-time-code"`, pattern `[0-9 ]{6,7}`, `maxLength` 7. The email input has `maxLength` 254, the password 128.
+
+#### `AdminEmailMissing({ words, adminPath })`
+A banner with a link to `/<adminPath>/setup`. It calls `GET /api/auth/me` and shows only if the call succeeded and the user has no email. `AdminPanel` draws it on every tab except "setup". If `/api/auth/me` fails it stays hidden.
+
+### `Ansekai/frontend/src/app/[admin]/admin-legal.tsx` — who sells through this site
+
+A form with four fields that name the seller: name, address, country, email. The terms, privacy and refund pages use them, and Paddle checks them before it allows selling. Below the fields are links (new tab) to the legal pages from `legalPaths` of `@/lib/legal`.
+
+#### `type Words`
+English admin dictionary type.
+
+#### `AdminLegal({ words, adminPath, initial })`
+`initial` is the `Legal` object the server page loaded (`state.legal ?? {}`). State: `legal` (copy being edited), `status` (`""`, `saving`, `saved`, `failed`).
+- `save(event)`: POST `/api/admin/legal` with the whole `legal` object as JSON. Sets `saved` if `response.ok`, otherwise `failed`. Network error also `failed`. It does not replace `legal` with the server answer.
+- `field(key, label, hint, max, type)` (inner render helper): one labeled input. The value is `legal[key] ?? ""`, `maxLength` is `max`. Limits: name 200, address 500, country 80, email 254 (`type="email"`).
+Save button is disabled while saving. Only the HTML length limits stop long text; validation beyond that is on the server (unclear: the exact server rules are not in this file).
+
+### `Ansekai/frontend/src/app/[admin]/admin-metrics.tsx` — graphs of one server
+
+The "stats" tab. It shows six summary tiles and thirteen line charts for one server of the network. The data is one point per minute for two days and one point per hour for three months (the comment in the file; the server decides, the file only reads `series.resolution`).
+
+#### `type Words`
+English admin dictionary type.
+
+#### `kRanges`
+`["1h","24h","7d","30d","90d"]`, the buttons of the range selector. Type `MetricRange` comes from `@/lib/metrics`.
+
+#### `AdminMetrics({ adminPath, words, language })`
+State: `range` (default `24h`), `node` (`""` means "this server"), `nodes` (names for the picker), `series` (`MetricSeries`: `points`, `span` seconds, `resolution` seconds), `failed`.
+- Effect (depends on `adminPath`, `range`, `node`): `GET /api/admin/metrics?range=..&node=..`. The answer is `{ node, nodes, series }`. It reloads every 60 000 ms with `setInterval`. A local `active` flag stops late answers from setting state after the effect is cleaned up. Errors set `failed`, a success clears it.
+- Helpers computed in render: `amount = count(language)` (number formatter), `per` (words "per hour" if `resolution >= 3600`, else "per minute"), `sum(key)`, `peak(key)` over all points, `last` (the newest point).
+- `tiles`: Requests (sum, plus error percentage), p95 latency (latest, plus max), Connections (latest, max), Rooms (latest, plus room players), CPU (latest, max), Memory (latest, plus disk percent). Before the first answer the value shows "–".
+- `chart(title, lines, format)`: inner helper returning a `MetricChart`. It passes `span` and `resolution` converted to milliseconds (defaults 86 400 s and 60 s), the language, and the "empty" text.
+The thirteen charts, with their point keys: requests (`requests`, `errors`), latency (`p50`, `p95`, `p99`), connections, rooms (`rooms`, `roomPlayers`), room traffic (`roomSent`, `roomReceived`; formatted with `bytes`), late ticks (`lateTicks`), tick time (`tickP95`), CPU (`cpu`), memory (`memory`), queries (`queries`, `queryFailed`), query time (`queryMs`), runs (`runs`, `runErrors`), disk (`disk`). "Tick" is one step of a room's game loop; a late tick is one that ran past its time. "Runs" are plugin runs (unclear: this file does not say what a run is; the dictionary key is `metricsRuns`).
+The node picker (`Select`) appears only when `nodes.length > 1`. The first node of the list gets value `""` (this server), the others use their name. `slot` on each line picks the colour slot (1, 2, 3 or "one").
+
+### `Ansekai/frontend/src/app/[admin]/admin-panel.tsx` — the shell of the whole admin area
+
+The biggest file. It defines `AdminPanel` (exported, used by every `page.tsx` in the folder) and five private pieces: `AccountActions` (the right-click menu), `Field` (generic editor for landing content), `Network` (network tab), `Users` (users tab) and `Observe` (observe tab). It also holds the landing-content editor inline.
+
+Imports worth noting: CSS modules `admin.module.css` (`styles`), `../dashboard/dashboard.module.css` (`panel`, the page frame shared with the player dashboard) and `../dashboard/games/[gameId]/game.module.css` (`game`, reused for lists, stats, pager and row menus). It reuses `DashboardNav`, `SignOutButton`, `Logo`, `SideMenu`, `Segmented`, `SwitchRow`, `ConfirmDialog`, `MoreIcon`, `Arrow`.
+
+#### `type Tab`
+Union of the twelve tabs: setup, site, landing, docs, network, users, pre-registrations, plan-requests, incidents, operations, observe, stats. Each `page.tsx` passes its own value.
+
+#### `type Observed`
+Shape of `/api/admin/observe`: `server` (name, role, region, software version, `format`, uptime seconds), `games` (counts: active, pending, deleted, purged, held, homeNotTold), `accounts` (total, suspended, banned), `scylla` (enabled, connected, lastShared; ScyllaDB is the replicated database for usage and logs), `members` (each with name, role, region, self, status, software, games, and for other servers optional `calls`: total, failed, averageMs, inFlight, leftAlone, lastFailure). `format` is the version number of the data format; "home" in `homeNotTold` is the node that is the home of a game (unclear: this file does not define "home"; the label is `notTold`).
+
+#### `type Account`
+One row of the users list: id, email, displayName, username, plan, isAdmin, createdAt, status (`active|suspended|banned`), statusUntil (ISO or null = for good), statusReason, games, deletedGames, `gift` (`{plan, endsAt}` or null).
+
+#### `type AccountMenu`
+`{ account, x, y }`: which account the context menu is for and where the pointer was.
+
+#### `menuEdge` = 8
+Pixels of margin that keep the context menu inside the window.
+
+#### `AccountActions({ menu, words, onClose, onGift, onCancelPlan, onHold, onLift })`
+The right-click / "more" menu of a user row. Position: `useLayoutEffect` measures the box, clamps `left`/`top` between `menuEdge` and the window size minus the box, and focuses the first button. Closing: `useEffect` adds window listeners for `pointerdown` (outside the box), `scroll` (capture), `resize` and `Escape`; they are removed on cleanup. Items: Gift plan (always); Cancel plan (only if `account.plan !== "solo"`, red); Copy id (`navigator.clipboard.writeText`, errors swallowed); Suspend and Ban (only if the account is not admin and is active); Lift (only if the account is held, meaning status is not `active`). Every click calls `onClose()` first, then the action. An admin can never be suspended or banned from this menu.
+
+#### `type UserPage`
+`{ users, total, perPage, stats? }`, the answer of `/api/admin/users`. `stats`: accounts, held, newThisWeek, games.
+
+#### `holdDays` = `[1, 7, 30, null]`
+Choices for how long a hold lasts; `null` means for good.
+
+#### `previewOf(value)`
+Returns the first non-empty text inside a section (string itself; first element of an array; first non-empty value of an object, depth first). Used to show a one-line preview on a closed landing section. Returns `""` if none. Note: a boolean returns `""`, and `null` is not expected by the type (an object branch is entered for non-string, non-array values).
+
+#### `type Words`, `type Json`
+`Words` is `Dictionary["admin"]`. `Json` is `string | boolean | Json[] | {[key]: Json}`: the shape of landing content, which the editor treats as a generic tree.
+
+#### `labelOf(words, key)`
+Label for a field name: `words.fields[key]` if present, else the key split at capitals and capitalised (`heroTitle` becomes "Hero Title").
+
+#### `blank(sample)`
+Makes an empty copy of a value with the same shape: strings become `""`, booleans stay, arrays become `[]`, objects are copied key by key recursively. Used when the admin presses "+ add" on a list: the new row copies the shape of the first row.
+
+#### `Field({ name, value, words, onChange })`
+Recursive editor. A boolean draws nothing (visibility is handled by the section switch). A string draws an `<input>`, or a `<textarea rows=3>` with the `wide` style if longer than 70 characters or containing a newline. An array named `games` draws `GamePicker` (part 2): the landing's game list must come from this server's real games, not free text. Any other array draws a fieldset where each item has its own `Field` and a "×" remove button, plus "+ add". An object draws a group, one `Field` per key. All changes are immutable: a new array/object is built and passed to `onChange`. Edge case: a list whose first item is missing uses `""` as the sample, so a new row is a string.
+
+#### `Network({ network, adminPath, words, language })`
+The "network" tab. State: `network` (copy of server state, refreshed), `key` (the join key shown once for new nodes), `now`, `copied`, `status`, `note`, `asking` (which confirm dialog is open: remove, forget, rotate, end).
+- Effect: every 3000 ms `GET /api/admin/network` (gossip changes every second, so it asks every few seconds). On success it replaces `network` and `now`; on error it keeps the last answer.
+- `ago(time)`: relative time ("3 minutes ago") via `Intl.RelativeTimeFormat`, seconds below 60, minutes below 3600, else hours.
+- `endUpdate(name, deadline)`: POST `/api/admin/network/update` `{ name, deadline }`. A node that is updating tells its rooms to end by a deadline; the admin can only move the deadline closer (comment in code). Two buttons use it: "end in an hour" (deadline = now + 3 600 000 ms, shown only if the current deadline is more than one hour away) and "end now" (confirmed, deadline = now). Failure sets a note.
+- `remove(name, forget)`: POST `/api/admin/network/remove` `{ name, forget }`. "Remove" takes a node out for good: it never returns under its name and the others get new keys it never sees. "Forget" does the same but keeps the name free for a fresh install. On success the member is dropped from the local list and a note says forgotten / removed / removed with N games. If the server answers `member_has_games` a note says how many games block a forget. Other failures: generic failed note.
+- `pickTransport(transport)`: optimistic update. It sets the new value, POSTs `/api/admin/network/transport` `{ transport }`, and puts the old value back with a failed note on any error. Transports: `tcp`, `quic`, `http`; they say how members call each other (the main picks, nodes follow). Each radio button also shows call counts, average time (`average(micros)` formats µs or ms) and fallbacks (`fellBack`) when `network.transports` has numbers.
+- `average(micros)`: `"1.5 ms"` for 1000 µs or more, otherwise `"N µs"`.
+- `rotate()`: POST `/api/admin/network/rotate`; on success shows the new key and resets `copied`. Confirmed by a dialog first. Rotating the key changes what new nodes must use (unclear: what happens to nodes already joined is not stated here).
+- Render: key card (copy button uses `navigator.clipboard`), transport card, a "behind" banner when `network.format < network.newestFormat` listing members whose `protocol[1]` is older, the members list (region, "this server", joined date, software version, last heard, dead problem label, unsigned warning, update info, status badge, role badge, buttons end hour / end now / forget / remove; forget and remove are hidden for the server itself), then `<AdminRollout>`, then the `ConfirmDialog` for the pending `asking`.
+Gotcha: the key is only in the first server render plus rotations; the 3-second refresh does not update `key`.
+
+#### `Users({ adminPath, words, language })`
+The "users" tab: four stat tiles, a search box, a paged list, and two dialogs (hold and gift).
+- State: `search`, `page`, `list`, `version` (a counter that, when changed, makes the list reload), `holding`, `days` (default 7), `reason`, `failed`, `cancelFailed`, `gifting`, `giftPlanId` (default `studio`), `giftAmount` (1), `giftUnit` (`month`/`year`), `giftProblem`, `menu`, and two `<dialog>` refs.
+- `openMenu(event, account)`: stops the default browser menu and opens `AccountActions` at the pointer. Used by right click on a row and by the "more" button.
+- Effect (depends on `adminPath, search, page, version`): after a 200 ms debounce, `GET /api/admin/users?search=..&page=..`; an `AbortController` cancels the older request on every change.
+- `change(account, status, holdFor, why)`: POST `/api/admin/users/hold` `{ userId, status, days, reason }`. Used to suspend, ban (with days or `null` for good) and to lift (`active`, `null`, `""`). On success it closes the dialog and bumps `version`.
+- `giftPlan(account)`: POST `/api/admin/users/gift` `{ userId, plan, months }` where months = amount times 12 if unit is year. Error `not_above` shows "gift must be above the current plan"; anything else shows a generic gift failure. A gift ends by itself.
+- `cancelPlan(account)`: asks `window.confirm`, (its text names the account by `displayName`, or the email if there is no name), then POST `/api/admin/users/cancel-plan` `{ userId }`. The comment says: gifts end, a subscription is canceled at once, games above the free plan are stopped. Sets `cancelFailed` on failure and always bumps `version` (even after failure, to re-read).
+- `startGift(account)`: resets the gift form and opens the dialog with `showModal()`.
+- `startHold(account, status)`: resets the hold form (suspend defaults to 7 days, ban defaults to for good) and opens its dialog.
+- Derived: `pages`, `first`, `last` for the "shown X to Y of Z" line.
+- Row: avatar colour from `toneOf(name)`, name, admin tag, email or username, joined date, gift end note, hold note (until date or for good, plus the reason), game count (tooltip with deleted games), plan name from `plans` of `@/lib/site-data`, status pill, menu button. Gift plan buttons exclude `solo`. Amount is clamped to 1..120 months or 1..10 years. Reason input `maxLength` 300.
+
+#### `Observe({ adminPath, words, language })`
+The "observe" tab: read-only numbers. `GET /api/admin/observe` immediately and every 5000 ms (with an `active` flag). Returns `null` until the first answer. Cards: this server (version, role, region, uptime as "N min" or "H h M min", data format), games counts, accounts counts, Scylla (connected or not, last shared time, or "off"). Then a members list with region, games count, version, and for other servers: calls total / failed / average ms, or "no calls", and a red note if `leftAlone` is above zero (seconds a node was left alone; unclear: exact meaning is in the server code). `ago` here goes only to minutes. `numbers(pairs)` is a small helper that renders `<b>value</b> label` spans.
+
+#### `AdminPanel({ state, tab, network })`
+The exported shell. `state` is `AdminState` from `@/lib/site-fetch`; `network` is given only on the network page.
+- State: `settings` (public, landing, signIn, signUp, unlimited, preRegistration, docsUrl, heartbeatUrl, language), `stored` (landing content saved per language), `editing` (language being edited), `content` (the editor's working copy, from `landingContent(language, state.content)`), `open` (expanded landing section), `server` (region, name), `status` (`saving|saved|failed|null`), `problem`. `words` follows the chosen `settings.language`.
+- `post(path, body)`: POST `/api/admin/<path>` with JSON, sets `status`, returns true/false. Used for `settings` (site tab) and `content` (landing tab).
+- `switchLanguage(language)`: changes which language of the landing is edited and reloads `content` from `stored`.
+- `changeSection(id, value)`: replaces one section in `content` and clears `status`.
+- `saveSetup()`: POST `/api/admin/setup` with language, public, landing, region, name. The admin account is not touched. If the server answers an error code known in `words.setupErrors`, that text is shown.
+- `saveContent()`: stores only what differs from the defaults: `changedFrom(defaultContent[editing], content) ?? {}` under the language key, then POST `/api/admin/content` `{ content: next }`; on success updates `stored`.
+- Render: header (`Logo`, `DashboardNav`, `SignOutButton`), `SideMenu` with two groups (site, setup, landing, docs; then network, users, pre-registrations, plan-requests, incidents, operations, observe, stats), a title and lead chosen by `tab`, the missing-email banner (every tab but setup), `StoresBehind` (every tab but operations), and then the tab body:
+  - docs: `DocsEditor`; pre-registrations: `PreRegistrations`; plan-requests: `PlanRequests` (open flag from `state.planRequests`); incidents: `Incidents`; operations: `Revenue` and `Operations`; users: `Users`; observe: `Observe`; stats: `AdminMetrics` (all from part 2 except the last three).
+  - setup: `AdminEmail`, `AdminSecurity`, `AdminAlerts`, `AdminPayments`, `AdminLegal`, then a card with language, access (local or public), landing switch, region (`maxLength` 40), server name (disabled when `state.nameLocked`), role text, save.
+  - network: `Network`.
+  - site: switches `signIn`, `signUp`, `preRegistration`, `unlimited`; inputs `docsUrl` and `heartbeatUrl` (both `type=url`, `maxLength` 300, trimmed on change); shows the admin path as `/<adminPath>`; save posts all of `settings` to `/api/admin/settings`.
+  - landing: if `settings.landing` is off, a note; otherwise language switch, save, and an ordered list of `sectionOrder`. Each section has an expander (preview), a visibility switch (`role="switch"`), and when open a `Field` tree wrapped in `AdminPathContext` (gives `GamePicker` the admin path), and a reset button that restores the default text but keeps the visibility.
+Callers: each `page.tsx` of the folder (`docs`, `pre-registrations`, `incidents`, `landing`, root `page.tsx`, `users`, `operations`, `network`, `setup`, `plan-requests`, `stats`, `observe`).
+Gotcha: the tab title and lead are long nested ternaries. A new tab must be added to both.
+
+### `Ansekai/frontend/src/app/[admin]/admin-payments.tsx` — Paddle on/off, sandbox or production, trials
+
+#### `type Words`, `type Trials`, `type Payments`
+`Trials` maps a plan name to `{ on, trial }` where `trial` (`interval`, `frequency`) is the free trial the plan's price has in Paddle, or null. `Payments`: `environment` (`sandbox` or `production`), `enabled`, `note`, `requests`, `trials`, `sandbox`/`production` (are keys set for that environment), `adminEmail` (does the admin have one).
+
+#### `AdminPayments({ words, adminPath })`
+Card in the setup tab. Returns `null` until `GET /api/admin/payments` answered. Each change posts to `/api/admin/payments`. Only an admin with an email may move payments, and that email is told (comment in code).
+- `move(change)`: for `on`/`off` sends `{ enabled }`, for `sandbox`/`production` sends `{ environment }`. On success replaces state and says turned/moved. Errors: `admin_email_required`, `payments_not_configured`, else failed. Always clears `pending` and the dialog.
+- `saveNote()`: POST `{ note }` (trimmed, max 500). The note is shown to visitors while payments are paused (default text is `pausedNote` from `@/lib/billing`, used as placeholder).
+- `openRequests(requests)`: optimistic toggle of "plan requests" (the form where people ask for a plan by hand, `PlanRequests` in part 2). It works with payments on or off, so no admin email is needed. Rolls back on error.
+- `turnTrial(plan, on)`: optimistic toggle of the free trial for one plan, rolls back on error. The length comes from the price in Paddle, not from here.
+- `trialLength(trial)`: "7 days" style text using `words.trialUnits` (singular/plural pair).
+- Render: status line (live / sandbox / off) with a check or cross for each environment's keys; warnings; button "turn on/off" (disabled if no admin email, or off and no keys for the running environment); button to switch to the other environment (disabled if no email or other has no keys); the plan-requests switch; one `SwitchRow` per trial plan (checked only if `on` and the trial exists); `AdminPrices`; the note textarea; and a `ConfirmDialog` for `asking`.
+Gotcha: all four moves (turn on, turn off, go live, use sandbox) first open a `ConfirmDialog`; only `move` is called on confirm.
+
+### `Ansekai/frontend/src/app/[admin]/admin-prices.tsx` — pick the Paddle price of each plan
+
+#### `type Environment`, `Place`, `Offer`, `Prices`
+`Place`: a plan and interval with the Paddle price id (`id`) it is sold for and the same price without trial (`again`). `Offer`: a price from Paddle (id, name, cents, currency, interval, frequency, trial). `Prices`: `environment`, `fromEnv` (true when the values come from the env file instead of being picked), `places`, `available` (Paddle's active prices), `keys` (are API keys set).
+
+#### `readPrices(adminPath, environment)`
+Module-level helper. `GET /api/admin/payments/prices?environment=..`. Returns the parsed `Prices`, or `null` on any error.
+
+#### `AdminPrices({ words, adminPath, running, onSaved })`
+`running` is the environment payments currently use; the card starts there. `onSaved(body)` hands the server answer to the parent (`AdminPayments`) so its state refreshes.
+- `show(body)` (`useCallback`): stores prices and `places`, or shows "Paddle could not be read".
+- Effect: reads prices whenever the environment changes.
+- `money(cents, currency)`: `"9.00 USD"`. `label(offer)`: "name · price · trial text · id".
+- `change(index, field, value)`: edits one place. Changing `id` clears `again` (a new price needs a new twin).
+- `save(sell)`: POST `/api/admin/payments` `{ environment, sell }`. `sell` is the list of chosen places, or `null` which means "use the env file again" (button "use env"). Success: calls `onSaved`, shows saved, reloads prices. Errors: `price_not_sold`, `price_not_same`, `admin_email_required`, `payments_not_configured`; the `{price}` placeholder is filled from `body.price`. The server asks Paddle about each price before keeping it (comment in code).
+- Render: sandbox/production switch (`aria-pressed`), hint, per place a select of prices with the same interval (and a fallback option for an env-file price Paddle no longer lists as active), and if the chosen price has a trial, a second select for the "without trial" twin: same cents and currency, no trial, different id. Save is disabled without keys or with nothing chosen. The "use env" button is shown only when `fromEnv` is false (prices were picked). Both save and use-env ask for confirmation.
+
+### `Ansekai/frontend/src/app/[admin]/admin-rollout.tsx` — roll a signed release out to the nodes
+
+#### `type RolloutMember`, `type Rollout`
+Member: name, `state` (waiting, asked, done, failed, skipped...), `progress`, `message`, `askedAt`, `finishedAt`, `software`, `status`, `update` (`{deadline, rooms}` or null). Rollout: `sequence`, `version`, `state` (running, paused, failed, others), `wave` (how many nodes at once), `canaryMinutes` (wait after the first node finishes before the others), `startedAt`, `finishedAt`, `members`.
+
+#### `AdminRollout({ words, adminPath, language })`
+When the main signs a release it goes to the nodes by itself. This card shows it and lets the admin pause, resume, retry a failed node, skip a node, and change wave size and canary time. State: `rollout` (`undefined` = not loaded, `null` = none), `wave`, `canary` (strings), `status`, `now`.
+- Effect: `GET /api/admin/network/rollout` now and every 3000 ms. The `wave` and `canary` inputs are filled only if empty (`current || ...`), so the admin's typing is not overwritten.
+- `change(body)`: POST `/api/admin/network/rollout` with an `action` (`settings`, `pause`, `resume`, `retry`, `skip`). Returns true and replaces `rollout` if the answer has `rollout`; else shows failed and returns false.
+- `save(event)`: `change({ action: "settings", wave, canaryMinutes })`, then "saved". Inputs: wave 1..50, canary 0..10080 minutes.
+- `time(value)`: short locale date and time.
+- Render: returns `null` while loading. With no rollout, only the explanation. Otherwise: release line (version, sequence, state, start time, and "others start at..." while the canary wait lasts), the settings form (only if state is running, paused or failed; pause/resume hidden when failed), and the member list with state, progress (only for `asked`), finish time (only for `done`), software, message, update info (only for `asked`), retry (failed members) and skip (waiting, asked or failed); retry and skip appear only while the rollout is running, paused or failed. The "others start at..." text shows only while the state is `running` and some member is still `waiting`.
+`othersAt` = earliest `finishedAt` of done members plus canary minutes. Edge case: with no done member `Math.min` of an empty list is Infinity, which `Number.isFinite` turns into 0.
+Used by `Network` in `admin-panel.tsx`.
+
+### `Ansekai/frontend/src/app/[admin]/admin-security.tsx` — second step for the admin login (authenticator app)
+
+#### `type State`
+`{ enabled, recoveryLeft }`.
+
+#### `AdminSecurity({ words, adminPath, onEnabled })`
+Card in setup. `GET /api/admin/second-factor` on mount. State: `state`, `setup` (`{ secret, uri }` while enrolling), `codes` (fresh recovery codes), `code`, `password`, `status`, `problem`. Returns `null` until loaded.
+- `post(route, body)`: POST `/api/admin/second-factor<route>`. Error codes mapped to texts: `wrong_code`, `too_many_tries`, `wrong_password`, `too_many_logins`. On success clears status and code and returns the answer; on failure returns `null`.
+- `start(event)`: POST `/start` with the password (re-checked first). On `secret` and `uri` it shows the QR step and clears the password.
+- `submit(event, route)`: POST `/confirm`, `/disable` or `/recovery` with `{ code }`. On success it updates `state`, leaves the QR step and shows `recoveryCodes` if the answer has them. When the answer says `enabled` it also calls the optional prop `onEnabled` (the second-step gate uses it).
+- `codeField` and `statusLine` (inner render values, not functions): the shared one-time-code input (`autoComplete="one-time-code"`, `maxLength` 12, required) and the status span (`role="alert"` when `problem`, else `status`).
+- Render: recovery codes box (copy via `navigator.clipboard?.writeText`, and "I saved them" clears them from memory); when off: password form; when enrolling: QR (`QrCode`, value is the `otpauth` URI), open link, the secret in groups of four characters, code field; when on: code field with two submit buttons. The enabled form decides between `/disable` and `/recovery` by the `value` attribute of the submitter button.
+Gotcha: recovery codes exist only in React state; if the admin does not copy them before pressing "saved" they are gone.
+
+### `Ansekai/frontend/src/app/[admin]/second-step-gate.tsx` — the page an admin without a second step sees
+
+An admin without a second step sees nothing of the admin side but this page. The server opens no admin route for that admin until TOTP is on (`site::admin_of` answers 404), and each tab `page.tsx` redirects here.
+
+#### `SecondStepGate({ adminPath, language })`
+Client component. Takes its words from `dictionaries[language].admin`. State: `enabled` (false). Draws a card with `words.secondRequired` (title) and `words.secondRequiredText`, then `AdminSecurity` with `onEnabled={() => setEnabled(true)}`, and, once `enabled` is true, a button `words.secondContinue` that calls `window.location.reload()`. The reload asks `adminState` again; now `secondStep` is true and the root `page.tsx` draws the panel.
+Gotcha: the button appears right after the step is on, and the reload loses recovery codes that were not copied yet, so save them first.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `menuEdge` | 8 px | margin of the user context menu from the window edge |
+| `holdDays` | 1, 7, 30, null | suspend or ban lengths; null = for good |
+| `kRanges` | 1h, 24h, 7d, 30d, 90d | metric ranges |
+| Metrics refresh | 60 s | `AdminMetrics` polling |
+| Network refresh | 3 s | `Network` and `AdminRollout` polling |
+| Observe refresh | 5 s | `Observe` polling |
+| Users search debounce | 200 ms | before `GET /api/admin/users` |
+| End-in-an-hour | 3 600 000 ms | deadline for "end in an hour"; the button shows only if deadline is farther |
+| Gift amount | 1..120 months or 1..10 years | clamped in the input |
+| Hold reason | 300 chars | input `maxLength` |
+| Landing long text | over 70 chars or has newline | switches `Field` to textarea |
+| docsUrl / heartbeatUrl | 300 chars | input `maxLength` |
+| region | 40 chars | setup input |
+| Legal limits | name 200, address 500, country 80, email 254 | `AdminLegal` |
+| Payments note | 500 chars | textarea |
+| Rollout wave | 1..50 | input |
+| Rollout canary | 0..10080 min | input (7 days) |
+| Code input (email) | 6-7 chars | pattern `[0-9 ]{6,7}` |
+| Second-factor code | up to 12 chars | `maxLength` |
+| Header | `X-Ansekai-Admin` | the hidden admin path, sent on every admin call |
+
+## Things that bite
+
+- Every admin call needs `X-Ansekai-Admin`. A new fetch without it will be refused by the server.
+- Secret inputs (Telegram token, Discord webhook, password fields) are never pre-filled. An empty value means "keep"; to delete, send an empty string for that exact field (done by `remove` in `AdminAlerts`).
+- `AdminPanel` keeps `settings.language` as the language of the admin UI, and `editing` as the language of the landing text. They are different things.
+- Landing save stores only the difference from `defaultContent` (`changedFrom`). A reset button keeps `visible` but sets every text back to the default.
+- `Field` renders nothing for booleans: visibility is only changed by the switch in the section head.
+- `Network.key` is state initialised once from the first props; only `rotate()` changes it.
+- Optimistic updates (`pickTransport`, `openRequests`, `turnTrial`) roll back on failure; those that rely on the server answer (`move`, `save`) do not change anything on failure.
+- `cancelPlan` uses the browser `window.confirm`, while network actions use `ConfirmDialog`.
+- Polling effects use an `active` flag or `AbortController` so a late answer does not set state after unmount. Copy this when adding a poller.
+- Payments cannot be turned on or moved without an admin email; `AdminEmailMissing` is the nudge.
+- `Users` bumps `version` to reload; do not call the fetch directly.
+- The title and lead in `AdminPanel` are chained ternaries: a missing case falls to the "site" text silently.
+- Native `<dialog>` elements (`showModal()`/`close()`) are used for hold and gift; their forms render only when `holding`/`gifting` is set.
+
+## How to change it
+
+1. **Add a new admin tab.** Add its name to `type Tab` and a menu item in the `SideMenu` groups in `AdminPanel`; add `words.<tab>` and `words.<tab>Text` to the admin dictionary in `@/lib/i18n` (en and tr); extend the title and lead ternaries; render the component with `{tab === "<tab>" && ...}`; create `[admin]/<tab>/page.tsx` copying an existing one (it loads state and renders `<AdminPanel tab="<tab>">`).
+2. **Add a card to the setup tab.** Create `admin-<name>.tsx` like `AdminAlerts` (props `words`, `adminPath`, fetch on mount with the `X-Ansekai-Admin` header, return `null` until loaded), add its texts to the dictionary, import it in `admin-panel.tsx` and place `{tab === "setup" && <AdminName .../>}` in the setup block. The server route `/api/admin/<name>` must exist.
+3. **Add a new alert channel.** In `admin-alerts.tsx` add a field to `type Alerts`, a state and an input, include it in the `save` body, add its server error code to the `errors` map in `save`, and add it to the `names` map in `test()`. The server side must answer `sent[channel]`.
+4. **Add a metric graph.** The server must put the key in each metric point. In `admin-metrics.tsx` add a `chart(title, [{ key, label, slot }], formatter)` call to the grid, and the dictionary label. Use a formatter from `@/lib/metrics` (`count`, `bytes`, `milliseconds`, `percent`).
+5. **Add an item to the user context menu.** In `admin-panel.tsx` add an `onX` prop to `AccountActions`, a button with `role="menuitem"` that calls `onClose()` then `onX(account)`, an async function in `Users` that POSTs to a new `/api/admin/users/<x>` route and bumps `version`, and pass it as a prop where `<AccountActions>` is rendered.

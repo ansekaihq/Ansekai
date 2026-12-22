@@ -1,0 +1,367 @@
+# backend-link — bölüm 1: TCP ve UDP üzerinden Self protokolü (şifre, anahtar değişimi, oturumlar, sunucu)
+
+## Bu bölüm nedir
+
+Ansekai bir oyun arka ucudur (backend). Bir oyun istemcisi (Godot, Unity, native, web) onunla konuşur. "Link", istemcinin giriş yaptıktan sonra kullandığı hızlı kanaldır. Burada buna **Self protokolü** denir. Ham **TCP** ve **UDP** üzerinden çalışır (HTTP ya da WebSocket değil). **Tsunagi**, Ansekai'nin üzerine kurulduğu io_uring ağ motorudur. Baytları taşır. Baytların üstündeki her şey (paketler, şifreleme, oturumlar, sıralama, yeniden denemeler) bu modülde durur.
+
+Bu modül dört küçük parçadan oluşur:
+
+- `cipher` tek bir paketi şifreler ve çözer (AEAD: şifreleme artı bir doğrulama etiketi, böylece her değişiklik fark edilir).
+- `kem` oturum anahtarını güçlendirir. Kuantum sonrası tarzda bir anahtar kapsülleme (KEM, key encapsulation) yapar ve sonucu TLS üzerinden gelen anahtarla karıştırır.
+- `sessions` canlı oturumların tablosudur. Bir **oturum** (session), giriş yapmış bir istemcidir: bir id, bir anahtar, bir şifre, sayaçlar ve son ağ adresi.
+- `server`, TCP ve UDP portlarını dinleyen, paketleri okuyan, çözen, istemcinin mesajını bir iş parçacığı havuzunda (thread pool) çalıştıran ve cevabı geri gönderen parçadır.
+
+Bir **oturum burada oluşturulmaz**. Oturumu TLS üzerinden bir HTTPS rotası (`src/players/routes.cpp` içindeki `link_session`) oluşturur. Bu rota `SessionTable::create` çağırır, isteğe bağlı olarak `encapsulate` ve `derive_key` çağırır ve oturum id'sini ile anahtarı istemciye döndürür. Bundan sonra istemci TCP/UDP portuna mühürlü (sealed) paketler gönderir ve bu modül onlara hizmet verir.
+
+Aşağıda kullanılan bazı sözcükler:
+- **main / node**: Ansekai bir ana sunucu (main) ve isteğe bağlı node sunucuları olarak çalışır. Bu modül oyunculara hizmet veren süreçte çalışır. (belirsiz: main ile node'un link portu bakımından nasıl ayrıldığı; bu bölüm yalnızca `config.link_address`, `tcp_port`, `udp_port` değerlerinin `main.cpp`'den verildiğini gösterir.)
+- **room** (oda): maç benzeri bir oyuncu grubu. Bir odanın oturumlarının oyun id'si `rooms::kSocketPrefix` ile başlar; `main.cpp` onların mesajlarını `rooms::link_message`'a yönlendirir. Diğer oturumlar `players::link_call`'a gider.
+- **channel** (kanal): `realtime::Channel`, realtime hub'dan alınan bir tutamaç (handle). Herhangi bir iş parçacığındaki herkes bununla bir istemciye metin/bayt gönderebilir.
+- **push**: sunucunun kendi başlattığı mesaj (id 0, cevap beklenmez).
+
+## Baştan sona nasıl çalışır
+
+```
+Client                      HTTPS (players/routes.cpp)                 link::Server (this module)
+  |  POST publicKey (opt.)  ------------------------------>
+  |                         encapsulate() -> ciphertext, secret
+  |                         SessionTable::create() -> id, random key
+  |                         derive_key(secret, key) -> final key
+  |  <-- sessionId, key(hex), ciphertext, tcpPort, udpPort
+  |
+  |  packet = [ver 1][session id 16][counter 8][sealed(kind 1, msg id 4, JSON)]
+  |  --------- UDP datagram, or TCP with a 4 byte length in front ------>
+  |                                              take_packet: find session, open(), accept_counter()
+  |                                              take_route: remember address, prove it (or probe it)
+  |                                              take_message: dedupe / order / run
+  |                                              run_message -> ThreadPool lane of the game -> Handler
+  |                                              finish_message -> send_message(kResponse) -> seal() -> send
+  |  <------------- packet with the answer (same format, direction byte differs)
+```
+
+Adım adım:
+
+1. `Server::run`, bir `tsunagi::Loop`, bir TCP `Listener` ve bir `UdpSocket` oluşturur; ikisi de `options_.address` üzerindedir (portlar seçeneklerden gelir); ayrıca iki zamanlayıcı (timer) kurar. `loop.run()` içinde bloklanır. Tüm sunucu tek bir iş parçacığıdır (loop iş parçacığı).
+2. Bir UDP datagramı gelir (ya da TCP baytları). TCP baytları `Connection::pending` içinde toplanır; `take_stream_bytes` onları çerçevelere (frame) böler (4 bayt boyut, sonra paket). İkisi de `take_packet` içinde sona erer.
+3. `take_packet`, sürüm baytını ve en küçük boyutu kontrol eder, oturumu 16 baytlık id'siyle `SessionTable::find` içinde arar, sayaçtan nonce'u kurar ve `open()` çağırır. Etiket yanlışsa ya da sayaç daha önce kullanılmışsa (`accept_counter`), paket sessizce atılır ve cevap verilmez.
+4. `take_route`, paketin nereden geldiğini kaydeder ve adresin gerçek olduğunu doğrular (aşağıdaki "Adres kanıtı" bölümüne bakın).
+5. `take_message`, istek mesajını işler: saklanan bir cevabı yeniden gönderir, zaten çalışan bir mesajı yok sayar ya da sıra kurallarına göre hemen veya sonra çalıştırır.
+6. `run_message`, işi `state.blocking` (bir `core::ThreadPool`) içinde oyunun şeridine (lane) gönderir. Kullanıcının `Handler`'ı orada çalışır. Cevabı `loop.post` ile loop iş parçacığına geri gönderilir; orada `finish_message` onu mühürler, gönderir ve yeniden gönderimler için saklar.
+7. Push'lar: `open_channel`, oyun için bir hub kanalı oluşturur. Biri push yaptığında callback, loop iş parçacığına gönderir ve `send_message(kPush, 0, text)` onu yollar.
+8. Zamanlayıcılar: her 30 sn'de bir `SessionTable::expire`, 5 dk sessiz kalan oturumları düşürür. Her 10 sn'de bir tarama, 30 sn içinde hiç geçerli paket göndermemiş ya da 5 dk sessiz kalmış TCP bağlantılarını kapatır.
+
+Paket biçimi (tüm sayılar big endian):
+- Paket: sürüm (1 bayt, 1 olmalı), oturum id'si (16), sayaç (8), mühürlü mesaj (şifreli metin artı 16 baytlık etiket).
+- İlk 25 bayt (sürüm, id, sayaç) "başlık"tır (header). Açık gönderilirler ama **doğrulanırlar** (AEAD ilişkili verisi olarak kullanılırlar), bu yüzden değiştirmek etiketi bozar.
+- Mesaj (çözüldükten sonra): tür (1), mesaj id'si (4), JSON metni.
+- Türler: 1 istek, 2 cevap, 3 push, 4 yoklama (probe), 5 yoklama cevabı (probe back).
+- TCP, önüne 4 baytlık bir paket boyutu ekler.
+- Nonce (12 bayt): ilk bayt yöndür (0 istemciden sunucuya, 1 sunucudan istemciye), sonra sıfır baytlar, sonra 8 baytlık sayaç. İki yön tek bir anahtarı paylaşır, bu yüzden yön baytı nonce'ları birbirinden ayrı tutar.
+
+Adres kanıtı (UDP): herkes bir UDP paketine istediği kaynak adresini yazabilir. Sunucu serbestçe cevap verseydi, bir saldırgan onu başkasının üzerine yığılmaya zorlayabilirdi (yansıma, reflection). Bu yüzden kendini kanıtlamamış bir adres, gönderdiği baytın yalnızca 3 katını alabilir (QUIC gibi). Kendini kanıtlamak için sunucunun ona gönderdiği rastgele 8 baytlık yoklamayı geri göndermesi gerekir. Bir TCP bağlantısı adresini el sıkışmayla (handshake) kanıtlar. Oturumu TLS üzerinden isteyen adres, HTTPS rotası tarafından zaten kanıtlanmış olarak işaretlenir.
+
+## Dosyalar
+
+### `include/ansekai/link/cipher.hpp` — şifre adları ve seal/open API'si
+
+Yalnızca bildirimler içeren başlık. Her şey `ansekai::link` isim alanındadır. `<cstdint>`, `<optional>`, `<string>`, `<string_view>` dosyalarını içerir.
+
+#### `enum class Cipher`
+Desteklenen altı şifre: `ChaCha20Poly1305`, `Aes256Gcm`, `Aes128Gcm`, `Aes256GcmSiv`, `Aes128GcmSiv`, `Aria256Gcm`. Yorum, iki GCM-SIV şifresinin tekrarlanan bir nonce'u tolere ettiğini, bu yüzden daha pahalı olduğunu söyler. **Sıra önemlidir**: `cipher.cpp` enum değerini bir dizi indeksi olarak kullanır (`native`). Bu kodu değiştirmeden sırayı değiştirmeyin ya da ortaya bir değer eklemeyin. `Session::cipher`, `cipher_from`, `seal`, `open` ve `network/peers.cpp` (her zaman `ChaCha20Poly1305`) tarafından kullanılır.
+
+#### `kKeySize`, `kNonceSize`, `kTagSize`
+Sabitler: 32, 12, 16 (bayt). Anahtar boyutu `SessionTable::create` ve `derive_key` tarafından kullanılır. Nonce boyutu `server.cpp` içindeki `nonce_of` tarafından kullanılır. Etiket boyutu, her mühürlü mesajın sonundaki doğrulama etiketinin uzunluğudur.
+
+#### `cipher_from(name)`
+Bir ayar metnini `Cipher`'a çevirir. Burada bildirilir, `cipher.cpp` içinde tanımlanır. `players/routes.cpp` içindeki `link_session`, `access.encryption` ile çağırır. Bilinmeyen metin varsayılanı (ChaCha20-Poly1305) verir.
+
+#### `seal(cipher, key, nonce, header, plain)`
+`plain` değerini şifreler, `header` değerini doğrular ve etiketi sona eklenmiş şifreli metni döndürür. Nonce aynı anahtarla asla tekrar etmemelidir. Hata olursa `std::runtime_error` fırlatır.
+
+#### `open(cipher, key, nonce, header, sealed)`
+Etiketi kontrol eder ve çözer. Baytlar ya da başlık değiştirilmişse (ya da girdi çok kısaysa) `std::nullopt` döndürür.
+
+### `include/ansekai/link/kem.hpp` — anahtar kapsülleme API'si
+
+#### `struct Encapsulation`
+İki string. `ciphertext` istemciye gider (yalnızca onun özel anahtarı açabilir). `secret` sunucuda kalır ve ortak sırdır.
+
+#### `encapsulate(algorithm, public_key)`
+Bir açık anahtarın sahibi için bir sır üretir. Anahtar algoritma için geçerli değilse boş döndürür. Çağıran: `players/routes.cpp` içindeki `link_session`.
+
+#### `derive_key(secret, tls_key)`
+KEM sırrını TLS üzerinden gelen anahtarla (oturumun rastgele anahtarı) birleştirir. İkisinden yalnızca birini sonradan kırmak oturumu açmaz.
+
+### `include/ansekai/link/server.hpp` — link sunucu sınıfı
+
+`core/thread_pool.hpp`, `link/sessions.hpp`, `realtime/hub.hpp` dosyalarını içerir.
+
+#### `using Handler`
+`std::function<std::string(game_id, transport, ip, channel, message)>`. Bir istemcinin mesajını alır ve cevabı döndürür. Loop iş parçacığında değil, **iş parçacığı havuzunda** çalışır, bu yüzden bloklanabilir. `transport` "tcp" ya da "udp" metnidir. `main.cpp` tek bir lambda sağlar: oda oturumlarını (oyun id'si `rooms::kSocketPrefix` ile başlayan) `rooms::link_message`'a, diğerlerini `players::link_call`'a gönderir.
+
+#### `struct ServerOptions`
+`address` (varsayılan "127.0.0.1"), `tcp_port` (4001), `udp_port` (4002). `main.cpp` içinde `config.link_address`, `config.tcp_port`, `config.udp_port` değerlerinden gelirler. Aynı TCP ve UDP port numaraları oturum cevabında istemciye gönderilir.
+
+#### `class Server`
+Protokolü bir yorumda belgeler (yukarıdaki paket düzeni). Bir UDP istemcisi, cevabı gelene kadar mesajı yeniden gönderir; tekrarlanan bir mesaj yalnızca saklanan cevabı tekrarlar. Sunucu bir push başlatabilir; kaybolan bir push'ı istemci bir revizyon numarası (revision) ile fark eder (bu revizyon mantığı bu modülde değildir).
+- Yapıcı `Server(options, sessions, handler)`.
+- `run()`: mevcut iş parçacığında hizmet verir, normalde geri dönmez.
+- Özel üyeler: `options_`, `sessions_` (referans, sunucudan uzun yaşamalıdır), `handler_`, `blocking_` (bir `core::ThreadPool`).
+
+### `include/ansekai/link/sessions.hpp` — Session, SessionTable
+
+`link/cipher.hpp`, `realtime/hub.hpp`, `tsunagi/net/address.hpp` dosyalarını içerir.
+
+#### `enum class Transport { Tcp, Udp }`
+Son paketin hangi yoldan geldiği.
+
+#### `struct Session`
+Bir istemci. Tablo araması dışında her şey link sunucusunun loop iş parçacığında olur, bu yüzden alanlarda kilit yoktur. Alanlar:
+- `id` (16 ham bayt), `key` (32 ham bayt), `cipher`, `game_id`.
+- `ordered` (varsayılan true): mesajlar id sırasına göre çalışır (HTTPS rotasındaki "reliable" teslimat).
+- `send_counter`: sunucunun kullandığı son sayaç. Gönderilen her paket önce onu artırır.
+- `highest`, `seen`: istemci sayaçları için tekrar oynatma penceresi (replay window) durumu (bkz. `accept_counter`).
+- `next_id` (1'den başlar): sıralı bir oturumun çalıştıracağı bir sonraki mesaj id'si.
+- `waiting`: sırasından önce gelen mesajların haritası.
+- `responses`: istemci tekrar sorarsa diye saklanan cevapların haritası.
+- `running`: şu anda iş parçacığı havuzunda olan mesajların id'leri.
+- `via`, `connection`, `peer`, `ip`: son iyi paketin geldiği yer. Bir istemci yeni oturum açmadan ağ değiştirebilir.
+- `proven_ips`, `probe`, `probed`, `unproven_in`, `unproven_out`: yukarıda anlatılan adres kanıtı durumu.
+- `channel`: push'ların geldiği hub kanalı; ilk mesajda oluşturulur.
+- `last_seen`: bir paket geçtiğinde ayarlanır. Oluşturulma anıyla başlar.
+
+#### `Session::accept_counter(counter)`
+Sayacı hatırlayıp true döndürür; daha önce kullanıldıysa ya da çok eskiyse false döndürür. Bkz. `sessions.cpp`.
+
+#### `class SessionTable`
+Tüm oturumların iş parçacığı güvenli tablosu (tek bir mutex). Genel: `create`, `find`, `remove_game`, `expire`. Özel: `forget`, `mutex_`, `sessions_` (id'den shared_ptr'ye), `of_game_` (oyun başına sayı).
+
+Kullananlar: `main.cpp` (sahibi), `Server`, `players/routes.cpp`, `players/stopped.cpp` (`watch_sessions`), `rooms/rooms.cpp` (`watch_sessions`), `rooms/routes.cpp` (`add_routes`).
+
+### `src/link/cipher.cpp` — OpenSSL AEAD uygulaması
+
+OpenSSL'in EVP arayüzünü kullanır (`<openssl/evp.h>`).
+
+#### `ContextPointer` (anonim isim alanı)
+Kendini serbest bırakan, `EVP_CIPHER_CTX` için bir `unique_ptr`.
+
+#### `name_of(cipher)` (anonim)
+Enum'u OpenSSL adlarına eşler: "AES-256-GCM", "AES-128-GCM", "AES-256-GCM-SIV", "AES-128-GCM-SIV", "ARIA-256-GCM"; geri kalan her şey (ChaCha) "ChaCha20-Poly1305" verir.
+
+#### `native(cipher)` (anonim)
+`EVP_CIPHER*` döndürür. İlk çağrıda statik bir dizi altı şifrenin hepsini `EVP_CIPHER_fetch` ile getirir (getirme yavaştır, bu yüzden bir kez yapılır). **Herhangi** bir şifre eksikse `std::runtime_error("cipher is not available")` fırlatır; böylece statik başlatılmaz ve sonraki her çağrı yine dener (ve fırlatır). İndeks `static_cast<size_t>(cipher)` olduğundan enum sırasına bağlıdır.
+
+#### `key_for(cipher, key)` (anonim)
+Oturum anahtarları 32 bayttır; 16 baytlık bir şifre (AES-128) ilk 16'yı kullanır. `key.substr(0, key_length)` yapar; `substr(0, n)` asla fırlatmaz; şifrenin ihtiyacından kısa bir anahtar daha kısa bir görünüm verir ve OpenSSL bunu aşarak okurdu. (belirsiz: hiçbir kod anahtar uzunluğunu kontrol etmez; çağıranlar her zaman 32 bayt verir.) Ayrıca `native` çağırır, bu yüzden bir şifre eksikse fırlatabilir.
+
+#### `bytes(...)` (iki aşırı yükleme, anonim)
+Bir `string_view` ya da `string` değerini OpenSSL için `unsigned char*`'a çevirir.
+
+#### `cipher_from(name)`
+"aes_256_gcm", "aes_128_gcm", "aes_256_gcm_siv", "aes_128_gcm_siv", "aria_256_gcm" ile eşleşir; "chacha20_poly1305" ya da boş string dahil geri kalan her şey ChaCha20-Poly1305 olur.
+
+#### `seal(...)`
+Çıktıyı ayırır (`plain.size() + 16`), anahtar ve nonce ile başlatmayı çalıştırır, başlığı AAD olarak besler (çıktı işaretçisi null), metni şifreler, sonlandırır ve 16 baytlık etiketi `EVP_CTRL_AEAD_GET_TAG` ile sona yazar. Başarısız her adım `std::runtime_error("seal failed")` fırlatır. Yan etkiler: bellek dışında yok. Nonce'un uzunluğu kontrol edilmez (12 bayt olmalıdır).
+
+#### `open(...)`
+16 bayttan kısa girdiyi reddeder. Etiketi sondan kopyalar, ayarlar, başlığı besler, çözer, sonra `EVP_DecryptFinal_ex` doğrular. Her başarısızlık `nullopt` döndürür (kötü bir etikette asla fırlatmaz; ama bir şifre eksikse `native()` fırlatabilir). Not: çözme güncellemesi `sealed` verisinden `text_size` bayt okur, bu yüzden etiket kısmı metin olarak çözülmez.
+
+Örnek: `seal(ChaCha, key, nonce, header, "hi")` 18 bayt döndürür. Aynısının `open`'ı "hi" döndürür. `header`'ın bir baytı değişirse `open` `nullopt` döndürür.
+
+### `src/link/kem.cpp` — kapsülleme ve HKDF
+
+OpenSSL'in sağlayıcı (provider) API'sini kullanır (`EVP_PKEY` ve `EVP_KDF`). `link/cipher.hpp` dosyasını yalnızca `kKeySize` için içerir.
+
+#### `kKeyLabel`
+"ansekai link key". HKDF "info" metnidir, böylece burada üretilen anahtarlar başka kullanımlarla karıştırılamaz.
+
+#### `bytes(...)` (anonim)
+`string_view` değerini `unsigned char*`'a çevirir.
+
+#### `encapsulate(algorithm, public_key)`
+Adımlar: adı verilen algoritma için ham açık anahtarı `EVP_PKEY_new_raw_public_key_ex` ile yükler; başarısız olursa `nullopt` döndürür. Bir `EVP_PKEY_CTX` oluşturur, `EVP_PKEY_encapsulate_init` çağırır, çıktı boyutlarını sorar (null tamponlarla ilk çağrı), bu boyutlarda iki string ayırır, doldurmak için yeniden çağırır. Her başarısızlık `nullopt` döndürür. Algoritma adı `players/routes.cpp` içindeki `algorithm_of(access.key_exchange)` üzerinden gelir (gerçek adlar, örneğin hangi ML-KEM, orada belirlenir; bu modülde değil). Günlük (log) yoktur; kötü bir anahtar ile desteklenmeyen bir algoritma çağırana aynı görünür.
+
+#### `derive_key(secret, tls_key)`
+SHA256 ile HKDF. Girdi anahtar malzemesi = KEM `secret`, salt = `tls_key` (rastgele oturum anahtarı), info = `kKeyLabel`. Çıktı 32 bayt. KDF başarısız olursa `std::runtime_error("key derivation failed")` fırlatır. Çağıran: `link_session`; ardından `session->key` değerinin üzerine yazar. İstemci kendi tarafında aynı HKDF'yi yapar (bkz. `SDKs/native`; burada kontrol edilmedi). Not: kod görünümlerin `const_cast`'ini alır çünkü OpenSSL parametreleri const olmayan işaretçi ister; onlara yazmaz.
+
+### `src/link/sessions.cpp` — oturum tablosu ve tekrar oynatma penceresi
+
+#### Sabitler
+`kIdSize` 16, `kMaxSessions` 100000, `kMaxSessionsOfGame` = 25000 (dörtte biri; tek bir oyun tabloyu dolduramasın), `kWindow` 64, `kIdleLimit` 5 dakika.
+
+#### `random_bytes(size)` (anonim)
+`RAND_bytes` ile bir string'e yazar; başarısız olursa `std::runtime_error("random failed")` fırlatır.
+
+#### `Session::accept_counter(counter)`
+IPsec/DTLS gibi 64 bitlik kayan bir pencere. `highest` görülen en büyük sayaçtır. `seen` içindeki `n`. bit, "`highest - n` sayacı geldi" demektir. 0. bit `highest`'in kendisidir.
+- Yeni en büyük sayaç: `seen`'i uzaklık kadar sola kaydırır (uzaklık 64 ya da daha fazlaysa 0'a sıfırlar), 0. biti ayarlar, `highest`'i saklar. true döndürür.
+- Sayaç 0 asla kabul edilmez (sunucu 1'den başlar ve `highest` 0'dan başlar).
+- Daha eski sayaç: uzaklık 64 ya da daha fazlaysa ya da biti zaten ayarlıysa reddedilir; aksi halde biti ayarlar ve kabul eder.
+Örnek: 1, 2, 5 sayaçları kabul edildikten sonra 3 ve 4 hâlâ bir kez kabul edilir; 2 tekrar reddedilir; 5 eksi 64 sayacı çok eskidir.
+Önemli: bu `take_packet` içinde etiket kontrolünden **sonra** çağrılır, böylece bir saldırgan sahte paketlerle sayaçları tüketemez.
+
+#### `SessionTable::create(game_id, cipher, ordered)`
+Rastgele 16 baytlık id ve rastgele 32 baytlık anahtarla bir `Session` kurar. Mutex'i kilitler. `of_game_` içinde sayar. Tabloda 100000 oturum varsa ya da oyunda 25000 varsa `nullptr` döndürür (ve az önce oluşturduğu boş sayaç girdisini kaldırır). HTTPS rotası `nullptr`'ı "busy" cevabına çevirir. Çağıran: `link_session`. Rota, id cevapla birlikte çıkmadan önce adres kanıtı alanlarını ayarlamalıdır.
+
+#### `SessionTable::find(id)`
+Kilitler, ham id ile arar (görünümü bir string'e kopyalar), `shared_ptr` ya da null döndürür. `take_packet` tarafından her paket için çağrılır.
+
+#### `SessionTable::remove_game(game_id)`
+O oyunun her oturumunu ve oyunun sayacını siler. Başlık, istemcilerin yeni oturum açması gerektiğini ve orada reddedildiklerini söyler. Çağıranlar: `players/stopped.cpp` içindeki `players::stop_clients` (bir oyun durdurulur) ve `rooms/rooms.cpp` içindeki temizlik (zamanı gelen oda soketlerinin anahtarları). `forget` çağırmaz çünkü zaten tüm sayacı siler. TCP bağlantılarını ya da kanalları kapatmaz; oturumlar sadece bulunamaz olur, bu yüzden sonraki paketler atılır.
+
+#### `SessionTable::expire()`
+`last_seen` değeri 5 dakikadan eski olan oturumları kaldırır ve oyun başına sayacı `forget` ile günceller. `Server::run` içindeki 30 sn'lik zamanlayıcı tarafından çağrılır. Not: `last_seen` yalnızca etiket ve sayaç kontrollerini geçen paketlerde güncellenir. Oluşturulup hiç kullanılmayan bir oturum oluşturulmasından 5 dakika sonra sona erer.
+
+#### `SessionTable::forget(session)`
+Oyunun sayısını düşürür ve 0 olunca girdiyi siler. Kilit zaten tutulmaktadır.
+
+### `src/link/server.cpp` — TCP/UDP sunucusu
+
+#### Sabitler (dosyanın başı)
+Aşağıdaki tabloya bakın. Anonim isim alanı tüm yardımcıları tutar.
+
+#### `struct Connection`
+Bir TCP istemcisi: `Stream`, `ip`, `pending` (henüz tam bir çerçeve olmayan baytlar), `opened`, `heard` (geçerli bir oturum paketinin geldiği son zaman; ilkinden önce sıfır).
+
+#### `struct State`
+Loop iş parçacığının kullandığı her şey: `loop`, `socket` (UDP), `sessions`, `handler`, `blocking` (iş parçacığı havuzu), `connections` (id'den Connection'a), `next_connection`. `connections`'a yalnızca loop iş parçacığı dokunur.
+
+#### `struct Route`
+Bir paketin geldiği yer: `via`, `connection` id'si, `peer` adresi, `ip` metni.
+
+#### `put_number(out, value, size)`
+`size` bayt big endian ekler. Sayaçlar (8), mesaj id'leri (4) ve çerçeve boyutları (4) için kullanılır.
+
+#### `read_number(data)`
+Big endian baytları bir `uint64_t`'ye okur. Sayaçlar, id'ler, çerçeve boyutları için kullanılır. Uzunluk kontrolü yoktur; çağıranlar 4 ya da 8 bayt verir.
+
+#### `nonce_of(direction, counter)`
+12 baytlık bir nonce kurar: sıfır baytlar, 0. bayt yöne ayarlı, sonda 8 sayaç baytı. İstemciden sunucuya `kFromClient` (0), sunucudan istemciye `kFromServer` (1) kullanır.
+
+#### `send_bytes(state, session, packet)`
+Bitmiş bir paketi oturumun son rotasında gönderir.
+- UDP: adres kanıtlanmamışsa yalnızca `unproven_out + size <= unproven_in * 3` iken izin verilir; aksi halde paket sessizce atılır (kayıp paket gibi; istemcinin yeniden göndermesi tekrar sorar). Loop'tan bir tampon ayırır ve `socket.send_to` ile `session.peer`'e gönderir. Tampon yoksa paket atılır.
+- TCP: bağlantıyı bulur; yoksa atar. Ayırma başarısız olursa ya da `stream.writable()` false ise (karşı taraf okumuyor), bağlantı silinir (kapatılır). Aksi halde 4 baytlık boyut artı paketi yazar.
+
+#### `send_message(state, session, kind, id, text)`
+Başlığı (sürüm, id, artırılmış `send_counter`), mesajı (tür, id, metin), sunucu yönündeki nonce'u kurar, mühürler ve `send_bytes` çağırır. `seal`'dan fırlatabilir (burada yakalanmaz). Cevaplar, push'lar, yoklamalar için kullanılır.
+
+#### `run_message` (ileri bildirim)
+`run_waiting` ve `run_message` birbirini (`finish_message` üzerinden) çağırdığı için gereklidir.
+
+#### `run_waiting(state, session)`
+Sıralı oturumlar için: `next_id` id'li mesaj bekliyorsa ve hiçbir şey çalışmıyorsa, onu `waiting` içinden çıkarır ve çalıştırır.
+
+#### `finish_message(state, session, id, answer)`
+İşleyici (handler) bitince loop iş parçacığında çalışır. Id'yi `running` içinden siler. Sıralı bir oturum için `next_id = id + 1` yapar. Cevabı gönderir. Cevabı `responses` içinde saklar (en fazla 64; aşılınca en küçük id silinir). Sonra `run_waiting` çağırır.
+
+#### `open_channel(state, session)`
+`realtime::hub().channel(game_id, callback)` ile oturumun oyunu için bir hub kanalı alır. Callback herhangi bir iş parçacığında çalışabilir: loop iş parçacığına gönderir, o da zayıf işaretçiyi (weak pointer) kilitler ve id 0 ile bir `kPush` yollar. Oturum bu arada serbest bırakıldıysa hiçbir şey olmaz. Metin ve ikili push'ların ikisi de aynı tür olarak gider; callback bool'u yok sayar; istemci (yoruma göre) ikisini ilk bayttan ayırır. Dikkat: `&state` yakalar, bu yüzden loop ve state kanaldan uzun yaşamalıdır (`Server::run` içinde yaşarlar).
+
+#### `run_message(state, session, id, text)`
+Id'yi çalışıyor olarak işaretler, oturumda kanal yoksa kanalı açar ve `session->game_id` şeridi altında `state.blocking` içine bir iş gönderir. İş `Handler`'ı çağırır ve cevabı loop'a geri gönderir. `submit` reddedilirse (kuyruk dolu), id `running` içinden kaldırılır ve mesaj unutulur; istemci sonra tekrar dener. Yan etki: işleyici işi havuz iş parçacıklarında olur, veritabanına vb. dokunabilir.
+
+#### `take_message(state, session, message)`
+Yalnızca istek türünü (1), en az 5 bayt işler. Yoklama cevabı mesajları daha önce `take_route` içinde işlenir. Kontrol sırası:
+1. Bu id için saklanmış bir cevap varsa, tekrar gönderir ve döner.
+2. Çalışıyorsa yok sayar.
+3. Sırasız oturum: hemen çalıştırır.
+4. Sıralı: `next_id`'den küçük id eskidir, yok sayılır. Id `next_id`'den büyükse ya da bir şey çalışıyorsa, `waiting` içinde saklanır (en fazla 32; fazlası atılır, istemci yeniden gönderir).
+5. Aksi halde hemen çalıştırır.
+Örnek: sıralı oturum, 1, 3, 2 id'leri gelir. 1 çalışır, 3 bekler; 2, 1 bitene kadar bekler; sonra 2 çalışır, sonra 3.
+
+#### `plain_ip(ip)`
+"::ffff:" önekini siler, böylece çift yığınlı (dual stack) soketteki bir v4 istemcisi HTTP üzerindekiyle aynı görünür.
+
+#### `take_route(state, session, route, packet, message)`
+Oturumun `via`, `connection`, `peer`, `ip` değerlerini bu paketten günceller (böylece bir istemci ağ değiştirebilir) ve adresin kanıtlanıp kanıtlanmadığına karar verir. Ayrıntılar:
+- `moved`, taşıma, bağlantı, ip ya da port değiştiyse true'dur.
+- Bir TCP paketi adresi hemen kanıtlar (yerel lambda `prove` onu `proven_ips`'e ekler, en eskiyi atarak en fazla 4 tutar, yoklamayı temizler).
+- Kanıtlanmış bir adres erken döner.
+- Taşındıysa, kanıtlanmamış sayaçlar ve varsa yoklama sıfırlanır.
+- `unproven_in`, paket boyutu kadar artar.
+- Bekleyen bir yoklama varsa ve bu mesaj aynı gövdeyle tür 5 ise, adres kanıtlanır.
+- Aksi halde, yoklama yoksa ya da sonuncudan beri 250 ms geçtiyse, yeni bir rastgele 8 baytlık yoklama (`auth::random_token`) tür 4 olarak gönderilir. Yoklamanın kendisi `send_bytes` üzerinden çıkar, bu yüzden 3 kat payına tabidir.
+Not: yeni rota kanıtlanmadan **önce** saklanır, bu yüzden cevaplar yeni adrese gider (3 katla sınırlı). Eski bir paketi tekrar oynatan bir saldırgan daha önce sayaç penceresi tarafından durdurulur.
+
+#### `take_packet(state, packet, route)`
+Kapı. Yalnızca bilinen bir oturumun geçerli paketi için true döndürür. Boyutu (başlık 25 + etiket 16), sürüm 1'i, oturumun bulunmasını, `open`'ın başarılı olmasını ve `accept_counter`'ı kontrol eder. Sonra `last_seen`'i ayarlar, `take_route` sonra `take_message` çağırır. Hiçbir başarısızlıkta cevap vermez, böylece bir port tarayıcı hiçbir şey öğrenmez. Not: `take_message` her tür için çalışır ama istek olmayanları yok sayar; tür 5 yalnızca `take_route` içinde önemlidir.
+
+#### `take_stream_bytes(state, id)`
+TCP bağlantısının `pending` verisinden çerçeveleri keser. Her tam çerçeve için: boyut 16 KiB'ı aşıyorsa bağlantıyı kapatır. Çerçeve tam değilse bekler. `take_packet`'i `Transport::Tcp` ile çağırır. Bir işleyici ya da yazma hatası bu çağrı sırasında bağlantıyı kapatabilir, bu yüzden sonra `connections.contains(id)` kontrol eder. Paket geçerliyse `heard` güncellenir. Sonunda tüketilen baytlar `pending` içinden silinir. Bir TCP bağlantısı herhangi bir oturum id'sinin paketlerini taşıyabilir; her oturumun son rotası bu bağlantı olur.
+
+#### `Server::Server(...)`
+Seçenekleri, tablo referansını ve işleyiciyi saklar ve iş parçacığı havuzunu kurar: 8 iş parçacığı, kuyruk 256, üçüncü argüman 64 (`kBlockingQueue / 4`); bu `core::ThreadPool`'un `lane_limit`'idir: bir şeridin (bir oyunun) kuyrukta kaç işi olabileceği. `submit(lane, job)` kuyruk ya da şerit doluysa false döndürür.
+
+#### `Server::run()`
+Akışta anlatıldı. Özel noktalar:
+- `tsunagi::Loop` seçenekleri: 1024 girdi, 2048 baytlık 1024 tampon. Tampon boyutu aynı zamanda UDP paketleri için pratik bir sınırdır.
+- TCP kabul callback'i: hatada `std::cerr`'e yazar ve devam eder. Aksi halde `http::peer_address(fd)` ile karşı tarafın IP'sini alıp bir `Connection` yapar ve `on_recv` ayarlar. Boş okuma ya da hata bağlantıyı siler. `pending` 4 + 2*16 KiB'ı aşarsa bağlantı kapatılır. Aksi halde `take_stream_bytes` çalışır.
+- UDP alımı: hatalar yazdırılır; kesilmiş datagramlar yok sayılır; diğerleri `take_packet`'e gider.
+- Zamanlayıcılar: her 30 sn'de `expire`, her 10 sn'de `sweep`. Tarama, 30 sn içinde hiç geçerli paket üretmemiş ya da 5 dk boyunca üretmemiş bir bağlantıyı siler.
+- Loop her şeye sahiptir; `run` loop bitene kadar bloklanır. `main.cpp` onu bir `std::jthread` içinde çalıştırır ve fırlatırsa "link server failed" yazdırır. `listen` ya da `bind` başarısız olursa, istisna iş parçacığını bitirir ve backend'in geri kalanı devam ederken link kapalı kalır.
+
+## Ayarlar, sabitler ve sınırlar
+
+| Ad | Değer | Anlam |
+|---|---|---|
+| `kKeySize` | 32 | Oturum anahtarı baytları |
+| `kNonceSize` | 12 | AEAD nonce baytları |
+| `kTagSize` | 16 | AEAD etiket baytları |
+| `kKeyLabel` (kem.cpp) | "ansekai link key" | HKDF info metni |
+| `kIdSize` | 16 | Oturum id baytları (hem sessions.cpp hem server.cpp içinde) |
+| `kMaxSessions` | 100000 | Tablodaki toplam oturum |
+| `kMaxSessionsOfGame` | 25000 | Oyun başına sınır (dörtte biri) |
+| `kWindow` | 64 | İstemci sayaçlarının tekrar oynatma penceresi |
+| `kIdleLimit` | 5 dk | İyi paketi olmayan bir oturum kaldırılır |
+| `kEntries` | 1024 | io_uring girdileri |
+| `kBufferCount` / `kBufferSize` | 1024 / 2048 | Loop alım tamponları |
+| `kBlockingThreads` | 8 | İşleyiciler için havuz iş parçacıkları |
+| `kBlockingQueue` | 256 | Havuz kuyruk boyutu |
+| `kVersion` | 1 | Paket sürüm baytı |
+| `kHeaderSize` | 25 | Sürüm + id + sayaç |
+| `kMessageHeaderSize` | 5 | Tür + mesaj id'si |
+| `kFrameHeaderSize` | 4 | TCP boyut öneki |
+| `kMaxFrame` | 16384 | En büyük TCP paketi |
+| `kRequest/kResponse/kPush/kProbe/kProbeBack` | 1/2/3/4/5 | Mesaj türleri |
+| `kProbeSize` | 8 | Bir yoklamanın baytları |
+| `kUnprovenShare` | 3 | Kanıtlanmamış bir UDP adresi gönderdiğinin 3 katını alır |
+| `kProbeAgain` | 250 ms | Yoklamalar arası en az boşluk |
+| `kProvenKept` | 4 | Oturum başına tutulan kanıtlanmış adresler |
+| `kFromClient/kFromServer` | 0/1 | Nonce yön baytı |
+| `kMaxWaiting` | 32 | Oturum başına tutulan sırasız mesajlar |
+| `kMaxResponses` | 64 | Oturum başına yeniden gönderimler için tutulan cevaplar |
+| `kExpirePeriod` | 30 sn | Oturumların ne sıklıkla süresinin doldurulduğu |
+| `kSweepEvery` | 10 sn | TCP bağlantılarının ne sıklıkla kontrol edildiği |
+| `kFirstPacket` | 30 sn | Bir TCP bağlantısı bu süre içinde geçerli bir paket göndermelidir |
+| `kQuiet` | 5 dk | Sessiz TCP bağlantısı kapatılır |
+| `ServerOptions` varsayılanları | 127.0.0.1, 4001, 4002 | Gerçek değerler `main.cpp` içinde `core::Config`'den gelir |
+
+Şifre ayar metinleri: `aes_256_gcm`, `aes_128_gcm`, `aes_256_gcm_siv`, `aes_128_gcm_siv`, `aria_256_gcm`; geri kalan her şey ChaCha20-Poly1305'tir.
+
+## Dikkat edilecek tuzaklar
+
+- **Enum sırası bir dizi indeksidir.** `native()`, `Cipher` değeriyle indeksler ve bu sırayla getirir. Yeni şifreleri sona ekleyin ve dizi boyutunu (6) ile `name_of`'u genişletin.
+- **Tek bir eksik şifre hepsini bozar.** OpenSSL'de ARIA (ya da bir GCM-SIV) yoksa, `native()` yalnızca o şifre için değil, her şifre için fırlatır.
+- **Nonce, anahtar ve yön başına asla tekrar etmemelidir.** Nonce sayaçtır, bu yüzden `send_counter` yalnızca artmalıdır. `send_message` kullanmadan önce artırır. Başka bir iş parçacığından göndermeyin; `Session` içindeki her şey yalnızca loop iş parçacığına aittir.
+- **Yalnızca loop iş parçacığı.** `Session` alanlarında (tablo üzerinden olanlar hariç) ve `State::connections` içinde kilit yoktur. İşleyiciler havuzda çalışır ve bunlara dokunmamalıdır; `loop.post` ile geri dönerler. Push callback'i tek iş parçacıkları arası giriştir ve gönderim yapar (post).
+- **Sayaç kontrolü etiketten sonra.** `open`'ı `accept_counter`'dan önce tutun, yoksa anahtarı olmayan bir saldırgan pencereyi tüketebilir.
+- **Anahtar değişim sırası.** `link_session` içinde anahtar, `create`'ten sonra `derive_key` ile değiştirilir. Bu yalnızca id henüz dışarı çıkmadığı için güvenlidir. Oturumu daha erken yayınlamayın.
+- **Hatada cevap yok.** `take_packet` içine hata cevapları eklemeyin; port tarayıcılara ve yansımaya yardım ederler.
+- **UDP yükseltme (amplification) koruması.** Kanıtlanmamış bir UDP adresine gönderen her şey (yoklamalar dahil) 3 katla sınırlıdır. Yeni bir gönderici eklerseniz `send_bytes` kullanın.
+- **Atılmak, "istemci yeniden dener" demektir.** Dolu kuyruk, dolu bekleme listesi ve kanıtlanmamış paylar sessizce atar. İstemciler yeniden gönderir; `responses` içindeki saklı cevap bunu güvenli kılar. Yalnızca 64 cevap tutulur, bu yüzden çok eski bir yeniden deneme `running` içinde değilse (sırasız bir oturum için) tekrar çalışabilir. İşleyiciler eski bir id'yi iki kez görmeye karşı güvenli olmalıdır. (belirsiz: istemci tarafındaki tam yeniden deneme penceresi.)
+- **Sıralı oturumlar, bir mesaj kalıcı olarak kaybolursa tıkanır.** `next_id`'den büyük id'li bir mesaj, eksik id gelene kadar bekler (en fazla 32); istemci eksik olanı yeniden göndermelidir.
+- **Reddedildikten sonra `run_message`.** Havuz reddettiğinde id hiçbir yerde saklanmaz, bu yüzden istemcinin yeniden göndermesi onu sıfırdan çalıştırır.
+- **`remove_game` hiçbir şeyi kapatmaz.** Yalnızca oturumları unutur.
+- **İşleyici istisnaları.** Havuz işi `state.handler`'ı burada try/catch olmadan çağırır. `ThreadPool` `std::exception` yakalar ve `std::cerr`'e "a job failed" yazar, bu yüzden sunucu ayakta kalır. Ama bu durumda hiçbir cevap geri gönderilmez: `finish_message` asla çalışmaz, id sonsuza dek `running` içinde kalır ve sıralı bir oturumda `next_id` onu hiç geçmez, bu yüzden sonraki mesajlar bekler (aşağıdaki tıkanma). İşleyiciler fırlatmamalıdır.
+- **Referans ömürleri.** `Server`, `SessionTable`'a bir referans tutar; `main.cpp` tabloyu sunucudan önce bildirir. Bu sırayı koruyun.
+- **`std::cerr` mesajları**, accept ve recv hataları için tek günlüklemedir.
+- **IPv4 eşlemeli adresler.** `plain_ip` yalnızca rotaya uygulanır; HTTPS rotası kendi `::ffff:` temizliğini yapar. İkisi aynı kalmalıdır, yoksa `proven_ips` eşleşmez.
+
+## Nasıl değiştirilir
+
+1. **Yeni bir şifre ekleme.** `cipher.hpp` içinde enum değerini **sona** ekleyin. `cipher.cpp` içinde OpenSSL adını `name_of`'a ekleyin, `native` içindeki iki `6`'yı büyütün ve `cipher_from` içine bir metin ekleyin. Sonra `access.encryption` doğrulamasının yapıldığı yere (players modülünde; bu bölümde değil) ayar değerini ekleyin. İstemciler de bunu desteklemelidir.
+2. **Yeni bir mesaj türü ekleme.** `server.cpp` içinde türlerin yanına bir `constexpr uint8_t k...` ekleyin. Onu `take_message` içinde (istekler için), ya da adresle ilgiliyse `take_route` içinde işleyin. Türü mühürlü mesajın ilk baytında tutun. `server.hpp` içindeki protokol yorumunu ve `SDKs/native/PROTOCOL.md` dosyasını güncelleyin (proje notlarında adı geçer; burada kontrol edilmedi).
+3. **Bir sınırı değiştirme** (oturumlar, kuyruk, pencere, zaman aşımları). `sessions.cpp` ya da `server.cpp` başındaki sabitleri düzenleyin (tabloya bakın). Pencere, `uint64_t seen` bit haritasıyla 64'te sınırlıdır; daha büyük bir pencere farklı bir tür ister.
+4. **Yeni bir anahtar değişimi algoritması ekleme.** `encapsulate` algoritma adını çağırandan alır, bu yüzden OpenSSL destekliyorsa burada değişiklik gerekmez. `src/players/routes.cpp` içindeki `algorithm_of` ile `access.key_exchange` doğrulamasını ve istemci SDK'larını değiştirin.
+5. **İşleyici yönlendirmesini değiştirme.** `src/main.cpp` içindeki `Handler` lambdasını düzenleyin (`ansekai::link::Server link(...)` oluşturulan yerde). `Handler` imzası `server.hpp` içindedir.

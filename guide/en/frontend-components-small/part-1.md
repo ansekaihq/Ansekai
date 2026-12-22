@@ -1,0 +1,440 @@
+# frontend-components-small — part 1: billing, legal, motion, ui and world components
+
+## What this part is
+
+Ansekai is the game backend platform in this repository. Its web site and panel (the dashboard where a game owner manages a game) are written in Next.js and React, in `Ansekai/frontend`. This part covers five small component folders under `Ansekai/frontend/src/components`: `billing` (the spending limit card), `legal` (cookie notice, legal links, legal pages), `motion` (page transition, reveal, smooth scroll, tilt card), `ui` (small reusable controls) and `world` (the 3D particle globe on the landing page).
+
+Each folder is its own section below. They are not one feature. They are the small shared pieces that bigger pages use. Almost every file is a React component. A component is a function that returns what to draw. Files that start with `"use client"` run in the browser. Files without it run on the server (Next.js "server components"), or can run in both.
+
+Style files are CSS Modules (`*.module.css`). A CSS Module gives each class a unique name so styles do not leak between components. Components import them as `styles` and use `styles.card`. The CSS files use theme variables such as `--card`, `--page`, `--ink`, `--ink-soft`, `--brand`, `--line`, `--display`, `--ease-out`, defined elsewhere in the global styles.
+
+## How it works from start to finish
+
+Most pieces are independent. The only chains worth knowing are these.
+
+Page change with the iris effect:
+
+```
+click on <a href="/x">  --> IrisTransition.click handler
+   --> leave(): ink circle grows from the click point (closeMs)
+   --> router.push(href)  (Next.js changes the page under the ink)
+   --> pathname changes --> second effect: ink drains (openMs)
+
+code calls irisNavigate("/x") --> window event "ansekai:iris"
+   --> IrisTransition.request handler --> leave() --> router.replace + router.refresh
+```
+
+Landing globe:
+
+```
+ScrollWorld (measures scroll, writes progress ref 0..1, picks the stop text)
+   --> ParticleStage (WebGL scene, reads progress ref each frame)
+         --> buildField() in particle-field.ts (110000 points + GLSL shaders)
+```
+
+Spending limit:
+
+```
+SpendLimit (initial Overage from the server page)
+   --> user types or clicks a quick amount --> save(cents)
+   --> POST /api/billing/limit  (account)  or /api/billing/game-limit (one game)
+   --> response.overage replaces local state
+```
+
+Legal pages: `app/terms`, `app/privacy`, `app/refunds` pages call `LegalPage` and `legalMetadata`, which read text from `lib/legal` and the site setup from `lib/site`.
+
+## Files
+
+## billing
+
+### `Ansekai/frontend/src/components/billing/spend-limit.tsx` — the spending limit card for an account or one game
+
+"Overage" here means use above what the plan includes. A paid plan gives a monthly credit. Above that credit the account may keep using things, but only up to a limit the owner sets. This component shows the numbers and lets the owner change the limit. It is used on the account page (`app/dashboard/account/page.tsx`, no `gameId`) and on a game's settings page (`app/dashboard/games/[gameId]/settings/page.tsx`, with `gameId`). With a `gameId` it edits that game's own limit, which must fit inside what the account leaves.
+
+#### `kAccountSteps`
+Quick amount buttons for the account, in cents: 0, 1000, 2500, 5000, 10000 (Off, $10, $25, $50, $100). 0 means Off.
+
+#### `kGameSteps`
+Quick amounts for one game, in cents: 0, 500, 1000, 2500. They are filtered so none is above what the account leaves.
+
+#### `problems`
+A map from error code to a user message. `limit_below_games` ("lower their limits first") and `invalid_limit` ("Type an amount in dollars, up to $100,000"). Used by `save`. The code `limit_above_account` is not in this map because its message needs a number, so `save` builds it by hand.
+
+#### `SpendLimit({ initial, gameId })`
+Parameters: `initial` is an `Overage` object (type in `lib/billing.ts`: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `games[]`, all money in cents). `gameId` is optional. Returns the card, or `null` if a `gameId` is given but not found in `overage.games`.
+
+State: `overage` (a local copy, replaced after every successful save), `text` (what is in the input, in dollars, starts as `current / 100`), `pending` (a save is running), `message` (a note or error line).
+
+Derived values:
+- `game`: the entry for `gameId`, if any.
+- `current`: the limit being edited (the game's or the account's).
+- `left`: for a game, `max(account limit - (gamesLimit - game.limit), 0)`. That is what the account allows minus what the other games already hold. For the account it is just the account limit.
+- `steps`: the quick amounts, filtered for a game to those `<= left`.
+- `typed`: `centsOf(text)`, the input in cents, or `null` if invalid.
+- `state`: `locked` when `!chargeable` (no paid subscription), else `reached` if the limit is reached, else `off` when `current === 0`, else `on`. `stateText` is the badge text ("Needs a subscription", "Limit reached", "Off", "On"), and the badge gets `data-state` for the CSS color.
+
+Hooks note: all `useState` calls happen before the early `return null`, which keeps the hook order stable.
+
+Bar math: `scale = max(credit + limit, used, 1)`; `included = min(used, credit)`; `above = max(used - credit, 0)`. The bar has two fills (included, above the plan) and a thin marker at the credit position. It has `role="meter"` for screen readers. The usage block is only drawn for the account, not for a game.
+
+When `overage.reached` is true, an alert says plugins, loops, rooms, the Realtime Database, the cache and file downloads wait until next month or a higher limit, while sign in and Player Data continue. (Plugin, loop, room: Ansekai server features; Realtime Database: a per-game data store.)
+
+The form submits through `save(typed)`. The save button is disabled while pending, when not chargeable, or when `typed === current`. The input is disabled when not chargeable. Quick amount buttons call `save(cents)` directly. For a game, an extra "All X" button appears when `left > 0` and `left` is not already one of the steps.
+
+The footer line shows `message` if set, else a help text depending on state: not chargeable (link to `/dashboard/plans`), game (shows account limit and what is open, link to `/dashboard/account`), or the account note ("charged each week once it passes $1"). A list of games with their limits, each linking to `/dashboard/games/<id>/settings`, appears for the account when there are games.
+
+#### `save(cents)` (inner function)
+If `cents` is `null` (invalid input) it shows the `invalid_limit` problem and stops. Otherwise it sets the input text, sets pending, clears the message, then POSTs JSON to `/api/billing/game-limit` with `{ gameId, cents }` or to `/api/billing/limit` with `{ cents }`. On `response.ok` with `body.overage` it replaces state and shows "Saved.". On error `limit_above_account` it says how much the account leaves (`body.left`). Other errors use `problems`, or "Couldn't save that. Try again.". A network failure shows "Can't reach the server. Check your connection.". Always ends with pending false. Side effect: one network call to the backend, which stores the limit. The server is the real judge; the client checks are only for comfort.
+
+### `Ansekai/frontend/src/components/billing/spend-limit.module.css`
+Styles the spending limit card: header and state badge colors, the usage bar with its two fills and credit marker, legend, the editor form and quick amount buttons, notices, and the games list.
+
+## legal
+
+### `Ansekai/frontend/src/components/legal/cookie-notice.tsx` — a one-time cookie notice
+
+#### `seenKey`
+`"ansekai-cookie-notice"`, the `localStorage` key that remembers the notice was closed.
+
+#### `CookieNotice()`
+Takes no props. Texts come from `useWords().cookies` (`text`, `more`, `ok`) from `components/site/use-language`, so it follows the site language. It only tells, it does not ask: the site sets only the cookies needed for sign in. Mounted once in `app/layout.tsx`.
+
+An effect reads `localStorage` (inside try/catch, because storage can be blocked). If not seen, it opens the notice after 1200 ms so it does not disturb the first paint. If seen, the same timer runs with delay 0 and sets `open` false (so it stays closed). The notice is a `div` with `role="region"` and `aria-label` set to `words.more`. The timer is cleared on unmount. Renders `null` when closed. The notice has a link to `/privacy` and an OK button.
+
+#### `close()`
+Hides the notice and stores `"1"` under `seenKey` (try/catch). If storage is blocked, it will show again on the next visit.
+
+### `Ansekai/frontend/src/components/legal/cookie-notice.module.css`
+Styles the `.notice` bar of the cookie notice.
+
+### `Ansekai/frontend/src/components/legal/legal-links.tsx` — turns `{terms}`, `{privacy}`, `{refunds}` in a sentence into links
+
+#### `LegalLinks({ text, names })`
+`text` is a sentence such as "I accept the {terms} and {privacy}". `names` maps each `LegalDocument` (`terms`, `privacy`, `refunds`) to the link label. It splits the text with a regex that keeps the tokens, and for each token that is a known key in `legalPaths` (from `lib/legal`) it renders an `<a>` with `target="_blank"` and `rel="noopener"`, so a form the user is filling is not lost. Other parts become plain text in `Fragment`s. Returns a fragment. Used in `app/login/auth-form.tsx`, `app/dashboard/plans/checkout/checkout-form.tsx` and `app/dashboard/balance/balance-view.tsx`.
+Edge: a part that starts with `{` but is not a known key (for example `{foo}`) is shown as text. `document in legalPaths` is the check.
+
+### `Ansekai/frontend/src/components/legal/legal-page.tsx` — the shared legal page (server component)
+
+#### `names`
+Display names of the three documents in `en` and `tr`.
+
+#### `updated`
+The words "Last updated" in `en` and `tr`.
+
+#### `legalMetadata(document, asked?)`
+Async. Builds the Next.js `Metadata` for a legal page: title `"<name> · Ansekai"`, description from the page lead, canonical link, language alternates (including `x-default`) and Open Graph data. The language is `asked` if it is `"en"` or `"tr"`, else the site language (`getSite()`). It reads `getSite()` and `siteOrigin()` in parallel. Text comes from `legalText(language, document, site.legal ?? {}, host)`. The `?lang=` suffix is added to the canonical only when the language differs from the site default. Called from the `generateMetadata` of the terms, privacy and refunds pages.
+
+#### `LegalPage({ document, asked? })`
+Async server component. Calls `notFound()` when `site.role === "node"` (a node is a server that serves players and has no site; "role" tells whether this machine is main or node). Picks the language like above, gets the host from `siteOrigin()`, makes the text with `legalText`, and formats the `legalVersion` date (a constant in `lib/legal`) in the language, with `timeZone: "UTC"` so the day does not shift. Renders a header with logo and an English/Türkçe switch (links with `?lang=`), the article (title, last updated, lead, sections with paragraphs), and a nav to the other two documents. `aria-current="page"` marks the current language and document. Who the seller is comes from the admin setup (`site.legal`).
+
+### `Ansekai/frontend/src/components/legal/legal-page.module.css`
+Styles the legal page: page, header, language switch, main, article card, updated line, lead, and the other-documents nav.
+
+## motion
+
+### `Ansekai/frontend/src/components/motion/iris-navigate.ts` — ask the iris to change the page from code
+
+#### `irisEvent`
+`"ansekai:iris"`, the name of the window event.
+
+#### `IrisRequest`
+Type `{ href: string }`, the event detail.
+
+#### `irisNavigate(href)`
+Dispatches a `CustomEvent` on `window`. `IrisTransition` listens and leaves the page with the ink effect, then replaces the URL and refreshes server data (so the session state, like being signed in, is reloaded). Called from `app/dashboard/sign-out-button.tsx` and `app/login/auth-form.tsx`. If `IrisTransition` is not mounted nothing happens (browser only; no server use).
+
+### `Ansekai/frontend/src/components/motion/iris-transition.tsx` — the ink page transition
+
+#### Constants
+`closeMs = 480` (ink growing, then navigation starts), `openMs = 560` (ink draining), `stuckMs = 8000` (safety timeout).
+
+#### `IrisTransition()`
+Renders one fixed `div` (aria-hidden). Refs: `iris` (the div), `closed` (ink is covering), `stuck` (safety timer id), `pointer` (last pointer-down position).
+
+First effect (depends on `router`) installs three listeners and defines:
+- `leave(x, y, go)`: sizes the circle to reach the farthest screen corner from the point (`radius = ceil(hypot(across, down)) + 2`), positions it, sets `data-state="closing"`, marks `closed`, runs `go` after `closeMs`, and starts the `stuckMs` timer that clears the state if the new page never arrives, so the screen is never left black.
+- `reduced()`: true when the user prefers reduced motion.
+- `click` (document): finds the nearest `<a>`. It does nothing (lets the browser act) if the href does not start with `/`, starts with `/api`, the click is not a plain left click (meta, ctrl, shift), the ink is already closed, reduced motion is on, the link has `data-iris="off"` (used for tabs that change in place), or the target path equals the current path. Otherwise it calls `preventDefault` and `leave(..., () => router.push(href))`.
+- `request` (window event `irisEvent`): `go` does `router.replace(href)` then `router.refresh()`. If already closed or reduced motion, it just goes. Otherwise it leaves from the last pointer position, or from the screen center if there was none.
+- `press` (document `pointerdown`): remembers the pointer position.
+Cleanup removes all listeners.
+
+Second effect (depends on `pathname`): when the path changes and the ink is closed, it clears the safety timer, sets `closed` false, `data-state="opening"`, and after `openMs` removes the state if still "opening".
+Edge: a link to the same path with a different query/hash is ignored (only pathname is compared). Mounted once in `app/layout.tsx`.
+
+### `Ansekai/frontend/src/components/motion/iris-transition.module.css`
+Styles `.iris`, the circle, and its closing and opening animations.
+
+### `Ansekai/frontend/src/components/motion/return-after-sign-in.tsx`
+
+#### `ReturnAfterSignIn()`
+Renders nothing. On mount it calls `takeReturn()` from `lib/return-to` (reads and clears the saved return address, key `ansekai-return`) and, if there is one, does `window.location.replace(back)`. Purpose: a program that was waiting on its OAuth consent page (the `/connect` page) gets its user back after a Google sign in, which ends on the panel. Mounted in `app/dashboard/layout.tsx`. `replace` keeps the panel out of the back history.
+
+### `Ansekai/frontend/src/components/motion/reveal.tsx`
+
+#### `RevealProps`
+`children`, optional `className`, optional `delay` (ms).
+
+#### `Reveal({ children, className, delay })`
+Wraps content in a `div` that rises into place the first time it enters the screen. Uses an `IntersectionObserver` with `rootMargin: "0px 0px -8% 0px"` (counts as visible slightly before the bottom edge). On first intersection it sets `visible` true and disconnects, so it plays once. `delay` becomes `transitionDelay`. Used in `app/page.tsx` and `components/site/pricing-plans.tsx`. Edge: content stays in the hidden state until JS runs (with reduced motion the CSS shows it at once, with no transition).
+
+### `Ansekai/frontend/src/components/motion/reveal.module.css`
+Styles `.reveal` (hidden, shifted) and `.visible` (in place).
+
+### `Ansekai/frontend/src/components/motion/smooth-scroll.tsx`
+
+#### `SmoothScroll()`
+Renders nothing. Uses the `lenis` library to turn wheel steps into soft movement. Skips everything for reduced motion. Options: `lerp: 0.085`, `anchors: { offset: -90 }` (section links glide and stop 90px above, for the sticky header), `allowNestedScroll: true` (a code block or editor that scrolls on its own takes the wheel first; elements can also opt out with `data-lenis-prevent`, as `Select` does). It drives Lenis with a `requestAnimationFrame` loop and cleans up with `cancelAnimationFrame` and `destroy`. A second effect on `pathname` calls `resize()` and `scrollTo(0, { immediate: true, force: true })` so a new page starts at the top. Mounted once in `app/layout.tsx`.
+
+### `Ansekai/frontend/src/components/motion/tilt-card.tsx`
+
+#### `maxDegrees`
+`7`. The tilt is `(0.5 - y) * 14` degrees on one axis and `(x - 0.5) * 14` on the other, so at an edge it is at most 7 degrees.
+
+#### `TiltCard({ children, className })`
+A card that tilts like a foil trading card, with a shine that follows the pointer. It sets CSS variables `--tilt-x`, `--tilt-y`, `--shine-x`, `--shine-y`, `--shine` directly on the element (no React state, so no re-render on each move). Has a bare `data-hop` attribute (nothing in `frontend` reads it: no CSS selector or script uses it, so it looks like an unused marker). The class is `styles.card` plus the optional `className`, and a `span.shine` is added after the children. Used in `app/page.tsx`.
+
+#### `move(event)` (inner)
+Ignores touch pointers. Reads the box with `getBoundingClientRect` and sets the variables from the pointer position in 0..1.
+
+#### `leave()` (inner)
+Resets tilt to 0deg and `--shine` to 0.
+
+### `Ansekai/frontend/src/components/motion/tilt-card.module.css`
+Styles `.card` (perspective transform from the variables) and `.shine` (the moving highlight).
+
+## ui
+
+### `Ansekai/frontend/src/components/ui/app-mark.tsx`
+
+#### `AppMark({ name, logo, size })`
+The mark of a program connected over OAuth (for example an AI app). `size` is `"large"` (default) or `"small"`. Priority: (1) if `logo` is set, an `<img>` of it with `referrerPolicy="no-referrer"` and a plain img (the lint rule is disabled on purpose: the address is the program's own, and Next's image optimizer would fetch any site); (2) if `knownApp(name)` (from `lib/known-apps`) matches, a colored tile with that app's built-in SVG shapes through `dangerouslySetInnerHTML`, which is safe because the shapes are constants in that file, nothing a program sent; (3) otherwise the first letter of the name uppercased, or `?` if the name is empty. Used in `app/dashboard/account/connected-apps.tsx` and `app/connect/consent-form.tsx`.
+
+### `Ansekai/frontend/src/components/ui/app-mark.module.css`
+Styles `.tile`, `.small`, `.letter`.
+
+### `Ansekai/frontend/src/components/ui/arrow.tsx`
+
+#### `Arrow({ to })`
+An SVG arrow, `to` is `"left"` (default) or `"right"`. Takes the color and size of the surrounding text. Used for back links, pagers and next buttons, and by `SideMenu`. Icons are used instead of text arrows on purpose (project rule).
+
+### `Ansekai/frontend/src/components/ui/arrow.module.css`
+Styles `.arrow`, `.left`, `.right`.
+
+### `Ansekai/frontend/src/components/ui/check.tsx`
+
+#### `CheckProps`
+`label`, `checked`, optional `hideLabel` (only screen readers hear the label), `onChange(checked)`.
+
+#### `Check(props)`
+A custom checkbox built as a `<button role="checkbox">` with `aria-checked`. Clicking calls `onChange(!checked)`. The class `nodrag` stops the node-canvas (the visual editor) from dragging when this is clicked. The tick is an SVG path that draws itself in CSS. Used in `app/dashboard/games/[gameId]/kumi-area.tsx`. With `hideLabel`, the label goes to `aria-label`.
+
+### `Ansekai/frontend/src/components/ui/check.module.css`
+Styles `.check` and `.box` (fill with bounce, tick draw).
+
+### `Ansekai/frontend/src/components/ui/confirm-dialog.tsx`
+
+#### `ConfirmDialogProps`
+`title`, optional `subject` (what will go, own line), `text`, `action` (confirm button words), `pending`, `cancel` (default "Cancel"), `waiting` (default "One moment..."), `onConfirm`, `onClose`.
+
+#### `ConfirmDialog(props)`
+Asks before something that cannot be undone. It uses the native `<dialog>`: an effect calls `showModal()` on mount, so the parent shows it by rendering it and drops it from the tree when closed. `onClose` fires on the native close event (Escape, or Cancel's `modal.close()`). Cancel has `autoFocus` so Enter never confirms by accident. Both buttons are disabled while `pending`; the confirm button then shows `waiting`. `useId` links the title to `aria-labelledby`. Confirm does not close the dialog itself; the parent decides after its work. Used in value editor, script area, realtime browser, plugin editor, loop editor, file browser and others under `app/dashboard/games/[gameId]`.
+
+### `Ansekai/frontend/src/components/ui/confirm-dialog.module.css`
+Styles `.modal`, `.subject`, `.text`, `.actions`, `.cancel`, `.danger`.
+
+### `Ansekai/frontend/src/components/ui/more-icon.tsx`
+
+#### `MoreIcon()`
+Three dots drawn as SVG circles, 18x18, centered in the box (a text "..." sits on the text baseline and never looks centered). Used in `user-list.tsx` and `admin-panel.tsx`. No CSS file.
+
+### `Ansekai/frontend/src/components/ui/segmented.tsx`
+
+#### `SegmentedProps<Value>`
+`label` (for screen readers), `value`, `options` (`{ id, label }[]`), `onChange(value)`. Generic over the string type of the ids.
+
+#### `Segmented(props)`
+A row of pills instead of a native select. It is a `radiogroup` of `radio` buttons. The selected pill is shown by a sliding `thumb` element positioned with CSS variables `--count` (number of options) and `--index` (index of the chosen one; `max(findIndex, 0)`, so an unknown value shows the first). Used in the admin panel and its tabs (`admin-panel.tsx`, `incidents.tsx`, `pre-registrations.tsx`, `plan-requests.tsx`, `operations.tsx`), the plan apply form and the world editor.
+
+### `Ansekai/frontend/src/components/ui/segmented.module.css`
+Styles `.segmented` and the sliding `.thumb`.
+
+### `Ansekai/frontend/src/components/ui/select.tsx`
+
+#### `SelectOption`
+`{ value, label, color? }`. `color` draws a small swatch.
+
+#### `SelectProps`
+`label`, `value`, `options`, `placeholder` (default "Choose…"), `small`, `className`, `onChange(value)`.
+
+#### `Place`
+Type `{ left, top, width, up }`, where the list goes.
+
+#### `listHeight`
+`260`. If there is less room than this under the button and more room above, the list opens upward.
+
+#### `Select(props)`
+A site-styled select replacing the browser one. The list is drawn with `createPortal` into `document.body`, so it floats over everything and a node on a zoomed canvas can show it whole. The button has role `combobox` and classes `nodrag nowheel` (so the canvas does not drag or zoom). State: `open`, `active` (highlighted index), `place`.
+
+Effects:
+- layout effect on `open`: measures the trigger and sets `place` (6px gap; width at least 140).
+- effect on `open`: while open, a pointerdown or wheel outside both the trigger and the list, and any window resize, closes it (so the list never floats away).
+- effect on `active`/`open`: scrolls the active item into view (`block: "nearest"`).
+
+Inner functions:
+- `show()`: sets `active` to the selected index (or 0) and opens.
+- `choose(next)`: closes, gives focus back to the button, and calls `onChange` only if the value actually changed.
+- `keys(event)`: ArrowDown, ArrowUp, Home, End move the active item (or open the list if closed); Enter or Space chooses (or opens); Escape closes and stops propagation (so a parent dialog does not also close); Tab closes.
+
+The list sets `data-lenis-prevent` so smooth scroll leaves its wheel alone. With no options it shows "Nothing to choose yet". Items use `aria-selected` and ids `${id}-${index}` for `aria-activedescendant`. Used in module limits, apply form, access rules, exclusive switch, Kumi area, plugin editor and more.
+Edge: the list text "Nothing to choose yet" and the default placeholder are English only (not translated here).
+
+### `Ansekai/frontend/src/components/ui/select.module.css`
+Styles `.trigger`, `.small`, `.placeholder`, `.swatch`, `.chevron`, `.list`, `.up`, `.tick`, `.none`, `.active`.
+
+### `Ansekai/frontend/src/components/ui/side-menu.tsx`
+
+#### `icons`
+A record from icon name to SVG path content on a 24 grid: home, sdk, auth, data, realtime, storage, cache, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, waitlist, requests, incidents, stats, operations, observe. They use the text color.
+
+#### `SideMenuItem`, `SideMenuGroup`
+`SideMenuItem` is `{ href, icon, label, exact? }`. `SideMenuGroup` is `{ label?, items }`.
+
+#### `SideMenu({ label, back, groups })`
+The left menu of a game page and of the admin side. Shows a back link (with `Arrow`) and a `nav`. A group with a `label` is drawn as a titled block; a group without one has its items placed directly. Uses `usePathname` to find the open page. Used by `game-menu.tsx` and `admin-panel.tsx`.
+
+#### `MenuLink({ item, pathname })` (private)
+Renders one link. It is current (`aria-current="page"`) when the path equals the href or starts with `href + "/"`; with `exact` only equality counts (use it for a root like the game home, which would otherwise match every sub page). `icons[item.icon]` is undefined for an unknown icon name, so the svg is just empty (no error).
+
+### `Ansekai/frontend/src/components/ui/side-menu.module.css`
+Styles `.menu`, `.back`, `.menuGroup` and the links.
+
+### `Ansekai/frontend/src/components/ui/switch.tsx`
+
+#### `SwitchProps`
+`label`, optional `text` (small explanation), `checked`, `onChange(checked)`.
+
+#### `SwitchRow(props)`
+A whole row that flips: a `<button role="switch">` with the words on the left and a track and knob on the right; the click works anywhere on the row. Used in the admin payments panel, the admin panel, the docs editor and the setup form.
+
+### `Ansekai/frontend/src/components/ui/switch.module.css`
+Styles `.row`, `.words`, `.track`.
+
+## world
+
+### `Ansekai/frontend/src/components/world/particle-field.ts` — builds the 110000 points and their shaders
+
+A shader is a small program that runs on the graphics card (GPU). The vertex shader moves each point; the fragment shader colors each pixel. The points morph between three shapes: rain, a galaxy disk, and a globe. All morphing happens on the GPU, so the browser only updates a few numbers each frame. It uses `three` (a WebGL library).
+
+#### `count`, `radius`, `land`
+`110000` points, globe radius `1.3`, and `-0.06`: terrain noise above this is land.
+
+#### `vertexShader` (GLSL string)
+Uniforms: `uTime`, `uFall`, `uDisk`, `uGlobe`, `uTurn`, `uPixel`. Per-point attributes: `aRain`, `aDisk`, `aTone`, `aColor`, `aSeed`, plus the built-in `position` (the globe position). Helpers `aroundY` and `aroundX` build rotation matrices. In `main`: `toDisk` and `toGlobe` are smoothsteps of `uDisk`/`uGlobe` shifted by the point's seed (so points do not all move together). Rain falls with `mod` wrap-around. The disk rotates with time. The globe rotates with `uTurn`. The final place mixes rain to disk to globe. A sine drift (`flight`) pushes points off their line in between shapes. `facing` dims the far side of the globe to a faint glow. `vColor` mixes the tone and the globe color. `gl_PointSize` scales with `uPixel` and distance.
+
+#### `fragmentShader` (GLSL string)
+Makes points round: discards pixels farther than 0.5 from the center and fades toward the edge. Output color times 0.85. Combined with additive blending, overlapping points glow.
+
+#### `tones`, `sea`, `shore`, `peak`, `regionLight`
+Colors. `tones` are the four galaxy colors (orange, pink, violet-blue, cyan). `sea`, `shore`, `peak` color the globe (deep blue, cyan, light violet). `regionLight` is a bright orange (multiplied by 3) for the few dots that stand for server regions.
+
+#### `tone(along)`
+Maps 0..1 to a color along the `tones` gradient (clamped to 0.999 so the index never overruns). Used for the galaxy color by distance from the center.
+
+#### `terrain(x, y, z)`
+Layered sine/cosine waves that read as continents on a sphere. Returns a height number; compared with `land`. Not real geography.
+
+#### `buildField()`
+Exported. Returns `{ points, material }`. Steps for each point: place it on a spiral (golden angle `2.39996`) over the sphere; if it lands in the sea, re-roll the position up to 12 times with 90 percent chance each, so most points end on land; compute the globe position and color (sea color, or shore-to-peak blend by height); with chance `0.0012` on land, make it a bright region dot; random rain position; galaxy position with three arms, spiral angle, and a thin thickness; tone from distance; random seed. It then builds a `BufferGeometry` with those attributes and a `ShaderMaterial` (transparent, `depthWrite: false`, additive blending, all uniforms start at 0 except `uPixel` 1). `frustumCulled = false` because the shader moves points outside the bounding box the CPU knows. Cost: building 110000 points takes a moment, which is why `ParticleStage` builds only when the section is near. The caller must dispose geometry and material. Uses `Math.random`, so each visit is a different planet.
+
+### `Ansekai/frontend/src/components/world/particle-stage.tsx` — the WebGL canvas and its frame loop
+
+#### `distance`, `sideShift`, `ramp`
+`distance = 5.6` (camera distance), `sideShift = 0.2` (how far to push the globe to the side in wide frames), `ramp` is `THREE.MathUtils.smoothstep`.
+
+#### `ParticleStage({ progress })`
+`progress` is a ref to a number 0..1 (scroll progress, written by `ScrollWorld`). Returns an `aria-hidden` div that holds the canvas.
+
+An effect waits with an `IntersectionObserver` (`rootMargin: "100% 0px"`, i.e. one screen early) and calls `start` once. `start`:
+1. Creates a `WebGLRenderer` (alpha, no antialias) in try/catch; if WebGL is not available it quietly stops (no globe, the page still works).
+2. Checks reduced motion. Makes scene, `PerspectiveCamera(35)`, a `THREE.Timer`, and the pointer look values.
+3. Pixel ratio capped at 1.75. Adds the canvas to the holder. Builds the field.
+4. `resize()`: sets size, aspect, and `reach` (camera distance grows on narrow frames). `setViewOffset` puts the globe to one side on wide frames (aspect over 1.2) and up on tall ones, leaving room for the words. Sets `uPixel` from pixel ratio and height.
+5. `draw()`: updates the timer; `eased` follows `progress.current` with exponential smoothing (`1 - exp(-delta*6)`), or stays 1 for reduced motion (final globe, no motion); the camera look eases toward the pointer; sets uniforms: `uTime` grows, `uFall = eased*6`, `uDisk = ramp(eased, 0.12, 0.42)`, `uGlobe = ramp(eased, 0.56, 0.86)`, `uTurn = eased*2.6 + time*0.05`; positions the camera and renders.
+6. `loop()`: draws and asks for the next frame only while `visible`.
+7. `pointer(event)`: stores the pointer as -0.5..0.5 target (passive listener on window).
+8. An `IntersectionObserver` pauses the loop when off screen and restarts it when back. A `ResizeObserver` calls `resize()` (and redraws once in reduced motion, since there is no loop).
+9. `stop` cancels the frame, disconnects observers, removes the listener, disposes geometry, material and renderer, forces context loss (frees the GPU context) and removes the canvas.
+Cleanup runs `nearby.disconnect()` and `stop()`. `stop` starts as an empty function, so cleanup before `start` is safe.
+
+### `Ansekai/frontend/src/components/world/particle-stage.module.css`
+Styles `.stage`, the holder for the canvas.
+
+### `Ansekai/frontend/src/components/world/scroll-world.tsx`
+
+#### `cuts`
+`[0.2, 0.6]`: scroll progress points where the text stop changes. With two cuts there are three stops, so `stops` should have three items (the code does not enforce it; (unclear: the landing page passes exactly three)).
+
+#### `clamp(value)`
+Limits a number to 0..1.
+
+#### `ScrollWorld({ stops })`
+`stops` is a list of `{ title, text }`. Renders a tall `section` (the track), a backdrop, and a pinned (sticky) area with the `ParticleStage` and an ordered list of the stops; the list item whose index equals `stop` gets the `current` class. Used once in `app/page.tsx`.
+
+An effect defines `measure()` and runs it at start and on `scroll` (passive) and `resize`:
+- `passed = clamp(-top / (height - viewportHeight))`, the scroll progress inside the track; written to `progress.current` (a ref, so no re-render per frame).
+- `arriving` and `leaving` fade the page dark when the section comes in and out; the result is written as CSS variable `--dark` on the section (`arriving * (1 - leaving)`).
+- `setStop(count of cuts passed)` (React state, re-renders only when the value changes).
+`room` uses `max(..., 1)` to avoid dividing by zero.
+
+### `Ansekai/frontend/src/components/world/scroll-world.module.css`
+Styles `.track` (tall), `.backdrop` (dark overlay driven by `--dark`), `.pin` (sticky), `.field` (canvas area), `.stops` and `.current`.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+|---|---|---|
+| `kAccountSteps` | 0, 1000, 2500, 5000, 10000 cents | Quick limits for the account |
+| `kGameSteps` | 0, 500, 1000, 2500 cents | Quick limits for a game |
+| max typed limit | $100,000 (in `centsOf`, `lib/billing`) | Above it the input is invalid |
+| `seenKey` | `ansekai-cookie-notice` | localStorage key for the cookie notice |
+| cookie delay | 1200 ms | Wait before showing the notice |
+| `irisEvent` | `ansekai:iris` | Window event name |
+| `closeMs` / `openMs` / `stuckMs` | 480 / 560 / 8000 ms | Iris timings |
+| Reveal rootMargin | `0px 0px -8% 0px` | Triggers a bit before the bottom edge |
+| Lenis `lerp` | 0.085 | Smoothness of scroll |
+| Lenis anchor offset | -90 px | Section links stop above the header |
+| `maxDegrees` | 7 | Tilt of `TiltCard` |
+| `listHeight` | 260 px | Select opens up below this room |
+| Select min width | 140 px | Minimum list width |
+| `count` | 110000 | Particles |
+| `radius` | 1.3 | Globe radius |
+| `land` | -0.06 | Noise cut for land |
+| `distance` / `sideShift` | 5.6 / 0.2 | Camera distance and side offset |
+| pixel ratio cap | 1.75 | Renderer pixel ratio |
+| `cuts` | 0.2, 0.6 | Scroll points for text stops |
+
+## Things that bite
+
+- `SpendLimit` keeps its own copy of `overage`. If the parent re-renders with a new `initial`, the copy is not updated (`useState` only uses the first value). Reload the page or add a `key` to reset.
+- `SpendLimit`'s numbers are cents, but the input is dollars. Always go through `centsOf` and `centsText`.
+- `SpendLimit` text strings are English only here, unlike `CookieNotice`, which uses translations.
+- `IrisTransition` skips links to `/api`, to the same path, and links with `data-iris="off"`. Add `data-iris="off"` to any link that changes tabs in place, or the ink will play for no page change.
+- `IrisTransition` only listens when mounted (in `app/layout.tsx`). `irisNavigate` does nothing without it.
+- `ReturnAfterSignIn` runs `takeReturn()`, which consumes the saved address. Mount it only once, or the second copy sees nothing.
+- `Select` closes on any wheel event outside it, and on resize. `Escape` calls `stopPropagation` so a dialog under it stays open.
+- `ConfirmDialog` is shown by existing. If the parent keeps it mounted after close, it will not reopen (`showModal` runs only on mount). Render it conditionally.
+- `ParticleStage` and the shader: any attribute name must match between `buildField` and `vertexShader`. Buffers must be disposed (done in `stop`).
+- `ScrollWorld`: the number of `stops` should be `cuts.length + 1`.
+- `AppMark` uses `dangerouslySetInnerHTML`; only constant SVG from `lib/known-apps` may ever go in.
+- `LegalPage` returns not found on a node; legal text and seller come from the admin setup, not from this file.
+- Respect reduced motion: `IrisTransition`, `SmoothScroll` and `ParticleStage` check `prefers-reduced-motion`. New motion code should too.
+
+## How to change it
+
+1. Add a quick limit amount: edit `kAccountSteps` or `kGameSteps` in `billing/spend-limit.tsx` (values in cents). The server still decides the real maximum.
+2. Add a menu icon: add a key and SVG path to `icons` in `ui/side-menu.tsx` (24 grid, stroke style), then use that key as `icon` in the `SideMenuItem` of `game-menu.tsx` or `admin-panel.tsx`.
+3. Add a legal document: add the key to `LegalDocument`, `legalPaths` and the text in `lib/legal`; add its name in `names` in `legal/legal-page.tsx`; add the regex token in `legal/legal-links.tsx`; add an `app/<name>/page.tsx` calling `LegalPage` and `legalMetadata`.
+4. Add a known AI app mark: add an entry to `apps` in `lib/known-apps.ts` (a `match` regex, `color`, `name`, `svg`); `AppMark` picks it up with no change.
+5. Change the globe: shapes and colors live in `buildField` and the shaders in `world/particle-field.ts`; the scroll timing is in `ParticleStage.draw` (the `ramp` ranges) and `cuts` in `scroll-world.tsx`. Keep `cuts.length + 1` equal to the number of stops sent from `app/page.tsx`.
+6. Change the transition speed: `closeMs`, `openMs` in `motion/iris-transition.tsx`, and keep the CSS animation durations in `iris-transition.module.css` the same.

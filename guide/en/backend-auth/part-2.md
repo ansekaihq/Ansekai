@@ -1,0 +1,282 @@
+# backend-auth — part 2: HTTP routes and the admin second step
+
+## What this part is
+
+Ansekai is the backend platform: game developers sign up, make games, and use services (rooms, storage, plugins and so on) through a web panel. This part is the code that answers the HTTP requests about the account itself: sign up, sign in, sign out, forgot password, change email, change name, profile picture, Google sign in, and the "second step" (an authenticator app code) for the admin.
+
+Some words you need:
+- **main** = the one server that has the database of accounts and the panel. A **node** is another server that runs games for the main; a node has no sessions of its own. **home** = the place (server) where a game lives; the main forwards some panel requests to the home of a game.
+- **session** = a random token in a cookie (`ansekai_session`). The database keeps only its SHA-256 hash.
+- **ticket** = a random token given to the browser while a step is half finished (for example "I sent you a code by email, come back with the code"). The database keeps only the hash.
+- **second step / second factor** = after the password, a 6-digit code from an authenticator app (TOTP, the same as Google Authenticator) or a one-time recovery code.
+- **Tsunagi** (the io_uring network engine) runs the HTTP server; handlers here are plain functions that take a `Request` and return a `Response`.
+
+The two files are `src/auth/routes.cpp` (all account routes, plus a few helpers other modules use) and `src/auth/second_factor.cpp` (TOTP for the admin). Their headers are `include/ansekai/auth/routes.hpp` and `include/ansekai/auth/second_factor.hpp`.
+
+## How it works from start to finish
+
+Sign up with email (every sign in step that uses email works the same way):
+
+```
+browser                        main (routes.cpp)                         database / mail
+POST /api/auth/register ---->  register_user: check body, hash password
+                               send_code(kSignUp, waiting data) --------> code row + email
+        <---- 202 {code:{ticket,email}}
+POST /api/auth/register/code ->register_code: check_code(ticket, code)
+                               create_user_hashed, mail "welcome"
+        <---- 201 + Set-Cookie session + device cookie  (signed_in)
+```
+
+Sign in:
+
+```
+POST /api/auth/login  -> rate limit -> verify_login(email,password)
+   admin (or account without email):  second factor needed? -> 200 {secondFactor:{ticket}}
+                                                       else -> signed_in (200)
+   normal user: send_code(kSignIn) -> 202 {code:{ticket,email}}
+POST /api/auth/login/code -> check_code -> tell_sign_in mail -> signed_in
+POST /api/auth/login/second -> (second_factor.cpp) ticket + TOTP/recovery code -> signed_in
+```
+
+Every normal user signs in with password AND a code mailed to them. The admin signs in with name and password only (so a broken mail server cannot lock the admin out), optionally plus an authenticator code.
+
+Every other protected route in the whole backend calls `request_user(request)` to learn who is asking. On the main it reads the session cookie; with no cookie it tries an OAuth token, then a deploy key. On a node it reads a signed ticket from the main (`homes::read_ticket`).
+
+`main.cpp` registers everything: `auth::add_routes`, then later `auth::second_factor::add_routes`. It also installs `refuse_held` in the "forward" hook of the router, and `worlds/routes.cpp` calls `refuse_held` too.
+
+## Files
+
+### `src/auth/routes.cpp` — account routes, session helpers, request_user
+
+The file starts with usings, constants, then an anonymous namespace with private helpers and handlers, then the public functions from `routes.hpp`. All handlers use the thread's database connection (`db::thread_connection()`), so they must be registered as `RouteMode::Blocking` (they may wait for the database). Almost every error is a short code string through `error_response(status, "code")`; the panel translates the codes.
+
+#### Constants (top of file)
+- `kSessionCookie` `"ansekai_session"`: the session cookie name.
+- `kStateCookie` `"ansekai_oauth_state"`: holds the random `state` of a Google sign in.
+- `kDeviceCookie` `"ansekai_device"`: the "known browser" cookie.
+- `kSessionSeconds` 30 days: session cookie lifetime.
+- `kDeviceDays` 180: how long a known browser is remembered.
+- `kDevicesKept` 10: how many browsers one account remembers.
+- `kStateSeconds` 10 minutes: life of the Google state cookie.
+- `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxNameSize` 80, `kMaxAvatarSize` 256 KiB, `kStateSize` 32 (random bytes for the state).
+- `kLoginWindow` 15 minutes, `kLoginsFromOne` 10, `kLoginsFromAll` 50: the sign in limiter (see `too_many_logins`).
+
+#### `cookie_header(config, name, value, max_age)`
+Builds a `Set-Cookie` value: `Path=/; HttpOnly; SameSite=Lax; Max-Age=...`, plus `Secure` when `config.secure_cookies` is on. Max-Age 0 deletes the cookie. Used by `logout`, `google_start`, `google_callback`, `signed_in`.
+
+#### `remember_device(config, user_id)`
+Makes a new random token, stores its hash in `login_devices` for the account, deletes devices older than 180 days or beyond the newest 10, and returns a `Set-Cookie` string for the device cookie (`Path=/api/auth`, `HttpOnly`, `SameSite=Strict`, 180 days). Why: a browser that already signed in gets a softer rate limit (strangers cannot lock the owner out). Side effect: two database writes. Callers: `signed_in`, `google_callback`.
+
+#### `known_device(request, name)`
+Returns true if the device cookie matches a `login_devices` row of the account whose email OR username equals `name`, and the row is less than 180 days old. False if the cookie or name is empty. Caller: `login`. Only the server reads the cookie (it is `HttpOnly` and only sent to `/api/auth`).
+
+#### `banned(user)`
+Builds the 403 response `{error:"account_banned", until: <date or null>}`. Callers: `login`, `login_code`, `reset_password`.
+
+#### `user_json(user)`
+The JSON the panel gets about an account: `id`, `email`, `displayName`, `plan`, `gameLimit` (null = unlimited), `isAdmin`, `hold` (status and until, or null), `lockedGames` (games locked because of the plan's game limit), `paymentFailed` (a subscription is `past_due`), `lockedByPayment` (the last subscription is past due or ended after being past due), `adminPath` (only for the admin: the hidden admin URL path from site settings) and `avatar` (a URL `/api/account/avatar?v=<ms>` or null; the version number is the time of upload so browsers can cache it forever). It runs several queries. `find_plan(user.plan)` returns an `std::optional<Plan>` and it is dereferenced without a check, so an unknown plan id would be undefined behavior (unclear: whether the database prevents that). Callers: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
+
+#### `text_field(body, name)`
+Reads a string field from JSON; missing or not a string gives `""`. Used everywhere so a wrong type never throws.
+
+#### `tell_sign_in(user, request)`
+Sends the "signed in" mail (template `kSignedIn`) with name, time (to the minute) and client address, so the owner sees strangers. Callers: `login_code`, `google_callback`.
+
+#### `code_sent(ticket, email)`
+Response 202 with `{code:{ticket,email}}`: "the code went to your email". The browser keeps the ticket.
+
+#### `code_failed(check)`
+Wrong code gives 401 `wrong_code`; anything else (expired, used up) gives 410 `code_expired`.
+
+#### `register_user(config, request)` — POST /api/auth/register
+Step 1 of sign up. Refuses if login is off in config (`login_disabled`) or sign up is off in site settings (`signup_disabled`), body is not JSON object (`invalid_request`), email empty after `normalize_email` (`invalid_email`), password not 8..128 bytes (`invalid_password`), display name longer than 80 (`invalid_name`), or the terms box is not ticked (`terms_required`, via `site::accepted_terms`). With no name, the part of the email before `@` is used. It then checks whether the email is taken and ALWAYS hashes the password (so timing tells nothing). If taken, `send_taken` mails the owner "you already have an account"; if free, `send_code(kSignUp, {email,"",name,hash})` stores the waiting data and mails a code. Both answer 202 the same way, so nobody learns which emails have accounts. No account is created yet. Too many codes gives 429 `too_many_codes`.
+
+#### `register_code(config, request)` — POST /api/auth/register/code
+Step 2. Same switches checks, then `check_code(kSignUp, ticket, code)`. If pre-registration is on in site settings, it records the terms acceptance and hands the data to `site::pre_register` (the admin lets accounts in by hand). Otherwise `create_user_hashed`; null means the email was taken meanwhile (409 `email_taken`). On success it records the acceptance, mails the welcome mail, and returns `signed_in(config, user, 201)`.
+
+#### `picture_type(bytes)`
+Looks at the first bytes: PNG signature, JPEG `ff d8 ff`, or `RIFF....WEBP`. Returns the mime type or nothing. The claimed Content-Type is not trusted.
+
+#### `trimmed(text)`
+Removes spaces at both ends. Used by `change_name`.
+
+#### `hex_of(bytes)` / `bytes_of_hex(text)`
+Convert bytes to lowercase hex and back. Why: the database wrapper sends text values, so binary avatars go in as hex and PostgreSQL does `decode($1,'hex')` / `encode(avatar,'hex')`. `bytes_of_hex` assumes valid lowercase hex.
+
+#### `change_name(request)` — POST /api/account/name
+Needs a JSON body (400 `invalid_request`, checked first) and a session (401 `not_signed_in`). Trims `displayName`; empty or over 80 gives 400 `invalid_name`. Updates `users.display_name` and returns the new `user`.
+
+#### `change_avatar(request)` — POST /api/account/avatar
+Raw image bytes in the body. Needs a session; Content-Type must start with `image/` (415 `invalid_avatar`, a form on another site cannot send that type); size over 256 KiB gives 413 `avatar_too_large`; unknown format gives 400 `invalid_avatar`. Stores bytes, type and `avatar_at = now()`. Note: it returns `user_json(*user)` built from the user object read BEFORE the update, but the avatar URL is read from the database inside `user_json`, so it shows the new one.
+
+#### `remove_avatar(request)` — POST /api/account/avatar/remove
+Sets avatar columns to NULL.
+
+#### `avatar(request)` — GET /api/account/avatar
+Returns the picture of the signed in account only (404 `not_found` if none). Sets `Cache-Control: private, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'` so the file can never run as a page.
+
+#### `too_many_logins` (declaration, then definition later)
+Declared early with default `known = false` because `password_of`'s neighbours and `check_password` need it. See the definition below.
+
+#### `password_of(database, user_id)`
+Returns the `password_hash` of the account, or nothing if there is no row or the hash is NULL. A database value is a `std::optional<std::string>` (`db::Value`), so a NULL column comes out as an empty optional. A Google-only account has a NULL hash, so it counts as "no password". The query compares `id::text` with the id string. Callers: `change_email`, `change_email_code`, `me`, `check_password`.
+
+#### `change_email(request)` — POST /api/account/email
+Starts an email change. Needs a session. The new email is normalized (empty gives 400 `invalid_email`). If the account has a password, `check_password` must pass (the password proves it is the owner; a stolen session alone is not enough). If it has no password and no email at all (the admin), 409 `password_required`. Then, as in sign up, a taken email answers like a free one (`send_taken` vs `send_code(kEmail, {newEmail, userId})`). An account WITHOUT a password (Google) also gets a second code at its current address, and the answer holds both tickets (`code` and `current`). 429 `too_many_codes` on limits.
+
+#### `change_email_code(request)` — POST /api/account/email/code
+Finishes the change. For an account without password and with an email, `currentTicket` and `currentCode` are checked first (so the new code is not wasted); both tickets must belong to this account. If a current ticket or code is missing, 400 `current_code_required`; the current ticket must also carry this account's id and its current email, else 410 `code_expired`. Then the new code is checked and must belong to this account. Then in one try block: update `users.email` and bump `account_revision`, delete all `login_devices`, delete all sessions except the current one. A unique violation gives 409 `email_taken`; other database errors are rethrown. After that: `homes::push_user` (tell the homes about the change), `oauth::end_all` (end OAuth tokens), and a mail "email changed" to the OLD address. Returns `{email}`.
+
+#### `too_many_logins(request, name, known)` — the limiter
+Counts sign in tries per account name, lowercased. A static `Limiter` and two policies: normal = 10 per window from the same address AND 50 from all addresses (window 15 minutes, and the wait is 15 minutes); `own` (for known browsers) = only the 10 per address rule. Requests from the machine itself (`site::is_local`) are never limited. Not existing accounts count the same as existing ones, so the wait leaks nothing. Returns an empty optional when allowed, else 429 `too_many_logins` with `retryAfter` and a `Retry-After` header. Callers: `login`, `check_password` (with the key `"password:"+userId`).
+
+#### `login(config, request)` — POST /api/auth/login
+The `email` field holds an email, or the admin's name (no `@`, so it is not normalized). Password over 128 bytes gives 401 right away (no hashing). Then rate limit, then `verify_login`. On failure it asks `site::pre_registration_state` so someone who is waiting for approval sees `pre_registration_<state>` (403) instead of "wrong password"; else 401 `invalid_credentials`. A banned account gets `banned()`. If sign in is closed (config or site setting) and the user is not admin, 403 `login_disabled`. For the admin or an account without email: if `second_factor::required`, answer `{secondFactor:{ticket}}` (200), else sign in at once. For others: mail a code (`kSignIn`) and answer 202.
+
+#### `login_code(config, request)` — POST /api/auth/login/code
+Checks the mailed code, loads the user (gone gives 410 `code_expired`), checks ban and closed sign in again (they may have changed while the code travelled), sends `tell_sign_in`, and `signed_in`.
+
+#### `forgot(config, request)` — POST /api/auth/forgot
+Needs sign in to be open. Looks the email up; if an account exists, `send_code(kReset, ...)`. Otherwise (or if the code could not be sent) it answers with `fake_ticket()`. Always answers the same, so nobody learns which emails exist. (The send limit failure also looks like success on purpose.)
+
+#### `reset_password(config, request)` — POST /api/auth/reset
+Checks password length first (so a bad password never uses up the code), then the code. Then: new password hash, delete all sessions and devices of the account, `oauth::end_all`, mail "password changed". Then it reloads the user and applies the same ban / closed checks; if the account has a second step it answers with `{secondFactor:{ticket}}` instead of signing in (the inbox proves the email, not the app). Else `signed_in`.
+
+#### `logout(config, request)` — POST /api/auth/logout
+Requires a JSON content type (against cross-site forms). Deletes the session row and clears the cookie.
+
+#### `me(request)` — GET /api/auth/me
+401 if not signed in, else `{user: ..., hasPassword}`. The panel uses `hasPassword` to know whether to ask for the password before an email change.
+
+#### `google_start(config)` — GET /api/auth/google
+Redirects to the Google login URL with a fresh random `state`, and sets the state cookie for 10 minutes. If sign in is closed redirects to `/login?error=login_disabled`; if no Google client id is configured, `google_not_configured`. Not a Blocking route (no database).
+
+#### `google_callback(config, request)` — GET /api/auth/google/callback
+Every failure redirects to `/login?error=<code>` and clears the state cookie (lambda `failed`). Steps: sign in open; `state` query equals the state cookie (proves the same browser); `google_profile` exchanges the `code` for the profile; normalize email, name defaults to the email prefix. Sign up closed and the Google id is new gives `signup_disabled`. Pre-registration on, and Google id and email both new: `site::pre_register_google` and fail with `pre_registration_pending` or `pre_registration_rejected`. Then `google_user` finds or creates the account (`EmailTaken` gives `email_taken`). A first time sign in records terms acceptance. Banned gives `account_banned`. If a second step is needed it redirects to `/login?second=<ticket>`. Else it sends the sign in mail, creates a session and redirects to `/dashboard` with three cookies (state cleared, session, device).
+
+#### `ansekai::auth::signed_in(config, user, status)` (public)
+Creates a session in the database and returns a response with `{user}` and two cookies: session and device. Used by register, login, reset, and the second step.
+
+#### `ansekai::auth::check_password(request, user_id, typed)` (public)
+Used when a sensitive step needs the password again. Returns empty if OK or if the account has no password. Empty typed password gives 400 `password_required`; the limiter counts the guess; too long or wrong gives 401 `wrong_password`. Callers (grep): `change_email` and `second_factor::admin_start`. It is declared in the header so other modules can use it, but none does yet.
+
+#### `ansekai::auth::is_json(request)` (public)
+True if `Content-Type` starts with `application/json`. A browser form from another site cannot send this without a CORS preflight, so it works as a CSRF guard. Used by almost every POST handler.
+
+#### `ansekai::auth::request_user(request)` (public)
+The one function that says who is asking. On a node (`site::settings()->role == "node"`): reads the signed ticket (`homes::read_ticket`), and if it names a user (not `"-"`) loads that user unless banned; returns a `User` with `is_admin` false and no hold. On the main: with a session cookie, `session_user`; with no cookie, an OAuth token (`oauth::oauth_user`) or a deploy key (`deploy_user`). It runs a query, so only use it in Blocking routes. Called by nearly every module (billing, games, storage, rooms, worlds, and so on).
+
+#### `ansekai::auth::add_routes(router, config)` (public)
+Registers: POST `/api/auth/register`, `/register/code`, `/login`, `/login/code`, `/forgot`, `/reset`, `/logout`; GET `/api/auth/me`; POST `/api/account/email`, `/email/code`, `/name`, `/avatar`, `/avatar/remove`; GET `/api/account/avatar`; GET `/api/auth/google`, `/api/auth/google/callback`. The config is captured by reference, so it must outlive the router.
+
+#### `ansekai::auth::refuse_held(request)` (public)
+Called for forwarded panel requests (and by worlds). Only non-GET requests to `/api/games`, `/api/plan`, `/api/game` or `/api/game/...` are checked. A `suspended` account gets 403 `account_suspended` (with `until`). Then: for a path under `/api/game/` other than `/api/game/delete`, if the game (from `homes::request_game`, 36 chars) belongs to this user and is locked (over the plan's game limit) and not deleted, 423 `game_locked`. Deleting is allowed so the owner can make room. Empty means "go on".
+
+### `src/auth/second_factor.cpp` — TOTP second step for the admin
+
+Implements RFC 6238 TOTP (6 digits, 30 second step, HMAC-SHA1 through OpenSSL `EVP_Q_mac`) and 10 recovery codes. Only the admin side can turn it on. At the password sign in (`login`) the second step is asked only for the admin or an account without email; `reset_password` and `google_callback` ask it for any account that has `totp_secret`. Database columns used: `users.totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`; tables `second_factor_tickets` and `recovery_codes`.
+
+#### Constants
+`kStepSeconds` 30; `kTicketMinutes` 5 (ticket life); `kTicketTries` 5 (tries per ticket); `kMaxFails` 10 and `kFailWindowMinutes` 15 (wrong codes per account before it waits); `kRecoveryCodes` 10; `kSessionCookie` (duplicate of the one in routes.cpp, needed to keep the current session when others are closed); `kBase32` the RFC 4648 alphabet.
+
+#### `enum class Check { Right, Wrong, Locked }`
+Result of checking a code.
+
+#### `bytes_of_hex(hex)` (private)
+Hex string to bytes with `std::stoi`. Used to turn the random token (hex) into the raw secret.
+
+#### `base32(bytes)` / `from_base32(text)`
+Encode to / decode from base32 (no padding). Decode skips characters not in the alphabet. Authenticator apps use base32 secrets.
+
+#### `code_at(key, step)`
+HMAC-SHA1 of the 8-byte big endian step counter, dynamic truncation (RFC 4226), six digits zero padded. Throws `std::runtime_error("hmac failed")` if OpenSSL fails.
+
+#### `current_step()`
+Unix seconds divided by 30.
+
+#### `cleaned(code)`
+Keeps only letters and digits, lowercased, so "123 456", "ABCDE-12345" work.
+
+#### `right_step(secret, code, last_step)`
+Tries steps now-1, now, now+1 (clock drift) and accepts only a step greater than `last_step` (so a code works once). Compares with `same_text` (constant time, from `crypto.hpp`). Returns the step or nothing.
+
+#### `count_fail(database, user_id)`
+One SQL update: increments `second_factor_fails` inside the 15 minute window, or restarts the count at 1. When the count hits exactly 10 it sends an admin alert (`site::alerts::tell`): someone knows the password.
+
+#### `check(database, user_id, typed, secret_column = "totp_secret")`
+Loads the secret (column name is a trusted constant, "totp_secret" or "totp_pending"), last step and the locked flag. No secret gives Wrong; 10 or more fails in the window gives Locked. A 6 character code is tried as TOTP; the last step is moved with a conditional `UPDATE ... WHERE totp_last_step < $2` so two parallel requests with the same code cannot both win. A 10 character code is a recovery code (only for the real secret column, not the pending one): its hash is marked used with `used_at IS NULL` condition. Success resets the fail counter. Anything else calls `count_fail` and returns Wrong.
+
+#### `new_recovery_codes(database, user_id)`
+Deletes old codes, makes 10 random 10-char codes, stores only the SHA-256 hash of each, and returns them as `xxxxx-xxxxx` strings (the only time the user sees them).
+
+#### `state_of(database, user_id)`
+`{enabled, recoveryLeft}`: whether `totp_secret` is set and how many recovery codes are unused.
+
+#### `code_of(request)`
+The `code` string of the body, cut to 40 chars, or empty.
+
+#### `refused(result)`
+Locked gives 429 `too_many_tries`, else 401 `wrong_code`.
+
+#### `login_second(config, request)` — POST /api/auth/login/second
+Needs JSON and a string `ticket`. One SQL statement increments `attempts` for a live ticket (not expired, under 5 attempts) and returns the user id; no row gives 410 `code_expired`. Then `check`. On success it deletes that ticket and all expired tickets, reloads the user (missing or banned gives 410), and `signed_in`. Note: a ticket that was used with a wrong code still counts the attempt even before the code is checked.
+
+#### `admin_state(request)` — GET /api/admin/second-factor
+`site::admin_before_second_step(request)` gives the admin or the route answers 404 (the admin side is hidden). Returns `state_of`. It is not `admin_of`: an admin without a second step must be able to reach these routes to set one up, because `admin_of` answers 404 for that admin.
+
+#### `admin_start(request)` — POST /api/admin/second-factor/start
+404 if not admin; 409 `already_enabled`; 409 `password_required` if the admin has no password; then `check_password` with the typed `password` (a stolen session must not be able to enable it). Makes a 20 byte secret, stores it in `totp_pending`, and returns `{secret, uri}` where `uri` is an `otpauth://totp/...` link (the label is the username or email, the issuer is "Ansekai" plus the node name when set; the `escape` lambda percent-encodes anything except letters, digits, `-._`).
+
+#### `admin_confirm(request)` — POST /api/admin/second-factor/confirm
+Checks a code against `totp_pending`. If right: moves pending to `totp_secret`, deletes every other session of the admin, makes recovery codes and returns the state plus `recoveryCodes`. Sends an alert that it was turned on.
+
+#### `admin_change(request, disable)` — disable and recovery routes
+Needs a right code from the active secret. `disable` true: clears the secret and pending, deletes recovery codes, sends an alert, returns the state. False: makes new recovery codes and returns them.
+
+#### `ansekai::auth::second_factor::required(database, user_id)` (public)
+True if the account has a `totp_secret`. Called by `login`, `reset_password`, `google_callback`.
+
+#### `ansekai::auth::second_factor::ticket_for(database, user_id)` (public)
+Creates a random ticket, stores its hash with a 5 minute expiry, returns the plain ticket for the browser. A ticket alone opens nothing; it only allows tries.
+
+#### `ansekai::auth::second_factor::add_routes(router, config)` (public)
+Registers POST `/api/auth/login/second`, GET `/api/admin/second-factor`, POST `.../start`, `.../confirm`, `.../disable`, `.../recovery`. All Blocking.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+|---|---|---|
+| `kSessionSeconds` | 30 days | session cookie life |
+| `kDeviceDays` / `kDevicesKept` | 180 days / 10 | known browsers |
+| `kStateSeconds` | 10 min | Google state cookie |
+| `kMinPasswordSize` / `kMaxPasswordSize` | 8 / 128 bytes | password length |
+| `kMaxNameSize` | 80 | display name length |
+| `kMaxAvatarSize` | 256 KiB | avatar upload |
+| `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll` | 15 min, 10, 50 | sign in limit per account name |
+| `kStepSeconds` | 30 | TOTP step |
+| `kTicketMinutes`, `kTicketTries` | 5, 5 | second step ticket |
+| `kMaxFails`, `kFailWindowMinutes` | 10, 15 | wrong second step codes |
+| `kRecoveryCodes` | 10 | recovery codes |
+| Config `login_enabled`, `secure_cookies`, `public_url`, `google_client_id` | (from config) | switches and URLs |
+| Site settings `sign_in`, `sign_up`, `pre_registration`, `admin_path`, `role`, `node_name` | (from site settings) | runtime switches |
+
+## Things that bite
+
+- Never reveal whether an email has an account: sign up, forgot, change email all answer the same for taken and free addresses, and hash the password either way. Keep that when you edit.
+- `request_user` runs a query; use it only in `RouteMode::Blocking` routes.
+- Every POST handler must check `is_json` (CSRF guard). `change_avatar` uses the `image/` type check for the same reason.
+- Reset password and change email delete sessions, devices and OAuth tokens on purpose; keep that.
+- Password length is checked before the code is consumed in `reset_password`, so a bad password does not burn the code.
+- In `second_factor.cpp` the column name inserted into SQL (`secret_column`) must stay a trusted constant, never user text.
+- `kSessionCookie` is defined twice (routes.cpp and second_factor.cpp); change both.
+- Ban and "login closed" are checked again after the code step, because they can change meanwhile.
+- The routes capture `config` by reference; it must outlive the router.
+- `bytes_of_hex` in routes.cpp and in second_factor.cpp are two different private functions with different return types.
+
+## How to change it
+
+1. **Add a new account field route** (for example a locale): add a handler in the anonymous namespace of `routes.cpp` copying `change_name` (is_json, `request_user`, validate with `text_field`, `UPDATE users`), add the field to `user_json` if the panel needs it, then register it in `auth::add_routes`. Add a migration for the column (never edit an old migration).
+2. **Change password rules**: edit `kMinPasswordSize` / `kMaxPasswordSize`; they are used by `register_user`, `login` and `reset_password`.
+3. **Change the sign in rate limit**: edit `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll`, or the two `Policy` objects in `too_many_logins`.
+4. **Support another picture type**: add a signature check in `picture_type`; the `avatar` handler returns whatever mime type is stored.
+5. **Require the second step for normal users**: in `login`, the branch `user->is_admin || user->email.empty()` is where `second_factor::required` is asked; the admin-only enable routes live in `second_factor.cpp` (`admin_start` and others use `site::admin_of`), so you would also need non-admin enable routes.

@@ -1,0 +1,209 @@
+# auth: mimari
+
+Bu dosya `auth` modülünün nasıl kurulduğunu ve nedenini anlatır. Her fonksiyon için [`guide/tr/backend-auth`](../../../guide/tr/backend-auth/README.md) altındaki bölüm dosyalarını oku. İngilizce kopya: [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+Önce kelimeler. **Ansekai**, kendi sunucunda barındırılan bir oyun backend'idir. **Tsunagi**, altındaki io_uring ağ motorudur. **Main**, hesap veritabanı ve panelin bulunduğu merkez sunucudur. **Node**, main için oyun çalıştıran başka bir sunucudur. **Home**, bir oyunun yaşadığı sunucudur. **Panel**, geliştiricinin oyunlarını yönettiği web sitesidir. **Hesap (account)** bir geliştiricidir (tip `User`); **oyuncu (player)** bir oyunun son kullanıcısıdır ve burada değil `players` modülünde ele alınır.
+
+Modül "kim istek yapıyor ve ne yapabilir?" sorusuna cevap verir. Başlıklar `backend/include/ansekai/auth/` içinde, kod `backend/src/auth/` içindedir.
+
+## 1. Parçalar ve birbirleriyle konuşmaları
+
+```
+                     +-------------------+
+   HTTP isteği ----> |  routes.cpp       |  hesap rotaları, limiter, request_user, refuse_held
+                     +----+---+---+---+--+
+                          |   |   |   |
+      +-------------------+   |   |   +--------------------+
+      v                       v   v                        v
+ second_factor.cpp       codes.cpp  google.cpp        deploy_keys.cpp
+ (TOTP, kurtarma)        (mail kodları)(Google OAuth)  (araç anahtarları, deploy_user)
+      |                       |   |                        |
+      +-----------+-----------+   |                        |
+                  v               |                        |
+             accounts.cpp  <------+------------------------+
+             (kullanıcılar, oturumlar, normalize_email)
+                  |
+                  v
+             crypto.cpp  (random_token, sha256_hex, encrypt_text, decrypt_text, Argon2id, hash slotları, Ed25519, X25519, HMAC)
+
+ plans.cpp: bağımsız bir tablo; billing, games, cache, loops, homes ve routes.cpp (user_json) okur
+```
+
+| Parça | İşi | Neye dayanır |
+|---|---|---|
+| `crypto.cpp` | tüm temel işlemler; slot havuzunun arkasında Argon2id | OpenSSL 3 |
+| `accounts.cpp` | `User`, kullanıcı oluşturma ve bulma, oturumlar, Google kimlik bağı | `Database`, `crypto` |
+| `codes.cpp` | ticket'lı tek kullanımlık e-posta kodları | `Database`, `crypto`, `mail` |
+| `google.cpp` | onay adresi, koddan profile | libcurl, OpenSSL |
+| `second_factor.cpp` | admin TOTP ve kurtarma kodları, ikinci adım ticket'ları | `Database`, `crypto`, `site` (admin, uyarılar) |
+| `deploy_keys.cpp` | anahtar işlemleri, izin listesi, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
+| `plans.cpp` | plan limitleri, genel unlimited bayrağı | hiçbir şey |
+| `routes.cpp` | HTTP işleyicileri, limiter, `request_user`, `refuse_held` | yukarıdakilerin hepsi, `site`, `oauth`, `limits`, `network::homes` |
+
+Kural: alttaki parçalar (`crypto`, `accounts`, `plans`) HTTP hakkında hiçbir şey bilmez. Yalnızca `routes.cpp`, `second_factor.cpp` ve `deploy_keys.cpp` HTTP ile konuşur.
+
+## 2. Ana veri akışları
+
+### 2.1 Kayıt (iki adım, hesap yalnızca koddan sonra yapılır)
+
+```
+tarayıcı                routes.cpp                     codes.cpp / accounts.cpp        Postgres / mail
+POST /api/auth/register
+   |--------------> register_user
+   |                 kontroller: anahtarlar, JSON, e-posta, şifre 8..128, isim, şartlar
+   |                 hash_password (HER ZAMAN, e-posta alınmış olsa bile)
+   |                 e-posta alınmış mı? --evet--> send_taken --> rastgele kod özetli satır + "hesap var" maili
+   |                                     --hayır-> send_code(kSignUp, {email,name,hash}) --> email_codes satırı + kod maili
+   |<-- 202 {code:{ticket,email}}   (iki durumda da aynı cevap)
+POST /api/auth/register/code
+   |--------------> register_code
+   |                 check_code: +1 deneme, karşılaştır, DELETE ... RETURNING  --> CodeTicket
+   |                 create_user_hashed --> users satırı   (unique ihlali = 409 email_taken)
+   |                 signed_in: create_session (yalnız özet) + login_devices satırı
+   |<-- 201 {user} + Set-Cookie ansekai_session + ansekai_device
+```
+
+`pre_registration` site ayarı açıksa `register_code`, veriyi `site::pre_register` fonksiyonuna verir ve admin içeri alana kadar hesap yapılmaz.
+
+### 2.2 Giriş
+
+```
+POST /api/auth/login --> too_many_logins (limiter) --> verify_login (Argon2id; hesap yoksa sahte kontrol)
+   banned           -> 403 account_banned
+   admin / e-postasız -> second_factor::required ?  evet: 200 {secondFactor:{ticket}}   hayır: signed_in
+   normal kullanıcı -> send_code(kSignIn) -> 202 {code:{ticket,email}}
+POST /api/auth/login/code   -> check_code -> ban + kapalı giriş tekrar kontrol -> tell_sign_in maili -> signed_in
+POST /api/auth/login/second -> ticket denemesi +1 -> check (TOTP veya kurtarma) -> ticket'ları sil -> signed_in
+```
+
+### 2.3 Kim istek yapıyor? (`request_user`, modülün kalbi)
+
+```
+request_user(request)
+  role == "node" ?  --evet--> homes::read_ticket (main imzalar) -> User (admin değil, hold yok), banned -> boş
+  main:
+     session cookie var mı?  evet -> session_user(sha256(token))  (banned -> boş)
+                             hayır -> oauth::oauth_user(request) ?  User
+                                      yoksa deploy_user(request)  ?  User = oyunun SAHİBİ
+```
+
+Deploy anahtarı isteğe oyun sahibinin kimliğini verir; bu yüzden rotanın geri kalanı anahtar kullanıldığını bilmez.
+
+### 2.4 Deploy anahtarı isteği
+
+```
+Authorization: Bearer ansekai_dk_...  ->  deploy_user
+   node? -> boş (anahtarlar main'de durur)
+   method+yol kRoutes içinde mi? -> gereken scope
+   oyun id'si homes::request_game'den (uuid) -> sha256 + oyuna göre anahtarı SELECT et (oyun silinmemiş)
+   scope anahtarın scope'larında mı? -> find_user(sahip), banned -> boş
+   last_used_at UPDATE (en çok dakikada bir) -> sahibi döndür
+```
+
+### 2.5 Şifre sıfırlama ve e-posta değiştirme (diğer girişleri bilerek bitirir)
+
+```
+reset_password : önce şifre uzunluğu -> check_code(kReset) -> yeni özet -> sessions + login_devices SİL
+                 -> oauth::end_all -> "şifre değişti" maili -> (ikinci adım var mı ? ticket : signed_in)
+change_email_code : (yalnız Google hesapları: önce mevcut adresin kodu) -> check_code(kEmail)
+                 -> users.email UPDATE, account_revision+1, login_devices SİL, diğer oturumları SİL
+                 -> homes::push_user, oauth::end_all, ESKİ adrese mail
+```
+
+## 3. Durum ve nerede durduğu
+
+| Durum | Nerede | Not |
+|---|---|---|
+| Hesaplar | Postgres `users` (`password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision` gibi kolonlar) | Yalnızca main'de. |
+| Google bağı | Postgres `identities` (provider `google`) | Kullanıcı satırıyla aynı transaction'da yapılır. |
+| Oturumlar | Postgres `sessions` (token özeti, 30 gün ömür) | Ham token yalnızca cookie'de. |
+| Bilinen tarayıcılar | Postgres `login_devices` (özet, en yeni 10, en çok 180 gün) | Hız sınırını yumuşatır. |
+| E-posta kodları | Postgres `email_codes` (migration `072_email_codes.sql`, `079_account_email.sql`) | Bir günden eski satırlar her gönderimde silinir. |
+| İkinci adım ticket'ları, kurtarma kodları | Postgres `second_factor_tickets`, `recovery_codes` | Yalnız özet. |
+| Deploy anahtarları | Postgres `deploy_keys` | Yalnız özet; sır bir kez gösterilir. |
+| Giriş hız sınırı | Bellek: `routes.cpp` içinde `static limits::Limiter` | Yeniden başlatınca kaybolur. |
+| Hash slotları | Bellek: `crypto.cpp` içinde fonksiyon-yerel static'ler (`panel()` semaphore, `players()` `PlayerSlots`) | Süreç başına. |
+| Yer tutucu özet | Bellek: `waste_password_check` içinde fonksiyon-yerel static | İlk kullanımda yapılır. |
+| "Herkes unlimited" bayrağı | Bellek: `plans.cpp` içinde `std::atomic<bool>` | `site` ayarlardan kurar. |
+| Plan tablosu | Kod: `kPlans`, `kUnlimitedPlan` | Limit değiştirmek yeni derleme ister. |
+| Cookie'ler | Tarayıcı: `ansekai_session`, `ansekai_oauth_state`, `ansekai_device` | Hepsi `HttpOnly`, `SameSite`; `secure_cookies` açıksa `Secure`. |
+
+Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi migration'ın yaptığı: (unclear: izlenmedi).
+
+## 4. Thread'ler ve kilitler
+
+- Rota işleyicileri `RouteMode::Blocking` olarak kaydedilir. HTTP katmanının bloklayan işçi thread'lerinde çalışırlar, Tsunagi I/O thread'lerinde değil; her thread'in kendi veritabanı bağlantısı vardır (`db::thread_connection()`). `google_start` veritabanı kullanmadığı için Blocking değildir.
+- `PlayerSlots` (`crypto.cpp`) bir `std::mutex` ve bir condition variable içerir. Mutex yalnızca sayaçları korur. Argon2 işi kilidin dışında çalışır.
+- Panel havuzu bir `std::counting_semaphore`'dur. Bir `HashSlot` nesnesi, tek bir özetin ömrü boyunca slotu tutar (RAII).
+- Giriş limiter'ı (`limits::Limiter`) tüm thread'lerce paylaşılır; thread güvenliği `limits` modülünün içindedir (unclear: burada okunmadı).
+- `unlimited_for_everyone` atomik bir bayraktır; kilit yok.
+- Veritabanı yarışları C++ kilitleriyle değil SQL ile çözülür: `check_code`, satırı seçen aynı UPDATE içinde denemeyi sayar ve kod bir kez çalışsın diye `DELETE ... RETURNING` kullanır; TOTP adımı `UPDATE ... WHERE totp_last_step < $2` kullanır; kurtarma kodu `used_at IS NULL` kullanır.
+- İşleyici içindeki bloklayan çağrılar: Argon2id (CPU, 64 MiB), Postgres sorguları, mail gönderme, Google token isteği (libcurl, 10 sn zaman aşımı).
+
+## 5. Nasıl bozulur ve nasıl toparlanır
+
+- **1 saniyede hash slotu yok**: `hash_password` / `verify_password` `http::Busy` fırlatır; HTTP katmanı meşgul cevabı verir. İstemci tekrar dener. Giriş seli sunucuyu aç bırakamaz.
+- **Veritabanı hatası**: çoğu yakalanmaz ve HTTP katmanına çıkar (unclear: tam durum kodu). Bilerek yakalananlar: unique ihlalleri (`create_user_hashed` boş döner; `google_user` `EmailTaken` döner; `change_email_code` 409 verir) ve `google_user` veritabanı hatasında `ROLLBACK` yapar.
+- **Mail kapalı**: `send_code` kodu `std::cerr`'e yazar, sahibi logda okuyabilir. Admin girmek için maile ihtiyaç duymaz.
+- **Mail sunucusu bozuk**: normal kullanıcılar girişi bitiremez (koda ihtiyaçları var). Admin, bilerek, isim ve şifreyle (artı TOTP) girer.
+- **Google hata verirse**: her hata `/login?error=<code>` adresine yönlenir ve state cookie'si silinir.
+- **Yanlış kod veya süresi dolmuş ticket**: 401 `wrong_code` (tekrar denenebilir) veya 410 `code_expired`.
+- **Çok fazla deneme**: `Retry-After` ile 429 `too_many_logins`; 429 `too_many_codes`; ikinci adım için 429 `too_many_tries`. 15 dakikada on yanlış ikinci adım kodu admin uyarısı üretir.
+- **Yeniden başlatma**: oturumlar, ticket'lar ve kodlar kalır (veritabanı). Giriş limiter'ı ve hash slotları sıfırlanır.
+- **Eski veri**: süresi dolmuş `email_codes` ve ikinci adım ticket'ları sonraki gönderim ve girişlerde silinir (bu modülde arka plan işi yok).
+
+## 6. Güvenlik sınırları
+
+Neye güvenir:
+- Okuduğu veritabanı satırlarına (örneğin saklı plan id'si: `user_json`, `find_plan(user.plan)` sonucunu kontrol etmeden kullanır).
+- Node'da: main'in imzaladığı ticket'a (`homes::read_ticket`).
+- Google id token'ına, çünkü doğrudan Google'dan TLS ile gelir (claim'ler kontrol edilir).
+- `config` ve site ayarlarına.
+
+Neyi kontrol eder:
+- Cookie'ler: yalnızca SHA-256 aranır. Kodlar, TOTP ve şifreler için sabit zamanlı karşılaştırma (`same_text`, `CRYPTO_memcmp`).
+- CSRF: her POST `is_json` ister (başka siteden form bu tipi ön kontrolsüz gönderemez); `change_avatar` aynı nedenle `image/` ister. Cookie'ler `SameSite`. Google akışı `state` sorgusunu state cookie'siyle karşılaştırır.
+- Hesap sızdırma: kayıt, şifre unuttum, e-posta değiştirme, alınmış ve boş adres için aynı cevabı verir. Şifre her zaman özetlenir. Olmayan hesaplar sahte bir Argon2 kontrolü yakar (`waste_password_check`).
+- Kaba kuvvet: kod başına limit (5 deneme), e-posta ve amaç başına limit (15 dakikada 5 kod), hesap başına giriş limiter'ı (adres başına 10, toplam 50, 15 dakika), ikinci adım (ticket başına 5 deneme, 15 dakikada 10 hata).
+- Hassas adımlar şifreyi tekrar ister (`check_password`); çalınmış oturum yetmez.
+- Şifre ve e-posta değişimi diğer oturumları, bilinen tarayıcıları ve OAuth token'larını bitirir.
+- Avatar: sihirli baytlar kontrol edilir (`picture_type`), iddia edilen tip güvenilmez; indirme `nosniff` ve `Content-Security-Policy: default-src 'none'` taşır.
+- Deploy anahtarları: yalnızca `kRoutes` izin listesi; anahtar asla anahtar yönetemez (`owned_game` cookie oturumu ister); anahtar node'da bir şey yapmaz; banned sahip reddedilir. Yeni bir rota `kRoutes`'a eklenene kadar anahtarla çağrılamaz.
+- `second_factor.cpp` SQL'i bir kolon adıyla kurar (`secret_column`): güvenilir bir sabit kalmalıdır.
+- `refuse_held`: askıya alınmış hesap panel verisini değiştiremez; kilitli oyun (planın oyun limitini aşan) silme dışında 423 verir.
+- Banned hesaplar: `session_user` boş döner, yani her yerden çıkarılırlar.
+- Adminlerin ikinci adımı olmalı: `site::admin_of` TOTP'si olmayan admin için hiçbir şey vermez (her admin route'unda 404), bu yüzden yeni admin girer, TOTP'yi `/api/admin/second-factor/*` ile kurar (bu route'lar `site::admin_before_second_step` kullanır) ve admin tarafı ancak sonra açılır. `config.admin_second_step` (varsayılan true) yalnız testlerde kapatılır.
+- `encrypt_text` ve `decrypt_text`, metni 64 hex harflik anahtarla AES-256-GCM ile kilitler (her seferinde yeni nonce, hex cevabın başında); yanlış anahtar veya değişmiş metin hiçbir şey döndürmez. `site/secrets.cpp` bunları `site_settings` sırları için kullanır.
+
+## 7. Performans sınırları
+
+- Argon2id: özet başına 64 MiB bellek, 3 iterasyon, 1 lane; yani her biri yaklaşık 64 MiB ve bir çekirdek. Paralel özet: `clamp(cores / 2, 1, 4)`. Panel havuzu: `max(1, slots / 2)`. Oyuncular adil paylaşır: başka bir oyun beklerken bir oyun en çok `max(1, slots / 2)` tutar. Slot bekleme: 1 saniye.
+- Her giriş bir Argon2 özeti ve birkaç sorgu tutar; kod adımı bir UPDATE ve bir DELETE tutar.
+- `room_for_code` her gönderimde temizlik DELETE'i çalıştırır (tablo küçükse ucuz).
+- `user_json` birkaç sorgu çalıştırır (kilitli oyunlar, abonelik durumu, avatar sürümü). Girişte ve `me` içinde çalışır.
+- Avatar en çok 256 KiB; Postgres'e hex metin olarak girer (yani veritabanına giden veri yaklaşık iki kat büyür).
+- `deploy_user`, anahtar isteği başına bir SELECT (artı bir sahip yükleme) ve dakikada en çok bir UPDATE çalıştırır.
+- Google token isteği bir işçi thread'ini en çok 10 saniye bloklar.
+
+## 8. Nasıl test edilir
+
+- `backend/tests/auth_test.cpp` (birim, hedef `auth_test`): `passwords_verify`, `same_password_gets_a_new_salt`, `broken_hashes_do_not_verify`, `tokens_are_unique_hex`, `emails_are_normalized` (aynı dosya başka modüllerin cookie, sorgu ve env dosyası testlerini de içerir). Ayrıca `secrets_lock_and_open`: `encrypt_text` metni gizler, her seferinde yeni nonce, `decrypt_text` açar; yanlış anahtar, değişmiş metin ve kısa metin hiçbir şey açmaz.
+- `backend/tests/e2e/accounts.py` (gerçek sunucu): `test_mails`, `test_accounts`, `test_codes`, `test_cors`, `test_sql_injection`, `test_google`, `test_order`, `test_profile`.
+- `backend/tests/e2e/security.py`: `test_second_factor`, `test_account_steps`, `test_email_move_ends_sessions`, `test_hash_fairness`, `test_account_limits`, `test_code_race`, `test_reset_spam`, `test_known_device` (ve başka protokol testleri). `test_secrets_locked` da burada (`site_settings` sırları `enc1:` ile başlar). E2E sunucusu `ANSEKAI_ADMIN_SECOND_STEP=false` ile çalışır; `test_second_factor` adımı elle kurar.
+- `backend/tests/e2e/server_code.py`: `test_deploy_keys`.
+- `backend/tests/e2e/oauth.py`: `test_oauth`, `test_mcp` (`request_user`'ı OAuth üzerinden kullanır).
+- `backend/tests/fuzz` içindeki hiçbir fuzzer bu modülü hedeflemez (dosya listesine bakılarak kontrol edildi).
+
+## 9. Nasıl eklenir veya değiştirilir
+
+1. **Yeni kod amacı** (örneğin "hesabı sil"): `codes.hpp` içine sabit ekle (`namespace codes`); `mail` modülüne mail şablonu ekle; `codes.cpp` içindeki `template_of`'a bir dal ekle; bir rotadan `send_code` ve `check_code` çağır. Migration'larda amaç kolonunun uzunluğuna bak (unclear: kontrol edilmedi).
+2. **Deploy anahtarlarının yeni bir rotayı çağırmasına izin ver**: `deploy_keys.cpp` içindeki `kRoutes`'a `{"METHOD", "/path", "scope"}` ekle ve `std::array<Route, N>` boyutunu artır. Rota oyununu `network::homes::request_game` ile bulmalı ve `request_user` kullanmalı.
+3. **Yeni deploy anahtarı scope'u**: `kScopes`'a ekle (dizi boyutunu artır), `kRoutes` içinde kullan, paneli güncelle.
+4. **Yeni veya değişen plan**: `plans.cpp` içinde `kPlans` ve `std::array<Plan, N>` düzenle; yeni alanlar `struct Plan`'a ve tüm satırlara ile `kUnlimitedPlan`'a girer. `choosable_plan` kendiliğinden izler. Billing'in fiyata ihtiyacı olabilir (billing modülüne bak).
+5. **Yeni hesap rotası** (örneğin dil): `change_name`'i kopyala (`is_json` kontrolü, `request_user`, `text_field` ile doğrulama, `UPDATE users`), panel isterse alanı `user_json`'a ekle, `add_routes` içinde kaydet. Kolon için YENİ bir migration ekle; eskisini asla düzenleme.
+6. **Daha güçlü şifre özeti**: `crypto.cpp` içinde `kMemoryKib` / `kIterations` değiştir. Eski özetler yine doğrulanır, çünkü parametreler her özetin içinde saklıdır.
+7. **Giriş limitini değiştir**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll` veya `too_many_logins` içindeki iki `Policy` nesnesi.
+8. **Normal kullanıcılar için ikinci adım**: `login` içindeki `user->is_admin || user->email.empty()` dalı `second_factor::required` sorar; `second_factor.cpp` içindeki açma rotaları `site::admin_before_second_step` kullanır, yani admin olmayanlar için açma rotaları da gerekir.
+9. **Başka resim tipi**: `picture_type` içine imza kontrolü ekle.
+
+Her zaman: var olan ve olmayan hesaplar için cevapları eşit tut; `check_code`'un karşılaştırmadan önce saymasını koru; tek kullanımlık `DELETE ... RETURNING`'i koru; ve `CHANGELOG.md` içinde Unreleased altına bir satır ekle.

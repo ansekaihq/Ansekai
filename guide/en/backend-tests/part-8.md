@@ -1,0 +1,271 @@
+# backend-tests — part 8: http, limits, realtime, rooms, thread pool and tokens tests
+
+## What this part is
+
+Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers six of them: `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
+
+Every file is its own program with its own `main()`. There is no test framework (no GoogleTest, no Catch). Each file defines the same macro `ANSEKAI_CHECK(condition)`. If the condition is false, it prints `file:line: check failed: <the condition text>` to stderr and calls `std::abort()`. It does not use `assert`, so it also works in release builds (where `assert` is switched off). The test functions sit in an anonymous namespace and `main()` calls them one by one. A non-zero exit (abort) means the test failed.
+
+The files are registered in `Ansekai/backend/tests/CMakeLists.txt` with the helper function `ansekai_add_test(name source)`. It builds an executable linked to `ansekai_core` (the library with the server code), compiles with `-Wall -Wextra`, and registers it with `add_test`, so `ctest` runs it. All six tests need no database and no network. (The `e2e` test in the same CMake file is different: it needs a local PostgreSQL. It is not in this part.)
+
+Words used here. **Tsunagi** is the io_uring network engine under the server. **Room** is a live match where players share state. **Plugin** is a Luau script that runs on the server. **Replica** is the state copy of a room that is sent to players. **Lane** is a named queue inside the thread pool (usually one lane per game or account). **Hub** is the in-memory publish/subscribe switchboard for realtime events. **Token** is a signed string a player shows to prove who they are.
+
+## How it works from start to finish
+
+```
+ctest
+  |-- http_test         -> HTTP parser, Router, response head
+  |-- limits_test       -> rate limiter, IP networks, policy parsing
+  |-- realtime_test     -> path rules, WebSocket frames, Hub
+  |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
+  |-- thread_pool_test  -> fair lanes, per-lane limit
+  `-- tokens_test       -> JWT / PASETO issue and check
+```
+
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `http_test` prints `ok`, `rooms_test` prints `rooms tests passed`, `thread_pool_test` prints `thread pool tests passed`. The others print nothing and return 0.
+
+## Files
+
+### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router and response head
+
+Tests `ansekai/http/request.hpp`, `response.hpp` and `router.hpp`. The parser takes raw bytes from a socket and says: done, need more bytes, bad, too big, or unsupported. It is called by the HTTP server code for every incoming connection.
+
+#### Using declarations and `ANSEKAI_CHECK`
+Brings `ParseStatus`, `Request`, `Response`, `Router` and `parse_request` into scope. The macro is described above.
+
+#### `status_of(std::string_view data)`
+Private helper. Makes a fresh `Request`, runs `parse_request` on the bytes, and returns only the `status`. Used by the tests below for one-line checks.
+
+#### `parses_a_whole_request()`
+Proves a complete GET request parses to `ParseStatus::Done` and `consumed` equals the full length. Proves the method, path and query are split (`/api/hello` and `a=1`). Proves header lookup ignores case (`host`, `X-NAME`), strips spaces around a value (`"  value "` becomes `value`), returns an empty string for a missing header, and that HTTP/1.1 means keep-alive by default.
+
+#### `reads_the_body()`
+A POST with `Content-Length: 5` followed by `helloGET`. Proves the body is exactly `hello` and `consumed` is the total minus the 3 extra bytes (`GET`). That is how pipelined requests work: the parser only eats its own request and leaves the rest for the next call.
+
+#### `waits_for_more_bytes()`
+Proves a cut request line (`GET / HT`) and a body that is shorter than its `Content-Length` give `Incomplete`, not an error. The server then waits for more bytes.
+
+#### `refuses_bad_requests()`
+Proves these are `Invalid`: no HTTP version (`NOT HTTP`), a path that does not start with `/`, a header line without a colon, a non-number `Content-Length`. Proves `Transfer-Encoding: chunked` gives `Unsupported` (the server does not read chunked bodies).
+
+#### `refuses_big_requests()`
+Proves size limits. Data longer than `ansekai::http::kMaxRequestSize` (16 KiB) with no end of head gives `TooLarge`. A `Content-Length` of 99999999 gives `TooLarge`. A `Content-Length` of 18446744073709551615 (the biggest 64-bit number) also gives `TooLarge`, so it does not overflow. Then the interesting part: the head (request line plus headers) is limited to `kMaxRequestSize` even when the body is allowed to be big. A head of that size, with or without a complete end, is `TooLarge`. And a POST to `/api/game/plugins/save` with a 100000-byte body is `Done`: that route is allowed a big body (the code comment says routes of code take a big body). The reason for the head limit, from the comment: each piece of a slow body would make the server parse the head again, so a big head would cost a lot of CPU. (unclear: where exactly the per-route big-body allowance is implemented; the test only shows the result.)
+
+#### `reads_connection_close()`
+Proves `Connection: Close` (capital C, any case) makes `keep_alive()` false.
+
+#### `router_finds_handlers_and_errors()`
+Builds a `Router` with `/ok` (returns body `fine`) and `/bad` (throws `std::runtime_error`). Proves: a matching method and path calls the handler; the wrong method on a known path gives 405; an unknown path gives 404; a handler that throws gives 500 (the exception does not escape).
+
+#### `writes_the_head()`
+Proves `response_head(response, true)` for a default response with body `abc` starts with `HTTP/1.1 200 OK`, has `Content-Length: 3`, has `Connection: keep-alive`, and ends with a blank line (`\r\n\r\n`).
+
+#### `main()`
+Runs all of the above in order and prints `ok`.
+
+### `Ansekai/backend/tests/limits_test.cpp` — rate limiter and IP rules
+
+Tests `ansekai/limits/limits.hpp`: `Limiter` (counts requests per game and per IP, in time windows), `Policy` (rules plus allow and block lists), `parse_policy` (reads a policy from JSON), `network_contains` (is an IP inside a CIDR network such as `10.0.0.0/8`). Time is passed in by the caller as a `Clock::time_point`, so the tests can fake time.
+
+#### Using declarations and `ANSEKAI_CHECK`
+Brings `Clock`, `Limiter`, `network_contains`, `parse_policy`, `Policy`, `Scope` and `json` into scope.
+
+#### `at(double seconds)`
+Private helper. Turns a number of seconds into a `Clock::time_point` so tests can say "at second 100.1". It is the fake clock.
+
+#### `networks_match()`
+Proves `network_contains` for IPv4 (`/8`, `/25`, exact address with no prefix, `/0` matches everything), IPv6 (`/32`), IPv4-mapped IPv6 (`::ffff:1.2.3.9` matches an IPv4 network), and negatives: an IPv6 address never matches an IPv4 network, and garbage text (`not an ip`) is false and does not crash.
+
+#### `bad_policies_are_refused()`
+Local lambda `rule(scope, window, max, block)` builds a JSON policy with one rule. Proves `parse_policy` returns a value for a good rule (scope `ip`, window 60, max 10, block 0) and returns nothing (`has_value()` false) for: unknown scope `moon`, window 0, max 0, negative block seconds, an invalid allow address (`999.1.1.1`), a prefix above 32 (`/33`), an empty prefix (`10.0.0.0/`), and JSON that is an array instead of an object. A good allow list (`10.0.0.0/8`, `::1`) is accepted.
+
+#### `block_time_is_kept()`
+Policy: same-IP scope, window 10 s, max 3, block 60 s. Three requests at second 100 pass (`status == 0`). The fourth at 100.1 gives 429 with `retry_after == 60`. At second 150 the window is long over but the block is not: still blocked, `retry_after == 11`. At 161 it passes again. So a block lasts its full time and counts down.
+
+#### `scopes_count_differently()`
+Proves `Scope::SameIp` counts per address (two IPs each get their own count) and `Scope::AnyIp` counts all addresses together (the second IP is refused after the first used the only slot). For IPv6, addresses in the same /64 count as one (`2001:db8:1:2::1` and `2001:db8:1:2:ffff::9`: the second is refused), and another /64 (`2001:db8:1:3::1`) counts apart. An IPv4-in-IPv6 address (`::ffff:1.1.1.1`) passes first, and then plain `1.1.1.1` is refused, so they share one count (the code comment says they "count apart" from the /64 groups; the check results show they are the same IPv4 key).
+
+#### `games_do_not_share_counts()`
+The first argument of `check` is a game key. Proves two games with the same IP and same policy have separate counts.
+
+#### `the_window_slides()`
+Policy: 10 s window, max 4. Four requests at 109.0 pass. At 110.5, just past the edge of the time bucket, the old requests still count, so it is 429: a burst at the edge cannot double the limit. At 117.0 it passes. This proves a sliding window, not a hard reset.
+
+#### `lists_win_over_rules()`
+With an allow list `10.0.0.0/8`, an address inside passes and one outside gets 403 with code `ip_blocked`. With a block list entry `10.0.0.5` inside an allow list, that one address is refused (403) and `10.0.0.6` passes. These calls use the version of `check` without a time (defaults to now).
+
+#### `a_flood_keeps_blocks()`
+The big memory-safety test. The limiter keeps tables of IPs; millions of new addresses would fill memory, so it throws old entries away, oldest-unseen first. The test makes one address (`9.9.9.9`) blocked, and another (`8.8.8.8`) with a policy of 352 requests that is used twice. Then it sends 3,500,000 requests from different generated IPv4 addresses, 0.0005 s apart, and every 10000th step the guesser `8.8.8.8` makes a request (these must all pass: the guesser stays busy and under its 352). After that (at second 1900, still inside the 3600 s block and window) both `9.9.9.9` and `8.8.8.8` must be 429. It proves that a flood of fresh addresses cannot push out a block or a count that is still in use. It is slow on purpose (3.5 million calls).
+
+#### `main()`
+Runs the eight tests in order.
+
+### `Ansekai/backend/tests/realtime_test.cpp` — realtime paths, access rules, WebSocket frames, Hub
+
+Tests `ansekai/realtime/realtime.hpp` (`valid_path`, `parse_rules`, `Access`, `Reader`), `ansekai/realtime/hub.hpp` (`Hub`, channels) and `ansekai/http/websocket.hpp` (`read_frame`, `make_frame`, `socket_accept_key`, `Opcode`, `FrameStatus`, `Frame`). Realtime is the live database/event feature: clients subscribe to paths and hear changes.
+
+#### Using declarations and `ANSEKAI_CHECK`
+Names the types above. Includes `<thread>` for the thread test.
+
+#### `masked(uint8_t first, const std::string &payload)`
+Private helper. Builds a client-to-server WebSocket frame. `first` is the first byte (FIN bit, reserved bits, opcode). The mask is the fixed bytes 01 02 03 04. If the payload is shorter than 126 it uses a one-byte length; otherwise a 126 marker plus a two-byte length (so it only supports up to 65535 bytes). The payload bytes are XORed with the mask. Browsers must mask frames, so this is how a real client frame looks.
+
+#### `test_paths()`
+Proves `valid_path`: accepts `config/version` and `a.b:c-d_e/1` (letters, digits, `. : - _ /`). Rejects empty, leading slash, trailing slash, double slash, a space, and non-ASCII (`ü`). A 256-character path is allowed, 257 is not.
+
+#### `test_rules()`
+Parses JSON rules with a `defaultAccess` and a `paths` map. Proves `access_of(path)`: unlisted path gets the default (`Players`); a rule applies to its path and everything below it (`a` rules `a/z`, and `a/b` rules `a/b/c`, the longest match wins so `a/b` is `Server` even though `a` is `Public`); a rule does not match a similar name (`ab`, `a-b` stay `Players`); `shared` on `c/d` does not reach the parent `c`; an unknown value like `moon` falls back to `Public`. Text that is not JSON (`nonsense`) or `{}` gives `Public` for everything. (The last two show the safe-default is open, so the caller must set rules.)
+
+#### `test_frames()`
+Proves the WebSocket code:
+- `socket_accept_key` returns the right answer for the example in RFC 6455 (`dGhlIHNhbXBsZSBub25jZQ==` gives `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`).
+- `read_frame` reads a masked text frame: payload `hello`, opcode `Text`, `last` true, `consumed` 11.
+- A 1000-byte payload with FIN off (0x01) reads and `last` is false (a fragment).
+- Every cut of a whole frame (all sizes below the full size) returns `Incomplete`, never a wrong frame.
+- `Invalid` for: no mask, reserved bit set, unknown opcode, a control frame (ping 0x09) without FIN, a control frame longer than 125 bytes, and a payload over 16 KiB (`kMaxSocketMessage`).
+- A 64-bit length of all 0xff bytes is `Invalid`: a huge size cannot overflow past the checks.
+- `make_frame` writes server frames without a mask: `hi` becomes `81 02 'h' 'i'`; 300 bytes use the 126 marker (`7e 01 2c`); 70000 bytes make a 70010-byte frame (10 header bytes for the 64-bit length).
+
+#### `test_hub()`
+Single-thread Hub test. `hub.channel(game, callback)` returns a channel; the callback gets the text and a bool. Proves:
+- `subscribe` to `events`, `events/summer` and `` (empty = everything) all succeed. One publish to `events/summer/bonus` with `Reader::Anyone` calls the callback once, not three times (one event, one delivery).
+- After `unsubscribe("")`, publishing to `eventsnew`, `events-old` (not under `events` as path pieces), and to another game `other` is not heard.
+- `Reader::Players` events are heard only after `set_player(true)`; `Reader::Nobody` never reaches a channel; after `set_player(false)` players-only events stop.
+- `clear()` removes all subscriptions.
+- A channel takes at most 32 subscriptions: the 33rd new path (`path/32`) fails, but re-subscribing to an existing one (`path/0`) is fine.
+- After the channel pointer is reset (channel destroyed), publishing does not call the old callback (and does not crash).
+
+#### `test_hub_threads()`
+Four threads each make 2000 rounds of: create a channel, subscribe to `a`, publish to `a/b`. Proves no crash or race while channels come and go during publishing (the comment says the sanitizers read this one: it is meant to be run with ASan/TSan). Then the count of heard events must be at least 8000 (each thread hears at least its own event each round). It uses `std::jthread`, whose destructor joins; `threads.clear()` joins them all. (Note: `std::atomic` is used but `<atomic>` is not included directly in the file; it comes in through another header.)
+
+#### `main()`
+Runs `test_paths`, `test_rules`, `test_frames`, `test_hub`, `test_hub_threads`.
+
+### `Ansekai/backend/tests/rooms_test.cpp` — wire format, room state replica, hit-check history
+
+Tests three things used by rooms and plugins: `ansekai/wire/wire.hpp` (`Writer`, `Reader`, `to_json`, `Tag`: a compact binary format that replaces JSON), `ansekai/plugins/replica.hpp` (`Replica` and `Viewer`: the room state and what each player has seen) and `ansekai/plugins/history.hpp` (`History`, `Shape`, `Kind`: recent positions of bodies, for server-side hit checks and rollback anti-cheat).
+
+#### Using declarations and `ANSEKAI_CHECK`
+Names the types. Includes `<cmath>` and `<map>`.
+
+#### `value_of(const json &value)`
+Private helper. Writes a JSON value with `Writer::json` and returns the bytes. Used to make the values passed to `Replica::set`.
+
+#### `struct Client`
+A tiny fake game client that understands the binary state packet. Fields: `names` (number to key), `state` (key to value), `seq` (last sequence number).
+- `apply(packet)`: reads a packet with `Reader`: first byte must be `kState`; then a sequence number (varint), a `full` flag byte, a time (f64). If `full == 1` it forgets everything. Then three lists, each with a varint count: new names (id and text), changed values (id, json; the id must be known), removed ids (the key and name are erased). Finally `reader.done()` must be true (no leftover bytes). Every step is checked with `ANSEKAI_CHECK`, so a bad packet aborts the test. This is the reference of the packet layout: `kState, seq, full, time, [names], [values], [removed]`.
+
+#### `values_round_trip()`
+Proves the binary format:
+- A JSON object with text (`Ömer`), ints, a float, an array with a negative and a big number, a bool and null round-trips through `Writer` and `to_json` exactly, and the bytes are shorter than `value.dump()`.
+- `Writer::vector(x, y, z)` of three floats takes 13 bytes (one tag plus three 4-byte floats) and reads back as `{x, y, z}`.
+- Infinity and NaN become `null`: in a vector too (`x` and `y` null, `z` 1.0), and as a single float.
+- Text must be valid UTF-8: `é` is fine; a cut sequence, an overlong sequence (`c0 af`), a surrogate (`ed a0 80`), and a bad key in an object all give null.
+- Broken bytes give null: a count that asks for more than there is, and a string length longer than the data.
+All of this is because bytes come from a client you do not trust.
+
+#### `reliable_players_get_only_changes()`
+Room with a reliable viewer (TCP-like). `replica.set(key, bytes)` stages changes; `flush()` commits them; `delta(viewer, time, binary)` makes the packet for that viewer. Proves:
+- First delta holds both keys; the client sees 2 keys. A second delta with no change is empty (empty string).
+- Setting `hp` to 90 and setting `position` to the same value: only `hp` is sent, the key text is not in the packet (it goes as a number now) and the packet is under 20 bytes. So same-value writes are not re-sent.
+- `remove` of a key and a new key: client drops the removed key and gets the new one. `replica.keys(prefix)` lists keys with that prefix.
+- A JSON viewer (`delta(..., false)`) gets a JSON text with `event` `room.state`, `full` true, and a `set` map with names.
+
+#### `unreliable_players_resend_until_acked()`
+Viewer with `reliable = false` (UDP-like, packets may be lost). The first packet is "lost". After more changes, the next packet still works alone, because it names the keys again (the server does not know the first one arrived). Then `replica.ack(viewer, client.seq)` tells the server the client has seen that sequence: `viewer.base` becomes that seq and `viewer.known` has 2 keys. After one more change only the changed value is sent and the key name `time` is no longer in the packet. So: resend until acknowledged, then go small.
+
+#### `sphere(name, x, y, z, radius, part)`
+Private helper that returns a `Shape` of `Kind::Sphere` with a center `a`. The name argument is unused.
+
+#### `history_looks_back()`
+`History(4)` keeps 4 frames (the argument is the frame count; the test shows the oldest kept is 1.25 after frames 0 to 2.25 at 0.25 s). `part_index("body")` gives a small number for a part name. Proves:
+- Moving sphere target, 10 frames, 1 unit per frame in x. `newest()` is 2.25 and `oldest()` is 1.25.
+- `raycast(time, origin, direction, max_distance, ignore_ids)` at a time between two frames finds the target in between (interpolated): id `target`, part `body`, distance about 9.5. A time with the target not near misses; ignoring the id misses; a short max distance misses.
+- A time older than the oldest uses the oldest frame. `overlap(time, point, radius, ignore)` finds 1 body.
+- `begin(time)` starts a new frame and `forget(id)` removes the body from the new frame only: `at(2.5)` is empty, `at(2.25)` still has it.
+- Capsule and box: a ray hits a capsule (`pole`) at distance 9.5 with a normal facing back (z about -1), a box (`crate`) at 9.0, and the capsule end cap at a distance over 9.5.
+- 2D mode (`flat = true`): `raycast2d` and `overlap2d` work on the plane and ignore z. A flat sphere is hit even if the ray's z is 7; a flat box hits with a huge z size; result point z is 0 and normal z is 0. A non-flat sphere off the plane (`ball`, z 3) still can be hit by `raycast2d`. The same ray in 3D (`raycast`) misses the drifted sphere. `raycast2d` with a ray that has no 2D direction (only z) returns nothing. `overlap2d` finds 1 and `overlap` (3D) finds none for a point far in z. `at(1).front().shapes.front().flat` is true: the flag is kept.
+
+#### `main()`
+Runs the four tests and prints `rooms tests passed`.
+
+### `Ansekai/backend/tests/thread_pool_test.cpp` — fair thread pool with lanes
+
+Tests `ansekai/core/thread_pool.hpp`. Constructor: `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)`. `submit(lane, job)` returns bool (false = queue full); `submit(job)` with no lane also exists. A lane is a name (like a game); the pool runs jobs lane by lane in turn so one noisy lane cannot starve the others.
+
+#### Using declarations and `ANSEKAI_CHECK`
+Includes `<future>` and `<mutex>` for the gates.
+
+#### `lanes_take_turns()`
+Pool with 1 thread and a queue of 16. The only thread is held busy by a first `flood` job that waits on a gate (a `shared_future`), after signalling that it started. While it is held, three more `flood` jobs, one `quiet` and one `other` are queued. Then the gate opens. The order must be `flood 1, quiet, other, flood 2, flood 3`: round robin between lanes, not first come first served. The local lambda `record(name, last)` pushes the name into a mutex-guarded vector and sets `finished` for the last job. The pool is in its own scope so its destructor finishes before the order is compared.
+
+#### `lane_limit()`
+Pool `(1, 8, 2)`: 1 thread, queue 8, at most 2 waiting jobs per lane. With the thread held, `flood` can queue 2 jobs and the third `submit` returns false; `quiet` and a lane-less job still fit. Proves one lane cannot fill the whole queue. The gate is opened at the end so the pool can shut down.
+
+#### `main()`
+Runs both and prints `thread pool tests passed`.
+
+### `Ansekai/backend/tests/tokens_test.cpp` — player tokens (JWT and PASETO)
+
+Tests `ansekai/players/tokens.hpp`: `make_token_keys()` (new keys), `issue_token(type, keys, claims)`, `check_token(token, keys, game_id, now)` returning `TokenCheck` (`Valid`, `Expired`, `Invalid`), and `TokenClaims`. Token types in the test: `jwt_hs256`, `jwt_eddsa`, `paseto_v4_public`.
+
+#### Using declarations and `ANSEKAI_CHECK`
+Names the five symbols above.
+
+#### `kClaims`
+Constant `TokenClaims{"game", "player", "session", 1000, 2000}`: game id, player id, session id, issued at 1000, expires at 2000 (the field names are not in this file; read from the order. unclear: exact field names).
+
+#### `every_type_expires_on_time()`
+For each token type: valid at time 1999, `Expired` at exactly 2000 and at 9999. So expiry time itself is already expired.
+
+#### `zero_never_ends()`
+Claims with expiry 0: valid even at time 4,000,000,000 for each type. Checking for a different game id gives `Invalid`. A token with one character changed in the middle gives `Invalid`.
+
+#### `other_games_and_changed_tokens_fail()`
+For each type: wrong game id gives `Invalid`; keys from another `make_token_keys()` give `Invalid`; changing any single character at every 7th position never gives `Valid`.
+
+#### `a_forged_old_token_is_invalid()`
+A token signed by other keys with time 9999 (past expiry) must be `Invalid`, not `Expired`. The comment: if an edited expired token looked "expired" it would confirm to an attacker that the rest was right. So the signature is checked before the time.
+
+#### `no_algorithm_tricks()`
+Takes an EdDSA token and swaps its header for `{"alg":"none","typ":"JWT"}` (base64): `Invalid`. Also `Invalid`: `a.b`, `a.b.c.d`, `v4.public.` (empty body) and `...`. Proves no "alg none" attack and bad shapes do not crash.
+
+#### `main()`
+Runs the five tests.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+|---|---|---|
+| `ANSEKAI_CHECK` | macro, in every test file | abort with file, line and condition text if false; works in release |
+| `ansekai::http::kMaxRequestSize` | 16 KiB (16 * 1024) | max size of an HTTP request head; tested in `refuses_big_requests` |
+| `ansekai::http::kMaxSocketMessage` | 16 KiB | max WebSocket payload; the test uses 16 KiB + 1 as invalid |
+| Hub subscriptions per channel | 32 (from the test) | the 33rd new path fails to subscribe |
+| `valid_path` max length | 256 (from the test) | 257 is refused |
+| limiter flood size | 3,500,000 requests | size of the flood in `a_flood_keeps_blocks` |
+| hub thread test | 4 threads x 2000 rounds | at least 8000 events must be heard |
+| `kState` | 0x93 | first byte of a state packet (`replica.hpp`) |
+| `History(4)` | 4 frames | frames kept in the hit-check test |
+| `ThreadPool(1, 16)`, `ThreadPool(1, 8, 2)` | threads, queue limit, lane limit | pool sizes used in the tests |
+| `kClaims` | game, player, session, 1000, 2000 | claims used for token tests |
+
+## Things that bite
+
+- No framework: the first failed `ANSEKAI_CHECK` aborts the whole program, so you do not see later failures. Run the single test program again after each fix.
+- `a_flood_keeps_blocks` makes 3.5 million calls; it is slow, especially with sanitizers.
+- `test_hub_threads` is meant for ASan/TSan builds; without sanitizers it only proves no crash.
+- `thread_pool_test` relies on the gate and `started` promises. If you add a job that never ends before `open.set_value()`, the test hangs. In `lane_limit` the pool is destroyed after the gate opens.
+- `realtime_test.cpp` uses `std::atomic` without including `<atomic>` directly. A header change could break it.
+- `masked()` only supports payloads up to 65535 bytes (no 64-bit length form).
+- The default for rules that fail to parse is open (`Public`): `parse_rules("nonsense")`. The test locks this in. Do not "fix" it without changing the test and the callers.
+- Token tests use fixed times (1000, 2000), not the real clock, so they never flake. Keep it that way.
+- `limits_test` uses a fake clock through `at()`; the versions of `check` without a time use the real clock (in `lists_win_over_rules`).
+- A new test file does nothing until it is added to `tests/CMakeLists.txt`.
+
+## How to change it
+
+1. Add a new test function to an existing file: write `void my_case()` inside the anonymous namespace using `ANSEKAI_CHECK`, then call it from that file's `main()`. If you forget the call in `main()` it never runs.
+2. Add a new test program: create `Ansekai/backend/tests/<name>_test.cpp` with its own `ANSEKAI_CHECK` macro copy and a `main()`, then add `ansekai_add_test(<name>_test <name>_test.cpp)` to `Ansekai/backend/tests/CMakeLists.txt`.
+3. Add a new token type to `tokens_test.cpp`: add its name to the three `for (const char *type : {...})` lists (`every_type_expires_on_time`, `zero_never_ends`, `other_games_and_changed_tokens_fail`) and keep `no_algorithm_tricks` in mind.
+4. Add a new parse failure to the HTTP parser: add a line in `refuses_bad_requests` (or `refuses_big_requests` for sizes) with `status_of("...")` and the expected `ParseStatus`.
+5. Add a new rate limit rule type: extend `bad_policies_are_refused` for refusals and add a behavior test next to `scopes_count_differently`, using `at()` for time.

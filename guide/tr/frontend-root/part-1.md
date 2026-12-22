@@ -1,0 +1,181 @@
+# frontend-root — bölüm 1: node sunucusu, proxy ve yapılandırma
+
+## Bu bölüm nedir
+
+Ansekai bir oyun backend'idir. C++ ile yazılmış bir backend'i ("backend", varsayılan olarak 4000 portunu dinler) ve Next.js ile yazılmış bir web paneli ("frontend") vardır. Bu bölüm frontend'in kökündeki dört dosyayı anlatır: panelin nasıl başlatıldığı (`server.mjs`), her sayfadan önce çalışan kapı (`src/proxy.ts`), Next ayarları (`next.config.ts`) ve paket bildirimi (`package.json`).
+
+Bilinmesi gereken kelimeler. **main**, paneli ve veritabanını barındıran sunucudur. **node**, yalnızca oyunları çalıştıran sunucudur; sitesi yoktur. **Yönetici tarafı (admin side)** panelin gizli bir bölümüdür: ana adresi gizli bir ilk yol parçasıdır (örneğin `/abc123`), yalnızca yolu bilen ve giriş yapmış yönetici görebilir. **Caddy**, üretimde kullanılan ters proxy'dir (reverse proxy, önde duran web sunucusu). **Local** (yerel), "istek sunucunun çalıştığı makinenin kendisinden geldi" demektir.
+
+Tarayıcı yalnızca Next sunucusuyla konuşur. Next, `/api/...`, `/oauth/...` ve `/mcp` isteklerini rewrite kurallarıyla C++ backend'ine iletir. Herhangi bir sayfa çizilmeden önce `proxy.ts` backend'e "bu sitenin durumu nedir?" diye sorar ve karar verir: kurulum sayfasını göster, 404 göster, girişe yönlendir ya da isteği geçir. `server.mjs` her isteğe gerçek istemci adresini ve ortak bir sırrı damgalar; böylece backend ziyaretçinin kim olduğuna güvenebilir.
+
+## Baştan sona nasıl çalışır
+
+```
+browser / Caddy
+   |
+   v
+server.mjs  (node http server)
+   |  name(request): overwrite x-ansekai-client and x-ansekai-frontend
+   v
+Next request handler
+   |  headers() adds frame + cache headers
+   |  rewrites beforeFiles: /oauth, /mcp, /.well-known/oauth-*  -> backend
+   v
+src/proxy.ts  (not run for api/, oauth/, mcp, _next/, static files)
+   |  fetchSite()  -> GET backend /api/site
+   |  setup? role? public? landing? admin path?
+   |  adminState() -> GET backend /api/admin/state
+   v
+page renders   (or 404 rewrite / redirect)
+   |
+   |  afterFiles rewrite: /api/:path* -> backend /api/:path*
+```
+
+`server.mjs` başlangıcı: `--dev`, `PORT` (varsayılan 3000), `HOSTNAME` (varsayılan 0.0.0.0) ve `ANSEKAI_TRUST_PROXY` okunur. Üretimde, derleme yapılandırması `.next/required-server-files.json` dosyasından okunur, `__NEXT_PRIVATE_STANDALONE_CONFIG` içine konur, Next uygulaması bu yapılandırmayla oluşturulur, `await app.prepare()` çağrılır, HTTP sunucusu oluşturulur ve dinlemeye başlanır. Dev modunda ayrıca bir WebSocket upgrade işleyicisi bağlanır.
+
+## Dosyalar
+
+### `next.config.ts` — Next ayarları: standalone derleme, başlıklar, rewrite kuralları
+
+Yapılandırma nesnesini tanımlar. Varsayılan dışa aktarımdır (default export) ve tipi `NextConfig`'tir.
+
+#### `backendUrl` (sabit)
+`process.env.ANSEKAI_BACKEND_URL` ya da `http://127.0.0.1:4000`. C++ backend'inin adresi. Her rewrite hedefini oluşturmak için kullanılır. Aynı varsayılan `src/lib/site-fetch.ts` içinde de (`backendUrl`) tekrarlanır; bu yüzden varsayılan değişirse ikisi birlikte değiştirilmelidir.
+
+#### `nextConfig` (ayar nesnesi)
+- `output: "standalone"`: bir sürüm (release) standalone derlemeyi alır; bu derleme sunucuyu ve yalnızca ihtiyaç duyduğu paketleri içerir. `server.mjs`'in yapılandırmayı Next'e geri vermek zorunda olmasının nedeni budur (aşağıya bakın).
+- `cacheComponents: true` ve `partialPrefetching: true`: sayfaların bölümlerini önbelleğe alma ve önceden getirme (prefetch) için Next 16 özellikleri. (belirsiz: her sayfadaki tam etkisi; kod yalnızca bunları açar.)
+- `poweredByHeader: false`: `X-Powered-By: Next.js` başlığını kaldırır.
+- `async headers()`: iki grup döndürür.
+  1. Her yol için (`/:path*`): `X-Frame-Options: DENY` ve `Content-Security-Policy: frame-ancestors 'none'`. Neden: hiçbir başka site bu panelin bir sayfasını çerçeve (frame) içine koyamamalı; onay sayfasının (`/connect`) ya da yönetici tarafının gizli bir çerçevesi bir tıklamayı çalabilir.
+  2. `/models/:path*` ve `/landing/:path*` için: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (bir hafta, artı yenilenirken bir gün eski içeriği sunma). Modeller ve landing resimleri nadiren değişir. (Kaynakta bu önbellek yorumu `poweredByHeader`'ın hemen üstünde durur, ama bu kuralı anlatır.)
+- `async rewrites()`: `beforeFiles`, `afterFiles`, `fallback` döndürür.
+  - `beforeFiles` (sayfalardan önce çalışır; böylece her şeyi yakalayan tek parçalı gizli yönetici yolu bunları yutamaz): `/oauth/:path*` backend'deki `/oauth/:path*`'a; `/mcp` backend'deki `/mcp`'ye; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. Üretimde Caddy bunları doğrudan backend'e gönderir; rewrite kuralları geliştirme ve Caddy'siz kurulumlar içindir. (OAuth = dış uygulamalar için giriş protokolü; MCP = yapay zekâ asistanları için araç sunucusu.)
+  - `afterFiles`: `/api/:path*` backend'deki `/api/:path*`'a. Tarayıcı backend API'sine bu sayede tek adres üzerinden ulaşır.
+  - `fallback`: boş.
+
+Kim kullanır: Next bunu derleme zamanında (`next build`) ve başlangıçta okur. Üretimde derlenmiş kopyayı `server.mjs` yükler.
+
+### `package.json` — ad, sürüm, script'ler ve bağımlılıklar
+
+Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.16.1` (main deposunun sürümü; sürüm çıkarırken bununla aynı tutulmalı).
+
+#### Script'ler
+- `dev`: `node server.mjs --dev`. Geliştirmede `next dev` yerine kendi sunucumuzu çalıştırır; böylece başlık damgalama uygulanır.
+- `build`: `next build`.
+- `start`: `NODE_ENV=production node server.mjs`. Üretim başlatması da `server.mjs` üzerinden geçer. Bunun yerine `next start` çalıştırılırsa damgalama atlanır ve backend her isteği yabancı sayar.
+- `lint`: `eslint`.
+- `test`: `node --test src/lib/kumi/*.test.ts`. Kumi (görsel betik) testlerini node test çalıştırıcısıyla çalıştırır.
+
+#### Bağımlılıklar (ne için oldukları)
+- `@codemirror/*`, `codemirror`, `@lezer/highlight`: kod düzenleyici (panelde Luau betikleri için).
+- `@xyflow/react`: düğüm grafiği tuvali (Kumi görsel düzenleyicisi).
+- `box2d3-wasm`, `jolt-physics`: WebAssembly'ye derlenmiş 2B ve 3B fizik motorları (Worlds sekmesi ve sync kontrolleri).
+- `lenis`: yumuşak kaydırma (smooth scrolling).
+- `marked`: Markdown'dan HTML'e (docs sayfaları).
+- `next` 16.4.5, `react` ve `react-dom` 19.3.0: çatı (framework). `eslint-config-next` aynı Next sürümüne sabitlenmiştir.
+- `three`: 3B çizim (landing modelleri, dünya görünümü).
+- `uqr`: QR kodu üretimi (örneğin TOTP kurulumu).
+Geliştirme bağımlılıkları tipler, eslint ve typescript'tir. (belirsiz: her kütüphaneyi tam olarak hangi sayfanın kullandığı; bu isimlerden çıkarıldı, izi sürülmedi.)
+
+### `server.mjs` — Next'in önündeki node sunucusu
+
+Next'i kendi `http` sunucumuzun içinde başlatır. İki işi var: (1) backend'e her isteğin gerçekte nereden geldiğini söylemek, (2) standalone derlemeye yapılandırmasını vermek. Üst düzey `await` kullanan bir ES modülüdür.
+
+#### `dev`, `port`, `hostname` (sabitler)
+`dev`, komut satırında `--dev` varsa true olur. `port` `PORT`'tan gelir (varsayılan 3000), `hostname` `HOSTNAME`'den gelir (varsayılan `0.0.0.0`).
+
+#### `trustProxy` (sabit)
+Yalnızca `ANSEKAI_TRUST_PROXY` tam olarak `"true"` ise true olur. Aynı makinede nginx gibi bir proxy çalışırken bunu ayarlayın: o durumda her ziyaretçinin soketi `127.0.0.1` gibi görünür, bu yüzden gerçek adres `X-Forwarded-For`'dan alınmalıdır.
+
+#### `loopback(address)`
+`127.*`, `::1` ya da `::ffff:127.*` (IPv4'e eşlenmiş IPv6) için true döndürür. Yalnızca `clientOf` tarafından kullanılır. Yan etkisi yoktur.
+
+#### `clientOf(request)`
+İstemci için kullanılacak adres dizesini döndürür. Adımlar: soketin uzak adresini al (yoksa boş dize); `x-forwarded-for`'u oku. `trustProxy` açıksa, soket loopback ise (yani proxy gerçekten yerelse) ve başlık boş olmayan bir dizeyse, başlığın SON girdisini kırpılmış olarak döndür. Neden: proxy gördüğü adresi sona ekler, bu yüzden son girdiden öncesinin hepsini ziyaretçi yazmıştır ve güvenilemez. Aksi halde soket adresini döndür. Örnek: proxy güvenilirken `1.2.3.4, 9.9.9.9` başlığı `9.9.9.9` verir. Sınır durumu: proxy sona eklemiyorsa son girdi ziyaretçinin ne gönderdiyse o olur (güven, proxy'nin kendisi kadar iyidir). `trustProxy` kapalıysa başlık bilerek yok sayılır.
+
+#### `readBuiltConfig()`
+Dosyanın yanındaki `.next/required-server-files.json` dosyasını okur ve `config` alanını döndürür. Herhangi bir hata (henüz derleme yok, bozuk JSON) `null` döndürür. Bir dosya okur; başka yan etkisi yoktur.
+
+#### `built` (sabit) ve standalone yapılandırma bloğu
+`built`, dev'de `null`, aksi halde `readBuiltConfig()` sonucudur. Varsa JSON'u `process.env.__NEXT_PRIVATE_STANDALONE_CONFIG` içine konur. Neden: standalone derleme, derleme zamanında kullanılan ayarları saklar ama kaynak `next.config.ts`'i saklamaz (Next normalde onu okurdu); bu yüzden ayarlar burada verilir.
+
+#### `app`, `handle` (sabitler)
+`app = next(...)`. Dev'de: `{ dev, hostname, port }`. Üretimde: yapılandırma varsa `{ dev, conf: built }`, yoksa `{ dev }`. Yorum, üretimin neden hostname ve port vermediğini açıklar: Caddy'nin arkasında Next her isteğin Host'unu alır; hostname ve port verilirse site `127.0.0.1` sanılır ve kendi rewrite ve yönlendirmelerini oradan, farklı bir site gibi getirmeye çalışır; bu da https üzerinde `EPROTO` ile başarısız olur. `handle`, Next istek işleyicisidir. Sonra `await app.prepare()` Next'i hazırlar (dev'de env dosyalarını da yükler; bu yüzden `name`, `process.env`'i başlangıçta değil her istekte okur).
+
+#### `name(request)`
+Gelen istek başlıklarını değiştirir: `x-ansekai-client`'ı `clientOf(request)` olarak, `x-ansekai-frontend`'i `process.env.ANSEKAI_FRONTEND_SECRET` olarak ayarlar (tanımlı değilse boş dize). Her zaman üzerine yazar; böylece ziyaretçi bu başlıkları gönderip bu makine olduğunu iddia edemez. Backend, `x-ansekai-client`'a yalnızca `x-ansekai-frontend`, `install.sh`'in (`deploy/` içinde) bu makine için yazdığı sırla eşleşirse inanır. Backend sırrı `backend/src/core/config.cpp` içinde (`frontend_secret`) okur, `backend/src/main.cpp` içindeki `set_frontend_secret`'a verir (boşsa uyarır) ve `backend/src/http/server.cpp` içinde karşılaştırır (sabit zamanlı karşılaştırma, ve yalnızca soket yerelse). Her HTTP isteği ve her dev upgrade için çağrılır.
+
+#### `server` (HTTP sunucusu)
+`createServer` geri çağrısı: `name(request)` çağırır, sonra `handle(request, response)`. Ardından `hostname:port` üzerinde dinler ve `> Ready on http://...` yazar (hostname `0.0.0.0` ise `localhost` gösterir).
+
+#### Yalnızca dev'deki upgrade işleyicisi
+`dev` ise: `app.getUpgradeHandler()` alınır ve `upgrade` olaylarında önce `name`, sonra işleyici çağrılır. Neden: Next hot reload WebSocket kullanır ve API'ye giden bir WebSocket aynı rewrite'tan geçer. Üretimde hiçbir upgrade işleyicisi kurulmaz (belirsiz: üretimin Next üzerinden herhangi bir WebSocket'e ihtiyacı olup olmadığı; kod hiçbir şey kurmaz).
+
+### `src/proxy.ts` — her sayfadan önceki kapı
+
+Next 16 bu dosyaya `proxy` der (eskiden "middleware"). Sayfalar çizilmeden önce çalışır.
+
+#### `missing` (sabit)
+`"/_/missing"`: hiçbir sayfanın sahip olmadığı bir yol. Buraya rewrite etmek, 404 durumuyla normal 404 sayfasını verir; böylece gizli bir şey bir yazım hatasıyla aynı görünür.
+
+#### `pages` (sabit, Set)
+Kendi gerçek sayfası olan ilk yol parçaları: boş (ana sayfa), `dashboard`, `login`, `connect`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Bunların dışındaki her tek ilk parça gizli yönetici yolu sayılır.
+
+#### `adminPages` (sabit, Set)
+Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `incidents`, `operations`, `observe`, `stats`.
+
+#### `proxy(request)` (dışa aktarılan, async)
+Parametre: bir `NextRequest`. Bir `NextResponse` döndürür. Karar sırası:
+1. `@/lib/site-fetch` içinden `fetchSite(x-ansekai-client)`: backend'den `GET /api/site` ister (no-store). Herhangi bir hatada `fallbackSite` döndürür: setup true, local false, public false (kapalı bir site); böylece ölü bir backend özel bir siteyi asla açmaz.
+2. Kurulmamış (`!site.setup`): yerel olmayan 404 rewrite alır; yerel `/setup` üzerinde `next()`, başka yerlerde `/setup`'a yönlendirme alır.
+3. `site.role === "node"`: herkese 404 rewrite.
+4. Yol `/setup` ve zaten kurulmuş: `/`'a yönlendir.
+5. `!site.public && !site.local`: 404 rewrite (internete kapalı özel site).
+6. Yol `/` ve landing sayfası yok: `/login`'e yönlendir.
+7. Yolu parçala. İlk parça varsa ve `pages` içinde değilse VE (tek parça ise YA DA tam iki parça ise ve ikincisi `adminPages` içindeyse): `adminState(parts[0], cookie, client)` çağrılır (`GET /api/admin/state`, `x-ansekai-admin` başlığı yola ve ziyaretçinin çerezine ayarlanır). null dönerse (yanlış yol, giriş yapılmamış, hata) 404 rewrite.
+8. Aksi halde `NextResponse.next()`.
+Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her istekte `fetchSite` çağrılır; yani gezinme başına bir backend çağrısı (yönetici yollarında bir tane daha). Sınır durumu: üç ya da daha fazla parça, ya da ikinci parçası `adminPages` içinde olmayan iki parçalı bir yol burada kontrol edilmez (Next'e düşer; orada sayfalar ya da 404 devreye girer). Yeni bir yönetici alt sayfası `adminPages`'e eklenmelidir, yoksa bu kontrolle korunmaz (belirsiz: sayfanın kendisinin de kontrol edip etmediği, yönetici sayfası koduna bakın). Not: `src/app/[admin]/plan-requests` klasörü vardır ama `plan-requests` `adminPages` içinde DEĞİLDİR; yani bu kontrol onu korumaz (belirsiz: sayfanın kendi başına kontrol edip etmediği).
+
+`proxy`'nin kullandığı `@/lib/site-fetch` yardımcıları (bu dosya bu parçanın dışında, yalnızca özet): `fetchSite(client)`, backend OK olmayan bir durumla ya da geçersiz JSON ile yanıt verdiğinde de `fallbackSite` döndürür, yanıtı `fallbackSite` üzerine birleştirir ve `language` bilinen bir dil değilse onu `"en"` yapar. `backendHeaders(client)`, `x-ansekai-frontend` (sır) ve `x-ansekai-client` döndürür, ama yalnızca `client` null değilse; istemci yoksa ikisini de göndermez ve backend çağrıyı yabancı sayar. `adminState(path, cookie, client)`, OK yanıtta ayrıştırılmış JSON'u döndürür, aksi halde `null`.
+
+#### `config` (dışa aktarılan, Next matcher)
+Şunları atlayan bir regex'li `matcher`: `api/`, `oauth/`, `mcp` (tam eşleşme), `.well-known/oauth-`, `_next/`, `characters/`, `models/`, `draco/`, `logo.svg`, `icon.svg`, `favicon.ico`. Neden: API, OAuth ve MCP'nin backend'de kendi kapısı vardır ve herkese açık dosyalar yalnızca resim ya da modeldir.
+
+## Ayarlar, sabitler ve sınırlar
+
+| Ad | Değer | Anlamı |
+|---|---|---|
+| `ANSEKAI_BACKEND_URL` | varsayılan `http://127.0.0.1:4000` | rewrite'lar (`next.config.ts`) ve fetch'ler (`site-fetch.ts`) için backend adresi |
+| `PORT` | varsayılan `3000` | `server.mjs` portu |
+| `HOSTNAME` | varsayılan `0.0.0.0` | dinleme adresi |
+| `ANSEKAI_TRUST_PROXY` | açmak için `"true"` | soket loopback iken istemci adresini `X-Forwarded-For`'dan al |
+| `ANSEKAI_FRONTEND_SECRET` | `install.sh` yazar | `x-ansekai-frontend` olarak gönderilen ortak sır |
+| `__NEXT_PRIVATE_STANDALONE_CONFIG` | `server.mjs` ayarlar | standalone sunucu için derleme yapılandırması |
+| `--dev` | bayrak | dev modu, hot reload, upgrade işleyicisi |
+| `x-ansekai-client` | başlık | gerçek istemci adresi |
+| `x-ansekai-admin` | başlık (`site-fetch.ts` içinde ayarlanır) | kontrol edilen gizli yönetici yolu |
+| `/models`, `/landing` önbelleği | `max-age=604800`, `stale-while-revalidate=86400` | bir hafta artı bir gün |
+| çerçeve başlıkları | `X-Frame-Options: DENY`, `frame-ancestors 'none'` | çerçevelemek yasak |
+| `missing` | `/_/missing` | 404 hedefi |
+
+## Dikkat edilmesi gerekenler
+
+- Her zaman `server.mjs` ile başlatın (`npm start` / `npm run dev`). `next start` başlık damgalamaz; backend yabancı görür ve panel sanki internetten gelmiş gibi davranır.
+- Başlıkların üzerine bilerek yazılır. `name`'i gelen bir değeri koruyacak şekilde asla değiştirmeyin.
+- `ANSEKAI_TRUST_PROXY=true` iken ve `X-Forwarded-For`'a ekleme yapmayan bir proxy ile, ziyaretçi adresi taklit edebilir. Yalnızca aynı makinede kontrol ettiğiniz bir proxy'nin arkasında açın.
+- Backend kapalıysa `fallbackSite` ve kapalı site olur (yerel olmayanlara 404). Bu bilinçlidir: güvenli tarafta kapanır (fail closed).
+- `pages` her gerçek üst düzey rotayı listelemelidir. Bu kümede olmayan yeni bir üst düzey sayfa olası yönetici yolu sayılır ve yönetici kontrolü geçmedikçe 404 döndürür.
+- Yeni yönetici alt sayfaları `adminPages`'e eklenmelidir (bugün `plan-requests` içinde yok).
+- OAuth/MCP rewrite'ları `beforeFiles` içinde durur; böylece her şeyi yakalayan yönetici parçası onları almaz. Bunları `afterFiles`'a taşımayın.
+- Üretim, `next()`'e `hostname` ve `port` vermemelidir (Caddy arkasında EPROTO).
+- Matcher `api/`'yi dışlar: API çağrıları proxy tarafından kapıdan geçirilmez, backend onları kendisi kontrol eder.
+- Matcher dışlamasındaki statik klasörler (`characters/`, `models/`, `draco/`) gerçek public klasörleriyle eşleşmelidir.
+
+## Nasıl değiştirilir
+
+- **Yeni bir üst düzey sayfa ekleme** (örneğin `/pricing`): sayfayı oluşturun, sonra `src/proxy.ts` içindeki `pages` kümesine `"pricing"` ekleyin. Kapı gerektirmeyen, `public/` içindeki statik bir dosyaysa bunun yerine `matcher` dışlamasına ekleyin.
+- **Yeni bir yönetici alt sayfası ekleme**: `src/app/[admin]/<name>/page.tsx` oluşturun, `<name>`'i `src/proxy.ts` içindeki `adminPages`'e ekleyin.
+- **İletilecek yeni bir backend rotası ekleme**: `next.config.ts` içindeki `rewrites()` içine bir rewrite ekleyin (yönetici catch-all'unu geçmesi gerekiyorsa `beforeFiles`, değilse `afterFiles`), proxy'nin çalışmaması gerekiyorsa `proxy.ts` içindeki `matcher` dışlamasına da ekleyin.
+- **Yeni bir güvenlik başlığı ya da önbellek kuralı ekleme**: `next.config.ts` içindeki `headers()`'ın döndürdüğü diziye bir nesne ekleyin.
+- **Backend için başka bir başlık ekleme**: `server.mjs` içindeki `name` içinde ayarlayın, `src/lib/site-fetch.ts` içindeki `backendHeaders`'ta ve backend kontrolünde okuyun.

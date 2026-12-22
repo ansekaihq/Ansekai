@@ -1,0 +1,162 @@
+# Architecture of `data` (player data and leases)
+
+This module keeps small JSON values per player ("cloud saves") in PostgreSQL, serves them over HTTP to game clients and to the panel, and lets another server (a node) borrow one player's data while that player is in a room there. Read the detailed per-function guide in `guide/en/backend-data/part-1.md` and the index in `guide/en/backend-data/README.md`.
+
+Words: **home** = the main server of a game, owner of the database. **node / member** = another fleet server running rooms. **room** = live match. **lease** = loan of one player's data to a node. **module** = feature switch of a game ("data"). **panel** = admin web UI. **plugin** = server-side Luau game code.
+
+## 1. The parts and how they talk
+
+```
+                 +--------------------+
+ client link --->|  routes.cpp        |---- client_call / run_call ---+
+ (HTTP, others)  |  (HTTP + panel)    |                              |
+ panel --------->|                    |---- panel_* -----------------+
+                 +--------------------+                              v
+ plugins, loops,                                          +--------------------+
+ cache, realtime, rooms ---------------------------------|  data.cpp          |--> PostgreSQL
+                                                          |  (SQL, rules,      |    player_data
+                                                          |   key/value checks)|    game_modules.settings
+                                                          +---------+----------+
+                                                       before_access|forward   ^ set_entry/delete_entry
+                                                                    v          | (from write_changes)
+ rooms/network.cpp  ---- grant / renew / write_changes -->  +--------------------+
+ (node asks the home)                                       |  leases.cpp        |--> PostgreSQL data_leases
+                                                            |  (mutex + maps)    |--> rooms::remote_data::call
+                                                            +--------------------+    (HTTP to the node)
+```
+
+- `data.cpp` is the only place with SQL for `player_data`. Everyone else goes through `get_entry`, `list_entries`, `set_entry`, `delete_entry`, `increment_entry`.
+- `routes.cpp` turns HTTP into those calls and turns `Write` results into HTTP errors.
+- `leases.cpp` sits beside `data.cpp`. `data.cpp` asks it before each access (`before_access`, `forward`). The lease code writes back through `set_entry` and `delete_entry` under a `WritingChanges` guard, so it does not ask itself.
+- Other modules use `data.hpp` limits and checks (`kMaxValueSize`, `valid_key`, `storable`) for their own names and small JSON.
+
+## 2. Main data flows
+
+### 2.1 Client write, no lease
+
+```
+client --POST /api/data/set--> http_call
+  -> players::request_access (API key + "data" module on)  -> 401 invalid_key
+  -> check_gate
+  -> client_call -> players::session_player (player token)  -> 401 not_signed_in / token_expired
+  -> run_call: parse_rules, own?, valid_key, Access check, storable, size <= kMaxValueSize
+  -> set_entry
+       leases::forward(...)            nullopt (no lease)
+       leases::before_access(write)    nothing to do
+       Transaction
+         has_room        (locks player row FOR UPDATE, counts keys)
+         saved_size      (old size)
+         INSERT / UPSERT / UPDATE ... WHERE version = N  RETURNING
+         usage::fits_plan(old, new)    false -> return StorageFull, no commit = rollback
+       commit
+       rooms::watch::data_changed
+  -> write_answer: 200 {"entry"} or 409/403
+```
+
+### 2.2 Lease lifecycle
+
+```
+node B (room starts)  --> rooms/network.cpp --> leases::grant
+     grant: check player in game; skip if home took it < 1 s ago (kept);
+            if another node holds it: before_access(write) first;
+            Transaction + lock player row; new token; read all entries;
+            INSERT data_leases; keep Lease in memory; return {token, entries, space}
+node B, every few seconds --> leases::renew(keep, release)   (+30 s each)
+node B, its changes       --> leases::write_changes: per change check token, member, game,
+                              expiry, seq > last seq; then set_entry/delete_entry (WritingChanges)
+```
+
+### 2.3 Home touches data that a node holds
+
+```
+home write ------> forward() --HTTP /api/network/data/apply--> node B
+                      answer: used as the result (forwarded_write)
+                      no answer (status 0): seal lease, home writes itself, node's last changes lost
+home write in a transaction, or any lease problem
+          ------> before_access(): HTTP /api/network/data/take (release=true) --> node B
+                      node B sends its changes on another thread; home writes them; answers
+                      seal lease (tokens in `sealed` for 120 s, player in `kept` for 1 s)
+home plain read  -> nothing special: reads what the home has
+```
+
+### 2.4 Panel
+
+```
+owner --> /api/game/data* --> signed-in user -> games::find_game (owner) -> player in game
+      -> set_entry / delete_entry / list_entries   (access rules ignored)
+      /api/game/data/rules -> games::set_module_settings("data", {defaultAccess, keys})
+```
+
+## 3. State and where it lives
+
+| State | Where | Notes |
+|---|---|---|
+| Player values | table `player_data` (migration `012_player_data.sql`) | one row per game, player, key; `version` starts at 1 |
+| Access rules | `game_modules.settings` JSON of module `"data"` | read on every request by `parse_rules`, no cache |
+| Storage usage | database trigger `count_player_data` (migration `014_storage_usage.sql`) | `saved_size` counts the same way |
+| Leases, durable | table `data_leases` (migration `084_data_leases.sql`) | survive a home restart, loaded by `leases::load` |
+| Leases, live | memory in `leases.cpp`: `active`, `by_token`, `sealed`, `kept`, counters | one `std::mutex` |
+| Per-thread flags | thread-locals `writing_changes`, `caller` | set by `WritingChanges`, `set_caller` |
+| Files | none | |
+
+The in-memory `written` map of a lease (last change number per key) is not saved. After `load` it is empty.
+
+## 4. Threads and locks
+
+- Each request thread uses its own database connection (`db::thread_connection()`). Panel routes are `RouteMode::Blocking`.
+- Database lock: `has_room`, `hold_player` and `grant` all lock the player row (`SELECT 1 FROM players WHERE id = $1 FOR UPDATE`). Two writes for one player run one after another. Keep the same lock order.
+- Memory lock: one `std::mutex` in `leases.cpp`. Rules: `seal` is called with it held (and runs one DB query under it). `before_access` and `forward` must make their network call with it released, because the node answers on another thread and may call back into the home.
+- `grant` waits for the row lock, so home code that read and is about to write in the same transaction (`hold_player`) is not overtaken by a node.
+- Network waits are at most `kMemberWait` (2 s) and block the calling thread.
+
+## 5. How it fails and recovers
+
+- Node does not answer on take: the home warns on `std::cerr`, counts `taken_without_answer`, seals the lease and goes on. The node's last unsent changes are lost. `report()` alerts through `site::alerts::tell`.
+- Node does not answer on forward (`status == 0`): same, then the home writes itself.
+- Other forward error or no `"answer"`: returns nullopt, the lease stays, `before_access` then takes it back.
+- Lease expires (30 s without `renew`): treated as gone, sealed on the next access.
+- Late changes of a sealed lease: dropped silently for 120 s (`kSealedFor`). After that they are reported as `the lease is gone` in the failed list.
+- Home restart: `load` restores unexpired leases so the home does not write over data a room still holds. (Unclear: how the node's change numbers behave after that, `written` starts empty.)
+- Plan full or too many keys: the transaction is not committed, so nothing is written. `StorageFull` or `TooManyKeys` goes to the caller.
+- A failed change in `write_changes` is not retried: its number is stored before the write.
+- `forwarded_write` maps unknown node errors to `TooManyKeys`.
+- Database outage: covered by the e2e fault test (`faults.test_database_outage`), exact data-route behavior (unclear: not read here).
+
+## 6. Security boundaries
+
+- Clients are trusted with nothing. The game API key and the `data` module switch (`players::request_access`), then the player token (`session_player`), then the per-key `Access` rules, then key name, value shape and size checks.
+- A private key of another player gives 404, not 403, so existence is not revealed.
+- `Server` keys cannot be written by clients; plugins and the panel can.
+- The panel is trusted only after the user is signed in and owns the game (`games::find_game`) and the player belongs to that game.
+- Lease side: a node can only change data under a token it was given for that game. `write_changes` checks token, member, game id, expiry and change order. `grant` checks the player id and that the player is in the game. Whether the network call itself is signed is handled in the `network` module (not here).
+- `storable` stops `\0` and deep nesting that PostgreSQL or the stack cannot take. `valid_key` limits characters.
+- All SQL uses parameters (`$1`...). The only string glue is the fixed column list macro.
+
+## 7. Performance limits
+
+- One value up to 12 KB text, 100 keys per player, key up to 128 characters.
+- A write takes a row lock on the player: writes for one player are serialized, different players run in parallel.
+- Reads are one query. Plain reads never wait for a node.
+- `increment_entry` is one SQL statement, no read-modify-write loop.
+- `grant` also reads all entries (up to 100 values) and computes `space` with account totals.
+- `seal` runs a DELETE under the global lease mutex; many seals at once serialize on it.
+- `parse_rules` parses JSON on every request.
+
+## 8. How it is tested
+
+- `backend/tests/e2e/players.py`: `test_player_data` (set, get, list, increment, versions, access rules, limits, panel). Registered as a Step in `tests/e2e/__main__.py`.
+- `backend/tests/e2e/network.py`: `test_room_network` covers lease rows in `data_leases`, a node holding the data, taking it back, and the account space the node gets.
+- `backend/tests/e2e/server_code.py`: plugins reading and writing data; a client cannot write a server-controlled value.
+- `backend/tests/e2e/connections.py`, `stress.py`, `usage.py`: the data routes through other link types, under load, and storage usage.
+- There is no C++ unit test file for this module in `backend/tests` (unit tests exist for other modules, for example `realtime_test.cpp` tests its own `parse_rules`).
+- Run through CTest target `e2e` (see `backend/tests/CMakeLists.txt`).
+
+## 9. How to add or change
+
+1. **New client operation (for example `data.append`)**: add the SQL function in `data.cpp` and declare it in `data.hpp` (copy `increment_entry`: forward, `before_access(true)`, `Transaction`, `has_room`, `fits_plan`, commit, `watch::data_changed`). Add a branch in `run_call` and a route line in `add_routes`. If a node can hold the data, add the same name on the node side of `/api/network/data/apply` (`rooms/network.cpp` and `rooms::remote_data::apply`) and handle it in `forwarded_write`.
+2. **New access level**: add it to `Access`, then `access_from`, `known_access`, `access_name`, then decide read and write in `run_call`. Teach the panel UI.
+3. **Change a limit**: `kMaxValueSize`, `kMaxKeysPerPlayer` in `data.hpp`; `kMaxKeySize`, `kMaxValueDepth` in `data.cpp`; `kMaxRules` in `routes.cpp`. Keep `kMaxValueSize` below the request size (16 KB); other modules use it.
+4. **Change lease timings**: constants at the top of `leases.cpp`. The node must renew more often than `kLeaseLife` (`rooms/remote_data.cpp`).
+5. **New panel route**: a function in the anonymous namespace of `routes.cpp` (use `panel_call` for body-based calls), registered with `RouteMode::Blocking` in `add_routes`.
+6. **Schema change**: never edit an old migration (`012`, `014`, `084`); add the next number.
+7. Always add a line to `CHANGELOG.md` under Unreleased, and an e2e check.

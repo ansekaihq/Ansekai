@@ -1,0 +1,539 @@
+# backend-site — bölüm 1: uyarılar (alerts), bildirimler (notifications), yasal metinler (legal), dokümanlar (docs), sayılar (numbers), gözlem (observe) ve site başlıkları (headers)
+
+## Bu bölüm nedir
+
+Bu bölüm, Ansekai arka ucunun `site` modülünün ilk yarısıdır. Ansekai oyun arka ucudur (hesaplar, oyunlar, odalar, eklentiler, depolama). `site` modülü, oyunlarla değil web sitesinin ve yönetim (admin) tarafının kendisiyle ilgili her şeydir. Bilinmesi gereken kelimeler:
+
+- **main**: web sitesi, yönetim tarafı ve hesap veritabanı olan tek sunucu. Ağın (network) patronudur.
+- **node**: ağın diğer her sunucusu. Bir node'da oyunlar ve ağ vardır ama site yoktur. Gördüklerini main'e bildirir.
+- **member** (üye): bir main ya da bir node, yani ağdaki herkes (tablo `network_members`).
+- **admin**: hesabında `is_admin` olan kullanıcı. Yönetim tarafı sitenin gizli bir yoludur (path).
+- **gossip**: üyelerin birbirine "yaşıyorum" demesinin yolu. `network::gossip::health()` bu sunucunun duyduklarını döndürür.
+- **home**: bir oyunu çalıştıran üye. Oyunun `home` sütunu üyenin adını tutar.
+- **room** (oda): oyuncuların canlı bir maçı; **Kumi/Luau plugin** (eklenti) oyunun betiğidir. Burada pek kullanılmaz.
+- **Tsunagi**, bütün bunların altındaki io_uring ağ motorudur; bu bölüm yalnızca onun üstünde durur (HTTP rotaları).
+
+Bu parçada olanlar:
+
+1. `alerts` — sunucuların sorunları (disk dolu, veritabanı kapalı, üye ölü...) e-posta, Telegram ve Discord ile admin'lere gider.
+2. `notify` — tek bir geliştirici hesabının olayları (bakiye düşük, yükleme...) o geliştiriciye e-posta ve Telegram ile gider. Bir sohbeti (chat) bir hesaba bağlayan Telegram botunu içerir.
+3. `legal` — birinin şartları kabul ettiğinin kaydını tutar.
+4. `docs` — doküman sitesinin sayfaları; yönetim tarafında yazılır, herkes tarafından okunur.
+5. `numbers` — ana sayfadaki (landing) hero bölümünün altındaki şerit: çevrimiçi oyuncular, maçlar, oyunlar, çalışma süresi (uptime).
+6. `observe` — admin "gözlem" sayfası: üyelerin sağlığı, çağrılar, sayılar.
+7. Başlıklar (`site.hpp`, `operations.hpp`): ortak `Settings` yapısı (struct) ve gövdeleri modülün başka dosyalarında olan fonksiyonların bildirimleri (`site.cpp`, `status.cpp`, `pre_registrations.cpp`, `plan_requests.cpp`, `users.cpp`, `operations.cpp`). Bu diğer dosyalar bölüm 2'ye aittir; burada yalnızca bildirimlerinden anlatılır.
+
+Her şey düz C++ fonksiyonları ve `Router` üzerinde kayıtlı HTTP rotalarıdır. Rotaların çoğu `RouteMode::Blocking`'dir; yani işleyici (handler) bekleyebilir (veritabanı, curl) ve beklemeye izin verilen yerde çalışır.
+
+## Baştan sona nasıl çalışır
+
+Programın başlangıcı (`src/main.cpp`):
+
+```
+main():
+  alerts::configure(config)      // remember disks, test env vars
+  alerts::started()              // tell "started after crash" if the marker file was left
+  operations::configure(config)
+  router.set_gate(site::gate)
+  add_doc_routes / add_numbers_routes / add_observe_routes
+  alerts::add_routes / notify::add_routes / operations::add_routes
+  threads:
+     alerts::run            (every 5 s: send, every 30 s: look)
+     notify::run_telegram   (long polling of the bot, main only)
+     status thread -> run_status -> count_numbers (every minute, main)
+  on shutdown: alerts::stopping()   // remove the marker
+```
+
+Uyarı akışı:
+
+```
+any code:  alerts::raise(key,title,detail) / clear(key) / tell(title,detail)
+              |  put an Event in the in-memory queue `events`
+              v
+alerts::run loop (every 5 s)
+   check()   (every check_every = 30 s) -> raise/clear for disk, os updates, database,
+                                           scylla, 5xx errors, slow requests, dead members
+   deliver() -> on the main: take(event)      -> active map or send() for "tell"
+                on a node:   POST /api/network/alert to the main (from_member -> take)
+   remind()  -> on the main: send "Problem" / "Still a problem" (every 30 min) / "Resolved"
+   send()    -> mail to every admin + Telegram chat + Discord webhook
+```
+
+Bir geliştirici için bildirim akışı:
+
+```
+billing code -> notify::tell(db, user, event, title, text, once)
+     -> settings_of(user) says which channels: email? telegram?
+     -> mail::send_to_user(... kNotice ...)    and/or   Telegram sendMessage to the linked chat
+
+Account page -> POST /api/account/telegram/link -> a code (10 min) in telegram_codes -> a t.me link
+user opens the link, bot gets "/start CODE" -> run_telegram() -> hear() -> user_telegram row
+```
+
+Doküman akışı: admin dokümanları `POST /api/admin/docs/*` ile oluşturur, kaydeder, taşır ve siler; doküman sitesi `GET /api/docs` (menü) ve `GET /api/docs/page?slug=...` ile okur.
+
+Sayı akışı: main her dakika `count_numbers` fonksiyonunu çağırır; bu fonksiyon yaşayan her node'a kısa ömürlü bir bilet (ticket) ile `GET /api/network/numbers` sorar, cevapları toplayıp `last_numbers` içine koyar; ana sayfa `GET /api/site/numbers` ile okur.
+
+## Dosyalar
+
+### `include/ansekai/site/alerts.hpp` — uyarı modülünün genel yüzü
+
+`ansekai::site::alerts` isim alanını (namespace) bildirir. En üstteki yorum modülün kuralıdır: bir sorun başladığında söylenir, sürdüğü sürece yarım saatte bir yeniden söylenir ve bittiğinde bir kez söylenir; node main'e söyler, main admin'lere söyler.
+
+#### `configure(const core::Config &config)`
+Başlangıçta `main.cpp` tarafından bir kez çağrılır. Disklerin nerede olduğunu ve test ayarlarını okur. Gövdesi `alerts.cpp` içindedir.
+
+#### `raise(key, title, detail)`
+"Bu sorun şu an sürüyor." `key` sorunu bu sunucuda adlandırır; aynı key ve aynı title ile yeniden çağırmak hiçbir şey yapmaz; aynı key ile başka bir title ise sözleri değiştirir ve yeniden gönderir. Birçok yerden çağrılır; örneğin `rooms/remote_data.cpp` (key `"trips home"`), `billing/billing.cpp` (key `"paddle webhook"`), `site/operations.cpp` (geride kalan her SDK mağazası (store) için bir key) ve `alerts.cpp` içindeki `check()`.
+
+#### `clear(key)`
+"Sorun bitti." Key yükseltilmemişse (raise edilmemişse) hiçbir şey yapmaz.
+
+#### `tell(title, detail)`
+Bir kez olan bir şey (bir chargeback, bir çökme, bir admin'in ikinci faktör değişikliği). Çağıranlar: `auth/second_factor.cpp`, `data/leases.cpp`, `billing/billing.cpp`.
+
+#### `started()` ve `stopping()`
+Çökme tespiti. `started()` açılışta çağrılır; `stopping()` temiz bir kapanışta çağrılır.
+
+#### `run(std::stop_token stop)`
+Çalışan (worker) döngü. `stop` gelene kadar çağıran iş parçacığında (thread) çalışır. `main.cpp` bunu bir `std::jthread` içinde başlatır.
+
+#### `add_routes(http::Router &router)`
+`/api/health`, `/api/admin/alerts` (GET, POST), `/api/admin/alerts/test` ve `/api/network/alert` rotalarını kaydeder.
+
+### `include/ansekai/site/legal.hpp` — şartların kabulü
+
+#### `kTermsVersion`
+`inline constexpr std::string_view` = `"2026-12-08"`. Yasal sayfaların (şartlar, gizlilik, iade) en son değiştiği gün. Sayfaların kendisi frontend'de durur; burada yalnızca kabul saklanır. Her kabul satırı, kabul edilen sürümü tutar. Kullanıcılara yeni bir metni kabul ettirmek için bu tarih değiştirilir.
+
+#### `accepted_terms(const nlohmann::json &body)`
+Yalnızca gövdede `true` olan boolean bir `acceptTerms` varsa true döndürür. Çağıranlar: `auth/routes.cpp` (kayıt olma) ve `billing/billing.cpp` (iki satın alma rotası).
+
+#### `record_acceptance(database, user_id, email, kind, detail, ip)`
+`terms_acceptances` içine bir satır yazar. Çağıranlar: kayıt olma (`kind` `"sign_up"`, detail `""`, `"google"` ya da `"pre-registration"`) ve satın almalar (`kind` `"purchase"`, detail `"balance:500"` ya da `"plan:interval"` gibi).
+
+### `include/ansekai/site/notify.hpp` — geliştiriciler için bildirimler
+
+İsim alanı `ansekai::site::notify`. Üstteki yorum: bir geliştiriciye hesabı hakkında e-posta ve kendi Telegram'ı ile ne ulaşır; her olay, geliştiricinin seçtiği kanallarda gider.
+
+#### Olay adı sabitleri
+`kBalanceLow = "balance_low"`, `kSpendFast = "spend_fast"`, `kTopup = "topup"`, `kRegionsStopped = "regions_stopped"`, `kGameStopped = "game_stopped"`. Bunlar hem kullanıcının ayar JSON'unun anahtarlarıdır hem de `tell` fonksiyonunun `event` argümanıdır. Anlamları aşağıdaki tabloda.
+
+#### `settings_of(database, user_id)`
+Kullanıcının ayar JSON'unu, varsayılanlar doldurulmuş olarak döndürür.
+
+#### `tell(database, user_id, event, title, text, once = false)`
+Bir olayı kullanıcının seçtiği kanallarda gönderir. `once = true`, `clear` çağrılana kadar aynı olayı sessiz tutar.
+
+#### `clear(database, user_id, event)`
+Olayı yeniden söylenebilir yapar.
+
+#### `run_telegram(std::stop_token stop)`
+Bot dinleyicisi, yalnızca main'de.
+
+#### `add_routes(router)`
+Hesap sayfası rotaları.
+
+### `include/ansekai/site/operations.hpp` — Operations admin sayfası
+
+İsim alanı `ansekai::site::operations`: `configure(config)`, `run(stop)` ve `add_routes(router)`. Yorum şöyle der: main her SDK mağazasına (SDK'ların yayımlandığı yerler) bakar ve GitHub'daki son sürümle karşılaştırır, geride kalan bir mağazayı admin'lere söyler ve AWS'ye günde bir kez EC2'nin ne kadar tuttuğunu sorar. Gövdeler bu bölümde olmayan `src/site/operations.cpp` içindedir. `main.cpp` başlangıçta `configure` ve `add_routes` çağırır, `run` fonksiyonunu bir iş parçacığında çalıştırır.
+
+### `include/ansekai/site/site.hpp` — sunucunun ayarları ve site API'sinin geri kalanı
+
+#### `struct Settings`
+`site_settings` satırının bellekte tutulan bir kopyası; böylece bir istek bunu öğrenmek için veritabanını beklemez. Alanlar, sırasıyla (tüm varsayılanlar yapının içindedir):
+- `setup_done` (false): kurulum sihirbazı (setup wizard) bitti.
+- `language` ("en").
+- `is_public` (false): site herkese gösterilir. `landing` (false): ana sayfa açık.
+- `sign_in` (true), `sign_up` (true): kapılar (giriş ve kayıt).
+- `admin_path`: yönetim tarafının gizli yolu.
+- `content` ("{}"): ana sayfa içeriğinin JSON'u.
+- `role` ("main"): "main" ya da "node". Bir node'da site yoktur.
+- `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`: bu sunucunun ağ kimliği. `network_secret` veritabanında kilitlidir (`enc1:`).
+- `ticket_public`, `ticket_private` (özel olan yalnızca main'de): imzalı biletler için anahtarlar. `ticket_private` kilitlidir (`enc1:`).
+- `certificate`: main tarafından imzalanmış JSON.
+- `member_secret`: yalnızca node'da; main'e kim olduğunu kanıtlar. Kilitlidir (`enc1:`).
+- `member_private`, `member_public`: bu sunucunun gossip'i ve üye çağrılarını imzaladığı anahtar; açık (public) kısım sertifikasındadır. `member_private` kilitlidir (`enc1:`); yukarıdaki satırları `site::load`, `secrets::open` ile açar.
+- `unlimited` (false): herkesin sınırsız planı var, kimse ödemez.
+- `pre_registration` (false): bir kayıt admin'i bekler.
+- `peer_transport` ("tcp"): üyelerin birbirini nasıl çağırdığı: http, tcp ya da quic.
+- `docs_url`: doküman sitesinin adresi; boşsa ana sayfadaki bağlantı gizlenir.
+- `heartbeat_url`: dışarıdaki bir servis bu sunucuyu her dakika burada duyar.
+- `legal` ("{}"): satıcının adı, adresi, e-postası, ülkesi JSON olarak; yasal sayfalar bunu adlandırır.
+- `paddle_environment`: "sandbox" ya da "production"; boşsa env dosyasındaki değer kalır.
+- `payments_enabled` (true), `payments_note`.
+- `plan_requests` (false): hesaplar bir form ile admin'den plan isteyebilir.
+- `alerts` ("{}"): JSON `email`, `telegramToken`, `telegramChat`, `discordWebhook`. `alerts.cpp` ve `notify.cpp` tarafından okunur. `telegramToken` ve `discordWebhook` JSON'un içinde kilitlidir (`secrets::seal_alerts`).
+- `trials` ("{}"), `prices` ("{}"): denemeler (trial) ve Paddle fiyatları için JSON.
+
+#### Burada bildirilen fonksiyonlar
+- `load(database)`: ayarları veritabanından okur; başlangıçta ve her değişiklikten sonra çalışır (`alerts::admin_set` bunu çağırır). Gövdesi `site.cpp` içinde.
+- `settings()`: bellekteki kopyanın bir `shared_ptr<const Settings>` değerini döndürür. Ucuzdur, her iş parçacığından güvenlidir.
+- `is_local(request)`: istek bu makineden mi geldi; frontend istemci adresini yalnızca kendisinin koyabildiği bir başlığa (header) yazar. `auth/routes.cpp` ve `metrics/metrics.cpp` tarafından kullanılır.
+- `admin_of(request)`: istek admin yolunu biliyorsa ve admin ise admin kullanıcıyı döndürür; bu bölümdeki her admin rotası bununla başlar ve boş geldiğinde 404 `not_found` cevaplar (gizli yol gizli kalsın diye 404). İkinci adım zorunlu olduğundan beri TOTP'si olmayan admin için de hiçbir şey döndürmez (`admin_before_second_step` döndürür).
+- `admin_before_second_step(request)`: ikinci adımı olsun olmasın aynı admin. Yalnız ikinci adımı kuran route'lar ve `/api/admin/state` (panele bunu istemesini söyler) kullanır.
+- `set_second_step_required(required)`: ikinci adım kuralını açar veya kapatır. `main.cpp` bunu `config.admin_second_step` ile çağırır (varsayılan açık); e2e testleri kapatır.
+- `gate(request)`: bu sunucunun göstermediği bir isteği cevaplar; boş demek devam et demektir. `router.set_gate` ile kaydedilir; `storage/routes.cpp` içinde de çağrılır.
+- `add_routes(router, config)`: `/api/site`, `/api/setup`, `/api/admin` rotaları; config router'dan uzun yaşamalıdır.
+- `pre_register`, `pre_register_google`, `pre_registration_state`, `add_pre_registration_routes`: ön kayıt (kayıt admin'i bekler). Gövdeler `pre_registrations.cpp` içinde.
+- `add_plan_request_routes`: plan isteği formu ve admin kararları (`plan_requests.cpp`).
+- `add_doc_routes`: `docs.cpp` içinde tanımlı, aşağıda anlatılıyor.
+- `add_user_routes`: hesap listesi, askıya alma (suspend), yasaklama (ban) (`users.cpp`).
+- `add_observe_routes`: `observe.cpp` içinde tanımlı.
+- `run_status(stop, minute)`: main'in durum (status) iş parçacığı; her dakika cevap veren bölgeleri sayar, kesintileri (outage) açar ve kapatır, `count_numbers` fonksiyonunu çağırır, heartbeat'i atar. `minute` testlerde daha kısadır (`config.status_minute_seconds`).
+- `add_status_routes`: `/api/site/status`.
+- `count_numbers(database)`: `numbers.cpp` içinde tanımlı.
+- `add_numbers_routes`: `numbers.cpp` içinde tanımlı.
+
+### `src/site/legal.cpp` — yasal yardımcıların gövdeleri
+
+İki fonksiyon, yukarıdaki başlık dosyası bölümünde anlatıldı. Ayrıntılar:
+
+#### `accepted_terms`
+Önce `body.is_object()` kontrol eder; dizi (array) ya da string olan bir gövde false döndürür. `find("acceptTerms")` kullanır, boolean ve true olmasını ister. `"true"` string'i kabul edilmez.
+
+#### `record_acceptance`
+Tek bir `INSERT INTO terms_acceptances (user_id, email, kind, version, detail, ip)`. `user_id` `$1::uuid` olarak çevrilir (cast); boş bir `user_id` NULL bir `db::Value()` olarak saklanır (bu, henüz hesabın olmadığı bir ön kayıt için kullanılır). Saklanan sürüm `kTermsVersion`'dır. Sorgu başarısız olursa bir veritabanı hatası fırlatır (throw); çağıranlar burada yakalamaz.
+
+### `src/site/observe.cpp` — admin gözlem sayfası
+
+Tek bir rota, `GET /api/admin/observe`; ağın sağlığını bu sunucunun gördüğü şekilde verir.
+
+#### isimsiz isim alanındaki (anonymous-namespace) `started`
+Program yüklenirken alınan bir `steady_clock` zamanı; sunucunun `uptime` değeri şimdi eksi bu değerdir.
+
+#### `count(sql, values = {})`
+İş parçacığının veritabanı bağlantısında (`db::thread_connection()`) bir sorgu çalıştırır ve ilk satırın ilk sütununu `int64_t` olarak döndürür (`std::stoll`). Sorgunun her zaman bir satır döndüreceğini varsayar (bir `count(*)`).
+
+#### `observe(request)`
+Yalnızca admin (aksi halde 404). JSON üretir:
+- `members`: `network_members` her satırı için bir kayıt (role, joined_at, name sırasıyla): `name`, `role`, `region`, `self` (name bu sunucunun `node_name` değerine eşit), `gossip::health()` kaynaklı `status` ve `software` (gossip onu hiç duymadıysa `"unknown"` ve `""`), `games` (silinmemiş ve `home` değeri bu üye olan oyunlar). `homes::call_stats()` üyeyi biliyorsa ayrıca `calls`: `total`, `failed`, `averageMs`, `inFlight`, `leftAlone`, `lastFailure`.
+- `server`: `name`, `role`, `region`, `software` (`network::protocol::software()`), `format` (`protocol::sending()`), saniye cinsinden `uptime`.
+- `games`: `active` (state ready), `pending`, `deleted` (silinmiş ama temizlenmemiş), `purged`, `held` (`ANSEKAI_GAME_STOPPED("g","u")` makrosuyla durdurulmuş: sahibinin sınırları yüzünden durdurulan oyun), `homeNotTold` (home'una henüz durması söylenmemiş silinmiş oyunlar: `NOT home_stopped`).
+- `accounts`: `total`, `suspended`, `banned` (durum (status) yalnızca `status_until` null ya da gelecekteyse active).
+- `scylla`: `enabled`, `connected`, `lastShared` (`usage::last_shared()`).
+Çok sayıda sayım, çağrı başına çok sorgu demektir; sayfa "birkaç saniyede bir" sorar. Üye başına bir `count` çalıştırır, yani maliyet ağın büyüklüğüyle artar.
+
+#### `add_observe_routes(router)`
+Rotayı Blocking olarak kaydeder.
+
+### `src/site/numbers.cpp` — ana sayfanın canlı sayıları
+
+#### `kMaxMemberNumber = 10'000'000`
+Bir üyenin cevabı `[0, 10 000 000]` aralığına sıkıştırılır (clamp); böylece yalan söyleyen ya da bozuk bir üye diğerlerinden çalamaz ya da toplamı taşıramaz (overflow).
+
+#### `struct Numbers { online, matches }`
+Main'in son dakikada duyduğu şey.
+
+#### `numbers_mutex`, `last_numbers`
+Mutex ile korunan `std::optional<Numbers>`. `count_numbers` bir kez çalışana kadar boştur.
+
+#### `count(database, sql)`
+Observe'deki ile aynı yardımcı: ilk satırın ilk sütunu tamsayı olarak.
+
+#### `own(database)`
+Yalnızca bu sunucunun sayıları: `realtime::hub().open()` (şu an canlı istemciler) ve son günde oluşturulan odalar (`rooms` tablosu, `created_at > now() - 1 day`), nerede çalışmış olurlarsa olsunlar. Not: rooms sorgusu yalnızca burada barındırılan odaları değil, bu sunucunun veritabanındaki satırları sayar.
+
+#### `member_numbers(request)`
+Rota `GET /api/network/numbers`, main'in bir node'a sorması için. Yalnızca bu sunucu bir `node` ise ve istekte geçerli bir bilet (`homes::read_ticket`) varsa kabul eder; biletin `user` ve `game` değerlerinin ikisi de `"-"` olmalıdır (kullanıcısız ve oyunsuz, üyeden üyeye bir bilet). Aksi halde 404. `{online, matches}` döndürür.
+
+#### `site_numbers(request)`
+Rota `GET /api/site/numbers`, herkese açık. `online` ve `matches` (main bir kez sayana kadar null), `games` (ready olan ve silinmemiş oyunların sayısı) ve `uptime` döndürür: `status_days` satırlarının son 90 günü üzerinden `(checked - down) / checked`, hiçbir şey kontrol edilmediyse null.
+
+#### `admin_games(request)`
+Rota `GET /api/admin/games`, yalnızca admin: hazır oyunların `id`, `name` değerleri, küçük harfli ada göre sıralı, en fazla 500; böylece admin ana sayfada gösterilecek oyunları seçebilir.
+
+#### `count_numbers(database)` (herkese açık)
+Yalnızca main (`status.cpp` içinden, `run_status` tarafından çağrılır). `own` ile başlar, sonra role değeri `node` olan her `network_members` satırı için gossip'in `"alive"` demediği üyeleri atlar (böylece ölü birini asla beklemez). `homes::call_member(name, "GET", "/api/network/numbers", ..., ticket("-", "-", name, 60 s))` çağrısını yapar. Kötü bir cevap (durum 200 değil, nesne değil, alanlar eksik ya da tamsayı değil) `std::cerr`'e "didn't tell its numbers" olarak yazılır ve atlanır. İyi sayılar sıkıştırılır ve toplanır. Sonunda toplamı kilit altında `last_numbers` içine koyar. Not: node'lar kendi odalarını sayar ama rooms sayısı tüm veritabanı satırlarını içerir, dolayısıyla çakışma mümkündür (belirsiz: odalar her veritabanına çoğaltılıyor (replicate) mu).
+
+#### `add_numbers_routes(router)`
+Yukarıdaki üç rotayı kaydeder.
+
+### `src/site/docs.cpp` — veritabanında saklanan doküman sayfaları
+
+Sabitler: `kMaxTitle = 120`, `kMaxSection = 60`, `kMaxSlug = 80`, `kMaxBody = 120*1024` bayt, `kMaxDocs = 500`, `kStep = 10` (pozisyonlar boşluk bırakır, böylece yeni bir doküman iki dokümanın arasına girer). Makrolar: `ANSEKAI_DOC_TIME(column)` bir sütunu UTC ISO zamanı `YYYY-MM-DDTHH24:MI:SSZ` olarak yazdıran bir SQL `to_char` üretir; `ANSEKAI_DOC_COLUMNS` seçim listesidir: `id, slug, title, section, position, published, updated_at`.
+
+#### `text_field(body, name)`
+String değerini döndürür; eksikse ya da string değilse `""`.
+
+#### `is_uuid(text)`
+8, 13, 18, 23. konumlarda tire ve diğer yerlerde onaltılık (hex) rakamlar olan 36 karakter için true. Sorguları kötü id'lerden korur (aksi halde PostgreSQL bir uuid çevirmesinde hata fırlatırdı).
+
+#### `valid_slug(slug)`
+Boş değil, en çok 80, `-` ile başlamıyor ya da bitmiyor, `--` yok, yalnızca `a-z`, `0-9`, `-`. Slug bir sayfanın adresidir.
+
+#### `summary_json(row)`
+Satırdan JSON: `id, slug, title, section, position (int), published (bool, "t"), updatedAt`.
+
+#### `public_list(request)`
+`GET /api/docs`. Yayımlanmış dokümanlar, önce pozisyona sonra başlığa göre sıralı, `id` ve `published` çıkarılmış olarak. Doküman sitesi menüsünü bundan kurar.
+
+#### `public_page(request)`
+`GET /api/docs/page?slug=...`. `body` ile birlikte yayımlanmış tek bir doküman; aksi halde 404 `doc_not_found` (yayımlanmamış doküman bulunamaz).
+
+#### `admin_list(request)`
+`GET /api/admin/docs`. Yayımlanmış ya da yayımlanmamış tüm dokümanlar. Yalnızca admin.
+
+#### `admin_detail(request)`
+`GET /api/admin/doc?id=...`. `body` ile tek bir doküman. uuid olmayan bir id 404 `doc_not_found` verir.
+
+#### `read_change(request, body, needs_doc)`
+Her POST'un ortak başlangıcı. JSON'u ayrıştırır (parse), admin'i kontrol eder (404), JSON içerik türünü (content type) ve nesne gövdesini kontrol eder (400 `invalid_request`), `needs_doc` ise `id` değerinin var olan bir uuid olduğunu kontrol eder (404 `doc_not_found`). İsteğe bağlı (optional) bir Response döndürür: boş demek devam et demektir. Gövdeyi admin'i kontrol etmeden önce ayrıştırdığına dikkat; zararsız bir sıra.
+
+#### `check_fields(slug, title, section)`
+Hatalar: 400 `invalid_slug`, `invalid_title` (boş ya da 120'den uzun), `invalid_section` (60'tan uzun).
+
+#### `admin_create(request)`
+`POST /api/admin/docs/create`. Doğrular, 500 dokümanda reddeder (403 `too_many_docs`), gövde `"# <title>\n\n"` ile ekler (insert), pozisyon = aynı bölümün (section) en büyük pozisyonu, yoksa tümünün en büyüğü, yoksa 0, artı 1; sonra `row_number()` kullanarak (position, created_at) üzerinden tüm dokümanları `place * 10` olarak yeniden numaralandırır; böylece yeni doküman bölümünün hemen arkasına oturur. 201 `{id}` döndürür. Yinelenen bir slug (slug üzerinde unique ihlali) 409 `slug_taken` verir; diğer veritabanı hataları yeniden fırlatılır. Ekleme ve yeniden numaralandırma iki ifadedir, bir transaction içinde değildir; bu yüzden aralarında bir çökme pozisyonları biraz düzensiz bırakır ama zararsızdır.
+
+#### `admin_save(request)`
+`POST /api/admin/docs/save`. `id`, `slug`, `title`, `section`, `body` ve boolean `published` ister. 120 KiB'ı aşan gövde 413 `body_too_large` verir; eksik ya da boolean olmayan `published` 400 verir. Satırı ve `updated_at` değerini günceller. Yinelenen slug'da 409. Bir slug'ı değiştirmek eski bağlantıları bozar (yönlendirme yok).
+
+#### `admin_move(request)`
+`POST /api/admin/docs/move`, `direction` `"up"` ya da `"down"` (aksi halde 400 `invalid_direction`). Bir `db::Transaction` içinde tüm sırayı yükler, dokümanı komşusuyla değiştirir (swap), tüm pozisyonları `(place+1)*10` olarak yeniden yazar, commit eder. Liste global olduğu için, başka bir bölümün dokümanını geçen bir doküman onunla yalnızca yer değiştirir. Kod dokümanın `section` metnini hiç değiştirmez, oysa fonksiyonun üstündeki yorum başka bir bölüme geçen dokümanın onun adını "aldığını" söyler (yorum ve kod çelişiyor; çalışan koddur). Kenarlarda hiçbir şey hareket etmez. `transaction.commit()` öncesinde bir şey fırlatırsa, `db::Transaction` yıkıcısı (destructor) tüm işi geri alır (başlığı, commit etmeden kapsamdan çıkmanın işi geri aldığını söyler).
+
+#### `admin_delete(request)`
+`POST /api/admin/docs/delete`. Satırı siler; geri alma yok.
+
+#### `add_doc_routes(router)`
+Sekiz rotayı kaydeder: `GET /api/docs`, `GET /api/docs/page`, `GET /api/admin/docs`, `GET /api/admin/doc`, `POST /api/admin/docs/create|save|move|delete`.
+
+### `src/site/notify.cpp` — bildirimler ve Telegram botu
+
+Sabitler: `kSendSeconds = 10` (curl zaman aşımı), `kPollSeconds = 25` (Telegram bir okumayı bu kadar tutar), `kCodeMinutes = 10` (bağlantı kodunun ömrü), `kMaxCents = 10 000 000` ($100 000, tutarlar için üst sınır), `kCurvePoints = 5` (ayın başı, çeyrekler, sonu).
+
+#### `kDefaults`
+Her olayı ve varsayılan kanallarını içeren bir JSON nesnesi. `balance_low`: email açık, telegram açık, `cents` 500. `spend_fast`: email, telegram açık, `curve` boş bir dizi (boş, "önceki ayı izle" demektir). `topup`: email kapalı, telegram açık. `regions_stopped` ve `game_stopped`: ikisi de açık.
+
+#### `api()`
+Telegram API tabanı: env `ANSEKAI_TELEGRAM_API` ya da `https://api.telegram.org` (testler bunu sahte bir sunucuya yönlendirir).
+
+#### `collect(...)`
+curl yazma geri çağrısı (write callback); veriyi bir string'e ekler.
+
+#### `call_bot(token, method, body, seconds = kSendSeconds)`
+libcurl ile `<api>/bot<token>/<method>` adresine JSON POST'lar, yalnızca http/https protokolleri, `CURLOPT_NOSIGNAL`. Cevabın `result` alanını döndürür; curl başarısız olduysa, cevap JSON değilse, `ok` true değilse ya da `result` yoksa JSON null döndürür. `seconds` kadar bekler (bloklar). Ağ hataları için asla fırlatmaz.
+
+#### `bot_token(database)`
+`site_settings` içindeki `alerts` JSON'unu okur, `secrets::open_alerts` ile açar ve `telegramToken` değerini alır; yoksa boş. Bu, admin uyarılarının kullandığı botun aynısıdır.
+
+#### `bot_mutex`, `known_token`, `known_name`, `bot_name(token)`
+Token başına bir kez `getMe` sorar ve botun `username` değerini `https://t.me/<name>` bağlantısı için bellekte tutar (mutex altında). `getMe` başarısız olursa isim boş kalır ve bir sonraki sefer yeniden sorar. Not: mutex ağ çağrısı sırasında tutulur.
+
+#### `say(token, chat, text)`
+`sendMessage` ile mesaj gönderir; başarısızlığı yok sayar.
+
+#### `hear(database, token, message)`
+Bota gönderilen tek bir mesajı ele alır. `chat` ve string `text` içeren nesne olmayan mesajları yok sayar. Sohbet id'si `chat.id` değerinin JSON dökümüdür. Durumlar:
+- metin `/start ` ile başlar: gerisini kod olarak alır, tek bir SQL ifadesinde süresi dolmamışsa kodu `telegram_codes` içinden siler ve `user_telegram (user_id, chat_id, username)` için upsert yapar. "Linked..." ya da "That link is old or was used already..." cevaplar. Bir kod tek kullanımlıktır.
+- metin `/stop`: bu sohbet için `user_telegram` satırını siler; bağlı olup olmadığını cevaplar.
+- diğer her şey: Hesap sayfasını kullanmaya dair bir yönerge gönderir.
+Kodsuz düz `/start` son duruma düşer.
+
+#### `merged(stored)`
+`kDefaults` ile başlar ve saklanan bir alanı yalnızca saklanan değer varsayılanla aynı türdeyse kopyalar (boolean için boolean, tamsayı için tamsayı, dizi için dizi). Bilinmeyen olaylar ve alanlar atılır. Saklanan ayarlar böyle temizlenir.
+
+#### `telegram_state(request)`
+`GET /api/account/telegram`. Giriş yapmış olmayı ister (401 `not_signed_in`). `available` (bir bot token'ı tanımlı), `linked`, `username`, `linkedAt` döndürür.
+
+#### `telegram_link(request)`
+`POST /api/account/telegram/link`. JSON zorunlu (400), giriş (401). Token yoksa ya da bot adı sorulamıyorsa: 503 `telegram_unavailable`. Kod olarak `auth::random_token(18)` üretir, bu kullanıcının eski kodlarını ve süresi dolmuşları siler, 10 dakika geçerli yeni bir kod ekler ve `{url: "https://t.me/<bot>?start=<code>"}` döndürür.
+
+#### `telegram_unlink(request)`
+`POST /api/account/telegram/unlink`. JSON isteği (400 `invalid_request`) ve giriş (401 `not_signed_in`) ister. Kullanıcının bağlantısını siler; bir bağlantı varsa ve bir bot varsa sohbete bir veda mesajı gönderir. `{}` döndürür.
+
+#### `notifications(request)`
+`GET /api/account/notifications`. Birleştirilmiş (merged) ayarları `notifications` altında döndürür.
+
+#### `save_notifications(request)`
+`POST /api/account/notifications`. Gövde `{notifications: {...}}`. Kontrol sırası: JSON ve şekil (400 `invalid_request`), sonra giriş (401). Var olup tamsayı olmayan `balance_low.cents` 400 `invalid_amount` verir (sessizce varsayılana dönmez). Sonra `merged` girdiyi temizler; `cents` `0..kMaxCents` içinde olmalıdır, değilse 400 `invalid_amount`. `spend_fast.curve` boş ya da tam 5 tamsayı olabilir, her biri `0..kMaxCents` aralığında ve azalmayan olmalıdır; aksi halde 400 `invalid_curve`. `users.notifications` içine jsonb olarak kaydeder ve temizlenmiş ayarları döndürür.
+
+#### `settings_of(database, user_id)` (herkese açık)
+`users.notifications::text` okur, ayrıştırır (ayrıştırma hatası `merged`'in yok saydığı bir JSON'a dönüşür) ve `merged` döndürür. Olmayan bir kullanıcı varsayılanları döndürür. Billing tarafından kullanılır (curve ve cents için).
+
+#### `tell(...)` (herkese açık)
+`once` ise önce `INSERT INTO notices_told ... ON CONFLICT DO NOTHING RETURNING` dener; hiçbir şey dönmediyse olay zaten söylenmiştir ve fonksiyon döner. Sonra kullanıcının `event` için kanallarını okur (`settings_of(...)[event]`; bilinmeyen bir olay adı null json verir ve null üzerinde `value()` çalışmaz: çağıranlar beş sabitten birini vermelidir — (arama null json verir ve nesne olmayan bir json üzerinde `wanted.value(...)` nlohmann'da fırlatır, yani çağrı hiçbir şey yapmak yerine fırlatır)). Email: `mail::send_to_user(... kNotice, {title, text})`. Telegram: sohbeti `user_telegram` içinde arar, bir bot token'ı ister, `title + "\n" + text` gönderir. `once` satırı göndermeden önce yazılır, bu yüzden başarısız bir gönderim `clear` gelene kadar yeniden denenmez.
+
+#### `clear(database, user_id, event)` (herkese açık)
+`notices_told` satırını siler. Billing, koşul bittiğinde (bakiye düzeldiğinde vb.) bunu çağırır.
+
+#### `run_telegram(stop)` (herkese açık)
+Stop gelene kadar döngü. Her turda: ayarları alır; yalnızca kurulum bitmişse ve role `main` ise bot token'ını kullanır; `offset`, 25 sn'lik bir Telegram zaman aşımı (`kPollSeconds`, curl zaman aşımı 35 sn = `kPollSeconds + kSendSeconds`) ve `allowed_updates ["message"]` ile `getUpdates` çağırır; her güncelleme için `offset` değerini `update_id + 1`'e taşır ve `hear` çağırır. İstisnalar (exception) `std::cerr`'e yazılır ("the telegram bot failed") ve döngü devam eder. Hiçbir şey duyulmadıysa 1 sn uyur (on tane 100 ms'lik adım, böylece stop hızlı tepki verir). Offset yalnızca bellektedir, bu yüzden yeniden başlatmadan sonra Telegram onaylanmamış eski güncellemeleri tekrar gönderebilir (bir `/start` kodu tek kullanımlıktır, dolayısıyla bu güvenlidir).
+
+#### `add_routes(router)` (herkese açık)
+Kaydeder: `GET /api/account/telegram`, `POST /api/account/telegram/link`, `POST /api/account/telegram/unlink`, `GET` ve `POST /api/account/notifications`.
+
+### `src/site/alerts.cpp` — sunucuların sorunları admin'lere
+
+Sabitler: `kSendEvery = 5 s` (döngü adımı), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` saniye olarak, `kDiskBroken = 0.95` (sağlık başarısız olur), `kFailedRequests = 10` (yarım dakikada 5xx), `kSlowRequests = 15`, `kSendSeconds = 10`.
+
+Durum (hepsi tek bir `mutex` arkasında): `events` (kuyruk, en fazla 1000), `raised` (key'den title'a, bu sunucunun şu an süren key'leri, böylece aynı sorun bir kez gider), `active` (main'de: ağın her sorunu, `told_at`, `told`, `over` ile), `telegram_api`, `check_every` (varsayılan 30 sn), `folders`, `marker`, `os_updates`. `run` içindeki `wait_mutex` ayrıdır.
+
+#### `struct Event { action, key, title, detail }`
+`action` `raise`, `clear` ya da `tell` değerindedir.
+
+#### `struct Active { title, detail, told_at, told, over }`
+Main'in bildiği bir sorun.
+
+#### `server_name()`
+`node_name` ya da `"this server"`.
+
+#### `collect(...)`
+curl yazma geri çağrısı.
+
+#### `post_json(url, body)`
+libcurl ile JSON POST, 10 sn zaman aşımı. Curl çalıştıysa ve durum 2xx ise true döndürür. Burada protokol kısıtı yoktur (notify'ın `call_bot` fonksiyonunun aksine); URL doğrulanmış admin ayarlarından gelir.
+
+#### `channels()`
+`settings()->alerts` değerini bir nesneye ayrıştırır; bozuksa `{}`.
+
+#### `send(state, title, detail)`
+Tanımlı her kanala bir mesaj. Her kanalın ne cevapladığını içeren JSON döndürür. Metin `state: title\ndetail\nnodeName` şeklindedir. Email: varsayılan açık (`set.value("email", true)`), e-postası olan her admin kullanıcıya `mail::templates::kAlert` gönderir; posta bir PostgreSQL kuyruğuna gider, bu yüzden eksik bir veritabanı yakalanır ve loglanır ("the mail of an alert failed") ve `email` false olur. Telegram: `telegramToken` ve `telegramChat` ister. Discord: `discordWebhook`, gövde `{content}`. Kanal başına en fazla 10 sn bekler; yalnızca çalışan (worker) iş parçacığından ya da test rotasından çağrılır.
+
+#### `take(event)`
+Main'de: `tell` hemen "Notice" durumuyla gider. `raise`, `active` içinde kayıt oluşturur ya da günceller ve `over = false` yapar; `clear` var olan bir kaydı `over` olarak işaretler. Kilidi alır.
+
+#### `queue(event)`
+1000 tane beklemiyorsa `events` içine ekler (bekliyorsa olay sessizce atılır).
+
+#### `deliver()`
+Kuyruğu kilit altında değiştirerek (swap) alır. Main'de her olay `take`'e gider. Bir node'da main'in adını bulur (`network_members` içinde role `main`) ve `rooms::network::call` ile (5 sn) `/api/network/alert` adresine POST eder. Başarısızlıkta gönderilmemiş kalanı kuyruğun başına geri koyar ve döner; böylece sıra korunur ve bir sonraki turda yeniden dener. Main satırı yoksa başarısızlık sayılır.
+
+#### `remind()`
+Yalnızca main'de. `active` içinde gezer: told olmuş bir `over` sorun "Resolved" verir ve silinir (hiç söylenmemiş olan sessizce silinir); henüz söylenmemiş ya da 30 dk önce söylenmiş bir sorun "Problem" ya da "Still a problem" verir. Mesajlar kilit altında toplanır ve kilit bırakıldıktan sonra gönderilir (göndermek bloklar).
+
+#### `used_of(folder)`
+`filesystem::space` ile bir diskin kullanılan payı; hatada 0.
+
+#### `database_answers()`
+2 sn sınırlı `SELECT 1`; herhangi bir istisnada false. Bilerek kısa: systemd `/api/health` adresini sorar ve yalnızca o kadar bekler.
+
+#### `check(scylla_misses)`
+Her 30 sn'de. Yükseltir (raise) ya da temizler (clear): %85'te `disk <folder>`; `os_updates` konumundaki dosya (JSON `security` sayısı, `since` epoch saniye) güncellemelerin 7 gün ya da daha uzun süredir beklediğini söylüyorsa `security updates`; `database`; `scylla` (yalnızca `scylla::enabled()` iken; art arda iki kaçırma gerekir; `scylla_misses` çağıran tarafından tutulur); `errors` (`http::take_counts()` kaynaklı: en az 10 başarısız ve isteklerin en az %5'i; hiçbiri başarısız olmadığında ya da %5'in altındayken temizlenir); `slow` (bir saniyeyi aşan 15 ya da daha fazla). Bir node burada döner. Main ayrıca `gossip::health()` değerine de bakar: en az `2 * check_every` süredir `dead` olan bir üye (statik bir `dead_since` haritasında tutulur) `member <name>` yükseltir; `alive` temizler; diğer durumlar (suspect...) olduğu gibi bırakır. `take_counts` sayaçları sıfırlar, bu yüzden yalnızca bu fonksiyon çağırmalıdır.
+
+#### `health(request)`
+`GET /api/health`, herkese açık, dış izleyiciler için. 200 `{status:"ok"}` ya da 503 `{status:"failing", failing:[...]}`; listede `database`, `scylla` (etkin ama bağlı değil), `disk` (bir klasör %95'te) olabilir.
+
+#### `admin_view()`
+Admin kartının JSON'u: `email` (bool, varsayılan true), `telegram` (token tanımlı, token'ın kendisi asla gösterilmez), `telegramChat`, `discord` (webhook tanımlı), `problems` (active, over olmayan: title ve detail).
+
+#### `admin_get(request)`
+`GET /api/admin/alerts`, yalnızca admin.
+
+#### `good_webhook(url)`
+Regex kontrolü: discord.com, discordapp.com, ptb. ya da canary. discord.com üzerinde `/api/webhooks/<digits>/<token>` ile https, ya da testler için `http://127.0.0.1` / `localhost`. Bu, admin ayarlarının başka sunuculara yönelik sunucu taraflı isteklerde kullanılmasına karşı koruyucudur.
+
+#### `admin_set(request)`
+`POST /api/admin/alerts`, yalnızca admin, JSON. Gelen alanlar değeri belirler; atlananlar olduğu gibi kalır; boş string kaldırır. `email` bir boolean'dır (gönderilen boolean olmayan her değer false olur). `telegramToken` `^\d{5,15}:[A-Za-z0-9_\-]{30,60}$` ile eşleşmelidir, `telegramChat` bir sayıyla (isteğe bağlı eksi, 1 ila 20 rakam) ya da `@name` ile (@ sonrası 5 ila 32 harf, rakam ya da alt çizgi) eşleşmelidir, webhook `good_webhook` kontrolünden geçmelidir. Hatalar: 400 `invalid_telegram_token`, `invalid_telegram_chat`, `invalid_discord_webhook`. `site_settings.alerts` yazar ve `site::load` çağırır, `admin_view` döndürür. Not: başarısız bir alandan önceki alanlar kaydedilmez (hepsi geçene kadar hiçbir şey yazılmaz).
+
+#### `admin_test(request)`
+`POST /api/admin/alerts/test`, tüm kanallara "Test" gönderir, `{sent: {...}}` döndürür.
+
+#### `from_member(request)`
+`POST /api/network/alert`, node'lar için. `rooms::network::caller(request)` bir üyeyi tanımlamalıdır (imzalı çağrı) ve bu sunucu bir node olmamalıdır; aksi halde 404. `action` `raise|clear|tell` olmalıdır (400). `take` fonksiyonunu `"<member> <key>"` key'i ile çağırır (böylece farklı node'lardaki eşit key'ler ayrı kalır), title 300 karaktere ve detail 1000 karaktere kesilir.
+
+#### `configure(config)` (herkese açık)
+`config.storage_path` (varsayılan `"storage"`) ve `config.cache_path` (varsayılan `"cache"`) değerlerini `weakly_canonical` ile toplar, tekrarları eler ve `folders` içine koyar. `marker` = `<first folder>/.running`. `os_updates` = `config.os_updates_path`. Env `ANSEKAI_TELEGRAM_API` Telegram adresini geçersiz kılar; env `ANSEKAI_ALERTS_EVERY` (saniye, en az 1) `check_every` değerini ayarlar (testler için). İş parçacığı güvenli değildir; iş parçacıkları başlamadan önce çağrılmalıdır.
+
+#### `raise`, `clear`, `tell` (herkese açık)
+Başlık dosyasına bakın. `raise`, `raised[key] = title` kaydeder ve yalnızca yeniyse ya da title değiştiyse kuyruğa koyar. `clear` yalnızca key raise edilmişse kuyruğa koyar. `tell` her zaman kuyruğa koyar. Her iş parçacığından güvenlidir; ağ üzerinde asla beklemezler.
+
+#### `started()` (herkese açık)
+`.running` işaretçisi (marker) varsa son çalışma temiz kapanmamıştır: "<server> started again after it stopped without a shutdown" diyen bir `tell` kuyruğa koyar. Sonra işaretçiyi yazar.
+
+#### `stopping()` (herkese açık)
+İşaretçiyi kaldırır. Süreç öldürülürse işaretçi kalır ve bir sonraki başlangıç bunu söyler.
+
+#### `run(stop)` (herkese açık)
+Stop istenince biten `condition_variable_any::wait_for(lock, stop, 5 s, ...)` ile döngü. İlk `check`, başlangıçtan yaklaşık `min(check_every, 10 s)` sonra olur (böylece başlangıç oturur). Her turda: zamanı geldiyse `check`, `deliver` ve main'de `remind`. Bir istisna "alerts failed" olarak loglanır ve döngü devam eder.
+
+#### `add_routes(router)` (herkese açık)
+Beş rotayı kaydeder.
+### `include/ansekai/site/secrets.hpp` ve `src/site/secrets.cpp` — sırlar veritabanında kilitli
+
+`site_settings` sırları veritabanında yalnızca kilitli tutulur: AES-256-GCM ile, bu sunucudaki bir dosyada duran anahtarla. Tek başına veritabanı kopyası bir şey söylemez. Her şey `ansekai::site::secrets` isim alanındadır.
+
+Kilitli değerler: `network_secret`, `ticket_private`, `member_secret`, `member_private` ve `alerts` JSON'unun içindeki `telegramToken` ile `discordWebhook`. Kilitli değer `enc1:` ve ardından `auth::encrypt_text`'in yaptığı hex metindir (nonce başta gelir). Kilitten önceki düz değer olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir.
+
+#### `configure(key_path)`
+Anahtar dosyasını okur: 64 hex harf. Dosya yoksa ve yol boş değilse bir tane yapar (32 rastgele bayt hex olarak, `O_CREAT | O_EXCL`, mod 0640), böylece kilitten önceki bir sunucunun ilk başlangıcı sorunsuz çalışır; yazma başarısız olursa dosya yeniden silinir. Hâlâ geçerli anahtar yoksa (yanlış uzunluk, dosyaya izin vermeyen klasör) `no secret key in <path>: ...` loglar ve sunucu sırlarını düz metin tutar. Anahtar bellekte bir mutex altında durur. `main.cpp` bunu `config.secret_key_path` ile çağırır (env `ANSEKAI_SECRET_KEY_FILE`, varsayılan `/etc/ansekai/secret.key`).
+
+#### `seal(value)`
+Boş değer, zaten `enc1:` ile başlayan değer veya hiç anahtar yoksa: değer olduğu gibi döner. Aksi halde `enc1:` artı `auth::encrypt_text(key, value)`.
+
+#### `open(value)`
+`enc1:` ile başlamayan değer olduğu gibi döner (kilitten önceki düz değer). Aksi halde `auth::decrypt_text`; başarısız olursa (anahtar dosyası kilitleyen değil veya değer değişmiş) sorunu loglar ve boş metin döndürür.
+
+#### `seal_alerts(alerts)` ve `open_alerts(alerts)`
+`alerts` JSON metnini alır, `telegramToken` ve `discordWebhook` string alanlarını (`kAlertSecrets`) kilitler veya açar ve JSON'u geri verir. JSON nesnesi olmayan metin değişmeden döner.
+
+#### `seal_stored(database)`
+Önce kilitli her sütunu dener: dosyadaki anahtarın açamadığı biri hata fırlatır (`"<column> of site_settings is locked with another key ..."`), böylece başlangıç başarısız olur. Bu olmasa açılamayan bir `ticket_private` veya `member_private` boş okunur ve `network::start` üstüne yeni bir çift yapar, eski anahtar kalıcı olarak kaybolurdu. Sonra anahtar yoksa durur. Anahtar varsa hâlâ düz ve boş olmayan `network_secret`, `ticket_private`, `member_secret` ve `member_private` değerlerini kilitler (`seal_column`), kilitleme `alerts` içeriğini değiştirdiyse onu geri yazar. `main.cpp` bunu `configure`'dan hemen sonra, `site::load`'dan önce çağırır.
+
+Kim neyi çağırır: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` `seal_alerts` ile yazar), `notify.cpp` (bot token'ını `open_alerts` ile okur), `network.cpp` (ağ sırrı, bilet anahtarı, üye anahtarı ve üye sırrının her yazımı `seal` kullanır).
+
+Yedek: anahtar dosyası veritabanıyla birlikte yedeklenmelidir. Başka sunucuya kopyalanan veritabanı orada aynı anahtar dosyasını ister, yoksa sırlar boş metin olarak açılır. Dosyayı `deploy/install.sh` yapar (deploy rehberine bak).
+
+## Ayarlar, sabitler ve sınırlar
+
+| Ad | Değer | Anlamı |
+|---|---|---|
+| `kTermsVersion` | `"2026-12-08"` | Her kabulle birlikte saklanan yasal sayfa sürümü |
+| alerts `kSendEvery` | 5 s | Uyarı döngüsünün adımı (send/deliver) |
+| alerts `check_every` | 30 s (env `ANSEKAI_ALERTS_EVERY`) | Sunucuların kendilerine ne sıklıkla baktığı |
+| alerts `kRemindEvery` | 30 min | Süren bir sorunun tekrarı |
+| alerts `kDiskFull` | 0.85 | Disk sorunu yükseltilir |
+| alerts `kDiskBroken` | 0.95 | `/api/health` başarısız olur |
+| alerts `kSecurityWaits` | 7 days | Eski güvenlik güncellemeleri sorun olur |
+| alerts `kFailedRequests` | 10 | `errors` yükseltmek için pencere başına 5xx (ve isteklerin %5'i) |
+| alerts `kSlowRequests` | 15 | Pencere başına bir saniyeyi aşan istekler |
+| alerts kuyruk boyutu | 1000 | Fazlası atılır |
+| bir node'dan alerts title/detail | 300 / 1000 karakter | `from_member` içinde kesilir |
+| alerts `kSendSeconds` | 10 s | curl zaman aşımı; main'e çağrı 5 s |
+| env `ANSEKAI_TELEGRAM_API` | `https://api.telegram.org` | Telegram adresi (alerts ve notify), testler için |
+| notify `kSendSeconds` | 10 s | Bot çağrısı zaman aşımı |
+| notify `kPollSeconds` | 25 s | `getUpdates` uzun yoklaması (long poll) |
+| notify `kCodeMinutes` | 10 | Telegram bağlantı kodunun ömrü |
+| notify `kMaxCents` | 10 000 000 | Tutarlar ve curve noktaları için üst sınır |
+| notify `kCurvePoints` | 5 | Harcama eğrisinin (spend curve) noktaları |
+| notify varsayılan `balance_low.cents` | 500 | $5.00 |
+| olay `balance_low` | | Eklenen bir tutara düştü |
+| olay `spend_fast` | | Son saat, önceki saatlerin kaç katı kadar tuttu |
+| olay `topup` | | Bir yükleme (top-up) ödendi |
+| olay `regions_stopped` | | Solo plan: daha fazla bölge (region) tutarlarında durdu |
+| olay `game_stopped` | | Solo plan: oyun tutarında durdu |
+| docs `kMaxTitle/kMaxSection/kMaxSlug` | 120 / 60 / 80 | Alan sınırları |
+| docs `kMaxBody` | 120 KiB | Bir sayfanın gövdesi |
+| docs `kMaxDocs` | 500 | Toplam doküman |
+| docs `kStep` | 10 | Pozisyonlar arası boşluk |
+| numbers `kMaxMemberNumber` | 10 000 000 | Bir üyenin cevabının sıkıştırma sınırı |
+| numbers bilet ömrü | 60 s | Main'in node'lara gönderdiği bilet |
+| `admin_games` sınırı | 500 | Ana sayfa için listelenen oyunlar |
+| `Settings` | yapıya bakın | Varsayılanlar dosya bölümünde listelidir |
+
+## Isıran şeyler (dikkat edilecekler)
+
+- Admin değilseniz admin rotaları 403 değil 404 cevaplar: gizli yol tahmin edilememelidir. Yeni her admin rotası için bunu koruyun (önce `admin_of`).
+- `alerts::raise` key ve title'a birlikte göre tekrarı eler. Title değişen bir sayı taşırsa (disk yüzdesi gibi) her değişiklik yeni bir olay olarak gider ve her biri hemen söylenir. Bunu istemiyorsanız title'ları sabit tutun.
+- `http::take_counts()` sayaçları sıfırlar; yalnızca `check()` çağırmalıdır, yoksa hata ve yavaşlık uyarıları kör kalır.
+- Kuyruk 1000'den sonra olay atar; main'e uzun süre ulaşamayan bir node kalanı sessizce kaybeder.
+- Bir node'da `deliver` loglamadan sonsuza kadar yeniden dener.
+- Bir node'daki `raise`, main'de key'in başına node'un adını koyar (`from_member`); node'dan gelen bir `clear` aynı key'i kullanmalıdır.
+- `send`, kanal başına 10 sn'ye kadar bekler. Asla bir istek iş parçacığından çağırmayın; yalnızca kuyruğa koyan `raise` ya da `tell` kullanın.
+- `once = true` ile `notify::tell`, olayı göndermeden önce söylenmiş olarak işaretler; başarısız bir gönderim yeniden denenmez. Koşul bittiğinde `clear` çağırmalısınız, yoksa kullanıcı bunu bir daha asla duymaz.
+- `notify::tell` beş olay sabitinden birini almalıdır; bilinmeyen bir adın `settings_of(...)[event]` değeri null'dır (yukarıdaki belirsiz notuna bakın).
+- `settings.alerts` JSON'u Telegram token'ını ve Discord webhook'unu taşır; veritabanında kilitlidir (`enc1:`), `site::load` açar, yani `settings()` bellekte düz metin tutar. `admin_view` bunları gizler, tam ayarları asla bir cevaba koyma. `network_secret`, `ticket_private`, `member_secret`, `member_private` veya `alerts` yazan her yeni kod değeri önce `secrets::seal` ya da `seal_alerts` ile kilitlemelidir.
+- İşaretçi dosya depolama klasöründe durur; depolama yolu değişirse bir çökme bir kez fark edilmez, yeni yolda temiz bir çalışma ise sorun değildir.
+- İstemciden gelen `docs` id'leri PostgreSQL'e ulaşmadan önce `is_uuid` kontrolünden geçmelidir, yoksa kötü bir çevirme 500 fırlatır.
+- `docs` slug değişimi herkese açık bağlantıları bozar; burada doküman sitesinin yönlendirmesi yoktur.
+- `count_numbers` node'ları tek tek bloklayan çağrılarla çağırır; yavaş bir yaşayan node diğerlerini ve main'in durum iş parçacığını geciktirir. Ölü bir node gossip sağlığı tarafından atlanır.
+- `observe` üye başına bir `count(*)` ve ayrıca yaklaşık bir düzine başka sorgu çalıştırır; sayfayı daha sık yoklatmayın.
+- `record_acceptance` veritabanı hatasında fırlatır; onu çağıran kayıt ya da satın alma da onunla birlikte başarısız olur. Bu istenen bir şeydir (kayıtsız satın alma olmaz) ama taşırken bunu aklınızda tutun.
+
+## Nasıl değiştirilir
+
+1. **Yeni bir uyarı ekleme (bir sunucuda yeni bir sorun türü).** `alerts.cpp` içinde, `check()` fonksiyonunda testi ekleyin ve kötüyse `alerts::raise("my key", "short stable title", "what to do")`, iyiyse `alerts::clear("my key")` çağırın. Bir node'un uyarısı main'e kendiliğinden ulaşır. Tek seferlik bir olaysa, olduğu yerden `alerts::tell(title, detail)` çağırın (`ansekai/site/alerts.hpp` dosyasını include edin). Her eşik (threshold) için `alerts.cpp` başına bir sabit ekleyin.
+2. **Yeni bir uyarı kanalı ekleme (örneğin Slack).** `alerts.cpp` içinde `good_webhook` yanına bir doğrulayıcı (validator), `admin_set` içinde bir alan, `send()` içinde `post_json` ile gönderimi ve `admin_view()` içinde bayrağı ekleyin. `site_settings` içindeki `alerts` JSON'u yeni key'leri migration olmadan kabul eder (jsonb'dir), ama admin frontend'inin bir alana ihtiyacı vardır.
+3. **Yeni bir geliştirici bildirim olayı ekleme.** `notify.hpp` içine `inline constexpr const char *kMyEvent = "my_event";` ekleyin. `notify.cpp` içinde varsayılanlarını `kDefaults` içine ekleyin (kanallar ve varsa sayı; `merged` yalnızca varsayılanlarda var olan ve aynı türde olan alanları tuttuğunu unutmayın). Bir sayısı varsa, aralık kontrolünü `save_notifications` içine ekleyin. Sonra billing ya da usage kodundan `notify::tell(database, user_id, notify::kMyEvent, title, text, once)` çağırın ve koşul bittiğinde `notify::clear` çağırın. Frontend panelinin yeni kutuya ihtiyacı vardır.
+4. **Şartları değiştirme.** Frontend'deki yasal sayfaları düzenleyin, sonra `legal.hpp` içindeki `kTermsVersion` değerini yeni tarihe çevirin. Eski satırlar eski sürümlerini korur. (Kayıt olmanın yeni bir kabulü zorlayıp zorlamadığı bu bölümde yok: belirsiz.)
+5. **Sayılar şeridine yeni bir alan ekleme ya da yeni bir admin docs kuralı ekleme.** Sayılar için: değeri `Numbers` yapısına, `own()` içine, `member_numbers` ve `site_numbers` JSON'una, `count_numbers` içindeki doğrulama ve toplama ekleyin (sıkıştırmayı koruyun), hepsi `numbers.cpp` içinde. Alanı göndermeyen eski node'lar mevcut doğrulama tarafından atlanır (döngü `continue` eder), bu yüzden yeni alanı önce isteğe bağlı yapın. Docs için: sınırları `docs.cpp` başındaki sabitlere koyun ve `check_fields` ya da `admin_save` içinde kontrol edin.

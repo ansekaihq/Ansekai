@@ -1,0 +1,82 @@
+# deploy — modül dizini
+
+## Bu modül nedir
+
+`Ansekai/deploy`, Ansekai'yi gerçek bir Linux sunucusuna kuran ve güncel tutan klasördür. Ansekai oyun backend'idir: bir C++ sunucusu ve admin panelini taşıyan bir Next.js sitesi. Tsunagi, sunucunun üstünde durduğu io_uring ağ motorudur. Kura nesne deposudur. Docs dokümantasyon sitesidir. Dördü yan yana klasör olarak durur (`Ansekai`, `Tsunagi`, `Kura`, `Docs`).
+
+Modül çoğunlukla bash betiklerinden oluşur; yanında systemd unit'leri, Caddy / ortam dosyası / güvenlik duvarı şablonları ve küçük bir Cloudflare Worker vardır. İçinde C++ yok. Beş iş yapar:
+
+1. Bir sunucuyu kaynaktan (`push.sh` + `install.sh`) ya da imzalı paketten (`install.sh --package`) **kurar**.
+2. **Sürüm çıkarır**: main bir kez Debian 13 konteynerinde derler, paketler ve imzalar (`release.sh`, `release-keys.sh`).
+3. **Dağıtır**: paketi diğer sunuculara gönderir (`ship.sh`) ya da node kendisi çeker (`release.sh update` ve `take`).
+4. **Her sunucuda zamanlayıcılar**: gece veritabanı yedeği, diğer üyeler için güvenlik duvarı, güvenlik güncellemesi sayacı, sertifika kopyası.
+5. **Test ve izleme**: `test/run.sh` her şeyi iki Debian konteynerinde çalıştırır; `watch/worker.js` her sunucuyu dışarıdan yoklar.
+
+Bilmen gereken kelimeler:
+- **main**: bir ağın ilk sunucusu. Admin tarafı onundur, sürümleri o derler ve imzalar.
+- **node**: aynı ağın diğer sunucuları. Sadece paket kurar, asla derlemez.
+- **room**: sunucuda çalışan bir oyun oturumu. "Drain", yeni room almamak ve eskilerin bitmesini beklemek demektir.
+- **manifest**: bir sürüm paketini, sha256'sını, sürümünü, sequence'ını ve imzalayanı adlandıran küçük imzalı JSON.
+- **sequence**: sadece artan sayı. Sunucu, gördüğünden küçük hiçbir şeyi kabul etmez.
+- **root key / release key**: Ed25519 anahtarları. Root key sahibin bilgisayarındadır ve release key listesini imzalar. Release key main'dedir ve her manifest'i imzalar.
+- **Caddy**: öndeki web sunucusu. Let's Encrypt sertifikası alır, panele ve sunucuya yönlendirir.
+
+## Sistemde nerede durur
+
+```
+sahibin bilgisayarı             main                          node'lar
+push.sh, release-keys.sh   ->   install.sh, release.sh   ->   release.sh, install.sh
+                                ship.sh  --- ssh/scp --->
+                                /api/network/release  <--- node sorar (önce main, sonra üyeler)
+Cloudflare Worker  ---- GET /api/health ---> her sunucu
+```
+
+- **Kim çağırır**: bir insan (SSH ya da sahibin bilgisayarı), systemd zamanlayıcıları ve path'leri, bir de Ansekai sunucusunun kendisi (`take.json` ve `status.json` yazar; bir node'un sunucusu diğer node'lara `/api/network/release` cevabı verir).
+- **Neyi çağırır**: apt, PostgreSQL (`psql`, `pg_dump`), Caddy, ufw ve nftables, podman, systemd, ssh/scp/rsync ve sunucunun `/api/health` ile `/api/network/release` HTTP yolları.
+- **Sunucuyla ortak olan**: `/var/lib/ansekai/update` klasörü (`request.json`, `status.json`, `take.json`, `take-state.json`), `ansekai.env`, `install.conf`, bir de `os-updates.json` ve `members` dosyaları.
+
+## Dosyalar
+
+| Dosya | Ne tutar | Nerede okunur |
+| --- | --- | --- |
+| `install.sh` | Bir sunucuyu dört kipte kurar ya da günceller (source, release, package, build) | [part-1](part-1.md#ansekaideployinstallsh--bir-sunucuyu-kurar-ya-da-günceller) |
+| `push.sh` | Kodu bilgisayarından kopyalar, SSH ile `install.sh` çalıştırır | [part-1](part-1.md#ansekaideploypushsh--kodu-bilgisayarından-sunucuya-kopyalar-ve-installsh-çalıştırır) |
+| `release-keys.sh` | Kök anahtar aracı: `init`, `sign`, `show` | [part-1](part-1.md#ansekaideployrelease-keyssh--kök-anahtar-aracı-sahibin-bilgisayarında-çalışır-asla-bir-sunucuda-değil) |
+| `release.sh` | Sürüm derleme, imzalama, doğrulama, uygulama, drain, geri alma, bulma ve alma | [part-1](part-1.md#ansekaideployreleasesh--sürümleri-derler-imzalar-doğrular-kurar-geri-alır-ve-dağıtır) |
+| `scripts/backup.sh` | Gece PostgreSQL dökümü, 14 gün saklar | [part-1](part-1.md#ansekaideployscriptsbackupsh--gece-postgresql-dökümü-14-gün-saklar) |
+| `scripts/firewall.sh` | Gossip ve peer portlarını üyelere açar | [part-1](part-1.md#ansekaideployscriptsfirewallsh--gossip-ve-üye-çağrısı-portlarını-diğer-sunuculara-açar) |
+| `scripts/os-check.sh` | Bekleyen güvenlik güncellemelerini sayar | [part-1](part-1.md#ansekaideployscriptsos-checksh--bekleyen-güvenlik-güncellemelerini-sayar) |
+| `scripts/sync-certs.sh` | Caddy'nin sertifikasını oyun portlarına kopyalar | [part-1](part-1.md#ansekaideployscriptssync-certssh--caddynin-sertifikasını-oyun-portlarına-kopyalar) |
+| `ship.sh` | Main'in son sürümünü diğer sunuculara gönderir (önce canary, sonra dalgalar) | [part-1](part-1.md#ansekaideployshipsh--mainin-son-sürümünü-diğer-sunuculara-gönderir) |
+| `uninstall.sh` | Ansekai'yi sunucudan kaldırır (`--purge` veriyi de siler) | [part-1](part-1.md#ansekaideployuninstallsh--ansekaiyi-bir-sunucudan-kaldırır) |
+| `test/run.sh` | İki Debian konteynerinde uçtan uca test (17 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
+| `test/stub/main.py` | `/api/network/release` sunan sahte main | [part-1](part-1.md#ansekaideployteststubmainpy--dağıtım-testi-için-sahte-main) |
+| `test/stub/server.mjs` | Sahte panel ("panel" cevabı verir) | [part-1](part-1.md#ansekaideployteststubservermjs--sahte-panel) |
+| `watch/worker.js` | Sunucuları dışarıdan izleyen Cloudflare Worker | [part-1](part-1.md#ansekaideploywatchworkerjs--her-sunucuyu-dışarıdan-izleyen-cloudflare-worker) |
+| `watch/worker.test.mjs` | Worker testleri (`node --test`) | [part-1](part-1.md#ansekaideploywatchworkertestmjs--izleyicinin-testleri-node---test) |
+| Sabitler, portlar, sınırlar | Bütün sayıların tek tablosu | [part-1](part-1.md#ayarlar-sabitler-ve-sınırlar) |
+| Tuzaklar | Bozulmaması gereken kurallar | [part-1](part-1.md#isıran-şeyler-things-that-bite) |
+| Tarifler | Seçenek, unit, manifest alanı ekleme... | [part-1](part-1.md#nasıl-değiştirilir) |
+
+`part-1.md` içinde ayrı başlıkları yoktur, sadece bir betik okuduğu yerde anılırlar: `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf` ve `systemd/` içindeki unit'ler. Unit'leri mimari dosyası anlatır: [ARCHITECTURE.tr.md](../../../deploy/ARCHITECTURE.tr.md).
+
+## Temel kavramlar
+
+- **`install.sh` kipleri**: `source` sunucuda derler, `release` (main paket derler ve kurar), `package` (imzalı sürümü kurar), `build` (konteynerin içinde sadece derler).
+- **Hatırlanan seçenekler**: `install.sh` seçenekleri `/etc/ansekai/install.conf` içine kaydeder. Seçeneksiz çalıştırmak güncellemedir.
+- **Güven zinciri**: `root.pub` anahtar listesini doğrular, listedeki bir anahtar manifest'i doğrular, manifest'teki sha256 paketi doğrular.
+- **Sequence sadece artar**: geri alma, daha yüksek sequence'lı yeni bir manifest'tir (`release.sh announce`).
+- **Drain**: kurulumdan önce sunucu yeni room almaz ve bekler (varsayılan en çok 24 saat, `--now` beklemeyi atlar).
+- **Root, sunucunun klasörlerine güvenmez**: `/var/lib/ansekai/*` `ansekai` kullanıcısınındır; bu yüzden root kodu dosyayı `O_NOFOLLOW` ile açar, `.part` dosyası yazar ve yeniden adlandırır.
+- **Sağlık**: herhangi bir HTTP cevabı "yaşıyor" sayılır, sadece "bağlantı yok" ölüdür.
+
+## Yeni biri için okuma sırası
+
+1. [part-1](part-1.md#bu-bölüm-nedir) içindeki "Bu bölüm nedir" ve "Baştan sona nasıl çalışır".
+2. Modülün kendi [README](../../../deploy/README.md) dosyası (insan nasıl kullanır).
+3. `push.sh`, sonra `install.sh`.
+4. `release-keys.sh`, sonra `release.sh` (`verify`, `apply`, `drain`, `build` ile başla).
+5. `ship.sh` ve üç küçük zamanlayıcı.
+6. [Isıran şeyler](part-1.md#isıran-şeyler-things-that-bite).
+7. Akışlar, durum, hata ve güvenlik için [ARCHITECTURE.tr.md](../../../deploy/ARCHITECTURE.tr.md).
+8. En son `test/run.sh`: neyin vaat edildiğini gösterir.

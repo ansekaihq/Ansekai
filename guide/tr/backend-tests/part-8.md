@@ -1,0 +1,271 @@
+# backend-tests — bölüm 8: http, limits, realtime, rooms, thread pool ve tokens testleri
+
+## Bu bölüm ne işe yarar
+
+Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan altısını anlatır: `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
+
+Her dosya kendi `main()` fonksiyonu olan ayrı bir programdır. Test çatısı (framework) yoktur (GoogleTest da yok, Catch de). Her dosya aynı `ANSEKAI_CHECK(condition)` makrosunu tanımlar. Koşul yanlışsa stderr'e `file:line: check failed: <koşulun metni>` yazar ve `std::abort()` çağırır. `assert` kullanmaz; bu yüzden release derlemelerinde de çalışır (orada `assert` kapalıdır). Test fonksiyonları isimsiz bir namespace (anonymous namespace) içindedir ve `main()` onları tek tek çağırır. Sıfır olmayan çıkış (abort) testin başarısız olduğu anlamına gelir.
+
+Dosyalar `Ansekai/backend/tests/CMakeLists.txt` içinde `ansekai_add_test(name source)` yardımcı fonksiyonuyla kaydedilir. Bu fonksiyon `ansekai_core` (sunucu kodunu içeren kütüphane) ile bağlanmış bir çalıştırılabilir dosya üretir, `-Wall -Wextra` ile derler ve `add_test` ile kaydeder; böylece `ctest` onu çalıştırır. Altı testin hiçbiri veritabanı veya ağ gerektirmez. (Aynı CMake dosyasındaki `e2e` testi farklıdır: yerel bir PostgreSQL ister. Bu bölümde değildir.)
+
+Burada kullanılan kelimeler. **Tsunagi**, sunucunun altındaki io_uring ağ motorudur. **Room** (oda), oyuncuların durumu paylaştığı canlı bir maçtır. **Plugin** (eklenti), sunucuda çalışan bir Luau betiğidir. **Replica**, bir odanın oyunculara gönderilen durum kopyasıdır. **Lane** (şerit), thread pool içindeki adlandırılmış bir kuyruktur (genelde oyun veya hesap başına bir şerit). **Hub**, gerçek zamanlı olaylar için bellekte çalışan yayınla/abone ol (publish/subscribe) santralidir. **Token**, oyuncunun kim olduğunu kanıtlamak için gösterdiği imzalı bir metindir.
+
+## Baştan sona nasıl çalışır
+
+```
+ctest
+  |-- http_test         -> HTTP parser, Router, response head
+  |-- limits_test       -> rate limiter, IP networks, policy parsing
+  |-- realtime_test     -> path rules, WebSocket frames, Hub
+  |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
+  |-- thread_pool_test  -> fair lanes, per-lane limit
+  `-- tokens_test       -> JWT / PASETO issue and check
+```
+
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `http_test` `ok`, `rooms_test` `rooms tests passed`, `thread_pool_test` `thread pool tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+
+## Dosyalar
+
+### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router ve response head
+
+`ansekai/http/request.hpp`, `response.hpp` ve `router.hpp` dosyalarını test eder. Parser (ayrıştırıcı) bir soketten gelen ham baytları alır ve şunlardan birini söyler: tamam, daha çok bayt lazım, bozuk, çok büyük veya desteklenmiyor. HTTP sunucu kodu bunu her gelen bağlantı için çağırır.
+
+#### Using declarations ve `ANSEKAI_CHECK`
+`ParseStatus`, `Request`, `Response`, `Router` ve `parse_request` adlarını kapsama alır. Makro yukarıda anlatıldı.
+
+#### `status_of(std::string_view data)`
+Özel yardımcı. Yeni bir `Request` yapar, baytlar üzerinde `parse_request` çalıştırır ve yalnızca `status` değerini döndürür. Aşağıdaki testler tek satırlık kontroller için kullanır.
+
+#### `parses_a_whole_request()`
+Eksiksiz bir GET isteğinin `ParseStatus::Done` olarak ayrıştığını ve `consumed` değerinin tüm uzunluğa eşit olduğunu kanıtlar. Metot, yol ve sorgunun ayrıldığını kanıtlar (`/api/hello` ve `a=1`). Başlık aramasının büyük/küçük harfe bakmadığını (`host`, `X-NAME`), değerin etrafındaki boşlukların atıldığını (`"  value "` olur `value`), olmayan bir başlık için boş metin döndüğünü ve HTTP/1.1'in varsayılan olarak keep-alive olduğunu kanıtlar.
+
+#### `reads_the_body()`
+`Content-Length: 5` olan ve ardından `helloGET` gelen bir POST. Gövdenin tam olarak `hello` olduğunu ve `consumed` değerinin toplamdan 3 fazla baytın (`GET`) çıkarılmış hali olduğunu kanıtlar. Boru hattı (pipelined) istekler böyle çalışır: parser yalnızca kendi isteğini yer, gerisini sonraki çağrıya bırakır.
+
+#### `waits_for_more_bytes()`
+Kesik bir istek satırının (`GET / HT`) ve `Content-Length` değerinden kısa bir gövdenin hata değil `Incomplete` verdiğini kanıtlar. Sunucu bu durumda daha çok bayt bekler.
+
+#### `refuses_bad_requests()`
+Şunların `Invalid` olduğunu kanıtlar: HTTP sürümü yok (`NOT HTTP`), `/` ile başlamayan yol, iki noktası olmayan başlık satırı, sayı olmayan `Content-Length`. `Transfer-Encoding: chunked` için `Unsupported` döndüğünü kanıtlar (sunucu chunked gövdeleri okumaz).
+
+#### `refuses_big_requests()`
+Boyut sınırlarını kanıtlar. `ansekai::http::kMaxRequestSize` (16 KiB) değerinden uzun ve başlık sonu olmayan veri `TooLarge` verir. 99999999 değerli `Content-Length` `TooLarge` verir. 18446744073709551615 (en büyük 64 bit sayı) değerli `Content-Length` da `TooLarge` verir, yani taşma olmaz. Sonra ilginç kısım: gövdenin büyük olmasına izin verilse bile baş kısım (istek satırı artı başlıklar) `kMaxRequestSize` ile sınırlıdır. Bu boyutta bir baş kısım, sonu tam olsun olmasın, `TooLarge` olur. Ve `/api/game/plugins/save` adresine 100000 baytlık gövdeyle yapılan POST `Done` olur: bu rotanın büyük gövdeye izni vardır (kod yorumu, kod rotalarının büyük gövde aldığını söyler). Baş kısım sınırının nedeni, yorumdan: yavaş bir gövdenin her parçası sunucuyu baş kısmı yeniden ayrıştırmaya zorlar, bu yüzden büyük bir baş kısım çok CPU harcatır. (belirsiz: rota başına büyük gövde izninin tam olarak nerede uygulandığı; test yalnızca sonucu gösterir.)
+
+#### `reads_connection_close()`
+`Connection: Close` (büyük C, herhangi bir harf biçimi) değerinin `keep_alive()` sonucunu false yaptığını kanıtlar.
+
+#### `router_finds_handlers_and_errors()`
+`/ok` (gövde olarak `fine` döndürür) ve `/bad` (`std::runtime_error` fırlatır) ile bir `Router` kurar. Şunları kanıtlar: eşleşen metot ve yol handler'ı (işleyici) çağırır; bilinen bir yolda yanlış metot 405 verir; bilinmeyen yol 404 verir; istisna fırlatan handler 500 verir (istisna dışarı sızmaz).
+
+#### `writes_the_head()`
+Gövdesi `abc` olan varsayılan bir yanıt için `response_head(response, true)` çıktısının `HTTP/1.1 200 OK` ile başladığını, `Content-Length: 3` ve `Connection: keep-alive` içerdiğini ve boş satırla (`\r\n\r\n`) bittiğini kanıtlar.
+
+#### `main()`
+Yukarıdakilerin hepsini sırayla çalıştırır ve `ok` yazar.
+
+### `Ansekai/backend/tests/limits_test.cpp` — rate limiter ve IP kuralları
+
+`ansekai/limits/limits.hpp` dosyasını test eder: `Limiter` (istekleri oyun başına ve IP başına, zaman pencerelerinde sayar), `Policy` (kurallar artı izin ve engel listeleri), `parse_policy` (bir politikayı JSON'dan okur), `network_contains` (bir IP'nin `10.0.0.0/8` gibi bir CIDR ağının içinde olup olmadığı). Zamanı çağıran taraf `Clock::time_point` olarak verir, bu yüzden testler zamanı taklit edebilir.
+
+#### Using declarations ve `ANSEKAI_CHECK`
+`Clock`, `Limiter`, `network_contains`, `parse_policy`, `Policy`, `Scope` ve `json` adlarını kapsama alır.
+
+#### `at(double seconds)`
+Özel yardımcı. Saniye sayısını bir `Clock::time_point` değerine çevirir, böylece testler "100.1. saniyede" diyebilir. Sahte saattir.
+
+#### `networks_match()`
+`network_contains` için IPv4'ü (`/8`, `/25`, önek olmayan tam adres, her şeyi eşleyen `/0`), IPv6'yı (`/32`), IPv4'e eşlenmiş IPv6'yı (`::ffff:1.2.3.9` bir IPv4 ağıyla eşleşir) ve olumsuzları kanıtlar: bir IPv6 adresi hiçbir zaman IPv4 ağıyla eşleşmez, anlamsız metin (`not an ip`) false verir ve çökmeye yol açmaz.
+
+#### `bad_policies_are_refused()`
+Yerel lambda `rule(scope, window, max, block)` tek kurallı bir JSON politikası kurar. `parse_policy`'nin iyi bir kural için (kapsam `ip`, pencere 60, en çok 10, engel 0) değer döndürdüğünü, şunlar için ise hiçbir şey döndürmediğini (`has_value()` false) kanıtlar: bilinmeyen kapsam `moon`, pencere 0, en çok 0, negatif engel saniyesi, geçersiz izin adresi (`999.1.1.1`), 32'yi aşan önek (`/33`), boş önek (`10.0.0.0/`) ve nesne yerine dizi olan JSON. İyi bir izin listesi (`10.0.0.0/8`, `::1`) kabul edilir.
+
+#### `block_time_is_kept()`
+Politika: aynı IP kapsamı, pencere 10 sn, en çok 3, engel 60 sn. 100. saniyedeki üç istek geçer (`status == 0`). 100.1'deki dördüncü istek 429 verir ve `retry_after == 60` olur. 150. saniyede pencere çoktan bitmiştir ama engel bitmemiştir: hâlâ engelli, `retry_after == 11`. 161'de yine geçer. Yani engel tam süresi boyunca sürer ve geriye sayar.
+
+#### `scopes_count_differently()`
+`Scope::SameIp` adres başına saydığını (iki IP'nin her biri kendi sayacını alır) ve `Scope::AnyIp` tüm adresleri birlikte saydığını (tek hak ilk IP tarafından kullanılınca ikinci IP reddedilir) kanıtlar. IPv6 için aynı /64 içindeki adresler tek sayılır (`2001:db8:1:2::1` ve `2001:db8:1:2:ffff::9`: ikincisi reddedilir), başka bir /64 (`2001:db8:1:3::1`) ayrı sayılır. IPv6 içindeki IPv4 adresi (`::ffff:1.1.1.1`) önce geçer, sonra düz `1.1.1.1` reddedilir; yani tek bir sayacı paylaşırlar (kod yorumu bunların /64 gruplarından "ayrı sayıldığını" söyler; kontrol sonuçları aynı IPv4 anahtarı olduğunu gösterir).
+
+#### `games_do_not_share_counts()`
+`check` fonksiyonunun ilk argümanı bir oyun anahtarıdır. Aynı IP ve aynı politikaya sahip iki oyunun ayrı sayaçları olduğunu kanıtlar.
+
+#### `the_window_slides()`
+Politika: 10 sn pencere, en çok 4. 109.0'daki dört istek geçer. Zaman kovasının kenarını biraz aşan 110.5'te eski istekler hâlâ sayılır, yani 429 olur: kenardaki bir patlama sınırı iki katına çıkaramaz. 117.0'da geçer. Bu, sert bir sıfırlama değil kayan bir pencere (sliding window) olduğunu kanıtlar.
+
+#### `lists_win_over_rules()`
+`10.0.0.0/8` izin listesiyle, içerideki adres geçer, dışarıdaki `ip_blocked` koduyla 403 alır. Bir izin listesinin içindeki engel listesi girişi `10.0.0.5` ile o tek adres reddedilir (403) ve `10.0.0.6` geçer. Bu çağrılar `check` fonksiyonunun zamansız sürümünü kullanır (varsayılan: şimdi).
+
+#### `a_flood_keeps_blocks()`
+Büyük bellek güvenliği testi. Limiter IP tabloları tutar; milyonlarca yeni adres belleği doldurur, bu yüzden eski girişleri en uzun süredir görülmeyenden başlayarak atar. Test bir adresi (`9.9.9.9`) engelli yapar, bir diğerini (`8.8.8.8`) 352 istekli bir politikayla iki kez kullanır. Sonra 0.0005 sn arayla, üretilmiş farklı IPv4 adreslerinden 3.500.000 istek gönderir ve her 10000. adımda tahminci `8.8.8.8` bir istek yapar (bunların hepsi geçmelidir: tahminci meşguldür ve 352 sınırının altında kalır). Bundan sonra (1900. saniyede, 3600 sn'lik engel ve pencerenin içinde) hem `9.9.9.9` hem `8.8.8.8` 429 olmalıdır. Yeni adreslerden oluşan bir seli (flood) hâlâ kullanımda olan bir engeli veya sayacı dışarı itemeyeceğini kanıtlar. Bilerek yavaştır (3,5 milyon çağrı).
+
+#### `main()`
+Sekiz testi sırayla çalıştırır.
+
+### `Ansekai/backend/tests/realtime_test.cpp` — gerçek zamanlı yollar, erişim kuralları, WebSocket çerçeveleri, Hub
+
+`ansekai/realtime/realtime.hpp` (`valid_path`, `parse_rules`, `Access`, `Reader`), `ansekai/realtime/hub.hpp` (`Hub`, kanallar) ve `ansekai/http/websocket.hpp` (`read_frame`, `make_frame`, `socket_accept_key`, `Opcode`, `FrameStatus`, `Frame`) dosyalarını test eder. Realtime canlı veritabanı/olay özelliğidir: istemciler yollara abone olur ve değişiklikleri duyar.
+
+#### Using declarations ve `ANSEKAI_CHECK`
+Yukarıdaki türleri adlandırır. Thread testi için `<thread>` ekler.
+
+#### `masked(uint8_t first, const std::string &payload)`
+Özel yardımcı. İstemciden sunucuya giden bir WebSocket çerçevesi (frame) kurar. `first` ilk bayttır (FIN biti, ayrılmış bitler, opcode). Maske sabit 01 02 03 04 baytlarıdır. Yük 126'dan kısaysa tek baytlık uzunluk kullanır; değilse 126 işareti artı iki baytlık uzunluk kullanır (yani yalnızca 65535 bayta kadar destekler). Yük baytları maskeyle XOR'lanır. Tarayıcılar çerçeveleri maskelemek zorundadır, gerçek bir istemci çerçevesi böyle görünür.
+
+#### `test_paths()`
+`valid_path` fonksiyonunu kanıtlar: `config/version` ve `a.b:c-d_e/1` kabul edilir (harfler, rakamlar, `. : - _ /`). Boş, başta eğik çizgi, sonda eğik çizgi, çift eğik çizgi, boşluk ve ASCII olmayan karakter (`ü`) reddedilir. 256 karakterlik yola izin verilir, 257'ye verilmez.
+
+#### `test_rules()`
+`defaultAccess` ve bir `paths` haritası olan JSON kurallarını ayrıştırır. `access_of(path)` fonksiyonunu kanıtlar: listede olmayan yol varsayılanı alır (`Players`); bir kural kendi yoluna ve altındaki her şeye uygulanır (`a`, `a/z` için geçerlidir; `a/b`, `a/b/c` için geçerlidir; en uzun eşleşme kazanır, bu yüzden `a` `Public` olsa da `a/b` `Server` olur); bir kural benzer bir ada uymaz (`ab`, `a-b` `Players` kalır); `c/d` üzerindeki `shared` üst yol `c`'ye ulaşmaz; `moon` gibi bilinmeyen bir değer `Public`'e düşer. JSON olmayan metin (`nonsense`) veya `{}` her şey için `Public` verir. (Son ikisi güvenli varsayılanın açık olduğunu gösterir, bu yüzden çağıran taraf kuralları kendisi koymalıdır.)
+
+#### `test_frames()`
+WebSocket kodunu kanıtlar:
+- `socket_accept_key`, RFC 6455'teki örnek için doğru cevabı verir (`dGhlIHNhbXBsZSBub25jZQ==` girdisi `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=` verir).
+- `read_frame` maskeli bir metin çerçevesini okur: yük `hello`, opcode `Text`, `last` true, `consumed` 11.
+- FIN kapalı (0x01) 1000 baytlık bir yük okunur ve `last` false olur (bir parça, fragment).
+- Tam bir çerçevenin her kesik hali (tam boyuttan küçük tüm boyutlar) `Incomplete` döndürür, hiçbir zaman yanlış bir çerçeve döndürmez.
+- Şunlar için `Invalid`: maske yok, ayrılmış bit set, bilinmeyen opcode, FIN olmayan bir kontrol çerçevesi (ping 0x09), 125 bayttan uzun kontrol çerçevesi ve 16 KiB'ı (`kMaxSocketMessage`) aşan yük.
+- Tüm baytları 0xff olan 64 bitlik uzunluk `Invalid`'dir: çok büyük bir boyut kontrollerin ötesine taşamaz.
+- `make_frame` sunucu çerçevelerini maskesiz yazar: `hi` olur `81 02 'h' 'i'`; 300 bayt 126 işaretini kullanır (`7e 01 2c`); 70000 bayt 70010 baytlık bir çerçeve yapar (64 bitlik uzunluk için 10 başlık baytı).
+
+#### `test_hub()`
+Tek thread'li Hub testi. `hub.channel(game, callback)` bir kanal döndürür; callback metni ve bir bool alır. Kanıtlar:
+- `events`, `events/summer` ve `` (boş = her şey) yollarına `subscribe` hepsi başarılı olur. `Reader::Anyone` ile `events/summer/bonus` yoluna tek bir publish callback'i üç kez değil bir kez çağırır (bir olay, bir teslimat).
+- `unsubscribe("")` sonrasında `eventsnew`, `events-old` (yol parçası olarak `events` altında değil) ve başka bir oyun `other` için yapılan publish duyulmaz.
+- `Reader::Players` olayları yalnızca `set_player(true)` sonrasında duyulur; `Reader::Nobody` hiçbir kanala ulaşmaz; `set_player(false)` sonrasında yalnızca oyunculara özel olaylar durur.
+- `clear()` tüm abonelikleri kaldırır.
+- Bir kanal en çok 32 abonelik alır: 33. yeni yol (`path/32`) başarısız olur ama var olana yeniden abone olmak (`path/0`) sorun değildir.
+- Kanal işaretçisi sıfırlandıktan sonra (kanal yok edilince) publish eski callback'i çağırmaz (ve çökmez).
+
+#### `test_hub_threads()`
+Dört thread, her biri 2000 tur yapar: bir kanal oluştur, `a`'ya abone ol, `a/b`'ye publish et. Publish sırasında kanallar gelip giderken çökme veya yarış (race) olmadığını kanıtlar (yorum, sanitizer'ların bunu okuduğunu söyler: ASan/TSan ile çalıştırılmak üzere tasarlanmıştır). Sonra duyulan olay sayısı en az 8000 olmalıdır (her thread her turda en azından kendi olayını duyar). `std::jthread` kullanır, yıkıcısı join eder; `threads.clear()` hepsini join eder. (Not: `std::atomic` kullanılır ama `<atomic>` dosyada doğrudan eklenmemiştir; başka bir başlık üzerinden gelir.)
+
+#### `main()`
+`test_paths`, `test_rules`, `test_frames`, `test_hub`, `test_hub_threads` fonksiyonlarını çalıştırır.
+
+### `Ansekai/backend/tests/rooms_test.cpp` — wire formatı, oda durumu replica'sı, vuruş kontrolü geçmişi
+
+Odalar ve eklentiler tarafından kullanılan üç şeyi test eder: `ansekai/wire/wire.hpp` (`Writer`, `Reader`, `to_json`, `Tag`: JSON yerine geçen sıkıştırılmış ikili biçim), `ansekai/plugins/replica.hpp` (`Replica` ve `Viewer`: oda durumu ve her oyuncunun gördüğü kısım) ve `ansekai/plugins/history.hpp` (`History`, `Shape`, `Kind`: sunucu tarafı vuruş kontrolleri ve geri sarma (rollback) hile önleme için cisimlerin son konumları).
+
+#### Using declarations ve `ANSEKAI_CHECK`
+Türleri adlandırır. `<cmath>` ve `<map>` ekler.
+
+#### `value_of(const json &value)`
+Özel yardımcı. Bir JSON değerini `Writer::json` ile yazar ve baytları döndürür. `Replica::set` fonksiyonuna verilen değerleri üretmek için kullanılır.
+
+#### `struct Client`
+İkili durum paketini anlayan küçük bir sahte oyun istemcisi. Alanlar: `names` (sayıdan anahtara), `state` (anahtardan değere), `seq` (son sıra numarası).
+- `apply(packet)`: bir paketi `Reader` ile okur: ilk bayt `kState` olmalıdır; sonra bir sıra numarası (varint), bir `full` bayrak baytı, bir zaman (f64). `full == 1` ise her şeyi unutur. Sonra her biri varint sayısıyla başlayan üç liste: yeni adlar (id ve metin), değişen değerler (id, json; id bilinen olmalıdır), kaldırılan id'ler (anahtar ve ad silinir). Son olarak `reader.done()` true olmalıdır (artık bayt kalmamalı). Her adım `ANSEKAI_CHECK` ile kontrol edilir, yani bozuk bir paket testi abort eder. Paket düzeninin referansı budur: `kState, seq, full, time, [names], [values], [removed]`.
+
+#### `values_round_trip()`
+İkili biçimi kanıtlar:
+- Metin (`Ömer`), tamsayılar, bir ondalık sayı, negatif ve büyük sayı içeren bir dizi, bir bool ve null içeren bir JSON nesnesi `Writer` ve `to_json` üzerinden birebir gidip gelir ve baytlar `value.dump()` çıktısından kısadır.
+- Üç float'tan oluşan `Writer::vector(x, y, z)` 13 bayt tutar (bir etiket artı üç adet 4 baytlık float) ve `{x, y, z}` olarak geri okunur.
+- Sonsuz ve NaN `null` olur: vektörde de (`x` ve `y` null, `z` 1.0) ve tek float olarak da.
+- Metin geçerli UTF-8 olmalıdır: `é` sorun değildir; kesik bir dizi, gereğinden uzun kodlanmış dizi (`c0 af`), bir vekil (surrogate) (`ed a0 80`) ve bir nesnedeki bozuk anahtar null verir.
+- Bozuk baytlar null verir: eldekinden fazlasını isteyen bir sayı ve veriden uzun bir metin uzunluğu.
+Bunların hepsi, baytların güvenmediğiniz bir istemciden gelmesi yüzündendir.
+
+#### `reliable_players_get_only_changes()`
+Güvenilir bir izleyicisi (TCP benzeri) olan oda. `replica.set(key, bytes)` değişiklikleri hazırlar (stage); `flush()` onları işler (commit); `delta(viewer, time, binary)` o izleyici için paketi yapar. Kanıtlar:
+- İlk delta iki anahtarı da taşır; istemci 2 anahtar görür. Değişikliği olmayan ikinci delta boştur (boş metin).
+- `hp` 90 yapılır ve `position` aynı değere set edilir: yalnızca `hp` gönderilir, anahtar metni pakette yoktur (artık bir sayı olarak gider) ve paket 20 bayttan küçüktür. Yani aynı değerli yazmalar yeniden gönderilmez.
+- Bir anahtarın `remove` edilmesi ve yeni bir anahtar: istemci kaldırılan anahtarı bırakır ve yenisini alır. `replica.keys(prefix)` o önekle başlayan anahtarları listeler.
+- Bir JSON izleyici (`delta(..., false)`) `event` değeri `room.state`, `full` true ve adları olan bir `set` haritası içeren bir JSON metni alır.
+
+#### `unreliable_players_resend_until_acked()`
+`reliable = false` olan izleyici (UDP benzeri, paketler kaybolabilir). İlk paket "kaybolur". Daha fazla değişiklikten sonra sıradaki paket tek başına yine çalışır, çünkü anahtarları yeniden adlandırır (sunucu ilkinin ulaştığını bilmez). Sonra `replica.ack(viewer, client.seq)` sunucuya istemcinin o sırayı gördüğünü söyler: `viewer.base` o seq olur ve `viewer.known` 2 anahtar içerir. Bir değişiklikten sonra yalnızca değişen değer gönderilir ve `time` anahtar adı artık pakette yoktur. Yani: onaylanana kadar yeniden gönder, sonra küçük gönder.
+
+#### `sphere(name, x, y, z, radius, part)`
+Merkezi `a` olan `Kind::Sphere` türünde bir `Shape` döndüren özel yardımcı. `name` argümanı kullanılmaz.
+
+#### `history_looks_back()`
+`History(4)` 4 kare tutar (argüman kare sayısıdır; test, 0.25 sn aralıkla 0 ile 2.25 arasındaki karelerden sonra tutulan en eskinin 1.25 olduğunu gösterir). `part_index("body")` bir parça adı için küçük bir sayı verir. Kanıtlar:
+- Hareketli küre hedef, 10 kare, x'te kare başına 1 birim. `newest()` 2.25 ve `oldest()` 1.25'tir.
+- `raycast(time, origin, direction, max_distance, ignore_ids)` iki kare arasındaki bir zamanda hedefi aradaki konumda bulur (interpolasyon): id `target`, parça `body`, mesafe yaklaşık 9.5. Hedefin yakın olmadığı bir zaman ıskalar; id'yi yok saymak ıskalar; kısa bir en çok mesafe ıskalar.
+- En eskiden daha eski bir zaman en eski kareyi kullanır. `overlap(time, point, radius, ignore)` 1 cisim bulur.
+- `begin(time)` yeni bir kare başlatır ve `forget(id)` cismi yalnızca yeni kareden kaldırır: `at(2.5)` boştur, `at(2.25)` hâlâ onu içerir.
+- Kapsül ve kutu: bir ışın 9.5 mesafesinde geriye bakan bir normalle (z yaklaşık -1) bir kapsüle (`pole`), 9.0'da bir kutuya (`crate`) ve 9.5'in üstünde bir mesafede kapsülün uç kapağına çarpar.
+- 2D kipi (`flat = true`): `raycast2d` ve `overlap2d` düzlemde çalışır ve z'yi yok sayar. Işının z'si 7 olsa bile düz bir küreye çarpılır; devasa bir z boyutuyla düz bir kutuya çarpılır; sonuç noktasının z'si 0 ve normalin z'si 0'dır. Düzlemin dışındaki düz olmayan bir küre (`ball`, z 3) `raycast2d` ile yine de vurulabilir. Aynı ışın 3D'de (`raycast`) kaymış küreyi ıskalar. 2D yönü olmayan (yalnızca z) bir ışınla `raycast2d` hiçbir şey döndürmez. z'de uzak bir nokta için `overlap2d` 1, `overlap` (3D) hiç bulamaz. `at(1).front().shapes.front().flat` true'dur: bayrak korunur.
+
+#### `main()`
+Dört testi çalıştırır ve `rooms tests passed` yazar.
+
+### `Ansekai/backend/tests/thread_pool_test.cpp` — şeritli adil thread pool
+
+`ansekai/core/thread_pool.hpp` dosyasını test eder. Yapıcı: `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)`. `submit(lane, job)` bool döndürür (false = kuyruk dolu); şeritsiz `submit(job)` da vardır. Şerit bir addır (bir oyun gibi); pool işleri şerit şerit sırayla çalıştırır, böylece gürültücü bir şerit diğerlerini aç bırakamaz.
+
+#### Using declarations ve `ANSEKAI_CHECK`
+Kapılar (gate) için `<future>` ve `<mutex>` ekler.
+
+#### `lanes_take_turns()`
+1 thread'li ve 16'lık kuyruklu pool. Tek thread, başladığını bildirdikten sonra bir kapıda (`shared_future`) bekleyen ilk `flood` işiyle meşgul tutulur. O tutulurken üç `flood` işi daha, bir `quiet` ve bir `other` kuyruğa alınır. Sonra kapı açılır. Sıra `flood 1, quiet, other, flood 2, flood 3` olmalıdır: şeritler arasında dönüşümlü (round robin), ilk gelen ilk hizmet değil. Yerel lambda `record(name, last)` adı mutex korumalı bir vektöre ekler ve son iş için `finished` değerini set eder. Pool kendi kapsamındadır, böylece sıra karşılaştırılmadan önce yıkıcısı bitirir.
+
+#### `lane_limit()`
+Pool `(1, 8, 2)`: 1 thread, kuyruk 8, şerit başına en çok 2 bekleyen iş. Thread tutulurken `flood` 2 iş kuyruğa alabilir ve üçüncü `submit` false döndürür; `quiet` ve şeritsiz bir iş hâlâ sığar. Bir şeridin tüm kuyruğu dolduramayacağını kanıtlar. Kapı sonunda açılır, böylece pool kapanabilir.
+
+#### `main()`
+İkisini de çalıştırır ve `thread pool tests passed` yazar.
+
+### `Ansekai/backend/tests/tokens_test.cpp` — oyuncu token'ları (JWT ve PASETO)
+
+`ansekai/players/tokens.hpp` dosyasını test eder: `make_token_keys()` (yeni anahtarlar), `issue_token(type, keys, claims)`, `TokenCheck` (`Valid`, `Expired`, `Invalid`) döndüren `check_token(token, keys, game_id, now)` ve `TokenClaims`. Testteki token türleri: `jwt_hs256`, `jwt_eddsa`, `paseto_v4_public`.
+
+#### Using declarations ve `ANSEKAI_CHECK`
+Yukarıdaki beş sembolü adlandırır.
+
+#### `kClaims`
+Sabit `TokenClaims{"game", "player", "session", 1000, 2000}`: oyun id'si, oyuncu id'si, oturum id'si, veriliş zamanı 1000, bitiş zamanı 2000 (alan adları bu dosyada yoktur; sıradan okunur. belirsiz: tam alan adları).
+
+#### `every_type_expires_on_time()`
+Her token türü için: 1999 zamanında geçerli, tam 2000'de ve 9999'da `Expired`. Yani bitiş anının kendisi zaten süresi dolmuş sayılır.
+
+#### `zero_never_ends()`
+Bitişi 0 olan claim'ler: her tür için 4.000.000.000 zamanında bile geçerlidir. Farklı bir oyun id'si için kontrol `Invalid` verir. Ortasında bir karakteri değiştirilmiş token `Invalid` verir.
+
+#### `other_games_and_changed_tokens_fail()`
+Her tür için: yanlış oyun id'si `Invalid` verir; başka bir `make_token_keys()` çağrısından gelen anahtarlar `Invalid` verir; her 7. konumdaki tek bir karakteri değiştirmek hiçbir zaman `Valid` vermez.
+
+#### `a_forged_old_token_is_invalid()`
+Başka anahtarlarla imzalanmış ve zamanı 9999 olan (bitişi geçmiş) bir token `Expired` değil `Invalid` olmalıdır. Yorum: düzenlenmiş süresi dolmuş bir token "expired" görünseydi, bu saldırgana geri kalanın doğru olduğunu doğrulardı. Bu yüzden imza zamandan önce kontrol edilir.
+
+#### `no_algorithm_tricks()`
+Bir EdDSA token'ının başlığını `{"alg":"none","typ":"JWT"}` (base64) ile değiştirir: `Invalid`. Şunlar da `Invalid`: `a.b`, `a.b.c.d`, `v4.public.` (boş gövde) ve `...`. "alg none" saldırısı olmadığını ve bozuk biçimlerin çökmeye yol açmadığını kanıtlar.
+
+#### `main()`
+Beş testi çalıştırır.
+
+## Ayarlar, sabitler ve sınırlar
+
+| Ad | Değer | Anlamı |
+|---|---|---|
+| `ANSEKAI_CHECK` | makro, her test dosyasında | yanlışsa dosya, satır ve koşul metniyle abort eder; release'te çalışır |
+| `ansekai::http::kMaxRequestSize` | 16 KiB (16 * 1024) | bir HTTP istek başının en büyük boyutu; `refuses_big_requests` içinde test edilir |
+| `ansekai::http::kMaxSocketMessage` | 16 KiB | en büyük WebSocket yükü; test 16 KiB + 1 değerini geçersiz olarak kullanır |
+| Kanal başına Hub abonelikleri | 32 (testten) | 33. yeni yol abone olamaz |
+| `valid_path` en büyük uzunluk | 256 (testten) | 257 reddedilir |
+| limiter sel boyutu | 3.500.000 istek | `a_flood_keeps_blocks` içindeki selin boyutu |
+| hub thread testi | 4 thread x 2000 tur | en az 8000 olay duyulmalıdır |
+| `kState` | 0x93 | bir durum paketinin ilk baytı (`replica.hpp`) |
+| `History(4)` | 4 kare | vuruş kontrolü testinde tutulan kareler |
+| `ThreadPool(1, 16)`, `ThreadPool(1, 8, 2)` | thread, kuyruk sınırı, şerit sınırı | testlerde kullanılan pool boyutları |
+| `kClaims` | game, player, session, 1000, 2000 | token testlerinde kullanılan claim'ler |
+
+## Isıran şeyler
+
+- Çatı yok: ilk başarısız `ANSEKAI_CHECK` programın tamamını abort eder, bu yüzden sonraki hataları görmezsiniz. Her düzeltmeden sonra tek test programını yeniden çalıştırın.
+- `a_flood_keeps_blocks` 3,5 milyon çağrı yapar; özellikle sanitizer'larla yavaştır.
+- `test_hub_threads` ASan/TSan derlemeleri için tasarlanmıştır; sanitizer olmadan yalnızca çökmediğini kanıtlar.
+- `thread_pool_test` kapıya ve `started` promise'lerine dayanır. `open.set_value()` öncesinde hiç bitmeyen bir iş eklerseniz test takılır. `lane_limit` içinde pool, kapı açıldıktan sonra yok edilir.
+- `realtime_test.cpp` `<atomic>` dosyasını doğrudan eklemeden `std::atomic` kullanır. Bir başlık değişikliği onu bozabilir.
+- `masked()` yalnızca 65535 bayta kadar yükü destekler (64 bitlik uzunluk biçimi yok).
+- Ayrıştırılamayan kurallar için varsayılan açıktır (`Public`): `parse_rules("nonsense")`. Test bunu sabitler. Testi ve çağıranları değiştirmeden bunu "düzeltmeyin".
+- Token testleri gerçek saati değil sabit zamanları (1000, 2000) kullanır, bu yüzden hiç kararsız olmaz. Böyle kalmalıdır.
+- `limits_test`, `at()` ile sahte bir saat kullanır; `check` fonksiyonunun zamansız sürümleri gerçek saati kullanır (`lists_win_over_rules` içinde).
+- Yeni bir test dosyası `tests/CMakeLists.txt` dosyasına eklenene kadar hiçbir şey yapmaz.
+
+## Nasıl değiştirilir
+
+1. Var olan bir dosyaya yeni bir test fonksiyonu eklemek: isimsiz namespace içinde `ANSEKAI_CHECK` kullanan `void my_case()` yazın, sonra o dosyanın `main()` fonksiyonundan çağırın. `main()` içindeki çağrıyı unutursanız hiç çalışmaz.
+2. Yeni bir test programı eklemek: kendi `ANSEKAI_CHECK` makro kopyası ve bir `main()` ile `Ansekai/backend/tests/<name>_test.cpp` oluşturun, sonra `Ansekai/backend/tests/CMakeLists.txt` dosyasına `ansekai_add_test(<name>_test <name>_test.cpp)` ekleyin.
+3. `tokens_test.cpp` dosyasına yeni bir token türü eklemek: adını üç `for (const char *type : {...})` listesine ekleyin (`every_type_expires_on_time`, `zero_never_ends`, `other_games_and_changed_tokens_fail`) ve `no_algorithm_tricks` testini aklınızda tutun.
+4. HTTP parser'a yeni bir ayrıştırma hatası eklemek: `refuses_bad_requests` içine (boyutlar için `refuses_big_requests`) `status_of("...")` ve beklenen `ParseStatus` ile bir satır ekleyin.
+5. Yeni bir rate limit kural türü eklemek: reddedilenler için `bad_policies_are_refused` testini genişletin ve `scopes_count_differently` yanına, zaman için `at()` kullanan bir davranış testi ekleyin.

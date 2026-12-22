@@ -1,0 +1,123 @@
+# ARCHITECTURE: backend/src/db
+
+Ansekai backend'inin PostgreSQL katmanı (Ansekai = oyun backend'i; main = ana sunucu süreci; Tsunagi = io_uring ağ motoru). Rehber: [README](../../../guide/tr/backend-db/README.md) ve [part-1](../../../guide/tr/backend-db/part-1.md). İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Parçalar ve nasıl konuşurlar
+
+```
+ çağıranlar (http handler'ları, loop'lar, room'lar, usage, ...)
+      |  thread_connection()  -> Database&
+      v
+ +-----------------------------+      +-------------------+
+ | database.cpp                |----->| metrics::query()  |  (mikrosaniye, başarısız mı?)
+ |  global'ler: g_url g_timeout|      +-------------------+
+ |           g_away_until      |
+ |  thread_local t_connection  |
+ |  Database / Transaction     |----> libpq (PQsendQueryParams, PQflush, PQconsumeInput, poll)
+ +-----------------------------+            |
+      ^                                     v
+      | Database&                      PostgreSQL
+ +-----------------------------+
+ | migrations.cpp              |  backend/migrations/*.sql okur, Database::query/execute kullanır
+ +-----------------------------+
+```
+
+Header'lar: `include/ansekai/db/database.hpp` (libpq header'a girmesin diye `pg_conn` ve `pg_result`'ı ileri bildirir) ve `migrations.hpp`.
+
+## Ana veri akışları
+
+Sunucu başlangıcı (`src/main.cpp`):
+
+```
+configure(url, timeout) -> wait_for_database(saniye) -> run_migrations(thread_connection(), ANSEKAI_SOURCE_DIR "/migrations")
+```
+
+Tek sorgu:
+
+```
+query(sql, values, timeout)
+  Timed bekçisi başlar (çıkışta metrics'e bildirir)
+  broken_? -> 08006 fırlat       throw_if_away()? -> 08006 fırlat
+  PQsendQueryParams (yazı parametre, yazı sonuç)
+  results(timeout):  PQflush döngüsü (poll giriş/çıkış)  ->  PQconsumeInput / PQisBusy / PQgetResult döngüsü (poll giriş)
+  her PGresult için check()  (OK olmayan durum -> DatabaseError(mesaj, SQLSTATE))
+  son sonuç -> optional<string>'lerden oluşan Rows
+```
+
+Transaction iç içe geçmesi:
+
+```
+derinlik 0: BEGIN ... COMMIT / ROLLBACK
+derinlik n: SAVEPOINT ansekai_n ... RELEASE SAVEPOINT ansekai_n / ROLLBACK TO SAVEPOINT ansekai_n
+```
+
+Migration'lar:
+
+```
+pg_advisory_lock(7262341) -> CREATE TABLE IF NOT EXISTS schema_migrations
+ -> sıralı *.sql dosyaları -> adı schema_migrations'ta olanları atla
+ -> BEGIN; execute(dosya); INSERT ad; COMMIT   (istisna olursa: ROLLBACK, tekrar fırlat)
+ -> pg_advisory_unlock
+```
+
+## Durum ve nerede durduğu
+
+| Durum | Nerede | Not |
+|---|---|---|
+| `g_url`, `g_timeout` | süreç global'leri, kilitsiz | diğer thread'ler başlamadan `configure()` bir kez yazar |
+| `g_away_until` | `std::atomic<int64_t>` (steady-clock ns) | tüm thread'ler paylaşır |
+| `t_connection` | `thread_local std::unique_ptr<Database>` | thread başına bir bağlantı |
+| `broken_`, `transaction_depth` | her `Database`'in içinde | tek thread kullanır |
+| uygulanmış migration'lar | veritabanı tablosu `schema_migrations` (`name`, `applied_at`) | çalıştırıcı yalnızca adlara bakar |
+| migration SQL'i | `backend/migrations/` dosyaları | başlangıçta kaynak ağacından okunur |
+
+Modül başka dosya yazmaz.
+
+## Thread'ler ve kilitler
+
+- Modülde mutex yok. Güvenlik, thread başına bağlantıdan ve tek bir atomic'ten gelir.
+- `configure()` kilitli değildir: thread'ler başlamadan çağır.
+- Çağrılar çağıran thread'i bloklar; bu yüzden Tsunagi ağ thread'inde olmamalı.
+- Thread'ler arası tek sinyal `g_away_until`'dir.
+- Migration'lar PostgreSQL advisory lock kullanır (anahtar `7262341`); iki sunucu aynı anda migrate etmez.
+
+## Nasıl bozulur ve nasıl düzelir
+
+- Bağlanma, gönderme, bekleme zaman aşımı veya soket kopması: `broken_` kurulur, `went_away()` 1 saniyelik pencere (`kAwayFor`) açar, `08006` durumlu `DatabaseError` fırlatılır.
+- Bu pencerede `query()`, `execute()` ve yeni bağlantı kurma hemen `08006` fırlatır.
+- Sonraki `thread_connection()` `alive()` değerini false bulur (boştayken kapanan bağlantıyı da yakalar) ve yeni `Database` yapar.
+- İfade hataları PostgreSQL'in SQLSTATE'ini korur; bağlantı kullanılabilir kalır.
+- `unavailable()` (durum `08` ile başlar) sayesinde `http/router.cpp` 503 `database_unavailable` döner, `main.cpp` kapanışta son yazmayı yeniden dener.
+- Zaman aşımı bağlantıyı bırakır; iptal gönderilmez (unclear: bu modülde iptal çağrısı yok), sunucu ifadeyi bitirmiş olabilir.
+- `Transaction` yıkıcısı geri alır ve `DatabaseError`'ı yutar.
+- Başarısız migration dosyasını geri alır, tekrar fırlatır ve advisory lock bağlantı kapanana kadar kalır.
+
+## Güvenlik sınırları
+
+- Güvenir: config'teki URL'ye, `migrations` klasörünün içeriğine ve çağıranın SQL metnine (kontrol edilmez).
+- Kontrol eder: `query()` içinde değerler parametre protokolüyle gider, SQL'i değiştiremez. `execute()` değer almayan ham SQL alır; ona yalnızca sabit metin verilmeli.
+- Migration çalıştırıcı dosya içeriğine güvenir ve yalnızca adı kaydeder.
+- PostgreSQL hata mesajları `what()` içine girer; router bunları loglar ve mesajsız 500 `internal_error` döner.
+
+## Performans sınırları
+
+- Bağlantı başına tek uçuştaki ifade, thread başına tek bağlantı.
+- Varsayılan sorgu zaman aşımı 30000 ms (config'ten); bağlanma zaman aşımı `max(2, g_timeout saniyesi)`.
+- Migration zaman aşımı 24 saat.
+- Tüm değerler yazıya kopyalanır; büyük sonuçlar `Rows` olarak bellekte durur.
+- `execute()` metrics'e sayılmaz; `query()` sayılır.
+
+## Nasıl test edilir
+
+- `backend/tests` içinde bu modül için ayrı birim test dosyası yok (unclear: grep ile bulunamadı).
+- `tests/fuzz/machine.hpp`, olmayan bir soketle `configure()` çağırır; böylece veritabanı çağrıları erişilemeyen veritabanı gibi hata verir.
+- `backend/tests/e2e` içindeki uçtan uca testler gerçek sunucu çalıştırır; o da `wait_for_database` ve `run_migrations` çalıştırır. Test rehberi: [tests rehberi](../../../guide/tr/backend-tests/README.md).
+
+## Nasıl eklenir / değiştirilir
+
+- **Yeni tablo veya sütun:** sıradaki numarayla `backend/migrations/NNN_ad.sql` ekle (üç hane; adlar yazı olarak sıralanır). Eski dosyayı asla değiştirme. İçine `BEGIN`/`COMMIT` koyma.
+- **Atomik iş:** `Transaction tx(db); db.query(...); tx.commit();`
+- **Ad zaten alınmış:** `DatabaseError` yakala ve `unique_violation()` kontrol et.
+- **Yeni hata yardımcısı:** `database.hpp`'deki `DatabaseError`'a metod ekle, `database.cpp`'de tanımla, `state_` ile karşılaştır.
+- **Zaman aşımlarını değiştirme:** config değerleri `database_timeout_seconds` ve `database_wait_seconds` (`main.cpp` okur); çağrı başına `timeout` argümanını ver.
+- **Away penceresini değiştirme:** `database.cpp` içinde `kAwayFor` (aynı zamanda `wait_for_database` bekleme süresi).

@@ -1,0 +1,595 @@
+# ARCHITECTURE: backend/tests
+
+This file explains how the test folder of the Ansekai backend is built, how its parts talk, and how to change it. Per-function detail lives in the part files of the guide, see the [module index](../../guide/en/backend-tests/README.md). Turkish version: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
+
+Short words first. **Ansekai** is the game backend (the server program `ansekai`). **Tsunagi** is its io_uring network engine. **Kura** is the object store. **Kumi** is the visual scripting that becomes Luau. **main** is the first server of a fleet, a **node** is another server that joins it, **home** is the server a game lives on. A **module** is a switchable feature of a game, a **link** is a direct encrypted TCP/UDP connection of a game client (it speaks the **Self packet** format), a **room** is a live match, a **world** is an uploaded physics scene, **sync** is the opt-in object synchronisation.
+
+## 1. The parts and how they talk
+
+```
+CTest ---------------------------+       .github/scripts/backend-ci.sh
+  |                              |         (modes e2e | tsan | asan | fuzz)
+  v                              v                    |
+8 unit programs            e2e runner  <--------------+
+(http_test, auth_test,     e2e/__main__.py            |
+ limits_test, tokens_test,   |                        v
+ realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
+ billing_test,               |                  fuzz/machine.hpp, check.hpp
+ thread_pool_test)           |
+   |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
+   v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
+ ansekai_core                +--> wire.py      binary room format, QUIC varints
+ (the server library)        +--> faultproxy.py  FaultProxy (up | down | hang)
+                             +--> 28 suite files  accounts, billing, connections, rooms, sync, network, ...
+                             +--> *.mjs        Node scripts that play the Web SDK
+                                  (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
+```
+
+- **Unit tests** are plain `main()` programs. They link with `ansekai_core` (see `ansekai_add_test` in `CMakeLists.txt`) and use `ANSEKAI_CHECK`, a macro that prints `file:line: check failed: <text>` and calls `std::abort()` (the same macro is written again at the top of `billing_test.cpp`; each file has its own copy). Reading: [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestscmakeliststxt--registers-the-unit-tests-and-the-e2e-test-with-ctest).
+- **The e2e runner** owns the whole life of a run: it picks steps, prepares databases, starts fakes and the server, runs the steps, and cleans up. Reading: [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2e__main__py--the-e2e-runner-plan-name-picking-environment-server-start-and-stop).
+- **`harness.py`** is the toolbox. Every suite does `from harness import *`. It defines the ports (`PORT` 4100 main HTTP, `GOOGLE_PORT` 4101, `TLS_PORT` 4102, `TCP_PORT` 4103, `UDP_PORT` 4104, `GOSSIP_PORT` 4105, `SMTP_PORT` 4106, `PEER_PORT` 4107, `PADDLE_PORT` 4108, `DATABASE_PROXY_PORT` 4117, `SCYLLA_PROXY_PORT` 4118), the HTTP caller `call`, `check`, the account helpers (`new_account`, `give_plan`, `create_game`, `game_detail`), the SQL helpers (`sql`, `main_sql`, `node_sql`, `cql`, `scylla_rows`) and the node starters (`start_node`, `stop_node`, `start_node_again`, `forget_member`). Reading: [part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2eharnesspy--shared-base-for-every-e2e-file).
+- **`clients.py`** holds the test clients. They are tools, not tests. Reading: [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2eclientspy--test-clients-sealed-tcp-and-udp-links-websocket-client-ml-kem-helper-limit-helpers).
+- **Suites** are the files with `test_*` functions. Their order and dependencies are in `PLAN`.
+- **Node scripts** (`*.mjs`) are started by a suite as child processes (for example `sdk_room.mjs` by `rooms.py`, `sdk_sync.mjs` by `sync.py`, `sdk_files.mjs` by `storage.py`, `load_room.mjs` by `load.py`, `kumi.mjs` by `kumi.py`). The Python test checks what they print or their exit code.
+- **Fuzzers** are separate programs built only with clang and `-DANSEKAI_FUZZ=ON` (`fuzz/CMakeLists.txt`, function `ansekai_add_fuzzer`). They share `FUZZ_CHECK` (`check.hpp`) and, for the code fuzzers, `fuzz::run_loop` (`machine.hpp`). Reading: [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzcmakeliststxt--how-the-fuzzers-are-built).
+
+## 2. Main data flows
+
+### 2.1 One e2e run
+
+```
+python3 tests/e2e <ansekai binary> [names...]
+   |
+   v
+pick(names)         names: a suite ("rooms"), a test ("test_webtransport" or "webtransport"); no names = all steps that are not named=True;
+   |                the steps that provide what the wanted steps "need" are added first (needs "admin" -> website.test_setup)
+   v
+main(): dropdb/createdb (PostgreSQL), drop ScyllaDB keyspace ansekai_test
+   |    start threads: FakeGoogle, FakePaddle, alerts Receiver, operations fake, FakeSmtp
+   |    FaultProxy 4117 -> PostgreSQL 5432, FaultProxy 4118 -> ScyllaDB
+   |    build environment (DATABASE_URL through the proxy, ports, secrets, temp dirs, self-made TLS certificate)
+   |    Popen([binary], env=environment); server_environment = copy of it
+   v
+wait_for_server() -> run(steps): each step = one test_xxx(); running["test"] = name; time it; print one line
+   |
+   v
+finally: stop_nodes(); terminate main (the one in server_process, it may have been restarted); stop fakes; dropdb --force; drop keyspace
+```
+
+### 2.2 One typical e2e test
+
+```
+test_xxx()
+  new_account("a@example.com")        -> POST /api/auth/register, mail code from the fake SMTP, POST .../code -> session cookie
+  give_plan(cookie, "live")           -> UPDATE users SET plan=..., account_revision = account_revision + 1   (direct SQL, because payments live on the frontend)
+  create_game(cookie, "name")         -> POST /api/games
+  game_detail(cookie, id)["apiKey"]   -> the game key
+  call(method, path, body, cookie=..., extra={"X-Ansekai-Key": key})  -> (status, headers, text)
+  check(condition, "what it proves")  -> on false: "FAILED in <test>: <name>", exit 1
+```
+
+`call` always adds the "panel headers" (`X-Ansekai-Frontend` secret and `X-Ansekai-Client: 127.0.0.1`), because the server trusts the visitor address only when the frontend secret is right. `extra` may override them. Timeout is 5 s; a timeout calls `dump_stacks` (gdb stack dump of main) and raises.
+
+### 2.3 A fault test
+
+```
+test -> proxies["database"].set("down")  -> FaultProxy closes every open pair, refuses new ones
+     -> call(...) -> server answers an error (not a hang, not a crash)    [timed() wraps a hang as an answer]
+     -> proxies["database"].set("up")    -> back(cookie) polls /api/games until 200
+```
+
+### 2.4 Fuzzing
+
+```
+libFuzzer bytes -> LLVMFuzzerTestOneInput(data, size)
+   http_request_fuzz -> parse_request + the helpers routes use; websocket_fuzz -> read_frame loop; wire_fuzz -> wire::Reader skip/json;
+   world_fuzz -> worlds::parse; luau_fuzz / physics_fuzz -> fuzz::run_loop(source, ticks, seconds) in the real sandbox
+   a broken rule -> FUZZ_CHECK -> std::abort() -> libFuzzer saves the input to findings/
+```
+
+## 3. State and where it lives
+
+| State | Where | Lifetime |
+|---|---|---|
+| Test PostgreSQL database `ansekai_test` (+ `ansekai_test_node1..3` for nodes) | PostgreSQL on localhost, user `postgres` | dropped and created at the start, `dropdb --force` at the end |
+| ScyllaDB keyspace `ansekai_test` | ScyllaDB container `ansekai-scylla-dev` (env `E2E_SCYLLA_CONTAINER`, port `E2E_SCYLLA_PORT` default 9142) | dropped at start and end; off with `E2E_NO_SCYLLA` |
+| `running["test"]`, `server_process`, `server_environment`, `nodes`, `proxies`, `mails`, `heartbeats`, `google_claims`, `google_keys` | module-level dicts and lists in `harness.py` (memory of the Python process) | one run |
+| Fake service state (fake Paddle subscriptions, alert `received` messages, kept mails) | memory of the fake servers (daemon threads) | one run |
+| Temp directories (releases, certificate, files, cache, members file, per-node folders) | Python `tempfile` directories kept alive by local variables in `main` | removed when `main` returns |
+| Stack dumps | `ansekai-stacks-<pid>.txt` in `E2E_STACKS` or the temp dir | kept after the run |
+| Fuzz corpus and findings | `corpus/...` folders and `findings/` (CI) | corpus grows night by night in CI cache |
+| Python `__pycache__` | `e2e/__pycache__` | build artefact, not source |
+
+Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `ANSEKAI_E2E_CHROMIUM` (a real browser for WebTransport, needs playwright-core in `NODE_PATH`). Optional pieces skip themselves: WebTransport without `aioquic`, native SDK tests without `SDKs/native/build/ansekai_smoke`, the ScyllaDB tests without ScyllaDB.
+
+## 4. Threads and locks
+
+- **The test code is single-threaded.** `run(steps)` runs steps one after another in the main thread of the Python process.
+- **Fakes run in daemon threads** (`ThreadingHTTPServer` or `ThreadingTCPServer` with `allow_reuse_address`). Shared lists are guarded: `mails` by `mails_lock` (the fake SMTP appends, tests poll with `mail_to`). The alerts `Receiver` and the fake Paddle keep their lists for the test to poll (`waited`, `wait_until`).
+- **`FaultProxy`** has one accept thread and one `pump` thread per connection pair, all under a `lock` that guards `mode` and `connections`. `set("down")` closes both sides of every pair under that lock.
+- **Child processes**: the main server, nodes (`start_node`), Node.js scripts, `psql`, `openssl`, `docker exec`. Nodes are tracked in `nodes` so `stop_nodes` can end them in `finally`.
+- **Unit tests with threads**: `realtime_test::test_hub_threads` (four threads, 2000 rounds each, on the `Hub`), `thread_pool_test` (`lanes_take_turns`, `lane_limit` use `std::promise`/`std::future` gates), `limits_test::a_flood_keeps_blocks` (a large flood on the `Limiter`). These are what ThreadSanitizer and AddressSanitizer watch.
+- **Sanitizer builds** (`tsan`, `asan` modes of `backend-ci.sh`) run the same e2e plan. TSan ignores the Cassandra driver and libuv (`tsan.supp`).
+
+## 5. How it fails and recovers
+
+- **Failure of a check**: exit code 1 at once, message `FAILED in <test>: <name>`. There is no "continue after a failure". The `finally` in `main` still stops nodes and the server and drops the databases.
+- **A hung server**: `call` raises after 5 s and `dump_stacks` runs `gdb -p <pid> -batch ... thread apply all bt` once per run, writing the stacks of all threads to a file.
+- **Database outages** are simulated, not real (`FaultProxy`). `faults.py` covers PostgreSQL down, ScyllaDB down, a silent player behind a hanging proxy, a node that starts before its database, a descriptor limit (`prlimit`), a full disk (a small disk in a user namespace) and a killed main (`SIGKILL`, then `restart_main`). `test_main_crash` and `test_disk_full` run last in the plan because main becomes another process.
+- **Server timeouts in tests**: `faults.environment()` sets `ANSEKAI_DATABASE_TIMEOUT` to 3 seconds so a hang answers fast.
+- **Sanitizers**: a sanitizer finding is written to `findings/` and fails the CI job even if the tests passed (`halt_on_error=0` for TSan/UBSan keeps the run going to collect everything).
+- **Fuzzers**: libFuzzer saves the input that broke a rule or hit `-timeout=10` or `-rss_limit_mb=4096` into `findings/`; slow units are deleted by the script.
+
+## 6. Security boundaries
+
+The tests are the place where the boundaries of the product are checked, not a boundary themselves. What the tests trust and what they check:
+
+- **Trusted by the tests**: the local machine, PostgreSQL user `postgres` without a password (`ADMIN` args), a self-made one-day TLS certificate (`tls_context` has verification off), `ANSEKAI_INSECURE_NETWORK=true` (every test server speaks plain HTTP between members), the fake frontend secret `test-frontend-secret`.
+- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor and slow-client defences (`security.py`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Test-only shortcuts that are not product behavior**: `give_plan` writes the plan straight into PostgreSQL; fake Google accepts only `code=good` and `client_secret=test-secret`; `FakeSmtp` keeps every mail.
+
+## 7. Performance limits
+
+- CTest runs the `e2e` test with `TIMEOUT 900` seconds (set in `CMakeLists.txt`).
+- `named=True` steps are long or heavy and run only on request: `fuzz` (`test_network_fuzz`), `soak` (hours of mixed traffic with leak watching), `load` (`test_room_load`, bots in `load_room.mjs` join in batches of 40), `latency` (`test_remote_latency`, uses `tc netem` on loopback ports), `stress` (`test_http_stress`, 64 clients on kept connections).
+- CI (`backend.yml`): the e2e job (timeout 120 minutes) runs on a push to `main` that touches `backend/**` or `frontend/**` and on the nightly cron `23 2 * * *`; the fuzz job (timeout 90 minutes) runs on the nightly cron and by hand; the sanitizer jobs (TSan and ASan+UBSan, timeout 180 minutes each) run on the weekly cron `41 3 * * 0` and by hand.
+- Fuzzers run `FUZZ_SECONDS` (default 300) each with `-timeout=10 -rss_limit_mb=4096 -max_len=2048`.
+- Cache memory is set to 3 MB (`ANSEKAI_CACHE_MEMORY=3`) and status and guest sweeps to 1 minute (`ANSEKAI_STATUS_MINUTE=1`, `ANSEKAI_GUEST_SWEEP=1`) so tests can fill and see things fast.
+
+## 8. How the tests themselves are tested
+
+(unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
+
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
+- Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
+- Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
+
+## 9. How to add or change things
+
+**Add a C++ unit test.** (1) Put a `static void my_check()` in the right `*_test.cpp` (or a new file) and call it from `main()`. (2) Use `ANSEKAI_CHECK(...)`. (3) For a new file add `ansekai_add_test(my_test my_test.cpp)` to `CMakeLists.txt`. (4) Build and run `ctest -R my_test`. Remember: no server, no database; link only against `ansekai_core`.
+
+**Add an e2e test to an existing suite.** (1) Write `def test_my_thing():` in the suite file. Use `new_account`, `give_plan`, `create_game`, `game_detail`, `call`, `check("...")`. Give every `check` a name that says what it proves, because that name is printed on failure. (2) Register it in `PLAN` in `e2e/__main__.py` as `Step(suite, suite.test_my_thing)`. Add `needs="admin"` if it needs the admin cookie and hidden path (`test_setup` gives them). Put it before the network tests (the network setup changes what every request sees). (3) Heavy or slow? Add `named=True`. (4) Run only it: `python3 tests/e2e build/ansekai my_thing`.
+
+**Add a new suite file.** Create `e2e/my_suite.py` with `from harness import *` (and `clients`/`wire` if needed), `import my_suite` in `__main__.py`, add `Step`s. If it needs a fake outside service, copy the pattern of `alerts.py` (`start_receiver`, `environment`) or `billing.py` (`start_paddle`, `environment`): the fake starts a daemon `ThreadingHTTPServer`, `environment()` returns extra server env pointing to it, and `main()` merges it.
+
+**Add a fault.** Use `proxies["database"]` or `proxies["scylla"]` and call `.set("down" | "hang" | "up")`; wrap calls that may hang in `timed(...)`; always set the mode back to `up` and use `back(cookie)` to wait for recovery. Put it before `test_disk_full` and `test_main_crash`.
+
+**Add a node test.** `start_node(index, **env)` returns `(process, url)`; always `stop_node(process)` (or rely on `stop_nodes()` in `finally`). Use `forget_member` when a node name must be reused.
+
+**Add a Node script.** Place `sdk_x.mjs` next to the others, run it from the Python test with `subprocess`, print JSON, and check the output in Python.
+
+**Add a fuzzer.** Create `fuzz/my_fuzz.cpp` with `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)`, include `check.hpp` and use `FUZZ_CHECK`; add `ansekai_add_fuzzer(my_fuzz)` in `fuzz/CMakeLists.txt`; add its name to the `cmake --build ... --target` list in `backend-ci.sh` (fuzz mode). Add seeds under `fuzz/seeds/` and a `.dict` if the input has keywords.
+
+**Add a suppression.** Only for third-party code, with a comment saying why: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` etc.).
+
+**Change a port or a constant.** Ports live in `harness.py`; the runner and `start_node` read them. Change them in one place and grep the other suites for literal numbers (some tests name ports in the 4100 to 4223 range, for example `latency.py` uses `tc netem` on the ports of nodes).
+
+## 10. Open points
+
+- (unclear: whether CI runs the C++ unit tests through `ctest`; `backend-ci.sh` calls `tests/e2e` directly in its test step and has no `ctest` call.)
+- (unclear: which of the star-imported names in each suite file are unused; the part files note this for `accounts.py`.)
+
+## Test catalog
+
+One line per test function: what it proves. Order follows the files. A longer description of each is in the linked part. (This is the short form; each line is the opening of the explanation in the part file.)
+
+### `auth_test.cpp`
+
+- `passwords_verify`: Proves that `hash_password("correct horse")` gives a string starting with `argon2id$` (the hash format is `argon2id$` followed by parameters, salt and hash), that the plain password does not appear inside the hash, that the right password verifies, and that a one-letter-different password and the ...
+- `same_password_gets_a_new_salt`: Hashing the same password twice must give two different strings. That proves a random salt is used each time (so two users with the same password do not have the same stored hash).
+- `broken_hashes_do_not_verify`: `verify_password` must return false, not crash, for garbage stored hashes: an empty string, another algorithm name (`bcrypt$...`), too few fields (`argon2id$1`), and a right-looking string whose salt/hash are not valid hex (`zz`).
+- `tokens_are_unique_hex`: `random_token(32)` returns 32 random bytes as hex, so 64 characters; two calls differ.
+- `emails_are_normalized`: `normalize_email` lowercases a good address (`Admin@Example.COM` becomes `admin@example.com`) and returns an empty string for bad ones: empty, no `@`, nothing before `@`, no dot in the domain (`a@b`), a dot at the end (`a@b.`), a space inside, and a carriage return/newline inside (that last one ...
+- `cookies_and_queries_are_read`: Builds a `Request` by hand: a `Cookie` header `theme=dark; ansekai_session=abc; other=1` and a query string `code=4%2F0A%20b&state=xyz&empty=`.
+- `env_file_is_read`: Writes a temporary file `ansekai_env_test` with a comment, a plain `KEY=value`, a padded and quoted `KEY = "two words"`, a line with no `=` ("broken line"), and a key that is also set in the process.
+
+[part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestsauth_testcpp--unit-tests-for-passwords-tokens-emails-cookies-and-the-env-file)
+
+### `billing_test.cpp`
+
+- `owed_months`: Arguments of `owed_for_month` are used cents, included (credit) cents, limit cents, already charged cents.
+- `plans_of_months`: `plan_of_month(plans the account had in the month, plan now)` picks the plan whose credit counts.
+- `ranges`: `month_range("2026-12")` gives the pair `("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")`: December rolls over into the next year.
+- `balances`: `pay_oldest_first(owed map, balance)` spends a prepaid balance on the oldest month first.
+- `outcomes`: `charge_outcome(http status)` returns `Outcome::Charged` for 200 and 201, `Outcome::Unknown` for 0 (no answer), 408 (time out) and 502 (Paddle failure) because Paddle may already have charged and it has no idempotency keys, so the charge is not sent again blindly; and `Outcome::Refused` for 400 and ...
+
+[part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestsbilling_testcpp--unit-tests-for-the-money-rules-of-billing)
+
+### `e2e/accounts.py`
+
+- `test_mails`: Proves the account mails. Signs up `mail.owner@example.com` (the `sign_up` helper completes the email-code step) and checks: a `welcome` mail with subject `Welcome to Ansekai`, sent From `Ansekai <no-reply@ansekai.test>` with Reply-To `support@ansekai.test` (the config addresses), both a text part ...
+- `test_accounts`: The basic account rules. Registers `Player@Example.com` and checks 201, email normalized to lower case, cookie has `HttpOnly` and `SameSite=Lax`, `/api/auth/me` works with the cookie (200), fails without (401) and with a fake token (401).
+- `test_codes`: The email code step. Inner helper `first(path, body, kind)`: counts mails of that kind, posts, expects 202 and no `Set-Cookie`, returns the ticket and the new code from the mail.
+- `test_cors`: CORS means browser rules for calls from other sites. Game player endpoints must be open to browser games, the panel endpoints must not.
+- `test_sql_injection`: Sends a login with an email containing `' OR 1=1; DROP TABLE users; --` and expects 401 (not 200, not a crash), and `/api/auth/me` still answers 401 (so the server and tables are still alive).
+- `test_google`: Sign-in with Google, using the fake Google server of the harness (`google_claims` is the dict of claims that fake server puts in its id token; `CLIENT_ID` is the test client id).
+- `test_order`: HTTP pipelining: one TCP connection sends four requests at once (a login POST, a `GET /api/hello`, another login POST, and a `GET /api/hello` with `Connection: close`) with the panel headers.
+- `test_profile`: Name and avatar of an account, each only for its own owner. Uses two accounts (`owner`, `stranger`).
+
+[part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2eaccountspy--e2e-tests-of-panel-accounts-sign-up-mails-codes-cors-sql-injection-google-ordering-profile)
+
+### `e2e/alerts.py`
+
+- `test_alerts`: Takes the admin cookie and the hidden admin path (`path`) from `website.test_setup`; admin requests need header `X-Ansekai-Admin: <path>`.
+- `test_watchdog`: systemd gives a Unix datagram socket (`NOTIFY_SOCKET`) and a time (`WATCHDOG_USEC`) to a service; the service must send `WATCHDOG=1` to it regularly, otherwise systemd restarts it.
+- `test_telegram`: Linking a developer's Telegram to their account. Creates account `telegram.developer@example.com`, sets the bot token and chat through the admin API.
+
+[part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2ealertspy--e2e-tests-of-apihealth-alert-channels-discord-telegram-email-the-node-watchdog-and-telegram-linking)
+
+### `e2e/billing.py`
+
+- `test_billing`: The big one. Uses `billing(path, body, cookie)` (an inner helper for `/api/billing...`).
+- `test_plan_ends`: What happens when a paid plan ends (needs admin). Inner helpers: `me`, `subscribe(email, sub_id)` (makes an account, checkout, subscription, and 3 games), `locked_ids`.
+- `test_balance`: Prepaid balance ("top-up"). Defaults: `cents` 0, `stopRegionsCents` 200, `stopGameCents` 50, `amounts` `[1000, 2500, 5000]`.
+- `test_solo_balance`: A free `solo` account that tops up. Stops: `regionsCents` below 100 or `gameCents` below 50 gives `invalid_amount`; regions below game gives `regions_below_game`; (300, 100) is saved.
+- `test_revenue`: The admin revenue page. `GET /api/admin/revenue` without the admin header is 404; with it, environment `sandbox`.
+- `test_payment_attacks`: Hostile requests on money. Inner `billing(cookie, route, body, extra, content_type)`.
+- `test_billing_fixes`: Regression tests for fixed money bugs. Inner helpers: `billing(cookie, ...)`, `subscribe(cookie, sub_id, plan, status, price)`, `runs(game, count, months_back)` (SQL insert/add to `plugin_usage` for this or an earlier month), `charges(user_id)` (count of `overage_charges` whose `transaction_id` ...
+- `test_trials`: Admin switch for trials. `GET /api/admin/payments` shows `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` (read from Paddle) and live has `trial: None`.
+- `test_prices`: Admin picks the prices that are sold. Inner helpers `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
+
+[part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2ebillingpy--e2e-tests-of-plans-paid-through-a-fake-paddle-checkout-webhook-cancel-overage-charges-balance-trials-prices)
+
+### `e2e/connections.py`
+
+- `test_tls`: Proves HTTPS works on `TLS_PORT`, a blocking route (sign up) and a session work over HTTPS, `openssl s_client -groups X25519MLKEM768` agrees on the hybrid post-quantum group, and plain text HTTP sent to the TLS port gets no "Hello".
+- `test_links`: The big link test. Proves in order: Every game can open a link over HTTPS (201); over plain HTTP with a UDP module the answer is 403 `tls_required` ("keys never leave without TLS"); no key gives 401.
+- `test_link_new_address`: Proves the anti-amplification rule for UDP. If a packet of a real session arrives from a new address, that address gets at most 3 times the bytes of the packet and one probe (kind 4, 16 bytes).
+- `test_limits`: Per-module limits. Proves validation (unknown scope, empty window, bad address, more than 10 rules, non-object give 400; stranger gets 404; no session gets 401); a rule `N requests per window` blocks with 429 `rate_limited` and `Retry-After`; the block covers the module on all routes, not other ...
+- `test_exclusive_connections`: Proves SDK switches and the `exclusive` switch. Covers: new game has SDKs `web, godot, unity, unity-webgl`; only known SDK names are accepted; the header `X-Ansekai-SDK` of a turned-off SDK gets 403 `sdk_off` (any case of the name; native SDK and browsers go on); each of Unity and Unity WebGL has ...
+
+[part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2econnectionspy--tls-tcpudp-links-limits-exclusive-connections)
+
+### `e2e/content.py`
+
+- `test_content`: Inner helpers: `save(body, cookie)` posts `/api/game/content/save`; `post(route, body, cookie)` posts other content routes; `fetch(language, etag, game_key)` reads the public route with the game key and `If-None-Match`.
+- `test_content_module`: Proves content is "a module like the others": defaults (mode http, sdkAccess true, empty limits); only HTTP is allowed (websocket, webtransport, tcp, udp give 400, and `/api/link/session` for it gives 400); a rule stops a flood with 429; block and allow lists give 403 `ip_blocked`; with `sdkAccess` ...
+- `test_content_storage`: Proves content counts against cloud saves storage. The draft and each kept version bundle count in `game_storage.content_bytes` and `users.storage_bytes`; deleting a text frees its bytes; the usage route shows `storage.content`; when the account is full (set by SQL to 1 GB) a growing draft gets 403 ...
+
+[part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2econtentpy--localization-texts-and-remote-config)
+
+### `e2e/faults.py`
+
+- `test_database_outage`: PostgreSQL goes `down`: the panel and a player sign up get 503 `database_unavailable` in under 2 s; `/api/health` gives 503 listing `database` in `failing`; admins hear "Problem: PostgreSQL doesn't answer" on Discord; the server lives.
+- `test_scylla_outage`: Skipped (prints a line) without ScyllaDB. For `down` and `hang`: players still register in under 2 s (they never wait for usage and logs), admins hear the problem, health lists `scylla`, panel still works, then "Resolved" arrives.
+- `test_main_crash`: SIGKILL main during a room, restart it with `server_environment`; admins hear "started again after it stopped without a shutdown"; the room of the dead process is closed in SQL (`rooms.open = f`) and joining it gives 404 `room_not_found`; saves equal what the database had; the player joins a new ...
+- `test_silent_player`: A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on, the silent one can join again.
+- `test_start_waits_for_database`: Starts a node whose database proxy is `down`: after 3 s it is still alive (it waits); when `up` it starts.
+- `test_file_limit`: Starts node 1, lowers its descriptor limit with `prlimit` to current+40, opens up to 300 connections, then proves the server stays alive, uses under 1 s CPU in 3 s (does not spin), and answers `/api/site` again after the flood closes.
+- `test_disk_full`: Needs user namespaces: skipped when `unshare -Urm ... mount tmpfs` fails. Restarts main on a 4 MB tmpfs for storage and cache, uploads 512 KiB then 64 KiB files until refused.
+
+[part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2efaultspy--the-databases-disk-descriptors-and-processes-fail-while-the-server-runs)
+
+### `e2e/fuzz.py`
+
+- `test_network_fuzz`: Creates the output folder, runs the fuzzer, prints counts and statuses, then checks the server never stopped answering and no route answered 500.
+
+[part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2efuzzpy--random-hostile-requests)
+
+### `e2e/games.py`
+
+- `test_games`: Proves: games routes need a session; accounts start on `solo` with game limit 1; name validation (empty, over 60 chars, control chars, non-JSON content type all 400); create trims the name; solo limit gives 403 `game_limit`; unknown plan 400; plan change from another site type 400; a paid plan ...
+- `test_game_limit_race`: Eight threads create a game at once on a solo account: exactly one gets 201 and seven get 403, and only one game exists.
+- `test_modules`: Proves game detail and module settings: auth needed; someone else's game 404; bad id 404; defaults (reliable, http, chacha20_poly1305, methods off, 32-char key); stranger can't change; invalid deliveries (`smoke`; `unreliable` and `sequenced` are refused for auth because auth can't be lost or ...
+- `test_players`: Proves: method off gives 403; key required (none or wrong gives 401); non-JSON 400; bad email or short password 400; register lowercases the email and never returns the hash; `/api/players/me` needs a player token (panel cookie is no token); duplicate email 409 `email_taken`; wrong password and ...
+- `test_sdk_access`: Proves `sdkAccess` on a module: default true; must be a boolean; when false, login, register, `me` give 403 `sdk_disabled`, no link keys, but the panel still reads players; the same on UDP; sessions survive a closed module.
+
+[part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2egamespy--games-modules-players-sdk-access)
+
+### `e2e/kumi.mjs`
+
+- Node script (no test function; the whole script is one check, started by a Python suite): Node bridge to the panel's Kumi compiler. [part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2ekumimjs--node-bridge-to-the-panels-kumi-compiler)
+
+### `e2e/kumi.py`
+
+- `test_kumi`: Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and the `luau` page points at it; `SUM` compiles without problems; a plugin created from a graph keeps graph and source as saved; publish makes handler `sum`; the version has `kumi: True`; `sum(4)` returns 10 and `sum(500)` ...
+
+[part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2ekumipy--kumi-graphs-saved-published-and-run)
+
+### `e2e/latency.py`
+
+- `test_remote_latency`: Proves: a room on a node with a slow link to its home keeps its tick rate, no tick waits for a round trip, a change on the home reaches the node copy by push within a second, and no player step is lost or counted twice.
+- `test_remote_shutdown`: Proves: a node that stops cleanly sends its last changes and gives its leased player data back to the home before it exits.
+- `test_remote_crash`: Proves: when a node dies (SIGKILL) while holding player data, a write on the home does not wait long (under 4 s), takes the data back, stores the write, and the player can continue in a room on the home.
+- `test_remote_hang`: Proves: a node that stops answering (SIGSTOP, like a broken network) cannot overwrite the home's newer write when it wakes up.
+- `test_remote_move`: Proves: a player who plays in Europe, then in Asia, loses no steps; data moves node to node through the home.
+
+[part 3](../../guide/en/backend-tests/part-3.md#ansekaibackendtestse2elatencypy--rooms-on-far-nodes-with-a-slow-network-and-node-failures)
+
+### `e2e/load.py`
+
+- `test_room_load`: Proves: players can join at each stage (the only hard check is `joined > 0` for every row); the rest is a report.
+
+[part 3](../../guide/en/backend-tests/part-3.md#ansekaibackendtestse2eloadpy--room-load-test-driver)
+
+### `e2e/load_room.mjs`
+
+- Node script (no test function; the whole script is one check, started by a Python suite): one bot process for `load.py`. [part 3](../../guide/en/backend-tests/part-3.md#ansekaibackendtestse2eload_roommjs--one-bot-process-for-loadpy)
+
+### `e2e/metrics.py`
+
+- `test_metrics`: Proves, in order: 1. `GET /metrics` from this machine returns 200 with a `text/plain` content type, and contains the series names `ansekai_requests_total{class="5xx"}`, `ansekai_request_duration_seconds_bucket{le="+Inf"}`, `ansekai_db_queries_total`, `process_resident_memory_bytes`, ...
+
+[part 3](../../guide/en/backend-tests/part-3.md#ansekaibackendtestse2emetricspy--graphs-and-prometheus-metrics)
+
+### `e2e/native.py`
+
+- `test_native_sdk`: Proves: the whole client session (register, data, etc., done inside `ansekai_smoke`) works over plain HTTP, over TLS with the test certificate, over TLS with "insecure" (developer server, no check) and that an untrusted certificate is refused.
+- `test_native_rooms`: Proves: rooms work through the C API on every connection mode, with ML-KEM variant, and a UDP room over plain HTTP falls back to the websocket.
+- `test_native_sync`: Proves: synced objects through the C API: a hero walks to a wall and through it, another player draws it from snapshots, on websocket, webtransport and udp, and over UDP with 25% packet loss.
+- `test_native_links`: Proves: the data and realtime modules work through every cipher and key exchange combination the server offers, and a UDP-only module falls back to the browser mode.
+- `test_native_faults`: Proves: network failures made by a test library (`libansekai_netfault.so`, loaded with `LD_PRELOAD`) are handled.
+- `test_native_tls`: Proves: the SDK's TLS offers X25519MLKEM768 first (a post-quantum hybrid key exchange), uses X25519 where the server lacks it and TLS 1.2 on an old server; a non-trusted certificate is refused; `insecure` mode works only for a server on this machine; session tickets resume; the Ansekai server ...
+- `test_native_files`: Proves: files (storage) bytes go over HTTP even when the storage module allows only a WebSocket and the game ships no Web SDK; various roads work; docs mention the native SDK.
+- `test_native_timeline`: Proves: the C API's timeline blends room snapshots and rotates angles the short way.
+- `test_godot`: Proves: the Godot plugin in a real headless Godot works end to end. Skips (prints a message) if env `ANSEKAI_E2E_GODOT` is unset, not existing, or the plugin `bin` folder in `SDKs/godot/demo/addons/ansekai/bin` is empty; fails instead if `ANSEKAI_E2E_REQUIRE_GODOT` is set.
+- `test_unity`: Proves: the Unity package core (built with `dotnet` outside the editor) passes against the real native library and this server.
+- `test_native_siv`: Proves: the AES-GCM-SIV code in the SDK agrees with another implementation (the Python `cryptography` library's `AESGCMSIV`).
+- `test_native_reconnect`: Proves: a client's realtime subscription survives the server cutting every socket of the game.
+
+[part 3](../../guide/en/backend-tests/part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-and-unity-end-to-end-tests)
+
+### `e2e/network.py`
+
+- `test_network`: The big story test. `admin` is the admin cookie, `path` is the hidden admin path (sent in the header `X-Ansekai-Admin`).
+- `test_updates`: Proves the "update drain" works. A node that is asked to take a new release opens no new rooms, lets running rooms end, and installs when they are gone.
+- `test_peer_transports`: Proves members can call each other over TCP, QUIC or HTTP and the routes do not care.
+- `test_peer_strangers`: Proves the peer port is safe against strangers. Opens 300 plain TCP connections without a hello; no more than 256 may stay open (`held <= 256`); a connection that sends HTTP garbage is closed at once; members still reach each other; all silent connections are closed after a few seconds.
+- `test_room_network`: The longest test: a game of the main runs rooms on a node of another region. Helpers: `player`, `panel`, `client`, `listing`, `read`, `wait_for`, `say` (send one WebSocket message and wait for its reply, buffering events), `event` (wait for a named event), `outside`, `steps`, `graphs`, `flag`, ...
+- `test_homes`: Returns `{"local": id, "remote": id}`. Gives the admin plan `live`.
+- `test_quotas`: Proves the cloud-save quota counts across servers. Each server writes its own row in ScyllaDB table `account_usage` (account, node, storage_bytes).
+- `test_member_keys`: Proves each member has its own signing key and a broken-into member cannot speak for another.
+- `test_gossip_attacks`: Proves gossip cannot be forged even with the shared key. Made-up members (`http://evil.test`, a forged certificate with a fake signature) are ignored; one member cannot call another dead (stays `alive`); two invented names are not two accusers (node stays `alive` over 2 seconds of polling); a ping ...
+- `test_delete_games`: Proves deleting a game. Helpers `create` (makes a game and turns email/password on), `wait_until`, `delete`.
+- `test_holds`: Proves admin holds (suspend, ban) on accounts. Returns the node (it may restart).
+- `test_releases`: Proves the release download routes for nodes. `/api/network/release` needs the network key in `X-Ansekai-Network-Key` (403 without or with wrong, 404 when no release).
+- `test_rollouts`: Proves the automatic rollout of a signed release across nodes. Helpers `rollout`, `change`, `wait_for`, `sign(sequence)` (writes a fake `latest.json`), `member`, `answer` (writes `take-state.json` as if the root update unit answered).
+
+[part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts)
+
+### `e2e/oauth.py`
+
+- `test_oauth`: Claims, in order: Metadata: `/.well-known/oauth-authorization-server` has `issuer`, `token_endpoint`, `code_challenge_methods_supported == ["S256"]`; `/.well-known/oauth-protected-resource/mcp` names resource `PUBLIC/mcp`.
+- `test_mcp`: Claims: without a token `/mcp` gives 401 and `WWW-Authenticate` points to the resource metadata; a dead token gives `error="invalid_token"`; `GET /mcp` gives 405.
+
+[part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2eoauthpy--oauth-21-and-the-mcp-server)
+
+### `e2e/operations.py`
+
+- `test_operations`: Claims: the page is admin only (404 without the admin path). The AWS costs came once at start (`configured`, no `problem`); the request had no filter and grouped by REGION; this month total 2.0 with both regions.
+
+[part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2eoperationspy--the-admin-operations-page-with-a-fake-outside-world)
+
+### `e2e/players.py`
+
+- `test_tokens`: Proves the three token types and the life setting. Settings start `opaque`, `days` 30, public key length 64 hex, and the panel detail never contains "secret" or "private".
+- `test_guests`: Proves guest accounts. Guests are off by default (403 `method_disabled`); the panel sees `authMethods` with `emailPassword`, `guest`, `guestDays`, `google`, `googleClients`.
+- `test_google_players`: Proves Google sign in. The test makes its own fake Google ID tokens with `google_id_token(claims, kid, signer, alg)` and keys from `google_key`; the server fetches Google keys from a fake (`google_key_fetches` counts fetches).
+- `test_guest_cleanup`: Proves the idle-guest sweep. Helpers `new_guest`, `players_left`, `age(player_id, days)` (rewrites `created_at`, `last_seen_at`, `last_sign_in_at` in the database), `idle(days)` (`GET /api/game/idle-guests`), `cleanup(days)` (`POST /api/game/guest-cleanup`).
+- `test_player_list`: Proves `GET /api/game/players`. Needs a session (401), own game only (404), bad id 404, `page=0` and `page=abc` give 400, search over 254 characters gives 400.
+- `test_player_actions`: Proves the panel actions `delete`, `reset-sessions`, `reset-password` under `/api/game/player/`.
+- `test_player_data`: Proves Player Data (`/api/data/get|set|increment|list|delete`), the per-player key-value saves.
+
+[part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2eplayerspy--tokens-guests-google-guest-cleanup-player-list-and-actions-player-data)
+
+### `e2e/realtime.py`
+
+- `test_realtime`: Proves the whole Realtime module, in one long scenario. Called from `__main__.py` as `Step(realtime, realtime.test_realtime)`.
+
+[part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2erealtimepy--the-realtime-database-and-the-changes-it-pushes)
+
+### `e2e/rooms.py`
+
+- `test_rooms`: The biggest test in this part. Called by `Step(rooms, rooms.test_rooms)`.
+- `test_room_fairness`: Proves that one game flooding its rooms does not stop the rooms of another game.
+- `test_fps_example`: Loads the FPS example from `SDKs/web/examples/fps` (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), publishes the arena as a room template (tick 32, max 12 players, `playersOpen`) and the profile as a plugin, sets Player Data rules (`kills`, `deaths`, `wins` are `server` ...
+- `test_cubes_example`: Same idea for Cube Party, the Godot demo room (`SDKs/godot/demo/cubes.luau` and `cubes.kumi.json`): a template with tick 16, max 16, `emptyClose` 60, `playersOpen`.
+- `test_webtransport`: Tests rooms and modules over WebTransport (QUIC/HTTP3 in a browser) using the `aioquic` Python library; skipped if it is not installed.
+
+[part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2eroomspy--rooms-templates-matching-lag-compensation-state-formats-webtransport)
+
+### `e2e/sdk_cubes.mjs`
+
+- Node script (no test function; the whole script is one check, started by a Python suite): two Web SDK players play Cube Party. [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2esdk_cubesmjs--two-web-sdk-players-play-cube-party)
+
+### `e2e/sdk_files.mjs`
+
+- Node script (no test function; the whole script is one check, started by a Python suite): Web SDK file transfer on the storage road. [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2esdk_filesmjs--web-sdk-file-transfer-on-the-storage-road)
+
+### `e2e/sdk_fps.mjs`
+
+- Node script (no test function; the whole script is one check, started by a Python suite): two players play the FPS example. [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2esdk_fpsmjs--two-players-play-the-fps-example)
+
+### `e2e/sdk_room.mjs`
+
+- Node script (no test function; the whole script is one check, started by a Python suite): the Web SDK inside a room, prints what it saw. [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2esdk_roommjs--the-web-sdk-inside-a-room-prints-what-it-saw)
+
+### `e2e/sdk_sync.mjs`
+
+- Node script (no test function; the whole script is one check, started by a Python suite): synced objects of the Web SDK. [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2esdk_syncmjs--synced-objects-of-the-web-sdk)
+
+### `e2e/security.py`
+
+- `test_second_factor`: Proves the admin's second step (TOTP plus recovery codes). Inner `admin_call(route, body)` calls `/api/admin/second-factor<route>` with the `X-Ansekai-Admin: <path>` header.
+- `test_account_steps`: For a normal account with an authenticator secret (set directly with `main_sql` on `users.totp_secret`): a password reset through `/api/auth/forgot` and `/api/auth/reset` returns a second-factor ticket and no session; the TOTP code finishes it.
+- `test_email_move_ends_sessions`: A second session of the account must stop working (401) after the email moves, while the session that did the move continues.
+- `test_hash_fairness`: Password hashing is expensive, so there is a pool for it. 96 threads flood `/api/players/login` with the key of a game `Flooded`.
+- `test_local_needs_secret`: The "local" flag of `/api/site` is true only for a connection with the right frontend secret.
+- `test_protocol_limits`: Uses `aioquic` (and imports `asyncio`, `ssl` inside). Local `Client` class records a `ConnectionTerminated`.
+- `test_site_limits`: The panel names its visitor with `X-Ansekai-Client`. From one address, about thirty sign-in tries a minute are allowed (the 31st is 429; the first 25 are not); then `Retry-After` is above 60.
+- `test_account_limits`: Ten wrong passwords from one address for one account are 401, the eleventh is 429 with `too_many_logins` and `Retry-After` over 600.
+- `test_foreign_origin`: A cookie request carrying `Origin: https://sg-1.public.test` or `Origin: null` to `/api/account/name` gives 403.
+- `test_slow_clients`: A silent socket and a half-written request to `PORT` are closed by the server (checked with a 50 s timeout); a normal request still works.
+- `test_slow_body`: A head of 20 KB on `/mcp` gets 431. A head near its limit (15000 filler) followed by a 600,000 byte body sent 20 bytes at a time still arrives whole and gets a 4xx answer that is not 431 (the plugins save route).
+- `test_unread_answers`: 3000 pipelined `GET /api/site` requests are sent with no answer read. Other clients must still get `/api/hello` 200, and the flooding connection must be closed by the server within 6 s (when its unread answers pass the per-connection limit).
+- `test_code_race`: 40 wrong reset codes of one ticket are sent at the same moment (a `threading.Barrier`).
+- `test_reset_spam`: Six reset requests for one address are 202 each; the owner still gets a `sign_in_code` on login (202) and can sign in.
+- `test_known_device`: A sign in sets an `ansekai_device` cookie with `HttpOnly`. After fifty wrong passwords from five addresses, a browser without the cookie gets 429, the one with the cookie gets 202 (code step).
+
+[part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2esecuritypy--second-factor-rate-limits-and-slow-client-defences)
+
+### `e2e/server_code.py`
+
+- `test_plugins`: The biggest test. Called by `PLAN` as `Step(server_code, server_code.test_plugins)` after the billing tests.
+- `test_loops`: Proves loops: Luau scripts with `ansekai.start`, `ansekai.tick(ctx, seconds)` and `ansekai.stop`, started by the owner and run by the server at a tick rate (1 to 60 per second, limited by plan).
+- `test_physics`: Proves the physics API inside Luau: `ansekai.physics.world` (Jolt, 3D) and `ansekai.physics2d.world` (Box2D, 2D).
+- `test_hostile_arguments`: Proves that a game, even on a free plan, cannot crash the server by passing nasty arguments to host functions.
+- `test_plugin_settings`: Proves per-plugin module settings: a plugin normally follows the settings of the `plugins` module, but can get its own settings under module key `plugin:<pluginId>`.
+- `test_deploy_keys`: Proves deploy keys: secret keys (prefix `ansekai_dk_`) a game owner makes for tools such as the CLI or CI, tied to one game, with scopes `read`, `write`, `publish`, `delete`.
+- `test_cli`: Proves the command line tool `SDKs/cli/bin/ansekai.mjs` (run with `node`) against this server.
+
+[part 6](../../guide/en/backend-tests/part-6.md#ansekaibackendtestse2eserver_codepy--tests-for-plugins-loops-physics-hostile-code-plugin-settings-deploy-keys-and-the-cli)
+
+### `e2e/storage.py`
+
+- `test_storage`: Proves the files module over HTTP and the panel. Called by `PLAN` after `test_exclusive_connections`.
+- `test_file_tunnels`: Proves that file bytes can travel on a WebSocket of their own (`/api/socket/file`) and on a WebTransport stream, with the same checks as HTTP.
+- `test_cache`: Proves the cache module: a key/value store per player (and per game with `shared`), with a memory tier and a disk tier.
+
+[part 6](../../guide/en/backend-tests/part-6.md#ansekaibackendtestse2estoragepy--tests-for-files-storage-module-and-cache)
+
+### `e2e/soak.py`
+
+- `test_soak`: The test (named only). It reads the environment, builds `Soak`, runs for `seconds` at `rate` using `server_process["pid"]` (from `harness`; the pid of the running server), prints the totals, the failures sorted by count, and the status counts per action.
+
+[part 6](../../guide/en/backend-tests/part-6.md#ansekaibackendtestse2esoakpy--hours-of-steady-mixed-traffic-with-leak-watching)
+
+### `e2e/stress.py`
+
+- `test_http_stress`: Named-only test. Makes an owner and a game, enables `email_password`, registers 64 players (`stress0..63@example.com`) and keeps their tokens.
+
+[part 6](../../guide/en/backend-tests/part-6.md#ansekaibackendtestse2estresspy--64-clients-on-kept-connections-no-request-may-hang)
+
+### `e2e/sync.py`
+
+- `test_sync`: Proves the main sync path with players Alice, Bob and Carol: Only player authority is accepted at first (`invalid_authority` for `"server"`); a bad shape gives `invalid_object`.
+- `test_world_objects`: Proves server-owned objects: A mesh object is refused at upload ("can't move"); two objects with one key are refused ("key a is the key of another object").
+- `test_interest`: Proves interest radius (`interestRadius`): a template that only sends what is near a player.
+- `test_sync_calls`: Proves the room code can read synced objects: `ansekai.room.sync.objects(player)`, `.objects()` (all), `.position(player)` (returns nil for nobody or a player with nothing), `first.prefab`, `first.owner`, `first.rotation.y` (read in radians; a quarter turn gives pi/2).
+- `test_web_sync`: Runs the Web SDK in Node through `e2e/sdk_sync.mjs`. Skipped (prints a line) if `node` or the built `SDKs/web/dist/index.js` is missing.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2esyncpy--tests-of-synced-objects-moves-cheating-server-owned-objects-interest-sdk)
+
+### `e2e/usage.py`
+
+- `test_usage`: Proves the accounting of what games use: Usage of a game needs the owner (404 for a stranger, 401 for no account).
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2eusagepy--usage-numbers-and-the-storage-wall)
+
+### `e2e/website.py`
+
+- `test_setup`: Proves the first-run setup: A fresh server answers `/api/site` with `setup: false, local: true` locally; a remote visitor only learns `{"setup": false, "local": false, "public": false}`; even game API is 404 for strangers; a local connection without the frontend secret counts as a stranger.
+- `test_site`: The biggest website test. Proves: Settings: the site closes (`public: False`), and later opens.
+- `test_docs`: Proves the docs system: The first public docs set (introduction, getting-started, ai-assistants, how-it-works, plus rooms, player-data, errors); pages for server runners (admin-side, writing-docs, installing, configuration, cluster) are drafts that only the admin lists.
+- `test_status`: Proves the status page and incidents: `/api/site/status` shows 90 days and `operational`.
+- `test_pre_registration`: Proves the waiting list for sign ups: Off by default; setting must be boolean; a left-out setting stays.
+- `test_numbers`: Proves the landing numbers strip (`/api/site/numbers`): the main counts every minute (a second in tests); `games` equals the count of ready non-deleted games, `matches` is an int, `uptime` is in (0,1]; a connected client raises `online` and leaving lowers it; a room inserted into `rooms` counts as ...
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2ewebsitepy--the-site-setup-admin-side-docs-status-pre-registration-numbers)
+
+### `e2e/worlds.py`
+
+- `test_worlds`: Proves the world storage and upload: Empty list at start; limit `worlds` is 20; only the owner sees them.
+- `test_room_worlds`: Proves templates and worlds together: A template whose room code reads `ansekai.room.world` (nil without a world; with one, raycast down gives floor 0, a capsule cast to the wall gives x 4.5, a free path gives nil) and closes the room with the result.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2eworldspy--world-files-uploads-versions-and-rooms-with-worlds)
+
+### `fuzz/http_request_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Copies the input into a `std::string` of exactly its size (so a read past the end is caught).
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzhttp_request_fuzzcpp--fuzzes-the-http-request-parser)
+
+### `fuzz/luau_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Ignores inputs over 4096 bytes. Treats the bytes as Luau code and runs it through `fuzz::run_loop` twice-in-one: once at the top level and once inside `ansekai.tick(function(ctx, seconds) ... end)`, for 3 ticks of 1/60 s.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzluau_fuzzcpp--fuzzes-the-luau-sandbox-with-any-code)
+
+### `fuzz/physics_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Generates up to 64 calls, each wrapped in `try(function() ... end)` (a `pcall`, so an error is just the API's answer and the next call goes on).
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzphysics_fuzzcpp--fuzzes-the-physics-api-of-game-code)
+
+### `fuzz/websocket_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Copies the input; loops calling `ansekai::http::read_frame` until it is not `FrameStatus::Done`.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzwebsocket_fuzzcpp--fuzzes-the-websocket-frame-reader)
+
+### `fuzz/wire_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Runs `wire::Reader::skip` and `wire::Reader::json` on the same bytes. Promises: if reading works then skipping works; both end at the same offset and the skipped view equals the first bytes.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzwire_fuzzcpp--fuzzes-the-room-binary-format-reader-and-writer)
+
+### `fuzz/world_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Calls `ansekai::worlds::parse`. A refusal must carry a non-empty message.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzworld_fuzzcpp--fuzzes-the-world-file-reader)
+
+### `http_test.cpp`
+
+- `parses_a_whole_request`: Proves a complete GET request parses to `ParseStatus::Done` and `consumed` equals the full length.
+- `reads_the_body`: A POST with `Content-Length: 5` followed by `helloGET`. Proves the body is exactly `hello` and `consumed` is the total minus the 3 extra bytes (`GET`).
+- `waits_for_more_bytes`: Proves a cut request line (`GET / HT`) and a body that is shorter than its `Content-Length` give `Incomplete`, not an error.
+- `refuses_bad_requests`: Proves these are `Invalid`: no HTTP version (`NOT HTTP`), a path that does not start with `/`, a header line without a colon, a non-number `Content-Length`.
+- `refuses_big_requests`: Proves size limits. Data longer than `ansekai::http::kMaxRequestSize` (16 KiB) with no end of head gives `TooLarge`.
+- `reads_connection_close`: Proves `Connection: Close` (capital C, any case) makes `keep_alive()` false.
+- `router_finds_handlers_and_errors`: Builds a `Router` with `/ok` (returns body `fine`) and `/bad` (throws `std::runtime_error`).
+- `writes_the_head`: Proves `response_head(response, true)` for a default response with body `abc` starts with `HTTP/1.1 200 OK`, has `Content-Length: 3`, has `Connection: keep-alive`, and ends with a blank line (`\r\n\r\n`).
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-and-response-head)
+
+### `limits_test.cpp`
+
+- `networks_match`: Proves `network_contains` for IPv4 (`/8`, `/25`, exact address with no prefix, `/0` matches everything), IPv6 (`/32`), IPv4-mapped IPv6 (`::ffff:1.2.3.9` matches an IPv4 network), and negatives: an IPv6 address never matches an IPv4 network, and garbage text (`not an ip`) is false and does not ...
+- `bad_policies_are_refused`: Local lambda `rule(scope, window, max, block)` builds a JSON policy with one rule.
+- `block_time_is_kept`: Policy: same-IP scope, window 10 s, max 3, block 60 s. Three requests at second 100 pass (`status == 0`).
+- `scopes_count_differently`: Proves `Scope::SameIp` counts per address (two IPs each get their own count) and `Scope::AnyIp` counts all addresses together (the second IP is refused after the first used the only slot).
+- `games_do_not_share_counts`: The first argument of `check` is a game key. Proves two games with the same IP and same policy have separate counts.
+- `the_window_slides`: Policy: 10 s window, max 4. Four requests at 109.0 pass.
+- `lists_win_over_rules`: With an allow list `10.0.0.0/8`, an address inside passes and one outside gets 403 with code `ip_blocked`.
+- `a_flood_keeps_blocks`: The big memory-safety test. The limiter keeps tables of IPs; millions of new addresses would fill memory, so it throws old entries away, oldest-unseen first.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-and-ip-rules)
+
+### `realtime_test.cpp`
+
+- `test_paths`: Proves `valid_path`: accepts `config/version` and `a.b:c-d_e/1` (letters, digits, `. : - _ /`).
+- `test_rules`: Parses JSON rules with a `defaultAccess` and a `paths` map. Proves `access_of(path)`: unlisted path gets the default (`Players`); a rule applies to its path and everything below it (`a` rules `a/z`, and `a/b` rules `a/b/c`, the longest match wins so `a/b` is `Server` even though `a` is `Public`); a ...
+- `test_frames`: Proves the WebSocket code: `socket_accept_key` returns the right answer for the example in RFC 6455 (`dGhlIHNhbXBsZSBub25jZQ==` gives `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`).
+- `test_hub`: Single-thread Hub test. `hub.channel(game, callback)` returns a channel; the callback gets the text and a bool.
+- `test_hub_threads`: Four threads each make 2000 rounds of: create a channel, subscribe to `a`, publish to `a/b`.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsrealtime_testcpp--realtime-paths-access-rules-websocket-frames-hub)
+
+### `rooms_test.cpp`
+
+- `values_round_trip`: Proves the binary format: A JSON object with text (`Ömer`), ints, a float, an array with a negative and a big number, a bool and null round-trips through `Writer` and `to_json` exactly, and the bytes are shorter than `value.dump()`.
+- `reliable_players_get_only_changes`: Room with a reliable viewer (TCP-like). `replica.set(key, bytes)` stages changes; `flush()` commits them; `delta(viewer, time, binary)` makes the packet for that viewer.
+- `unreliable_players_resend_until_acked`: Viewer with `reliable = false` (UDP-like, packets may be lost). The first packet is "lost".
+- `history_looks_back`: `History(4)` keeps 4 frames (the argument is the frame count; the test shows the oldest kept is 1.25 after frames 0 to 2.25 at 0.25 s).
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsrooms_testcpp--wire-format-room-state-replica-hit-check-history)
+
+### `thread_pool_test.cpp`
+
+- `lanes_take_turns`: Pool with 1 thread and a queue of 16. The only thread is held busy by a first `flood` job that waits on a gate (a `shared_future`), after signalling that it started.
+- `lane_limit`: Pool `(1, 8, 2)`: 1 thread, queue 8, at most 2 waiting jobs per lane. With the thread held, `flood` can queue 2 jobs and the third `submit` returns false; `quiet` and a lane-less job still fit.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendteststhread_pool_testcpp--fair-thread-pool-with-lanes)
+
+### `tokens_test.cpp`
+
+- `every_type_expires_on_time`: For each token type: valid at time 1999, `Expired` at exactly 2000 and at 9999. So expiry time itself is already expired.
+- `zero_never_ends`: Claims with expiry 0: valid even at time 4,000,000,000 for each type. Checking for a different game id gives `Invalid`.
+- `other_games_and_changed_tokens_fail`: For each type: wrong game id gives `Invalid`; keys from another `make_token_keys()` give `Invalid`; changing any single character at every 7th position never gives `Valid`.
+- `a_forged_old_token_is_invalid`: A token signed by other keys with time 9999 (past expiry) must be `Invalid`, not `Expired`.
+- `no_algorithm_tricks`: Takes an EdDSA token and swaps its header for `{"alg":"none","typ":"JWT"}` (base64): `Invalid`.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendteststokens_testcpp--player-tokens-jwt-and-paseto)
+

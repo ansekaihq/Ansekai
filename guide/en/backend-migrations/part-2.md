@@ -1,0 +1,219 @@
+# backend-migrations — part 2: migrations 128 to 164 (Content, member keys, billing fixes, worlds and sync)
+
+## What this part is
+
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 164, in number order.
+
+Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
+
+Some words used below. A "main" is the central server of a cluster, a "member" or "node" is any server in the cluster (gossip is how members tell each other who is alive). A "room" is one running match of a game, a "room template" is the saved setup rooms are made from. A "world" is the still collision of a level (floors, walls) that a room uses to check moves. "Synced objects" (AnsekaiSync) are objects a player moves that every client in the room sees the same. "Kura" is the object store, "Kumi" is the visual scripting that compiles to Luau, "Paddle" is the payment provider.
+
+## How it works from start to finish
+
+The runner is in `Ansekai/backend/src/db/migrations.cpp`. On start it creates `schema_migrations` if missing, lists the `.sql` files, sorts them by name, and for each file not yet in `schema_migrations` it runs `BEGIN`, executes the file, inserts the name, and commits. So one file is one transaction and runs once (I read the grep of this file only; details of the rollback path are unclear from this part).
+
+```
+start -> list *.sql -> sort by name -> skip names already in schema_migrations
+      -> BEGIN -> run file -> INSERT name -> COMMIT
+```
+
+Because the sort is by file name, the number prefix decides the order (three digits, so 128 comes before 129).
+
+## Files
+
+### `128_content.sql` — tables for Content (texts in many languages and remote config)
+
+Creates the draft, the versions and the ready answers of the Content module. The panel edits a draft; a publish freezes it into a version that never changes; the game reads the live version.
+
+#### Tables
+- `content_settings`: one row per game (`game_id`, cascade delete). Holds `languages` (default `{en}`), `default_language`, `live_version` (0 while nothing was published) and `changed` (draft edited since the last publish).
+- `content_texts`: one text of the draft, key `(game_id, key)`, `"values"` JSONB like `{"en":"Play","tr":"Oyna"}`.
+- `content_config`: one remote config value, `type` checked to `bool`, `int`, `float`, `string`, `json`, and `value` JSONB.
+- `content_versions`: what a publish froze: `default_language`, counts `texts` and `config` (for the panel list). A rollback makes an older one live again.
+- `content_bundles`: the answer a game gets for one language of one version, built once at publish: `body`, `etag`. Key `(game_id, version, language)`, foreign key to `content_versions` with cascade. A text missing in a language already holds the default language's text.
+
+Code that uses them: `Ansekai/backend/src/content/content.cpp`.
+
+### `129_content_docs.sql` — the Content docs page
+
+Inserts the `content` page (section Modules, position 160) with `ON CONFLICT (slug) DO NOTHING`, so an existing page is not overwritten. It explains the panel, language fallback, SDK examples (Web, Godot, Unity, C), ETag/304 starts, the HTTP route `GET /api/content?language=` with header `X-Ansekai-Key`, and the MCP tools. It also adds a row for `read_content, save_content, publish_content` into the `ai-assistants` page table.
+
+### `130_seo_description.sql` — new link-preview description
+
+Updates `site_settings.content` (the landing editor's JSON) for `en` and `tr`: sets `seo.description` to a new text, only where no description exists (`IS NULL`). The old default described only one browser SDK.
+
+### `131_content_last_version.sql` — never reuse a deleted version number
+
+Adds `content_settings.last_version` (default 0), fills it from the larger of `live_version` and the highest existing version, and adds one sentence to the `content` docs page: a version that is not live can be deleted and its number is never used again.
+
+### `132_content_everywhere_docs.sql` — Content in the module lists and SDK pages
+
+Only docs. Adds Content to the module lists of `introduction` and `how-it-works`, the word "content" to `sdks`, the `no_content` error to `errors`, a Content section to `web-sdk`, `godot-sdk`, `unity-sdk` and `native-sdk` (before Rooms / Realtime Database / Files headings), and rewrites parts of the `content` page about the new panel (language chips, side by side table, "Only missing", starter config values, "Show all" versions).
+
+### `133_content_module_docs.sql` — Content is HTTP only
+
+Only docs. `connections` and `limits-and-access` mention Content. The `content` page gets "Why HTTP" (the ETag and 304 cache is part of HTTP), "Settings" (tabs Connection, Security, Rate limit, Access) and "What is public" (the game key ships inside the game, so everything is public).
+
+### `134_seo_description_saved.sql` — fix old saved default description
+
+The landing editor saved every field, so the old default description stayed as if the admin wrote it, and 130 skipped it. This updates `en` and `tr` descriptions only when they equal the old default word for word. A description the admin wrote stays.
+
+### `135_member_keys.sql` — every member signs with its own key
+
+Adds `site_settings.member_private` and `member_public` (text, default empty) and `network_members.member_key` (text). The main signs the public half into a member's certificate. Reason: one broken-into member can no longer speak for another; the gossip key only keeps strangers out. All use `IF NOT EXISTS`. Used by `Ansekai/backend/src/network/` (peers, gossip, network).
+
+### `136_member_keys_docs.sql` — cluster page about member keys
+
+Only docs, on the `cluster` page: certificate wording, signed gossip, per-member keys, rotation gives new gossip and network keys, protocol format 2 (used once the certificate carries the key; older members speak 1 until updated).
+
+### `137_forget_member_docs.sql` — forgetting a member
+
+Docs: the admin can forget a member whose disk is gone; its name stays free so a fresh install can join under it.
+
+### `138_room_home_docs.sql` — rooms on other servers
+
+Docs: a member may open a room on another server only for a game it is the home of (home = the server a game lives on); the server asks the main.
+
+### `139_billing_fixes.sql` — plan history and an "unsure" charge status
+
+- Creates `plan_history (user_id, plan, since)` with index `plan_history_user`. Use above a plan is charged against the plan of its month, not the current plan.
+- Backfills one row per user that has none, from `users.created_at`.
+- `keep_plan_history()` trigger function plus trigger `users_plan_history` (after insert or update of `plan` on `users`): writes a row on insert or when the plan really changed. Every way a plan changes goes through it. It is dropped and recreated, so it is safe to re-run.
+- `overage_charges`: the status check now allows `waiting`, `charged`, `failed`, `uncollectible`, `unsure`, and a new column `sent_at`. Why: Paddle has no idempotency keys, so a charge whose answer never came is not sent again until Paddle's transactions show it did not happen. Code: `Ansekai/backend/src/billing/billing.cpp`.
+
+### `140_trials.sql` — free trial switches
+
+Adds `site_settings.trials` JSONB default `{}`. The admin turns the trial of each paid plan on or off; a plan not named keeps the trial its Paddle price has.
+
+### `141_prices.sql` — Paddle prices per environment
+
+Adds `site_settings.prices` JSONB default `{}`, shape `{"sandbox": {"sell": [...], "old": [...]}}`. An environment without entries sells the prices of the env file. Old ones are not sold, but a subscription on one keeps its plan.
+
+### `142_google_link_docs.sql` — Google sign in and password registrations
+
+Docs on `authentication`: a registration never proved its email, so once Google signs in the same email, the player signs in with Google and the password of the registration is lost.
+
+### `143_content_storage.sql` — Content counts in storage
+
+Why: 5000 texts in 50 languages and 50 versions of 2 MB bundles could put gigabytes in PostgreSQL that no plan paid for.
+- `game_storage.content_bytes` column.
+- `add_content_storage(game, change)`: finds the game owner; if the game is gone or change is 0 it returns; otherwise adds to `game_storage.content_bytes` (upsert) and to `users.storage_bytes`.
+- `count_content_texts()`, `count_content_config()`, `count_content_bundles()`: trigger functions that compute added minus removed octets (key plus value, or the bundle body) for insert, update or delete, and call `add_content_storage`.
+- Three `AFTER INSERT OR UPDATE OR DELETE` row triggers `content_texts_storage`, `content_config_storage`, `content_bundles_storage` (dropped first, so re-runnable).
+- `leave_storage()` is replaced: when a game goes, the owner loses `data_bytes + realtime_bytes + content_bytes` of storage and its `file_bytes`.
+- Backfill: computes the current content bytes of every game and then recomputes every user's `storage_bytes`.
+
+### `144_login_devices.sql` — known browsers
+
+Creates `login_devices (token_hash PK, user_id, created_at)` with an index on `(user_id, created_at)`. Fifty wrong passwords from strangers make an account wait, but the owner's own browser (known by a cookie) goes on. The cookie only lets a sign-in try; password and code are still asked. Code: `Ansekai/backend/src/auth/routes.cpp`.
+
+### `145_physics_limits_docs.sql` — physics page limits
+
+Docs on `physics`: a 2D world has 65536 divided by `maxBodies` sensors (at least 4); vectors and options are read as plain tables, no `__index` runs.
+
+### `146_room_ended_heard.sql` — hear a room's end once
+
+Adds `rooms.ended_heard` BOOLEAN default false. The member that ran a room on another server repeated its end and each time its use was billed to the game. The flag makes the end count once. Code: `Ansekai/backend/src/rooms/`.
+
+### `147_signed_link_docs.sql` — signed links follow the game
+
+Docs on `files`: a signed link still obeys a stopped game, the overage limit, and addresses and rates set for files.
+
+### `148_link_bytes_docs.sql` — what ends signed links
+
+Docs on `files`: deleting the file, new bytes, another access, or a new token secret ends every earlier link.
+
+### `149_hardening_docs.sql` — three small docs limits
+
+Docs: `rooms` (a step sends at most 1000 messages and 4 MB, a broadcast counts once per player), `physics` (`moveTo` seconds between 1/240 and 3600), `native-sdk` (`insecure_tls` only skips the check for localhost and 127.x).
+
+### `150_worlds.sql` — worlds tables
+
+- `worlds`: id, `game_id`, `name`, `engine` (checked: `panel`, `unity`, `godot`), `version` (newest, 0 before the first), timestamps, unique `(game_id, name)`. One from an engine is locked; a new export is a new version.
+- `world_versions`: key `(world_id, version)`, `hash`, `size`, `bodies`, `triangles`, `source` JSONB. A version is one file in Kura at `worlds/<game>/<hash>`; equal bytes share it. Index `world_versions_hash`.
+- `world_file_gone()` plus trigger `world_versions_gone` (after delete): if no other version of that game uses the hash, it inserts the object path into `storage_trash` (or resets `due_at` to now). The trash sweep then removes it from Kura. Code: `Ansekai/backend/src/worlds/`.
+
+### `151_room_worlds.sql` — templates name a world
+
+Adds `room_templates.world_id` (FK to `worlds`, `ON DELETE SET NULL`) and, on `room_template_versions`, `world_id`, `world_version`, `world_hash`, plus a partial index on `(world_id, world_version)`. Publishing keeps the version the world has then, so a running room never changes level.
+
+### `152_kick_suspicion.sql` — kick threshold
+
+Adds `room_templates.kick_suspicion` REAL, NULL or strictly between 0 and 1. NULL means nobody is kicked.
+
+### `153_worlds_docs.sql` — Worlds and Synced objects pages
+
+Inserts two pages in section "Server code": `worlds` (position 252: Unity and Godot export, panel, templates, room code, your own exporter, limits) and `sync` (position 254: Unity, Godot, as calls, what the room checks, cheats, lag, limits). Then updates `physics` (`world:castShape`), `rooms` (World row, `cheat` handler, `ansekai.room.world`), `unity-sdk`, `godot-sdk` and `native-sdk` (sync section with `ansekai_sync_*` calls).
+
+### `154_unity_sdk_1_3_0.sql` — Unity install tag
+
+Replaces `#upm/v1.1.0` with `#upm/v1.3.0` on `unity-sdk`.
+
+### `155_world_objects_docs.sql` — moving objects of the world
+
+Docs: objects that move (`world:object(key)` and its calls), the `objects` list in the exporter JSON (key 1 to 64 letters, digits, `-`, `_`; `motion` dynamic or kinematic; `mass`), "Objects of the server" on `sync`, limits (objects of the world count toward 8 per player and 256 per room; 30 m/s when held), and the native event wording.
+
+### `156_cheat_logs.sql` — cheat reports table
+
+Creates `cheat_logs (id BIGSERIAL, game_id, template_name, failed, message, created_at)` and index `(game_id, id DESC)`. Used on servers without ScyllaDB, like their log lines; the panel lists them. Code: `Ansekai/backend/src/logs/logs.cpp`.
+
+### `157_interest_radius.sql` — interest radius
+
+Adds `room_templates.interest_radius` REAL, NULL or between 1 and 10000 meters. NULL sends every object to everyone.
+
+### `158_sync_part3_docs.sql` — sync in Web and WebGL, interest, cheats
+
+Docs: Web row in the sync call table, Web events, cheat list in the Rooms tab, an "Interest" section, a "Synced objects" section in `web-sdk`.
+
+### `159_world_editor_docs.sql` — world editor
+
+Docs on `worlds`: the panel editor (add shapes, gizmo).
+
+### `160_room_sync_docs.sql` — read synced positions in room code
+
+Docs on `sync`: `ansekai.room.sync.position(player)` (Kumi: "Synced position") with a pickup example.
+
+### `161_cube_party_docs.sql` — Cube Party demo
+
+Docs on `godot-sdk`: the demo's cubes are synced bodies.
+
+### `162_unity_sdk_1_4_0.sql` — Unity install tag
+
+Replaces `#upm/v1.3.0` with `#upm/v1.4.0`. Must come after 154.
+
+### `163_sync_holding_docs.sql` — audit of the sync
+
+Docs: a held ball still falls (new report kind `float`, suspicion 0.25), kinematic wall delay uses the lowest round trip (300 ms at most) plus 200 ms, deploy key cheats route omits emails, `setPosition` lets a holder go first.
+
+### `164_email_checks_docs.sql` — email check rate and ball glue
+
+Docs: `email_taken` is rate limited to 100 per hour per address in a game; a held object that keeps pushing into its holder is taken back.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `content_settings.default_language` | `en` | Default language of a game |
+| `content_config.type` | bool, int, float, string, json | Allowed types |
+| overage status | waiting, charged, failed, uncollectible, unsure | Charge states |
+| `worlds.engine` | panel, unity, godot | Where a world came from |
+| `kick_suspicion` | 0 < x < 1 or NULL | Kick threshold |
+| `interest_radius` | 1 to 10000 or NULL | Meters |
+| Content limits (docs) | 5000 texts of 4 KB, 500 configs of 16 KB, 2 MB per language, last 50 versions | From the `content` page text, enforced in code (unclear: not checked here) |
+
+## Things that bite
+
+- Never edit a migration that already ran (project rule): add the next number.
+- Docs migrations match exact old text; if a page was edited in the admin, the replace silently does nothing.
+- 129 uses `ON CONFLICT (slug) DO NOTHING`, so a later text change must be a new migration.
+- 143 replaces `leave_storage()`; any later change to it must copy the whole function.
+- 139's trigger is the only place plan history is written; do not insert by hand.
+- 134 only touches descriptions equal to the old default.
+- 154 and 162 depend on the docs text containing the tag.
+
+## How to change it
+
+1. Add a table or column: create the next file, e.g. `165_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
+3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
+4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).

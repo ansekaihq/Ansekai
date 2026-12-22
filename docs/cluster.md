@@ -199,7 +199,6 @@ Match rooms will run close to the players in any region and keep nothing:
 - **Replays don't count.** Packets carry their time and are dropped after 60 seconds, a packet that comes twice is dropped at once.
 - **The admin can take a member out.** Its name is never admitted again, everyone else gets a new key of gossip and a new network key at once, and a member that was away asks the main for it with the secret of its join. The member that is out never gets it. Its games stay on it and can't be reached.
 - **The admin can forget a member** whose disk is gone. It leaves like a member taken out and the others get new keys, but its name stays free, so a fresh install joins under it again. A name that is taken never joins without the secret of its member otherwise.
-- Gossip packets are signed but not encrypted, someone on the path can see the map of the network: names, regions and ports.
 
 ## Versions
 

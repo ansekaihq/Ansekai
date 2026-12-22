@@ -1,0 +1,219 @@
+# backend-migrations — bölüm 2: 128 ile 164 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler ve sync)
+
+## Bu bölüm nedir
+
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 164 arasındaki dosyaları numara sırasıyla kapsar.
+
+Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
+
+Aşağıda kullanılan bazı sözcükler. "Main", bir kümenin (cluster) merkezi sunucusudur; "member" (üye) ya da "node" kümedeki herhangi bir sunucudur (gossip, üyelerin birbirine kimin ayakta olduğunu söyleme yoludur). "Room" (oda) bir oyunun çalışan tek bir maçıdır, "room template" (oda şablonu) odaların üretildiği kayıtlı kurulumdur. "World", bir bölümün sabit çarpışma yapısıdır (zeminler, duvarlar) ve bir oda hareketleri kontrol etmek için bunu kullanır. "Synced objects" (AnsekaiSync, senkronlanan nesneler), bir oyuncunun hareket ettirdiği ve odadaki her istemcinin aynı şekilde gördüğü nesnelerdir. "Kura" nesne deposudur (object store), "Kumi" Luau'ya derlenen görsel betiklemedir, "Paddle" ödeme sağlayıcısıdır.
+
+## Baştan sona nasıl çalışır
+
+Çalıştırıcı (runner) `Ansekai/backend/src/db/migrations.cpp` içindedir. Başlangıçta `schema_migrations` yoksa onu oluşturur, `.sql` dosyalarını listeler, ada göre sıralar ve henüz `schema_migrations` içinde olmayan her dosya için `BEGIN` çalıştırır, dosyayı yürütür, adı ekler ve commit eder. Yani bir dosya bir transaction'dır ve bir kez çalışır (bu dosyanın yalnızca grep çıktısını okudum; geri alma (rollback) yolunun ayrıntıları bu bölümden anlaşılmıyor).
+
+```
+start -> list *.sql -> sort by name -> skip names already in schema_migrations
+      -> BEGIN -> run file -> INSERT name -> COMMIT
+```
+
+Sıralama dosya adına göre olduğundan sırayı numara öneki belirler (üç haneli, yani 128, 129'dan önce gelir).
+
+## Dosyalar
+
+### `128_content.sql` — Content için tablolar (çok dilli metinler ve uzaktan yapılandırma)
+
+Content modülünün taslağını, sürümlerini ve hazır yanıtlarını oluşturur. Panel bir taslağı düzenler; yayınlama (publish) onu hiç değişmeyen bir sürüme dondurur; oyun yayındaki (live) sürümü okur.
+
+#### Tablolar
+- `content_settings`: oyun başına bir satır (`game_id`, cascade delete). `languages` (varsayılan `{en}`), `default_language`, `live_version` (hiçbir şey yayınlanmadıysa 0) ve `changed` (son yayından beri taslak düzenlendi mi) alanlarını tutar.
+- `content_texts`: taslağın bir metni, anahtar `(game_id, key)`, `"values"` JSONB, örneğin `{"en":"Play","tr":"Oyna"}`.
+- `content_config`: bir uzaktan yapılandırma değeri, `type` değeri `bool`, `int`, `float`, `string`, `json` ile sınırlı (check) ve `value` JSONB.
+- `content_versions`: bir yayının dondurduğu şey: `default_language`, sayılar `texts` ve `config` (panel listesi için). Geri alma (rollback) eski bir sürümü yeniden yayına alır.
+- `content_bundles`: bir oyunun bir sürümün tek bir dili için aldığı yanıt, yayın sırasında bir kez üretilir: `body`, `etag`. Anahtar `(game_id, version, language)`, `content_versions` tablosuna cascade'li yabancı anahtar. Bir dilde eksik olan metin, zaten varsayılan dilin metnini taşır.
+
+Bunları kullanan kod: `Ansekai/backend/src/content/content.cpp`.
+
+### `129_content_docs.sql` — Content docs sayfası
+
+`content` sayfasını (bölüm Modules, sıra 160) `ON CONFLICT (slug) DO NOTHING` ile ekler, böylece var olan bir sayfanın üzerine yazılmaz. Paneli, dil yedeklemesini (fallback), SDK örneklerini (Web, Godot, Unity, C), ETag/304 başlangıçlarını, `X-Ansekai-Key` başlığıyla `GET /api/content?language=` HTTP rotasını ve MCP araçlarını anlatır. Ayrıca `ai-assistants` sayfasının tablosuna `read_content, save_content, publish_content` için bir satır ekler.
+
+### `130_seo_description.sql` — yeni bağlantı önizleme açıklaması
+
+`site_settings.content` alanını (açılış sayfası editörünün JSON'u) `en` ve `tr` için günceller: `seo.description` değerini yeni bir metne ayarlar, yalnızca açıklama hiç yoksa (`IS NULL`). Eski varsayılan yalnızca tek bir tarayıcı SDK'sını anlatıyordu.
+
+### `131_content_last_version.sql` — silinen sürüm numarasını asla yeniden kullanma
+
+`content_settings.last_version` ekler (varsayılan 0), onu `live_version` ile mevcut en yüksek sürümün büyüğünden doldurur ve `content` docs sayfasına bir cümle ekler: yayında olmayan bir sürüm silinebilir ve numarası bir daha kullanılmaz.
+
+### `132_content_everywhere_docs.sql` — modül listelerinde ve SDK sayfalarında Content
+
+Yalnızca docs. Content'i `introduction` ve `how-it-works` modül listelerine, "content" sözcüğünü `sdks` sayfasına, `no_content` hatasını `errors` sayfasına ekler; `web-sdk`, `godot-sdk`, `unity-sdk` ve `native-sdk` sayfalarına bir Content bölümü ekler (Rooms / Realtime Database / Files başlıklarından önce) ve `content` sayfasının yeni paneli anlatan kısımlarını yeniden yazar (dil çipleri, yan yana tablo, "Only missing", başlangıç yapılandırma değerleri, "Show all" sürümleri).
+
+### `133_content_module_docs.sql` — Content yalnızca HTTP
+
+Yalnızca docs. `connections` ve `limits-and-access` sayfaları Content'ten söz eder. `content` sayfası "Why HTTP" (ETag ve 304 önbelleği HTTP'nin parçasıdır), "Settings" (sekmeler Connection, Security, Rate limit, Access) ve "What is public" (oyun anahtarı oyunun içinde dağıtılır, yani her şey herkese açıktır) bölümlerini alır.
+
+### `134_seo_description_saved.sql` — eski kayıtlı varsayılan açıklamayı düzeltme
+
+Açılış sayfası editörü her alanı kaydediyordu; bu yüzden eski varsayılan açıklama sanki admin yazmış gibi kaldı ve 130 onu atladı. Bu dosya `en` ve `tr` açıklamalarını yalnızca eski varsayılana kelimesi kelimesine eşitse günceller. Adminin yazdığı bir açıklama olduğu gibi kalır.
+
+### `135_member_keys.sql` — her üye kendi anahtarıyla imzalar
+
+`site_settings.member_private` ve `member_public` (metin, varsayılan boş) ile `network_members.member_key` (metin) ekler. Main, genel yarıyı (public half) üyenin sertifikasına imzalar. Neden: içine sızılmış tek bir üye artık başka bir üye adına konuşamaz; gossip anahtarı yalnızca yabancıları dışarıda tutar. Hepsi `IF NOT EXISTS` kullanır. Kullanan: `Ansekai/backend/src/network/` (peers, gossip, network).
+
+### `136_member_keys_docs.sql` — üye anahtarları hakkında cluster sayfası
+
+Yalnızca docs, `cluster` sayfasında: sertifika ifadeleri, imzalı gossip, üye başına anahtarlar, rotasyonun yeni gossip ve ağ anahtarları vermesi, protokol biçimi 2 (sertifika anahtarı taşır taşımaz kullanılır; eski üyeler güncellenene kadar 1 konuşur).
+
+### `137_forget_member_docs.sql` — bir üyeyi unutma
+
+Docs: admin, diski kaybolmuş bir üyeyi unutabilir; adı boşta kalır, böylece yeni bir kurulum o adla katılabilir.
+
+### `138_room_home_docs.sql` — başka sunuculardaki odalar
+
+Docs: bir üye başka bir sunucuda oda açabilir, ama yalnızca home'u (home = bir oyunun yaşadığı sunucu) kendisi olan bir oyun için; sunucu main'e sorar.
+
+### `139_billing_fixes.sql` — plan geçmişi ve "emin değil" ücret durumu
+
+- `plan_history (user_id, plan, since)` tablosunu `plan_history_user` indeksiyle oluşturur. Bir planın üstündeki kullanım, geçerli plana göre değil, kendi ayının planına göre ücretlendirilir.
+- Henüz satırı olmayan her kullanıcı için `users.created_at` kullanarak bir satır doldurur (backfill).
+- `keep_plan_history()` tetikleyici fonksiyonu ve `users_plan_history` tetikleyicisi (`users` üzerinde `plan` için insert veya update sonrası): insert'te ya da plan gerçekten değiştiğinde bir satır yazar. Bir planın değiştiği her yol bundan geçer. Silinip yeniden oluşturulur, bu yüzden yeniden çalıştırmak güvenlidir.
+- `overage_charges`: durum kontrolü artık `waiting`, `charged`, `failed`, `uncollectible`, `unsure` değerlerine izin verir ve yeni bir `sent_at` sütunu eklenir. Neden: Paddle'ın idempotency anahtarları yoktur, bu yüzden yanıtı hiç gelmeyen bir ücret, Paddle'ın işlemleri gerçekleşmediğini gösterene kadar yeniden gönderilmez. Kod: `Ansekai/backend/src/billing/billing.cpp`.
+
+### `140_trials.sql` — ücretsiz deneme anahtarları
+
+`site_settings.trials` JSONB ekler, varsayılan `{}`. Admin her ücretli planın denemesini açar ya da kapatır; adı geçmeyen plan, Paddle fiyatının sahip olduğu denemeyi korur.
+
+### `141_prices.sql` — ortam başına Paddle fiyatları
+
+`site_settings.prices` JSONB ekler, varsayılan `{}`, biçim `{"sandbox": {"sell": [...], "old": [...]}}`. Girdisi olmayan bir ortam, env dosyasındaki fiyatları satar. Eskiler satılmaz, ama eski birine bağlı bir abonelik planını korur.
+
+### `142_google_link_docs.sql` — Google ile giriş ve parolayla kayıtlar
+
+`authentication` üzerinde docs: bir kayıt e-postasını hiç kanıtlamadı; bu yüzden Google aynı e-postayla girişi yaptırdığında oyuncu Google ile giriş yapar ve kaydın parolası kaybolur.
+
+### `143_content_storage.sql` — Content, depolamada sayılır
+
+Neden: 50 dilde 5000 metin ve 2 MB'lık bundle'ların 50 sürümü, hiçbir planın karşılığını ödemediği gigabaytlarca veriyi PostgreSQL'e koyabilirdi.
+- `game_storage.content_bytes` sütunu.
+- `add_content_storage(game, change)`: oyunun sahibini bulur; oyun yoksa ya da change 0 ise döner; aksi halde `game_storage.content_bytes` değerine (upsert) ve `users.storage_bytes` değerine ekler.
+- `count_content_texts()`, `count_content_config()`, `count_content_bundles()`: insert, update veya delete için eklenen eksi çıkarılan oktet sayısını (anahtar artı değer ya da bundle `body`) hesaplayan ve `add_content_storage` çağıran tetikleyici fonksiyonlar.
+- Üç `AFTER INSERT OR UPDATE OR DELETE` satır tetikleyicisi: `content_texts_storage`, `content_config_storage`, `content_bundles_storage` (önce silinir, yani yeniden çalıştırılabilir).
+- `leave_storage()` değiştirilir: bir oyun gittiğinde sahip, depolamadan `data_bytes + realtime_bytes + content_bytes` ve `file_bytes` değerlerini kaybeder.
+- Backfill: her oyunun mevcut content baytlarını hesaplar, ardından her kullanıcının `storage_bytes` değerini yeniden hesaplar.
+
+### `144_login_devices.sql` — bilinen tarayıcılar
+
+`login_devices (token_hash PK, user_id, created_at)` tablosunu `(user_id, created_at)` üzerinde bir indeksle oluşturur. Yabancılardan gelen elli yanlış parola bir hesabı beklemeye sokar, ama sahibinin kendi tarayıcısı (bir cookie ile tanınır) devam eder. Cookie yalnızca bir giriş denemesine izin verir; parola ve kod yine sorulur. Kod: `Ansekai/backend/src/auth/routes.cpp`.
+
+### `145_physics_limits_docs.sql` — physics sayfası sınırları
+
+`physics` üzerinde docs: 2D bir world'ün 65536 bölü `maxBodies` kadar sensörü vardır (en az 4); vektörler ve seçenekler düz tablo olarak okunur, hiçbir `__index` çalışmaz.
+
+### `146_room_ended_heard.sql` — bir odanın bittiğini bir kez duyma
+
+`rooms.ended_heard` BOOLEAN ekler, varsayılan false. Bir odayı başka bir sunucuda çalıştıran üye, bitişini tekrarlıyordu ve her seferinde kullanımı oyuna faturalanıyordu. Bayrak, bitişin bir kez sayılmasını sağlar. Kod: `Ansekai/backend/src/rooms/`.
+
+### `147_signed_link_docs.sql` — imzalı bağlantılar oyunu izler
+
+`files` üzerinde docs: imzalı bir bağlantı, durdurulmuş bir oyuna, aşım (overage) sınırına ve dosyalar için ayarlanan adreslere ve hız sınırlarına yine uyar.
+
+### `148_link_bytes_docs.sql` — imzalı bağlantıları ne bitirir
+
+`files` üzerinde docs: dosyayı silmek, yeni baytlar, başka bir erişim ya da yeni bir token sırrı (secret), önceki tüm bağlantıları bitirir.
+
+### `149_hardening_docs.sql` — üç küçük docs sınırı
+
+Docs: `rooms` (bir adım en çok 1000 mesaj ve 4 MB gönderir, bir yayın (broadcast) oyuncu başına bir kez sayılır), `physics` (`moveTo` saniyesi 1/240 ile 3600 arasında), `native-sdk` (`insecure_tls` yalnızca localhost ve 127.x için denetimi atlar).
+
+### `150_worlds.sql` — world tabloları
+
+- `worlds`: id, `game_id`, `name`, `engine` (kontrollü: `panel`, `unity`, `godot`), `version` (en yenisi, ilkinden önce 0), zaman damgaları, benzersiz `(game_id, name)`. Bir motordan gelen kilitlidir; yeni bir dışa aktarım yeni bir sürümdür.
+- `world_versions`: anahtar `(world_id, version)`, `hash`, `size`, `bodies`, `triangles`, `source` JSONB. Bir sürüm, Kura'da `worlds/<game>/<hash>` yolunda tek bir dosyadır; eşit baytlar onu paylaşır. İndeks `world_versions_hash`.
+- `world_file_gone()` artı `world_versions_gone` tetikleyicisi (delete sonrası): o oyunun başka hiçbir sürümü hash'i kullanmıyorsa, nesne yolunu `storage_trash` içine ekler (ya da `due_at` değerini şimdiye sıfırlar). Çöp süpürme (trash sweep) onu sonra Kura'dan kaldırır. Kod: `Ansekai/backend/src/worlds/`.
+
+### `151_room_worlds.sql` — şablonlar bir world'e ad verir
+
+`room_templates.world_id` ekler (`worlds` tablosuna FK, `ON DELETE SET NULL`) ve `room_template_versions` üzerinde `world_id`, `world_version`, `world_hash` ile `(world_id, world_version)` üzerinde kısmi (partial) bir indeks ekler. Yayınlama, world'ün o anda sahip olduğu sürümü korur, böylece çalışan bir oda bölümünü hiç değiştirmez.
+
+### `152_kick_suspicion.sql` — atma eşiği
+
+`room_templates.kick_suspicion` REAL ekler, NULL ya da kesinlikle 0 ile 1 arasında. NULL, kimsenin atılmadığı anlamına gelir.
+
+### `153_worlds_docs.sql` — Worlds ve Synced objects sayfaları
+
+"Server code" bölümüne iki sayfa ekler: `worlds` (sıra 252: Unity ve Godot dışa aktarımı, panel, şablonlar, oda kodu, kendi dışa aktarıcınız, sınırlar) ve `sync` (sıra 254: Unity, Godot, çağrılar olarak, odanın neyi kontrol ettiği, hileler, gecikme, sınırlar). Sonra `physics` (`world:castShape`), `rooms` (World satırı, `cheat` işleyicisi (handler), `ansekai.room.world`), `unity-sdk`, `godot-sdk` ve `native-sdk` (`ansekai_sync_*` çağrılarıyla sync bölümü) sayfalarını günceller.
+
+### `154_unity_sdk_1_3_0.sql` — Unity kurulum etiketi
+
+`unity-sdk` üzerinde `#upm/v1.1.0` değerini `#upm/v1.3.0` ile değiştirir.
+
+### `155_world_objects_docs.sql` — world'ün hareketli nesneleri
+
+Docs: hareket eden nesneler (`world:object(key)` ve çağrıları), dışa aktarıcı JSON'undaki `objects` listesi (anahtar 1 ile 64 harf, rakam, `-`, `_`; `motion` dynamic ya da kinematic; `mass`), `sync` üzerinde "Objects of the server", sınırlar (world'ün nesneleri oyuncu başına 8 ve oda başına 256 sınırına sayılır; tutulurken 30 m/s) ve native olay ifadeleri.
+
+### `156_cheat_logs.sql` — hile raporları tablosu
+
+`cheat_logs (id BIGSERIAL, game_id, template_name, failed, message, created_at)` tablosunu ve `(game_id, id DESC)` indeksini oluşturur. ScyllaDB olmayan sunucularda, log satırları gibi kullanılır; panel bunları listeler. Kod: `Ansekai/backend/src/logs/logs.cpp`.
+
+### `157_interest_radius.sql` — ilgi yarıçapı (interest radius)
+
+`room_templates.interest_radius` REAL ekler, NULL ya da 1 ile 10000 metre arasında. NULL, her nesneyi herkese gönderir.
+
+### `158_sync_part3_docs.sql` — Web ve WebGL'de sync, ilgi alanı, hileler
+
+Docs: sync çağrı tablosunda Web satırı, Web olayları, Rooms sekmesinde hile listesi, bir "Interest" bölümü, `web-sdk` içinde bir "Synced objects" bölümü.
+
+### `159_world_editor_docs.sql` — world editörü
+
+`worlds` üzerinde docs: panel editörü (şekil ekleme, gizmo).
+
+### `160_room_sync_docs.sql` — oda kodunda senkronlanan konumları okuma
+
+`sync` üzerinde docs: `ansekai.room.sync.position(player)` (Kumi: "Synced position") bir toplama (pickup) örneğiyle.
+
+### `161_cube_party_docs.sql` — Cube Party demosu
+
+`godot-sdk` üzerinde docs: demonun küpleri senkronlanan gövdelerdir (synced bodies).
+
+### `162_unity_sdk_1_4_0.sql` — Unity kurulum etiketi
+
+`#upm/v1.3.0` değerini `#upm/v1.4.0` ile değiştirir. 154'ten sonra gelmelidir.
+
+### `163_sync_holding_docs.sql` — sync denetimi (audit)
+
+Docs: tutulan bir top yine düşer (yeni rapor türü `float`, şüphe 0.25), kinematic duvar gecikmesi en düşük gidiş-dönüş süresini (en çok 300 ms) artı 200 ms kullanır, deploy anahtarı hile rotası e-postaları dışarıda bırakır, `setPosition` tutan kişinin önce gitmesine izin verir.
+
+### `164_email_checks_docs.sql` — e-posta kontrolü hızı ve top yapışması
+
+Docs: `email_taken`, bir oyunda adres başına saatte 100 ile hız sınırlıdır; tutanına sürekli itilen tutulan bir nesne geri alınır.
+
+## Ayarlar, sabitler ve sınırlar
+
+| Ad | Değer | Anlam |
+| --- | --- | --- |
+| `content_settings.default_language` | `en` | Bir oyunun varsayılan dili |
+| `content_config.type` | bool, int, float, string, json | İzin verilen türler |
+| overage status | waiting, charged, failed, uncollectible, unsure | Ücret durumları |
+| `worlds.engine` | panel, unity, godot | Bir world'ün nereden geldiği |
+| `kick_suspicion` | 0 < x < 1 ya da NULL | Atma eşiği |
+| `interest_radius` | 1 ile 10000 arası ya da NULL | Metre |
+| Content sınırları (docs) | 4 KB'lık 5000 metin, 16 KB'lık 500 yapılandırma, dil başına 2 MB, son 50 sürüm | `content` sayfası metninden, kodda uygulanır (belirsiz: burada kontrol edilmedi) |
+
+## Isıran şeyler
+
+- Zaten çalışmış bir migration'ı asla düzenlemeyin (proje kuralı): sonraki numarayı ekleyin.
+- Docs migration'ları tam eski metni eşleştirir; bir sayfa admin panelinde düzenlendiyse replace sessizce hiçbir şey yapmaz.
+- 129 `ON CONFLICT (slug) DO NOTHING` kullanır, bu yüzden sonraki bir metin değişikliği yeni bir migration olmalıdır.
+- 143 `leave_storage()` fonksiyonunu değiştirir; ona sonradan yapılacak her değişiklik fonksiyonun tamamını kopyalamalıdır.
+- 139'un tetikleyicisi plan geçmişinin yazıldığı tek yerdir; elle insert yapmayın.
+- 134 yalnızca eski varsayılana eşit açıklamalara dokunur.
+- 154 ve 162, docs metninin etiketi içermesine bağlıdır.
+
+## Nasıl değiştirilir
+
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `165_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
+3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
+4. Bir plan için yeni depolanan baytları saymak: 143 desenini kopyalayın (bir bayt sütunu, bir yardımcıyı çağıran tetikleyici fonksiyonu, bir backfill ve `leave_storage()` güncellemesi).

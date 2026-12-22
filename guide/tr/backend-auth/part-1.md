@@ -1,0 +1,418 @@
+# backend-auth — bölüm 1: hesaplar, kodlar, kriptografi, deploy anahtarları, Google, planlar
+
+## Bu bölüm ne anlatıyor
+
+Önce kelimeler. **Ansekai**, kendi sunucunuzda barındırabileceğiniz bir oyun backend'idir (arka uç): oyunlar için hesapları, kayıtları, odaları, scriptleri ve benzerlerini saklar. **Tsunagi**, onun altında çalışan io_uring ağ motorudur. **Main**, merkezi Ansekai sunucusudur (hesapların veritabanı ondadır). **Node**, ağa katılan ve yakındaki oyunculara hizmet veren ek bir sunucudur. **Home**, bir oyunun yaşadığı node'dur (ya da main'dir). **Plugin**, oyun sahibinin yüklediği ve sunucuda çalışan bir Luau scriptidir. **Loop**, zamanlayıcıyla çalışan, plugin benzeri bir scripttir. **Room**, canlı bir maçtır. **World**, Unity veya Godot'tan dışa aktarılmış kayıtlı bir sahnedir. **Panel**, geliştiricinin oyunlarını yönettiği web yönetim sitesidir. **Player** (oyuncu), bir oyunun son kullanıcısıdır (paneli kullanan geliştirici olan *account* (hesap) ile aynı şey değildir).
+
+Bu bölüm, `auth` modülünün ilk yarısıdır. Kimlik doğrulamanın "küçük yapı taşlarını" içerir: `User` kaydı ile hesap ve oturum veritabanı fonksiyonları (`accounts`), e-posta tek kullanımlık kodları (`codes`), tüm kriptografi yardımcıları (`crypto`: rastgele token'lar, SHA-256, HMAC, Argon2id parola özeti, Ed25519 imzalama, X25519 anahtar değişimi), CLI gibi araçlar için deploy anahtarları (`deploy_keys`), Google ile giriş (`google`) ve plan tablosu (`plans`).
+
+`routes.hpp` ve `second_factor.hpp` başlıkları da bu parçadadır. Bunların `.cpp` dosyaları bu modülün 2. bölümündedir. Burada yalnızca başlıkların bildirdiklerini anlatıyorum ve göremediğim yerleri işaretliyorum.
+
+## Baştan sona nasıl çalışıyor
+
+Parolayla kayıt (çağıranlar `routes.cpp` içindedir, bölüm 2):
+
+```
+browser                         server (auth)                          database / mail
+  | POST sign up (email,name,pw)   |
+  |------------------------------->| normalize_email
+  |                                | hash_password (Argon2id, takes a slot)
+  |                                | send_code(kSignUp, ticket{email,name,hash})  -> email_codes row + mail
+  |<-------------------------------| ticket (random hex, only its SHA-256 is stored)
+  | POST code + ticket             |
+  |------------------------------->| check_code -> counts a try, compares hash, DELETEs row
+  |                                | create_user_hashed -> users row
+  |                                | create_session -> sessions row (token hash only)
+  |<-------------------------------| cookie holds the raw token
+  | later requests (cookie)        |
+  |------------------------------->| session_user(token) -> User
+```
+
+Ana fikir: tarayıcıda **ticket** (bilet), posta kutusunda **kod** vardır. Bir adım ancak ikisi birlikte olunca tamamlanır. Sırlar (oturum token'ları, ticket'lar, deploy anahtarları) hiçbir zaman ham halde saklanmaz. Yalnızca SHA-256 özetleri saklanır.
+
+Deploy anahtarı kullanan bir araç:
+
+```
+CLI --Authorization: Bearer ansekai_dk_...--> router
+     deploy_user(request): is this method+path in kRoutes? which scope? 
+       find key by sha256, check game, check scope, check owner not banned
+       -> returns the game OWNER as a User (the request then runs as the owner)
+```
+
+## Dosyalar
+
+### `include/ansekai/auth/accounts.hpp` — hesap ve oturum API'si
+
+`User`, `GoogleLogin` ve `accounts.cpp` içinde gerçeklenen fonksiyonları bildirir.
+
+#### `struct User`
+Her yerde dolaştırılan hesap kaydı. Alanlar: `id` (uuid metni), `email`, `display_name`, `plan` (`solo` gibi plan kimliği), `username` (yalnızca yöneticide vardır), `is_admin`, `hold` (boş, `suspended` ya da `banned`; süresi dolmuş bir hold boş okunur), `hold_until` (ISO 8601 UTC; hold varken boşsa süresiz hold demektir). Değer olarak kopyalanır.
+
+#### `enum class GoogleLogin`
+`google_user` sonucu: `Done` ya da `EmailTaken` (e-posta zaten bir parola hesabına ait; birleştirmek o parolanın bu hesaba girmesine izin verirdi, bu yüzden reddedilir).
+
+#### Fonksiyon bildirimleri
+`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `session_user`, `delete_session`. Her biri aşağıda `accounts.cpp` altında açıklanır.
+
+### `include/ansekai/auth/codes.hpp` — e-posta kodu API'si
+
+#### `namespace codes` sabitleri
+`kSignIn = "sign_in"`, `kSignUp = "sign_up"`, `kReset = "reset"`, `kEmail = "email"` (giriş yapmış bir hesabın yeni e-postası). Bunlar bir kodun *amacıdır* (purpose). Bir amacın kodu başka bir amacı asla açmaz.
+
+#### `struct CodeTicket`
+Kod bekleyen şey: `email`, `user_id` (kayıt için boştur, çünkü hesap henüz yoktur), `display_name`, `password_hash` (kayıt, kod gelene kadar adı ve önceden özetlenmiş parolayı burada tutar, böylece ham parola hiç saklanmaz).
+
+#### `enum class CodeCheck`
+`Done`, `Wrong` (ticket yeniden deneyebilir), `Gone` (bilinmiyor, süresi dolmuş, kullanılmış ya da çok fazla denenmiş).
+
+#### `struct CodeResult`
+`check` (varsayılan `Gone`) ve `ticket` (yalnızca `Done` iken doldurulur).
+
+#### Bildirimler
+`send_code`, `send_taken`, `check_code`, `fake_ticket`: bkz. `codes.cpp`.
+
+### `include/ansekai/auth/crypto.hpp` — kriptografi API'si
+
+`random_token`, `sha256_hex`, `hmac_sha256_hex`, `same_text`, `hash_password`, `verify_password`, `waste_password_check`, `SigningKeys`, `signing_keys`, `sign`, `verify_signature`, `exchange_keys`, `exchange_secret`, `encrypt_text`, `decrypt_text` bildirimlerini içerir. Tüm ikili değerler küçük harfli hex metni olarak taşınır.
+
+#### `struct SigningKeys`
+İki string: `private_key` ve `public_key`, hex. İsim "signing" dese de hem Ed25519 (imzalama) hem X25519 (anahtar değişimi) çiftleri için kullanılır.
+
+### `include/ansekai/auth/deploy_keys.hpp` — deploy anahtarı API'si
+
+`deploy_user(request)` ve `add_deploy_key_routes(router)` bildirimlerini içerir. Yorum dört kapsamı (scope) açıklar: `read` plugin'leri, room şablonlarını, loop'ları ve world'leri listeler ve okur; `write` bunları oluşturur ve kaydeder, bir world yükler; `publish` bir sürümü yayına alır ya da geri alır; `delete` bunları siler.
+
+### `include/ansekai/auth/google.hpp` — Google API'si
+
+#### `struct GoogleProfile`
+`id` (Google'ın `sub` değeri), `email`, `name`.
+Ayrıca `google_login_url` ve `google_profile` bildirilir.
+
+### `include/ansekai/auth/plans.hpp` — plan tablosu API'si
+
+#### `struct Plan`
+Bir limit satırı. Alanlar sırasıyla: `id`; `game_limit` (isteğe bağlı, boş = limit yok); `storage_bytes` (hesabın tüm oyunlarının bulut kayıtları: Player Data, Realtime Database, dosyalar ve disk önbelleği); `max_loops` (bir oyunda aynı anda çalışan loop sayısı); `max_tick_rate` (saniyedeki tick sayısı); `loop_budget_ms` (bir oyunun tüm loop'larının bir saniyedeki kod süresi); `included_runs` (ayda ücretsiz plugin çalıştırma sayısı; aşılması oyunu asla durdurmaz); `max_file_size` (tek dosya; bir oyun daha azını isteyebilir); `cache_memory` (bu sunucunun hesap için her zaman tuttuğu bellek içi önbellek; yer olduğu sürece fazlası ödünç verilir); `cache_disk` (disk önbelleği, bulut kayıtlarından sayılır); `dollars` (aylık fiyat; bunun üstündeki kullanım ayrıca eklenir); `max_room_tick_rate` (room'lar 1, 2, 4 ... bu değere kadar tick atar); `max_rooms` (bir oyunun aynı anda açık room sayısı); `max_room_regions` (bir oyunun room'lar için seçtiği bölge sayısı); `included_cents` (planın ayda karşıladığı kullanım; üstünde yalnızca geliştiricinin aşım limitlerinde izin verdiği kadar).
+
+#### `kUnlimited`
+`"unlimited"` stringi. Sahibinin kendi sunucusu herkese sınırsız planı verebilir (Ansekai açık kaynaktır).
+
+Ayrıca `find_plan`, `choosable_plan`, `set_everyone_unlimited`, `everyone_unlimited` bildirilir.
+
+### `include/ansekai/auth/routes.hpp` — oturum route'ları API'si (gerçekleme 2. bölümde)
+
+Bildirimler: `is_json(request)` (içerik türü JSON ise true; başka bir sitenin formu tarayıcı ön kontrolü olmadan bu türü gönderemez, bu bir CSRF savunmasıdır); `request_user(request)` (oturum cookie'sinin kullanıcısı; sorgu çalıştırır, bu yüzden Blocking route gerekir); `refuse_held(request)` (askıya alınmış (suspended) bir hesap bakabilir ama değiştiremez; boş sonuç devam et demektir); `signed_in(config, user, status)` (kullanıcıyla yanıt verir ve cookie'de oturum başlatır); `check_password(request, user_id, typed)` (bir hesabın giriş şeklini değiştiren adım parolayı yeniden ister; boş sonuç doğru ya da hesabın parolası yok demektir; tahminler girişler gibi sayılır); `add_routes(router, config)` (`/api/auth` route'larını ekler; config router'dan uzun yaşamalıdır). `deploy_keys.cpp` (`request_user`, `is_json`) ve diğerleri tarafından kullanılır. (belirsiz: tam davranışlar, kod `routes.cpp` içinde, bölüm 2.)
+
+### `include/ansekai/auth/second_factor.hpp` — yönetici ikinci adım API'si (gerçekleme 2. bölümde)
+
+Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: hesap ikinci adımla mı giriş yapıyor. `ticket_for(db, user_id)`: parola doğru olduktan sonra, tarayıcının ikinci adıma kadar tuttuğu bir ticket. `add_routes(router, config)`: `/api/auth/login/second` ve yönetici ayarları. Yorum, bunun bir TOTP kodu (RFC 6238) ya da on kurtarma kodundan biri olduğunu ve posta sunucusu gerektirmediğini söyler; böylece bozuk bir posta sunucusu, onu düzelten kişiyi dışarıda bırakamaz.
+
+### `src/auth/accounts.cpp` — Postgres'te hesaplar ve oturumlar
+
+Tüm fonksiyonlar bir `Database &` alır (bir bağlantı, iş parçacığı başına bir tane). Satırlar isteğe bağlı string dizileri olarak gelir; `*row[i]` metindir.
+
+#### Sabitler ve makro
+- `kMaxEmailSize = 254`: kabul edilen en uzun e-posta.
+- `kTokenSize = 32`: bir oturum token'ının bayt sayısı (64 hex karakter).
+- `kSessionLifetime = "30 days"`: bir Postgres aralığı (interval).
+- `ANSEKAI_HOLD(prefix)`: iki SQL sütununa açılan bir makro: `status` `active` değilse ve süresi dolmamışsa kendisi (yoksa `''`), ve `status_until` ISO UTC string olarak (yoksa `''`). `prefix`, `""` ya da `"u."` gibi bir tablo takma adıdır. `User`'ın `hold` ve `hold_until` alanlarını üretir.
+
+#### `user_from(row)` (özel)
+Sabit sırada 8 sütunlu bir satırdan `User` oluşturur (id, email, display_name, plan, username, is_admin, hold, hold_until). Metin `"t"` ise (Postgres boolean) `is_admin` true olur. Buradaki her sorgu sütunları bu sırayla seçmelidir.
+
+#### `normalize_email(email)`
+Bir e-postayı küçük harfe çevirir ve makullüğünü kontrol eder. Şu durumlarda boş döner: boş, 254'ten uzun, `@` yok, `@` en başta, `@` sonrasında `.` yok, `.` ile bitiyor ya da boşluk/kontrol karakteri içeriyor. Aksi halde küçük harfli kopya. Bilerek tam bir e-posta doğrulayıcı değildir. Çağıranlar: `routes.cpp`, `players/routes.cpp`, `site/site.cpp`. Örnek: `" A@b.com"` başarısız olur (boşluk), `"A@B.com"` sonucu `"a@b.com"` olur.
+
+#### `create_user(...)`
+Parolayı özetler (`hash_password`, oyun verilmeden, yani bir panel slotu alır) ve `create_user_hashed` çağırır. Kodun hiçbir yerinde çağıranı yoktur (grep ile kontrol edildi), yani bugün kullanılmıyor; kayıtlar `create_user_hashed` üzerinden gider.
+
+#### `create_user_hashed(...)`
+`users` tablosuna INSERT yapar ve yeni satırı döndürür. Benzersizlik ihlali (e-posta alınmış) `nullopt` döndürür; diğer veritabanı hataları yeniden fırlatılır. Çağıran: bir kayıt kodu kabul edildikten sonra `routes.cpp`.
+
+#### `verify_login(database, name, password)`
+`email = name OR username = name` ile arar. Satır yoksa ya da satırda parola özeti yoksa (yalnızca Google hesabı), süre hesabın var olup olmadığını belli etmesin diye `waste_password_check` çalıştırır, sonra boş döner. Parola yanlışsa boş. Aksi halde `User`. Not: e-posta burada normalize edilmez, çağıran yapmalıdır. Çağıran: `routes.cpp`. Bilerek yavaştır (Argon2id).
+
+#### `find_user(database, user_id)`
+`id::text` ile SELECT. Yoksa boş döner. Çağıranlar: `routes.cpp`, `second_factor.cpp`, `oauth.cpp`, `deploy_keys.cpp`.
+
+#### `create_admin(database, username, password)`
+Yöneticiyi ekler: `display_name` = username, `is_admin` true, plan `live`. Kullanıcı adı alınmışsa boş döner. Dönen `User`'ın e-postası ve hold'u boştur. Çağıran: `site/site.cpp` (kurulum sihirbazı).
+
+#### `google_user(database, google_id, email, display_name, user)`
+`identities` tablosunda (sağlayıcı `google`) bağlı kullanıcıyı bulur. Bulursa `user`'ı doldurur ve `Done` döndürür. Bulamazsa bir transaction açar (`BEGIN`), parolasız bir `users` satırı ve bir `identities` satırı ekler, sonra `COMMIT`. Herhangi bir `DatabaseError` olursa `ROLLBACK` yapar; benzersizlik ihlali `EmailTaken` döndürür; diğer hatalar yeniden fırlatılır. Çıktı `user` referansı üzerinden gider. Çağıranlar: `routes.cpp`, `site/pre_registrations.cpp`. Uç durum: hesaptaki hold `user.hold` içinde kalır, karar çağırana aittir.
+
+#### `create_session(database, user_id)`
+Rastgele bir token üretir, yalnızca `sha256_hex(token)` değerini `now() + 30 days` bitiş süresiyle saklar, ham token'ı döndürür (yalnızca cookie'ye gider). Çağıranlar arasında players kodu da var (`players.cpp`, `players/routes.cpp`); o kendi namespace'inde benzer adlı bir fonksiyon kullanır (belirsiz: bunu çağırmıyor olabilirler).
+
+#### `session_user(database, token)`
+`sessions` ile `users` tablolarını token özetine göre ve süresi dolmamış olanları birleştirir. Satır yoksa ya da hesap `banned` ise boş döner (banned, her yerde oturumu kapatmak demektir). Askıya alınmış (suspended) hesap yine de bir `User` alır. Çağıran: `routes.cpp` (`request_user`, yalnızca istekte oturum cookie'si varsa).
+
+#### `delete_session(database, token)`
+Özete göre DELETE. Çıkış yapma.
+
+### `src/auth/codes.cpp` — tek kullanımlık e-posta kodları
+
+Tablo `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `expires_at`, `attempts`, `created_at`.
+
+#### Sabitler
+`kTicketSize = 32` bayt; `kLifeMinutes = 10`; `kMaxTries = 5` (ticket ölmeden önce yanlış kod sayısı); `kMaxCodes = 5` (bir pencerede bir e-posta için bir amacın kod sayısı); `kWindowMinutes = 15`.
+
+#### `new_code()` (özel)
+Altı hane: 4 rastgele baytı 32 bitlik sayı olarak alır ve `% 1000000` yapar, başı sıfırla doldurulur. Sapma (bias) çok küçüktür.
+
+#### `code_hash(ticket, code)` (özel)
+`sha256(ticket + ":" + code)`. Kodu ticket'ına bağlar; aynı altı hane başka bir ticket'ta farklı özetlenir.
+
+#### `digits_of(code)` (özel)
+Yalnızca `0-9` karakterlerini tutar, böylece `"123 456"` çalışır.
+
+#### `room_for_code(database, purpose, email)` (özel)
+Önce bir günden eski satırları siler (her çağrıda temizlik), sonra bu e-posta ve amaç için son 15 dakikadaki satırları sayar. 5'ten azsa true. Her amaç ayrı sayılır; böylece adresiniz için sıfırlama isteyen bir saldırgan giriş kodlarınızı tüketemez.
+
+#### `template_of(purpose)` (özel)
+Bir amacı posta şablonuna eşler: `kSignUp` için `kSignUpCode`, `kEmail` için `kEmailCode`, `kReset` için `kResetCode`, diğer her şey için `kSignInCode`.
+
+#### `send_code(database, purpose, ticket)`
+Ticket token'ını (tarayıcının tuttuğu hex) döndürür; son zamanlarda çok fazla kod varsa `nullopt`. Bir satır ekler (yalnızca özetler: ticket özeti ve kod özeti; `user_id` `NULLIF(...,'')::uuid` ile), 10 dakikada sona erer. `mail::enabled()` false ise kodu `std::cerr`'e yazar (sunucu sahibi bunu logda okur). Sonra şablon ile `name`, `code` (`"123 456"` olarak) ve `minutes` değerleriyle `mail::send` çağrılır. Çağıranlar: `routes.cpp` (5 yer), `site/site.cpp`. Yan etkiler: veritabanı yazmaları, e-posta.
+
+#### `send_taken(database, purpose, email)`
+Biri zaten hesabı olan bir e-postayla kayıt olduğunda. Bunu belli etmemek için çağıran, sanki kod gönderilmiş gibi aynı şekilde yanıt verir. Bu fonksiyon limite sayılan ama kod özeti rastgele olan (hiçbir kod açamaz) bir satır ekler ve sahibine haber veren `kAccountExists` şablonunu postalar. Bir ticket token'ı döndürür; limit aşıldıysa `nullopt`.
+
+#### `check_code(database, purpose, ticket, code)`
+Boş ticket `Gone` döndürür (varsayılan). Sonra tek bir UPDATE, ticket özeti ve amaç eşleşen, süresi dolmamış ve `attempts < 5` olan satırda `attempts` değerini 1 artırır ve kod özetini döndürür. Sayımı aynı ifadede yapmak, paralel tahminlerin her birinin bir deneme harcaması demektir. Satır yoksa: `Gone`. `code_hash(ticket, digits_of(code))` ile sabit zamanda (`same_text`) karşılaştırılır; uyuşmazlık `Wrong` verir. Eşleşme, satırı ticket verisini `RETURNING` ile döndürerek DELETE eder; silme hiçbir şey döndürmediyse (paralel bir istek kazandı) sonuç `Gone`; aksi halde ticket ile `Done`. Yani bir kod tam olarak bir kez çalışır. Not: `loops.cpp` içinde ilgisiz, özel bir `check_code` fonksiyonu vardır; karıştırmayın.
+
+#### `fake_ticket()`
+Hex olarak 32 rastgele bayt döndürür. Route'lar, bir saldırgan hesabın var olup olmadığını anlayamasın diye bilinmeyen e-postalar için bunu verir. Hiçbir şey açmaz.
+
+### `src/auth/crypto.cpp` — OpenSSL yardımcıları
+
+OpenSSL 3 kullanır (EVP, KDF, RAND).
+
+#### Sabitler
+`kMemoryKib = 64*1024` (Argon2 belleği 64 MiB), `kIterations = 3`, `kLanes = 1`, `kSaltSize = 16`, `kHashSize = 32`, `kHashWait = 1 s` (bir özetin meşgul cevabı vermeden önce slot için bekleme süresi). Anonim namespace içinde: `kEdKeySize = 32`, `kEdSignatureSize = 64`.
+
+#### `to_hex(data, size)` (özel)
+Baytları küçük harfli hex'e çevirir.
+
+#### `from_hex(text)` isteğe bağlı string döndürür (özel)
+Hex'i bir `std::string` içinde bayta çevirir. Tek uzunluk ya da hatalı hane `nullopt` verir. Not: taban 16 ile `std::from_chars` yalnızca hex hanelerini kabul eder (işaret ya da `0x` yok), ve iki karakterlik pencere kontrolü tam 2 karakter kullanıldığından emin olur.
+
+#### `from_hex(text, bytes)` (özel aşırı yükleme)
+Aynısı bir `vector<unsigned char>` içine, bool döndürür.
+
+#### `hash_slots()` (özel)
+`clamp(hardware_concurrency / 2, 1, 4)`. Aynı anda kaç Argon2 özetinin çalışabileceği. Neden: her biri 64 MiB ve bir çekirdek alır, bu yüzden bir giriş seli sunucuyu aç bırakmamalıdır.
+
+#### `class PlayerSlots` (özel)
+Oyunların paylaştığı oyuncu özetleri için adil bir slot havuzu. Üyeler: mutex, condition variable, `held_` (oyun başına slot), `waiting_` (bekleyen oyunlar), `used_`, `slots_`, `share_ = max(1, slots/2)`.
+- `take(game)`: `used_ < slots_` ve (oyun `share_`'den az tutuyor ya da başka oyun beklemiyor) olana kadar `kHashWait` süresince bekler. Alırsa true döndürür ve slotu sayar; her zaman diğerlerini uyandırır. Kimse beklemiyorken bir oyun hepsini alabilir, ama başka bir oyun beklerken yarıyla sınırlanır.
+- `give(game)`: bırakır ve bekleyenleri uyandırır.
+- `held`, `others_wait`: özel yardımcılar.
+
+#### `class HashSlot` (özel, RAII)
+Yapıcı bir slot alır: boş `game` **panel** semaforunu (`max(1, hash_slots/2)` slot) kullanır, boş olmayan oyun `PlayerSlots` kullanır. Bir saniyede hiç slot bulamazsa `ansekai::http::Busy("no room for a password hash")` fırlatır (HTTP katmanı bunu meşgul yanıtına çevirir). Yıkıcı onu geri verir. Kopyalama silinmiştir. `panel()` ve `players()` fonksiyon-yerel static'lerdir.
+
+#### `argon2(password, salt, memory, iterations, lanes, size, game)` (özel)
+Önce bir `HashSlot` alır, sonra 1 iş parçacığıyla OpenSSL `ARGON2ID` KDF çalıştırır. Hata olursa `std::runtime_error("argon2 failed")` fırlatır. Ham özeti döndürür.
+
+#### `random_token(bytes)`
+`RAND_bytes` sonra hex (uzunluk `2*bytes`). Rastgelelik yoksa `runtime_error` fırlatır. Oturum token'ları, ticket'lar ve sırlar için temel araç. Çok sayıda çağıranı var (oauth, network, peers, mail, leases, link...).
+
+#### `sha256_hex(text)`
+64 hex karakter olarak SHA-256. Hata olursa fırlatır.
+
+#### `hmac_sha256_hex(key, text)`
+`EVP_Q_mac` ile HMAC-SHA256. Ağ üyeleri çağrıları bununla imzalar (çağıranlar: `peers.cpp`, `rooms/network.cpp`, `worlds/routes.cpp`, `billing/paddle.cpp`, `operations.cpp`).
+
+#### `same_text(first, second)`
+Uzunluklar eşit ve `CRYPTO_memcmp` eşitse true. İçerik açısından sabit zamanlıdır. Uzunluk farkı erken döner (uzunluk burada sır değildir).
+
+#### `hash_password(password, game)`
+Rastgele tuz, Argon2id, `argon2id$<memKiB>$<iter>$<lanes>$<saltHex>$<hashHex>` döndürür. Parametreler saklanır, böylece eski özetler bozulmadan sonra yükseltilebilir. `game` slot havuzunu seçer (yukarıya bakın). `http::Busy` fırlatabilir.
+
+#### `verify_password(password, hash, game)`
+Beş `$` parçasını ayrıştırır; yanlış biçim ya da hex olmayan değer false döndürür. `memory`, `iterations`, `lanes` değerlerini özetten `std::stoul` ile okur (bozuk sayılarda fırlatabilir; (belirsiz: çağıranlar yalnızca saklanan özetlere güveniyor)). Hesaplar ve `CRYPTO_memcmp` ile karşılaştırır. `http::Busy` fırlatabilir.
+
+#### `waste_password_check(password, game)`
+Statik bir yer tutucu özet kullanır (ilk çağrıda, bir panel slotuyla bir kez hesaplanır) ve gerçek bir kontrolle aynı süreyi harcamak için ona karşı doğrular. Olmayan bir hesabın girişinin, var olan bir hesabınki kadar sürmesi için kullanılır. Çağıranlar: `verify_login` ve `players/players.cpp` (oyun kimliğiyle).
+
+#### `signing_keys()`
+Yeni Ed25519 çifti, 32 baytlık ham anahtarların hex'i. Hata olursa fırlatır. Çağıran: `network.cpp` (bir üyenin kimliği).
+
+#### `sign(private_key, data)`
+128 hex karakter olarak Ed25519 imzası. Anahtar kötüyse `runtime_error("signing failed")` fırlatır.
+
+#### `verify_signature(public_key, data, signature)`
+Hatalı hex, yanlış boyutlar (32 / 64) ya da kötü imza için false. Kötü girdi için asla fırlatmaz.
+
+#### `exchange_keys()`
+Yeni X25519 çifti, hex. Üyeler arasında tek bir bağlantı için kullanılır ve sonra atılır (peers.cpp).
+
+#### `exchange_secret(private_key, public_key)`
+Paylaşılan 32 baytlık sırrı hex olarak türetir. Anahtarlardan biri geçerli 32 baytlık hex değilse ya da OpenSSL reddederse (tamamı sıfır ya da küçük grup genel anahtarı) `""` döndürür. İki taraf da aynı sırrı alır.
+
+#### `encrypt_text(key, text)`
+Metni AES-256-GCM ile kilitler. `key` 64 hex harftir (32 bayt), yoksa fırlatır. Nonce 12 rastgele bayttır; cevap önce nonce, sonra kilitli baytlar ve etiket olan hex metindir. Aynı metin her seferinde farklı cevap verir. `site/secrets.cpp`, `site_settings` sırları için kullanır.
+
+#### `decrypt_text(key, locked)`
+`encrypt_text`'in yaptığını açar ve `std::optional<std::string>` döndürür. Anahtar yanlışsa, metin değiştiyse, metin çok kısaysa veya hex değilse hiçbir şey dönmez (etiket kontrol edilir).
+
+### `src/auth/deploy_keys.cpp` — araçlar için anahtarlar
+
+Bir deploy anahtarı `ansekai_dk_` artı 48 hex karakter görünümündedir. Tablo `deploy_keys`: `id`, `game_id`, `name`, `prefix`, `key_hash`, `scopes` (metin dizisi), `created_at`, `last_used_at`. Yalnızca özet saklanır.
+
+#### Sabitler
+`kPrefix = "ansekai_dk_"`, `kSecretBytes = 24`, `kShownSize = prefix + 6` (panelin gösterdiği baş kısım), `kMaxNameSize = 60`, `kMaxKeys = 20` (oyun başına), `kScopes = {read, write, publish, delete}`.
+
+#### `struct Route` ve `kRoutes` (özel)
+Bir anahtarın yapabileceği 26 isteğin izin listesi: method, path, scope. read: GET `/api/game/plugins`, `/plugin`, `/loops`, `/loop`, `/rooms`, `/rooms/cheats`, `/room-template`, `/worlds`, `/world`. write: POST plugins/create, plugins/save, loops/create, loops/save, rooms/templates/create, rooms/templates/save ve `/api/worlds/ticket`. publish: plugin'lerin, loop'ların, room şablonlarının publish ve rollback'i. delete: plugin'ler, loop'lar, room şablonları, world'ler. Diğer her şey (billing, ayarlar...) giriş yapmış bir sahip gerektirir. Bu güvenlik sınırıdır: yeni bir route, buraya eklenene kadar anahtarlarla erişilemez.
+
+#### `is_uuid(text)`
+36 karakter, 8/13/18/23. konumlarda tire, diğer yerlerde hex.
+
+#### `text_field(body, name)`
+Bir JSON nesnesinin string alanı ya da `""`.
+
+#### `bearer(request)`
+`Authorization: Bearer <key>` okur; anahtarı yalnızca `ansekai_dk_` ile başlıyorsa döndürür, yoksa `""`. (Yani OAuth ya da diğer bearer token'ları burada yok sayılır.)
+
+#### `scopes_of(text)`
+`{read,write}` gibi bir Postgres dizi metnini vektöre ayrıştırır. Virgüllerden böler, tırnak işlemez (scope'lar sabit kelimelerdir).
+
+#### `read_scopes(body)`
+JSON'dan `scopes` alır: bilinen string'lerden oluşan bir dizi olmalıdır; bilinmeyen ya da string olmayan değer `nullopt` verir; hiç yoksa `nullopt`. Tekrarsız olarak `kScopes` sabit sırasıyla döndürür.
+
+#### `array_text(scopes)`
+Tekrar `{a,b}` metnine çevirir.
+
+#### `key_json(row)` ve `ANSEKAI_KEY_COLUMNS`
+Bir anahtarın JSON'u: `id`, `name`, `prefix`, `scopes`, `createdAt`, `lastUsedAt` (hiç kullanılmadıysa null). Makro SELECT sütunlarını bu sırayla listeler, zamanlar UTC ISO.
+
+#### `owned_game(request, game_id, owner)` (özel)
+Giriş yapmış bir kullanıcı (`request_user`, yani bir deploy anahtarı kendisi anahtar yönetemez), bir uuid oyun kimliği ve o kullanıcı için `games::find_game` gerektirir. `owner`'ı ayarlar. Kimliği ya da boş döndürür.
+
+#### `tell(database, owner, game, action, name, scopes)`
+Oyun adını okur ve sahibine bir `kSecurityChanged` postası gönderir (değişiklik `deploy_key`, eylem `created`/`scopes`/`deleted`).
+
+#### `list_keys(request)`
+GET `/api/deploy-keys?gameId=`. Sahip değilse 404 `game_not_found`. `{keys:[...]}` döndürür, oluşturma sırasına göre.
+
+#### `create_key(request)`
+POST gövdesi `{gameId, name, scopes}`. 400 `invalid_request` (JSON değil), 404 `game_not_found`, 400 `invalid_name` (boş ya da 60'tan uzun), 400 `invalid_scopes`, 403 `too_many_keys` (20). Sırrı üretir, özeti INSERT eder, sahibine posta atar, 201 `{key, secret}` döndürür. Sırrın sunucudan çıktığı tek an budur.
+
+#### `change_scopes(request)`
+POST `{gameId, keyId, scopes}`. 400 `invalid_request` (JSON değil), 404 `key_not_found` (oyun çağıranın değilse ya da `keyId` uuid değilse de bu döner), 400 `invalid_scopes`. Anahtar ve oyun kimliğiyle sınırlı UPDATE, sahibine posta, `{key}` döndürür.
+
+#### `delete_key(request)`
+POST `{gameId, keyId}`. JSON olmayan gövde için 400 `invalid_request`; oyun çağıranın değilse, `keyId` uuid değilse ya da hiçbir satır eşleşmediyse 404 `key_not_found`. DELETE ... RETURNING; posta atar; `{}` döndürür.
+
+#### `whoami(request)`
+GET `/api/deploy/whoami`. Bir aracın anahtarını kontrol etmesi için: silinmemiş bir oyunun anahtarı için `{gameId, game, key, scopes}` döndürür (`game` oyun adı, `key` anahtara verilen addır), aksi halde 401 `invalid_deploy_key`.
+
+#### `deploy_user(request)`
+Bir node üzerinde hiçbir şey döndürmez (anahtarlar main'de yaşar). Bearer'ı, eşleşen `kRoutes` girdisini (method ve path) ve `network::homes::request_game(request)` ile oyunu bulur (uuid olmalı). Anahtarı özet ve silinmemiş oyun için arar; scope'un anahtarda olduğunu kontrol eder; sahibi `find_user` ile yükler ve banned bir sahibi reddeder. `last_used_at` değerini en fazla dakikada bir günceller. Sahibi `User` olarak döndürür, böylece route'un geri kalanı sahibi görür. Çağıran: `routes.cpp` içindeki `request_user`: önce oturum cookie'sini dener; cookie yoksa OAuth'u (`oauth_user`), sonra `deploy_user`'ı dener.
+
+#### `add_deploy_key_routes(router)`
+Beş Blocking route kaydeder: GET `/api/deploy-keys`, POST `/api/deploy-keys/create`, `/scopes`, `/delete`, GET `/api/deploy/whoami`. `main.cpp` içinden çağrılır.
+
+### `src/auth/google.cpp` — Google OAuth ile giriş
+
+libcurl ve OpenSSL base64 çözmeyi kullanır.
+
+#### Sabitler
+`kAuthorizeUrl = "https://accounts.google.com/o/oauth2/v2/auth"`, `kTimeoutSeconds = 10`.
+
+#### `escape(text)` (özel)
+`curl_easy_escape` ile URL kaçışı.
+
+#### `redirect_uri(config)` (özel)
+`config.public_url + "/api/auth/google/callback"`.
+
+#### `collect(...)` (özel)
+Bir string'e ekleme yapan curl write callback'i.
+
+#### `post_form(url, form)` (özel)
+10 saniye zaman aşımıyla, sinyal kullanmadan bir form POST eder. Gövdeyi yalnızca HTTP 200 için döndürür; aksi halde `cerr`'e loglar ve `nullopt` döndürür. Bloklayan bir ağ çağrısıdır, bu yüzden yalnızca blocking route'ta çağrılmalıdır.
+
+#### `jwt_claims(token)` (özel)
+Bir JWT'nin orta kısmını alır, base64url'ü base64'e çevirir, dolgu ekler, `EVP_DecodeBlock` ile çözer, dolgu sayısını çıkarır, JSON'u istisnasız ayrıştırır. Biçim hatalarında `nullopt`. İmzayı kontrol etmez.
+
+#### `google_login_url(config, state)`
+Google onay URL'sini oluşturur: client id, redirect uri, `response_type=code`, scope `openid email profile`, `state` (çağıranın tuttuğu CSRF karşıtı değer) ve `prompt=select_account`.
+
+#### `google_profile(config, code)`
+Kodu `config.google_token_url` adresinde bir `id_token` ile takas eder. `iss` Google mı, `aud` bizim client id'mize eşit mi, `exp` gelecekte mi, `email_verified` true mu, `sub` ve `email` boş değil mi diye kontrol eder. Profili ya da boş döndürür.
+
+### `src/auth/plans.cpp` — plan tablosu
+
+#### Sabitler
+`kMegabyte = 1,000,000`, `kGigabyte = 1,000 MB`, `kMillion`.
+
+#### `kPlans`
+Üç plan (alan sırası `Plan` içindeki gibi):
+- `solo`: 1 oyun, 1 GB depolama, 1 loop, tick 5, loop bütçesi 50 ms, 1M çalıştırma, 50 MB dosya, 1 MB önbellek belleği, 50 MB disk önbelleği, $0, room tick 8, 5 room, 1 bölge, 200 cent dahil.
+- `studio`: 5 oyun, 50 GB, 5 loop, tick 20, 200 ms, 10M çalıştırma, 1 GB dosya, 32 MB önbellek belleği, 500 MB disk önbelleği, $49, room tick 32, 100 room, 3 bölge, 2000 cent.
+- `live`: sınırsız oyun, 500 GB, 20 loop, tick 60, 1000 ms, 100M çalıştırma, 5 GB dosya, 256 MB önbellek belleği, 5 GB disk önbelleği, $299, room tick 128, 1000 room, 10 bölge, 7500 cent.
+
+#### `kUnlimitedPlan`
+Yalnızca taşmayı önleyen büyük sayılar: oyun limiti yok, depolama 10^6 GB, 100 loop, tick 60, 1000 ms loop bütçesi, 10^6 milyon çalıştırma, 50 GB dosya, 256 MB önbellek belleği, 1000 GB disk önbelleği, $0, room tick 128, 10000 room, 100 bölge, 0 cent. Kimliği `kUnlimited`.
+
+#### `unlimited_for_everyone`
+Genel bir `std::atomic<bool>`, varsayılan false.
+
+#### `find_plan(id)`
+Genel bayrak ayarlıysa ya da kimlik `"unlimited"` ise sınırsız planı döndürür (bir node `unlimited` değerini hesabın planı olarak duyar). Aksi halde kimliğe göre bulur, bilinmeyen kimlikte `nullopt`. Çok sayıda çağıranı var (billing, games, cache, loops, homes).
+
+#### `choosable_plan(id)`
+Yalnızca `solo`/`studio`/`live` için true (böylece `unlimited` yalnızca sunucu yöneticisinden gelebilir). Çağıranlar: billing, games route'ları, plan istekleri.
+
+#### `set_everyone_unlimited(bool)` / `everyone_unlimited()`
+Bayrağı ayarlar ve okur. Ayarlayıcı, ayarlar yüklendiğinde/değiştiğinde `site/site.cpp` içinden çağrılır.
+
+## Ayarlar, sabitler ve limitler
+
+| Ad | Değer | Anlamı |
+|---|---|---|
+| `kMaxEmailSize` | 254 | en uzun e-posta |
+| `kTokenSize` (accounts) | 32 bayt | oturum token boyutu |
+| `kSessionLifetime` | 30 gün | oturum bitişi |
+| `kTicketSize` (codes) | 32 bayt | ticket token'ı |
+| `kLifeMinutes` | 10 | kod ömrü |
+| `kMaxTries` | 5 | ticket başına yanlış kod |
+| `kMaxCodes` / `kWindowMinutes` | 5 / 15 | pencerede e-posta ve amaç başına kod |
+| eski satırlar | 1 gün | bundan eski `email_codes` satırları her gönderimde silinir |
+| `kMemoryKib`, `kIterations`, `kLanes` | 65536, 3, 1 | Argon2id parametreleri |
+| `kSaltSize`, `kHashSize` | 16, 32 | bayt |
+| `kHashWait` | 1 s | `Busy` öncesi özet slotu bekleme süresi |
+| `hash_slots()` | clamp(çekirdek/2, 1, 4) | paralel özetler |
+| panel slotları | max(1, hash_slots/2) | panel ve yönetici için |
+| oyun başına pay | max(1, slots/2) | başka oyun beklerken üst sınır |
+| `kPrefix` | `ansekai_dk_` | deploy anahtarı öneki |
+| `kSecretBytes` | 24 | sır baytı (48 hex) |
+| `kMaxNameSize`, `kMaxKeys` | 60, 20 | anahtar adı ve oyun başına anahtar |
+| `kScopes` | read, write, publish, delete | deploy anahtarı scope'ları |
+| Google `kTimeoutSeconds` | 10 | curl zaman aşımı |
+
+## Dikkat edilecek tuzaklar
+
+- Ham sırları asla saklamayın. Oturumlar, ticket'lar, kodlar ve deploy anahtarları yalnızca SHA-256 olarak saklanır.
+- Her `User` sorgusu, `user_from`'un beklediği sırayla 8 sütunu seçmelidir.
+- `check_code` denemeyi karşılaştırmadan önce sayar. Sayımı karşılaştırmanın sonrasına taşımayın.
+- Bir kod DELETE...RETURNING ile kullanılır. Böyle kalsın ki iki istek birden başarılı olamasın.
+- Bilinmeyen bir e-posta için "hesap yok" diyen her şey, yanıtları ve süreleri eşit tutmak için `fake_ticket`, `send_taken` ve `waste_password_check` üzerinden geçmelidir.
+- `hash_password` ve `verify_password` `http::Busy` fırlatabilir. Bunları blocking route'larda çağırın ve yanıtı HTTP katmanına bırakın.
+- Oyuncu parolaları için oyun kimliğini verin, panel/yönetici için hiçbir şey vermeyin; yoksa yanlış havuzu kullanırsınız.
+- `verify_login` normalize edilmiş (küçük harfli) e-posta bekler; kendisi normalize etmez.
+- Argon2 parametreleri her özette saklanır; sabitleri değiştirmek eski özetleri bozmaz ama eski özetler eski gücünü korur.
+- `deploy_user` yalnızca tam olarak listelenen method+path için çalışır. Yeni bir route'un anahtarla çağrılabilmesi için doğru scope ile `kRoutes`'a eklenmesi gerekir. Bir anahtar asla anahtar yönetmez (`owned_game` cookie oturumu kullanır).
+- Deploy anahtarları node'larda çalışmaz.
+- Google profili: doğrulanmamış e-postalar reddedilir; zaten parola hesabı olan bir e-posta `EmailTaken` döndürür.
+- Posta kapalıyken kodlar logda yazdırılır (`std::cerr`).
+- Bayrak ayarlıyken `find_plan` her şey için, bilinmeyen kimlikler dahil, sınırsız döndürür.
+
+## Nasıl değiştirilir
+
+1. **Yeni bir kod amacı eklemek** (örneğin "hesabı sil"): `codes.hpp` içinde `codes` namespace'ine `inline constexpr const char *kX` ekleyin; mail modülünde (bu parçanın dışında) bir posta şablonu ekleyin; `codes.cpp` içindeki `template_of`'a bir dal ekleyin; `routes.cpp` içinde onunla `send_code` ve `check_code` çağırın.
+2. **Deploy anahtarlarının yeni bir route'u çağırmasına izin vermek**: `deploy_keys.cpp` içindeki `kRoutes`'a `{"METHOD", "/path", "scope"}` ekleyin ve `std::array<Route, 26>` içindeki dizi boyutunu artırın. Route'un oyununu `network::homes::request_game` ile bulduğundan emin olun.
+3. **Yeni bir deploy anahtarı scope'u eklemek**: `deploy_keys.cpp` içinde `kScopes`'a ekleyin (ve dizi boyutunu artırın), `kRoutes` içinde kullanın ve panel arayüzünü güncelleyin (bu parçanın dışında).
+4. **Bir plan limitini değiştirmek ya da plan eklemek**: `plans.cpp` içindeki `kPlans`'ı düzenleyin (ve `std::array<Plan, N>`); `plans.hpp` içindeki `struct Plan`'a bir alan ekleyin ve üç satırın hepsinde ve `kUnlimitedPlan` içinde doldurun. `choosable_plan` yeni planı kendiliğinden alır; billing bir fiyat isteyebilir (belirsiz: bkz. billing modülü).
+5. **Parola özetlemeyi güçlendirmek**: `crypto.cpp` içinde `kMemoryKib`/`kIterations` değerlerini değiştirin. Eski özetler yine doğrulanır.

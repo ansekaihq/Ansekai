@@ -1,0 +1,467 @@
+# Ansekai threat model
+
+Turkish version: [THREAT_MODEL.tr.md](THREAT_MODEL.tr.md). Report a security problem privately, see [SECURITY.md](SECURITY.md).
+
+This file says what Ansekai protects, who can attack it, what the code does against it. It is written from the code in `backend/src`, `deploy/` and the guides in `guide/en/`, not from plans. If a mitigation is not named here with a file, it is not claimed.
+
+Method: STRIDE per area. S = spoofing, T = tampering, R = repudiation, I = information disclosure, D = denial of service, E = elevation of privilege.
+
+Words: **main** is the one server that owns the network (panel, master database, ticket signing key). A **node** is any other server. Both are **members**. A **home** is the member where a game lives for life. A **room** is a live match. A **plugin** is a Luau script of a game owner. A **link** is a direct encrypted game connection (the Self packet). A **world** is an uploaded physics scene.
+
+Contents:
+1. Trust boundaries and assets
+2. The main server
+3. Node servers (roles, signed node calls, gossip)
+4. The admin panel
+5. Player-facing surface and the route table
+6. Luau and Kumi plugin sandbox
+7. Rooms, sync and worlds anti-cheat
+8. Storage, Kura and cache
+9. Billing and Paddle
+10. OAuth and MCP
+11. Deploy, release signing and the root key
+
+---
+
+## 1. Trust boundaries and assets
+
+### Actors
+
+| Actor | Trusted with | Not trusted with |
+|---|---|---|
+| Root key holder (the owner, off server) | what every server will install | n/a |
+| Main server process | the master database, the ticket signing key, the network key | n/a |
+| Admin (`is_admin`) | site settings, users, payments, network | game data of owners beyond the panel |
+| Game owner (signed-in panel user) | own games, code, settings | other owners' games (answered as 404) |
+| Node server | games placed on it, a copy of the owners' accounts | the main's secrets, other nodes' games |
+| Game client / player | own session, own data, public routes of the game key | everything else; every body, header and token is hostile |
+| Luau code of an owner | what the sandbox API gives | the OS, other games, the database outside the API |
+| Anyone on the internet | public routes | all else |
+
+### Trust boundaries
+
+```
+ internet ---> Caddy / panel (Next.js, user ansekai-web) ---> ansekai server (user ansekai)
+   players:  HTTPS, WebSocket, WebTransport, Self packets (TCP/UDP)
+   members:  gossip (UDP), peer TCP, QUIC (ansekai-peer), HTTPS with tickets
+   root:     release.sh / ansekai-release (root) <-- files in /var/lib/ansekai --> server
+   owner's computer: root.key (never on a server)
+```
+
+1. Internet to server: every request is hostile until a route-level check passes.
+2. Frontend to server: `X-Ansekai-Frontend` secret decides if a loopback request really came through the panel or Caddy (`backend/src/http`, `site::is_local`).
+3. Server to root: the server user writes `take.json` and `status.json`; root code treats every file in `/var/lib/ansekai` as untrusted (`deploy/ARCHITECTURE.md` section 6).
+4. Member to member: signed tickets, signed gossip, signed peer hello. A member is not trusted because of its address.
+5. Plugin to host: Luau sandbox with limits (section 6).
+6. Home to room server: a remote room server is trusted only as far as the home clamps it (section 7).
+
+### Assets
+
+| Asset | Where | Why it matters |
+|---|---|---|
+| Root key (`root.key`, passphrase) | owner's computer only | signs the list of release keys; whoever holds it can get code onto every server |
+| Release key | main, `/etc/ansekai/release.key` | signs manifests |
+| Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members` (main), locked with AES-256-GCM | forge member calls, join, read releases |
+| Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database; back it up with the database |
+| Network key (`ansekai-net:...`) | `site_settings`, env | join the network, download releases |
+| Master database (PostgreSQL) | main | accounts, games, players, billing state |
+| Game API key | public by design | picks a game; proves nothing |
+| Game token secret | per game, database | signs player tokens, storage links, realtime cursors |
+| Player passwords and sessions | database (Argon2id hashes, SHA-256 of tokens) | account takeover |
+| Paddle API key and webhook secret | env file | payments |
+| Telegram token | `site_settings.alerts` (`site/ARCHITECTURE.md`) | alert channel |
+| Player files and cloud saves | Kura (`config.storage_path`) and PostgreSQL | player privacy |
+| Availability of rooms and links | all servers | the product |
+
+---
+
+## 2. The main server
+
+The main is the most valuable target: it holds the account database, signs tickets and gives out the network key.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Request forged as coming from the panel or "local" (setup, `/metrics`) | `http::from_frontend` needs loopback and a constant-time secret match, `backend/src/http`; `site::is_local`, `backend/src/site/site.cpp` |
+| S | Stolen browser session | cookies store only the SHA-256 of the token; `SameSite`; password asked again for sensitive steps; password or e-mail change ends other sessions and OAuth tokens (`backend/src/auth/ARCHITECTURE.md`) |
+| T | Cross-site form posts | every POST needs a JSON content type; foreign `Origin` with a session cookie on a changing method gives 403 (`site::gate`) |
+| R | Who did what | admin and game events go to logs and alerts (`backend/src/logs`, `site/alerts.cpp`) |
+| I | Account enumeration | same answer for taken and free e-mail; fake Argon2 check for missing accounts (`waste_password_check`) |
+| I | Secrets in the database | the network secret, ticket and member private keys, member secret and the alert tokens are locked in `site_settings` with AES-256-GCM under a key in a file (`site/secrets.cpp`, `secret_key_path`), so a copy of the database alone shows none; responses show booleans for secrets; settings for the public never carry them (`site/ARCHITECTURE.md`) |
+| D | Login brute force | 5 tries per mail code; 5 codes per e-mail and purpose in 15 min; login limiter 10 per address and 50 total in 15 min; second step 5 tries per ticket, 10 fails per 15 min (`auth/ARCHITECTURE.md`) |
+| D | Request flood on site routes | per-IP `site_limit` 3000/min and stricter `auth_limit` 30/min on `kAuthPaths` (`site/site.cpp` `limited`); nft guard per address on every server (`deploy/guard/guard.nft.template`) |
+| D | Argon2 CPU/memory exhaustion | 64 MiB, 3 iterations, slot pool `clamp(cores/2,1,4)`, fair share between games, 1 s wait for a slot (`auth/crypto.cpp`) |
+| E | A banned or held user keeps access | `session_user` returns nothing for banned; `refuse_held` blocks changes of held accounts |
+| E | SQL injection | all SQL uses parameters; the one string glue (`secret_column` in `auth/second_factor.cpp`) must stay a constant |
+| E | Google sign-in forged | panel login uses the claims of the id token received directly from Google over TLS (`auth/ARCHITECTURE.md`) |
+
+---
+
+## 3. Node servers
+
+### Roles
+
+- **Main**: panel, admin, account database, ticket signing, releases.
+- **Node**: hosts games (a game's **home** is fixed for life), has a copy of the owner's account, no site. A node answers 404 for anything that is not a game route, a network route, a ticketed panel call or `/api/site` (`site::gate`).
+- **Home**: the member where a game's data and plugins run. The main forwards panel calls for a remote game with a 60 s ticket (`network/homes.cpp`). A client that reaches the wrong member gets 421 `wrong_home`.
+
+### Signed node calls
+
+- Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
+- Only `/api/storage/file` may take a ticket in its address (`kFileRoute`).
+- Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC); only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404.
+- Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer`, or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
+- Join: network key compared in constant time; HMAC proof with the member secret over network, name and time (60 s); certificate signed by the main; a new member key must be signed by the old one; removed names are refused forever (`network_removed`).
+- Names must be real domain names (`allowed_address`); `insecure_network` relaxes this for developer machines only.
+
+### Gossip
+
+SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memory, a 60 s time skew limit and, in format 2, a signature by the member key. Certificates are needed for unknown members or changed role/region; a member's own build info is accepted only from itself; "down" claims need two accusers in 30 s; an "alive" relayed by another needs the member's own stamp (`network/ARCHITECTURE.md` section 6).
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Fake node joins | network key, HMAC proof, certificate chain to the main's ticket public key; joiner re-checks every field (`network/network.cpp`) |
+| S | Fake gossip | MAC + replay + signature + certificate |
+| S | Fake member call | signed tickets, Ed25519 caller signature |
+| T | Altered node call | signature covers the ticket text; peer frames are AEAD |
+| R | A member denies an action | signatures name the member |
+| I | Node learns main secrets | a node only holds what `store_join` gives it: certificate, ticket public key, member secret, gossip key, member list |
+| D | Dead or lying member | circuit breaker per member, max 16 calls in flight, "rest" 10 s after no answer (`homes.cpp`); `down` needs 2 accusers |
+| D | Slow or stuck join | pending game creations are retried every 10 s and dropped after 2 minutes (`sweep_pending`) |
+| E | Stolen member secret | the thief can ask for keys until removed; `admin_remove` rotates the gossip key and network secret |
+| E | A room server lies to its home | beats clamped by time since last beat, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls` |
+
+Other facts: Member routes answer 404, never 403, to hide themselves.  `POST /api/network/release/take` is guarded by `from_main(request)`.
+
+---
+
+## 4. The admin panel
+
+Pieces: the hidden path, the admin header, TOTP, the setup wizard, local-only gates.
+
+- **Setup wizard** (`POST /api/setup`, `site/site.cpp`): only on a request that is `is_local` (loopback and frontend secret) and only while `setup_done = false`. The write is `UPDATE ... WHERE setup_done = false RETURNING id`, so only one setup wins. The setup creates the admin path (`random_token(kAdminPathBytes)`).
+- **Hidden admin path**: the panel sends `X-Ansekai-Admin: <path>`; `admin_of` compares it in constant time with the stored path, then requires a signed-in user with `is_admin`; otherwise the route answers 404 `not_found` (`site::admin_of`). All `/api/admin/*` routes go through it.
+- **TOTP**: every admin must set up an authenticator app and recovery codes (an admin without it gets nothing from `admin_of`, only the setup routes use `admin_before_second_step`; `auth/second_factor.cpp`, routes `/api/admin/second-factor/*`). When enabled, login returns a second-step ticket; 5 tries per ticket, 10 fails per 15 min; a TOTP step is single use (`UPDATE ... WHERE totp_last_step < $2`); recovery codes are single use (`used_at IS NULL`). Enabling or disabling asks the password again (`check_password`).
+- **Admin sign-in does not need a mail code** on purpose, so a broken mail server cannot lock out the person who fixes it (`auth/routes.cpp`).
+- **Private site and nodes**: 404 for anything not allowed (`site::gate`).
+- **`/metrics`** needs `is_local` or a bearer token from the env file (`metrics/metrics.cpp` `may_scrape`).
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Guess the admin path | 64 random bits; constant-time compare; 404 on mismatch; plus sign-in and `is_admin` |
+| S | Stolen admin password | Argon2id, login limiter, TOTP second step required for every admin |
+| T | Cross-site request to admin | JSON content type required; `Origin` check; cookies `SameSite` |
+| E | Second admin created | `create_admin` is reached only through setup |
+| E | Local-only setup hit from outside | `is_local` needs loopback and the frontend secret; a proxy that passes headers cannot fake it (comment in `site::is_local`) |
+| I | Settings leak | secrets never in public settings JSON; `good_webhook` blocks server-side requests to other hosts; `web_address`, `github_repo`, `version_api` limit outgoing URLs (https, known hosts) |
+| D | Many admin calls | same per-IP limit as the site |
+| E | Admin lockdown | none beyond path + login |
+
+---
+
+## 5. Player-facing surface
+
+### Identity model
+
+- The **game API key** (`X-Ansekai-Key` or `key`) is public by design (CORS is open on purpose). It only picks the game (`players::request_access`).
+- A **player token** proves the player. Token types are checked exactly (no `alg: none`, HMAC with `CRYPTO_memcmp`, Ed25519, PASETO pre-auth encoding); `iss` = `ansekai`, `aud` = game id, `exp`. A signed token also needs a session row, and the row join includes the game id (`players/ARCHITECTURE.md`).
+- **Tickets**: a room ticket is one use, 60 s, in the memory of the server that made it (`rooms/ARCHITECTURE.md`). A storage link is an HMAC-SHA256 of `id.expires.etag.access` with the game's token secret, at most 7 days. A world upload ticket is `world.<user>.<game>.<until>.<hmac>` or a member ticket with purpose `world_upload`.
+- **Links** (Self packet over TCP/UDP): session key = HKDF(KEM secret, salt = TLS key); only over TLS unless `config.insecure_link`; AEAD tag checked before the replay window; no reply on failure; UDP amplification bounded by the 3x rule and probes; 100000 sessions, 25000 per game (`link/ARCHITECTURE.md`).
+- **WebTransport**: TLS 1.3, ALPN `h3`, address-bound Retry tokens, `kMaxSessions`; room tickets by `rooms::socket_accept`, module keys by `players::socket_accept` (`webtransport/ARCHITECTURE.md`).
+
+### The gate
+
+Every client route calls `request_access` then `check_gate` (`players/routes.cpp` `refused`), in this order: game stopped (403 `game_stopped`), SDK off (403 `sdk_disabled`), engine SDK off (403 `sdk_off`), overage limit except for `auth` and `data` (403 `overage_limit`), wrong connection mode (403 `wrong_connection`), then the per-game-and-module IP policy from `limits` (`backend/src/limits`).
+
+`src/limits` details: allow and block lists (CIDR, up to 100 per list), up to 10 rules, windows up to 7 days, block time up to 30 days, up to 1,000,000 requests; scopes per IP or global; IPv6 counted per /64; allow/block lists win over rules; counters in 16 shards each with 200,000 counters at most, old ones dropped first, blocked keys survive a flood; a random seed stops aiming keys at one shard (`limits/ARCHITECTURE.md`). Counters are kept in memory. Rules are set per game and module by the game owner in the panel. A separate fixed limit of 100 e-mail answers per hour per game and IP protects register and upgrade (`players/routes.cpp` `kEmailChecks`). Work is also bounded by the pool: 64 queued jobs per lane (game) on the link server, per-game lanes on HTTP (`http/ARCHITECTURE.md`).
+
+### Route table
+
+Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`session_player`). **Gate** = `check_gate` as above including the module's `limits` policy. "Panel" = signed-in owner of the game (`panel_game` or `games::find_game`; non-owners get 404 `game_not_found`).
+
+#### Player routes (`players::add_client_route`: CPU scope, open CORS)
+
+| Route | Who may call | Auth check | Limit |
+|---|---|---|---|
+| `POST /api/players/register` | anyone with the game key | Key, Gate; body JSON | Gate; 100 e-mail answers/h per game+IP; Argon2 slot pool |
+| `POST /api/players/login` | same | Key, Gate; password 8-128; fake hash on unknown e-mail | Gate; Argon2 pool |
+| `POST /api/players/guest` | same | Key, Gate | Gate; idle guests cleaned by owner setting |
+| `POST /api/players/google` | same | Key, Gate; RS256 with `kid`, issuer, audience, expiry, `email_verified`, token at most 4096 | Gate |
+| `POST /api/players/upgrade` | signed-in guest | Key, Gate, bearer token | Gate; 100 e-mail answers/h |
+| `POST /api/players/logout`, `GET /api/players/me` | the player | Key, Token | Gate (token calls) |
+| `POST /api/link/session` | anyone with the key (TLS) | Key, Gate; `tls_required` unless insecure_link | 100000 sessions, 25000 per game |
+| `GET /api/link/webtransport` | anyone | none (public connection info) | site limit not applied to game paths |
+| `GET /api/network/ping` | anyone | none | none beyond guard |
+| `GET /api/network/home` | anyone with the key | Key lookup only | none beyond guard |
+| `POST /api/data/get,list,set,delete,increment` | player | Key (module `data`), Token, per-key Access rules, key/value checks (`valid_key`, `storable`) | Gate; value limits |
+| `POST /api/cache/get,set,delete,increment` | player | Key (`cache`), Token; shared keys read-only (403 `read_only_key`) | Gate; 12 KB value, TTL at most 30 days |
+| `POST /api/realtime/get,list,set,delete,sync` | player | Key (`realtime`), Token; `Server` paths look absent (404); writes need `Shared`; sealed cursors | Gate; size 4096; plan storage (403 `storage_full`) |
+| `POST /api/plugins/call` | player, or anyone for a public rpc | Key (`plugins`), `call_access`, Token for non-public rpc, then Gate | Gate; sandbox limits (section 6) |
+| `POST /api/storage/info,list,url,update,delete` | player | Key (`storage`), Token (`session_of`), ownership via `readable` / `not_your_file` | Gate; plan limits |
+| `POST /api/storage/upload` (stream) | player | Key, Token, Gate, `valid_content_type`, size vs plan | plan space, disk reservation, 1 day trash row |
+| `GET /api/storage/file` (stream) | signed link holder, or key plus token, or panel | HMAC link (constant time, at most 7 days) then Gate; otherwise `readable` | Gate also for links |
+| `GET /api/content` | anyone with the key | Key (`content`), Gate | Gate |
+| `POST /api/rooms/join,current,match,cancel,create,list,regions` | player | Key (`rooms`), Token (`session_player`), Gate; `tls_required` where set | matching 120 s wait; room limits (section 7) |
+| `POST /api/rooms/link` | holder of a room ticket | one-use 60 s ticket, TLS | ticket life |
+| Link and WebTransport messages | session holder | AEAD session / ticket, then `players::link_call` / `socket_message` apply the same Gate | per-session 32 waiting, 64 stored answers |
+
+#### Panel route families (signed-in owner; admin routes also need the hidden path)
+
+| Route family | Who may call | Auth check | Limit |
+|---|---|---|---|
+| `/api/auth/*`, `/api/account/*` | anyone (sign-up, login, reset) / signed-in user | code and password checks, `is_json`; Google state cookie | `auth_limit` 30/min per IP; code and login limiters |
+| `/api/games`, `/api/game`, `/api/game/*` (modules, limits, sdks, tokens, players, plugins, loops, rooms, worlds, data, cache, storage, content, usage, metrics) | game owner | `request_user` + ownership; `refuse_held`; locked game 423; non-owner 404 | `site_limit` 3000/min per IP |
+| `/api/deploy-keys*` | owner (cookie session only) | a key can never manage keys | site limit |
+| `/api/deploy/whoami` and 26 `kRoutes` | deploy key | key hash, scope read/write/publish/delete, game id; refused on a node and for banned owners (`auth/deploy_keys.cpp`) | per route scope |
+| `/api/billing*` | owner | sign-in, payments on, terms, ranges, game ownership | `kTopupsPerHour` 10 |
+| `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
+| `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP) else 404 | site limit |
+| `/api/plan-requests` | owner | sign-in | site limit |
+| `/api/oauth/*`, `/oauth/*`, `/mcp` | see section 10 | | |
+| `/api/game/ticket`, `/api/regions` | owner / anyone | sign-in and ownership | site limit |
+| `/metrics` | local panel or scraper | `is_local` or bearer token | none |
+| `/api/health`, `/api/site*`, `/api/docs*` | anyone | none | `/api/site` exempt from the site limit |
+
+#### Member routes (404 to everyone else)
+
+| Route | Who may call | Auth check |
+|---|---|---|
+| `POST /api/network/join` | a new member via any seed (a node forwards to main) | network key (constant time), name, region, format, HMAC proof (60 s), not removed |
+| `POST /api/network/key`, `/rekey` | a member | HMAC proof with member secret; new key signed by the old; `/rekey` needs a ticket |
+| `POST /api/network/update` | main to node | ticket |
+| `GET /api/network/release`, `/release/package` | members | `X-Ansekai-Network-Key`; strict package name regex |
+| `POST /api/network/release/take`, `GET .../take` | the main only | `from_main`, ticket ("-","-") |
+| `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main to node | member ticket `t3` of purpose `create`/`drop`/`stop`/`user`; role must be `node` |
+| `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | members | `rooms::network::caller` (signature or HMAC), room ownership checks |
+| `POST /api/network/data/take,apply` | members | `caller`; token for the game, change order, expiry |
+| `POST /api/network/worlds/piece` | members | `caller`; the member must have a room of that world |
+| `GET /api/network/numbers` | main | ticket (user and game `-`), role must be `node` |
+| `GET /api/network/metrics` | main | (`metrics/metrics.cpp` `member_metrics`) |
+| `POST /api/network/alert` | nodes | `rooms::network::caller` |
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Forged player token | exact header text, constant-time HMAC, signature checks, session row bound to game |
+| S | API key abuse | key is public; real power needs a token; gate order does the cheap checks first |
+| T | Replay of Self packets | counter nonce with direction byte, 64-bit replay window after the tag |
+| R | Player denies an action | plugin and room logs (owner only) |
+| I | Existence of other players' data | private data and files answer 404 |
+| I | Uploaded file runs script in the browser | `shown_inline` only safe types; `Content-Security-Policy: sandbox`, `nosniff` |
+| D | Flood of register/login | Argon2 pool with fair share, Gate, e-mail limit, guard nft |
+| D | Many sessions | 25000 per game cap |
+| D | Garbage on link ports | dropped silently; TCP frame over 16 KiB closes; silent connections closed after 30 s |
+| E | Player calls an owner route | owner routes need a cookie user; keys and tokens do not map to them |
+| E | Join with a rate-limit key collision | `owner` passed to `Limiter` |
+
+---
+
+## 6. Luau and Kumi plugin sandbox
+
+Owners' code (plugins, loops, room templates) is the main code-execution risk. Kumi graphs are only data: the graph is never executed or read by the server; only the generated Luau runs (`kumi/ARCHITECTURE.md`, graph at most 512 KiB).
+
+### What the sandbox does
+
+- Luau (not native): `lua_newstate` with a custom allocator per run (`plugins/vm.cpp`), `luaL_sandbox`, `luaL_sandboxthread`, `debug` removed, the `ansekai` API tables set read-only by hand, an `interrupt` hook for time. Bytecode is trusted only if it came from `compile`; foreign bytes must never be loaded.
+- Fresh sandbox per run (rpc, hook, job): the machine is closed at the end of the scope (`Machine`). Loops and rooms keep a machine alive between steps (`LoopMachine`), so they keep state by design, with 16 MiB instead of 8.
+- One transaction per run: `execute` opens a `Transaction`; only an outcome `Done` commits. `Failed`, `TimedOut`, `OutOfMemory`, `Crashed` and dry runs roll back, and held realtime changes are dropped with them (`plugins/ARCHITECTURE.md`). The top of the code has no database access.
+- Panel save and test: logged-in owner, UUID, owns the game, plugin belongs to the game.
+
+### Limits (`plugins/vm.cpp`, `plugins/ARCHITECTURE.md`)
+
+| Limit | Value |
+|---|---|
+| Memory | 8 MiB per run, 16 MiB per loop machine (Luau and physics together) |
+| Code time | 100 ms (server-call waiting time added back); wall clock 5 s; loop step 1 s |
+| Server API calls | 100 per run, 50 per loop step |
+| Logs | 20 lines, 500 bytes each |
+| Result / table depth | 64 KiB / 32 |
+| Source size | 64 KiB; 50 plugins per game; 64 jobs per plugin; job interval 60 s to 30 days |
+| Room sends | 1000 messages and 4 MiB per step |
+| Pool | 4 threads, queue 1024, 256 per game |
+| Physics | 4 worlds per machine, 4096 bodies per world, step cut at 0.25 s, 1024 contacts per step |
+| Failing job | not retried before its next turn (`next_run` moved first) |
+
+Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, others 500 `plugin_error` without detail; details go to the owner's logs only. Player ids are exactly 36 characters and checked against the database (`player_argument`). Physics options must be finite and in range; raw reads (`lua_rawgetfield`) so metatables cannot run code.
+
+### Tests
+
+`backend/tests/fuzz/luau_fuzz.cpp` (hostile Luau through the sandbox), `backend/tests/fuzz/physics_fuzz.cpp`.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Code acts as another player | `player_argument` checks id and game; caller's `GameAccess` is already checked |
+| T | Code corrupts other games | one game id per run; Transaction rolls back on failure |
+| T | Metatable tricks, global changes | read-only API, raw reads, sandboxed globals |
+| I | Reads outside its game | database access only through the API |
+| D | Infinite loop or memory bomb | interrupt hook and allocator limit |
+| D | Queue flood by one game | 256 per game lane; dropped when full or over the usage limit |
+| D | Many tiny jobs | 64 per plugin, 60 s minimum |
+| E | Escape to the host | Luau VM, no `os.execute`/io in the API, `debug` removed |
+| E | Foreign bytecode | only `compile` output is loaded |
+
+---
+
+## 7. Rooms, sync and worlds anti-cheat
+
+### What rooms trust
+
+- **Home vs room server**: rooms may run on a member other than the home. Members trust each other only through signatures (section 3). The home clamps beat numbers by time since the last beat (plus 10 s) times a limit; logs at most 1000 lines of 2000 characters; `home_beat` only updates rooms that are open and on that member; `home_batch` accepts only members with an open room of the game (or closed in the last 10 minutes), modules in `kModules`, reads in `kReadCalls`. A room server that sends no beat for 30 s is closed (`rooms/ARCHITECTURE.md`).
+- **Tickets** are one use, 60 s; **a kicked player stays kicked** for the life of the room (`kicked` set).
+- **Template code** is compiled and dry-run in a `Draft` room before it goes live; Luau runs in the plugin sandbox with time budgets (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
+- **Limits**: 1000 players per room, 10000 remote rooms per server (5000 per home), 1024 events waiting, 256 events per tick, 20 ms of events per step, `kMaxStrikes` = 5 crashes in a row end the room, matching gives up after 2 minutes.
+
+### Sync and anti-cheat (`rooms/sync.cpp`, `worlds/room_world.cpp`, Jolt)
+
+Two kinds of synced objects: **player objects** (owned and moved by a player) and **server objects** (from the world, moved by physics, or held by a player who touched them).
+
+Every accepted state has an **epoch** and **seq**. `Sync::check` returns a `Report` or nothing:
+
+1. **Time**: the move may claim only `min(claimed, arrived)` seconds, where `arrived` = server arrival difference + `kTimeSlack` 0.25 s + half of the (capped) round trip. A client cannot claim more time than it had.
+2. **Speed**: allowed distance = max speed x seconds x 1.1 + 0.25 m; beyond that is `speed`, beyond 3x plus 1 m is `teleport`. Held server objects use `kHeldSpeed` 30 m/s.
+3. **Wall**: a Jolt shape cast (`RoomWorld::cast`, `CastShape` box, sphere, capsule; for held objects `cast_object`) along the path; a hit before the end (fraction between 0 and 1) is `wall`.
+4. **Inside**: a cast at the end point; depth over the skin is `inside`.
+5. **Float** (held objects): the object may not stay higher than a ball thrown at the last touch would, unless something is under it.
+6. Doors that did not move for `min(rtt, kWallRtt) + kSettled` count as walls; a door that just moved does not (the client view is a round trip behind).
+
+On a broken rule the **epoch goes up**, the server sends a **correction** with the last good place (this is the rollback), and moves of the old epoch are ignored until the client confirms the new epoch. Each report adds to a **suspicion score** per player that decays with `kFadeSeconds` 30 s; a template may set `kick_suspicion` (0 to 1) so a player with more is kicked (they can rejoin). Reports are logged and stored for the owner's cheat report (`/api/game/rooms/cheats`), where e-mails are shown only to a person, not to a deploy key.
+
+**Holding rules** (`give`, `take_back`, `reclaim`): a free server object is `give`n to the first player touching it within `kTouchMargin` 0.1 m; a holder is checked with the same rules as any player. The server `take_back`s it when: the holder did not touch for `kHoldSeconds` 1 s; nothing is under it for `kAirMost` 2 s (the holder rests `kHoldRest`); the object was pulled toward the holder's body more than `kPullMost` 1 m (a ball glued to the feet); or the holder left. Another toucher may get it only if the holder has not touched for `kTakeAfter` 0.25 s and the object is slower than `kTakeBelow` 2 m/s. `give` and `take_back` both bump the epoch and reset seq, so the client must follow the authority message. `reclaim` is called when the room's Luau code moves a world object: any holder lets go at once ("the code wins").
+
+Input caps: 8 objects per player, 256 per room, 8 moves per object per step, snapshot 1000 bytes, `kMaxData` 1024 bytes of data, `kMaxCoordinate` 100000, shape size at most 20, prefab name 128.
+
+### Worlds
+
+Uploaded scene files (`AWLD`): the exporter is not trusted. Upload needs a ticket (HMAC, expiry, purpose) from a signed-in owner or a deploy key with `write`; the whole file is parsed and built again; every number must be finite and in range; limits 32 MB per file, 16384 bodies, 256 objects, 2,000,000 triangles, 20 worlds and 512 MB per game, 4 uploads at once per server, 512 MB shape memory per version. A stored file is addressed by sha256 and re-checked by `shared`. The `storage_trash` row exists before `put_object` so a crash cannot leave a permanent orphan. A member serves a world piece only if it has a room of that world.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Move another player's object | moves apply to owned or held objects; owner is the session player |
+| T | Speed, teleport, fly, noclip | checks 1-5 above, correction and epoch |
+| T | Speed hack with fake clock | `min(claimed, arrived)` seconds |
+| T | Glue a ball to the feet or throw it into a wall | pull limit, air limit, `inside` and `float` checks, hold time limits |
+| R | Cheater denies | cheat reports with kind, meters, suspicion, kicked flag in the panel |
+| I | Hidden objects leak | `set_interest` radius sends only nearby objects |
+| D | Many objects or moves | caps listed above; step cut at 0.25 s |
+| D | Huge world upload | size limits, parse/build before store, 4 uploads at once |
+| E | Room Luau writes world objects while a player holds it | `reclaim` makes the code win |
+| E | `Sync::suspicion` unused | the kick rule uses `Report.suspicion` |
+
+Anti-cheat covers synced objects. Game logic in plugins and room templates is the owner's code. Wall and inside checks use a world file; a room without a world gets the time and speed checks.
+
+---
+
+## 8. Storage, Kura and cache
+
+### Storage (`storage/`, files in Kura, rows in PostgreSQL)
+
+- A file exists only if its `storage_files` row exists; a Kura key without a row is garbage swept later (`storage_trash`, due after 1 day, sweeps 200 rows per tick, compaction every 120th call).
+- Identity: game key plus token for players; `auth::request_user` plus `games::find_game` for the panel; a node checks the main's ticket; wrong home gives 421.
+- Authorization: private files of another player look like missing files (`readable`); `not_your_file` for update/delete; only own files can be replaced by clients; private files are filtered in SQL before paging so cursors leak nothing.
+- Input: `is_uuid` before any `::uuid` cast; `valid_name`, `clean_folder`, `valid_content_type`; header safety (no control characters or quotes; CR and LF refused in the tunnel).
+- Response safety: `shown_inline` allows only types that cannot run script; `Content-Security-Policy: sandbox`; `nosniff`; `no-referrer`. Object names in Kura are never sent to clients.
+- Signed links: HMAC-SHA256 of `id.expires.etag.access`, constant-time compare, at most 7 days. A link proves which file, not the game: stopped game, overage limit, address and rate rules still apply to links.
+- Space: disk reservation (507 `disk_full`), account space (`usage::saves_fit`, 403 `storage_full`), file counts.
+
+### Cache (`cache/`)
+
+- Hybrid cache; keys `data::valid_key`, values `data::storable`, 12 KB values, TTL at most 30 days, `by` must be finite. Identity comes from the game key plus the token; shared (game-wide) keys can be read by clients but written only by server code (403 `read_only_key`).
+- Key ids join game, player and name with a zero character, which cannot appear in them. Each key has `kEntryOverhead` 96 bytes so many tiny keys cannot cheat; the memory guarantee keeps one account from evicting another that is inside its part; cloud saves come before the cache on disk.
+- The disk tier is in Kura bucket `cache` and `open` deletes every object at start.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Use another player's file or key | token plus ownership checks; cache keys include player |
+| T | Overwrite files | `not_your_file`; replace only of own file |
+| I | Private file via cursor or id guess | `shared_only` in SQL; 404 instead of 403; ids are UUIDs |
+| I | Script in a download | CSP sandbox, nosniff, inline types allow-list |
+| D | Disk fill | reservations, plan limits, per-file size limits, trash sweep |
+| D | Cache eviction attack | memory guarantee per account; lending rules; entry overhead |
+| D | Kura lock contention | no lock held while Kura works |
+| E | Escape the Kura key space | keys are `<gameId>/<fileId>/<random>`; names never come from clients |
+
+Kura itself is a separate repo (`../Kura`); this file does not cover its internals.
+
+---
+
+## 9. Billing and Paddle
+
+Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks, admin switch (`backend/src/billing/billing.cpp`).
+
+- **Webhooks** (`POST /api/billing/paddle`): `signed_by_paddle` checks HMAC-SHA256 over `ts:rawbody`, constant-time compare, 300 s window both ways. Events of the other environment answer `{ignored}`. After 5 refusals in a row billing asks Paddle and may alert the admin. A Paddle price not known to us is skipped; JSON fields are read with `text` and `amount_of`, which never throw on odd shapes.
+- **Browser input**: sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop floors), terms accepted, game ownership; 10 top-up attempts per hour per account (`kTopupsPerHour`).
+- **Secrets**: the Paddle API key and webhook secret are never logged; switching payments or prices mails the admin. Card data never reaches Ansekai.
+- **Admin**: payments, prices, revenue and the payments switch are admin routes (404 for anyone else).
+- **Spend control**: plan limits, overage and stops (`usage::over_limit`) stop costly work while sign-in and saves continue (`players/routes.cpp` gate).
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Forged webhook | HMAC, time window, environment check |
+| T | Replay of old webhook | 300 s window |
+| R | Dispute of a charge | Paddle is the merchant of record; spend rows kept |
+| I | Card or token leakage | no card data, no secret logging |
+| D | Webhook flood | the signature check is cheap and runs first |
+| E | Free plan escalation | admin gifts and plan changes are admin routes; `POST /api/plan` is an owner route |
+| E | Payments switched on by mistake | switching mails the admin |
+
+---
+
+## 10. OAuth and MCP
+
+A general OAuth 2.1 server (`backend/src/oauth`) and a remote MCP endpoint `/mcp` (`backend/src/mcp`) as its first client.
+
+- **Approval**: only a signed-in cookie user can approve (`panel_user` refuses any `Authorization` header, so a token can never approve). The consent page is `/connect`.
+- **Authorization code**: PKCE S256 only (challenge 43 chars, verifier 43-128), exact redirect match, `good_redirect` rules (https, loopback, app scheme; no `@` in host; no `javascript` and similar), resource must be `public_url` or `public_url/mcp`, scopes known and a subset of the offered ones, games owned and not deleted. Codes are single use; reuse kills the token family.
+- **Tokens**: access 1 hour (`kAccessSeconds`), refresh 30 days (`kRefreshDays`); stored as SHA-256; never admin (`is_admin = false`); banned users refused; nodes refuse tokens; `end_all` on password change. Unused dynamic clients are removed after 30 days.
+- **Route allow-list**: `kRoutes` (70 routes) maps a route to a scope (`games:read/write`, `code:read/write/publish/delete`, `data:read/write`, 12 scopes in `kScopes`). Deleting a game, game secrets, the account and everything of the admin are not in it. A limited-games grant cannot call `/api/games`.
+- **MCP** (`mcp/mcp.cpp`): checks the token before parsing; scope before listing or calling a tool (a tool without scope looks unknown); `call_api` accepts only GET or POST on `/api/games`, `/api/game` or `/api/game/*`; direct database tools filter with `reaches_game` / `owns`; forwards only the `Authorization` header, never cookies; `search_docs` reads only published docs (query at most 200 bytes and 8 words).
+- CORS `*` on token, register, revoke and metadata answers (no cookies there) and on `/mcp`.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Malicious client pretends to be another app | consent screen shows the client; exact redirect match; PKCE |
+| S | Stolen refresh token | reuse of a code kills the family; revoke endpoints; `end_all` on password change |
+| T | Prompt injection through MCP data (logs, docs, game content) makes an assistant change a live game | scope limits what a token can do; `kInstructions` tells the assistant to ask the user |
+| I | Token reaches other games | games checked on every call; limited grants |
+| D | Many MCP calls | normal site limit |
+| E | Token becomes admin | `is_admin = false`; admin routes need the hidden path header which tokens do not carry |
+
+---
+
+## 11. Deploy, release signing and the root key
+
+From `deploy/ARCHITECTURE.md` and the scripts.
+
+### Chain of trust
+
+`root.pub` (put on the server once by the owner) -> signed key list `release-keys.json(.sig)` (signature, sequence not lower than seen) -> release key in the list (not revoked) -> manifest signature -> package sha256, `arch` equals `uname -m`, `glibc` not newer. Keys are Ed25519; the root key is made by `release-keys.sh init` with an AES-256 encrypted private key, and the script says it must stay on the owner's computer and never on a server. Sequences never go down; a rollback to another server is a new manifest with a higher sequence for the old package (`release.sh announce`).
+
+### Install and update
+
+- `install.sh` (also `push.sh`, `ship.sh`) is run as root by the owner; each step is repeatable. First checks: root, ports, OS, kernel 6.0+, OpenSSL 3.5+.
+- Nodes pull: `find_release` asks the main, then up to 8 members, keeps the highest sequence, **verifies the signature before using any field**, downloads, verifies, drains rooms, installs, checks health, rolls back on failure. The server never installs anything itself: it writes `take.json`; a path unit runs `ansekai-release take` as root.
+- Root code treats the server's folders as hostile: `put`, Python with `O_NOFOLLOW` and `O_EXCL`, `.part` files with rename, `old_value` with `timeout 5`, a symlinked `members` file is ignored; test step 15 attacks this with a swapper.
+- Names and numbers: `release_name` regex, no `..`; `count` accepts only non-negative integers; `seen` accepts 1 to 18 digits; JSON shape of a member's answer is checked before anything is written.
+- Secrets never go in command-line arguments; network key to members goes through a header file by process substitution.
+- Services: `ansekai-backend` runs as `ansekai` with `ProtectSystem=strict`, writes only `/var/lib/ansekai`; panel and docs run as `ansekai-web` with `InaccessiblePaths` for `/etc/ansekai` and `/var/lib/*`; Caddy admin API on a unix socket; nft guard per-address limits and SYN cookies (`deploy/guard/`); ufw with SSH first; with Cloudflare, 443 only from its ranges; `firewall.sh` accepts only IPs from the member list (more than 256 lines is ignored).
+- `hold-release` flag stops updates on a server by hand.
+- The Cloudflare Worker (`deploy/watch/worker.js`) is an out-of-band uptime alert.
+- `deploy/test/run.sh` runs 17 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks and the symlink swapper.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | Fake release from a member | chain above; signature checked before use; test "lying member" |
+| T | Package changed in transit | manifest signature, sha256, arch/glibc check |
+| T | Server user swaps files for root | `O_NOFOLLOW`, `.part` plus rename, `timeout`, strict names |
+| R | Who shipped a release | signed manifests, sequences |
+| I | Root key leak | key off server, passphrase |
+| D | Bad release takes the fleet down | canary then waves; health check; `rollback`; downgrade only through a new higher sequence; `ship.sh` stops later waves on a failure |
+| D | Drain never ends | deadline + 2 min, or no status after 30 s, or stale status: install goes on |
+| E | Compromised release key | key list can revoke (`--revoke`) |
+| E | Compromised main signs a bad release | the main holds the release key, not the root key |
+
+Backups: `deploy/scripts/backup.sh` makes nightly dumps, kept 14 days.
+
+This document was written from the state of the code on 2026-12-21. Update it when a trust boundary, a route or a limit changes.
+
+## Reporting
+
+Report a security problem privately, see [SECURITY.md](SECURITY.md).

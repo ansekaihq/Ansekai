@@ -1,0 +1,296 @@
+# frontend-lib — part 1: auth, billing, countries, format, i18n, initials, known-apps
+
+## What this part is
+
+`Ansekai/frontend/src/lib` is the small toolbox of the website. The frontend is a Next.js app (the panel where game developers log in, make games and pay, plus the landing page). **Ansekai** is the whole game backend product. The **main** is the one server that runs the site, the panel and the network; a **node** is an extra server that joins the main and holds games. The frontend only talks to the main's backend over HTTP.
+
+This part covers seven files of that toolbox:
+
+- `auth.ts` — server-side helpers that ask the backend "who is logged in?", "what games do I have?", and so on, plus the types of the answers.
+- `billing.ts` — the types of subscriptions, prices and balance, and small functions that turn them into text like `$12` or `12 December 2026`.
+- `countries.ts` — the list of countries a buyer may pick at checkout, and a guess from the browser language.
+- `format.ts` — tiny display helpers: colors for avatars, "3 hours ago", bytes as "1.5 MB".
+- `i18n.ts` — all texts of the site outside the landing page, in English and Turkish.
+- `initials.ts` — two letters for an account without a picture.
+- `known-apps.ts` — logos of AI apps (Claude, Cursor...) that connect to Ansekai over MCP.
+
+The other files in the folder (`site-data.ts`, `site-fetch.ts`, `kumi/`, ...) are in other parts of this guide. This part only names them where these files import from them.
+
+## How it works from start to finish
+
+A page of the panel (a Next.js server component) is rendered on the server. It calls helpers from `auth.ts`. Those helpers copy the browser cookie and the visitor header to a `fetch` against the backend, and return typed JSON. Then the page passes the data to client components, which use `billing.ts`, `format.ts`, `initials.ts` and `i18n.ts` to show it.
+
+```
+browser request  ->  Next.js server page
+                       |  getCurrentUser() / getGames() / getGame(id) / getBilling() ...
+                       v
+                   fetch  ${backendUrl}/api/...   (cookie + x-ansekai-client + secret headers)
+                       v
+                   backend answers JSON  -> typed value (User, Game, GameDetail, Billing ...)
+                       v
+        client components: priceText(), dayText(), bytes(), timeAgo(), initials(),
+                           knownApp(), dictionaries[language].xxx
+```
+
+The language of a page: `site-fetch.ts` reads the site settings and uses `isLanguage()` to accept only `"en"` or `"tr"`. The page then picks `dictionaries[language].<section>` and passes it to a component as `words`.
+
+## Files
+
+### `Ansekai/frontend/src/lib/auth.ts` — types of backend answers and the server-side fetchers
+
+The first line is `import "server-only"`, so Next.js refuses to bundle this file into browser code. It imports `cookies` and `headers` from `next/headers`, `redirect` from `next/navigation`, the type `Billing` from `billing.ts`, `backendHeaders` and `backendUrl` from `site-fetch.ts`, and the type `PlanId` from `site-data.ts`.
+
+#### `type User`
+The logged-in account as `/api/auth/me` returns it. Fields: `id`, `email`, `displayName`, `avatar` (address of the picture, or null), `plan` (a `PlanId`, or `"unlimited"` when the admin lifted every limit for everyone), `gameLimit` (null means no limit), `isAdmin`, `adminPath` (only the admin gets it; the admin page lives on a hidden path), `lockedGames` (games over the plan's game limit, stopped), `lockedByPayment` (the last subscription ended because a payment failed, not because of a cancel), `paymentFailed` (Paddle could not take a payment; Paddle is the payment company), `hold` (null, or `{status: "suspended" | "banned", until}`; `until` null means for good), `hasPassword` (only `/api/auth/me` tells it; an account that signs in with Google alone has none).
+
+#### `type Game`
+One row of the games list: `id`, `name`, `locked` (optional; over the game limit, so stopped and its settings cannot change), `createdAt`, `region` (picked once; the game stays on a server of that region), `down` (the server that holds the game stopped answering), `pending` (its server did not take the game yet; the main keeps trying for a while).
+
+#### `type Region`
+`{ name, servers, healthy, probe }`. `servers` is how many servers are in the region, `healthy` how many answer. `probe` is a healthy server address the browser can time a ping to; an empty string means the site itself and null means none answers.
+
+#### Module setting types
+These describe the settings of a game's "modules" (each module is one feature of the game backend: auth, data, realtime, plugins, storage, cache, content). They mirror the JSON the backend sends.
+- `ModuleMode` — `"http" | "websocket" | "webtransport" | "tcp" | "udp"`: how clients connect to the module.
+- `ModuleDelivery` — `"reliable" | "reliable_unordered" | "sequenced" | "unreliable"`: how packets are delivered.
+- `ModuleEncryption` — `"chacha20_poly1305" | "aes_256_gcm" | "aes_128_gcm" | "aes_256_gcm_siv" | "aes_128_gcm_siv" | "aria_256_gcm"`.
+- `ModuleKeyExchange` — `"tls" | "ml_kem_512" | "ml_kem_768" | "ml_kem_1024"`: how the session key is agreed (ML-KEM is a post-quantum method).
+- `BrowserMode` — `"webtransport" | "websocket"`: what a browser may use.
+- `RateRule` — `{scope: "ip" | "any", windowSeconds, maxRequests, blockSeconds}`: one rate-limit rule.
+- `ModuleToken` — `{type: "opaque" | "jwt_hs256" | "jwt_eddsa" | "paseto_v4_public", days, publicKey}`: the kind and life of login tokens.
+- `ModuleLimits` — `{rules: RateRule[], allow: string[], block: string[]}`: rate rules plus allow and block lists.
+- `ModuleConfig` — `mode`, `delivery`, `encryption`, `keyExchange`, `sdkAccess`, `exclusive` (only this connection answers now), `exclusiveFrom` (when that starts; may be later than now, or null), `browser` (what a browser takes while the module is on TCP or UDP, in the order it tries them), `limits`.
+- `DataAccess` — `"private" | "public" | "server"`; `DataSettings` — optional `defaultAccess` and a `keys` map of per-key access.
+- `RealtimeAccess` — `"public" | "players" | "shared" | "server"`; `RealtimeSettings` — optional `defaultAccess` and a `paths` map.
+- `StorageAccess` — `"private" | "players" | "public"`.
+- `FileRoad` — `"auto" | "http" | "websocket" | "webtransport"`: where the bytes of files go. `auto` follows the storage module's connection.
+- `StorageSettings` — optional `playerUploads`, `maxFileSize`, `defaultAccess`, `maxFilesPerPlayer`, `fileRoad`.
+
+#### `type GameDetail`
+`Game` plus `apiKey`, `modules` (an object with the seven modules `auth` (config plus `token`), `data` (plus `settings`), `realtime` (plus `settings`), `plugins`, `storage` (plus `settings`), `cache`, `content`), `authMethods` (`emailPassword`, `guest`, `guestDays` where guests not seen for that many days are removed and 0 keeps them, `google`, `googleClients`) and `sdks` (list of names).
+
+#### `backendRequest()` (private, async)
+Builds the headers for every backend call: `cookie` is the full cookie string of this request, plus whatever `backendHeaders(...)` returns for the `x-ansekai-client` header (the real visitor address the custom server named, with the secret that makes the backend believe it). Reads request-scoped state, so it only works while rendering a request. Called by every fetcher below.
+
+#### `getCurrentUser(): Promise<User | null>`
+Asks `GET /api/auth/me`. If the request has no cookie at all it returns null without calling the backend. A non-OK answer or any thrown error also gives null (never throws). `cache: "no-store"`, so it is never cached. Used by `app/login/page.tsx`, `app/dashboard/layout.tsx`, `app/dashboard/page.tsx` and the plans pages. Null means "not logged in" to the caller.
+
+#### `getBilling(): Promise<Billing>`
+Asks `GET /api/billing`. On a non-OK answer or an error it returns `{ enabled: false }`, which means "payments are off". So a backend failure looks like "no Paddle". Used by plans, checkout, account, balance and game settings pages.
+
+#### `type PlanRequest`
+A request to the admin for a plan: `id`, `kind` (`"individual" | "company"`), `name`, `company`, `plan`, `purpose`, `message`, `status` (`"pending" | "approved" | "rejected"`), `createdAt`, `decidedAt` (or null).
+
+#### `getPlanRequest()`
+Asks `GET /api/plan-requests`. Returns `{ open, request }`: whether the form that asks the admin for a plan is open, and the latest request of this account. On failure returns `{ open: false, request: null }`. Used by the `plans/apply` and `plans/checkout` pages.
+
+#### `getGames(): Promise<Game[]>`
+Asks `GET /api/games` and returns `body.games`. Unlike the ones above it **throws** `Error("Loading games failed with <status>")` when the answer is not OK. Used by the dashboard, account, checkout and the "down" page.
+
+#### `getRegions()`
+Asks `GET /api/regions`. Returns `{ regions: Region[], default: string }` (a new game opens on a server of the region the user picks; `default` is the pre-selected one). On a non-OK answer returns an empty list and an empty default. A network error is **not** caught here and will throw. Used by `app/dashboard/page.tsx`.
+
+#### `getGame(id): Promise<GameDetail | null>`
+Asks `GET /api/game?id=<id>` (id goes through `encodeURIComponent`). 404 or 401 gives null (no such game for this account). 503 means the game's server is down or has not taken the game yet: the function calls `redirect("/dashboard/games/<id>/down")`, which throws Next's redirect, so the caller never gets a value. Any other non-OK status throws `Error("Loading the game failed with <status>")`. Used by every page under `app/dashboard/games/[gameId]/`.
+
+#### `type OAuthRequest`
+What the consent page shows: `client` (`name`, `uri`, `logo`, `redirectHost`), `scopes` (list of strings), `games` (`{id, name}` the user can pick from), `previous` (earlier grant: `{scopes, games}` where games null means all, or null if none), `user` (`email`, `name`). OAuth here is the sign-in flow where a program (like an AI assistant over MCP) asks to use the user's account.
+
+#### `getOAuthRequest(id)`
+For the `/connect` consent page. Returns null without calling the backend if the request has no cookie or if `id` does not match `/^[0-9a-f-]{36}$/` (a UUID shape; this also keeps odd characters out of the URL). Otherwise `GET /api/oauth/request?id=<id>`; non-OK gives null. Does not catch network errors. Used by `app/connect/page.tsx`.
+
+### `Ansekai/frontend/src/lib/billing.ts` — money and subscription types and text helpers
+
+Imports the type `PlanId` and the value `plans` (the plan list with names and price strings like `"$12"`) from `site-data.ts`. Pure functions, no network. Usable on server and in the browser.
+
+#### `type Interval`
+`"month" | "year"`.
+
+#### `type Subscription`
+A Paddle subscription as the backend keeps it: `id`, `status` (`"active" | "trialing" | "past_due"`), `plan`, `interval`, `periodEndsAt`, `cancelAt` (a cancel that waits for the end of the period), `paidPlan` and `paidUntil` (a dearer plan that was paid for until `paidUntil` after a move to a cheaper plan; both can be null).
+
+#### `type Offer` and `type Offers`
+`Offer` = what Paddle sells a plan for now: `cents`, `currency`, and an optional `trial` (`{interval: "day"|"week"|"month"|"year", frequency}`). The backend reads it from Paddle so the site never shows a price different from the checkout. `Offers` = a partial map plan -> interval -> `Offer`.
+
+#### `type UsageCharge`
+Use above the plan's credit, charged every week and before a cancel. Fields: `at`, `cents`, `status` (`"charged" | "waiting" | "failed" | "uncollectible"`), `reason` (`"week" | "cancel" | "end"`), `months` (how much of it belongs to each month), `refundedCents` (refunds and chargebacks in Paddle), `fromBalance` (paid from the balance, not the card).
+
+#### `type Overage`
+Where the account stands this month, in cents: `credit` (what the plan pays), `used`, `overage`, `reached`, `limit` (of the account, never under the games together), `gamesLimit`, `chargeable` (a paid subscription runs; without one the limits allow nothing), `games` (`{id, name, limit}` per game).
+
+#### `centsText(cents)`
+`money(cents / 100)`. Example: `centsText(1250)` gives `"$12.50"`. Used by `components/billing/spend-limit.tsx`.
+
+#### `centsOf(text)`
+Turns what the user typed in a dollar field into whole cents. Empty or blank text counts as 0. A comma is treated as a dot (`"1,5"` -> 1.5). Returns null when it is not a finite number, is negative, or is over 100000 dollars. Otherwise `Math.round(value * 100)`. Example: `centsOf("2.5")` = 250, `centsOf("abc")` = null. Used by `spend-limit.tsx`.
+
+#### `pausedNote`
+A constant string: "Online purchases are paused for now. Contact us and we will set up {plan} for your account." Shown when payments are off and the admin wrote no note. `{plan}` is replaced by callers with `replaceAll` (the balance page uses "a balance"). Used by the checkout form, the balance page and the admin payments tab.
+
+#### `type Billing`
+A union. `{ enabled: false, note? }` — payments off; `note` is the admin's text for the checkout (empty or missing keeps `pausedNote`). `{ enabled: true, environment: "sandbox" | "production", clientToken, intervals (plan -> list of intervals sold), offers (null while Paddle could not be reached, so the site's own prices show), subscription (or null), charges, overage, balance }`. Always check `enabled` before reading the rest.
+
+#### `type Balance`
+Money paid ahead (Solo plan games spend it on regions above their plan). `cents` (under zero once use went past it), `stopRegionsCents` (regions above the free ones take no new rooms once it is down to this), `stopGameCents` (the game takes nothing new at this level; what runs ends with the rest), `amounts` (preset amounts), `minCents` and `maxCents` (any amount between can be typed), `topups` (`{at, cents, refundedCents}`).
+
+#### `monthsInYear`
+Constant `10`. A year costs ten months (two come free).
+
+#### `dollarsOf(plan, interval = "month")`
+Reads the plan's `price` string from `plans`, strips everything except digits and dots, and converts to a number (0 when the plan is unknown or the text has no number). For `"year"` multiplies by `monthsInYear`. Example: price `"$12"` gives 12 per month and 120 per year. Used by the checkout form and the apply page.
+
+#### `money(amount, currency = "USD")`
+Formats with `Intl.NumberFormat("en-US", {style: "currency"})`. Whole numbers show no decimals, others show two (`minimumFractionDigits: amount % 1 === 0 ? 0 : 2`). Example: `money(12)` = `"$12"`, `money(12.5)` = `"$12.50"`.
+
+#### `priceText(plan, interval, offers?)`
+If Paddle's `offers[plan][interval]` exists, formats its cents and currency. Otherwise falls back to `"$" + dollarsOf(plan, interval)` with thousands separators. Used by the plan picker, subscription card and checkout form.
+
+#### `twelveMonthsText(plan, offers?)`
+What a year would cost month by month (12 times the monthly price), shown struck through beside the yearly price. Uses the Paddle monthly offer if known, else `dollarsOf(plan, "month") * 12`.
+
+#### `trialText(trial)`
+Returns `""` for no trial, else `for <frequency> <interval>` with an `s` added unless frequency is 1. Examples: `for 14 days`, `for 1 month`. English only.
+
+#### `everyText(interval)`
+`"per year"` or `"per month"`.
+
+#### `dayText(iso)`
+Formats an ISO date as `12 December 2026` using `en-GB` and time zone UTC. Returns `""` for null. Used by the subscription card and balance view.
+
+#### `planName(plan)`
+The display name of a plan from `plans`, or `""` if null, undefined or unknown.
+
+### `Ansekai/frontend/src/lib/countries.ts` — buyer countries
+
+#### `countryCodes`
+A readonly array (`as const`) of 246 ISO 3166 two-letter codes, sorted A to Z, the countries Paddle can take as the buyer's address. Paddle sells nearly everywhere; the few it cannot are left out: Cuba, Iran, North Korea and Syria (per the comment). Used by `guessCountry` and the checkout form's country list.
+
+#### `guessCountry(): string`
+Guesses the buyer's country from browser languages like `tr-TR`. It takes `navigator.languages` (or `[navigator.language]`), takes the part after the dash of each tag, upper-cases it, and picks the first tag that has such a part at all. Only that one region is then checked against `countryCodes`: if it is in the list it is returned, otherwise `"US"` (later languages are not tried). If there is no `navigator` (server rendering) or no tag has a region, it returns `"US"`. The buyer can still change it. Used by `app/dashboard/plans/checkout/checkout-form.tsx`. Edge case: a language tag without a region (`"en"`) gives nothing and falls to `"US"`.
+
+### `Ansekai/frontend/src/lib/format.ts` — small display helpers
+
+#### `tones` (private)
+Seven pastel hex colors used for avatars.
+
+#### `timeSteps` (private)
+Units from year down to minute with their seconds (year 31536000, month 2592000, day 86400, hour 3600, minute 60).
+
+#### `relativeTime` (private)
+One `Intl.RelativeTimeFormat("en", {numeric: "auto"})`, giving words like "yesterday".
+
+#### `playerName(player)`
+`player.email`, or for a guest (no email) `Guest ` plus the first 8 characters of the id. Used by the data browser, plugin editor and users list.
+
+#### `toneOf(text)`
+Sums the character codes of the text and picks `tones[sum % 7]`. The same text always gets the same color. Used by list pages (loops, data, worlds, users, plugins, files).
+
+#### `timeAgo(date)`
+`"Never"` for null/empty. Otherwise computes seconds from now (negative = past) and finds the first step from `timeSteps` it is at least as large as, then formats `Math.round(seconds / size)` in that unit, e.g. "3 hours ago", "yesterday". Under a minute gives `"Just now"`. Future dates give "in 2 days" style text. Invalid date strings would give NaN comparisons and end in "Just now" (not handled specially).
+
+#### `typeOf(value)`
+Names a JSON value for game developers: array is `"list"`, null is `"null"`, object is `"object"`, string is `"text"`, others keep JS `typeof` (`number`, `boolean`...). Used by the data browser and `kumi/import.ts`.
+
+#### `byteUnits` (private)
+GB 1e9, MB 1e6, KB 1e3. Decimal units on purpose.
+
+#### `bytes(value)`
+Human size. Uses thousands so a megabyte matches the plan page. A value at or above 99.95 percent of a unit already reads as that unit (so 999.8 MB does not become "1000 MB"). Shows one decimal, with a trailing `.0` removed, and none at 100 or more of the unit. Under 1 KB gives `"<n> B"`. Examples: `bytes(1500000)` = `"1.5 MB"`, `bytes(500)` = `"500 B"`.
+
+### `Ansekai/frontend/src/lib/i18n.ts` — texts of the site in English and Turkish
+
+A 1700-line data file. It holds every text outside the landing page for the two languages. The landing page texts live elsewhere (`landing.ts`).
+
+#### `type Language`
+`"en" | "tr"`.
+
+#### `languages`
+`[{id: "en", label: "English"}, {id: "tr", label: "Türkçe"}]`, for language pickers (the setup wizard).
+
+#### `english` (private constant)
+The English dictionary object. Its top-level sections:
+- `login` — the sign-in and sign-up form: `errors` (a map from backend error codes such as `invalid_credentials`, `email_taken`, `rate_limited`, `wrong_code` to messages), `tabs`, labels, `legalNames` (terms, privacy, refunds), pre-registration texts (`pre*`), the second step (authenticator app code, TOTP) texts `second*`, the email code step `code*`, and forgot-password texts.
+- `setup` — the first-run setup wizard: language, admin account, email verification, access mode (`local` or `public`), landing page switch, unlimited switch, main or node role, joining a network with a key, `members`, `region`.
+- `admin` — the admin panel, the largest section. It has texts for: admin email change (`adminEmail*`), payments and Paddle (`payments*`, `prices*`, `trial*`, `planRequestsSwitch`), metrics (`metrics*`), the second factor (`second*`), alerts (`alerts*`), legal details (`legal*`), server name and region, network key and calls between members (`transport*`, `transports` map of `[name, description]` pairs for tcp, quic, http), members (`roles`, `statuses`), users and holds (`userStatuses`, `holdTitle`, `holdText`), stats, docs (`docsWords`), rollouts of releases (`rollout*`), removing servers, landing and access switches, pre-registrations (`preWords`), plan requests (`planRequestWords`), gift plans (`gift*`), revenue (`revenueWords`), operations (`operationWords`), incidents (`incidentWords`), and the landing editor: `fields` (label for each landing-editor field, a map) and `sections` (label for each landing section, such as hero, pricing, faq, footer; includes the names "Tsunagi" and "Kura").
+- `lost` — the 404 and error pages: titles, texts, and the link cards (home, panel, docs, retry).
+- `cookies` — the cookie banner (only sign-in cookies, no tracking).
+- `connect` — the OAuth consent page: title with `{app}`, `groups`, texts, and `scopes`, a map from scope names (`games:read`, `games:write`, `code:read`, `code:write`, `code:publish`, `code:delete`, `data:read`, `data:write`, `players:read`, `players:write`, `metrics:read`, `logs:read`) to plain-words descriptions.
+- `dashboard` — the panel shell: nav names (games, plan, balance, account, admin, sign out), banners for locked games and failed payments (`gamesLocked`, `gamesLockedPayment`, `paymentFailed`, `payAgain`, `gameLocked`, `keepOpen`, `keepOpenFailed`), and the hold texts `suspended`, `until`, `forGood`.
+
+Placeholders: texts use `{name}`-style markers (`{app}`, `{email}`, `{count}`, `{until}`, `{date}`, `{terms}`, `{privacy}`, `{calls}`, `{average}`). The i18n file does not replace them; the component that shows the text must do it (for example with `replaceAll`).
+
+Maps that are indexed by strings at runtime are written `as Record<string, string>` (or `Record<string, [string, string]>`). That widens the type so a lookup with a variable key compiles. Examples: `trialUnits` (day, week, month, year -> singular/plural pair), `priceIntervals`, `roles`, `statuses`, `userStatuses`, `holdTitle`, `rolloutStates`, `rolloutMember`, `rolloutProgress`, `setupErrors`, `transports`, `fields`, `sections`, `connect.scopes`.
+
+#### `type Dictionary`
+`typeof english`. The shape of every language. Because the Turkish object is typed as `Dictionary`, the compiler fails if Turkish is missing a key or has an extra one. So English is the master.
+
+#### `turkish` (private constant)
+The Turkish dictionary, same shape as `english`. Typed `Dictionary`.
+
+#### `dictionaries`
+`Record<Language, Dictionary>` = `{ en: english, tr: turkish }`. The only way outside code reaches the texts. Used like `dictionaries[site.language].login` in `app/login/page.tsx`, `app/not-found.tsx` (`.lost`), `app/dashboard/layout.tsx` and the game layout (`.dashboard`), `app/setup/setup-form.tsx`, the admin panel, and `components/site/use-language.ts`.
+
+#### `isLanguage(value): value is Language`
+Type guard: true only for `"en"` or `"tr"`. Used by `site-fetch.ts` (fall back to `"en"` for a bad value), `app/page.tsx` and `use-language.ts`.
+
+### `Ansekai/frontend/src/lib/initials.ts` — letters for an avatar
+
+#### `initials(name, email)`
+Uses `name`, or the email if the name is empty. Splits on whitespace, `@`, `.`, `_` and `-`, dropping empty pieces. With two or more pieces it takes the first letter of the first two; with one piece the first two letters of it; with none it gives `"?"`. Upper-cases the result. Examples: `initials("Ada Lovelace", "")` = `"AL"`, `initials("", "bob@example.com")` = `"BE"`, `initials("", "")` = `"?"`. Used by `app/dashboard/layout.tsx` and `account/profile-card.tsx`.
+
+### `Ansekai/frontend/src/lib/known-apps.ts` — logos of AI apps
+
+Shows which app is connecting on the consent page and in "Connected apps". The icons come from Lobe Icons 1.104.0 (MIT) and, for Zed, JetBrains, Raycast and Warp, Simple Icons 16.39.0 (CC0). The marks belong to their companies. A program that sends `logo_uri` when it registers shows its own logo; the others get a letter.
+
+#### `type KnownApp`
+`{ name, color, svg }`. `svg` holds the shapes of a 24 by 24 icon; they take the color of the text.
+
+#### `apps` (private array)
+52 entries, each `KnownApp` plus a `match` regular expression (case-insensitive). The first match wins, so a longer name comes before the shorter one it contains: "Claude Code" before "Claude", "Gemini CLI" and "Antigravity" before "Gemini", "GitHub Copilot" before "Copilot". Some entries match more than one name: Claude also matches "anthropic", ChatGPT matches "openai", GitHub Copilot matches "vs code", Windsurf matches "codeium", Le Chat matches "mistral", Grok matches "xai", Kimi matches "moonshot", JetBrains matches intellij, pycharm, webstorm, rider and clion, MCP matches "model context protocol". `Make` only matches `make.com` or the exact word `make`. The list in order: Claude Code, Claude, Codex, ChatGPT, Gemini CLI, Antigravity, Gemini, GitHub Copilot, Copilot, Cursor, Windsurf, Zed, Junie, JetBrains, Cline, Roo Code, Kilo Code, Goose, Amp, OpenCode, Kiro, Trae, Qoder, CodeBuddy, OpenHands, Devin, Lovable, v0, Replit, Perplexity, Le Chat, Grok, Meta AI, DeepSeek, Kimi, Qwen, Manus, Poe, LM Studio, Ollama, Cherry Studio, Open WebUI, OpenClaw, Raycast, Warp, n8n, Make, Notion, Figma, Smithery, Glama, MCP.
+
+#### `knownApp(name): KnownApp | null`
+Returns the first app whose `match` tests true on the name, or null. Used by `components/ui/app-mark.tsx`. The regexes have no `g` flag, so `test` has no stored state and is safe to reuse.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+|---|---|---|
+| `monthsInYear` (billing.ts) | 10 | A year is priced as ten months. |
+| `centsOf` upper limit | 100000 dollars | Bigger typed amounts give null. |
+| `pausedNote` | "Online purchases are paused..." | Default checkout text when payments are off. |
+| `countryCodes` | 246 codes | Allowed buyer countries; Cuba, Iran, North Korea, Syria are left out. |
+| `guessCountry` fallback | `"US"` | Used when no region can be read from the browser. |
+| `tones` (format.ts) | 7 colors | Avatar background colors. |
+| `timeSteps` | year, month, day, hour, minute | Units `timeAgo` can use. |
+| `byteUnits` | GB 1e9, MB 1e6, KB 1e3 | Decimal sizes for `bytes`. |
+| `bytes` rounding edge | 0.9995 of a unit | Under it stays in the smaller unit. |
+| `languages` | en, tr | Supported site languages. |
+| `getOAuthRequest` id pattern | `/^[0-9a-f-]{36}$/` | Only UUID-shaped ids go to the backend. |
+| `getGame` redirect | 503 -> `/dashboard/games/<id>/down` | Page for a game whose server is down. |
+| fetch cache mode | `"no-store"` | Every backend call in auth.ts skips Next's cache. |
+
+## Things that bite
+
+- `auth.ts` is `server-only`. Never import it from a `"use client"` file. Import only its **types** into client code with `import type`, as `billing.ts` does for `Billing`.
+- The fetchers behave differently on failure. `getCurrentUser`, `getBilling`, `getPlanRequest` swallow every error and give a safe default. `getGames` and `getGame` throw on non-OK. `getRegions` returns an empty value on non-OK but throws on a network error. `getOAuthRequest` returns null on non-OK but throws on a network error. A failing backend can therefore look like "logged out" or "payments off".
+- `getGame` calls `redirect()` on 503. It throws internally, so do not wrap it in a `try/catch` that swallows the error.
+- `getBilling` returning `{enabled: false}` on an error means a temporary backend problem shows the "payments are paused" text.
+- `Billing` is a union: check `billing.enabled` first. `offers` can be null even when enabled (Paddle unreachable); the helpers (`priceText`, `twelveMonthsText`) then use the site price from `plans`.
+- Prices shown by the site must match the checkout. Prefer `priceText` with the live `offers` instead of `dollarsOf`.
+- `dollarsOf` reads the price from a display string in `site-data.ts`. If someone changes the price text format (for example to "12 USD"), strip rules still read digits and dots only, but a string like "$1.2k" would break it.
+- `i18n.ts`: `turkish` is typed `Dictionary`, so adding a key to `english` without adding it to `turkish` (or the reverse) is a compile error. That is on purpose.
+- `{placeholders}` in texts are not filled in by i18n. Forgetting `replaceAll` shows the raw `{count}`.
+- Notice texts about balance or regions are intentionally English only (global users), see the product notes; do not translate them without asking.
+- `timeAgo` and `dayText` are English only (`Intl` locale `"en"` and `"en-GB"`). `dayText` uses UTC, so a date near midnight can read as the neighbouring day in the user's time zone.
+- `toneOf` and `initials` are pure. `timeAgo` reads the current time, so it gives different text on server and browser if rendered on both (possible hydration mismatch for text near a boundary).
+- `known-apps.ts` order matters: put a more specific name before the general one it contains. Also keep each regex free of the `g` flag.
+- The icons are third-party marks with licenses; keep the header comment (source and license) when editing.
+
+## How to change it
+
+1. **Add a new text to the panel.** Add the key under the right section in `english` in `i18n.ts`, then add the same key in `turkish` (the compiler tells you if you forget). Read it in the component with `dictionaries[language].<section>.<key>` (or through the `words` prop its page passes). If you look it up with a variable key, make the map `as Record<string, string>`.
+2. **Add a new language.** In `i18n.ts` extend `Language`, `languages` and `isLanguage`, add a new full object typed `Dictionary`, and register it in `dictionaries`. Then check `site-fetch.ts` and `components/site/use-language.ts` (they use `isLanguage`) and the setup form that lists `languages`.
+3. **Add a new backend fetcher.** In `auth.ts` add an exported async function that uses `backendUrl`, `await backendRequest()` for headers and `cache: "no-store"`. Decide on failure behavior (null, default, or throw) and write the answer type above it. Put the type of the answer next to it with the others.
+4. **Add a new billing helper or field.** Put the type in `billing.ts` (inside the `enabled: true` branch of `Billing` if it only exists when payments are on), keep functions pure, and use `money()` for any currency text so formatting stays the same.
+5. **Add a new known AI app.** In `known-apps.ts` add `{ name, match, color, svg }` to `apps`. Use a 24 by 24 icon path (no outer `<svg>`), place it before any entry whose regex could also match its name, and note the icon source and license in the header comment if it is new.
+6. **Add a buyer country.** Add its ISO code to `countryCodes` in `countries.ts` in alphabetical position; `guessCountry` and the checkout list pick it up. The checkout form owns the country display names (check `checkout-form.tsx`).

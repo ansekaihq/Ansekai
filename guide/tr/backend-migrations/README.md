@@ -1,0 +1,78 @@
+# backend-migrations: modül indeksi
+
+## Bu modül nedir
+
+Ansekai bu projenin oyun backend'i (hesaplar, oyunlar, modüller, room'lar, faturalama, bir docs sitesi). Verisini iki veritabanında tutar:
+
+- **PostgreSQL** neredeyse her şeyi tutar.
+- **ScyllaDB** (Cassandra uyumlu bir veritabanı) birçok sunucunun yazdığı kullanım sayılarını ve logları tutar.
+
+Bu modül C++ mantığı değil. Bu veritabanlarının şeklini kuran ve değiştiren numaralı SQL ve CQL dosyalarının listesi, bir de bunları sunucu açılırken uygulayan iki küçük çalıştırıcı:
+
+- `ansekai::db::run_migrations`, `backend/src/db/migrations.cpp` içinde (PostgreSQL, klasör `backend/migrations`).
+- `apply_schema`, `backend/src/scylla/scylla.cpp` içinde (ScyllaDB, klasör `backend/cql`).
+
+**Migration**, numaralı tek bir `.sql` dosyasıdır, örneğin `128_content.sql`. Her veritabanında bir kez, dosya adı sırasıyla çalışır. Bunların yaklaşık üçte biri şemayı hiç değiştirmez. Docs sitesinin sayfalarını düzenler, çünkü docs `docs` tablosunda yaşar.
+
+Bu modülde geçen kelimeler: **main** sunucu ağının sahibi olan tek sunucu; **node** bir main'e katılmış sunucu; **home** bir oyunu ömrü boyunca tutan sunucu; oyunun **module**'ü Player Data ya da Files gibi bir özellik; **room** kısa ömürlü sunucu tarafı maç; **plugin** ve **loop** sunucunun çalıştırdığı Luau kodu; **Kumi** Luau üreten görsel editör; **Kura** nesne deposu; **Tsunagi** io_uring ağ motoru.
+
+## Sistemin neresinde durur
+
+```
+main.cpp (açılış)
+   |-- ansekai::db::run_migrations(thread_connection(), ".../migrations")   -> PostgreSQL
+   |-- ansekai::scylla::start(config, ".../cql")  -> arka plan thread'i -> apply_schema -> ScyllaDB
+   v
+diğer tüm modüller (auth, billing, rooms, storage, content, worlds, network ...)
+   bu dosyaların yaptığı tabloları okur ve yazar
+```
+
+- Kim çağırır: yalnızca `backend/src/main.cpp`, açılışta bir kez. `deploy/release.sh` `migrations`, `cql` ve `mail` klasörlerini release paketine kopyalar.
+- Neyi çağırır: `Database::query` ve `Database::execute` (PostgreSQL) ile Cassandra sürücüsü (Scylla).
+- Kim buna bağlı: bütün modüller. Kodun kullandığı bir sütun mutlaka bir migration'da olmalı.
+
+## Dosya ve bölüm tablosu
+
+Yollar bu klasöre göredir. Her migration'ın "Dosyalar" başlığı altında bölüm dosyasında kısa bir girişi vardır.
+
+| Dosya ya da grup | Ne tutar | Nerede |
+| --- | --- | --- |
+| `backend/cql/001_usage.cql` ile `003_compute.cql` | Scylla tabloları: node başına kullanım, oyun logları, compute kullanımı | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `001` ile `014` | Hesaplar, oyunlar, oyun modülleri, taşıma ayarları, token'lar, Player Data, Realtime Database, depolama sayaçları | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `015` ile `022` | Plugin'ler, loop'lar, özel bağlantı, Files (Storage), plugin ayarları | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `023` ile `036` | Site ayarları, main/node ağı, gossip, bölgeler, ticket'lar, sertifikalar, silinen oyunlar, misafirler | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `037` ile `041` | Room'lar, room logları, room bağlantıları, room ağı, davetler | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `042` ile `077` (çoğu `*_docs.sql`) | Docs tablosu, ön kayıt, posta kutusu, WebTransport, durum sayfası, Ansekai'ye yeniden adlandırma, Kumi, e-posta kodları, deploy anahtarları | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `078` ile `101`, `116` ile `127` | Faturalama (Paddle), aşım, bakiye, bildirimler, gelir, OAuth, ikinci faktör, metrikler, operasyonlar, plan istekleri | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `102` ile `115` | SDK varsayılanları, misafir temizliği, rollout'lar, Google oyuncuları, docs | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `128` ile `134` | Content modülü (metinler, config, sürümler, bundle'lar) ve docs'u | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
+| `135` ile `138` | Üye başına anahtarlar, üyeyi unutma, room home | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
+| `139` ile `144` | Plan geçmişi, deneme süreleri, fiyatlar, Content depolama sayımı, giriş cihazları | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
+| `145` ile `149`, `154`, `162` ile `164` | Docs ve SDK etiketi güncellemeleri | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
+| `146`, `150` ile `152`, `156`, `157` | Room bitiş bayrağı, world'ler, room world'leri, kick şüphesi, hile logları, ilgi yarıçapı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
+| Sabitler ve sınırlar | İzin verilen değerler (tick hızları, token günleri, kick şüphesi...) | [bölüm 1](part-1.md#ayarlar-sabitler-ve-limitler), [bölüm 2](part-2.md#ayarlar-sabitler-ve-sınırlar) |
+| Tuzaklar | Yazılmış bir migration'ı düzenleyince ne bozulur | [bölüm 1](part-1.md#dikkat-edilecekler), [bölüm 2](part-2.md#isıran-şeyler) |
+| Tarifler | Yeni tablo, docs değişikliği, Scylla tablosu, CHECK genişletme | [bölüm 1](part-1.md#nasıl-değiştirilir), [bölüm 2](part-2.md#nasıl-değiştirilir) |
+| Bütün modülün tasarımı | Akışlar, kilitler, hata, testler | [ARCHITECTURE.tr.md](../../../backend/migrations/ARCHITECTURE.tr.md) |
+
+Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 164". `backend/migrations` klasöründe 001 ile 164 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
+
+## Temel kavramlar
+
+- **Bir dosya, bir transaction.** Bir dosya ya tamamen çalışır ya hiç çalışmaz.
+- **Uygulananlar listesi.** `schema_migrations` tablosu (name, applied_at) hangi dosyaların çalıştığını söyler. Onu çalıştırıcı yapar, hiçbir dosya yapmaz.
+- **Sadece ekleme.** Yazılmış bir migration'ı asla düzenleme. Dev sunucu onu çalıştırmış olabilir. Sıradaki numarayı kullan.
+- **Docs veridir.** `*_docs.sql` dosyaları `docs` satırlarını `replace` ile değiştirir; admin metni elle değiştirdiyse replace sessizce hiçbir şey yapmaz.
+- **Trigger'lar sayaçları doğru tutar.** Bir oyunun ve sahibinin depolama baytlarını C++ kodu değil trigger'lar tutar (014, 020, 143).
+- **Scylla farklı.** Uygulananlar listesi yok. Her ifade `IF NOT EXISTS` der ve her açılışta çalışır.
+
+## Yeni gelen için okuma sırası
+
+1. Bu dosya.
+2. [ARCHITECTURE.tr.md](../../../backend/migrations/ARCHITECTURE.tr.md): çalıştırıcı, kilit, hata ve tarifler.
+3. [Bölüm 1 "Baştan sona nasıl çalışır"](part-1.md#baştan-sona-nasıl-çalışır) ve ["Dikkat edilecekler"](part-1.md#dikkat-edilecekler).
+4. Bölüm 1 "Dosyalar" içinde `001` ile `041` (çekirdek tablolar: hesaplar, oyunlar, modüller, plugin'ler, room'lar).
+5. Bölüm 2 "Dosyalar", en yeni özellikler için (Content, world'ler, faturalama düzeltmeleri).
+6. Gerçek `backend/src/db/migrations.cpp` dosyasını oku; yaklaşık 80 satır.
+
+İngilizce sürüm: [../../en/backend-migrations/README.md](../../en/backend-migrations/README.md)

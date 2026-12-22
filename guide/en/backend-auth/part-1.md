@@ -1,0 +1,418 @@
+# backend-auth — part 1: accounts, codes, crypto, deploy keys, Google, plans
+
+## What this part is
+
+Words first. **Ansekai** is a game backend you can host yourself: it stores accounts, saves, rooms, scripts and so on for games. **Tsunagi** is the io_uring network engine under it. **Main** is the central Ansekai server (it owns the database of accounts). A **node** is an extra server that joins the network and serves players near them. A **home** is the node (or the main) where one game lives. A **plugin** is a Luau script a game owner uploads that runs on the server. A **loop** is a plugin-like script that runs on a timer. A **room** is a live match. A **world** is a saved scene exported from Unity or Godot. A **panel** is the web admin site where a developer manages their games. A **player** is an end user of a game (different from an *account*, which is a developer who uses the panel).
+
+This part is the first half of the `auth` module. It holds the "small bricks" of authentication: the `User` record and the database functions for accounts and sessions (`accounts`), the e-mail one-time codes (`codes`), all the cryptography helpers (`crypto`: random tokens, SHA-256, HMAC, Argon2id password hashing, Ed25519 signing, X25519 key exchange), deploy keys for tools like the CLI (`deploy_keys`), Google sign-in (`google`), and the plan table (`plans`).
+
+The headers `routes.hpp` and `second_factor.hpp` also live in this chunk. Their `.cpp` files are in part 2 of this module. Here I only describe what the headers declare, and I mark what I could not see.
+
+## How it works from start to finish
+
+A sign up with a password (the callers are in `routes.cpp`, part 2):
+
+```
+browser                         server (auth)                          database / mail
+  | POST sign up (email,name,pw)   |
+  |------------------------------->| normalize_email
+  |                                | hash_password (Argon2id, takes a slot)
+  |                                | send_code(kSignUp, ticket{email,name,hash})  -> email_codes row + mail
+  |<-------------------------------| ticket (random hex, only its SHA-256 is stored)
+  | POST code + ticket             |
+  |------------------------------->| check_code -> counts a try, compares hash, DELETEs row
+  |                                | create_user_hashed -> users row
+  |                                | create_session -> sessions row (token hash only)
+  |<-------------------------------| cookie holds the raw token
+  | later requests (cookie)        |
+  |------------------------------->| session_user(token) -> User
+```
+
+Key idea: the browser holds a **ticket**, the inbox holds the **code**. Only both together finish a step. Secrets (session tokens, tickets, deploy keys) are never stored raw. Only their SHA-256 is stored.
+
+A tool using a deploy key:
+
+```
+CLI --Authorization: Bearer ansekai_dk_...--> router
+     deploy_user(request): is this method+path in kRoutes? which scope? 
+       find key by sha256, check game, check scope, check owner not banned
+       -> returns the game OWNER as a User (the request then runs as the owner)
+```
+
+## Files
+
+### `include/ansekai/auth/accounts.hpp` — account and session API
+
+Declares `User`, `GoogleLogin` and the functions implemented in `accounts.cpp`.
+
+#### `struct User`
+The account record that is passed around everywhere. Fields: `id` (uuid text), `email`, `display_name`, `plan` (plan id like `solo`), `username` (only the admin has one), `is_admin`, `hold` (empty, `suspended` or `banned`; a hold whose time passed reads as empty), `hold_until` (ISO 8601 UTC, empty while held means held for good). Copied by value.
+
+#### `enum class GoogleLogin`
+Result of `google_user`: `Done`, or `EmailTaken` (the e-mail already belongs to a password account; joining them would let that password into this account, so it is refused).
+
+#### Function declarations
+`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `session_user`, `delete_session`. Each is explained under `accounts.cpp` below.
+
+### `include/ansekai/auth/codes.hpp` — e-mail code API
+
+#### `namespace codes` constants
+`kSignIn = "sign_in"`, `kSignUp = "sign_up"`, `kReset = "reset"`, `kEmail = "email"` (a new e-mail of a signed-in account). They are the *purpose* of a code. A code of one purpose never opens another.
+
+#### `struct CodeTicket`
+What waits for a code: `email`, `user_id` (empty for a sign up, because the account does not exist yet), `display_name`, `password_hash` (a sign up keeps the name and the already-hashed password here until the code arrives, so the raw password is never stored).
+
+#### `enum class CodeCheck`
+`Done`, `Wrong` (the ticket may try again), `Gone` (unknown, expired, used, or tried too often).
+
+#### `struct CodeResult`
+`check` (default `Gone`) and `ticket` (filled only when `Done`).
+
+#### Declarations
+`send_code`, `send_taken`, `check_code`, `fake_ticket`: see `codes.cpp`.
+
+### `include/ansekai/auth/crypto.hpp` — crypto API
+
+Declares `random_token`, `sha256_hex`, `hmac_sha256_hex`, `same_text`, `hash_password`, `verify_password`, `waste_password_check`, `SigningKeys`, `signing_keys`, `sign`, `verify_signature`, `exchange_keys`, `exchange_secret`, `encrypt_text`, `decrypt_text`. All binary values travel as lower-case hex text.
+
+#### `struct SigningKeys`
+Two strings, `private_key` and `public_key`, hex. Used for both Ed25519 (signing) and X25519 (key exchange) pairs, even though the name says "signing".
+
+### `include/ansekai/auth/deploy_keys.hpp` — deploy key API
+
+Declares `deploy_user(request)` and `add_deploy_key_routes(router)`. The comment explains the four scopes: `read` lists and reads plugins, room templates, loops and worlds; `write` makes and saves them and uploads a world; `publish` puts a version live or back; `delete` deletes them.
+
+### `include/ansekai/auth/google.hpp` — Google API
+
+#### `struct GoogleProfile`
+`id` (Google's `sub`), `email`, `name`.
+Also declares `google_login_url` and `google_profile`.
+
+### `include/ansekai/auth/plans.hpp` — plan table API
+
+#### `struct Plan`
+One row of limits. Fields in order: `id`; `game_limit` (optional, empty = no limit); `storage_bytes` (cloud saves of all games of the account: Player Data, Realtime Database, files and disk cache); `max_loops` (loops running at once in one game); `max_tick_rate` (ticks per second); `loop_budget_ms` (code time of all loops of a game in one second); `included_runs` (plugin runs per month that cost nothing; going over never stops a game); `max_file_size` (one file; a game may ask for less); `cache_memory` (in-memory cache this server always keeps for the account; more is lent while there is room); `cache_disk` (disk cache, counts against cloud saves); `dollars` (monthly price; usage above it comes on top); `max_room_tick_rate` (rooms tick at 1, 2, 4 ... up to this); `max_rooms` (rooms of one game open at once); `max_room_regions` (regions a game picks for rooms); `included_cents` (usage per month the plan pays for; above it only what the developer allows in overage limits).
+
+#### `kUnlimited`
+The string `"unlimited"`. A server of its own owner can give everyone the unlimited plan (Ansekai is open source).
+
+Also declares `find_plan`, `choosable_plan`, `set_everyone_unlimited`, `everyone_unlimited`.
+
+### `include/ansekai/auth/routes.hpp` — session routes API (implementation in part 2)
+
+Declares: `is_json(request)` (true when the content type is JSON; a form of another site cannot send that type without a browser pre-check, which is a CSRF defence); `request_user(request)` (user of the session cookie; runs a query so it needs a Blocking route); `refuse_held(request)` (a suspended account may look but not change; empty result means go on); `signed_in(config, user, status)` (answer with the user and start a session in the cookie); `check_password(request, user_id, typed)` (a step that changes how an account signs in asks for the password again; empty means right, or the account has no password; guesses count like sign-ins); `add_routes(router, config)` (adds `/api/auth` routes; config must outlive the router). Used by `deploy_keys.cpp` (`request_user`, `is_json`) and others. (unclear: exact behaviors, the code is in `routes.cpp`, part 2.)
+
+### `include/ansekai/auth/second_factor.hpp` — admin second step API (implementation in part 2)
+
+Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: does the account sign in with a second step. `ticket_for(db, user_id)`: after the password is right, a ticket the browser holds until the second step. `add_routes(router, config)`: `/api/auth/login/second` and the admin settings. The comment says it is a TOTP code (RFC 6238) or one of ten recovery codes, and needs no mail server, so a broken mail server cannot lock out whoever fixes it.
+
+### `src/auth/accounts.cpp` — accounts and sessions in Postgres
+
+All functions take a `Database &` (a connection, one per thread). Rows come back as arrays of optional strings; `*row[i]` is the text.
+
+#### Constants and macro
+- `kMaxEmailSize = 254`: longest accepted e-mail.
+- `kTokenSize = 32`: bytes of a session token (64 hex chars).
+- `kSessionLifetime = "30 days"`: a Postgres interval.
+- `ANSEKAI_HOLD(prefix)`: a macro that expands to two SQL columns: the `status` if it is not `active` and not expired (else `''`), and `status_until` as an ISO UTC string (else `''`). `prefix` is `""` or a table alias like `"u."`. It makes the `hold` and `hold_until` fields of `User`.
+
+#### `user_from(row)` (private)
+Builds a `User` from a row with 8 columns in a fixed order (id, email, display_name, plan, username, is_admin, hold, hold_until). `is_admin` is true when the text is `"t"` (Postgres boolean). Every query here must select columns in that order.
+
+#### `normalize_email(email)`
+Lowercases and sanity-checks an e-mail. Returns empty if: empty, longer than 254, no `@`, `@` first, no `.` after the `@`, ends with `.`, or contains whitespace/control chars. Else the lowercase copy. It is not a full e-mail validator on purpose. Callers: `routes.cpp`, `players/routes.cpp`, `site/site.cpp`. Example: `" A@b.com"` fails (space), `"A@B.com"` gives `"a@b.com"`.
+
+#### `create_user(...)`
+Hashes the password (`hash_password` with no game, so it takes a panel slot) and calls `create_user_hashed`. No caller exists anywhere in the code (checked by grep), so it is unused today; sign-ups go through `create_user_hashed`.
+
+#### `create_user_hashed(...)`
+INSERT into `users` returning the new row. A unique violation (e-mail taken) returns `nullopt`; other database errors are rethrown. Caller: `routes.cpp` after a sign-up code is accepted.
+
+#### `verify_login(database, name, password)`
+Looks up by `email = name OR username = name`. If no row or the row has no password hash (a Google-only account), it runs `waste_password_check` so the time does not reveal whether the account exists, then returns empty. If the password is wrong, empty. Else the `User`. Note the e-mail is not normalized here, the caller must do it. Caller: `routes.cpp`. Slow on purpose (Argon2id).
+
+#### `find_user(database, user_id)`
+SELECT by `id::text`. Returns empty if none. Callers: `routes.cpp`, `second_factor.cpp`, `oauth.cpp`, `deploy_keys.cpp`.
+
+#### `create_admin(database, username, password)`
+Inserts the admin: `display_name` = username, `is_admin` true, plan `live`. Returns empty on a taken username. The returned `User` has an empty e-mail and hold. Caller: `site/site.cpp` (the setup wizard).
+
+#### `google_user(database, google_id, email, display_name, user)`
+Finds the user linked in table `identities` (provider `google`). If found, fills `user`, returns `Done`. If not, it opens a transaction (`BEGIN`), inserts a `users` row with no password and an `identities` row, then `COMMIT`. On any `DatabaseError` it `ROLLBACK`s; a unique violation returns `EmailTaken`; other errors rethrow. Output goes through the `user` reference. Callers: `routes.cpp`, `site/pre_registrations.cpp`. Edge: a hold on the account is kept in `user.hold`, the caller decides.
+
+#### `create_session(database, user_id)`
+Makes a random token, stores only `sha256_hex(token)` with expiry `now() + 30 days`, returns the raw token (it goes to the cookie only). Callers also include players code (`players.cpp`, `players/routes.cpp`) which uses a similar named function in its own namespace (unclear: they may not call this one).
+
+#### `session_user(database, token)`
+Joins `sessions` and `users` by token hash and not expired. Returns empty when no row or when the account is `banned` (banned means signed out everywhere). A suspended account still gets a `User`. Caller: `routes.cpp` (`request_user`, only when the request has a session cookie).
+
+#### `delete_session(database, token)`
+DELETE by hash. Sign-out.
+
+### `src/auth/codes.cpp` — one-time e-mail codes
+
+Table `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `expires_at`, `attempts`, `created_at`.
+
+#### Constants
+`kTicketSize = 32` bytes; `kLifeMinutes = 10`; `kMaxTries = 5` (wrong codes before the ticket dies); `kMaxCodes = 5` (codes of one purpose per e-mail in a window); `kWindowMinutes = 15`.
+
+#### `new_code()` (private)
+Six digits: takes 4 random bytes as a 32-bit number and does `% 1000000`, zero-padded. The bias is tiny.
+
+#### `code_hash(ticket, code)` (private)
+`sha256(ticket + ":" + code)`. Binds the code to its ticket, so the same six digits on another ticket hash differently.
+
+#### `digits_of(code)` (private)
+Keeps only `0-9` so `"123 456"` works.
+
+#### `room_for_code(database, purpose, email)` (private)
+First deletes rows older than a day (cleanup on every call), then counts rows for this e-mail and purpose in the last 15 minutes. True if fewer than 5. Each purpose counts alone so an attacker asking resets for your address cannot use up your sign-in codes.
+
+#### `template_of(purpose)` (private)
+Maps a purpose to a mail template: `kSignUp` to `kSignUpCode`, `kEmail` to `kEmailCode`, `kReset` to `kResetCode`, anything else to `kSignInCode`.
+
+#### `send_code(database, purpose, ticket)`
+Returns the ticket token (the hex the browser holds) or `nullopt` if too many codes lately. Inserts a row (only hashes: ticket hash and code hash; `user_id` through `NULLIF(...,'')::uuid`), expires in 10 minutes. If `mail::enabled()` is false, it prints the code to `std::cerr` (the server owner reads it in the log). Then `mail::send` with the template and `name`, `code` (as `"123 456"`) and `minutes`. Callers: `routes.cpp` (5 places), `site/site.cpp`. Side effects: database writes, e-mail.
+
+#### `send_taken(database, purpose, email)`
+For when someone signs up with an e-mail that already has an account. To not reveal that, the caller answers exactly as if a code was sent. This inserts a row that counts toward the limit but whose code hash is random (no code opens it) and mails the `kAccountExists` template telling the owner. Returns a ticket token or `nullopt` when over the limit.
+
+#### `check_code(database, purpose, ticket, code)`
+Empty ticket returns `Gone` (default). Then one UPDATE adds 1 to `attempts` where ticket hash, purpose match, not expired and `attempts < 5`, returning the code hash. Doing the count in the same statement means parallel guesses each use up a try. No row: `Gone`. Compare in constant time (`same_text`) with `code_hash(ticket, digits_of(code))`; mismatch gives `Wrong`. A match DELETEs the row with `RETURNING` the ticket data; if the delete returned nothing (a parallel request won) it is `Gone`; else `Done` with the ticket. So a code works exactly once. Note: `loops.cpp` has an unrelated private `check_code` function; do not mix them up.
+
+#### `fake_ticket()`
+Returns 32 random bytes as hex. The routes hand this out for unknown e-mails so an attacker cannot tell if an account exists. It opens nothing.
+
+### `src/auth/crypto.cpp` — OpenSSL helpers
+
+Uses OpenSSL 3 (EVP, KDF, RAND).
+
+#### Constants
+`kMemoryKib = 64*1024` (Argon2 memory 64 MiB), `kIterations = 3`, `kLanes = 1`, `kSaltSize = 16`, `kHashSize = 32`, `kHashWait = 1 s` (how long a hash waits for a slot before answering busy). In the anonymous namespace: `kEdKeySize = 32`, `kEdSignatureSize = 64`.
+
+#### `to_hex(data, size)` (private)
+Bytes to lower-case hex.
+
+#### `from_hex(text)` returning optional string (private)
+Hex to bytes in a `std::string`. Odd length or a bad digit gives `nullopt`. Note `std::from_chars` with base 16 does accept only hex digits (no sign or `0x`), but the two-char window check ensures exactly 2 chars were used.
+
+#### `from_hex(text, bytes)` (private overload)
+Same into a `vector<unsigned char>`, returns bool.
+
+#### `hash_slots()` (private)
+`clamp(hardware_concurrency / 2, 1, 4)`. How many Argon2 hashes may run at once. Why: each takes 64 MiB and a core, so a flood of sign-ins must not starve the server.
+
+#### `class PlayerSlots` (private)
+A fair slot pool for player hashes shared by games. Members: mutex, condition variable, `held_` (slots per game), `waiting_` (games waiting), `used_`, `slots_`, `share_ = max(1, slots/2)`.
+- `take(game)`: waits up to `kHashWait` until `used_ < slots_` and (the game holds fewer than `share_` or no other game waits). Returns true and counts the slot when got; always wakes others. A game can take everything while nobody else waits, but when another game waits it is capped to half.
+- `give(game)`: releases and wakes waiters.
+- `held`, `others_wait`: private helpers.
+
+#### `class HashSlot` (private, RAII)
+Constructor takes a slot: empty `game` uses the **panel** semaphore (`max(1, hash_slots/2)` slots), a non-empty game uses `PlayerSlots`. If none in one second it throws `ansekai::http::Busy("no room for a password hash")` (the HTTP layer turns that into a busy answer). The destructor gives it back. Copy is deleted. `panel()` and `players()` are function-local statics.
+
+#### `argon2(password, salt, memory, iterations, lanes, size, game)` (private)
+Takes a `HashSlot` first, then runs OpenSSL `ARGON2ID` KDF with 1 thread. Throws `std::runtime_error("argon2 failed")` on failure. Returns the raw hash.
+
+#### `random_token(bytes)`
+`RAND_bytes` then hex (length is `2*bytes`). Throws `runtime_error` if no randomness. The workhorse for session tokens, tickets, secrets. Many callers (oauth, network, peers, mail, leases, link...).
+
+#### `sha256_hex(text)`
+SHA-256 as 64 hex chars. Throws on failure.
+
+#### `hmac_sha256_hex(key, text)`
+HMAC-SHA256 via `EVP_Q_mac`. Network members sign calls with it (callers: `peers.cpp`, `rooms/network.cpp`, `worlds/routes.cpp`, `billing/paddle.cpp`, `operations.cpp`).
+
+#### `same_text(first, second)`
+True if equal length and `CRYPTO_memcmp` equal. Constant time in content. Length difference returns early (length is not secret here).
+
+#### `hash_password(password, game)`
+Random salt, Argon2id, returns `argon2id$<memKiB>$<iter>$<lanes>$<saltHex>$<hashHex>`. The parameters are stored so they can be raised later without breaking old hashes. `game` selects the slot pool (see above). May throw `http::Busy`.
+
+#### `verify_password(password, hash, game)`
+Parses the five `$` parts; wrong shape or non-hex returns false. Reads `memory`, `iterations`, `lanes` from the hash with `std::stoul` (could throw on garbage numbers; (unclear: callers rely on stored hashes only)). Computes and compares with `CRYPTO_memcmp`. May throw `http::Busy`.
+
+#### `waste_password_check(password, game)`
+Uses a static placeholder hash (computed once, on first call, with a panel slot) and verifies against it, to cost the same time as a real check. Used so a login for a missing account takes as long as one for an existing one. Callers: `verify_login` and `players/players.cpp` (with the game id).
+
+#### `signing_keys()`
+New Ed25519 pair, hex of 32-byte raw keys. Throws on failure. Caller: `network.cpp` (a member's identity).
+
+#### `sign(private_key, data)`
+Ed25519 signature as 128 hex chars. Throws `runtime_error("signing failed")` if the key is bad.
+
+#### `verify_signature(public_key, data, signature)`
+False on bad hex, wrong sizes (32 / 64) or a bad signature. Never throws for bad input.
+
+#### `exchange_keys()`
+New X25519 pair, hex. Used for one connection between members and then dropped (peers.cpp).
+
+#### `exchange_secret(private_key, public_key)`
+Derives the shared 32-byte secret as hex. Returns `""` if either key is not valid 32-byte hex, or OpenSSL refuses (all-zero or small-group public key). Both sides get the same secret.
+
+#### `encrypt_text(key, text)`
+Locks a text with AES-256-GCM. `key` is 64 hex letters (32 bytes), else it throws. The nonce is 12 random bytes; the answer is hex text with the nonce first, then the locked bytes and the tag. The same text gives a different answer each time. Used by `site/secrets.cpp` for the secrets of `site_settings`.
+
+#### `decrypt_text(key, locked)`
+Opens what `encrypt_text` made and returns `std::optional<std::string>`. Nothing comes back when the key is wrong, the text was changed, the text is too short or it is not hex (the tag is checked).
+
+### `src/auth/deploy_keys.cpp` — keys for tools
+
+A deploy key looks like `ansekai_dk_` plus 48 hex chars. Table `deploy_keys`: `id`, `game_id`, `name`, `prefix`, `key_hash`, `scopes` (text array), `created_at`, `last_used_at`. Only the hash is stored.
+
+#### Constants
+`kPrefix = "ansekai_dk_"`, `kSecretBytes = 24`, `kShownSize = prefix + 6` (the start the panel shows), `kMaxNameSize = 60`, `kMaxKeys = 20` (per game), `kScopes = {read, write, publish, delete}`.
+
+#### `struct Route` and `kRoutes` (private)
+The allow-list of 26 requests a key may make: method, path, scope. read: GET `/api/game/plugins`, `/plugin`, `/loops`, `/loop`, `/rooms`, `/rooms/cheats`, `/room-template`, `/worlds`, `/world`. write: POST plugins/create, plugins/save, loops/create, loops/save, rooms/templates/create, rooms/templates/save, and `/api/worlds/ticket`. publish: publish and rollback of plugins, loops, room templates. delete: plugins, loops, room templates, worlds. Everything else (billing, settings...) needs a signed-in owner. This is the security boundary: a new route is not reachable by keys until it is added here.
+
+#### `is_uuid(text)`
+36 chars, dashes at 8/13/18/23, hex elsewhere.
+
+#### `text_field(body, name)`
+String field of a JSON object or `""`.
+
+#### `bearer(request)`
+Reads `Authorization: Bearer <key>`; returns the key only when it starts with `ansekai_dk_`, else `""`. (So OAuth or other bearer tokens are ignored here.)
+
+#### `scopes_of(text)`
+Parses a Postgres array text like `{read,write}` into a vector. Splits on commas, no quote handling (scopes are fixed words).
+
+#### `read_scopes(body)`
+Takes `scopes` from JSON: must be an array of known strings; unknown or non-string gives `nullopt`; none gives `nullopt`. Returns them in the fixed order of `kScopes`, without duplicates.
+
+#### `array_text(scopes)`
+Back to `{a,b}` text.
+
+#### `key_json(row)` and `ANSEKAI_KEY_COLUMNS`
+JSON of a key: `id`, `name`, `prefix`, `scopes`, `createdAt`, `lastUsedAt` (null if never). The macro lists the SELECT columns in that order, times as UTC ISO.
+
+#### `owned_game(request, game_id, owner)` (private)
+Requires a signed-in user (`request_user`, so a deploy key itself cannot manage keys), a uuid game id, and `games::find_game` for that user. Sets `owner`. Returns the id or empty.
+
+#### `tell(database, owner, game, action, name, scopes)`
+Reads the game name and sends the owner a `kSecurityChanged` mail (change `deploy_key`, action `created`/`scopes`/`deleted`).
+
+#### `list_keys(request)`
+GET `/api/deploy-keys?gameId=`. 404 `game_not_found` if not owned. Returns `{keys:[...]}` ordered by creation.
+
+#### `create_key(request)`
+POST body `{gameId, name, scopes}`. 400 `invalid_request` (not JSON), 404 `game_not_found`, 400 `invalid_name` (empty or over 60), 400 `invalid_scopes`, 403 `too_many_keys` (20). Makes the secret, INSERTs the hash, mails the owner, returns 201 `{key, secret}`. This is the only time the secret leaves the server.
+
+#### `change_scopes(request)`
+POST `{gameId, keyId, scopes}`. 400 `invalid_request` (not JSON), 404 `key_not_found` (also returned when the game is not the caller's, or `keyId` is not a uuid), 400 `invalid_scopes`. UPDATE scoped by key and game id, mails the owner, returns `{key}`.
+
+#### `delete_key(request)`
+POST `{gameId, keyId}`. 400 `invalid_request` for a non-JSON body; 404 `key_not_found` if the game is not the caller's, `keyId` is not a uuid or no row matched. DELETE ... RETURNING; mails; returns `{}`.
+
+#### `whoami(request)`
+GET `/api/deploy/whoami`. For a tool to check its key: returns `{gameId, game, key, scopes}` (`game` is the game name, `key` is the name given to the key) for a key of a non-deleted game, else 401 `invalid_deploy_key`.
+
+#### `deploy_user(request)`
+Returns nothing on a node (keys live on the main). Finds the bearer, the matching `kRoutes` entry (method and path), and the game from `network::homes::request_game(request)` (must be uuid). Looks up the key by hash and game for a non-deleted game; checks the scope is in the key; loads the owner with `find_user` and refuses a banned owner. Updates `last_used_at` at most once a minute. Returns the owner as `User`, so the rest of the route sees the owner. Caller: `request_user` in `routes.cpp`: it tries the session cookie first; with no cookie it tries OAuth (`oauth_user`), then `deploy_user`.
+
+#### `add_deploy_key_routes(router)`
+Registers five Blocking routes: GET `/api/deploy-keys`, POST `/api/deploy-keys/create`, `/scopes`, `/delete`, GET `/api/deploy/whoami`. Called from `main.cpp`.
+
+### `src/auth/google.cpp` — Google OAuth sign-in
+
+Uses libcurl and OpenSSL base64 decode.
+
+#### Constants
+`kAuthorizeUrl = "https://accounts.google.com/o/oauth2/v2/auth"`, `kTimeoutSeconds = 10`.
+
+#### `escape(text)` (private)
+URL-escape via `curl_easy_escape`.
+
+#### `redirect_uri(config)` (private)
+`config.public_url + "/api/auth/google/callback"`.
+
+#### `collect(...)` (private)
+curl write callback appending to a string.
+
+#### `post_form(url, form)` (private)
+POSTs a form with a 10 second timeout, no signals. Returns the body only for HTTP 200; else logs to `cerr` and returns `nullopt`. Blocking network call, so only call it on a blocking route.
+
+#### `jwt_claims(token)` (private)
+Takes the middle part of a JWT, converts base64url to base64, adds padding, decodes with `EVP_DecodeBlock`, subtracts the padding count, parses JSON without exceptions. `nullopt` on shape errors. Does not check the signature.
+
+#### `google_login_url(config, state)`
+Builds the Google consent URL with client id, redirect uri, `response_type=code`, scope `openid email profile`, the `state` (anti-CSRF value the caller keeps), and `prompt=select_account`.
+
+#### `google_profile(config, code)`
+Trades the code at `config.google_token_url` for an `id_token`. Checks `iss` is Google, `aud` equals our client id, `exp` is in the future, `email_verified` true, and `sub` and `email` not empty. Returns the profile or empty.
+
+### `src/auth/plans.cpp` — the plan table
+
+#### Constants
+`kMegabyte = 1,000,000`, `kGigabyte = 1,000 MB`, `kMillion`.
+
+#### `kPlans`
+Three plans (field order as in `Plan`):
+- `solo`: 1 game, 1 GB storage, 1 loop, tick 5, loop budget 50 ms, 1M runs, 50 MB file, 1 MB cache memory, 50 MB cache disk, $0, room tick 8, 5 rooms, 1 region, 200 cents included.
+- `studio`: 5 games, 50 GB, 5 loops, tick 20, 200 ms, 10M runs, 1 GB file, 32 MB cache memory, 500 MB cache disk, $49, room tick 32, 100 rooms, 3 regions, 2000 cents.
+- `live`: unlimited games, 500 GB, 20 loops, tick 60, 1000 ms, 100M runs, 5 GB file, 256 MB cache memory, 5 GB cache disk, $299, room tick 128, 1000 rooms, 10 regions, 7500 cents.
+
+#### `kUnlimitedPlan`
+Huge numbers that only avoid overflow: no game limit, storage 10^6 GB, 100 loops, tick 60, 1000 ms loop budget, 10^6 million runs, 50 GB file, 256 MB cache memory, 1000 GB cache disk, $0, room tick 128, 10000 rooms, 100 regions, 0 cents. Its id is `kUnlimited`.
+
+#### `unlimited_for_everyone`
+A global `std::atomic<bool>`, default false.
+
+#### `find_plan(id)`
+If the global flag is set or the id is `"unlimited"`, returns the unlimited plan (a node hears `unlimited` as the plan of the account). Else finds by id, or `nullopt` for an unknown id. Many callers (billing, games, cache, loops, homes).
+
+#### `choosable_plan(id)`
+True for `solo`/`studio`/`live` only (so `unlimited` can only come from the server admin). Callers: billing, games routes, plan requests.
+
+#### `set_everyone_unlimited(bool)` / `everyone_unlimited()`
+Set and read the flag. The setter is called from `site/site.cpp` when settings load/change.
+
+## Settings, constants and limits
+
+| Name | Value | Meaning |
+|---|---|---|
+| `kMaxEmailSize` | 254 | longest e-mail |
+| `kTokenSize` (accounts) | 32 bytes | session token size |
+| `kSessionLifetime` | 30 days | session expiry |
+| `kTicketSize` (codes) | 32 bytes | ticket token |
+| `kLifeMinutes` | 10 | code lifetime |
+| `kMaxTries` | 5 | wrong codes per ticket |
+| `kMaxCodes` / `kWindowMinutes` | 5 / 15 | codes per e-mail and purpose in the window |
+| old rows | 1 day | `email_codes` older than this are deleted on each send |
+| `kMemoryKib`, `kIterations`, `kLanes` | 65536, 3, 1 | Argon2id parameters |
+| `kSaltSize`, `kHashSize` | 16, 32 | bytes |
+| `kHashWait` | 1 s | wait for a hash slot before `Busy` |
+| `hash_slots()` | clamp(cores/2, 1, 4) | parallel hashes |
+| panel slots | max(1, hash_slots/2) | for panel and admin |
+| per-game share | max(1, slots/2) | cap when another game waits |
+| `kPrefix` | `ansekai_dk_` | deploy key prefix |
+| `kSecretBytes` | 24 | secret bytes (48 hex) |
+| `kMaxNameSize`, `kMaxKeys` | 60, 20 | key name and keys per game |
+| `kScopes` | read, write, publish, delete | deploy key scopes |
+| Google `kTimeoutSeconds` | 10 | curl timeout |
+
+## Things that bite
+
+- Never store raw secrets. Sessions, tickets, codes and deploy keys are stored only as SHA-256.
+- Every `User` query must select the 8 columns in the order `user_from` expects.
+- `check_code` takes the try before comparing. Do not move the count after the compare.
+- A code is used by DELETE...RETURNING. Keep it that way so two requests cannot both succeed.
+- Anything that says "no account" for an unknown e-mail must go through `fake_ticket`, `send_taken` and `waste_password_check` to keep answers and timing equal.
+- `hash_password` and `verify_password` can throw `http::Busy`. Call them on blocking routes and let the HTTP layer answer.
+- Pass the game id for player passwords, and nothing for panel/admin, or you use the wrong pool.
+- `verify_login` expects a normalized e-mail (lowercase); it does not normalize.
+- Argon2 parameters are stored in each hash; changing the constants does not break old hashes but old hashes keep old strength.
+- `deploy_user` only works for exactly listed method+path. A new route must be added to `kRoutes` to be key-callable, with the right scope. A key never manages keys (`owned_game` uses a cookie session).
+- Deploy keys do not work on nodes.
+- Google profile: unverified e-mails are refused; an e-mail that already has a password account returns `EmailTaken`.
+- When mail is off, codes are printed in the log (`std::cerr`).
+- `find_plan` returns unlimited for everything when the flag is set, even unknown ids.
+
+## How to change it
+
+1. **Add a new code purpose** (for example "delete account"): add `inline constexpr const char *kX` in `codes.hpp` namespace `codes`; add a mail template in the mail module (outside this chunk); add a branch in `template_of` in `codes.cpp`; call `send_code` and `check_code` with it in `routes.cpp`.
+2. **Let deploy keys call a new route**: add `{"METHOD", "/path", "scope"}` to `kRoutes` in `deploy_keys.cpp` and raise the array size in `std::array<Route, 26>`. Make sure the route finds its game through `network::homes::request_game`.
+3. **Add a new deploy key scope**: add it to `kScopes` (and bump the array size) in `deploy_keys.cpp`, use it in `kRoutes`, and update the panel UI (outside this chunk).
+4. **Change a plan limit or add a plan**: edit `kPlans` in `plans.cpp` (and `std::array<Plan, N>`); add a field to `struct Plan` in `plans.hpp` and fill it in all three rows and `kUnlimitedPlan`. `choosable_plan` picks the new plan up automatically; billing may need a price (unclear: see billing module).
+5. **Make password hashing stronger**: change `kMemoryKib`/`kIterations` in `crypto.cpp`. Old hashes still verify.

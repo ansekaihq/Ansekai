@@ -1,0 +1,251 @@
+# backend-db — bölüm 1: PostgreSQL bağlantısı, transaction'lar ve migration'lar
+
+## Bu bölüm nedir
+
+Ansekai bir oyun backend'idir. Hesapları, oyunları, odaları, eklentileri (plugin) ve benzerlerini PostgreSQL'de saklar. Bu modül o veritabanına açılan tek kapıdır. Dört dosyası vardır: iki başlık dosyası (`database.hpp`, `migrations.hpp`) ve iki kaynak dosyası (`database.cpp`, `migrations.cpp`).
+
+Dört şey sağlar:
+
+1. `Database`: PostgreSQL'e tek bir bağlantı. `query()` fonksiyonunu SQL ve değerlerle çağırırsınız, satırlar string olarak geri gelir.
+2. `Transaction`: bir kapsam koruyucusu (scope guard). Oluşturulması ile `commit()` arasındaki her şey tek seferde olur. `commit()` çağrılmadan kapsamdan çıkılırsa yapılan iş geri alınır. İç içe olanlar savepoint'e dönüşür.
+3. Thread başına bağlantılar: `configure()`, `thread_connection()` ve `wait_for_database()`. Her thread'in kendi bağlantısı vardır, ilk gerektiğinde oluşturulur.
+4. `run_migrations()`: `migrations` klasöründeki henüz çalışmamış `.sql` dosyalarını çalıştırır.
+
+Burada kullanılan kelimeler. **main** = Ansekai ana sunucu süreci (veritabanına sahip olan; node'lar bu veritabanıyla bu kod üzerinden konuşmayan diğer sunuculardır, (belirsiz: burada kontrol edilmedi)). **Tsunagi** = io_uring tabanlı ağ motoru; veritabanı kodu bloklar (PostgreSQL'i bekler), bu yüzden hiçbir zaman bir Tsunagi ağ thread'inde çalışmamalıdır. Başlık dosyası bunu söyler: "it blocks so it never runs on a network thread". **libpq** = resmi PostgreSQL C istemci kütüphanesi. **SQLSTATE** = PostgreSQL'in her hatayla birlikte gönderdiği 5 karakterlik hata kodu; örneğin `23505` "benzersizlik kısıtı ihlal edildi" demektir.
+
+## Baştan sona nasıl çalışır
+
+Sunucu başlangıcı (`src/main.cpp`):
+
+```
+configure(url, timeout)          store URL + default timeout in globals
+wait_for_database(wait_seconds)  loop: thread_connection() until it works or time is up
+run_migrations(thread_connection(), ANSEKAI_SOURCE_DIR "/migrations")
+```
+
+Normal istek kodu, bir worker thread üzerinde:
+
+```
+Database &db = thread_connection();      // this thread's own connection (made lazily)
+Rows rows = db.query("SELECT ... $1", {value});
+{
+    Transaction tx(db);                  // BEGIN (or SAVEPOINT if nested)
+    db.query("UPDATE ...", {...});
+    tx.commit();                         // COMMIT (or RELEASE SAVEPOINT)
+}                                        // no commit() -> ROLLBACK
+```
+
+`query()` içinde:
+
+```
+check broken_ / "away" flag  ->  PQsendQueryParams (non-blocking send)
+  -> results(): flush output, poll() for input, collect every PGresult until the deadline
+  -> check() each result (throw DatabaseError on error status)
+  -> turn the LAST result into Rows of optional<string>
+```
+
+Bağlantı bloklamayan (non-blocking) moddadır ve her bekleme, bir son tarihi (deadline) olan bir `poll()` çağrısıdır. Zaman aşımı bu şekilde çalışır. Son tarih geçerse bağlantı `broken_` olarak işaretlenir ve tüm süreç kısa bir "away" (uzakta) durumuna girer (aşağıya bakın).
+
+## Dosyalar
+
+### `include/ansekai/db/database.hpp` — veritabanının genel API'si
+
+Hata sınıfını, değer tiplerini, `Database`'i, `Transaction`'ı ve serbest fonksiyonları bildirir. libpq başlıkları bu dosyanın dışında kalsın diye `pg_conn` ve `pg_result` için ileri bildirim (forward declaration) yapar (include politikası: başlıklar yalnızca ihtiyaç duyduklarını include eder). Tüm isimler `ansekai::db` namespace'indedir.
+
+#### `class DatabaseError : public std::runtime_error`
+Başarısız bir sorgu. `what()` PostgreSQL mesajıdır. SQLSTATE'i de saklar. Bu modüldeki her fonksiyon, herhangi bir hatada bunu fırlatır. Kodun her yerindeki çağıranlar bunu yakalar; önemli olanlar `unique_violation()` (birçok yerde: `games/games.cpp`, `auth/accounts.cpp`, `auth/routes.cpp`, `loops/loops.cpp`, `players/players.cpp`, `rooms/routes.cpp`, `plugins/routes.cpp`, `site/docs.cpp`, `site/pre_registrations.cpp`) ve `unavailable()` (`http/router.cpp` ve bazı yazma işlemlerini yeniden deneyen `main.cpp`) kontrolünü yapar.
+
+- Yapıcı `DatabaseError(const std::string &message, std::string state)`: mesajı temel sınıfta, state'i `state_` içinde saklar.
+- `state()`: SQLSTATE string'ini döndürür. Boş olabilir (libpq bir SQLSTATE alanı vermediğinde).
+- `unique_violation()`: state tam olarak `23505` ise (sabit `kUniqueViolation`) true döner. "Bu isim zaten var" durumunu 500 yerine normal bir yanıta çevirmek için kullanılır.
+- `unavailable()`: state `08` ile başlıyorsa true döner (PostgreSQL sınıfı "connection exception", yani bağlantı istisnası). Böylece "veritabanı kapalı ya da cevap vermiyor" durumu, "ifadeniz yanlış" durumundan ayrılır. Router, veritabanı uzaktayken farklı yanıt vermek için bunu kullanır.
+
+#### `using Value = std::optional<std::string>`
+Tek bir hücre. `std::nullopt` SQL NULL demektir. Her şey metindir: sayılar string olarak gelir ve dönüştürmeyi siz yaparsınız. Parametre olarak `nullopt` NULL şeklinde gönderilir.
+
+#### `using Row = std::vector<Value>`, `using Rows = std::vector<Row>`
+Bir satır (row), sütun sırasına göre hücrelerin vektörüdür. Rows ise satırların vektörüdür. Örnek: `rows[0][1]`, ilk satırın ikinci sütunudur. Önce her zaman `rows.empty()` kontrol edin.
+
+#### `class Database`
+Tek bir canlı bağlantı. Beklerken bloklar, bu yüzden hiçbir zaman bir ağ thread'inde kullanılmamalıdır. Kopyalanamaz. Thread-safe değildir: bir thread bir `Database` kullanır (bağlantıların thread başına olmasının nedeni budur).
+
+- `explicit Database(const std::string &url)`: bağlanır. Başarısızlıkta `DatabaseError` fırlatır.
+- `~Database()`: bağlantıyı kapatır.
+- `Rows query(sql, values = {}, timeout = {})`: `$1`, `$2`, ... parametreleriyle tek bir ifade çalıştırır. Değerler SQL'den ayrı taşınır, bu yüzden SQL'i değiştiremezler (SQL injection yok). `timeout` sıfır ise "`configure()` ile verilen varsayılanı kullan" demektir. Son sonucun satırlarını döndürür.
+- `void execute(sql, timeout = {})`: bir ya da birçok ifadeyi, parametresiz çalıştırır, hiçbir şey döndürmez.
+- `bool alive()`: bağlantı hâlâ sağlam mı.
+- `int transaction_depth = 0`: bu bağlantıdaki açık `Transaction` sayısının herkese açık sayacı. Başka kod okur: `data/leases.cpp`, bir transaction içinde olup olmadığına karar vermek için `transaction_depth > 0` kontrolü yapar (o durumda işleri farklı geri alır).
+- private `results(timeout)`, `connection_` (`pg_conn *`), `broken_` (bağlantının ölü olduğu anlaşılınca ayarlanır).
+
+#### `class Transaction`
+RAII koruyucusu (temizliği yıkıcısında (destructor) nesnenin kendisi yapar). Kopyalanamaz. Üyeleri: `Database &`, `depth_` (oluşturulduğu andaki derinlik) ve `finished_`. `src/` içinde birçok yerde kullanılır (yaklaşık 57 satırda `Transaction ` geçer).
+
+- `explicit Transaction(Database &)`: başlatır.
+- `~Transaction()`: `commit()` çalışmadıysa geri alır.
+- `commit()`: yapılan işi kalıcı kılar.
+
+#### `void configure(std::string url, std::chrono::milliseconds timeout)`
+Genel URL'yi ve varsayılan sorgu zaman aşımını ayarlar. Başlangıçta, herhangi bir `thread_connection()` çağrısından önce bir kez çağrılır.
+
+#### `Database &thread_connection()`
+Bu thread'in bağlantısını döndürür; öldüyse yeniden bağlanır.
+
+#### `void wait_for_database(std::chrono::seconds at_most)`
+Sunucu başlangıcında PostgreSQL bağlantı kabul edene kadar bekler.
+
+### `src/db/database.cpp` — gerçekleştirim
+
+libpq'nun asenkron, bloklamayan çağrılarını ve `poll()` kullanır; böylece her beklemenin bir son tarihi olur. Ayrıca her sorguyu grafikler için `ansekai::metrics::query` fonksiyonuna bildirir.
+
+En üstte takma adlar (`Database`, `DatabaseError`, `Transaction`, `Rows`, `Value`) tanımlar; böylece üye tanımları kısa yazılabilir.
+
+#### Sabitler
+- `kUniqueViolation = "23505"`: benzersizlik ihlalinin SQLSTATE'i.
+- `kUnavailable = "08006"`: SQLSTATE `connection_failure`. Modül, bağlantı koptuğunda, zaman aşımına uğradığında ya da "away" olduğunda kendi ürettiği her hata için bunu kullanır.
+- `kAwayFor = 1 second`: bir başarısızlıktan sonra tüm thread'lerin ne kadar süre hızlıca hata vereceği (bkz. `went_away`).
+
+#### Anonim namespace içindeki global değişkenler
+- `g_url`: `configure()` ile ayarlanan bağlantı string'i. Düz string, kilit yok: başlangıçta bir kez yazılır.
+- `g_timeout`: varsayılan sorgu zaman aşımı, 30000 ms ile başlar, `configure()` tarafından değiştirilir.
+- `g_away_until`: `std::atomic<int64_t>`, veritabanının uzakta sayılacağı süreye kadar olan steady-clock nanosaniyesi. Tüm thread'ler tarafından paylaşılır.
+- `t_connection`: `thread_local std::unique_ptr<Database>`, bu thread'in bağlantısı.
+
+#### `now_nanos()`
+Private yardımcı. Şu anki steady-clock zamanını nanosaniye olarak verir. "Away" bayrağı için kullanılır.
+
+#### `went_away()`
+Private yardımcı. `g_away_until` değerini şimdi + `kAwayFor` olarak ayarlar. Bağlantı kurma başarısız olduğunda, gönderme başarısız olduğunda ya da bir bekleme zaman aşımına uğradığında veya koptuğunda çağrılır. Neden: PostgreSQL takılırsa, bu olmadan her thread kendi tam zaman aşımını ayrı ayrı bekler. Bununla, diğer thread'ler bir saniye boyunca hemen hata alır.
+
+#### `throw_if_away()`
+Private yardımcı. Şu an `g_away_until` değerinden önceyse `DatabaseError("the database is unavailable", "08006")` fırlatır. `query()` ve `execute()` başında ve `thread_connection()` içinde yeni bağlantı kurulmadan önce çağrılır.
+
+#### `check(PGresult *result, PGconn *connection)`
+Private yardımcı. Durum `PGRES_TUPLES_OK` ya da `PGRES_COMMAND_OK` ise geçer. Başka her durumda `PQerrorMessage(connection)` mesajı ve sonuçtan alınan SQLSTATE ile (yoksa boş string) `DatabaseError` fırlatır. Not: mesaj sonuçtan değil, bağlantıdan gelir.
+
+#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`
+Başlık dosyası bölümünde anlatıldığı gibi. `unavailable()` `starts_with("08")` kullanır.
+
+#### `Database::Database(const std::string &url)`
+`PQconnectdbParams` ile bağlanır. İki anahtar geçirir: `connect_timeout` (saniye, `g_timeout` değerinden hesaplanır, en az 2) ve `dbname` (URL; libpq bunu bağlantı string'i olarak kabul eder). Son argüman olan `1`, "`dbname` değerini bağlantı string'i olarak genişlet" anlamına gelir ve `connect_timeout` önce listelendiği için URL içindeki `connect_timeout` kazanır. Bağlandıktan sonra bağlantıyı `PQsetnonblocking` ile bloklamayan moda geçirir. Herhangi bir başarısızlıkta mesajı kopyalar, bağlantıyı kapatır (`PQfinish`), `went_away()` çağırır ve `DatabaseError(message, "08006")` fırlatır. Not: bağlanma işlemi (`PQconnectdbParams`) bloklayan bir çağrıdır; zaman aşımı libpq'nun `connect_timeout` değeridir.
+
+#### `Database::~Database()`
+`PQfinish`. Bağlantıyı serbest bırakır.
+
+#### `bool Database::alive()`
+`thread_connection()` tarafından, bağlantıyı vermeden önce çağrılır. `broken_` ayarlıysa ya da libpq durumun OK olmadığını söylüyorsa false döndürür. Aksi hâlde okunabilir veri için sıfır süreli bir `poll()` yapar. Boşta bir bağlantıda okunacak bir şey olmamalıdır; varsa `PQconsumeInput` onu okur ve bu, PostgreSQL'in bağlantıyı kapattığını ortaya çıkarır. Bu başarısız olursa `broken_` ayarlanır ve false döner. Neden: sunucu tarafından boşta kapatılmış bir bağlantı, gerçek bir ifade onun üzerinde başarısız olmadan önce burada bulunur.
+
+#### `std::vector<PGresult *> Database::results(std::chrono::milliseconds timeout)`
+Private. Zaman aşımının kalbi. `query()` ve `execute()` bir ifade gönderdikten sonra çağırır. Tüm `PGresult` nesnelerini döndürür; sahipliği çağıran alır ve `PQclear` ile temizlemesi gerekir.
+
+Adımlar:
+1. Son tarih = şimdi + `timeout` (argüman sıfır ya da daha azsa `g_timeout`).
+2. Küçük bir yerel struct olan `Owner`, bir şey istisna fırlatırsa o ana kadar toplanan sonuçları serbest bırakır (istisna güvenliği). Başarıda vektör `done` ile takas edilip döndürülür, böylece `Owner` hiçbir şey serbest bırakmaz.
+3. Lambda `lost(why)`: `broken_` ayarlar, `went_away()` çağırır, bir `DatabaseError` döndürür (bağlantı OK değilse mesaj libpq'nun mesajıdır, değilse `why`; state `08006`).
+4. Lambda `wait(events)`: kalan zamanı hesaplar; kalmadıysa ya da `poll()` 0 döndürürse `lost("the database didn't answer in time")` fırlatır.
+5. Boşaltma (flush) döngüsü: `PQflush`, veri hâlâ gönderilmemişse 1 döndürür. Okuma ya da yazma için bekler ve her seferinde `PQconsumeInput` çağırır. Flush'tan `-1` gelirse "the connection to the database broke" fırlatır.
+6. Okuma döngüsü: `PQconsumeInput`, ardından `PQisBusy` olmadığı sürece `PQgetResult` alınır. Null sonuç "başka sonuç yok" demektir: bağlantı OK değilse fırlatır, değilse her şeyi döndürür. Hâlâ meşgulse `wait(POLLIN)` yapılıp tekrarlanır.
+
+Sınır durumları: buradan herhangi bir fırlatmadan sonra bağlantı `broken_` olur ve yeniden kullanılamaz. Thread'in bir sonraki `thread_connection()` çağrısı `alive()` değerinin false olduğunu görür ve yenisini oluşturur. Zaman aşımına uğrayan bir sorguyu sunucu hâlâ işliyor olabilir (bağlantı sadece bırakılır, iptal gönderilmez: (belirsiz: bu dosyada `PQcancel` yok)).
+
+#### `Rows Database::query(sql, values, timeout)`
+Parametreli tek bir ifade çalıştırır.
+
+1. Yerel bir struct olan `Timed` başlangıç zamanını kaydeder. Yıkıcısı `ansekai::metrics::query(microseconds, failed)` çağırır. `failed` değerini, `std::uncaught_exceptions()` sayısını başlangıçtaki sayıyla karşılaştırarak belirler; böylece istisna fırlatan bir sorgu başarısız sayılır.
+2. `broken_` ise "the connection to the database broke" (08006) fırlatır. Sonra `throw_if_away()`.
+3. Değerlerden `const char *` dizisini oluşturur (NULL için `nullptr`).
+4. Metin parametreleri ve metin sonuçlarla `PQsendQueryParams`. 0 döndürürse bağlantıyı broken işaretler, `went_away()` çağırır ve fırlatır.
+5. `results(timeout)`, sonuçları `PQclear` ile `unique_ptr` içine sarar; böylece `check()` fırlatsa bile serbest bırakılırlar.
+6. Her sonuçta `check()`. Sonuç yoksa boş rows döndürür.
+7. Son sonucu okur: her tuple ve sütun için NULL ise `nullopt`, değilse metin değeri.
+
+Not: `PQsendQueryParams` yalnızca tek ifadeye izin verir, yani çağrı başına bir SQL komutu. Örnek: `db.query("SELECT name FROM games WHERE id = $1", {id})` ile `rows[0][0]` opsiyonel bir string olur.
+
+#### `void Database::execute(sql, timeout)`
+`query` ile aynı ön kontrolleri yapar, ancak `PQsendQuery` (basit protokol) kullanır; bu, bir string içinde birçok ifadeye izin verir ama parametre kabul etmez. Her sonucu kontrol eder, hiçbir şey döndürmez. Metriklere sayılmaz (`Timed` yok). `BEGIN`, `COMMIT`, savepoint'ler ve migration dosyaları için kullanılır.
+
+#### `void ansekai::db::configure(std::string url, std::chrono::milliseconds timeout)`
+URL'yi `g_url` içine taşır, `g_timeout` değerini ayarlar. Kilit yok: diğer thread'ler başlamadan önce çağrılmalıdır. `src/main.cpp` içinde `config.database_url` ve `config.database_timeout_seconds` ile bir kez çağrılır.
+
+#### `Transaction::Transaction(Database &database)`
+Mevcut derinliği hatırlar. Derinlik 0 ise `BEGIN` çalıştırır; daha derinse `SAVEPOINT ansekai_<depth>`. Sonra `transaction_depth` değerini artırır. `execute` fırlatırsa sayaç artırılmaz (artırma sonradan gelir).
+
+#### `Transaction::~Transaction()`
+`commit()` zaten çalıştıysa hiçbir şey yapmaz. Aksi hâlde `transaction_depth` değerini azaltır ve `ROLLBACK` (derinlik 0) ya da `ROLLBACK TO SAVEPOINT ansekai_<depth>` çalıştırır. Geri alma sırasındaki `DatabaseError` yutulur: kaybolan bir bağlantı işi zaten kendiliğinden geri alır. `ROLLBACK TO SAVEPOINT` savepoint'i PostgreSQL'de canlı bırakır, ancak aynı isim yalnızca aynı derinlikteki yeni bir transaction tarafından yeniden kullanılır, bu sorun değildir.
+
+#### `void Transaction::commit()`
+`COMMIT` (derinlik 0) ya da `RELEASE SAVEPOINT ansekai_<depth>` çalıştırır, derinliği azaltır, `finished_` değerini ayarlar. `execute` fırlatırsa `finished_` false kalır; bu yüzden yıkıcı geri almayı dener ve derinliği azaltır.
+
+#### `void ansekai::db::wait_for_database(std::chrono::seconds at_most)`
+Başlangıçta `main.cpp` içinde çağrılır. `thread_connection()` çağırarak döner. `DatabaseError` olursa: son tarih geçtiyse yeniden fırlatır; geçmediyse en fazla 10 saniyede bir stderr'e "waiting for the database: ..." yazar ve `kAwayFor` (1 sn) kadar uyur; bu, tam olarak "away" bayrağının bittiği andır. Yan etki: çağıran thread (ana thread), `t_connection` içinde saklanan canlı bir bağlantıyla sonlanır.
+
+#### `Database &ansekai::db::thread_connection()`
+Bu thread'in `alive()` olmayan bir bağlantısı varsa onu bırakır. Hiç bağlantısı yoksa `throw_if_away()` çağırır, sonra `Database(g_url)` oluşturur. Referansı döndürür. Referans, bağlantıyı ölü bulan bir sonraki çağrıya kadar geçerli kalır; bu yüzden yavaş işler boyunca uzun süre saklamayın: `thread_connection()` fonksiyonunu yeniden çağırın. `src/` içinde yaklaşık 41 dosya bunu kullanır.
+
+### `include/ansekai/db/migrations.hpp` — migration giriş noktası
+
+`database.hpp` ve `<string>` dosyalarını include eder. Tek bir fonksiyon bildirir.
+
+#### `void run_migrations(Database &database, const std::string &folder)`
+"Klasördeki henüz çalışmamış `.sql` dosyalarını, isimlerinin sırasına göre çalıştır."
+
+### `src/db/migrations.cpp` — migration çalıştırıcısı
+
+Migration, veritabanı yapısını değiştiren bir `.sql` dosyasıdır (tablo oluşturmak, sütun eklemek). Repodaki klasör `Ansekai/backend/migrations` olup dosyalar `001_accounts.sql`, `002_games.sql` gibidir. Main `ANSEKAI_SOURCE_DIR "/migrations"` geçirir, yani dosyalar başlangıçta kaynak ağacından okunur.
+
+#### `kCreateTable`
+SQL: `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`. Bu tablo, çalışmış dosya adlarını kaydeder.
+
+#### `kLock`, `kUnlock`
+`SELECT pg_advisory_lock(7262341)` ve `pg_advisory_unlock(7262341)`. PostgreSQL advisory lock, sizin seçtiğiniz bir sayı üzerindeki, bağlantı başına tutulan bir kilittir. İki sunucunun aynı dosyaları aynı anda çalıştırmasını engeller. İkinci sunucu kilitte bekler, sonra dosyaların zaten kayıtlı olduğunu görüp atlar.
+
+#### `kMigrationTimeout`
+24 saat. Bir migration büyük bir tabloyu yeniden yazabilir ya da başka bir sunucunun tuttuğu kilidi bekleyebilir, bu yüzden normal istek zaman aşımını kullanmaz.
+
+#### `void ansekai::db::run_migrations(Database &database, const std::string &folder)`
+1. Advisory lock'u alır (24 saatlik zaman aşımıyla `query`).
+2. `schema_migrations` yoksa oluşturur.
+3. `std::filesystem::directory_iterator` ile `folder` içinde uzantısı `.sql` olan dosyaları listeler (klasör yoksa `filesystem_error` fırlatır) ve yolları sıralar. Sıralama tam yol metnine göredir, bu yüzden `001_...` gibi isimlerin doğru sıralanması için sıfırla doldurulmuş numaralar korunmalıdır.
+4. Her dosya için: adı `schema_migrations` içinde zaten varsa atlar. Değilse tüm dosyayı okur, sonra `BEGIN`, dosyayı `execute` ile çalıştırır (birçok ifade serbest), adı `schema_migrations` içine ekler, `COMMIT`. Herhangi bir istisnada `ROLLBACK` çalıştırır ve yeniden fırlatır. Yani bir dosya ya bütün olarak çalışır ya da hiç çalışmaz (PostgreSQL DDL'i transaction'lıdır). Ardından `migration applied: <name>` yazdırır.
+5. Kilidi `kUnlock` ile bırakır.
+
+Sınır durumları: bir migration fırlatırsa fonksiyon `kUnlock` çalıştırmadan çıkar; kilit bağlantı kapanana kadar tutulur (istisna normalde sunucu başlangıcını durdurur, yani süreç biter). `ROLLBACK` kendisi varsayılan zaman aşımını kullanır. Kendi `COMMIT` ya da `BEGIN` komutunu içeren bir migration dosyası, "bütün ya da hiç" kuralını bozar. Dosya açılamazsa akış boştur ve boş bir SQL çalıştırılıp uygulanmış olarak kaydedilir (belirsiz: kodda açma hatası kontrolü yok). Çağıran: yalnızca `src/main.cpp`.
+
+## Ayarlar, sabitler ve sınırlar
+
+| Ad | Değer | Anlamı |
+|---|---|---|
+| `kUniqueViolation` | `"23505"` | `unique_violation()` tarafından kontrol edilen SQLSTATE |
+| `kUnavailable` | `"08006"` | Bu modülün kendi bağlantı hataları için kullandığı SQLSTATE |
+| `kAwayFor` | 1 sn | bir başarısızlıktan sonra tüm thread'lerin ne kadar hızlıca hata vereceği; ayrıca `wait_for_database` içindeki yeniden deneme uykusu |
+| `g_timeout` | varsayılan 30000 ms | varsayılan sorgu zaman aşımı; `config.database_timeout_seconds` değerinden `configure()` ile ayarlanır |
+| connect timeout | `max(2, g_timeout saniye)` | libpq `connect_timeout` (URL içindeki değer kazanır) |
+| `kCreateTable` | SQL | `schema_migrations` tablosunu oluşturur |
+| advisory lock key | `7262341` | migration kilit numarası |
+| `kMigrationTimeout` | 24 sa | kilit, migration dosyası ve onun COMMIT'i için zaman aşımı |
+| savepoint name | `ansekai_<depth>` | iç içe transaction savepoint'leri |
+| print interval | 10 sn | `wait_for_database` bekleme mesajını ne sıklıkla yazar |
+| `config.database_url`, `database_timeout_seconds`, `database_wait_seconds` | config'den | `main.cpp` tarafından verilen ayarlar (bu modülün dışında tanımlı) |
+
+## Dikkat edilmesi gerekenler
+
+- `Database` hiçbir zaman bir Tsunagi ağ thread'inde kullanılmamalıdır. Bloklar.
+- Thread başına bir bağlantı (`thread_local`). Bir `Database &` referansını thread'ler arasında asla paylaşmayın. Referansı uzun süre saklamayın: ölü bulunursa sıfırlanabilir.
+- `configure()`, ilk `thread_connection()` çağrısından önce çalışmalıdır ve global değişkenlerde kilit yoktur.
+- `query()` yalnızca tek ifade alır. Birçok ifade için parametre almayan `execute()` kullanın.
+- Tüm değerler string'dir. `nullopt` olan bir `Value` NULL demektir; NULL üzerinde `*value` tanımsız davranıştır (undefined behavior), önce kontrol edin.
+- Zaman aşımı ya da kaybolan bağlantı, bağlantıyı broken işaretler ve tüm thread'ler için 1 saniyelik bir "away" tetikler: diğer thread'ler, kendi bağlantıları sağlam olsa bile `unavailable()` hataları alır. `unavailable()` durumunu "daha sonra tekrar dene" olarak ele alın.
+- `Transaction` yıkıcısı geri alır; `commit()` unutulursa iş sessizce kaybolur. İç içe `Transaction`, yalnızca kendi kısmını savepoint ile geri alır; iç `commit()`, dış commit olana kadar hiçbir şeyi kalıcı yapmaz.
+- `commit()` fırlatırsa yıkıcı yine de geri alır.
+- `transaction_depth` bağlantı başınadır. Bağlantı değiştirilirse yeni bir `Database` 0'dan başlar.
+- Migration'lar yalnızca eklenir (append-only, proje kuralı): çalışmış olabilecek bir dosyayı asla düzenlemeyin; bir sonraki numarayı ekleyin. Çalıştırıcı yalnızca dosya adını kontrol eder, içeriği asla.
+- Migration dosya adları metin olarak sıralanır: üç haneli sıfır dolgusunu koruyun.
+- Başarısız bir migration başlangıcı durdurur ve advisory lock'u bağlantı kapanana kadar bırakmaz.
+- `execute()` metriklere sayılmaz, `query()` sayılır.
+
+## Nasıl değiştirilir
+
+- **Yeni bir tablo ya da sütun eklemek:** `Ansekai/backend/migrations/` içinde bir sonraki numarayla yeni bir dosya oluşturun (örneğin en yüksek `NNN_name.sql` dosyasından sonraki numara). Eski dosyaları değiştirmeyin. İçine `BEGIN`/`COMMIT` koymayın. Bir sonraki başlangıçta `run_migrations` ile çalışır.
+- **Kodu atomik çalıştırmak:** `auto &db = ansekai::db::thread_connection(); ansekai::db::Transaction tx(db); db.query(...); db.query(...); tx.commit();`
+- **"İsim alınmış" durumunu ele almak:** `INSERT` ifadesini `try { ... } catch (const ansekai::db::DatabaseError &error) { if (!error.unique_violation()) throw; ... }` içine alın, `src/auth/accounts.cpp` içindeki gibi.
+- **Varsayılan zaman aşımını ya da beklemeyi değiştirmek:** bunlar `src/main.cpp` içinde okunan config'den gelir (`database_timeout_seconds`, `database_wait_seconds`); çağrı başına zaman aşımı `query()` fonksiyonunun üçüncü, `execute()` fonksiyonunun ikinci argümanıdır.
+- **Yeni bir hata kontrol yardımcısı eklemek:** `database.hpp` içindeki `DatabaseError` sınıfına bir metot ekleyin, `database.cpp` içinde `unavailable()` yanında tanımlayın ve `state_` değerini SQLSTATE ile karşılaştırın (liste: PostgreSQL belgeleri, "Error Codes").

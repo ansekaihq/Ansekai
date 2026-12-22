@@ -1,0 +1,123 @@
+# ARCHITECTURE: backend/src/db
+
+The PostgreSQL layer of the Ansekai backend (Ansekai = the game backend; main = its main server process; Tsunagi = the io_uring network engine). Reference guide: [README](../../../guide/en/backend-db/README.md) and [part-1](../../../guide/en/backend-db/part-1.md). Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
+
+## Parts and how they talk
+
+```
+ callers (http handlers, loops, rooms, usage, ...)
+      |  thread_connection()  -> Database&
+      v
+ +-----------------------------+      +-------------------+
+ | database.cpp                |----->| metrics::query()  |  (microseconds, failed?)
+ |  globals: g_url g_timeout   |      +-------------------+
+ |           g_away_until      |
+ |  thread_local t_connection  |
+ |  Database / Transaction     |----> libpq (PQsendQueryParams, PQflush, PQconsumeInput, poll)
+ +-----------------------------+            |
+      ^                                     v
+      | Database&                      PostgreSQL
+ +-----------------------------+
+ | migrations.cpp              |  reads backend/migrations/*.sql, uses Database::query/execute
+ +-----------------------------+
+```
+
+Headers: `include/ansekai/db/database.hpp` (forward-declares `pg_conn` and `pg_result` so libpq stays out of the header) and `migrations.hpp`.
+
+## Main data flows
+
+Start of the server (`src/main.cpp`):
+
+```
+configure(url, timeout) -> wait_for_database(seconds) -> run_migrations(thread_connection(), ANSEKAI_SOURCE_DIR "/migrations")
+```
+
+One query:
+
+```
+query(sql, values, timeout)
+  Timed guard starts (reports to metrics on exit)
+  broken_? -> throw 08006        throw_if_away()? -> throw 08006
+  PQsendQueryParams (text params, text results)
+  results(timeout):  PQflush loop (poll in/out)  ->  PQconsumeInput / PQisBusy / PQgetResult loop (poll in)
+  check() every PGresult  (non-OK status -> DatabaseError(message, SQLSTATE))
+  last result -> Rows of optional<string>
+```
+
+Transaction nesting:
+
+```
+depth 0: BEGIN ... COMMIT / ROLLBACK
+depth n: SAVEPOINT ansekai_n ... RELEASE SAVEPOINT ansekai_n / ROLLBACK TO SAVEPOINT ansekai_n
+```
+
+Migrations:
+
+```
+pg_advisory_lock(7262341) -> CREATE TABLE IF NOT EXISTS schema_migrations
+ -> sorted *.sql files -> skip names already in schema_migrations
+ -> BEGIN; execute(file); INSERT name; COMMIT   (any exception: ROLLBACK, rethrow)
+ -> pg_advisory_unlock
+```
+
+## State and where it lives
+
+| State | Where | Notes |
+|---|---|---|
+| `g_url`, `g_timeout` | process globals, no lock | written once by `configure()` before other threads start |
+| `g_away_until` | `std::atomic<int64_t>` (steady-clock ns) | shared by all threads |
+| `t_connection` | `thread_local std::unique_ptr<Database>` | one connection per thread |
+| `broken_`, `transaction_depth` | inside each `Database` | one thread only |
+| applied migrations | database table `schema_migrations` (`name`, `applied_at`) | the runner checks names only |
+| migration SQL | files in `backend/migrations/` | read at start from the source tree |
+
+The module writes no other files.
+
+## Threads and locks
+
+- No mutex in the module. Safety comes from one connection per thread and one atomic.
+- `configure()` is not locked: call it before threads start.
+- Calls block the calling thread, so they never belong on a Tsunagi network thread.
+- The only cross-thread signal is `g_away_until`.
+- Migrations use a PostgreSQL advisory lock (key `7262341`) so two servers do not migrate at once.
+
+## How it fails and recovers
+
+- Connect fails, send fails, wait times out, or the socket breaks: `broken_` is set, `went_away()` starts a 1-second window (`kAwayFor`), a `DatabaseError` with state `08006` is thrown.
+- During that window `query()`, `execute()` and creating a connection throw `08006` at once.
+- The next `thread_connection()` finds `alive()` false (also detects a connection closed while idle) and builds a new `Database`.
+- Statement errors keep PostgreSQL's SQLSTATE; the connection stays usable.
+- `unavailable()` (state starts with `08`) lets `http/router.cpp` answer 503 `database_unavailable` and lets `main.cpp` retry the last write at shutdown.
+- A timeout drops the connection; no cancel is sent (unclear: no cancel call in this module), so the server may finish the statement.
+- `Transaction` destructor rolls back and swallows `DatabaseError`.
+- A failed migration rolls back its file, rethrows, and leaves the advisory lock until the connection closes.
+
+## Security boundaries
+
+- Trusts: the config URL, the `migrations` folder content, and callers' SQL text (it is not checked).
+- Checks: values go through the parameter protocol in `query()`, so they cannot alter SQL. `execute()` takes raw SQL with no values and must only get constant text.
+- The migration runner trusts file contents and records only names.
+- Error messages from PostgreSQL go into `what()`; the router logs them and answers 500 `internal_error` without them.
+
+## Performance limits
+
+- One in-flight statement per connection, one connection per thread.
+- Default query timeout 30000 ms (from config); connect timeout `max(2, seconds of g_timeout)`.
+- Migration timeout 24 hours.
+- All values are copied to strings; big results sit in memory as `Rows`.
+- `execute()` is not counted in metrics; `query()` is.
+
+## How it is tested
+
+- There is no unit test file for this module in `backend/tests` (unclear: none found by grep).
+- `tests/fuzz/machine.hpp` calls `configure()` with a nonexistent socket so database calls fail like an unavailable database.
+- The end-to-end tests in `backend/tests/e2e` run a real server, which runs `wait_for_database` and `run_migrations`. The `deploy/test` run is described elsewhere (see [tests guide](../../../guide/en/backend-tests/README.md)).
+
+## How to add / change
+
+- **New table or column:** add `backend/migrations/NNN_name.sql` with the next number (three digits; names sort as text). Never edit an old file. No `BEGIN`/`COMMIT` inside.
+- **Atomic work:** `Transaction tx(db); db.query(...); tx.commit();`
+- **Name already taken:** catch `DatabaseError` and test `unique_violation()`.
+- **New error helper:** add a method to `DatabaseError` in `database.hpp`, define it in `database.cpp`, compare `state_`.
+- **Change timeouts:** config values `database_timeout_seconds` and `database_wait_seconds` (read in `main.cpp`); per call, pass the `timeout` argument.
+- **Change the away window:** `kAwayFor` in `database.cpp` (also the retry sleep of `wait_for_database`).

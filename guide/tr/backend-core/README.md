@@ -1,0 +1,59 @@
+# backend-core — modül dizini
+
+`Ansekai/backend/src/core` ve `Ansekai/backend/include/ansekai/core` için okuma rehberi. İngilizce sürüm: [../../en/backend-core/README.md](../../en/backend-core/README.md). Modülün tasarımı: [ARCHITECTURE.tr.md](../../../backend/src/core/ARCHITECTURE.tr.md).
+
+## Bu modül nedir
+
+**Ansekai** bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) konuştuğu tek bir C++ sunucu programı ve oyun yapanlar için bir web paneli. `backend-core`, diğer tüm backend modüllerinin altındaki küçük temel katmandır. Birbirinden bağımsız dört parçası var:
+
+- **Config**: sunucunun bütün ayarlarını tutan tek bir `Config` struct'ı. `load_config` ortam değişkenlerinden doldurur, `load_env_file` önce bir `.env` dosyasını okur.
+- **Disk yardımcısı**: `thread_loop` ve `wait_for`. **Kura** projenin nesne deposudur. **Tsunagi** üzerine kuruludur; Tsunagi io_uring tabanlı ağ/IO motorudur ve bir `Loop` (olay döngüsü) üzerinde callback'lerle çalışır. Sıradan bir thread'in döngüsü yoktur. Bu yardımcı her thread'e bir döngü verir ve Kura'nın cevabı gelene kadar thread'i bekletir.
+- **ThreadPool**: sınırlı kuyruklu ve "şeritli" (örneğin oyun başına bir şerit) işçi thread'ler. Meşgul bir oyun diğerlerini aç bırakamaz.
+- **Watchdog**: sunucunun kendi `/api/health` adresini soran ve systemd'ye "yaşıyorum" diyen thread. Sunucu donarsa systemd yeniden başlatır.
+
+## Nerede durur
+
+```
+ src/main.cpp ---- load_env_file, load_config, watchdog::run ---> core
+ birçok modül ---- const Config & ----------------------------> core (Config)
+ http, link, loops, rooms, plugins,
+ network (peers), webtransport -- ThreadPool ----------------> core
+ storage, cache ------- thread_loop, wait_for ---------------> core ---> tsunagi + kura
+ core/watchdog -- HTTP GET /api/health --> src/site/alerts.cpp (route burada)
+ core/watchdog -- NOTIFY_SOCKET datagram --> systemd
+```
+
+Core yalnızca C++ standart kütüphanesini, libcurl'u (watchdog), Tsunagi'yi ve Kura'yı (disk yardımcısı) çağırır. Başka hiçbir Ansekai modülünü çağırmaz, yani onlarla döngü oluşmaz. Karşına çıkacak kelimeler: **main** sunucu ağının merkez sunucusudur, **node** ağdaki başka bir sunucudur, **room** canlı bir oyun oturumudur, **plugin** geliştiricinin yüklediği Luau betiğidir, **link** bir oyun istemcisinin bağlantısıdır.
+
+## Dosyalar
+
+| Dosya | Ne tutar | Nerede okunur |
+|---|---|---|
+| `include/ansekai/core/config.hpp` | `Config`, `Config::PaddleAccount`, `load_env_file` ve `load_config` bildirimleri | [bölüm 1](part-1.md#ansekaibackendincludeansekaicoreconfighpp--config-structı-ve-iki-yükleyici-bildirimi) |
+| `include/ansekai/core/disk.hpp` | `thread_loop` bildirimi, `wait_for` şablonu | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorediskhpp--thread-başına-tsunagi-döngüsü-ve-kura-çağrıları-için-engelleyen-bekleme) |
+| `include/ansekai/core/thread_pool.hpp` | `ThreadPool` sınıfı | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorethread_poolhpp--threadpool-sınıfının-bildirimi) |
+| `include/ansekai/core/watchdog.hpp` | `watchdog::run` bildirimi | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorewatchdoghpp--systemd-watchdogunun-bildirimi) |
+| `src/core/config.cpp` | `trim`, `env_or`, `load_env_file`, `load_config`, Google URL sabitleri | [bölüm 1](part-1.md#ansekaibackendsrccoreconfigcpp--ortamı-confige-okur) |
+| `src/core/disk.cpp` | `thread_loop` | [bölüm 1](part-1.md#ansekaibackendsrccorediskcpp--thread-başına-döngü) |
+| `src/core/thread_pool.cpp` | kurucu, yıkıcı, iki `submit`, `work` | [bölüm 1](part-1.md#ansekaibackendsrccorethread_poolcpp--şeritli-havuz) |
+| `src/core/watchdog.cpp` | `kAskSeconds`, `kStartAtMost`, `ignore`, `answers`, `notify`, `run` | [bölüm 1](part-1.md#ansekaibackendsrccorewatchdogcpp--systemd-watchdogu) |
+
+Testler: `backend/tests/thread_pool_test.cpp` (havuz), `backend/tests/e2e/alerts.py` içindeki `test_watchdog` ve `backend/tests/e2e/faults.py` içindeki watchdog'lu başlangıç senaryosu. Config'in kendi birim testi yok: `config.hpp`'yi yalnızca `backend/tests/auth_test.cpp` include ediyor ve `load_config` çağırmıyor (unclear: neden include ettiği); e2e testleri gerçek sunucuları birçok değişkenle başlatır.
+
+## Temel kavramlar
+
+- **Önce ortam**: her ayar bir ortam değişkenidir. `.env` dosyası yalnızca henüz ayarlanmamış değişkenleri doldurur.
+- **Alt sınırlar**: zamanlayıcılar en az 1 saniyeye çekilir, sıfır boşuna dönmeye yol açmasın diye.
+- **Lane (şerit)**: havuzun içindeki adlı kuyruk. İşçiler şeritlere sırayla bakar, her seferinde bir iş alır.
+- **Geri basınç**: `submit` doluysa `false` döner. Çağıran "meşgul" demeli.
+- **Thread başına döngü**: her thread'in kendi Tsunagi `Loop`'u var, kilit gerekmez.
+- **Kalp atışı**: watchdog `WATCHDOG=1` yalnızca sunucu cevap verirken gönderir.
+
+## Yeni biri için okuma sırası
+
+1. [Bölüm 1](part-1.md) içinde "Bu bölüm nedir" ve "Baştan sona nasıl çalışır" kısımlarını oku.
+2. `ThreadPool` girdilerini oku (küçük ve en çok kullanılan parça).
+3. `load_env_file` ve `load_config`'i oku, bir ayar lazım olunca `Config` alan listesine bak.
+4. `src/storage/storage.cpp` dosyasını açarken `thread_loop` ve `wait_for`'u oku.
+5. Watchdog'u en son oku, yanında `src/site/alerts.cpp` içindeki `/api/health` olsun.
+6. [ARCHITECTURE.tr.md](../../../backend/src/core/ARCHITECTURE.tr.md) ve bölüm 1'deki "Dikkat edilecekler" ile bitir.

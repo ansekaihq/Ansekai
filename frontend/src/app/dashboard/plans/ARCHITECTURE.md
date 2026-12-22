@@ -1,0 +1,85 @@
+# ARCHITECTURE: dashboard/plans
+
+Ansekai is a backend for multiplayer games. This folder is the "Plan" part of its customer dashboard (Next.js). Details of each file: [guide/en/frontend-dashboard-plans/part-1.md](../../../../../guide/en/frontend-dashboard-plans/part-1.md). Index: [README](../../../../../guide/en/frontend-dashboard-plans/README.md). Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
+
+## Parts and how they talk
+
+```
+/dashboard/plans            page.tsx (server) --> SubscriptionCard (client)
+                                             '--> PlanPicker (client)
+/dashboard/plans/checkout   checkout/page.tsx (server) --> CheckoutForm (client)
+/dashboard/plans/apply      apply/page.tsx (server)    --> ApplyForm (client)
+```
+
+- Server pages (`page.tsx` x3) read data with `getCurrentUser`, `getBilling`, `getGames`, `getPlanRequest` from `@/lib/auth`, redirect when the screen makes no sense, and pass plain props down.
+- Client components talk to the backend with `fetch` on `/api/...`. `next.config.ts` rewrites `/api/:path*` to the C++ backend (routes: `backend/src/billing/billing.cpp`, `backend/src/site/plan_requests.cpp`).
+- Helpers from `@/lib/billing` (`dollarsOf`, `money`, `priceText`, `trialText`, `everyText`, `twelveMonthsText`, `pausedNote`), `@/lib/paddle` (`loadPaddle`, `onPaddleEvent`), `@/lib/countries` (`guessCountry`), `@/lib/site-data` (`plans`, `planStats`).
+- Pages are linked by query string only: `?plan=&interval=` and `?plan=`.
+
+## Main data flows
+
+Buy a paid plan:
+
+```
+PlanPicker link --> checkout/page.tsx checks --> CheckoutForm
+ user ticks terms --> POST /api/billing/checkout {plan, interval, acceptTerms}
+                  <-- {customerId, priceId, userId}  (kept in the buyer ref)
+ loadPaddle --> Paddle.Checkout.open (inline, customData.user_id)
+ Paddle events: checkout.loaded/updated --> totals (tax) shown in Order box
+                checkout.completed --> paid=true --> poll GET /api/billing every 1500 ms
+ Paddle --webhook--> backend sets plan
+ poll sees subscription.plan == bought plan (or 60 s) --> /dashboard/plans
+```
+
+Downgrade to Solo: `CheckoutForm.confirm` --> `POST /api/plan {plan}` --> `/dashboard`.
+
+Subscription actions: `SubscriptionCard.post` --> `POST /api/billing/portal|cancel|resume` --> new tab (portal) or `router.refresh()`.
+
+Ask the admin: `ApplyForm.send` --> `POST /api/plan-requests` --> notice with status; the admin answers by email (admin side not in this module).
+
+## State and where it lives
+
+- Memory (browser): React state (`interval`, `pending`, `problem`, `confirming`, `accepted`, `totals`, `paid`, form fields) and refs `buyer`, `waiting`. Lost on reload.
+- Database (backend): plan, subscription, charges, plan requests, terms acceptance. This module never stores anything itself.
+- Paddle: customer, subscription, payment.
+- Files: none. No localStorage, no cookies set here.
+- Truth after a change always comes from the server: `router.refresh()` or polling `/api/billing`.
+
+## Threads and locks
+
+Single-threaded browser code. The only concurrency guards are `pending` (disables buttons while a request runs), the `waiting` ref (one polling loop), and the `buyer` ref (one customer per page visit). No locks.
+
+## Failure and recovery
+
+- Network error: message "Can't reach the server. Check your connection."; the user can retry.
+- Backend error codes in checkout: `too_many_games`, `too_much_data`, `already_subscribed`, `email_required`, else `message`.
+- Paddle.js blocked or fails: message to check `cdn.paddle.com`; ticking again is blocked once `opened`, reload the page to retry.
+- Webhook late: after 60 s the user goes back to `/dashboard/plans`; a refresh shows the plan when it arrives.
+- Past-due payment: the card shows an alert; the user opens the Paddle portal.
+- Wrong URL typed by hand: server pages redirect to `/dashboard/plans`, `/dashboard` or `/login`.
+
+## Security boundaries
+
+- Trusts: the session (`getCurrentUser`) and the backend answers. Does not trust the URL: `plan` and `interval` are matched against `plans` and `billing.intervals`.
+- The card never touches this code; Paddle draws the form. The plan is turned on only by the webhook, never by the browser.
+- The redirects are UX, not security. The backend must enforce games count, data size, existing subscription (hence the error codes above).
+- Apply form: email comes from the account on the server, not from the form.
+- Terms acceptance is sent as `acceptTerms: true` and kept by the backend.
+
+## Performance limits
+
+Small pages. Polling is 1 request per 1.5 s for at most 60 s. Server pages do their reads in `Promise.all`. Paddle.js is loaded only when the terms box is ticked.
+
+## Tests
+
+None in this folder. Grep found no test file under `frontend/src` for it (the only tests are `src/lib/kumi/*.test.ts`). Not covered by automatic tests (unclear: e2e elsewhere).
+
+## How to add / change
+
+1. New paid plan: add to `plans` and `planStats` in `@/lib/site-data` (order = price order); add the price in Paddle and the backend. No change here.
+2. New checkout error text: add a branch in `send` of `checkout-form.tsx`.
+3. New apply field: state + input in `apply-form.tsx`, JSON body in `send`, text in `errors`, backend route and `PlanRequest` in `@/lib/auth`.
+4. Change the post-payment wait: the `1500` and `60_000` values in the second `useEffect` of `checkout-form.tsx`.
+5. New subscription action: extend the union in `post` of `subscription-card.tsx`, add a button, add backend `/api/billing/<name>`.
+6. Do not rename classes in `checkout.module.css` without checking `apply-form.tsx`, which reuses them.
+7. Add a CHANGELOG.md line under Unreleased for every feature.

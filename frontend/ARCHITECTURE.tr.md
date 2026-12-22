@@ -1,0 +1,72 @@
+# Frontend kökü: mimari
+
+Kapsam: `Ansekai/frontend` içindeki `server.mjs`, `src/proxy.ts`, `next.config.ts`, `package.json`. Sembol ayrıntıları: [guide/tr/frontend-root/part-1.md](../guide/tr/frontend-root/part-1.md). Dizin: [README](../guide/tr/frontend-root/README.md). İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Parçalar ve nasıl konuşurlar
+
+- `server.mjs`: Next'i barındıran node `http` sunucusu. Başlıkları yazar.
+- Next istek işleyicisi: `next.config.ts` içindeki `headers()` ve `rewrites()` kurallarını uygular.
+- `src/proxy.ts`: sayfalardan önceki kapı. `src/lib/site-fetch.ts` içindeki `fetchSite` ve `adminState` kullanır.
+- C++ backend (port 4000 veya `ANSEKAI_BACKEND_URL`): panelin çağırdığı tek şey.
+
+## Ana veri akışı
+
+```
+tarayıcı/Caddy
+   |
+server.mjs  name(): x-ansekai-client = clientOf(request), x-ansekai-frontend = ANSEKAI_FRONTEND_SECRET
+   |
+Next işleyici -- beforeFiles: /oauth/*, /mcp, /.well-known/oauth-* ----> backend
+   |
+proxy.ts (matcher şunlar için atlar: api/, oauth/, mcp, _next/, characters/, models/, draco/, logo/icon/favicon)
+   |-- fetchSite() ---> GET /api/site
+   |     kurulmamış: yerel değilse 404 rewrite; yerelse /setup
+   |     role node -> 404
+   |     kurulmuşken /setup -> / yönlendirmesi
+   |     public değil ve yerel değil -> 404
+   |     açılış sayfası yokken "/" -> /login yönlendirmesi
+   |-- admin biçimli yol -> adminState() ---> GET /api/admin/state (+cookie, x-ansekai-admin)
+   |     null -> 404
+   v
+sayfa   ... afterFiles: /api/:path* ----> backend
+```
+
+## Durum ve nerede yaşar
+
+Kendi veritabanı ve dosyası yok. Bellek: yalnızca sabitler ve `process.env`. Okunan dosya: `.next/required-server-files.json` (derleme ayarı, açılışta `readBuiltConfig` ile bir kez). Ortam: `ANSEKAI_BACKEND_URL`, `PORT`, `HOSTNAME`, `ANSEKAI_TRUST_PROXY`, `ANSEKAI_FRONTEND_SECRET`, `__NEXT_PRIVATE_STANDALONE_CONFIG` (`server.mjs` yazar). Site durumu backend'dedir ve her gezinmede sorulur (`cache: "no-store"`).
+
+## İş parçacıkları ve kilitler
+
+Tek node süreci, tek olay döngüsü. Kilit yok, worker yok. En üstteki `await app.prepare()` dinlemeden önce biter.
+
+## Nasıl bozulur ve toparlanır
+
+- Backend kapalı veya cevap bozuk: `fallbackSite` (setup true, local false, public false), yani site kapalı. `adminState` `null` döner, admin yolları 404 verir.
+- Derleme ayarı yok: `readBuiltConfig` `null` döner; Next `conf` olmadan yaratılır.
+- Süreç çökerse: systemd `Restart=always`, `RestartSec=2` (`ansekai-panel.service`).
+
+## Güvenlik sınırları
+
+- Güvendiği: soket adresi; `X-Forwarded-For` yalnızca `ANSEKAI_TRUST_PROXY=true`, soket loopback ise ve o zaman yalnızca son eleman.
+- Denetlediği: gelen `x-ansekai-client` ve `x-ansekai-frontend` her zaman ezilir. Backend bunları yalnızca doğru sır ve yerel soketle kabul eder (`backend/src/http/server.cpp`).
+- Çerçeve: her yolda `X-Frame-Options: DENY` ve `frame-ancestors 'none'`.
+- Admin tarafı: `proxy.ts` içinde `adminState` ile kapılı; `[admin]/plan-requests/page.tsx` gibi sayfalar da kendileri `adminState` çağırır.
+- Servis `ansekai-web` kullanıcısıyla, `ProtectSystem=strict` ile çalışır; `/etc/ansekai` gizlidir (env dosyası hariç).
+- API, OAuth ve MCP proxy ile kapılanmaz; backend kapılar.
+
+## Performans sınırları
+
+Gezinme başına bir backend çağrısı (`/api/site`), admin yollarında iki. Modeller ve açılış resimleri bir hafta önbellekte (`max-age=604800`, `stale-while-revalidate=86400`). (unclear: ölçülmüş sayılar; kodda yok.)
+
+## Testler
+
+Bu dört dosyayı doğrudan kapsayan test dosyası yok. `npm test` yalnızca `src/lib/kumi/compile.test.ts`, `import.test.ts`, `layout.test.ts` çalıştırır. Asıl denetim, deploy değişikliğinden sonra `deploy/test/run.sh`.
+
+## Nasıl eklenir veya değiştirilir
+
+- Yeni üst düzey sayfa: ilk parçasını `src/proxy.ts` içindeki `pages` kümesine ekle.
+- Yeni admin alt sayfası: `src/app/[admin]/<name>/page.tsx` klasörünü aç ve `<name>` değerini `adminPages` kümesine ekle (bugün `plan-requests` kümede yok, sayfası kendisi denetler).
+- Yeni iletilecek backend yolu: rewrite ekle (admin yakalayıcısını geçmesi gerekiyorsa `beforeFiles`, yoksa `afterFiles`) ve gerekirse `matcher` istisnasını genişlet.
+- Yeni başlık veya önbellek kuralı: `next.config.ts` içindeki `headers()` dizisine ekle.
+- Backend için yeni başlık: `server.mjs` içindeki `name` ile yaz, `src/lib/site-fetch.ts` içindeki `backendHeaders` ile oku, backend'de denetle.
+- Asla `next start` ile başlatma: başlık yazmayı atlar. Üretimde `next()` içine `hostname` ve `port` verme (Caddy arkasında EPROTO).
