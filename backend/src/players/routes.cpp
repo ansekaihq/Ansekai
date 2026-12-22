@@ -55,6 +55,7 @@ constexpr std::string_view kBearer = "Bearer ";
 constexpr std::size_t kMinPasswordSize = 8;
 constexpr std::size_t kMaxPasswordSize = 128;
 constexpr std::size_t kMaxGoogleTokenSize = 4096; // ID tokens of Google are about 1 KB
+constexpr ansekai::limits::Rule kEmailChecks{ansekai::limits::Scope::SameIp, 3600, 100, 0}; // Answers about an email an address gets in an hour
 
 namespace
 {
@@ -165,7 +166,28 @@ namespace
         return {.status = status, .body = json{{"player", player_json(player)}, {"token", session.token}, {"expiresAt", session.expires_at ? json(*session.expires_at) : json(nullptr)}}.dump()};
     }
 
-    Response register_player(const GameAccess &access, const json &body)
+    // Register and upgrade tell whether an email has an account in the game, and the key of a client is no secret: one address asks only so
+    // often, a list of emails isn't checked against the players of a game
+    Response email_checks(const GameAccess &access, std::string_view ip)
+    {
+        static ansekai::limits::Limiter limiter;
+
+        auto verdict = limiter.check(access.game_id + "|email", ansekai::limits::Policy{.rules = {kEmailChecks}, .allow = {}, .block = {}}, ip);
+
+        if (verdict.status == 0)
+        {
+            return {.status = 0};
+        }
+
+        Response response = error_response(verdict.status, verdict.code);
+
+        response.body = json{{"error", verdict.code}, {"retryAfter", verdict.retry_after}}.dump();
+        response.headers.emplace_back("Retry-After", std::to_string(verdict.retry_after));
+
+        return response;
+    }
+
+    Response register_player(const GameAccess &access, const json &body, std::string_view ip)
     {
         if (!access.email_password)
         {
@@ -183,6 +205,11 @@ namespace
         if (password.size() < kMinPasswordSize || password.size() > kMaxPasswordSize)
         {
             return error_response(400, "invalid_password");
+        }
+
+        if (Response stop = email_checks(access, ip); stop.status != 0)
+        {
+            return stop;
         }
 
         auto player = ansekai::players::create_player(ansekai::db::thread_connection(), access.game_id, email, password);
@@ -289,7 +316,7 @@ namespace
     }
 
     // A guest adds an email and a password, or a Google account, and keeps its id, its saves and its files
-    Response upgrade(const GameAccess &access, const json &body, std::string_view token)
+    Response upgrade(const GameAccess &access, const json &body, std::string_view token, std::string_view ip)
     {
         bool with_google = body.contains("idToken");
 
@@ -343,6 +370,11 @@ namespace
         if (password.size() < kMinPasswordSize || password.size() > kMaxPasswordSize)
         {
             return error_response(400, "invalid_password");
+        }
+
+        if (Response stop = email_checks(access, ip); stop.status != 0)
+        {
+            return stop;
         }
 
         switch (ansekai::players::upgrade_guest(ansekai::db::thread_connection(), access.game_id, player.id, email, password, player))
@@ -722,13 +754,16 @@ void ansekai::players::add_routes(Router &router, const Config &config, SessionT
         ansekai::players::add_client_route(router, method, path, std::move(handler));
     };
 
-    add("POST", "/api/players/register", [](const Request &request) { return http_call(request, register_player); });
+    add("POST", "/api/players/register", [](const Request &request)
+    {
+        return http_call(request, [&request](const GameAccess &access, const json &body) { return register_player(access, body, request.peer); });
+    });
     add("POST", "/api/players/login", [](const Request &request) { return http_call(request, login); });
     add("POST", "/api/players/guest", [](const Request &request) { return http_call(request, guest); });
     add("POST", "/api/players/google", [](const Request &request) { return http_call(request, google); });
     add("POST", "/api/players/upgrade", [](const Request &request)
     {
-        return http_call(request, [&request](const GameAccess &access, const json &body) { return upgrade(access, body, bearer_token(request)); });
+        return http_call(request, [&request](const GameAccess &access, const json &body) { return upgrade(access, body, bearer_token(request), request.peer); });
     });
     add("POST", "/api/players/logout", [](const Request &request) { return http_token_call(request, logout); });
     add("GET", "/api/players/me", [](const Request &request) { return http_token_call(request, me); });
@@ -877,7 +912,7 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
 
         if (method == "auth.register")
         {
-            return reply(register_player(*access, values));
+            return reply(register_player(*access, values, ip));
         }
 
         if (method == "auth.login")
@@ -897,7 +932,7 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
 
         if (method == "auth.upgrade")
         {
-            return reply(upgrade(*access, values, token));
+            return reply(upgrade(*access, values, token, ip));
         }
 
         if (method == "auth.me")

@@ -245,6 +245,18 @@ def test_guests():
     check(player("guest", {})[0] == 403, "guests off again")
     check(player("me", who=signed, verb="GET")[0] == 200, "players that came as guests stay")
 
+    # The key of a client is no secret: one address learns whether emails have an account in the game only so often, signing in goes on
+    for tries in range(101):
+        status, body = player("register", {"email": "hero@example.com", "password": "a good password"})
+
+        if status != 409:
+            break
+
+    check(status == 429 and body["error"] == "rate_limited" and body["retryAfter"] > 0 and tries < 100, f"a list of emails isn't checked, got {status} {body} after {tries}")
+    check(player("upgrade", {"email": "new@example.com", "password": "a good password"}, {**key, "Authorization": f"Bearer {other['token']}"})[0] == 429,
+          "upgrades count the same")
+    check(player("login", {"email": "hero@example.com", "password": "a good password"})[0] == 200, "the players sign in all the same")
+
 
 def test_google_players():
     owner = new_account("google.owner@example.com")

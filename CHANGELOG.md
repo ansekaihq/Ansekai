@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Security: register and upgrade told anyone with the public key of a game whether an email had an account in it, as often as they asked. One address gets that answer 100 times an hour in a game now, then `rate_limited`; signing in isn't counted.
+
 ## 1.16.1
 
 - Security: the reader of world files found fields of a shape with `[]` on a JSON that can't change, a file without the `type` of a shape or the `offset` and `count` of a part read past the end of a map, and a free account could crash the server with one save from the panel. It finds them now. `tests/fuzz/world_fuzz` reads any file a panel could save, the nightly fuzzing runs it.
