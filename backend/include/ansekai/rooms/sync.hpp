@@ -34,6 +34,9 @@ namespace ansekai::rooms
     inline constexpr float kGravity = 9.81f;            // A held object that touches nothing falls at least like this after the last touch
     inline constexpr float kFloatSlack = 0.3f;          // Meters above its fall a held object may be
     inline constexpr float kKickUp = 10;                // Meters a second up a touch gives at most, more is no kick
+    inline constexpr float kPullNear = 0.5f;            // A body of the holder this close to a held object pulls it when the object comes toward it
+    inline constexpr float kPullMost = 1.0f;            // Meters a held object may come toward the body of its holder, a body only pushes, more is a ball glued to the feet
+    inline constexpr float kPullFade = 0.5f;            // Meters a second the pull fades, a ball that rolls back into its player is no glue
 
     // A move of an object of a player, from the binary packet 0x85
     struct Move
@@ -147,6 +150,8 @@ namespace ansekai::rooms
             std::array<float, 3> lift_from{0, 0, 0}; // Where it was at the last touch and how fast it went up, it falls from there
             float lift_speed = 0;
             double lift_at = 0;
+            float pull = 0;                          // Meters it came toward a body of its holder, it fades
+            std::array<float, 3> pull_from{0, 0, 0}; // Where it was at the step before
             double moved_at = 0;      // When it last moved, a door that just moved is no wall yet
             std::string prefab;
             nlohmann::json data;

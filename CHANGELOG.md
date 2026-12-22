@@ -4,6 +4,7 @@
 
 - Security: register and upgrade told anyone with the public key of a game whether an email had an account in it, as often as they asked. One address gets that answer 100 times an hour in a game now, then `rate_limited`; signing in isn't counted.
 - Network: a server that still holds games can't be forgotten, a fresh install under its name would hold them with none of their data. The admin deletes them first, or removes the server so its name stays taken.
+- Sync: a ball glued to the feet on the floor goes back to the server. A body only pushes, so a held object that keeps coming toward the body of its holder is taken back and that player rests a second; pushing it along goes on as before.
 
 ## 1.16.1
 

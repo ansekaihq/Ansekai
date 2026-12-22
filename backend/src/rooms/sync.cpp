@@ -598,7 +598,7 @@ SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, cons
         std::vector<std::string> touchers;
 
         // Held up in the air too long: the server has it again and that player rests, a ball glued to a body falls. On the floor a player dribbles
-        // as long as it likes
+        // as long as it pushes the ball
         if (!object.owner.empty())
         {
             auto below = world->cast_object(object.index, object.position, plus(object.position, {0, -0.06f, 0}), object.rotation, {});
@@ -612,6 +612,43 @@ SyncOutput Sync::step(worlds::RoomWorld *world, double now, double seconds, cons
                 object.air_since = now;
             }
             else if (now - object.air_since > kAirMost)
+            {
+                object.rest_player = object.owner;
+                object.rest_until = now + kHoldRest;
+                take_back(object, output, *world);
+                continue;
+            }
+
+            // On the floor a body only pushes too: a held object that keeps coming toward the body of its holder is glued to its feet
+            std::array<float, 3> went = {object.position[0] - object.pull_from[0], 0, object.position[2] - object.pull_from[2]};
+
+            object.pull_from = object.position;
+            object.pull = std::max(0.0f, object.pull - kPullFade * static_cast<float>(seconds));
+
+            for (uint32_t body : world->touching(object.index, kPullNear))
+            {
+                auto found = objects_.find(body);
+
+                if (found == objects_.end() || found->second.server || found->second.owner != object.owner)
+                {
+                    continue;
+                }
+
+                std::array<float, 3> middle = plus(found->second.position, found->second.center);
+                float x = object.position[0] - middle[0];
+                float z = object.position[2] - middle[2];
+                float across = std::sqrt(x * x + z * z);
+
+                // Right above or under the body it is carried, not pulled
+                if (across > 0.05f)
+                {
+                    object.pull += std::max(0.0f, -(went[0] * x + went[2] * z) / across);
+                }
+
+                break;
+            }
+
+            if (object.pull > kPullMost)
             {
                 object.rest_player = object.owner;
                 object.rest_until = now + kHoldRest;
@@ -668,6 +705,8 @@ void Sync::give(Object &object, const std::string &player, double now, SyncOutpu
     object.last_holder = object.owner;
     object.owner = player;
     object.air_since = 0;
+    object.pull = 0;
+    object.pull_from = object.position;
     object.lift_from = object.position;
     object.lift_speed = std::min(object.velocity[1], kKickUp);
     object.lift_at = now;

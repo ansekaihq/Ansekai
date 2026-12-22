@@ -539,7 +539,8 @@ end)
         return [item for item in alice.events_named("sync.authority") if item["object"] == ball and item["owner"] == alice_id]
 
     def take_ball():
-        """The ball goes to the middle and the hero walks to it from x -3 until a touch gives alice the ball; its epoch and when."""
+        """The ball goes to the middle and the hero walks to it from x -3 until a touch gives alice the ball; its epoch and when. A ball
+        that still spins rolls on a little, the hero follows it."""
         before = len(gives())
         hero_to(-3, speed=5)
         check(alice.call("message", {"kind": "reset"})[0] == 202, "the ball goes to the middle")
@@ -548,7 +549,7 @@ end)
         for _ in range(60):
             if len(gives()) > before:
                 break
-            hero_to(min(hero_at + 0.2, -0.85), speed=8)
+            hero_to(min(hero_at + 0.2, (alice.last_seen(ball) or (0,))[0] - 0.85), speed=8)
             tick()
 
         check(len(gives()) > before, "a touch gives alice the ball again")
@@ -602,6 +603,37 @@ end)
 
     check(taken_at is not None and 1.9 < taken_at - given_at < 3.2, f"the server takes the glued ball after two seconds, after {None if taken_at is None else taken_at - given_at}")
     check(retaken_at is None or retaken_at - taken_at > 0.9, f"and she can't take it again for a second, after {None if retaken_at is None else retaken_at - taken_at}")
+
+    # She pushes it along the floor as long as she likes, a body pushes
+    tick(1.2)
+    ball_epoch, given_at = take_ball()
+    ball_at = 0.0
+
+    for _ in range(45):
+        hero_at += 2 / 30
+        ball_at = max(ball_at, hero_at + 0.88)
+        alice.move(hero, epoch, (hero_at, 0, 0), clock + frame / 30)
+        alice.move(ball, ball_epoch, (ball_at, 0.5, 0), clock + frame / 30)
+        tick()
+
+    kept = [item for item in alice.events_named("sync.authority") if item["object"] == ball and item["epoch"] > ball_epoch]
+    check(kept == [], f"a ball pushed along the floor stays hers, got {kept}")
+
+    # Glued to her feet it comes along when she walks back, a body doesn't pull: the server has it again and she rests
+    taken_at = None
+    walked = 0
+
+    while walked < 30 and taken_at is None:
+        walked += 1
+        hero_at -= 6 / 30
+        alice.move(hero, epoch, (hero_at, 0, 0), clock + frame / 30)
+        alice.move(ball, ball_epoch, (hero_at + 0.88, 0.5, 0), clock + frame / 30)
+        tick()
+
+        if [item for item in alice.events_named("sync.authority") if item["object"] == ball and item["owner"] is None and item["epoch"] > ball_epoch]:
+            taken_at = time.time()
+
+    check(taken_at is not None, f"the server takes a ball glued to her feet, after {walked} frames")
 
     check(read("cheat/float") is not None, "the code of the room hears that the ball floated")
 
