@@ -489,7 +489,9 @@ def start_node(index, wait=True, **values):
 
 def forget_member(admin, path, name):
     """A test node starts empty under the name of a node of the tests before: a taken name only joins with the secret of its member,
-    so the admin forgets the old member first. Forgetting turns the network key, the key is read after it."""
+    so the admin forgets the old member first, the games it held go before, a fresh node would hold them empty. Forgetting turns the
+    network key, the key is read after it."""
+    main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{name}' AND deleted_at IS NULL")
     call("POST", "/api/admin/network/remove", {"name": name, "forget": True}, cookie=admin, extra={"X-Ansekai-Admin": path})
     return json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["key"]
 

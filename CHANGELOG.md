@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Security: register and upgrade told anyone with the public key of a game whether an email had an account in it, as often as they asked. One address gets that answer 100 times an hour in a game now, then `rate_limited`; signing in isn't counted.
+- Network: a server that still holds games can't be forgotten, a fresh install under its name would hold them with none of their data. The admin deletes them first, or removes the server so its name stays taken.
 
 ## 1.16.1
 

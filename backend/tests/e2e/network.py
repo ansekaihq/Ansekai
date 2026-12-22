@@ -1567,6 +1567,12 @@ def test_rollouts(admin, path):
         # this one starts empty, so the admin forgets the old member first; that leaves the name free, unlike taking it out
         status, _, text = call("POST", "/api/network/join", {"key": key, "name": node_url, "protocol": {"oldest": 2, "newest": 2}, "memberKey": fresh_key()}, extra={"X-Ansekai-Client": "203.0.113.7"})
         check(status == 409 and json.loads(text)["error"] == "name_taken", f"a fresh machine can't take the name of a member, got {status} {text}")
+        # The games it still holds would open empty there, so it isn't forgotten while they live; the admin deletes them first
+        held = int(main_sql(f"SELECT count(*) FROM games WHERE home = '{node_url}' AND deleted_at IS NULL"))
+        status, _, text = call("POST", "/api/admin/network/remove", {"name": node_url, "forget": True}, cookie=admin, extra={"X-Ansekai-Admin": path})
+        check(held > 0 and status == 409 and json.loads(text) == {"error": "member_has_games", "games": held}, f"a member with games isn't forgotten, got {held} {status} {text}")
+        check(main_sql(f"SELECT count(*) FROM network_members WHERE name = '{node_url}'") == "1", "it stays a member")
+        main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{node_url}' AND deleted_at IS NULL")
         gossip_key = main_sql("SELECT gossip_key FROM site_settings")
         status, _, text = call("POST", "/api/admin/network/remove", {"name": node_url, "forget": True}, cookie=admin, extra={"X-Ansekai-Admin": path})
         check(status == 200 and main_sql(f"SELECT count(*) FROM network_removed WHERE name = '{node_url}'") == "0", f"the admin forgets the old member, got {status} {text}")

@@ -342,11 +342,13 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
         headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
         body: JSON.stringify({ name, forget }),
       });
-      const body = (await response.json().catch(() => null)) as { games?: number } | null;
+      const body = (await response.json().catch(() => null)) as { error?: string; games?: number } | null;
 
       if (response.ok) {
         setNetwork({ ...network, members: network.members.filter((member) => member.name !== name) });
         setNote(forget ? words.forgotten : body?.games ? words.removedGames.replace("{count}", String(body.games)) : words.removed);
+      } else if (body?.error === "member_has_games") {
+        setNote(words.forgetHasGames.replace("{count}", String(body.games ?? 0)));
       } else {
         setNote(words.failed);
       }

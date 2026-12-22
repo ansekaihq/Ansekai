@@ -879,6 +879,17 @@ namespace
         // Forget leaves the name free, for a server whose disk is gone and that comes back fresh under the same name; its old secret and key are no use then
         bool forget = body.is_object() && body.contains("forget") && body["forget"].is_boolean() && body["forget"].get<bool>();
 
+        // A fresh server under the name would hold its games with nothing of theirs; they go first, or the name stays taken
+        if (forget)
+        {
+            auto held = std::stoll(*database.query("SELECT count(*) FROM games WHERE home = $1 AND deleted_at IS NULL", {name}).front()[0]);
+
+            if (held > 0)
+            {
+                return {.status = 409, .body = json{{"error", "member_has_games"}, {"games", held}}.dump()};
+            }
+        }
+
         {
             Transaction transaction(database);
 
