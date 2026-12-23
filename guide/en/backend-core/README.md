@@ -4,12 +4,13 @@ Reading help for `Ansekai/backend/src/core` and `Ansekai/backend/include/ansekai
 
 ## What this module is
 
-**Ansekai** is a game backend: one C++ server program that game clients (Godot, Unity, web, native) talk to, plus a web panel for game makers. `backend-core` is the small base layer under all the other backend modules. It has five independent pieces, each a few dozen to a hundred lines:
+**Ansekai** is a game backend: one C++ server program that game clients (Godot, Unity, web, native) talk to, plus a web panel for game makers. `backend-core` is the small base layer under all the other backend modules. It has six independent pieces, each a few dozen to a hundred lines:
 
 - **Config**: one struct `Config` with every server setting, filled from environment variables by `load_config`, with `load_env_file` reading a `.env` file first.
 - **Disk helper**: `thread_loop` and `wait_for`. **Kura** is the project's object store. It is built on **Tsunagi**, the io_uring network/IO engine, and works with callbacks on a `Loop` (event loop). A normal thread has no loop. This helper gives each thread one and lets it block until a Kura answer comes.
 - **ThreadPool**: worker threads with a bounded queue, "lanes" (for example one per address) and "groups" of lanes (for example one per game), so one busy game or address cannot starve the others.
 - **Places**: how many connections one address and all addresses together may hold. A connection keeps a `Place` and gives it back when it goes.
+- **Allowance**: how much time of shared threads each key, like a game, may take in a second. Who took more waits until it is paid back.
 - **Watchdog**: a thread that asks the server's own `/api/health` and tells systemd it is alive, so systemd restarts a hung server.
 
 ## Where it sits
@@ -20,6 +21,7 @@ Reading help for `Ansekai/backend/src/core` and `Ansekai/backend/include/ansekai
  http, link, loops, rooms, plugins,
  network (peers), webtransport -- ThreadPool ----------------> core
  http, link, webtransport ------ Places ---------------------> core ---> limits (source_of)
+ loops, rooms ------------------ Allowance ------------------> core
  storage, cache ------- thread_loop, wait_for ---------------> core ---> tsunagi + kura
  core/watchdog -- HTTP GET /api/health --> src/site/alerts.cpp (the route)
  core/watchdog -- NOTIFY_SOCKET datagram --> systemd
@@ -33,16 +35,18 @@ Core calls only the C++ standard library, libcurl (watchdog), Tsunagi and Kura (
 |---|---|---|
 | `include/ansekai/core/config.hpp` | `Config`, `Config::PaddleAccount`, `load_env_file`, `load_config` declarations | [part 1](part-1.md#ansekaibackendincludeansekaicoreconfighpp--the-config-struct-and-the-two-loader-declarations) |
 | `include/ansekai/core/disk.hpp` | `thread_loop` declaration, template `wait_for` | [part 1](part-1.md#ansekaibackendincludeansekaicorediskhpp--per-thread-tsunagi-loop-and-a-blocking-wait-for-kura-calls) |
+| `include/ansekai/core/allowance.hpp` | class `Allowance` | [part 1](part-1.md#ansekaibackendincludeansekaicoreallowancehpp--time-of-shared-threads) |
 | `include/ansekai/core/places.hpp` | class `Places`, `Places::Place`, `descriptors_for_connections` declaration | [part 1](part-1.md#ansekaibackendincludeansekaicoreplaceshpp--places-of-connections) |
 | `include/ansekai/core/thread_pool.hpp` | `Lane`, `PoolLimits`, class `ThreadPool` | [part 1](part-1.md#ansekaibackendincludeansekaicorethread_poolhpp--class-declaration-of-threadpool) |
 | `include/ansekai/core/watchdog.hpp` | `watchdog::run` declaration | [part 1](part-1.md#ansekaibackendincludeansekaicorewatchdoghpp--declaration-of-the-systemd-watchdog) |
 | `src/core/config.cpp` | `trim`, `env_or`, `load_env_file`, `load_config`, Google URL constants | [part 1](part-1.md#ansekaibackendsrccoreconfigcpp--reads-the-environment-into-config) |
 | `src/core/disk.cpp` | `thread_loop` | [part 1](part-1.md#ansekaibackendsrccorediskcpp--the-per-thread-loop) |
+| `src/core/allowance.cpp` | `left`, `spend`, how much may be owed | [part 1](part-1.md#ansekaibackendsrccoreallowancecpp--paying-the-time-back) |
 | `src/core/places.cpp` | `take`, `give_back`, `descriptors_for_connections`, limits of the descriptors | [part 1](part-1.md#ansekaibackendsrccoreplacescpp--counting-the-connections) |
 | `src/core/thread_pool.cpp` | two constructors, destructor, three `submit`, `next_turn`, `let_go`, `work` | [part 1](part-1.md#ansekaibackendsrccorethread_poolcpp--the-pool-with-lanes) |
 | `src/core/watchdog.cpp` | `kAskSeconds`, `kStartAtMost`, `ignore`, `answers`, `notify`, `run` | [part 1](part-1.md#ansekaibackendsrccorewatchdogcpp--the-systemd-watchdog) |
 
-Tests: `backend/tests/thread_pool_test.cpp` (the pool) and the end-to-end tests `test_watchdog` in `backend/tests/e2e/alerts.py` and a start-with-watchdog case in `backend/tests/e2e/faults.py`. Config has no unit test of its own: only `backend/tests/auth_test.cpp` includes `config.hpp`, and it does not call `load_config` (unclear: why it includes it); e2e starts real servers with many variables.
+Tests: `backend/tests/thread_pool_test.cpp` (the pool), `backend/tests/shares_test.cpp` (the allowance) and the end-to-end tests `test_watchdog` in `backend/tests/e2e/alerts.py` and a start-with-watchdog case in `backend/tests/e2e/faults.py`. Config has no unit test of its own: only `backend/tests/auth_test.cpp` includes `config.hpp`, and it does not call `load_config` (unclear: why it includes it); e2e starts real servers with many variables.
 
 ## Key concepts
 

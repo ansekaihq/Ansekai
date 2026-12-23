@@ -3,12 +3,14 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/kumi/graph.hpp"
+#include "ansekai/core/allowance.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/players/players.hpp"
+#include "ansekai/plugins/code_cache.hpp"
 #include "ansekai/plugins/vm.hpp"
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/rooms/rooms.hpp"
@@ -24,6 +26,7 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <format>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -66,6 +69,11 @@ constexpr int kMaxTickRate = 60;
 constexpr int kMaxStrikes = 5; // Failures in a row, then the loop stops, it would only fill the logs
 constexpr unsigned kThreads = 4; // Their own threads, a busy loop can't slow down the API
 constexpr std::size_t kQueue = 1024;
+constexpr std::size_t kQueueOfGame = 128; // A game has at most 100 loops, each waits once
+constexpr unsigned kThreadsOfGame = 2;
+constexpr int64_t kLeastHeld = 500000;    // Microseconds of threads the loops of a game may hold in a second, waits for the database too,
+constexpr int64_t kMostHeld = 2000000;    // ten times the code time of the plan in between, all its threads at most
+constexpr std::chrono::seconds kQuietTurn(1); // A loop that had no turn this long gets one next to the busy ones of its game
 constexpr std::size_t kMaxWaitingLogs = 2000;
 constexpr int kLogsInSecond = 20;
 constexpr std::chrono::microseconds kMaxTickBudget(50000);
@@ -73,8 +81,6 @@ constexpr std::chrono::microseconds kStartBudget(100000);
 constexpr std::chrono::seconds kBudgetWindow(1);
 constexpr std::chrono::milliseconds kStopCheck(5);
 constexpr const char *kStartedMessage = "started";
-
-constexpr std::size_t kMaxCachedCode = 4096; // Versions of loops kept compiled, the cache starts again past it
 
 namespace
 {
@@ -95,6 +101,7 @@ namespace
         std::atomic<bool> finished{false};
         int strikes = 0;
         Clock::time_point last_tick = Clock::now();
+        Clock::time_point last_turn = Clock::now();
 
         std::atomic<int64_t> ticks{0};
         std::atomic<int64_t> skipped{0}; // The tick before it wasn't done, or the game used up its second
@@ -137,6 +144,7 @@ namespace
 
     private:
         void schedule(std::stop_token stop);
+        void work_in_turn(const std::shared_ptr<Instance> &instance);
         void work(const std::shared_ptr<Instance> &instance);
         void step(const std::shared_ptr<Instance> &instance, const std::string &phase, double seconds);
         bool has_budget(const Instance &instance);
@@ -150,6 +158,7 @@ namespace
 
         std::mutex budget_mutex_;
         std::unordered_map<std::string, Budget> budgets_;
+        ansekai::core::Allowance held_; // Threads a game holds, work and waits together
 
         std::mutex log_mutex_;
         std::vector<LogLine> logs_;
@@ -165,7 +174,7 @@ namespace
         return value;
     }
 
-    Host::Host() : pool_(kThreads, kQueue), timer_([this](std::stop_token stop) { schedule(stop); })
+    Host::Host() : pool_(kThreads, {.queue = kQueue, .lane = kQueueOfGame, .group = 0, .running = kThreadsOfGame, .lane_running = 0}), timer_([this](std::stop_token stop) { schedule(stop); })
     {
     }
 
@@ -318,7 +327,7 @@ namespace
             {
                 instance->skipped++;
             }
-            else if (!pool_.submit([this, instance] { work(instance); }))
+            else if (!pool_.submit(instance->game_id, [this, instance] { work_in_turn(instance); }))
             {
                 instance->busy = false;
                 instance->skipped++;
@@ -427,7 +436,6 @@ namespace
     // One step is one transaction, but only a step that reaches data pays for it
     void Host::step(const std::shared_ptr<Instance> &instance, const std::string &phase, double seconds)
     {
-        auto &database = ansekai::db::thread_connection();
         std::optional<Transaction> transaction;
         std::optional<ansekai::realtime::HeldChanges> changes;
 
@@ -440,7 +448,7 @@ namespace
         tick.budget = phase == "tick" ? std::min(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::duration<double>(0.5 / tick.rate)), kMaxTickBudget) : kStartBudget;
         tick.before_data = [&]
         {
-            transaction.emplace(database);
+            transaction.emplace(ansekai::db::thread_connection(), ansekai::plugins::step_limits(phase));
             changes.emplace();
         };
 
@@ -453,10 +461,11 @@ namespace
                 transaction->commit();
                 changes->release();
             }
-            catch (const DatabaseError &)
+            catch (const DatabaseError &error)
             {
                 result.outcome = Outcome::Crashed;
                 result.error = "the database refused the changes";
+                result.waited_for_data = error.too_slow() || error.unavailable();
             }
         }
 
@@ -515,11 +524,35 @@ namespace
             log(*instance, true, result.error);
         }
 
+        // A database that is slow or away, or data another run holds, is no bug of the code: the step is lost and the loop goes on
+        if (result.waited_for_data)
+        {
+            return;
+        }
+
         // Memory doesn't come back by itself, the state is unknown after that
         if (result.outcome == Outcome::OutOfMemory || ++instance->strikes >= kMaxStrikes)
         {
             give_up(instance, result.error);
         }
+    }
+
+    // A step as far as the game still has time on the threads, a loop that starts or ends always gets its turn
+    void Host::work_in_turn(const std::shared_ptr<Instance> &instance)
+    {
+        if (!held_.left(instance->game_id, std::clamp<int64_t>(int64_t{instance->budget_ms} * 10000, kLeastHeld, kMostHeld), Clock::now() - instance->last_turn > kQuietTurn) &&
+            instance->started && !instance->stopping)
+        {
+            instance->skipped++;
+            instance->busy = false;
+            return;
+        }
+
+        Clock::time_point from = Clock::now();
+
+        instance->last_turn = from;
+        work(instance);
+        held_.spend(instance->game_id, std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - from).count());
     }
 
     void Host::work(const std::shared_ptr<Instance> &instance)
@@ -554,7 +587,17 @@ namespace
                 instance->memory = instance->machine->memory();
                 instance->metered_at = clock_milliseconds();
                 log(*instance, false, kStartedMessage);
-                database.query("UPDATE loops SET last_error = NULL WHERE id = $1", {instance->id});
+
+                // The start of the code runs whatever becomes of this
+                try
+                {
+                    database.query("UPDATE loops SET last_error = NULL WHERE id = $1", {instance->id});
+                }
+                catch (const DatabaseError &error)
+                {
+                    std::cerr << "the last error of a loop stays: " << error.what() << std::endl;
+                }
+
                 step(instance, "start", 0);
             }
 
@@ -583,6 +626,19 @@ namespace
 
                 instance->last_tick = now;
                 step(instance, "tick", seconds);
+            }
+        }
+        catch (const DatabaseError &error)
+        {
+            // The database is away for a moment: a loop that runs goes on, one that couldn't start tries again with its next tick
+            if (error.unavailable() || error.too_slow())
+            {
+                instance->started = instance->machine != nullptr;
+                std::cerr << "a step of a loop found no database: " << error.what() << std::endl;
+            }
+            else
+            {
+                give_up(instance, error.what());
             }
         }
         catch (const std::exception &error)
@@ -630,47 +686,14 @@ namespace
         return std::clamp(rate, 1, std::min(plan.max_tick_rate, kMaxTickRate));
     }
 
-    std::shared_ptr<const std::string> compile_version(Database &database, const std::string &loop_id, int version)
+    ansekai::plugins::Bytecode compile_version(Database &database, const std::string &loop_id, int version)
     {
-        static std::mutex mutex;
-        static std::map<std::pair<std::string, int>, std::shared_ptr<const std::string>> cache;
-
-        std::pair key(loop_id, version);
-
+        return ansekai::plugins::compiled(std::format("loop {} {}", loop_id, version), [&]() -> std::optional<std::string>
         {
-            std::scoped_lock lock(mutex);
+            auto rows = database.query("SELECT source FROM loop_versions WHERE loop_id = $1 AND version = $2", {loop_id, std::to_string(version)});
 
-            if (auto found = cache.find(key); found != cache.end())
-            {
-                return found->second;
-            }
-        }
-
-        auto rows = database.query("SELECT source FROM loop_versions WHERE loop_id = $1 AND version = $2", {loop_id, std::to_string(version)});
-
-        if (rows.empty())
-        {
-            return nullptr;
-        }
-
-        auto compiled = ansekai::plugins::compile(*rows.front()[0]);
-
-        if (!compiled.error.empty())
-        {
-            return nullptr;
-        }
-
-        auto bytecode = std::make_shared<const std::string>(std::move(compiled.bytecode));
-        std::scoped_lock lock(mutex);
-
-        if (cache.size() >= kMaxCachedCode)
-        {
-            cache.clear();
-        }
-
-        cache.insert_or_assign(key, bytecode);
-
-        return bytecode;
+            return rows.empty() ? std::nullopt : rows.front()[0];
+        });
     }
 
     bool launch(Database &database, const std::string &loop_id)

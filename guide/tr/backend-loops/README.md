@@ -17,7 +17,7 @@ Loops'u kim çağırır:
 - `games/limit.cpp`, `usage/spend.cpp`, `games/routes.cpp`, `network/homes.cpp`: `stop_game`. `network/homes.cpp` ve `site/users.cpp`: `stop_games_of`.
 - `usage/usage.cpp`: `live`.
 
-Loops neyi çağırır: `plugins` (Luau derle ve çalıştır), `db` (transaction, `loops` ve `loop_versions` tabloları), `players` (oyunun plugin erişimi), `realtime` (mesajları commit'e kadar tut), `usage` (ölçüm, CPU scope, overage limit), `metrics`, `logs` (log satırlarını sakla), `kumi` (graf oku/yaz), `rooms` (`stop_game`), `auth` ve `games` (kim çağırabilir), `core::ThreadPool`.
+Loops neyi çağırır: `plugins` (Luau derle ve çalıştır, derlenmiş kodun cache'i), `db` (transaction, `loops` ve `loop_versions` tabloları), `players` (oyunun plugin erişimi), `realtime` (mesajları commit'e kadar tut), `usage` (ölçüm, CPU scope, overage limit), `metrics`, `logs` (log satırlarını sakla), `kumi` (graf oku/yaz), `rooms` (`stop_game`), `auth` ve `games` (kim çağırabilir), `core::ThreadPool`, `core::Allowance`.
 
 Oyun istemcileri loop'ları hiç çağırmaz. Etkisini veri ve realtime üzerinden görürler.
 
@@ -37,9 +37,10 @@ Kaynak: [loops.cpp](../../../backend/src/loops/loops.cpp), [loops.hpp](../../../
 ## Temel kavramlar
 
 - **Instance**: bellekte çalışan tek bir loop.
-- **Host**: tek motor (fonksiyon içi static); bir zamanlayıcı thread'i ve 4 thread'lik bir pool'u var.
+- **Host**: tek motor (fonksiyon içi static); bir zamanlayıcı thread'i ve 4 thread'lik bir pool'u var, bir oyun en çok 2'sini alır.
 - **Faz**: "start" (bir kez), "tick" (tekrar tekrar), "stop" (sonda bir kez).
 - **Bütçe**: bir oyunun tamamının saniyede harcayabileceği CPU mikrosaniyesi, planından gelir. Bütçe aşılırsa tick atlanır, ertelenmez.
+- **Thread'lerdeki zaman**: her oyun için bütçesinin on katı olan bir `core::Allowance`; veritabanı beklemeleri orada sayılır. Aşılırsa tick yine atlanır.
 - **Strike**: üst üste çökme; 5 tanesi loop'u durdurur. Bellek bitmesi hemen durdurur.
 - **Adım başına transaction**: kod veriye ilk dokunduğunda açılır; başarıda commit, aksi halde geri alınır. Realtime mesajlar commit'e kadar tutulur.
 - **Sürümler**: publish `loop_versions` tablosuna satır yazar (son 30 tutulur). Save sadece metni saklar, canlı olmaz.

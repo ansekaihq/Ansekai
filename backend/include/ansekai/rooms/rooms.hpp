@@ -51,6 +51,7 @@ namespace ansekai::rooms
         std::string data = "null";               // JSON that the code of the room reads as ansekai.room.data
         std::vector<std::string> players;        // Only these can join when it isn't empty
         std::string region;                      // Empty is the first region the game picked for its rooms
+        std::optional<std::chrono::steady_clock::time_point> give_up; // A run that opens it ends then, the server of a region gets no more time to answer
     };
 
     // The regions a game opens rooms in, the ones it picked as far as its plan allows, or the region of the game

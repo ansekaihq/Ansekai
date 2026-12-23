@@ -2,13 +2,13 @@
 
 Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading guide: [guide/en/backend-core/README.md](../../../guide/en/backend-core/README.md) and [part 1](../../../guide/en/backend-core/part-1.md).
 
-Files: `src/core/{config,disk,places,thread_pool,watchdog}.cpp` and `include/ansekai/core/{config,disk,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog in `ansekai::core::watchdog`).
+Files: `src/core/{allowance,config,disk,places,thread_pool,watchdog}.cpp` and `include/ansekai/core/{allowance,config,disk,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog in `ansekai::core::watchdog`).
 
 Words: **Ansekai** is the game backend. **Tsunagi** is the io_uring network engine (it has `Loop` and `Timer`). **Kura** is the object store built on Tsunagi, callback based. **main** is the central server, a **node** another server of the network, a **room** a live game session, a **link** a game client's connection.
 
 ## 1. The parts and how they talk
 
-Five pieces that do not call each other. Only `main.cpp` and other modules call them.
+Six pieces that do not call each other. Only `main.cpp` and other modules call them.
 
 ```
                        +-----------------+
@@ -22,6 +22,8 @@ Five pieces that do not call each other. Only `main.cpp` and other modules call 
  network, webtransport +-----------------+
  http, link,           | places          | Places: take(ip) -> Place --> limits::source_of
  webtransport          +-----------------+
+ loops, rooms -------> | allowance       | Allowance: left(key, a_second, waited), spend(key, micros)
+                       +-----------------+
  storage, cache -----> | disk            | thread_loop(), wait_for<T>() --> Tsunagi Loop + Kura
                        +-----------------+
 ```
@@ -65,6 +67,14 @@ accept: place = places.take(ip)        source_of(ip): IPv4 as it is, IPv6 its /6
 connection goes -> ~Place -> of[address]--, taken--
 ```
 
+Allowance:
+
+```
+step due -> left(game, micros a second)?   taken -= time passed * a_second (0 .. 3 seconds of it)
+              taken >= a_second (2 * a_second for a step that had no turn for a while) -> no: this step is skipped
+              else run the step on the thread -> spend(game, how long the thread was held)
+```
+
 Disk wait:
 
 ```
@@ -88,7 +98,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 
 ## 3. State and where it lives
 
-- Memory: the `Config` object (made in `main.cpp`, then shared by reference), the `ThreadPool` queues (`lanes_`, `groups_`, `turns_`, `queued_`), the counts of each `Places` (shared with its places), one `thread_local tsunagi::Loop` per thread that calls `thread_loop`, the watchdog's `answered` flag and start time (locals in `run`).
+- Memory: the `Config` object (made in `main.cpp`, then shared by reference), the `ThreadPool` queues (`lanes_`, `groups_`, `turns_`, `queued_`), the counts of each `Places` (shared with its places), the accounts of each `Allowance`, one `thread_local tsunagi::Loop` per thread that calls `thread_loop`, the watchdog's `answered` flag and start time (locals in `run`).
 - Process environment: `load_env_file` writes into it with `setenv`.
 - Files: `load_env_file` reads one `.env` file. Many `Config` fields are paths (`releases_path`, `release_state_path`, `release_keys_path`, `update_path`, `os_updates_path`, `members_path`, `storage_path`, `cache_path`); core only holds the strings and never opens them.
 - Database: none. `Config` holds the `database_url` string only.
@@ -98,6 +108,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 
 - `ThreadPool`: one `std::mutex mutex_` guards `lanes_`, `groups_`, `turns_`, `queued_`. A `std::condition_variable_any ready_` wakes workers and understands a `std::stop_token`. Jobs run without the lock, so a job may call `submit` on the same pool. Workers are `std::jthread`, declared last so they are destroyed first.
 - `Places`: one mutex for its two counts, taken for a moment in `take` and when a place goes; the workers of the HTTP server share one `Places`.
+- `Allowance`: one mutex for its accounts, taken for a moment before and after a step. The steps of a key that run side by side each asked before the others were counted.
 - `thread_loop`: no lock, one loop per thread. A loop must be used only by its own thread.
 - `watchdog::run`: runs on its own thread. It keeps a local mutex only for the condition-variable wait. It reads `Config` (read only).
 - `load_env_file` uses `setenv`, which is not safe beside other threads that read the environment: call it before starting threads (as `main.cpp` does).
@@ -133,6 +144,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 
 ## 8. How it is tested
 
+- `backend/tests/shares_test.cpp`: `a_second_of_threads` (who took its second waits until it is paid back, one very slow step costs three seconds at most, a forgotten key starts again).
 - `backend/tests/thread_pool_test.cpp`: `lanes_take_turns` (one lane's flood does not go in front of others: the order `flood 1, quiet, other, flood 2, flood 3`) `lane_limit` (a lane stops at its share, other lanes still get in, jobs without a lane until the queue is full), `group_limits` (ten lanes of one group get two of four threads and its share of the queue ends, another group still runs at once) and `lane_threads` (one lane gets two of four threads, another lane of its group still runs). Plain `main()` with `ANSEKAI_CHECK`. Registered with `ansekai_add_test(thread_pool_test thread_pool_test.cpp)`.
 - `backend/tests/e2e/alerts.py` `test_watchdog`: a fake `NOTIFY_SOCKET` and `WATCHDOG_USEC=3000000`; expects two `WATCHDOG=1` datagrams.
 - `backend/tests/e2e/faults.py`: a start whose database stays away, with `WATCHDOG_USEC` set; it must exit with "startup failed" in under 20 s and not hang on the watchdog.

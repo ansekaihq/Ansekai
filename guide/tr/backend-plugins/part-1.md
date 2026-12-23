@@ -4,9 +4,10 @@
 
 Ansekai bir oyun backend'idir. Oyun sahibi Luau (hızlı, sandbox içinde çalışan bir Lua türü) ile küçük programlar yazar. Ansekai bu programlara **plugin** der ve onları istemci çağrılarını cevaplarken (rpc), olaylara tepki verirken (hook) ya da bir zamanlayıcıyla (job) çalıştırır. **Loop**, adımlar arasında canlı kalan bir plugin'dir; **room** (oda) ise böyle bir loop tarafından yürütülen bir oyunun tek bir maçıdır ("room template", yani oda şablonu, onun kodudur). **Main** merkezi sunucudur, **node** oda barındıran ek bir sunucudur, bir oyunun **home**'u (ev sunucusu) ise oyunun veritabanını tutan sunucudur. **Tsunagi** bunların hepsinin altındaki io_uring tabanlı ağ motorudur. **Kumi** Luau üreten görsel katmandır.
 
-Bu bölüm, `backend/src/plugins` ve `backend/include/ansekai/plugins` klasörlerinden beş başlık dosyasını ve bir kaynak dosyasını kapsar:
+Bu bölüm, `backend/src/plugins` ve `backend/include/ansekai/plugins` klasörlerinden altı başlık dosyasını ve bir kaynak dosyasını kapsar:
 
 - `history.hpp` ve `history.cpp`: bir odanın "son bir saniyedeki vuruş şekilleri". Nişancı (shooter) tipi bir oyun, her tick'te her oyuncunun vuruş kutularının (hit box) nerede olduğunu kaydeder. Bir atış geç geldiğinde kod "o oyuncu tetiği çektiğinde her şey neredeydi?" diye sorabilir. Buna gecikme telafisi (lag compensation, rewind) denir.
+- `code_cache.hpp`: plugin, loop ve odaların derlenmiş kodu, baytına göre tutulur. `.cpp` sonraki bir bölümdedir.
 - `physics.hpp`: Jolt (3D) ve Box2D (2D) fizik yapıştırma katmanının arayüzü. `.cpp` dosyaları sonraki bölümlerdedir.
 - `replica.hpp`: oyuncuların gördüğü, delta (fark) güncellemeli oda durum tablosu. `.cpp` sonraki bir bölümdedir.
 - `routes.hpp`: plugin'ler için HTTP route'ları ve giriş noktaları. `.cpp` sonraki bir bölümdedir.
@@ -176,11 +177,22 @@ Her fonksiyon `RoomLink`'i 1. upvalue olarak alır.
 #### `void ansekai::plugins::history::open(lua_State *state, RoomLink &room)`
 Dokuz fonksiyonlu tabloyu oluşturur: `record`, `forget`, `raycast`, `overlap`, `raycast2d`, `overlap2d`, `at`, `oldest`, `newest`. Her biri, upvalue'su odaya işaret eden bir light userdata olan bir C closure'dır. Tablo salt okunur yapılır (`lua_setreadonly`). Tabloyu yığında (stack) bırakır; `vm.cpp` sonra onu `ansekai` tablosunun `history` alanı olarak, `ansekai.room`'un yanına koyar (yani Lua adı `ansekai.history`'dir, `ansekai.room.history` değil).
 
+### `backend/include/ansekai/plugins/code_cache.hpp` — tutulan derlenmiş kod
+
+#### `using Bytecode = std::shared_ptr<const std::string>`
+Birkaç çalıştırmanın paylaştığı derlenmiş kod. Her çalıştırma kendi işaretçisini tutar; önbellekten çıkan kod, onu kullanan son çalıştırma bitene kadar yaşar.
+
+#### `class CodeCache`
+Yayımlanmış bir sürüm gibi, hiçbir zaman başka bir şey anlamına gelmeyen bir anahtarın altındaki kod. `CodeCache(limit)` en çok kaç bayt tutacağını alır; `find(key)` kodu ya da boş döndürür ve onu yeni kullanılmış sayar; `keep(key, code)` saklar ve en uzun bekleyenleri bırakır; `bytes()` şu an tuttuğudur. Tek mutex, her thread'den. Özel alanlar: `entries_` (liste, son kullanılan önde), `places_` (anahtardan listedeki yerine; anahtarlar kayıtların içine bakan view'lardır), `limit_`, `bytes_`.
+
+#### `Bytecode compiled(key, source)`
+Bir anahtarın bytecode'u, sunucunun tek önbelleğinden; `source` yalnızca orada yoksa sorulur. Kaynak yoksa ya da derlenmiyorsa boştur. Kullananlar: `plugins/routes.cpp`, `loops/loops.cpp`, `rooms/rooms.cpp`.
+
 ### `backend/include/ansekai/plugins/physics.hpp` — fizik yapıştırma katmanının arayüzü
 
 #### Sabitler
 - `kMaxWorlds = 4`: makine başına dünya sayısı (2B ve 3B birlikte).
-- `kGameWorlds2D = 256`: bir oyunun tüm süreçte sahip olabileceği 2B dünya sayısı (Box2D herkes için 1024'e izin verir).
+- `kGameWorlds2D = 256`: bir oyunun tüm süreçte sahip olabileceği 2B dünya sayısı (Box2D herkes için 4096 ile derlenir).
 - `kMaxBodies = 4096`: bir dünyadaki gövde sayısı. `kDefaultBodies = 1024`. Bir dünya `maxBodies` ile daha azını isteyebilir.
 - `kMaxStepSeconds = 0.25`: daha uzun bir adım kesilir, böylece tek bir çağrı thread'i tutamaz.
 - `kMaxCollisionSteps = 4`.
@@ -265,7 +277,7 @@ Tek bir çalıştırmanın isteği: `access` (referans; kodun dokunabileceği te
 Bir loop'un tek adımı: `phase` (start, tick, stop; bir odanın ayrıca join, leave, message aşamaları vardır), `player`, `message` (bir oyuncunun gönderdiğinin JSON'u), son tick'ten bu yana geçen `seconds`, `count`, `rate`, `budget` (kodun içinde izin verilen mikrosaniye), `before_data` (veriye ulaşan ilk çağrıdan önce çalışan callback, böylece hiç ulaşmayan bir adım bir transaction'a mal olmaz).
 
 #### `struct TickResult`
-`outcome`, `code`, `error`, `logs`, `micros`, `cpu_micros`.
+`outcome`, `code`, `error`, `logs`, `micros`, `cpu_micros`, `waited_for_data` (veritabanı ya da oyunun home'u yavaş ya da uzakta olduğu için, ya da veriyi başka bir çalıştırma tuttuğu için başarısız oldu; loop'lar ve odalar bunu koda karşı saymaz).
 
 #### `class RoomLink`
 Bir odanın kodunun kendi odasında neye ulaşabildiğinin soyut arayüzü. Rooms modülü onu uygular (`rooms.cpp`), bir de `rooms/routes.cpp` içindeki `Draft` (bir şablonu denetlemek için kullanılan, hiçbir şeyin odaya ulaşmadığı yedek). Saf sanal (pure virtual) fonksiyonlar: `room_id`, `room_data` (odanın açıldığı JSON), `room_players`, `room_send(player, json)` (orada değilse false), `room_broadcast`, `room_kick`, `room_close(result_json)` (odayı bu adımdan sonra kapatır), `room_time` (1970'ten beri saniye; SDK bunu ping'lerden öğrenir), `room_ping(player)` (saniye cinsinden gidiş-dönüş süresi, ilk cevaptan önce boş). Varsayılanlı sanal fonksiyonlar: `room_history()` (null), `room_state()` (null), `room_world()` (null), `room_object_holder(id)` (boş string), `room_object_reclaim(index)` (hiçbir şey), `room_synced(owner)` (boş JSON dizisi), `remote()` (false), `call_home(...)` (`{"error": "this room has no home to call"}` döndürür).
@@ -275,13 +287,16 @@ Bir odanın kodunun kendi odasında neye ulaşabildiğinin soyut arayüzü. Room
 Tick'ler arasında kalan bir makine, yani değişkenler yaşar. Aynı anda tek thread, ama adımlar arasında thread değiştirebilir. Kurucu `(GameAccess access, std::string name, const std::string &bytecode, RoomLink *room = nullptr)` kodu yükler ve üst kısmını çalıştırır. Bir oda kendi link'ini verir. `error()` yükleme hatasıdır. `has(phase)` kodun bir aşama sunup sunmadığını söyler. `step(tick)` bir adım çalıştırır; kodda olmayan bir aşama hiçbir şey yapmaz. `memory()` tutulan baytları döndürür. Kopyalanamaz. Durum, bir `unique_ptr<State>` arkasında gizlidir (pimpl). Kullanıcıları: `loops/loops.cpp` ve `rooms/rooms.cpp`.
 
 #### `Compiled compile(const std::string &source)`
-Kaynaktan bytecode'a. Luau bytecode'u doğrulamadığı için bytecode yalnızca buradan gelmelidir. Çağıranlar: `plugins/routes.cpp`, `loops/loops.cpp`.
+Kaynaktan bytecode'a. Luau bytecode'u doğrulamadığı için bytecode yalnızca buradan gelmelidir. Çağıranlar: `code_cache.cpp` ve kod denetimleri için `plugins/routes.cpp`, `loops/loops.cpp`, `rooms/routes.cpp`.
 
 #### `Inspection inspect(name, bytecode, game_id)`
 Kodun neler sunduğunu bulmak için kodun üst kısmını çalıştırır. Veriye dokunamaz.
 
 #### `RunResult run(const Run&)`
 Bir handler'ı yepyeni bir makinede çalıştırır; hiçbir şey kalmaz ve hiçbir şey başka bir çalıştırmaya ulaşmaz. `plugins/routes.cpp` içinde çağrılır.
+
+#### `db::Limits run_limits()` / `step_limits(phase)` / `write_limits()`
+Çağıranın, bir çalıştırmanın ya da bir loop veya oda adımının `db::Transaction`'ına verdiği limitler: bir ifadenin ne kadar sürebileceği ve başka bir çalıştırmanın tuttuğu bir satırı ne kadar bekleyebileceği. Bir çalıştırmanın ifadesi üç, bir adımınki bir saniye alır; ikisi de bir satırı bir saniye bekler. `leave` ve `stop` bir kez gelir ve bir oyuncunun ya da odanın son sözünü saklar, onlarınki dört saniyedir. `write_limits`, cevabını çoktan almış olan başka sunucudaki bir odanın yazmaları içindir: dört buçuk. Makine zamana yalnızca çağrıların arasında bakar, çağrının kendisini bunlar bitirir.
 
 ## Ayarlar, sabitler ve limitler
 

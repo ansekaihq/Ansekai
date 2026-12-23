@@ -284,17 +284,19 @@ Owners' code (plugins, loops, room templates) is the main code-execution risk. K
 | Limit | Value |
 |---|---|
 | Memory | 8 MiB per run, 16 MiB per loop machine (Luau and physics together) |
-| Code time | 100 ms (server-call waiting time added back); wall clock 5 s; loop step 1 s |
+| Code time | 100 ms (server-call waiting time added back); wall clock 5 s; loop step 1 s, a `leave` or a `stop` 5 s |
+| Database | one statement 3 s in a run, 1 s in a step; 1 s for a row that another run holds; 4 s in a `leave` or a `stop`, 4.5 s for the writes of a remote room (`run_limits`, `step_limits`, `write_limits`) |
 | Server API calls | 100 per run, 50 per loop step |
 | Logs | 20 lines, 500 bytes each |
 | Result / table depth | 64 KiB / 32 |
-| Source size | 64 KiB; 50 plugins per game; 64 jobs per plugin; job interval 60 s to 30 days |
+| Source size | 64 KiB; 50 plugins per game; 256 rpcs and 64 jobs per plugin; job interval 60 s to 30 days |
 | Room sends | 1000 messages and 4 MiB per step |
-| Pool | 4 threads, queue 1024, 256 per game |
+| Pool of hooks and jobs | 8 threads, queue 8192; of one game 2 threads, 256 waiting hooks and 256 waiting jobs |
+| Compiled code | 128 MB for every game together, what wasn't used for the longest time goes first (`plugins::compiled`) |
 | Physics | 4 worlds per machine, 4096 bodies per world, step cut at 0.25 s, 1024 contacts per step |
 | Failing job | not retried before its next turn (`next_run` moved first) |
 
-Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, others 500 `plugin_error` without detail; details go to the owner's logs only. Player ids are exactly 36 characters and checked against the database (`player_argument`). Physics options must be finite and in range; raw reads (`lua_rawgetfield`) so metatables cannot run code.
+Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, others 500 `plugin_error` without detail; details go to the owner's logs only. Player ids are checked against the database (`player_argument`); a text that is no id finds nobody (`db::id`). Physics options must be finite and in range; raw reads (`lua_rawgetfield`) so metatables cannot run code.
 
 ### Tests
 
@@ -307,8 +309,12 @@ Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_t
 | T | Metatable tricks, global changes | read-only API, raw reads, sandboxed globals |
 | I | Reads outside its game | database access only through the API |
 | D | Infinite loop or memory bomb | interrupt hook and allocator limit |
-| D | Queue flood by one game | 256 per game lane; dropped when full or over the usage limit |
+| D | Queue flood by one game | 256 waiting hooks and 256 waiting jobs of a game, in lanes of their own; dropped when full or over the usage limit |
+| D | Runs that wait for each other hold the threads of everyone | a wait for a row ends after a second and undoes the run, a run whose time is up starts no other call, 2 of 8 background threads for one game |
+| D | Steps of one game that take the threads of loops or rooms | the time a game holds the threads in a second is limited, waits included (`core::Allowance`): ten times the code time of its plan for loops, `room_budget_ms` for rooms; 2 of 4 threads of loops and 4 of 8 of rooms; a loop or room without a turn for a second goes before the busy ones of its game |
+| D | Many published versions fill the memory | one cache for the code of plugins, loops and rooms that counts bytes |
 | D | Many tiny jobs | 64 per plugin, 60 s minimum |
+| D | A plugin that registers names without end | 256 rpcs, counted while the top of the code runs before it is published |
 | E | Escape to the host | Luau VM, no `os.execute`/io in the API, `debug` removed |
 | E | Foreign bytecode | only `compile` output is loaded |
 
@@ -321,7 +327,7 @@ Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_t
 - **Home vs room server**: rooms may run on a member other than the home. Members trust each other only through signatures (section 3). The home clamps beat numbers by time since the last beat (plus 10 s) times a limit; logs at most 1000 lines of 2000 characters; `home_beat` only updates rooms that are open and on that member; `home_batch` accepts only members with an open room of the game (or closed in the last 10 minutes), modules in `kModules`, reads in `kReadCalls`. A room server that sends no beat for 30 s is closed (`rooms/ARCHITECTURE.md`).
 - **Tickets** are one use, 60 s; **a kicked player stays kicked** for the life of the room (`kicked` set).
 - **Template code** is compiled and dry-run in a `Draft` room before it goes live; Luau runs in the plugin sandbox with time budgets (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
-- **Limits**: 1000 players per room, 10000 remote rooms per server (5000 per home), 1024 events waiting, 256 events per tick, 20 ms of events per step, `kMaxStrikes` = 5 crashes in a row end the room, matching gives up after 2 minutes.
+- **Limits**: 1000 players per room, 10000 remote rooms per server (5000 per home), 1024 events waiting, 256 events per tick, 20 ms of events per step, `kMaxStrikes` = 5 crashes in a row end the room (a step that waited for the database is none), the rooms of a game share 500, 2000 or 4000 ms of thread time a second on a server by the plan (`budget_ms`), a key of the state is UTF-8 of 200 bytes at most, matching gives up after 2 minutes.
 
 ### Sync and anti-cheat (`rooms/sync.cpp`, `worlds/room_world.cpp`, Jolt)
 

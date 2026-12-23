@@ -113,7 +113,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        std::string user = body["userId"].get<std::string>();
+        std::string user = ansekai::db::id(body["userId"].get<std::string>());
         std::string status = body["status"].get<std::string>();
         std::string reason = body.contains("reason") && body["reason"].is_string() ? body["reason"].get<std::string>() : "";
         bool forever = !body.contains("days") || body["days"].is_null();
@@ -125,7 +125,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto target = database.query("SELECT is_admin FROM users WHERE id::text = $1", {user});
+        auto target = database.query("SELECT is_admin FROM users WHERE id = $1", {user});
 
         if (target.empty())
         {
@@ -138,15 +138,15 @@ namespace
             return error_response(400, "cannot_hold_admin");
         }
 
-        bool was_held = *database.query("SELECT status FROM users WHERE id::text = $1", {user}).front()[0] != "active";
+        bool was_held = *database.query("SELECT status FROM users WHERE id = $1", {user}).front()[0] != "active";
 
         database.query("UPDATE users SET status = $2, status_until = CASE WHEN $3 = '' THEN NULL ELSE now() + ($3 || ' days')::interval END, status_reason = $4, "
-                       "account_revision = account_revision + 1 WHERE id::text = $1",
+                       "account_revision = account_revision + 1 WHERE id = $1",
                        {user, status, status == "active" || forever ? "" : std::to_string(days), status == "active" ? "" : reason});
 
         if (status == "banned")
         {
-            database.query("DELETE FROM sessions WHERE user_id::text = $1", {user});
+            database.query("DELETE FROM sessions WHERE user_id = $1", {user});
         }
 
         // Games here stop now, the homes of the others hear it with the account, a home that is down hears it with the next change
@@ -162,7 +162,7 @@ namespace
         // The owner learns why its games stopped, and when they run again
         if (status != "active")
         {
-            auto until = database.query("SELECT COALESCE(to_char(status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '') FROM users WHERE id::text = $1", {user});
+            auto until = database.query("SELECT COALESCE(to_char(status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '') FROM users WHERE id = $1", {user});
 
             ansekai::mail::send_to_user(database, user, ansekai::mail::templates::kAccountHeld, {{"status", status}, {"until", *until.front()[0]}, {"reason", reason}});
         }
@@ -171,7 +171,7 @@ namespace
             ansekai::mail::send_to_user(database, user, ansekai::mail::templates::kAccountReleased);
         }
 
-        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
+        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id = $1", {user}).front())}}.dump()};
     }
 
     // The admin gives an account a paid plan for a number of months without payment, it ends by itself
@@ -192,7 +192,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        std::string user = body["userId"].get<std::string>();
+        std::string user = ansekai::db::id(body["userId"].get<std::string>());
         auto &database = ansekai::db::thread_connection();
         auto months = body["months"].get<long long>();
         auto result = ansekai::billing::give_plan(database, user, body["plan"].get<std::string>(), months < 1 || months > ansekai::billing::kMaxGiftMonths ? 0 : static_cast<int>(months), admin->id);
@@ -207,7 +207,7 @@ namespace
             return error_response(result == ansekai::billing::Gift::NotAbove ? 409 : 400, result == ansekai::billing::Gift::NotAbove ? "not_above" : "invalid_request");
         }
 
-        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
+        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id = $1", {user}).front())}}.dump()};
     }
 
     // The admin ends the paid plan of an account before its time
@@ -225,7 +225,7 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        std::string user = body["userId"].get<std::string>();
+        std::string user = ansekai::db::id(body["userId"].get<std::string>());
         auto &database = ansekai::db::thread_connection();
         auto result = ansekai::billing::cancel_plan(database, user);
 
@@ -239,7 +239,7 @@ namespace
             return error_response(result == ansekai::billing::Cancel::NothingToCancel ? 409 : 502, result == ansekai::billing::Cancel::NothingToCancel ? "nothing_to_cancel" : "paddle_failed");
         }
 
-        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id::text = $1", {user}).front())}}.dump()};
+        return {.body = json{{"user", user_row(database.query("SELECT " ANSEKAI_USER_ROW " FROM users u WHERE u.id = $1", {user}).front())}}.dump()};
     }
 } // namespace
 

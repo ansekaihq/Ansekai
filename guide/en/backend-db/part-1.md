@@ -59,6 +59,7 @@ A failed query. `what()` is the PostgreSQL message. It also keeps the SQLSTATE. 
 - `state()`: returns the SQLSTATE string. It can be empty (when libpq gave no SQLSTATE field).
 - `unique_violation()`: true if the state is exactly `23505` (constant `kUniqueViolation`). Use it to turn "this name already exists" into a normal answer instead of a 500.
 - `unavailable()`: true if the state starts with `08` (PostgreSQL class "connection exception"). So "database down or not answering" is separated from "your statement is wrong". The router uses it to answer differently when the database is away.
+- `too_slow()`: true if the state is `57014` (`query_canceled`) or `55P03` (`lock_not_available`): the statement passed the `Limits` of its transaction. The connection stays good, the transaction can only be rolled back.
 
 #### `using Value = std::optional<std::string>`
 One cell. `std::nullopt` means SQL NULL. Everything is text: numbers come back as strings and you convert them yourself. As a parameter, `nullopt` is sent as NULL.
@@ -77,12 +78,18 @@ One live connection. It blocks while waiting, so never use it on a network threa
 - `int transaction_depth = 0`: public counter of open `Transaction`s on this connection. Other code reads it: `data/leases.cpp` checks `transaction_depth > 0` to decide whether it is inside a transaction (it takes things back differently then).
 - private `results(timeout)`, `connection_` (the `pg_conn *`), `broken_` (set once the connection is known dead).
 
+#### `struct Limits`
+How long the statements of a transaction may take (`statement`) and wait for a row that someone else holds (`lock`), in milliseconds. PostgreSQL ends a statement that takes longer and the transaction with it, the connection stays good. Zero is no limit.
+
 #### `class Transaction`
 RAII guard (the object does the cleanup in its destructor). Not copyable. Members: the `Database &`, `depth_` (the depth when it was created) and `finished_`. Used in many places in `src/` (about 57 lines mention `Transaction `).
 
-- `explicit Transaction(Database &)`: begins.
+- `explicit Transaction(Database &, Limits limits = {})`: begins, with the limits of its statements. One inside another has the limits of the outer one.
 - `~Transaction()`: rolls back unless `commit()` ran.
 - `commit()`: keeps the work.
+
+#### `std::string id(std::string_view text)`
+The text of an id for a comparison with a column of ids, in small letters like the database writes it, so code that goes on with the result finds the same id in a map or a lease. A text that is no id becomes the empty id (all zeros), which no row has: it finds nothing, where the text itself would stop the statement with an error. Comparing with the column itself, not with `id::text`, lets the index of the ids find the row.
 
 #### `void line_up(Database &database, const std::string &name)`
 Waits in line under a name until the open transaction ends. What counts and then adds does it alone, so two at once can't both take the last place.
@@ -104,6 +111,7 @@ At the top it makes aliases (`Database`, `DatabaseError`, `Transaction`, `Rows`,
 
 #### Constants
 - `kUniqueViolation = "23505"`: SQLSTATE of unique violation.
+- `kStatementTimeout = "57014"`, `kLockTimeout = "55P03"`: SQLSTATEs of `query_canceled` and `lock_not_available`, what PostgreSQL says when a statement passes the limits of its transaction.
 - `kUnavailable = "08006"`: SQLSTATE `connection_failure`. The module uses it for every error it makes itself when the connection is lost, times out, or is "away".
 - `kAwayFor = 1 second`: how long all threads fail fast after a failure (see `went_away`).
 
@@ -125,8 +133,8 @@ Private helper. If now is before `g_away_until`, throws `DatabaseError("the data
 #### `check(PGresult *result, PGconn *connection)`
 Private helper. Passes if the status is `PGRES_TUPLES_OK` or `PGRES_COMMAND_OK`. Anything else throws `DatabaseError` with `PQerrorMessage(connection)` and the SQLSTATE from the result (empty string if absent). Note: the message comes from the connection, not from the result.
 
-#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`
-As described in the header section. `unavailable()` uses `starts_with("08")`.
+#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`
+As described in the header section. `unavailable()` uses `starts_with("08")`, `too_slow()` compares with the two constants.
 
 #### `Database::Database(const std::string &url)`
 Connects with `PQconnectdbParams`. It passes two keys: `connect_timeout` (seconds, computed from `g_timeout`, at least 2) and `dbname` (the URL, which libpq accepts as a connection string). The last argument `1` means "expand `dbname` as a connection string", and because `connect_timeout` is listed first, a `connect_timeout` inside the URL wins. After connecting it switches the connection to non-blocking mode with `PQsetnonblocking`. On any failure it copies the message, closes the connection (`PQfinish`), calls `went_away()` and throws `DatabaseError(message, "08006")`. Note: the connect itself (`PQconnectdbParams`) is a blocking call; the timeout is libpq's `connect_timeout`.
@@ -169,14 +177,17 @@ Same pre-checks as `query`, but uses `PQsendQuery` (simple protocol), which allo
 #### `void ansekai::db::configure(std::string url, std::chrono::milliseconds timeout)`
 Moves the URL into `g_url`, sets `g_timeout`. No lock: call it before other threads start. Called once in `src/main.cpp` with `config.database_url` and `config.database_timeout_seconds`.
 
-#### `Transaction::Transaction(Database &database)`
-Remembers the current depth. At depth 0 runs `BEGIN`; deeper runs `SAVEPOINT ansekai_<depth>`. Then increments `transaction_depth`. If `execute` throws, the counter is not increased (the increment comes after).
+#### `Transaction::Transaction(Database &database, Limits limits)`
+Remembers the current depth. At depth 0 runs `BEGIN`, with limits `BEGIN; SET LOCAL statement_timeout = ...; SET LOCAL lock_timeout = ...` in one trip: `SET LOCAL` ends with the transaction, so the next one on this connection has none of them. Deeper it runs `SAVEPOINT ansekai_<depth>`. Then increments `transaction_depth`. If `execute` throws, the counter is not increased (the increment comes after).
 
 #### `Transaction::~Transaction()`
 If `commit()` already ran, does nothing. Otherwise decrements `transaction_depth` and runs `ROLLBACK` (depth 0) or `ROLLBACK TO SAVEPOINT ansekai_<depth>`. A `DatabaseError` during rollback is swallowed: a lost connection undoes the work by itself. Note that `ROLLBACK TO SAVEPOINT` keeps the savepoint alive in PostgreSQL, but the same name is reused only by a new transaction at the same depth, which is fine.
 
 #### `void Transaction::commit()`
 Runs `COMMIT` (depth 0) or `RELEASE SAVEPOINT ansekai_<depth>`, decrements the depth, sets `finished_`. If `execute` throws, `finished_` stays false, so the destructor then tries the rollback and decrements the depth.
+
+#### `std::string ansekai::db::id(std::string_view text)`
+A text of 36 characters with dashes at 8, 13, 18 and 23 and hex digits everywhere else comes back as it is, anything else as `00000000-0000-0000-0000-000000000000`. Used where an id comes from outside or from code: `auth`, `billing`, `data/leases.cpp`, `mcp`, `metrics`, `plugins/vm.cpp`, `rooms/network.cpp` and `site/users.cpp`. Ids that come from the database are compared without it.
 
 #### `void ansekai::db::line_up(Database &database, const std::string &name)`
 `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`: a lock on the hash of the name, held until the outermost transaction of the connection ends (or until a rollback to the savepoint it was taken in). It needs an open `Transaction`, and the slow work comes before it, because everyone else under the name waits; one that waits longer than the query timeout fails like any slow query. So it is for short panel requests, not for code that a plugin calls in its own transaction (rooms count with `take_place`). Names in use: `deploy_keys:`, `plugins:`, `loops:`, `templates:` and `folders:` plus the game id. Callers: `auth/deploy_keys.cpp`, `plugins/routes.cpp`, `loops/loops.cpp`, `rooms/routes.cpp`, `storage/storage.cpp`.
@@ -222,6 +233,7 @@ Edge cases: if a migration throws, the function exits without running `kUnlock`;
 |---|---|---|
 | `kUniqueViolation` | `"23505"` | SQLSTATE checked by `unique_violation()` |
 | `kUnavailable` | `"08006"` | SQLSTATE this module uses for its own connection errors |
+| `kStatementTimeout` / `kLockTimeout` | `"57014"` / `"55P03"` | SQLSTATEs checked by `too_slow()` |
 | `kAwayFor` | 1 s | how long all threads fail fast after a failure; also the retry sleep in `wait_for_database` |
 | `g_timeout` | 30000 ms default | default query timeout; set by `configure()` from `config.database_timeout_seconds` |
 | connect timeout | `max(2, g_timeout seconds)` | libpq `connect_timeout` (a value inside the URL wins) |

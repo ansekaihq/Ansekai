@@ -21,6 +21,7 @@ namespace ansekai::auth
         int dollars;                   // A month of the plan, usage above it comes on top
         int max_room_tick_rate;        // Rooms tick at 1, 2, 4 and so on up to this
         int max_rooms;                 // Rooms of one game open at once
+        int room_budget_ms;            // Time of shared threads that all rooms of a game take in one second
         int max_room_regions;          // Regions a game picks for its rooms
         int64_t included_cents;        // Use in a month the plan pays for, above it only what the developer allows in the overage limits
     };

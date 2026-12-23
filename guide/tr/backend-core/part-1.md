@@ -2,12 +2,13 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) bağlandığı bir sunucu ve oyunları yapan kişiler için bir web paneli. Backend bir C++ programıdır. Bu modül, `backend-core`, backend'in geri kalanının üzerine kurulduğu küçük temel katmandır. Birbirinden bağımsız beş parçası vardır:
+Ansekai bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) bağlandığı bir sunucu ve oyunları yapan kişiler için bir web paneli. Backend bir C++ programıdır. Bu modül, `backend-core`, backend'in geri kalanının üzerine kurulduğu küçük temel katmandır. Birbirinden bağımsız altı parçası vardır:
 
 - **Config (yapılandırma)**: sunucunun tüm ayarlarını tutan tek bir struct (`Config`) ve onu ortam değişkenlerinden (`load_config`) ve bir `.env` dosyasından (`load_env_file`) dolduran kod.
 - **Disk yardımcısı**: normal bir iş parçacığının (thread) **Kura**'yı çağırıp cevabı beklemesini sağlayan yol. Kura, projenin nesne deposudur (diskteki dosyalar ve blob'lar). Kura, io_uring tabanlı ağ/IO motoru olan **Tsunagi**'nin üzerine kuruludur ve Tsunagi callback'lerle ve bir `Loop` (olay döngüsü, event loop) ile çalışır. Normal bir thread'in döngüsü yoktur; bu bölüm her thread'e bir döngü ve callback tetiklenene kadar bekleyen bir yardımcı verir.
 - **ThreadPool (iş parçacığı havuzu)**: sınırlı bir kuyruğu, "şeritleri" (lane; örneğin bir oyunun her adresi için bir şerit) ve şerit "grupları" (group; örneğin oyun başına bir grup) olan bir işçi thread havuzu. Böylece meşgul bir oyun ya da adres diğerlerini aç bırakamaz.
 - **Places (yerler)**: açık bağlantıları adrese göre ve toplamda sayar. Bağlantı açılırken bir `Place` alır, giderken geri verir.
+- **Allowance (pay)**: her anahtarın, örneğin bir oyunun, paylaşılan thread'lerden bir saniyede alabileceği zaman. Loop'lar ve odalar her adımdan önce ona sorar.
 - **Watchdog (bekçi)**: sunucunun kendi `/api/health` adresine soru soran ve systemd'ye "yaşıyorum" diyen bir thread. Sunucu donarsa systemd onu yeniden başlatır.
 
 Burada kullanılan bazı kelimeler. **main**, bir sunucu ağının merkezi sunucusudur; **node** aynı ağdaki başka bir sunucudur. Her sunucu (main ya da node) aynı programı çalıştırır. **Room** (oda), bir sunucudaki canlı bir oyun oturumudur. **Plugin**, bir oyun geliştiricisinin yüklediği ve sunucunun çalıştırdığı bir Luau betiğidir. **Link**, bir oyun istemcisinin sunucuya bağlantısıdır (`link_*`, `tcp_port`, `udp_port` ayarları). **Member** (üye), ağdaki herhangi bir sunucudur. Bu bölüm için bunların hepsini bilmek gerekmez, ama config yorumları bu kelimeleri kullanır.
@@ -180,6 +181,14 @@ if (!removed) { /* removed.error() is a kura::Error */ }
 ```
 - Sınır durumları: `wait_for`'a verilen döngü, Kura çağrısının kullandığı döngüyle aynı olmalı ve çağıran thread'e ait olmalıdır; yoksa callback kimsenin beklemediği bir döngüde çalışabilir.
 
+### `Ansekai/backend/include/ansekai/core/allowance.hpp` — paylaşılan thread'lerin zamanı
+
+#### `class Allowance`
+Her anahtarın paylaşılan thread'lerden bir saniyede alabileceği zaman. Anahtar, oyun kimliği gibi bir metindir. Beklemek burada çalışmak gibi sayılır: veritabanını bekleyen bir thread, başka kimsenin kullanamadığı bir thread'dir. `src/loops/loops.cpp` ve `src/rooms/rooms.cpp` kullanır, her host'ta bir `held_` vardır.
+- `bool left(const std::string &key, int64_t a_second, bool waited = false, Clock::time_point now = Clock::now())`: saniyede `a_second` mikrosaniyeyle bu anahtara zaman kaldı mı. `waited`, bu adımın bir süredir sıra almadığını söyler: onun çizgisi iki katıdır, böylece bir anahtarın sakin adımı yoğun olanların yanında sırasını alır. Zaman bir argümandır, böylece bir test onu seçebilir.
+- `void spend(const std::string &key, int64_t micros)`: bu anahtarın bir adımı bir thread'i bu kadar tuttu.
+- Private: `struct Account` (`taken`, henüz geri ödenmemiş mikrosaniyeler, ve `at`, bunun en son ne zaman sayıldığı), bir mutex, `accounts_` ve `swept_`.
+
 ### `Ansekai/backend/include/ansekai/core/places.hpp` — bağlantıların yerleri
 
 Kimin kaç bağlantı tutabileceğini bildirir. Oyuncuların ulaştığı portların sunucuları (`src/http/server.cpp`, `src/link/server.cpp`, `src/webtransport/server.cpp`) birer `Places` tutar.
@@ -308,6 +317,17 @@ Okuduktan sonra doğrulama (her biri `std::runtime_error` fırlatır):
 #### `tsunagi::Loop &thread_loop()`
 Bu thread onu ilk çağırdığında `{.entries = 64}` (io_uring kuyruk boyutu) ile oluşturulan bir `thread_local` `tsunagi::Loop` döndürür ve o thread'den sonraki her çağrıda aynı döngüyü döndürür. Neden: havuz thread'lerinin ve ticker thread'lerinin kendi döngüsü yoktur ve Kura'nın diske ulaşmak için bir döngüye ihtiyacı vardır. Her thread kendi döngüsünü alır, yani kilit gerekmez. Döngü, thread bittiğinde yok edilir. Onu hiç çağırmayan thread bir bedel ödemez. Çağıranlar: `src/storage/storage.cpp`, `src/cache/cache.cpp`.
 
+### `Ansekai/backend/src/core/allowance.cpp` — zamanı geri ödemek
+
+#### `kMostOwed = 3` ve `kForgetAfter = 1 dakika`
+Bir anahtar en çok üç saniyelik payını borçlanır, böylece çok yavaş tek bir adım bir oyunu uzun süre durdurmaz. Bir dakika boyunca sorulmayan anahtar unutulur.
+
+#### `Allowance::left(key, a_second, waited, now)`
+Mutex altında: son sorudan beri geçen zamanın karşılığını geri öder (`passed * a_second`), `taken`'ı 0 ile `kMostOwed * a_second` arasında tutar ve `taken`'ın anahtarın bir saniyelik payının, `waited` bir adım için iki saniyeliğinin altında olup olmadığını döndürür. Yani bir anahtar bütün saniyesini bir kerede alabilir, ondan sonra bekler; bekleyen bir adımın çizginin üstünde aldığı da diğerleri gibi geri ödenir, bir anahtarın bütün adımları uzun vadede birlikte fazlasını almaz. Dakikada bir, sorulmayan anahtarları unutur.
+
+#### `Allowance::spend(key, micros)`
+Bir adımın süresini `taken`'a ekler. Hesabı yalnızca `left` açar; bu arada unutulmuş bir anahtarın borcu yoktur.
+
 ### `Ansekai/backend/src/core/places.cpp` — bağlantıları saymak
 
 #### `kFewDescriptors = 1024` ve `kMostConnections = 500000`
@@ -397,6 +417,8 @@ El yazımı bir `sd_notify`; böylece sunucunun libsystemd'ye ihtiyacı olmaz. `
 | `thread_loop` entries | 64 | Her thread'in döngüsünün io_uring kuyruk boyutu |
 | `wait_for` timer | 1 ms | Döngüyü uyanık tutar |
 | `PoolLimits` | queue 256, lane 0, group 0, running 0, lane_running 0 | Varsayılanlar; 0, ayrı bir limit yok demektir |
+| `kMostOwed` | 3 | Bir `Allowance` anahtarının en çok borçlandığı, payının saniyeleri |
+| `kForgetAfter` | 1 dk | Sorulmayan bir `Allowance` anahtarı unutulur |
 | `kFewDescriptors` | 1024 | Buna kadar olan dosya tanımlayıcısı limiti tümüyle kullanılır |
 | `kMostConnections` | 500000 | İşlemin en çok bağlantısı; `kFewDescriptors` üstünde tanımlayıcıların %80'i; HTTP ve link yarısını alır |
 | `cache_memory` | MB x 1.000.000 | Varsayılan 256 MB |

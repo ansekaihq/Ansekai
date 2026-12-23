@@ -297,6 +297,12 @@ namespace
             luaL_errorL(state, "a key of the state is text of 1 to %d characters", static_cast<int>(ansekai::plugins::replica::kMaxKeySize));
         }
 
+        // Clients get the keys as text, one cut in the middle of a letter is none
+        if (!ansekai::wire::utf8({text, length}))
+        {
+            luaL_errorL(state, "a key of the state is UTF-8");
+        }
+
         return {text, length};
     }
 

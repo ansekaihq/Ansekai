@@ -54,7 +54,7 @@ oyuncu: rooms::join -> bilet (60 sn, tek kullanım, odanın sunucusunun belleği
    WebSocket ?ticket= -> socket_accept     (WebTransport: aynı, CONNECT anında)
    TCP/UDP: POST /api/rooms/link -> open_link
    "hello" -> answer(): bağlandı, "join" olayı kuyruğa girer
-Host zamanlayıcısı -> pool işi (hızlı odalar için kendi thread'i) -> work(room)
+Host zamanlayıcısı -> pool işi work_in_turn (oyunun zamanı kaldı mı?) ya da hızlı odalar için kendi thread'i -> work(room)
    inbox -> olaylar -> join/message/leave adımları -> tick -> sync adımı -> oyunculara durum farkı
 ```
 
@@ -109,7 +109,7 @@ Sync::view her oyuncu için -> spawned, despawned, snapshot paketleri;  Sync::se
 | Matching sıraları (`lines`, `waiting_players`) | home'un belleği | evet, oyuncular tekrar ister |
 | Kopyalar, tutulan oyuncu verisi, bekleyen yazmalar (`remote_data.cpp` içindeki `games` map'i) | oda sunucusunun belleği | evet, bekleyen yazmalar kaybolur (`flush_all` kapanışta bir kez dener) |
 | Watch konuları ve bekleyen değişiklikler | home'un belleği | evet, üyeler değişikliği sonraki okumada bulur |
-| Derlenmiş Luau kod önbellekleri (her biri en çok 1024) | bellek | evet |
+| Derlenmiş Luau kodu (`plugins::compiled`, plugin ve loop'larla tek önbellek), her oyunun thread'lerdeki zamanı (`Host::held_`) | bellek | evet |
 | World dosyası | home'dan hash ile 8 MiB'lık parçalarla alınır; `worlds` kodu saklar (unclear: tam yeri bu modülün dışında) | hayır |
 
 Tabloları `backend/migrations` içindeki migration'lar yapar: `037_rooms.sql`, `038_room_logs.sql`, `039_room_connections.sql`, `040_room_network.sql`, `041_room_invites.sql`, `051_room_webtransport.sql`, `121_extra_regions.sql`, `146_room_ended_heard.sql`, `150_worlds.sql`, `151_room_worlds.sql`, `152_kick_suspicion.sql`, `156_cheat_logs.sql`, `157_interest_radius.sql`. Adında "room" geçen diğerleri çoğunlukla dokümantasyon sayfası ekler. Eski bir migration'ı asla değiştirme: sıradaki numarayı yaz.
@@ -119,7 +119,7 @@ Tabloları `backend/migrations` içindeki migration'lar yapar: `037_rooms.sql`, 
 Thread'ler:
 
 - `main.cpp` içinde başlatılan üç `std::jthread`: `network::run` (her 250 ms), `remote_data::run` (her 20 ms), `watch::run` (her 20 ms).
-- `Host`: bir zamanlayıcı thread'i (`timer_`) hangi odanın sırası geldiğine karar verir; `kThreads` = 4 thread'lik bir `ThreadPool` oda adımlarını çalıştırır (kuyruk `kQueue` 4096, bir oyunun ya da home'un şeridi bunun dörtte birini kullanabilir); 128 hızındaki bir oda kendi thread'ini alabilir (`max_own_` = max(2, donanım thread sayısı)).
+- `Host`: bir zamanlayıcı thread'i (`timer_`) hangi odanın sırası geldiğine karar verir; `kThreads` = 8 thread'lik bir `ThreadPool` oda adımlarını çalıştırır (kuyruk `kQueue` 4096, bir oyunun şeridi bunun dörtte birini ve 4 thread'i, bir home'un oyunları kuyruğun yarısını kullanabilir); bir oyunun odaları bir saniyede `budget_ms` thread zamanına sahiptir, bir saniyedir sıra almayan öne geçer ve biten oda her zaman sırasını alır; 128 hızındaki bir oda kendi thread'ini alabilir (`max_own_` = max(2, donanım thread sayısı)).
 - `remote_data`: bekleyen okumalar ve data çağrıları için 8 thread'lik bir bekleme havuzu (kuyruk 1024).
 - Üyelerin ve panelin HTTP handler'ları `RouteMode::Blocking`'dir (bir işçi thread'i; çünkü `thread_connection()` kullanırlar).
 - Hızlı yol `socket_quick` ve `socket_accept_quick` ağ thread'inde çalışır ve ucuz kalmalıdır. Bir thread havuzuna giden mesajlar odanın oyununa sayılır (`game_of_socket`).
@@ -140,6 +140,7 @@ Kilitler (dıştan içe):
 
 - **Sunucu yeniden başlar**: bellek gider. `forget_lost` açık olan odaların kayıtlarını kapatır. Oyuncular yeniden bağlanır ve tekrar ister.
 - **Oda kodu çöker**: bir "strike" yazılır; üst üste `kMaxStrikes` = 5 olunca oda biter.
+- **Bir adım veritabanını çok uzun bekler, onu ya da oyunun home'unu uzakta bulur**: adım kaybolur ve loglanır, strike yazılmaz (`TickResult::waited_for_data`). `leave` ve `stop` bir kez gelir, 5 sn alır.
 - **Yavaş oda**: tick'ler atılır, yetişme yok. Olay çalıştırma adım başına `kEventsTime` = 20 ms'de durur. Oyunlar arası adalet: havuzda oyun başına bir şerit.
 - **Kapanış iki adımdır**: `close` sadece `closing` koyar; odayı bir sonraki `work` bitirir.
 - **Uzak sunucu ölür**: 30 sn beat gelmez, home odayı kapatır ("the server of the room stopped answering").
@@ -156,7 +157,7 @@ Kilitler (dıştan içe):
 - **Panel rotaları** kullanıcının sahibi olmadığı oyunlar için 404 `game_not_found` verir, asla 403 vermez. Hile raporlarındaki e-postalar sadece bir insana gösterilir (`Authorization` başlığı yok).
 - **İstemci rotaları** geçerli bir oyun anahtarı ve giriş yapmış bir oyuncu (`session_player`) ister. TLS isteyen odalar 403 `tls_required` verir.
 - **Oyuncu girdisine güvenilmez**: JSON `text_field` ya da tip kontrolleriyle okunur; hareketler `Sync::check` ile kontrol edilir (zaman, hız, ışınlanma, duvar, içeride, havada kalma); sayıların üst sınırı vardır (`kMaxData` 1024, `kMaxCoordinate` 100000...). Atılan oyuncu odanın ömrü boyunca atılmış kalır.
-- **Şablon kodu** yayına girmeden önce derlenir ve bir `Draft` odada deneme çalıştırılır (`put_live`). Luau, plugin kum havuzunda zaman bütçeleriyle çalışır (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
+- **Şablon kodu** yayına girmeden önce derlenir ve bir `Draft` odada deneme çalıştırılır (`put_live`). Luau, plugin kum havuzunda zaman bütçeleriyle çalışır (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`); çok bekleyen bir veritabanı ifadesini `plugins::step_limits` bitirir.
 - **Biletler** tek kullanımlık, 60 sn, ve onları üreten sunucunun belleğindedir.
 
 ## 7. Performans sınırları
@@ -166,6 +167,7 @@ Kilitler (dıştan içe):
 | Tick hızları | 1, 2, 4, 8, 16, 32, 64, 128 (plan üst sınırı düşürebilir) |
 | Odadaki oyuncu | 1000 (`kMaxPlayers`) |
 | Oda ömrü | 10 sn ile 86400 sn, varsayılan 3600 |
+| Bir oyunun odalarının bir sunucudaki thread zamanı | plana göre saniyede 500, 2000 ya da 4000 ms, iş ve beklemeler birlikte |
 | Bir sunucudaki uzak oda | 10000, bir home için 5000 |
 | Odada bekleyen olay | 1024; inbox 2048; tick başına 256 olay; adım başına 20 ms olay |
 | Log satırı | oda başına saniyede 20, bekleyen 2000 |

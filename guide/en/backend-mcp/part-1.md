@@ -100,7 +100,7 @@ Finds the `Kind` named by the `kind` argument. Returns a pointer into `kKinds`, 
 Returns an error Result `"Missing or wrong argument: <what>"`. Used by all tools for validation.
 
 #### `bool owns(const Access &access, const std::string &game)`
-True when the token reaches the game (`oauth::reaches_game`) and the game row exists with `owner_id` equal to the token's user and `deleted_at IS NULL`. It runs SQL on the thread's database connection (`db::thread_connection()`), parameters passed as `$1`, `$2`. Used by `read_logs`, which reads the database itself instead of calling a route.
+True when the text is an id as the database writes it (`db::id(game) == game`, the rest of the tool goes on with the text), the token reaches the game (`oauth::reaches_game`) and the game row exists with `owner_id` equal to the token's user and `deleted_at IS NULL`. It runs SQL on the thread's database connection (`db::thread_connection()`), parameters passed as `$1`, `$2`. Used by `read_logs`, which reads the database itself instead of calling a route.
 
 #### `json object_schema(json properties, std::vector<std::string> required)`
 Builds a JSON Schema object: `type: object`, the properties, `required`, and `additionalProperties: false`.

@@ -54,7 +54,7 @@ player: rooms::join -> ticket (60 s, one use, in memory of the room's server)
    WebSocket ?ticket= -> socket_accept     (WebTransport: same, at CONNECT)
    TCP/UDP: POST /api/rooms/link -> open_link
    "hello" -> answer(): connected, "join" event queued
-Host timer -> pool job (or own thread for fast rooms) -> work(room)
+Host timer -> pool job work_in_turn (time left for the game?) or own thread for fast rooms -> work(room)
    inbox -> events -> join/message/leave steps -> tick -> sync step -> state delta to players
 ```
 
@@ -109,7 +109,7 @@ Sync::view per player -> spawned, despawned, snapshot packets;  Sync::sent clear
 | Matching lines (`lines`, `waiting_players`) | memory of the home | yes, players ask again |
 | Copies, held player data, waiting writes (`games` map in `remote_data.cpp`) | memory of the room server | yes, waiting writes are lost (`flush_all` tries once at shutdown) |
 | Watch topics and waiting changes | memory of the home | yes, members find changes at the next read |
-| Compiled Luau code caches (up to 1024 each) | memory | yes |
+| Compiled Luau code (`plugins::compiled`, one cache with plugins and loops), time on the threads of each game (`Host::held_`) | memory | yes |
 | World file | fetched by hash from the home in 8 MiB pieces; stored by the `worlds` code (unclear: exact place is outside this module) | no |
 
 Tables are made by migrations in `backend/migrations`: `037_rooms.sql`, `038_room_logs.sql`, `039_room_connections.sql`, `040_room_network.sql`, `041_room_invites.sql`, `051_room_webtransport.sql`, `121_extra_regions.sql`, `146_room_ended_heard.sql`, `150_worlds.sql`, `151_room_worlds.sql`, `152_kick_suspicion.sql`, `156_cheat_logs.sql`, `157_interest_radius.sql`. The others with "room" in the name mostly insert documentation pages. Never edit an old migration: write the next number.
@@ -119,7 +119,7 @@ Tables are made by migrations in `backend/migrations`: `037_rooms.sql`, `038_roo
 Threads:
 
 - Three `std::jthread`s started in `main.cpp`: `network::run` (every 250 ms), `remote_data::run` (every 20 ms), `watch::run` (every 20 ms).
-- The `Host`: one timer thread (`timer_`) decides which room is due; a `ThreadPool` of `kThreads` = 4 runs room steps (queue `kQueue` 4096, one lane per game or home may use a quarter); a room with rate 128 may get an own thread (`max_own_` = max(2, hardware threads)).
+- The `Host`: one timer thread (`timer_`) decides which room is due; a `ThreadPool` of `kThreads` = 8 runs room steps (queue `kQueue` 4096, one lane per game may use a quarter and 4 threads, the games of one home half of the queue); the rooms of a game have `budget_ms` of thread time in a second, one without a turn for a second goes in front and one that ends always gets its turn; a room with rate 128 may get an own thread (`max_own_` = max(2, hardware threads)).
 - `remote_data`: a waiting pool of 8 threads (queue 1024) for reads and data calls that wait.
 - HTTP handlers of members and panel are `RouteMode::Blocking` (a worker thread, because they use `thread_connection()`).
 - The quick path `socket_quick` and `socket_accept_quick` run on the network thread and must stay cheap. The messages that go to a thread pool count for the game of the room (`game_of_socket`).
@@ -140,6 +140,7 @@ Locks (outer to inner):
 
 - **Server restart**: memory is gone. `forget_lost` closes the records of rooms that were open. Players reconnect and ask again.
 - **Room code crashes**: a strike; after `kMaxStrikes` = 5 in a row the room ends.
+- **A step waits too long for the database, or finds it or the home of the game away**: the step is lost and logged, no strike (`TickResult::waited_for_data`). `leave` and `stop` come once and have 5 s.
 - **Slow room**: ticks are dropped, no catch-up. Event running stops after `kEventsTime` = 20 ms per step. Fairness between games: one lane per game in the pool.
 - **Close is two steps**: `close` only sets `closing`; the next `work` ends the room.
 - **Remote server dies**: no beat for 30 s, the home closes the room ("the server of the room stopped answering").
@@ -156,7 +157,7 @@ Locks (outer to inner):
 - **Panel routes** answer 404 `game_not_found` for games the user does not own, never 403. Emails in cheat reports are shown only to a person (no `Authorization` header).
 - **Client routes** need a valid game key and a signed-in player (`session_player`). Rooms with TLS requirements answer 403 `tls_required`.
 - **Player input is not trusted**: JSON is read with `text_field` or type checks; moves are checked by `Sync::check` (time, speed, teleport, wall, inside, float); numbers have caps (`kMaxData` 1024, `kMaxCoordinate` 100000...). A kicked player stays kicked for the life of the room.
-- **Template code** is compiled and dry-run in a `Draft` room before it goes live (`put_live`). Luau runs in the plugin sandbox with time budgets (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
+- **Template code** is compiled and dry-run in a `Draft` room before it goes live (`put_live`). Luau runs in the plugin sandbox with time budgets (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`), and `plugins::step_limits` ends a statement of the database that waits too long.
 - **Tickets** are one-use, 60 s, in memory of the server that made them.
 
 ## 7. Performance limits
@@ -166,6 +167,7 @@ Locks (outer to inner):
 | Tick rates | 1, 2, 4, 8, 16, 32, 64, 128 (plan may lower the top) |
 | Players per room | 1000 (`kMaxPlayers`) |
 | Room life | 10 s to 86400 s, default 3600 |
+| Thread time of the rooms of a game on a server | 500, 2000 or 4000 ms a second by the plan, work and waits together |
 | Remote rooms on one server | 10000, per home 5000 |
 | Events waiting in a room | 1024; inbox 2048; 256 events per tick; 20 ms of events per step |
 | Log lines | 20 per room per second, 2000 waiting |

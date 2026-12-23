@@ -562,7 +562,7 @@ namespace
     {
         json games = json::array();
 
-        for (const Row &row : database.query("SELECT id, name FROM games WHERE owner_id::text = $1 AND deleted_at IS NULL ORDER BY created_at", {user_id}))
+        for (const Row &row : database.query("SELECT id, name FROM games WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY created_at", {user_id}))
         {
             games.push_back({{"id", *row[0]}, {"name", *row[1]}});
         }
@@ -941,7 +941,7 @@ namespace
             for (const json &game : *picked)
             {
                 if (!game.is_string() || !is_uuid(game.get<std::string>()) ||
-                    database.query("SELECT 1 FROM games WHERE id = $1 AND owner_id::text = $2 AND deleted_at IS NULL", {game.get<std::string>(), user->id}).empty())
+                    database.query("SELECT 1 FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {game.get<std::string>(), user->id}).empty())
                 {
                     return error_response(400, "invalid_games");
                 }
@@ -1205,7 +1205,7 @@ namespace
         for (const Row &row : database.query("SELECT c.id, c.name, COALESCE(c.uri, ''), to_jsonb(g.scopes)::text, to_jsonb(g.games)::text, "
                                              "to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), "
                                              "to_char(g.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(c.logo_uri, '') "
-                                             "FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id WHERE g.user_id::text = $1 ORDER BY g.created_at DESC",
+                                             "FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id WHERE g.user_id = $1 ORDER BY g.created_at DESC",
                                              {user->id}))
         {
             json games = nullptr;
@@ -1249,7 +1249,7 @@ namespace
 
         json body = json::parse(request.body, nullptr, false);
         std::string client = body.is_object() ? text_field(body, "client") : "";
-        auto rows = ansekai::db::thread_connection().query("DELETE FROM oauth_grants WHERE user_id::text = $1 AND client_id = $2 RETURNING id", {user->id, client});
+        auto rows = ansekai::db::thread_connection().query("DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id", {user->id, client});
 
         return rows.empty() ? error_response(404, "app_not_found") : Response{.body = "{}"};
     }
@@ -1379,7 +1379,7 @@ const std::string &ansekai::oauth::issuer()
 
 void ansekai::oauth::end_all(std::string_view user_id)
 {
-    ansekai::db::thread_connection().query("DELETE FROM oauth_tokens t USING oauth_grants g WHERE g.id = t.grant_id AND g.user_id::text = $1", {std::string(user_id)});
+    ansekai::db::thread_connection().query("DELETE FROM oauth_tokens t USING oauth_grants g WHERE g.id = t.grant_id AND g.user_id = $1", {std::string(user_id)});
 }
 
 /**

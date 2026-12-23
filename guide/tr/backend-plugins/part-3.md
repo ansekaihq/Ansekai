@@ -35,9 +35,11 @@ Dosya dışındaki çağıranlar: `src/main.cpp` açılışta `add_routes` çağ
 - `kMaxNameSize` = 64. En uzun eklenti adı.
 - `kMaxPlugins` = 50. Oyun başına eklenti sayısı.
 - `kKeptVersions` = 30. En yeni sürümün bu kadar gerisinden eski sürümler yayımda silinir.
-- `kMaxCachedCode` = 4096. Bytecode önbelleğinin (cache) silinmeden önceki girdi sayısı.
-- `kBackgroundThreads` = 4. Arka plan havuzunun iş parçacığı sayısı.
-- `kBackgroundQueue` = 1024. Havuzun kuyruk boyu; her oyun (lane, şerit) bunun dörtte birini (256) tutabilir.
+- `kMaxHandlers` = 1000. Panelin bir eklentiden okuduğu işleyiciler, bir sürümde olabilecekten fazla.
+- `kBackgroundThreads` = 8. Arka plan havuzunun iş parçacığı sayısı.
+- `kBackgroundQueue` = 8192. Havuzun kuyruk boyu.
+- `kBackgroundLane` = 256. Bir oyunun bekleyen kancaları, yanlarında da bir o kadar işi.
+- `kBackgroundRunning` = 2. Bir oyunun kanca ve işlerini aynı anda çalıştıran iş parçacıkları.
 
 #### `struct Target` (anonim isim alanı)
 Bir çağrının hangi eklentiye düştüğünü söyler: `id`, `name`, `version` (hangi kod), `public_call` (rpc giriş yapmadan çağrılabiliyorsa true). `client_call`, `fire` ve `run_due_jobs` içinde kurulur.
@@ -52,13 +54,13 @@ JSON'dan bir metin alanı okur. Alan yoksa ya da metin değilse `""` döner. Asl
 `body["params"]` değerini döner; yoksa ya da null ise boş bir JSON nesnesi döner. Bunlar eklentiye verilen argümanlardır.
 
 #### `bytecode_of(database, target)`
-Yayımlanmış bir sürümün derlenmiş bytecode'unu paylaşımlı işaretçi (shared pointer) olarak döner; sürüm satırı yoksa ya da kaynak derlenmiyorsa `nullptr` döner. Bir mutex ile korunan, (eklenti id, sürüm) anahtarlı statik bir önbellek tutar. Nedeni: yayımlanmış bir sürüm asla değişmez, bu yüzden bir kez derlenir. Veritabanı sorgusu ve derleme kilidin dışında yapılır; kilit yalnızca eklemek için yeniden alınır. Önbellek `kMaxCachedCode` girdiye ulaşınca tamamen temizlenir (basit, LRU değil). İki iş parçacığı aynı sürümü aynı anda derleyebilir; zararı yoktur. Çağıranlar: `client_call`, `run_later` içindeki lambda.
+Yayımlanmış bir sürümün derlenmiş bytecode'unu paylaşımlı işaretçi (shared pointer) olarak döner; sürüm satırı yoksa ya da kaynak derlenmiyorsa `nullptr` döner. `plugins::compiled`'a `plugin <id> <sürüm>` anahtarıyla sorar; o da `plugin_versions.source`'u yalnızca sunucunun önbelleğinde yoksa okur. Nedeni: yayımlanmış bir sürüm asla değişmez, bu yüzden bir kez derlenir. Çağıranlar: `client_call`, `run_later` içindeki lambda.
 
 #### `write_logs(database, game_id, plugin, result)`
 Çalıştırmanın log satırlarını `ansekai::logs::write` ile `plugin` log tablosuna yazar. Her `result.logs` satırı normal bir satırdır. Sonuç `Done` ya da `Failed` değilse (yani zaman aşımı, bellek yetersizliği ya da çökme), `result.error` ile hata olarak işaretlenmiş fazladan bir satır ekler. `Failed` sonucu (eklentinin bilerek verdiği hata kodu) hata satırı sayılmaz. İşlem kapatıldıktan sonra çalışır; bu yüzden geri alınan bir çalıştırmanın logları yine de saklanır. Satır yoksa hiçbir şey yazılmaz.
 
 #### `execute(access, plugin, bytecode, kind, name, params, player, dry)`
-Bir işleyiciyi çalıştırır ve bir `RunResult` döner. Adımlar: oyun için bir CPU ölçer kapsamı başlatır (`usage::cpu::Scope`; işlerin ve kancaların çevresinde HTTP isteği olmadığı için gerekir); iş parçacığının veritabanı bağlantısını alır; bir `Transaction` açar; `realtime::HeldChanges` oluşturur; `plugins::run` çağırır. Sonuç `Done` ise ve `dry` değilse commit eder ve tutulan değişiklikleri bırakır. Commit `DatabaseError` fırlatırsa sonuç, "the database refused the changes" hatasıyla `Crashed` olur. İşlem nesnesi commit edilmeden kapsamdan çıkarsa geri alınır (yani Failed, TimedOut vb. ve dry çalıştırmalar hiçbir şey yazmaz). `dry` değilse: logları yazar ve kullanım ölçere bir çalıştırma ekler (sonuç Done ya da Failed değilse "bad" bayrağıyla; ayrıca mikrosaniye, CPU mikrosaniyesi ve bayt-saniye). Dry çalıştırmalar loglanmaz ve ölçülmez. Çağıranlar: `client_call`, `run_later`'ın işi, `panel_test` (dry = true).
+Bir işleyiciyi çalıştırır ve bir `RunResult` döner. Adımlar: oyun için bir CPU ölçer kapsamı başlatır (`usage::cpu::Scope`; işlerin ve kancaların çevresinde HTTP isteği olmadığı için gerekir); iş parçacığının veritabanı bağlantısını alır; `plugins::run_limits()` ile bir `Transaction` açar (bir ifadeye üç saniye, başka bir çalıştırmanın tuttuğu satıra bir saniye); `realtime::HeldChanges` oluşturur; `plugins::run` çağırır. Sonuç `Done` ise ve `dry` değilse commit eder ve tutulan değişiklikleri bırakır. Commit `DatabaseError` fırlatırsa sonuç, "the database refused the changes" hatasıyla `Crashed` olur. İşlem nesnesi commit edilmeden kapsamdan çıkarsa geri alınır (yani Failed, TimedOut vb. ve dry çalıştırmalar hiçbir şey yazmaz). `dry` değilse: logları yazar ve kullanım ölçere bir çalıştırma ekler (sonuç Done ya da Failed değilse "bad" bayrağıyla; ayrıca mikrosaniye, CPU mikrosaniyesi ve bayt-saniye). Dry çalıştırmalar loglanmaz ve ölçülmez. Çağıranlar: `client_call`, `run_later`'ın işi, `panel_test` (dry = true).
 
 #### `answer_of(result)`
 Bir `RunResult` değerini HTTP yanıtına çevirir. `Done` için `{"result": value}` ile 200 döner. `Failed` için eklentinin kendi hata koduyla 422 döner. `TimedOut` için 500 `plugin_timeout`. `OutOfMemory` için 500 `plugin_out_of_memory`. Geri kalan her şey (`Crashed`; `vm.hpp` içinde koddaki bir hata demektir) ayrıntısız 500 `plugin_error` döner: nedeni yalnızca sahibi, loglarda okur.
@@ -67,16 +69,16 @@ Bir `RunResult` değerini HTTP yanıtına çevirir. `Done` için `{"result": val
 `POST /api/plugins/call` işleyicisidir. JSON gövdeyi ayrıştırır (içerik türü JSON değilse ya da nesne değilse 400 `invalid_request`). `players::request_access(request, "plugins")` ile oyun erişimini alır (yoksa 401 `invalid_key`). Sonra `call_access`, rpc'nin uyduğu ayarları seçer, `lane_of` şerit adını verir. İçteki `answer` lambdası, şerit boş değilse `X-Ansekai-Lane` başlığını ekler ve `players::name_protocol` çalıştırır. Ardından `players::check_gate` (hız, limitler, eş kuralları) çağrıyı durdurabilir; durdurmazsa `"plugins.call"` yöntemi ve oyuncunun token'ı ile `client_call` çağrılır.
 
 #### `background()`
-`kBackgroundThreads` iş parçacıklı, `kBackgroundQueue` kuyruklu ve şerit başına kuyruğun dörtte biri sınırlı statik `core::ThreadPool` döner. Nedeni: bir oyunun işleri kuyruğu dolduramaz ve diğer oyunların giriş kancalarını engelleyemez.
+`kBackgroundThreads` iş parçacıklı, `kBackgroundQueue` kuyruklu statik `core::ThreadPool` döner. Bir şerit `kBackgroundLane` bekleyen çalıştırma tutar, bir oyunun şeritleri birlikte `kBackgroundRunning` iş parçacığında çalışır. Nedeni: bir oyunun işleri kuyruğu dolduramaz ya da her iş parçacığını alıp diğer oyunların giriş kancalarını engelleyemez.
 
 #### `run_later(game_id, target, kind, name, params, player)`
-Bir kanca ya da işi kuyruğa alır. Önce oyun aşım limitini geçtiyse (`usage::over_limit`) çalıştırma sessizce atlanır. Aksi halde oyun id'sini şerit olarak vererek havuza bir görev gönderir. Görev, bir havuz iş parçacığında: bağlantıyı alır, `players::find_access_by_id(..., "plugins")` ile oyunun erişimini bulur, bytecode'u alır ve ikisi de varsa `execute` çağırır (dry değil). İstisnalar yakalanır ve stderr'e yazılır. `submit` false dönerse (oyunun kuyruk payı doludur) çalıştırma kaybolur ve geliştiriciye söyleyen bir log satırı yazılır, ama oyun başına dakikada en fazla bir kez (son söyleme zamanlarının statik bir mutex'i ve haritası ile). Dikkat: bu log yazımı çağıranın iş parçacığında olur (giriş iş parçacığı ya da iş tick'i).
+Bir kanca ya da işi kuyruğa alır. Önce oyun aşım limitini geçtiyse (`usage::over_limit`) çalıştırma sessizce atlanır. Aksi halde havuza bir görev gönderir; şerit, tür ile oyundur (`hook <oyun>` ya da `job <oyun>`), grup oyundur; böylece çok sayıda iş aynı oyunun kancalarının yerini almaz. Görev, bir havuz iş parçacığında: bağlantıyı alır, `players::find_access_by_id(..., "plugins")` ile oyunun erişimini bulur, bytecode'u alır ve ikisi de varsa `execute` çağırır (dry değil). İstisnalar yakalanır ve stderr'e yazılır. `submit` false dönerse (şerit ya da kuyruk doludur) çalıştırma kaybolur ve geliştiriciye söyleyen bir log satırı yazılır, ama oyun başına dakikada en fazla bir kez (son söyleme zamanlarının statik bir mutex'i ve haritası ile). Dikkat: bu log yazımı çağıranın iş parçacığında olur (giriş iş parçacığı ya da iş tick'i).
 
 #### `panel_game(request, game_id)`
 Panel bekçisi. Giriş yapmış panel kullanıcısı varsa, `game_id` bir UUID ise ve kullanıcı o oyunun sahibiyse (`games::find_game`) oyun id'sini döner. Aksi halde `nullopt`. Her panel rotası buradan başlar.
 
 #### `handlers_json(database, plugin_id)`
-Eklentinin işleyicilerinin JSON dizisini döner: `kind`, `name`, `public` (bool), `everySeconds` (job olmayanlar için 0). Önce kind'a sonra name'e göre sıralıdır.
+Eklentinin işleyicilerinin JSON dizisini döner: `kind`, `name`, `public` (bool), `everySeconds` (job olmayanlar için 0). Önce kind'a sonra name'e göre sıralıdır, en çok `kMaxHandlers` tane.
 
 #### `plugin_json(database, row)`
 `ANSEKAI_PLUGIN_COLUMNS` satırından bir eklentinin JSON'unu kurar: `id`, `name`, `enabled`, `updatedAt`, `ownSettings`, `handlers` ve `liveVersion` (tam sayı, hiç yayımlanmadıysa null).
@@ -152,9 +154,11 @@ Açık. `POST /api/plugins/call` rotasını `players::add_client_route` ile ve p
 | `kMaxNameSize` | 64 | En uzun eklenti adı |
 | `kMaxPlugins` | 50 | Oyun başına eklenti |
 | `kKeptVersions` | 30 | En yeninin gerisinde tutulan sürümler |
-| `kMaxCachedCode` | 4096 | Bytecode önbellek girdileri |
-| `kBackgroundThreads` | 4 | Kanca ve iş iş parçacıkları |
-| `kBackgroundQueue` | 1024 | Havuz kuyruğu (oyun şeridi başına 256) |
+| `kMaxHandlers` | 1000 | Panelin bir eklentiden okuduğu işleyiciler |
+| `kBackgroundThreads` | 8 | Kanca ve iş iş parçacıkları |
+| `kBackgroundQueue` | 8192 | Havuz kuyruğu |
+| `kBackgroundLane` | 256 | Bir oyunun bekleyen kancaları ve bekleyen işleri |
+| `kBackgroundRunning` | 2 | Bir oyunun aynı anda aldığı iş parçacıkları |
 | "full queue" logu | oyun başına dakikada bir | Geliştiriciye bildirim |
 | Modül anahtarı `plugins` | modül | Varsayılan ayarlar; kendi ayarları için `plugin:<id>` |
 | Başlık `X-Ansekai-Lane` | şerit adı | İstemciye bir çağrının kendi yolu olduğunu söyler |
@@ -165,7 +169,7 @@ Açık. `POST /api/plugins/call` rotasını `players::add_client_route` ile ve p
 - Gerçek zamanlı değişiklikler commit'e kadar tutulur; bu yüzden `execute` içinde `HeldChanges` ve `Transaction` bu sırada kalmalıdır.
 - Bytecode önbelleğinin geçersiz kılma (invalidation) mekanizması yoktur; bu yalnızca bir sürüm asla değişmediği için güvenlidir. Geri alma eski bir sürüm numarasını yeniden kullanır; o da değişmezdir.
 - `put_live` tüm işleyicileri silip yeniden kurar. İşlerin sırası yalnızca ada göre korunur; bir işin adını değiştirmek zamanlayıcısını yeniden başlatır.
-- Oyun limitini aştığında ya da kuyruk payı dolduğunda kancalar ve işler düşürülür. Hiçbir şey yeniden denemez.
+- Oyun limitini aştığında ya da şeridi dolduğunda kancalar ve işler düşürülür. Hiçbir şey yeniden denemez.
 - `run_due_jobs` önce `next_run` değerini ilerletir: başarısız bir iş bir sonraki sırasına kadar yeniden denenmez.
 - Panel yanıtları tam hata metni taşır; istemci yanıtları asla taşımaz.
 - `http_call` içindeki denetim sırası: erişim, sonra `call_access`, sonra kapı (gate), sonra çağrı. Kapıyı `call_access`'ten önceye taşımayın.

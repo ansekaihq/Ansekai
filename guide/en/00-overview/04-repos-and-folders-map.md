@@ -53,7 +53,7 @@ Two kinds of guide files exist for every module:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | The build recipe. Builds `ansekai_core` and the executable `ansekai`. `cmake/luau-saturate.cmake` patches Luau after download |
 | `src/` and `include/ansekai/` | The source (`.cpp`) and the headers (`.hpp`), one folder per module |
-| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (169 files at the time of writing, the last is `169_connection_limits_docs.sql`). [guide](../backend-migrations/README.md) |
+| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (170 files at the time of writing, the last is `170_shares_docs.sql`). [guide](../backend-migrations/README.md) |
 | `cql/` | Three CQL files for ScyllaDB: `001_usage`, `002_logs`, `003_compute` |
 | `tests/` | Unit tests, the end to end tests in Python, and fuzzers. [guide](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Local development files: test certificates, mail logo, and the default folders where Kura keeps files and the disk cache |

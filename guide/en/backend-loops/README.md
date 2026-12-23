@@ -17,7 +17,7 @@ Who calls loops:
 - `games/limit.cpp`, `usage/spend.cpp`, `games/routes.cpp`, `network/homes.cpp`: `stop_game`. `network/homes.cpp` and `site/users.cpp`: `stop_games_of`.
 - `usage/usage.cpp`: `live`.
 
-What loops calls: `plugins` (compile and run Luau), `db` (transactions, the tables `loops` and `loop_versions`), `players` (find the game's plugin access), `realtime` (hold messages until commit), `usage` (metering, CPU scope, overage limit), `metrics`, `logs` (store log lines), `kumi` (graph read/write), `rooms` (`stop_game`), `auth` and `games` (who may call), `core::ThreadPool`.
+What loops calls: `plugins` (compile and run Luau, the cache of compiled code), `db` (transactions, the tables `loops` and `loop_versions`), `players` (find the game's plugin access), `realtime` (hold messages until commit), `usage` (metering, CPU scope, overage limit), `metrics`, `logs` (store log lines), `kumi` (graph read/write), `rooms` (`stop_game`), `auth` and `games` (who may call), `core::ThreadPool`, `core::Allowance`.
 
 Game clients never call loops. They see the effects through data and realtime.
 
@@ -37,9 +37,10 @@ Source: [loops.cpp](../../../backend/src/loops/loops.cpp), [loops.hpp](../../../
 ## Key concepts
 
 - **Instance**: one running loop in memory.
-- **Host**: the single engine (a function-local static) with one timer thread and a pool of 4 threads.
+- **Host**: the single engine (a function-local static) with one timer thread and a pool of 4 threads, 2 of them at most for one game.
 - **Phase**: "start" (once), "tick" (repeated), "stop" (once at the end).
 - **Budget**: CPU microseconds per second a whole game may spend, from its plan. Over budget, ticks are skipped, not delayed.
+- **Time on the threads**: a `core::Allowance` for each game, ten times its budget: waits for the database count there. Above it ticks are skipped too.
 - **Strike**: a crash in a row; 5 stop the loop. Out of memory stops it at once.
 - **Transaction per step**: opened lazily when code first touches data; committed on success, rolled back otherwise. Realtime messages are held until commit.
 - **Versions**: publishing writes a row in `loop_versions` (last 30 kept). Save only stores text; it is not live.

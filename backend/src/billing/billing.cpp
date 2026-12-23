@@ -905,13 +905,13 @@ namespace
             auto limit = database.query("SELECT overage_limit_cents FROM users WHERE id = $1 FOR UPDATE", {user->id});
 
             // Only the owner decides what its money pays for
-            if (database.query("SELECT 1 FROM games WHERE id::text = $1 AND owner_id = $2 AND deleted_at IS NULL", {game, user->id}).empty())
+            if (database.query("SELECT 1 FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {ansekai::db::id(game), user->id}).empty())
             {
                 return error_response(404, "game_not_found");
             }
 
             int64_t account_limit = std::stoll(*limit.front()[0]);
-            int64_t others = std::stoll(*database.query("SELECT COALESCE(sum(overage_limit_cents), 0) FROM games WHERE owner_id = $1 AND deleted_at IS NULL AND id::text <> $2",
+            int64_t others = std::stoll(*database.query("SELECT COALESCE(sum(overage_limit_cents), 0) FROM games WHERE owner_id = $1 AND deleted_at IS NULL AND id <> $2",
                                                         {user->id, game})
                                              .front()[0]);
 
@@ -920,7 +920,7 @@ namespace
                 return {.status = 409, .body = json{{"error", "limit_above_account"}, {"account", account_limit}, {"left", std::max<int64_t>(account_limit - others, 0)}}.dump()};
             }
 
-            database.query("UPDATE games SET overage_limit_cents = $2 WHERE id::text = $1", {game, std::to_string(*cents)});
+            database.query("UPDATE games SET overage_limit_cents = $2 WHERE id = $1", {game, std::to_string(*cents)});
             transaction.commit();
         }
 
@@ -2928,7 +2928,7 @@ ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std
 
     {
         Transaction transaction(database);
-        auto current = database.query("SELECT plan FROM users WHERE id::text = $1 FOR UPDATE", {user_id});
+        auto current = database.query("SELECT plan FROM users WHERE id = $1 FOR UPDATE", {ansekai::db::id(user_id)});
 
         if (current.empty())
         {
@@ -2937,7 +2937,7 @@ ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std
 
         // A gift of a plan the account has already, apart from one that runs and gets longer, gives it nothing
         if (rank(plan) <= rank(*current.front()[0]) &&
-            database.query("SELECT 1 FROM plan_gifts WHERE user_id::text = $1 AND plan = $2 AND ends_at > now()", {user_id, plan}).empty())
+            database.query("SELECT 1 FROM plan_gifts WHERE user_id = $1 AND plan = $2 AND ends_at > now()", {user_id, plan}).empty())
         {
             return Gift::NotAbove;
         }
@@ -2945,7 +2945,7 @@ ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std
         // A gift of the plan that runs goes on after it, another plan runs beside it and the better one counts
         database.query("INSERT INTO plan_gifts (user_id, plan, starts_at, ends_at, given_by) "
                        "SELECT $1::uuid, $2, s, s + make_interval(months => $3::int), NULLIF($4, '')::uuid "
-                       "FROM (SELECT COALESCE(max(ends_at) FILTER (WHERE ends_at > now()), now()) AS s FROM plan_gifts WHERE user_id::text = $1 AND plan = $2) t",
+                       "FROM (SELECT COALESCE(max(ends_at) FILTER (WHERE ends_at > now()), now()) AS s FROM plan_gifts WHERE user_id = $1::uuid AND plan = $2) t",
                        {user_id, plan, std::to_string(months), given_by});
 
         if (auto settled = settle_account(database, user_id))
@@ -2964,7 +2964,7 @@ ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std
 
 ansekai::billing::Cancel ansekai::billing::cancel_plan(Database &database, const std::string &user_id)
 {
-    auto current = database.query("SELECT plan FROM users WHERE id::text = $1", {user_id});
+    auto current = database.query("SELECT plan FROM users WHERE id = $1", {ansekai::db::id(user_id)});
 
     if (current.empty())
     {

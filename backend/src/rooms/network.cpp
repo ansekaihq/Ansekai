@@ -215,7 +215,7 @@ namespace
         ansekai::plugins::RunResult result;
 
         {
-            Transaction transaction(database);
+            Transaction transaction(database, ansekai::plugins::write_limits());
             ansekai::realtime::HeldChanges changes;
 
             result = ansekai::plugins::run({access, plugin, *bridge(), "rpc", "bridge", std::move(params), std::nullopt});
@@ -338,7 +338,7 @@ namespace
                 json done;
 
                 {
-                    Transaction transaction(database);
+                    Transaction transaction(database, ansekai::plugins::write_limits());
                     ansekai::realtime::HeldChanges changes;
                     auto result = ansekai::plugins::run({*access, "rooms", *reads(), "rpc", "calls", json{{"calls", calls}}, std::nullopt});
 
@@ -499,7 +499,7 @@ namespace
             reply["revision"] = ansekai::realtime::current_revision(database, game);
             reply["stamp"] = ansekai::rooms::watch::stamp();
 
-            Transaction transaction(database);
+            Transaction transaction(database, ansekai::plugins::run_limits());
             auto result = ansekai::plugins::run({*access, "rooms", *reads(), "rpc", "calls", json{{"calls", calls}}, std::nullopt});
 
             reply["reads"] = result.outcome == ansekai::plugins::Outcome::Done && result.value.contains("answers") ? result.value["answers"] : json(nullptr);
@@ -619,10 +619,10 @@ namespace
         {
             std::string id = text_field(entry, "id");
             int64_t players = entry.contains("players") && entry["players"].is_number_integer() ? std::max<int64_t>(entry["players"].get<int64_t>(), 0) : 0;
-            auto rows = database.query("WITH before AS (SELECT id, COALESCE(beat_at, created_at) AS since FROM rooms WHERE id::text = $1 AND node = $2 AND open FOR UPDATE) "
+            auto rows = database.query("WITH before AS (SELECT id, COALESCE(beat_at, created_at) AS since FROM rooms WHERE id = $1 AND node = $2 AND open FOR UPDATE) "
                                        "UPDATE rooms SET players = $3, beat_at = now() FROM before WHERE rooms.id = before.id "
                                        "RETURNING rooms.game_id, rooms.template_name, rooms.close_request, EXTRACT(EPOCH FROM now() - before.since), rooms.tick_rate",
-                                       {id, *member, std::to_string(players)});
+                                       {ansekai::db::id(id), *member, std::to_string(players)});
 
             // A room the home doesn't know as open anymore ends there too
             if (rows.empty())
@@ -644,12 +644,12 @@ namespace
         {
             json result = end.contains("result") ? end["result"] : json(nullptr);
             // A room the home closed already ran until then: its time ends there, and its result stays the one it closed with
-            auto rows = database.query("WITH before AS (SELECT id, COALESCE(beat_at, created_at) AS since FROM rooms WHERE id::text = $1 AND node = $2 AND NOT ended_heard FOR UPDATE) "
+            auto rows = database.query("WITH before AS (SELECT id, COALESCE(beat_at, created_at) AS since FROM rooms WHERE id = $1 AND node = $2 AND NOT ended_heard FOR UPDATE) "
                                        "UPDATE rooms SET open = false, closed_at = COALESCE(closed_at, now()), close_reason = COALESCE(close_reason, $3), "
                                        "result = CASE WHEN rooms.open THEN $4::jsonb ELSE COALESCE(rooms.result, $4::jsonb) END, players = 0, "
                                        "ended_heard = true, beat_at = now() FROM before WHERE rooms.id = before.id "
                                        "RETURNING rooms.game_id, rooms.template_name, EXTRACT(EPOCH FROM rooms.closed_at - before.since), rooms.tick_rate",
-                                       {text_field(end, "id"), *member, text_field(end, "reason"), result.dump()});
+                                       {ansekai::db::id(text_field(end, "id")), *member, text_field(end, "reason"), result.dump()});
 
             if (!rows.empty())
             {

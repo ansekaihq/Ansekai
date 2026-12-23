@@ -2,13 +2,13 @@
 
 İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md). Okuma rehberi: [guide/tr/backend-core/README.md](../../../guide/tr/backend-core/README.md) ve [bölüm 1](../../../guide/tr/backend-core/part-1.md).
 
-Dosyalar: `src/core/{config,disk,places,thread_pool,watchdog}.cpp` ve `include/ansekai/core/{config,disk,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog için `ansekai::core::watchdog`).
+Dosyalar: `src/core/{allowance,config,disk,places,thread_pool,watchdog}.cpp` ve `include/ansekai/core/{allowance,config,disk,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog için `ansekai::core::watchdog`).
 
 Kelimeler: **Ansekai** oyun backend'i. **Tsunagi** io_uring ağ motoru (`Loop` ve `Timer` onda). **Kura** Tsunagi üstüne kurulu, callback tabanlı nesne deposu. **main** merkez sunucu, **node** ağdaki başka sunucu, **room** canlı oyun oturumu, **link** bir oyun istemcisinin bağlantısı.
 
 ## 1. Parçalar ve nasıl konuşurlar
 
-Birbirini çağırmayan beş parça. Onları yalnızca `main.cpp` ve diğer modüller çağırır.
+Birbirini çağırmayan altı parça. Onları yalnızca `main.cpp` ve diğer modüller çağırır.
 
 ```
                        +-----------------+
@@ -22,6 +22,8 @@ Birbirini çağırmayan beş parça. Onları yalnızca `main.cpp` ve diğer mod�
  network, webtransport +-----------------+
  http, link,           | places          | Places: take(ip) -> Place --> limits::source_of
  webtransport          +-----------------+
+ loops, rooms -------> | allowance       | Allowance: left(key, a_second, waited), spend(key, micros)
+                       +-----------------+
  storage, cache -----> | disk            | thread_loop(), wait_for<T>() --> Tsunagi Loop + Kura
                        +-----------------+
 ```
@@ -65,6 +67,14 @@ accept: place = places.take(ip)        source_of(ip): IPv4 olduğu gibi, IPv6'n�
 bağlantı gider -> ~Place -> of[address]--, taken--
 ```
 
+Pay (allowance):
+
+```
+adımın sırası -> left(oyun, saniyede mikrosaniye)?   taken -= geçen zaman * a_second (0 ile 3 saniyelik pay arası)
+              taken >= a_second (bir süredir sıra almamış adım için 2 * a_second) -> hayır: bu adım atlanır
+              değilse adım thread'de çalışır -> spend(oyun, thread'in tutulduğu süre)
+```
+
 Disk beklemesi:
 
 ```
@@ -88,7 +98,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 
 ## 3. Durum ve nerede yaşar
 
-- Bellek: `Config` nesnesi (`main.cpp`'de yapılır, sonra referansla paylaşılır), `ThreadPool` kuyrukları (`lanes_`, `groups_`, `turns_`, `queued_`), her `Places`'in sayaçları (yerleriyle paylaşılır), `thread_loop` çağıran her thread için bir `thread_local tsunagi::Loop`, watchdog'un `answered` bayrağı ve başlangıç zamanı (`run` içindeki yerel değişkenler).
+- Bellek: `Config` nesnesi (`main.cpp`'de yapılır, sonra referansla paylaşılır), `ThreadPool` kuyrukları (`lanes_`, `groups_`, `turns_`, `queued_`), her `Places`'in sayaçları (yerleriyle paylaşılır), her `Allowance`'ın hesapları, `thread_loop` çağıran her thread için bir `thread_local tsunagi::Loop`, watchdog'un `answered` bayrağı ve başlangıç zamanı (`run` içindeki yerel değişkenler).
 - Process ortamı: `load_env_file` buraya `setenv` ile yazar.
 - Dosyalar: `load_env_file` bir `.env` dosyası okur. Birçok `Config` alanı yoldur (`releases_path`, `release_state_path`, `release_keys_path`, `update_path`, `os_updates_path`, `members_path`, `storage_path`, `cache_path`); core yalnızca string'i tutar, hiçbirini açmaz.
 - Veritabanı: yok. `Config` yalnızca `database_url` string'ini taşır.
@@ -98,6 +108,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 
 - `ThreadPool`: tek bir `std::mutex mutex_`, `lanes_`, `groups_`, `turns_` ve `queued_`'u korur. `std::condition_variable_any ready_` işçileri uyandırır ve `std::stop_token` anlar. İşler kilitsiz çalışır, yani bir iş aynı havuza `submit` çağırabilir. İşçiler `std::jthread`'dir, en son tanımlıdır ki ilk yok edilsin.
 - `Places`: iki sayacı için bir mutex; `take`'te ve bir yer giderken bir anlığına alınır. HTTP sunucusunun worker'ları tek bir `Places` paylaşır.
+- `Allowance`: hesapları için bir mutex; adımdan önce ve sonra bir anlığına alınır. Bir anahtarın yan yana çalışan adımları, diğerleri sayılmadan önce sormuştur.
 - `thread_loop`: kilit yok, thread başına bir döngü. Bir döngü yalnızca kendi thread'inde kullanılmalı.
 - `watchdog::run`: kendi thread'inde çalışır. Yerel bir mutex'i yalnızca condition variable beklemesi için tutar. `Config`'i salt okunur kullanır.
 - `load_env_file` `setenv` kullanır; ortamı okuyan başka thread'lerin yanında güvenli değildir. Thread'ler başlamadan önce çağır (`main.cpp` böyle yapar).
@@ -133,6 +144,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 
 ## 8. Nasıl test edilir
 
+- `backend/tests/shares_test.cpp`: `a_second_of_threads` (saniyesini alan geri ödenene kadar bekler, çok yavaş tek bir adım en çok üç saniyeye mal olur, unutulan anahtar baştan başlar).
 - `backend/tests/thread_pool_test.cpp`: `lanes_take_turns` (bir şeridin seli diğerlerinin önüne geçmez: sıra `flood 1, quiet, other, flood 2, flood 3`) `lane_limit` (bir şerit payında durur, diğer şeritler yine girer, şeritsiz işler kuyruk dolana kadar girer), `group_limits` (bir grubun on şeridi dört thread'in ikisini alır ve kuyruktaki payı dolar; başka bir grup yine hemen çalışır) ve `lane_threads` (bir şerit dört thread'in ikisini alır, grubunun başka bir şeridi yine çalışır). `ANSEKAI_CHECK` kullanan düz `main()`. `ansekai_add_test(thread_pool_test thread_pool_test.cpp)` ile kayıtlı.
 - `backend/tests/e2e/alerts.py` `test_watchdog`: sahte bir `NOTIFY_SOCKET` ve `WATCHDOG_USEC=3000000`; iki `WATCHDOG=1` datagramı bekler.
 - `backend/tests/e2e/faults.py`: veritabanı uzak kalan bir başlangıç, `WATCHDOG_USEC` ayarlı; 20 sn'den kısa sürede "startup failed" ile çıkmalı, watchdog'a takılıp asılmamalı.

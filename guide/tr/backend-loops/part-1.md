@@ -22,8 +22,8 @@ Aşağıda kullanılan terimler. **main** = ana sunucu. **node** = ek bölgesel 
                                     timer thread  Host::schedule()   (one jthread, a time-sorted queue)
                                                         | when a tick is due
                                                         v
-                                    ThreadPool (4 threads)  Host::work()
-                                                        |
+                                    ThreadPool (4 threads, 2 for one game)  Host::work_in_turn() -> Host::work()
+                                                        |  (the game has time left on the threads, or the tick is skipped)
                        first time: build LoopMachine, run phase "start"
                        later:      budget ok? -> phase "tick"   ;   stopping? -> phase "stop"
                                                         v
@@ -32,7 +32,7 @@ Aşağıda kullanılan terimler. **main** = ana sunucu. **node** = ek bölgesel 
                      commit if Done, else roll back; meter usage; collect logs; count strikes)
 ```
 
-Bir tick'in sırası: zamanlayıcı (timer) `queue_` içindeki en erken girdiyi alır, instance'ı `busy` olarak işaretler, `work()` işini pool'a gönderir ve instance'ı bir sonraki zaman için (`due + period`) kuyruğa geri koyar. Instance bir önceki tick'ten hâlâ `busy` ise tick atlanır ve sayılır. `work()` içinde ilk çağrı Luau makinesini kurar ve "start" fazını çalıştırır. Bundan sonra her çağrı "tick" fazını çalıştırır; ancak oyunun bütçesi o saniye için bitmişse (atlanır) ya da instance duruyorsa ("stop" fazını çalıştırır, sonra biter) bu geçerli olmaz.
+Bir tick'in sırası: zamanlayıcı (timer) `queue_` içindeki en erken girdiyi alır, instance'ı `busy` olarak işaretler, `work_in_turn()` işini oyununun şeridinde pool'a gönderir ve instance'ı bir sonraki zaman için (`due + period`) kuyruğa geri koyar. Instance bir önceki tick'ten hâlâ `busy` ise tick atlanır ve sayılır. `work()` içinde ilk çağrı Luau makinesini kurar ve "start" fazını çalıştırır. Bundan sonra her çağrı "tick" fazını çalıştırır; ancak oyunun bütçesi o saniye için bitmişse (atlanır) ya da instance duruyorsa ("stop" fazını çalıştırır, sonra biter) bu geçerli olmaz.
 
 `main.cpp` içindeki periyodik görevin her turunda ("memory" ve "loop logs" adımları) `meter_memory()` ve `flush_logs()` çağrılır. Başlangıçta `main.cpp` `resume()` çağırır; kapanış yollarında ise diğer modüller `stop_game`, `stop_games_of` ve `apply_plan` çağırır.
 
@@ -78,7 +78,7 @@ Bekleyen log satırlarını yazar. `main.cpp` içinden iki kez çağrılır: per
 Dosya include ve `using` satırlarıyla başlar, ardından sabitler gelir, sonra anonim bir namespace (her şey özel), sonra `ansekai::loops::...` olarak tanımlanan genel fonksiyonlar.
 
 #### Sabitler (global, anonim namespace'ten önce)
-Aşağıdaki "Ayarlar, sabitler ve limitler" tablosuna bakın. İsimler: `kMaxSourceSize`, `kMaxNameSize`, `kMaxLoopsInGame`, `kKeptVersions`, `kMaxTickRate`, `kMaxStrikes`, `kThreads`, `kQueue`, `kMaxWaitingLogs`, `kLogsInSecond`, `kMaxTickBudget`, `kStartBudget`, `kBudgetWindow`, `kStopCheck`, `kStartedMessage`, `kMaxCachedCode`.
+Aşağıdaki "Ayarlar, sabitler ve limitler" tablosuna bakın. İsimler: `kMaxSourceSize`, `kMaxNameSize`, `kMaxLoopsInGame`, `kKeptVersions`, `kMaxTickRate`, `kMaxStrikes`, `kThreads`, `kQueue`, `kQueueOfGame`, `kThreadsOfGame`, `kLeastHeld`, `kMostHeld`, `kQuietTurn`, `kMaxWaitingLogs`, `kLogsInSecond`, `kMaxTickBudget`, `kStartBudget`, `kBudgetWindow`, `kStopCheck`, `kStartedMessage`.
 
 #### `struct Instance`
 Çalışan bir loop. Alanlar:
@@ -109,7 +109,7 @@ Bir log satırı: oyun id'si, loop adı, başarısızlık bayrağı, mesaj.
 Fonksiyon-yerel static `Host`. İlk çağrı onu oluşturur (ve zamanlayıcı thread'ini ve pool'u başlatır). Her genel fonksiyon tarafından kullanılır.
 
 #### `Host::Host()`
-Pool'u `kThreads` thread ve `kQueue` kuyruk boyutuyla kurar, sonra `schedule` çalıştıran zamanlayıcı thread'ini başlatır.
+Pool'u `kThreads` thread ve `kQueue` kuyruk boyutuyla kurar; bir oyunun loop'ları `kQueueOfGame` bekleyen adımlık bir şerittir ve aynı anda `kThreadsOfGame` thread alır. Sonra `schedule` çalıştıran zamanlayıcı thread'ini başlatır.
 
 #### `Host::start(shared_ptr<Instance>)`
 Bir loop'u `running_` içine koyar ve ilk tick'ini hemen zamanlar. Aynı id'li bir loop zaten çalışıyorsa (yeni bir sürüm yayımlandı), eski instance'ın `stopping = true` olur ve "stop" fazını çalıştırması ("veda etmesi") için hemen kuyruğa alınır, yenisi `running_` içinde onun yerini alır. Zamanlayıcıyı uyandırır. `launch` tarafından çağrılır.
@@ -142,7 +142,7 @@ Belleği ücretlendirir: `memory_bytes * elapsed_ms / 1000` (bayt-saniye) değer
 Başarısız bir yazmadan sonra satırları `logs_` sonuna geri ekler. Bu arada gelmiş satırların arkasına geçerler ve `kMaxWaitingLogs` altına sığmayan satırlar atılır.
 
 #### `Host::schedule(std::stop_token)`
-Zamanlayıcı thread'inin döngüsü. `mutex_` altında: kuyruk boşsa bir girdi bekler; ilk girdi gelecekteyse o zamana kadar (ya da daha erken bir girdi gelene kadar) bekler. Biri vadesi geldiğinde silinir; `finished` olan instance'lar bırakılır. Aksi halde `busy.exchange(true)`: zaten busy ise tick `skipped` içinde sayılır; değilse pool'a bir `work(instance)` işi gönderilir; pool reddederse (kuyruk dolu) `busy` sıfırlanır ve `skipped` sayılır. Sonra bir sonraki vade zamanı `due + period` olarak hesaplanır (period = 1 / rate saniye), böylece hız zaman içinde doğru kalır. Sunucu geride kaldıysa (sonraki zaman zaten geçmişse) şimdiden başlar: kaçırılan tick'ler bilerek kaybedilir. `stopping` olan bir instance `kStopCheck` (5 ms) sonra yeniden kuyruğa alınır; böylece son tick'i hâlâ çalışırken boşuna dönmeden kısa sürede geri gelir.
+Zamanlayıcı thread'inin döngüsü. `mutex_` altında: kuyruk boşsa bir girdi bekler; ilk girdi gelecekteyse o zamana kadar (ya da daha erken bir girdi gelene kadar) bekler. Biri vadesi geldiğinde silinir; `finished` olan instance'lar bırakılır. Aksi halde `busy.exchange(true)`: zaten busy ise tick `skipped` içinde sayılır; değilse pool'a, oyunun şeridinde bir `work_in_turn(instance)` işi gönderilir; pool reddederse (kuyruk dolu) `busy` sıfırlanır ve `skipped` sayılır. Sonra bir sonraki vade zamanı `due + period` olarak hesaplanır (period = 1 / rate saniye), böylece hız zaman içinde doğru kalır. Sunucu geride kaldıysa (sonraki zaman zaten geçmişse) şimdiden başlar: kaçırılan tick'ler bilerek kaybedilir. `stopping` olan bir instance `kStopCheck` (5 ms) sonra yeniden kuyruğa alınır; böylece son tick'i hâlâ çalışırken boşuna dönmeden kısa sürede geri gelir.
 
 #### `Host::has_budget(const Instance&)`
 Oyunun CPU bütçesini kontrol eder. `budget_mutex_` alır, oyunun `Budget` değerini getirir. Tam bir saniye geçtiyse pencereyi kaydırır: biten pencere `last_*` olur (ama yalnızca iki saniyeden az geçtiyse, değilse sıfırlar: sessiz bir saniye), sayaçlar sıfırlanır. `micros < budget_ms * 1000` döndürür.
@@ -159,23 +159,27 @@ Bir hatadan sonra son durdurma. "stopped: reason" satırını başarısız olara
 #### `Host::step(instance, phase, seconds)`
 Kodun bir fazını ("start", "tick" ya da "stop") çalıştırır. Adımlar:
 1. Bir `Tick` doldurulur: faz, saniye, sayı (şimdiye kadarki tick'ler), hız. Zaman bütçesi "tick" için yarım periyottur (`0.5 / rate`) ve `kMaxTickBudget` (50 ms) ile sınırlanır; diğer fazlar için `kStartBudget` (100 ms).
-2. `tick.before_data`, kod veriye ilk eriştiğinde makinenin çağırdığı bir callback'tir. Bir veritabanı `Transaction` ve bir `realtime::HeldChanges` (commit'e kadar tutulan realtime mesajları) açar. Veriye hiç dokunmayan bir loop transaction için ödeme yapmaz.
+2. `tick.before_data`, kod veriye ilk eriştiğinde makinenin çağırdığı bir callback'tir. Thread'in bağlantısını alır ve `plugins::step_limits(phase)` ile bir veritabanı `Transaction` (bir ifade, bir satırı beklemesi dahil en çok bir saniye, bir kez gelen "stop" içinde dört saniye sürer) ve bir `realtime::HeldChanges` (commit'e kadar tutulan realtime mesajları) açar. Veriye hiç dokunmayan bir loop transaction için ödeme yapmaz.
 3. `machine->step(tick)` Luau kodunu çalıştırır.
-4. Sonuç `Done` ise ve bir transaction varsa: commit edilir, sonra tutulan realtime değişiklikleri bırakılır. Commit `DatabaseError` fırlatırsa sonuç `Crashed` olur ("the database refused the changes"). Başka her durumda: transaction ve tutulan değişiklikler bırakılır, bu da geri alır (rollback) ve atar. Sıra önemlidir: bağlantıyı başka bir şey kullanmadan önce sıfırlanırlar.
+4. Sonuç `Done` ise ve bir transaction varsa: commit edilir, sonra tutulan realtime değişiklikleri bırakılır. Commit `DatabaseError` fırlatırsa sonuç `Crashed` olur ("the database refused the changes"), veritabanı yavaş ya da uzaktaysa `waited_for_data` ile. Başka her durumda: transaction ve tutulan değişiklikler bırakılır, bu da geri alır (rollback) ve atar. Sıra önemlidir: bağlantıyı başka bir şey kullanmadan önce sıfırlanırlar.
 5. `crashed` = sonuç `Done` de `Failed` de değilse (`Failed`, betiğin temiz bir `fail` çağrısıdır, çökme değil).
 6. Bütçe harcanır, `usage::meter().add_tick(...)` çağrılır ve tick'ler için `metrics::tick(...)` çağrılır (zaman aşımına uğradıysa ya da bütçeyi aştıysa yavaş olarak işaretlenir).
 7. Bellek saklanır; tick'ler için `ticks` ve `micros` artırılır.
 8. Log hız sınırı: bir saniyelik pencere sıfırlanır; betik log satırları ve `fail: code` satırı yalnızca `log_lines < kLogsInSecond` iken geçer.
-9. Çökme yoksa: `strikes = 0`, döner. Çökme varsa: `errors++`, hata (başarısız olarak) loglanır ve sonuç `OutOfMemory` ise ya da `strikes` `kMaxStrikes` (5) değerine ulaşırsa `give_up` çağrılır.
+9. Çökme yoksa: `strikes = 0`, döner. Çökme varsa: `errors++`, hata (başarısız olarak) loglanır. Veritabanı yavaş ya da uzakta olduğu için, ya da veriyi başka bir çalıştırma tuttuğu için kaybolan bir adım (`waited_for_data`) burada biter: bu kodun hatası değildir, strike sayılmaz. Değilse sonuç `OutOfMemory` ise ya da `strikes` `kMaxStrikes` (5) değerine ulaşırsa `give_up` çağrılır.
+
+#### `Host::work_in_turn(instance)`
+Pool'un işi. Oyunun thread'lerde hâlâ zamanı olup olmadığını `held_`'e (bir `core::Allowance`) sorar: planın bir saniyelik kod süresinin (`budget_ms`) on katı, `kLeastHeld` (yarım saniye) ile `kMostHeld` (iki, bütün thread'leri) arasında. `kQuietTurn` boyunca sıra almamış bir loop'un (`last_turn`) çizgisi iki katıdır, böylece yoğun olanların yanında sıra alır. Veritabanı beklemeleri burada sayılır, bir thread'i çalışmak kadar tutarlar; `has_budget` yalnızca kodu sayar. Zaman kalmadıysa tick atlanır (`skipped++`). Başlayan ya da duran bir loop her zaman sırasını alır. Sonra `work` çalıştırır ve thread'in ne kadar tutulduğunu `held_`'e söyler.
 
 #### `Host::work(instance)`
-Pool thread'indeki iş. `usage::cpu::Scope` oluşturur (bu thread'in CPU süresini oyun için sayar). Bir try bloğunda:
+Pool thread'inde bir adım. `usage::cpu::Scope` oluşturur (bu thread'in CPU süresini oyun için sayar). Bir try bloğunda:
 - İlk seferde (`!started`): oyunun `plugins` erişimini `players::find_access_by_id` ile yükler (yoksa sessizce biter), `LoopMachine(access, name, bytecode)` kurar; `machine->error()` ayarlıysa `give_up` çağrılır ve döner. Değilse belleği kaydeder, `metered_at` ayarlar, "started" loglar, veritabanında `last_error` temizler, `step(..., "start", 0)` çalıştırır.
 - `finished` ise ya da makine yoksa: `busy` temizlenir, döner.
 - `stopping` ise: "stop" çalıştırılır, son bellek ücretlendirmesi yapılır, makine yok edilir, `finished` ayarlanır, "stopped" loglanır.
 - Aksi halde bütçe yoksa: `skipped++`.
 - Aksi halde `last_tick` üzerinden `seconds` hesaplanır, `step(..., "tick", seconds)` çalıştırılır.
-- Herhangi bir `std::exception`: `give_up`. Sonunda `busy = false`.
+- Yavaş ya da uzakta olan bir veritabanının `DatabaseError`'ı: `std::cerr`'e bir satır, loop devam eder. Henüz makinesi olmayan `started` sayılmaz, sonraki tick'inde yeniden dener.
+- Başka herhangi bir `std::exception`: `give_up`. Sonunda `busy = false`.
 Uç durum: hiç başlamamış bir stopping instance, durmadan önce yine de start fazını çalıştırır (çünkü `started` false'tur).
 
 #### `is_uuid(string_view)`
@@ -191,7 +195,7 @@ Sahibin planını tek bir join ile (`games` ile `users`) okur ve `auth::Plan` d�
 `rate` değerini 1 .. min(planın en yüksek tick hızı, `kMaxTickRate`) aralığına sıkıştırır (clamp).
 
 #### `compile_version(Database&, loop_id, version)`
-Kaydedilmiş bir sürüm için derlenmiş bytecode döndürür. Static bir mutex ve (loop id, sürüm) anahtarlı static bir cache kullanır. Cache'te yoksa `loop_versions.source` okunur, `plugins::compile` ile derlenir; satır yoksa ya da derleme başarısızsa `nullptr` döner. Cache `kMaxCachedCode` değerine ulaşınca tamamen temizlenir. Sürümler yazıldıktan sonra asla değişmez, cache'lemenin güvenli olmasının nedeni budur.
+Yayımlanmış bir sürümün bytecode'unu `plugins::compiled` üzerinden, `loop <id> <sürüm>` anahtarıyla döndürür: bütün sunucunun paylaştığı cache'ten ya da `loop_versions.source` derlenerek. Satır yoksa ya da derleme başarısızsa `nullptr` döner. Sürümler yazıldıktan sonra asla değişmez, cache'lemenin güvenli olmasının nedeni budur.
 
 #### `launch(Database&, loop_id)`
 Bir loop'u veritabanı satırından başlatır: oyunu, adı, `live_version` ve `tick_rate` değerlerini okur (yalnızca `live_version IS NOT NULL` ise), bytecode'u alır, hızı plana göre sıkıştırılmış ve `budget_ms` plandan gelen bir `Instance` kurar, `host().start` çağırır. Satır yoksa, canlı sürüm yoksa ya da derleme başarısızsa false döner. Çağıranlar: `put_live`, `panel_start`, `resume`.
@@ -292,6 +296,10 @@ Bekleyen satırları alır ve `logs::write(database, "loop", lines)` çağırır
 | `kMaxStrikes` | 5 | Loop durdurulmadan önce art arda çökmeler |
 | `kThreads` | 4 | Loop'lar için pool thread'leri (API'den ayrı) |
 | `kQueue` | 1024 | Pool kuyruk boyutu |
+| `kQueueOfGame` | 128 | Bir oyunun orada bekleyen adımları |
+| `kThreadsOfGame` | 2 | Bir oyunun loop'larının aynı anda aldığı thread |
+| `kQuietTurn` | 1 sn | Bu kadar sıra almayan bir loop'un çizgisi iki katıdır |
+| `kLeastHeld` / `kMostHeld` | 0,5 sn / 2 sn | Bir oyunun loop'larının bir saniyede tuttuğu thread süresi, beklemeler dahil; arada planın kod süresinin on katı |
 | `kMaxWaitingLogs` | 2000 | Flush bekleyen log satırları |
 | `kLogsInSecond` | 20 | Loop başına saniyede log satırı |
 | `kMaxTickBudget` | 50 ms | Tek bir tick süresinin üst sınırı |
@@ -299,18 +307,17 @@ Bekleyen satırları alır ve `logs::write(database, "loop", lines)` çağırır
 | `kBudgetWindow` | 1 s | Oyun başına bütçenin penceresi |
 | `kStopCheck` | 5 ms | Duran bir loop'un yeniden kontrol gecikmesi |
 | `kStartedMessage` | "started" | İlk log satırı |
-| `kMaxCachedCode` | 4096 | Cache'teki derlenmiş sürümler |
 | plan: `max_loops`, `max_tick_rate`, `loop_budget_ms` | `auth::Plan` içinden | Oyun başına çalışan loop'lar, hız ve saniyedeki ms |
 
 ## Dikkat edilecek tuzaklar
 
 - `busy`, `machine` etrafındaki tek kilittir. `busy` almış bir iş dışında `machine`'e asla dokunmayın. `give_up` onu işin içinde çalışan `step` içinden sıfırlar, bu yüzden izinlidir.
-- Bütçe oyun başınadır, o oyunun tüm loop'ları arasında paylaşılır. Bütçeyi aşan tick'ler ertelenmez, atlanır.
+- Bütçe oyun başınadır, o oyunun tüm loop'ları arasında paylaşılır. Bütçeyi aşan tick'ler ertelenmez, atlanır. Onun yanında oyunun thread'lerde bir zamanı vardır (`held_`), orada veritabanı beklemeleri de sayılır.
 - Kaçırılan tick'ler asla telafi edilmez.
 - `stopping` instance'lar `schedule` içinden yeniden geçer; stop fazı pool üzerinde çalışır, bu yüzden durdurulmuş bir loop, panel çağrısı döndükten biraz sonra "stopped" loglayabilir.
 - `Host::stop` id'yi önce `running_` içinden çıkarır, bu yüzden `stats_of` hemen null bildirir; ama hemen ardından gelen bir `launch`, eskisi stop fazını bitirmeden ikinci bir instance başlatabilir. `Host::start` aynı id durumunu yalnızca eski instance hâlâ `running_` içindeyse ele alır.
 - `publish` kaynaklı derleme ya da kod hataları 400'dür, ama daha sonra bulunan hatalar (start fazı) loop'u `last_error` ayarlı olarak durdurur.
-- Başarısız bir commit çökme sayılır (bir strike).
+- Başarısız bir commit çökme sayılır (bir strike). Adımın limitlerini aşan bir ifade adımı kaybettirir ama strike değildir.
 - 2000'den fazla log beklerse sessizce kaybolur, loop başına saniyede 20 satırı aşanlar atılır.
 - `panel_create` ve `panel_save` derlemez; yalnızca `publish` ve `test` derler.
 - `compile_version` (loop, sürüm) ile cache'ler; mevcut bir sürüm satırını asla değiştirmeyin.

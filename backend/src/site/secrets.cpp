@@ -226,7 +226,7 @@ void ansekai::site::secrets::seal_stored(db::Database &database)
     {
         for (const auto &row : database.query(std::format("SELECT id::text, {0} FROM users WHERE {0} IS NOT NULL AND {0} NOT LIKE 'enc1:%'", column)))
         {
-            database.query(std::format("UPDATE users SET {} = $1 WHERE id::text = $2", column), {seal(*row[1]), *row[0]});
+            database.query(std::format("UPDATE users SET {} = $1 WHERE id = $2", column), {seal(*row[1]), *row[0]});
         }
     }
 

@@ -104,7 +104,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(box2d)
 
 # Box2D keeps every world of the process in one array, 128 by default would be every loop of a busy server
-target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=1024)
+target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=4096)
 
 add_library(ansekai_core STATIC ${ANSEKAI_SOURCES})
 

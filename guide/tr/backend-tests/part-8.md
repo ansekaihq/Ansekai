@@ -1,12 +1,12 @@
-# backend-tests — bölüm 8: http, limits, link, realtime, rooms, thread pool ve tokens testleri
+# backend-tests — bölüm 8: http, limits, link, realtime, rooms, shares, thread pool ve tokens testleri
 
 ## Bu bölüm ne işe yarar
 
-Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan yedisini anlatır: `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
+Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan sekizini anlatır: `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
 
 Her dosya kendi `main()` fonksiyonu olan ayrı bir programdır. Test çatısı (framework) yoktur (GoogleTest da yok, Catch de). Her dosya aynı `ANSEKAI_CHECK(condition)` makrosunu tanımlar. Koşul yanlışsa stderr'e `file:line: check failed: <koşulun metni>` yazar ve `std::abort()` çağırır. `assert` kullanmaz; bu yüzden release derlemelerinde de çalışır (orada `assert` kapalıdır). Test fonksiyonları isimsiz bir namespace (anonymous namespace) içindedir ve `main()` onları tek tek çağırır. Sıfır olmayan çıkış (abort) testin başarısız olduğu anlamına gelir.
 
-Dosyalar `Ansekai/backend/tests/CMakeLists.txt` içinde `ansekai_add_test(name source)` yardımcı fonksiyonuyla kaydedilir. Bu fonksiyon `ansekai_core` (sunucu kodunu içeren kütüphane) ile bağlanmış bir çalıştırılabilir dosya üretir, `-Wall -Wextra` ile derler ve `add_test` ile kaydeder; böylece `ctest` onu çalıştırır. Yedi testin hiçbiri veritabanı veya ağ gerektirmez. (Aynı CMake dosyasındaki `e2e` testi farklıdır: yerel bir PostgreSQL ister. Bu bölümde değildir.)
+Dosyalar `Ansekai/backend/tests/CMakeLists.txt` içinde `ansekai_add_test(name source)` yardımcı fonksiyonuyla kaydedilir. Bu fonksiyon `ansekai_core` (sunucu kodunu içeren kütüphane) ile bağlanmış bir çalıştırılabilir dosya üretir, `-Wall -Wextra` ile derler ve `add_test` ile kaydeder; böylece `ctest` onu çalıştırır. Sekiz testin hiçbiri veritabanı veya ağ gerektirmez. (Aynı CMake dosyasındaki `e2e` testi farklıdır: yerel bir PostgreSQL ister. Bu bölümde değildir.)
 
 Burada kullanılan kelimeler. **Tsunagi**, sunucunun altındaki io_uring ağ motorudur. **Room** (oda), oyuncuların durumu paylaştığı canlı bir maçtır. **Plugin** (eklenti), sunucuda çalışan bir Luau betiğidir. **Replica**, bir odanın oyunculara gönderilen durum kopyasıdır. **Lane** (şerit), thread pool içindeki adlandırılmış bir kuyruktur (genelde oyun veya hesap başına bir şerit). **Hub**, gerçek zamanlı olaylar için bellekte çalışan yayınla/abone ol (publish/subscribe) santralidir. **Token**, oyuncunun kim olduğunu kanıtlamak için gösterdiği imzalı bir metindir.
 
@@ -19,11 +19,12 @@ ctest
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
   |-- realtime_test     -> path rules, WebSocket frames, Hub
   |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
+  |-- shares_test       -> time of a game on the threads, the cache of compiled code, ids
   |-- thread_pool_test  -> fair lanes, limits of a lane and of a group
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `http_test` `ok`, `rooms_test` `rooms tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `http_test` `ok`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
 
 ## Dosyalar
 
@@ -212,6 +213,31 @@ Merkezi `a` olan `Kind::Sphere` türünde bir `Shape` döndüren özel yardımc�
 #### `main()`
 Dört testi çalıştırır ve `rooms tests passed` yazar.
 
+### `Ansekai/backend/tests/shares_test.cpp` — bir oyunun sunucudan aldığı
+
+`ansekai/core/allowance.hpp`, `ansekai/plugins/code_cache.hpp`, bir plugin'in sunabileceği adlar (`ansekai/plugins/vm.hpp`) ve `db::id`'yi test eder.
+
+#### Using declarations ve `ANSEKAI_CHECK`
+`Allowance` ve `CodeCache` adlarını alır.
+
+#### `a_second_of_threads()`
+Saniyede 1000 mikrosaniyelik bir `Allowance` ve iki anahtar. `busy` 1500 harcar: şimdi ve 400 ms sonra zamanı yoktur, 600 ms sonra vardır; `quiet` bundan etkilenmez. `busy`'nin `waited` bir adımı 1500'de yine sıra alır, 2000'de almaz. Tam bir saniyelik adım (1.000.000 mikrosaniye) en çok üç saniyede geri ödenir; 1,9 saniye daha geçince hâlâ bekler, 2,1'de devam eder. Üç dakika sonra anahtar unutulur ve hiçbir şey almamış gibi başlar. Zamanlar dışarıdan verilir, hiçbir saat beklenmez.
+
+#### `code_by_its_bytes()`
+9000 baytlık bir `CodeCache` ve 3000'lik kayıtlar. Üçüncüsü, en uzun bekleyen kaydı götürür (`two`, çünkü `one` yeniden istenmiştir) ve bir çalıştırmanın hâlâ tuttuğu kod bütün kalır. Önbelleğin tamamından büyük kod saklanmaz ve hiçbir şeyi çıkarmaz. Aynı anahtar iki kez verilince bir kez sayılır.
+
+#### `compiled_once()`
+`plugins::compiled` kaynağı bir kez ister, sonra aynı işaretçiyi verir. Kaynak yoksa ya da derlenmiyorsa `nullptr` verir.
+
+#### `names_of_a_plugin()`
+Bir döngüde rpc kaydeden kodu derler ve üst kısmını `inspect` ile çalıştırır: 256 olur, 257 ve 60000 "at most 256 rpcs" ile biter. Sonra `run`, 300 rpc'den birini çağırır: fazlasıyla yayımlanmış bir sürüm çalışmaya devam eder.
+
+#### `ids()`
+`db::id` bir kimliği olduğu gibi, büyük harflisini küçük harflerle geri verir. Kimlik olmayan metinler (boş, bir kelime, yanlış bir rakam, yanlış bir tire, bir karakter fazlası) yalnızca sıfırlardan oluşan kimlik olur.
+
+#### `main()`
+Beşini çalıştırır ve `shares tests passed` yazar.
+
 ### `Ansekai/backend/tests/thread_pool_test.cpp` — şeritli adil thread pool
 
 `ansekai/core/thread_pool.hpp` dosyasını test eder. Yapıcılar: `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)` ve `PoolLimits` alan bir tane. `submit(lane, job)` bool döndürür (false = kuyruk, şerit ya da grup dolu); şeritsiz `submit(job)` da vardır. Şerit bir addır (bir oyun gibi); pool işleri şerit şerit sırayla çalıştırır, böylece gürültücü bir şerit diğerlerini aç bırakamaz.
@@ -275,6 +301,8 @@ Beş testi çalıştırır.
 | hub thread testi | 4 thread x 2000 tur | en az 8000 olay duyulmalıdır |
 | `kState` | 0x93 | bir durum paketinin ilk baytı (`replica.hpp`) |
 | `History(4)` | 4 kare | vuruş kontrolü testinde tutulan kareler |
+| `Allowance` | saniyede 1000 us | `a_second_of_threads` içinde bir anahtarın zamanı |
+| `CodeCache(9000)` | 9000 bayt | `code_by_its_bytes`'ın önbelleği |
 | `ThreadPool(1, 16)`, `ThreadPool(1, 8, 2)` | thread, kuyruk sınırı, şerit sınırı | testlerde kullanılan pool boyutları |
 | `ThreadPool(4, {32, 4, 8, 2})` | thread, kuyruk, şerit, grup, çalışan | `group_limits`'in pool'u |
 | `ThreadPool(4, {32, 8, 16, 0, 2})` | aynısı, sonra `lane_running` | `lane_threads`'in pool'u |

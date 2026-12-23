@@ -116,6 +116,9 @@ Kontrol grupları:
 4. Tek bir plugin'de 70 job: yayımlama "at most 64 jobs" ile 400'dür (aksi hâlde her job her dakika çalıştırma kuyruğunda bir yer alır ve diğer oyunların hook'larını aç bırakır).
 5. `numbers`: 1e-300 zamanlı `moveTo` reddedilir ("between 1/240 and 3600"); NaN ya da 1e300 sürümlü `ansekai.realtime.set` reddedilir ("a version is a whole number"); `ansekai.storage.url(id, NaN)` reddedilir ("expiresIn is between").
 
+#### `check_waits(owner)`
+`test_hostile_arguments`'ın sonunda çağrılır. Başkasının tuttuğu bir satırı bekleyen çalıştırma kısa sürede bitmeli, nedenini söylemeli ve veritabanını kullanılabilir bırakmalıdır. `waits.add` (bir oyuncunun `coins` değerini bir `pcall` içinde artırır) ve `waits.nobody` ("nobody"nin verisini okur) içeren bir plugin. Kimlik olmayan metin "no such player" olur ve çalıştırma sorunsuzdur. Sonra `psql` oyuncunun satırını dört saniye tutar: kod hatayı yakalasa da çağrı 2,5 saniyeden kısa sürede 500 yanıtlar. Satır boşalınca sonraki çağrı 200'dür ve oyunun logunda "took too long" içeren bir satır vardır.
+
 #### `test_plugin_settings()`
 Plugin başına modül ayarlarını kanıtlar: bir plugin normalde `plugins` modülünün ayarlarını izler, ama `plugin:<pluginId>` modül anahtarı altında kendi ayarlarını alabilir. İç yardımcılar: `install(name, rpc)` (kendi adını döndüren tek RPC'li public bir plugin), `rpc(name)` (durum, başlıklar, JSON döndürür), `module(name, cookie, **settings)` (POST `/api/game/module`, durum döndürür), `own(plugin, value, cookie)` (`own` ile POST `/api/game/plugins/settings`), `detail(plugin)`.
 

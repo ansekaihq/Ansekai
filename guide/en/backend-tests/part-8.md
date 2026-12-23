@@ -1,12 +1,12 @@
-# backend-tests — part 8: http, limits, link, realtime, rooms, thread pool and tokens tests
+# backend-tests — part 8: http, limits, link, realtime, rooms, shares, thread pool and tokens tests
 
 ## What this part is
 
-Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers seven of them: `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
+Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers eight of them: `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
 
 Every file is its own program with its own `main()`. There is no test framework (no GoogleTest, no Catch). Each file defines the same macro `ANSEKAI_CHECK(condition)`. If the condition is false, it prints `file:line: check failed: <the condition text>` to stderr and calls `std::abort()`. It does not use `assert`, so it also works in release builds (where `assert` is switched off). The test functions sit in an anonymous namespace and `main()` calls them one by one. A non-zero exit (abort) means the test failed.
 
-The files are registered in `Ansekai/backend/tests/CMakeLists.txt` with the helper function `ansekai_add_test(name source)`. It builds an executable linked to `ansekai_core` (the library with the server code), compiles with `-Wall -Wextra`, and registers it with `add_test`, so `ctest` runs it. All seven tests need no database and no network. (The `e2e` test in the same CMake file is different: it needs a local PostgreSQL. It is not in this part.)
+The files are registered in `Ansekai/backend/tests/CMakeLists.txt` with the helper function `ansekai_add_test(name source)`. It builds an executable linked to `ansekai_core` (the library with the server code), compiles with `-Wall -Wextra`, and registers it with `add_test`, so `ctest` runs it. All eight tests need no database and no network. (The `e2e` test in the same CMake file is different: it needs a local PostgreSQL. It is not in this part.)
 
 Words used here. **Tsunagi** is the io_uring network engine under the server. **Room** is a live match where players share state. **Plugin** is a Luau script that runs on the server. **Replica** is the state copy of a room that is sent to players. **Lane** is a named queue inside the thread pool (usually one lane per game or account). **Hub** is the in-memory publish/subscribe switchboard for realtime events. **Token** is a signed string a player shows to prove who they are.
 
@@ -19,11 +19,12 @@ ctest
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
   |-- realtime_test     -> path rules, WebSocket frames, Hub
   |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
+  |-- shares_test       -> time of a game on the threads, the cache of compiled code, ids
   |-- thread_pool_test  -> fair lanes, limits of a lane and of a group
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `http_test` prints `ok`, `rooms_test` prints `rooms tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `http_test` prints `ok`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
 
 ## Files
 
@@ -212,6 +213,31 @@ Private helper that returns a `Shape` of `Kind::Sphere` with a center `a`. The n
 #### `main()`
 Runs the four tests and prints `rooms tests passed`.
 
+### `Ansekai/backend/tests/shares_test.cpp` — what a game takes of the server
+
+Tests `ansekai/core/allowance.hpp`, `ansekai/plugins/code_cache.hpp`, the names a plugin may offer (`ansekai/plugins/vm.hpp`) and `db::id`.
+
+#### Using declarations and `ANSEKAI_CHECK`
+Names `Allowance` and `CodeCache`.
+
+#### `a_second_of_threads()`
+An `Allowance` of 1000 microseconds a second and two keys. `busy` spends 1500: it has nothing left now and after 400 ms, but does after 600 ms, and `quiet` is not touched by it. A step of `busy` that `waited` still gets a turn at 1500, and none at 2000. A step of a whole second (1,000,000 microseconds) is paid back in three seconds at most, so it still waits after 1.9 more and goes on after 2.1. After three minutes the key is forgotten and starts with nothing taken. The times are passed in, no clock is waited for.
+
+#### `code_by_its_bytes()`
+A `CodeCache` of 9000 bytes with entries of 3000. The third one makes the entry go that waited longest (`two`, because `one` was asked for again), and the code a run still holds stays whole. Code bigger than the whole cache isn't kept and pushes nothing out. The same key twice counts once.
+
+#### `compiled_once()`
+`plugins::compiled` asks for the source once, then gives the same pointer. No source, or one that doesn't compile, gives `nullptr`.
+
+#### `names_of_a_plugin()`
+Compiles code that registers rpcs in a loop and runs its top with `inspect`: 256 are fine, 257 and 60000 end with "at most 256 rpcs". Then `run` calls one of 300 rpcs: a version that was published with more still works.
+
+#### `ids()`
+`db::id` gives an id back as it is, and one in capital letters in small ones. Texts that are none (empty, a word, a wrong digit, a wrong dash, one character too many) become the id with only zeros.
+
+#### `main()`
+Runs the five and prints `shares tests passed`.
+
 ### `Ansekai/backend/tests/thread_pool_test.cpp` — fair thread pool with lanes
 
 Tests `ansekai/core/thread_pool.hpp`. Constructors: `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)` and one that takes a `PoolLimits`. `submit(lane, job)` returns bool (false = the queue, the lane or the group is full); `submit(job)` with no lane also exists. A lane is a name (like a game); the pool runs jobs lane by lane in turn so one noisy lane cannot starve the others.
@@ -275,6 +301,8 @@ Runs the five tests.
 | hub thread test | 4 threads x 2000 rounds | at least 8000 events must be heard |
 | `kState` | 0x93 | first byte of a state packet (`replica.hpp`) |
 | `History(4)` | 4 frames | frames kept in the hit-check test |
+| `Allowance` | 1000 us a second | the time of one key in `a_second_of_threads` |
+| `CodeCache(9000)` | 9000 bytes | the cache of `code_by_its_bytes` |
 | `ThreadPool(1, 16)`, `ThreadPool(1, 8, 2)` | threads, queue limit, lane limit | pool sizes used in the tests |
 | `ThreadPool(4, {32, 4, 8, 2})` | threads, queue, lane, group, running | the pool of `group_limits` |
 | `ThreadPool(4, {32, 8, 16, 0, 2})` | the same, then `lane_running` | the pool of `lane_threads` |

@@ -47,7 +47,7 @@ query(sql, values, timeout)
 Transaction iç içe geçmesi:
 
 ```
-derinlik 0: BEGIN ... COMMIT / ROLLBACK
+derinlik 0: BEGIN [; Limits varsa SET LOCAL statement_timeout, lock_timeout] ... COMMIT / ROLLBACK
 derinlik n: SAVEPOINT ansekai_n ... RELEASE SAVEPOINT ansekai_n / ROLLBACK TO SAVEPOINT ansekai_n
 ```
 
@@ -90,6 +90,7 @@ Modül başka dosya yazmaz.
 - İfade hataları PostgreSQL'in SQLSTATE'ini korur; bağlantı kullanılabilir kalır.
 - `unavailable()` (durum `08` ile başlar) sayesinde `http/router.cpp` 503 `database_unavailable` döner, `main.cpp` kapanışta son yazmayı yeniden dener.
 - Zaman aşımı bağlantıyı bırakır; iptal gönderilmez (unclear: bu modülde iptal çağrısı yok), sunucu ifadeyi bitirmiş olabilir.
+- `too_slow()` (`57014` ve `55P03` durumları): bir ifade transaction'ının `Limits` değerlerini aştı. Yalnızca transaction bitmiştir; plugin çalıştırmalarının, loop ve oda adımlarının böyle limitleri vardır (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
 - `Transaction` yıkıcısı geri alır ve `DatabaseError`'ı yutar.
 - Başarısız migration dosyasını geri alır, tekrar fırlatır ve advisory lock bağlantı kapanana kadar kalır.
 
@@ -110,14 +111,15 @@ Modül başka dosya yazmaz.
 
 ## Nasıl test edilir
 
-- `backend/tests` içinde bu modül için ayrı birim test dosyası yok (unclear: grep ile bulunamadı).
+- `backend/tests/shares_test.cpp` içindeki `ids`, `db::id`'yi test eder; modülün geri kalanının birim testi yok. `backend/tests/e2e/server_code.py` içindeki `check_waits` bir satırı dışarıdan tutar ve bir çalıştırmanın `too_slow` ile bittiğini görür.
 - `tests/fuzz/machine.hpp`, olmayan bir soketle `configure()` çağırır; böylece veritabanı çağrıları erişilemeyen veritabanı gibi hata verir.
 - `backend/tests/e2e` içindeki uçtan uca testler gerçek sunucu çalıştırır; o da `wait_for_database` ve `run_migrations` çalıştırır. Test rehberi: [tests rehberi](../../../guide/tr/backend-tests/README.md).
 
 ## Nasıl eklenir / değiştirilir
 
 - **Yeni tablo veya sütun:** sıradaki numarayla `backend/migrations/NNN_ad.sql` ekle (üç hane; adlar yazı olarak sıralanır). Eski dosyayı asla değiştirme. İçine `BEGIN`/`COMMIT` koyma.
-- **Atomik iş:** `Transaction tx(db); db.query(...); tx.commit();`
+- **Atomik iş:** `Transaction tx(db); db.query(...); tx.commit();`, bir oyunun kodunu çalıştırıyorsa `Limits` ile.
+- **Dışarıdan gelen kimlik:** `db::id(text)` ile `WHERE id = $1`; kimlik olmayan bir metin satır bulmaz.
 - **Yeni bir adet limiti:** `Transaction`, oyuna ait bir adla `line_up`, say, ekle, commit. Yavaş iş bundan önce.
 - **Ad zaten alınmış:** `DatabaseError` yakala ve `unique_violation()` kontrol et.
 - **Yeni hata yardımcısı:** `database.hpp`'deki `DatabaseError`'a metod ekle, `database.cpp`'de tanımla, `state_` ile karşılaştır.

@@ -284,17 +284,19 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 | Limit | Değer |
 |---|---|
 | Bellek | çalıştırma başına 8 MiB, loop makinesi başına 16 MiB (Luau ve fizik birlikte) |
-| Kod süresi | 100 ms (sunucu çağrısı bekleme süresi geri eklenir); duvar saati 5 sn; loop adımı 1 sn |
+| Kod süresi | 100 ms (sunucu çağrısı bekleme süresi geri eklenir); duvar saati 5 sn; loop adımı 1 sn, `leave` ya da `stop` 5 sn |
+| Veritabanı | tek ifade bir çalıştırmada 3 sn, bir adımda 1 sn; başka bir çalıştırmanın tuttuğu satır için 1 sn; `leave` ya da `stop` içinde 4 sn, uzak bir odanın yazmaları için 4,5 sn (`run_limits`, `step_limits`, `write_limits`) |
 | Sunucu API çağrıları | çalıştırma başına 100, loop adımı başına 50 |
 | Loglar | 20 satır, her biri 500 bayt |
 | Sonuç / tablo derinliği | 64 KiB / 32 |
-| Kaynak boyutu | 64 KiB; oyun başına 50 plugin; plugin başına 64 job; job aralığı 60 sn ile 30 gün |
+| Kaynak boyutu | 64 KiB; oyun başına 50 plugin; plugin başına 256 rpc ve 64 job; job aralığı 60 sn ile 30 gün |
 | Oda gönderimleri | adım başına 1000 mesaj ve 4 MiB |
-| Havuz | 4 thread, kuyruk 1024, oyun başına 256 |
+| Hook ve job havuzu | 8 thread, kuyruk 8192; bir oyuna 2 thread, 256 bekleyen hook ve 256 bekleyen job |
+| Derlenmiş kod | bütün oyunlar için birlikte 128 MB, en uzun süre kullanılmayan önce gider (`plugins::compiled`) |
 | Fizik | makine başına 4 world, world başına 4096 gövde, adım 0,25 sn'de kesilir, adım başına 1024 temas |
 | Hatalı job | sıradaki turuna kadar yeniden denenmez (`next_run` önce ilerletilir) |
 
-İstemcilere hatalar: `Failed` plugin'in koduyla 422, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, diğerleri ayrıntısız 500 `plugin_error`; ayrıntılar yalnız sahibin loglarına gider. Oyuncu id'leri tam 36 karakterdir ve veritabanında kontrol edilir (`player_argument`). Fizik seçenekleri sonlu ve aralıkta olmalı; metatable'lar kod çalıştıramasın diye ham okuma (`lua_rawgetfield`).
+İstemcilere hatalar: `Failed` plugin'in koduyla 422, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, diğerleri ayrıntısız 500 `plugin_error`; ayrıntılar yalnız sahibin loglarına gider. Oyuncu id'leri veritabanında kontrol edilir (`player_argument`); kimlik olmayan bir metin kimseyi bulmaz (`db::id`). Fizik seçenekleri sonlu ve aralıkta olmalı; metatable'lar kod çalıştıramasın diye ham okuma (`lua_rawgetfield`).
 
 ### Testler
 
@@ -307,8 +309,12 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 | T | Metatable hileleri, global değişimi | salt okunur API, ham okumalar, sandbox'lı globaller |
 | I | Oyunu dışına okuma | veritabanı erişimi yalnız API üzerinden |
 | D | Sonsuz döngü veya bellek bombası | interrupt kancası ve ayırıcı limiti |
-| D | Tek oyunun kuyruk seli | oyun şeridi başına 256; dolunca veya kullanım limitini aşınca atılır |
+| D | Tek oyunun kuyruk seli | bir oyunun 256 bekleyen hook'u ve 256 bekleyen job'u, kendi şeritlerinde; dolunca veya kullanım limitini aşınca atılır |
+| D | Birbirini bekleyen çalıştırmalar herkesin thread'lerini tutar | bir satırı bekleme bir saniye sonra biter ve çalıştırmayı geri alır, süresi dolan çalıştırma yeni çağrı başlatmaz, bir oyuna 8 arka plan thread'inin 2'si |
+| D | Tek oyunun adımları loop ya da oda thread'lerini alır | bir oyunun thread'leri bir saniyede tuttuğu zaman sınırlıdır, beklemeler dahil (`core::Allowance`): loop'lar için planının kod süresinin on katı, odalar için `room_budget_ms`; loop'ların 4 thread'inin 2'si, odaların 8 thread'inin 4'ü; bir saniyedir sıra almayan loop ya da oda, oyununun yoğun olanlarının önüne geçer |
+| D | Çok sayıda yayımlanmış sürüm belleği doldurur | plugin, loop ve odaların kodu için baytları sayan tek önbellek |
 | D | Çok sayıda küçük job | plugin başına 64, en az 60 sn |
+| D | Sonsuz ad kaydeden bir plugin | 256 rpc, yayımlanmadan önce kodun üst kısmı çalışırken sayılır |
 | E | Host'a kaçış | Luau VM, API'de `os.execute`/io yok, `debug` kaldırılmış |
 | E | Yabancı bytecode | yalnız `compile` çıktısı yüklenir |
 
@@ -321,7 +327,7 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 - **Home ve oda sunucusu**: odalar home'dan başka bir üyede çalışabilir. Üyeler yalnız imzalarla birbirine güvenir (bölüm 3). Home, beat sayılarını son beat'ten bu yana geçen süre (artı 10 sn) çarpı bir limitle kısar; loglar en fazla 1000 satır ve 2000 karakter; `home_beat` yalnız açık ve o üyedeki odaları günceller; `home_batch` yalnız oyunun açık odası olan (veya son 10 dakikada kapanmış) üyeleri, `kModules`'taki modülleri, `kReadCalls`'taki okumaları kabul eder. 30 sn beat göndermeyen oda sunucusu kapatılır (`rooms/ARCHITECTURE.md`).
 - **Biletler** tek kullanımlık, 60 sn; **atılan oyuncu** odanın ömrü boyunca atılmış kalır (`kicked` kümesi).
 - **Şablon kodu** canlıya çıkmadan önce bir `Draft` odada derlenir ve deneme çalıştırılır; Luau plugin sandbox'ında zaman bütçeleriyle çalışır (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
-- **Limitler**: odada 1000 oyuncu, sunucuda 10000 uzak oda (home başına 5000), 1024 bekleyen olay, tick başına 256 olay, adım başına 20 ms olay, üst üste `kMaxStrikes` = 5 çökme odayı bitirir, eşleşme 2 dakika sonra vazgeçer.
+- **Limitler**: odada 1000 oyuncu, sunucuda 10000 uzak oda (home başına 5000), 1024 bekleyen olay, tick başına 256 olay, adım başına 20 ms olay, üst üste `kMaxStrikes` = 5 çökme odayı bitirir (veritabanını beklemiş bir adım sayılmaz), bir oyunun odaları bir sunucuda plana göre saniyede 500, 2000 ya da 4000 ms thread zamanını paylaşır (`budget_ms`), durumun anahtarı en çok 200 baytlık UTF-8'dir, eşleşme 2 dakika sonra vazgeçer.
 
 ### Sync ve hile koruması (`rooms/sync.cpp`, `worlds/room_world.cpp`, Jolt)
 

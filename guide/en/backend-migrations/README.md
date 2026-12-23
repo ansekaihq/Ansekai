@@ -50,14 +50,14 @@ All paths are relative to this folder. Every migration has one short entry in a 
 | `139` to `144` | Plan history, trials, prices, Content storage counting, login devices | [part-2, Files](part-2.md#files) |
 | `145` to `149`, `154`, `162` to `164` | Docs and SDK tag updates | [part-2, Files](part-2.md#files) |
 | `165`, `166` | Redirect addresses of OAuth programs, codes of an email, order of mails, used Google tokens | [part-2, Files](part-2.md#files) |
-| `167` to `169` | What purged games left behind, the limits and the life of connections in the docs | [part-2, Files](part-2.md#files) |
+| `167` to `170` | What purged games left behind, the limits, the life of connections and the time of a game on the server in the docs | [part-2, Files](part-2.md#files) |
 | `146`, `150` to `152`, `156`, `157` | Room end flag, worlds, room worlds, kick suspicion, cheat logs, interest radius | [part-2, Files](part-2.md#files) |
 | Constants and limits | Allowed values (tick rates, token days, kick suspicion...) | [part-1](part-1.md#settings-constants-and-limits), [part-2](part-2.md#settings-constants-and-limits) |
 | Traps | What breaks when you edit a written migration | [part-1](part-1.md#things-that-bite), [part-2](part-2.md#things-that-bite) |
 | Recipes | New table, docs change, Scylla table, widen a CHECK | [part-1](part-1.md#how-to-change-it), [part-2](part-2.md#how-to-change-it) |
 | Whole-module design | Flows, locks, failure, tests | [ARCHITECTURE.md](../../../backend/migrations/ARCHITECTURE.md) |
 
-Note: part-1 is titled "001 to 127" and part-2 "128 to 169". The folder `backend/migrations` holds files 001 to 169. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
+Note: part-1 is titled "001 to 127" and part-2 "128 to 170". The folder `backend/migrations` holds files 001 to 170. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
 
 ## Key concepts
 

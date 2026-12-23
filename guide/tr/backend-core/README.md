@@ -4,12 +4,13 @@
 
 ## Bu modül nedir
 
-**Ansekai** bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) konuştuğu tek bir C++ sunucu programı ve oyun yapanlar için bir web paneli. `backend-core`, diğer tüm backend modüllerinin altındaki küçük temel katmandır. Birbirinden bağımsız beş parçası var:
+**Ansekai** bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) konuştuğu tek bir C++ sunucu programı ve oyun yapanlar için bir web paneli. `backend-core`, diğer tüm backend modüllerinin altındaki küçük temel katmandır. Birbirinden bağımsız altı parçası var:
 
 - **Config**: sunucunun bütün ayarlarını tutan tek bir `Config` struct'ı. `load_config` ortam değişkenlerinden doldurur, `load_env_file` önce bir `.env` dosyasını okur.
 - **Disk yardımcısı**: `thread_loop` ve `wait_for`. **Kura** projenin nesne deposudur. **Tsunagi** üzerine kuruludur; Tsunagi io_uring tabanlı ağ/IO motorudur ve bir `Loop` (olay döngüsü) üzerinde callback'lerle çalışır. Sıradan bir thread'in döngüsü yoktur. Bu yardımcı her thread'e bir döngü verir ve Kura'nın cevabı gelene kadar thread'i bekletir.
 - **ThreadPool**: sınırlı kuyruklu, "şeritli" (örneğin adres başına bir şerit) ve şerit "gruplu" (örneğin oyun başına bir grup) işçi thread'ler. Meşgul bir oyun ya da adres diğerlerini aç bırakamaz.
 - **Places**: bir adresin ve bütün adreslerin birlikte kaç bağlantı tutabileceği. Bağlantı bir `Place` (yer) tutar ve giderken geri verir.
+- **Allowance**: her anahtarın (örneğin bir oyunun) paylaşılan thread'lerden bir saniyede ne kadar zaman alabileceği. Fazlasını alan, geri ödenene kadar bekler.
 - **Watchdog**: sunucunun kendi `/api/health` adresini soran ve systemd'ye "yaşıyorum" diyen thread. Sunucu donarsa systemd yeniden başlatır.
 
 ## Nerede durur
@@ -20,6 +21,7 @@
  http, link, loops, rooms, plugins,
  network (peers), webtransport -- ThreadPool ----------------> core
  http, link, webtransport ------ Places ---------------------> core ---> limits (source_of)
+ loops, rooms ------------------ Allowance ------------------> core
  storage, cache ------- thread_loop, wait_for ---------------> core ---> tsunagi + kura
  core/watchdog -- HTTP GET /api/health --> src/site/alerts.cpp (route burada)
  core/watchdog -- NOTIFY_SOCKET datagram --> systemd
@@ -33,16 +35,18 @@ Core yalnızca C++ standart kütüphanesini, libcurl'u (watchdog), Tsunagi'yi ve
 |---|---|---|
 | `include/ansekai/core/config.hpp` | `Config`, `Config::PaddleAccount`, `load_env_file` ve `load_config` bildirimleri | [bölüm 1](part-1.md#ansekaibackendincludeansekaicoreconfighpp--config-structı-ve-iki-yükleyici-bildirimi) |
 | `include/ansekai/core/disk.hpp` | `thread_loop` bildirimi, `wait_for` şablonu | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorediskhpp--thread-başına-tsunagi-döngüsü-ve-kura-çağrıları-için-engelleyen-bekleme) |
+| `include/ansekai/core/allowance.hpp` | `Allowance` sınıfı | [bölüm 1](part-1.md#ansekaibackendincludeansekaicoreallowancehpp--paylaşılan-threadlerin-zamanı) |
 | `include/ansekai/core/places.hpp` | `Places` sınıfı, `Places::Place`, `descriptors_for_connections` bildirimi | [bölüm 1](part-1.md#ansekaibackendincludeansekaicoreplaceshpp--bağlantıların-yerleri) |
 | `include/ansekai/core/thread_pool.hpp` | `Lane`, `PoolLimits`, `ThreadPool` sınıfı | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorethread_poolhpp--threadpool-sınıfının-bildirimi) |
 | `include/ansekai/core/watchdog.hpp` | `watchdog::run` bildirimi | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorewatchdoghpp--systemd-watchdogunun-bildirimi) |
 | `src/core/config.cpp` | `trim`, `env_or`, `load_env_file`, `load_config`, Google URL sabitleri | [bölüm 1](part-1.md#ansekaibackendsrccoreconfigcpp--ortamı-confige-okur) |
 | `src/core/disk.cpp` | `thread_loop` | [bölüm 1](part-1.md#ansekaibackendsrccorediskcpp--thread-başına-döngü) |
+| `src/core/allowance.cpp` | `left`, `spend`, ne kadar borçlanılabildiği | [bölüm 1](part-1.md#ansekaibackendsrccoreallowancecpp--zamanı-geri-ödemek) |
 | `src/core/places.cpp` | `take`, `give_back`, `descriptors_for_connections`, tanımlayıcı sınırları | [bölüm 1](part-1.md#ansekaibackendsrccoreplacescpp--bağlantıları-saymak) |
 | `src/core/thread_pool.cpp` | iki kurucu, yıkıcı, üç `submit`, `next_turn`, `let_go`, `work` | [bölüm 1](part-1.md#ansekaibackendsrccorethread_poolcpp--şeritli-havuz) |
 | `src/core/watchdog.cpp` | `kAskSeconds`, `kStartAtMost`, `ignore`, `answers`, `notify`, `run` | [bölüm 1](part-1.md#ansekaibackendsrccorewatchdogcpp--systemd-watchdogu) |
 
-Testler: `backend/tests/thread_pool_test.cpp` (havuz), `backend/tests/e2e/alerts.py` içindeki `test_watchdog` ve `backend/tests/e2e/faults.py` içindeki watchdog'lu başlangıç senaryosu. Config'in kendi birim testi yok: `config.hpp`'yi yalnızca `backend/tests/auth_test.cpp` include ediyor ve `load_config` çağırmıyor (unclear: neden include ettiği); e2e testleri gerçek sunucuları birçok değişkenle başlatır.
+Testler: `backend/tests/thread_pool_test.cpp` (havuz), `backend/tests/shares_test.cpp` (allowance), `backend/tests/e2e/alerts.py` içindeki `test_watchdog` ve `backend/tests/e2e/faults.py` içindeki watchdog'lu başlangıç senaryosu. Config'in kendi birim testi yok: `config.hpp`'yi yalnızca `backend/tests/auth_test.cpp` include ediyor ve `load_config` çağırmıyor (unclear: neden include ettiği); e2e testleri gerçek sunucuları birçok değişkenle başlatır.
 
 ## Temel kavramlar
 

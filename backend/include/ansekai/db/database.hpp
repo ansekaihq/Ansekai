@@ -26,6 +26,9 @@ namespace ansekai::db
         // Is PostgreSQL away or not answering, rather than the statement wrong
         bool unavailable() const;
 
+        // Did the statement pass the limits of its transaction
+        bool too_slow() const;
+
     private:
         std::string state_;
     };
@@ -68,13 +71,21 @@ namespace ansekai::db
         bool broken_ = false;
     };
 
+    // How long the statements of a transaction may take and wait for a row that someone else holds. PostgreSQL ends one that takes longer and the
+    // transaction with it, the connection stays good. Zero is no limit
+    struct Limits
+    {
+        std::chrono::milliseconds statement{0};
+        std::chrono::milliseconds lock{0};
+    };
+
     // Everything until commit() happens at once, leaving the scope without it undoes the work
     // One inside another only undoes its own part, the outer one decides about the rest
     class Transaction
     {
     public:
-        // Begin
-        explicit Transaction(Database &database);
+        // Begin, one inside another has the limits of the outer one
+        explicit Transaction(Database &database, Limits limits = {});
 
         // Destructor
         ~Transaction();
@@ -90,6 +101,11 @@ namespace ansekai::db
         int depth_;
         bool finished_ = false;
     };
+
+    // The text of an id for a comparison with a column of ids, in small letters like the database writes it: one that is no id becomes the empty id,
+    // which no row has.
+    // An id as it comes from outside would stop the statement, and a column cast to text can't use its index
+    std::string id(std::string_view text);
 
     // Wait in line under a name until this transaction ends: what counts and then adds does it alone, two at once can't both take the last place.
     // It needs an open transaction, the slow work comes before it

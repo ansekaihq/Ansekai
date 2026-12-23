@@ -434,8 +434,8 @@ namespace
 
             settle(nullptr, nullptr, error);
 
-            // A home that refused them will refuse them again, they are dropped; one that didn't answer gets them next time
-            if (answer.error().status != 0)
+            // A home that refused them will refuse them again, they are dropped; one that didn't answer, is busy or has no database now gets them next time
+            if (answer.error().status != 0 && answer.error().status != 503)
             {
                 std::scoped_lock lock(game.mutex);
 

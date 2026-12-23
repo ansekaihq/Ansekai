@@ -10,11 +10,12 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-9 birim programı           e2e çalıştırıcı <----------+
+10 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
  billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
+ shares_test,                |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
@@ -125,7 +126,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sınır değildir. Testlerin neye güvendiği ve neyi kontrol ettiği:
 
 - **Testlerin güvendikleri**: yerel makine, parolasız PostgreSQL kullanıcısı `postgres` (`ADMIN` argümanları), kendi yapılmış bir günlük TLS sertifikası (`tls_context`'te doğrulama kapalı), `ANSEKAI_INSECURE_NETWORK=true` (üyeler arasında her test sunucusu düz HTTP konuşur), sahte frontend sırrı `test-frontend-secret`.
-- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör, yavaş ve sessiz istemciler, bir adresin bağlantıları ve üye portundaki yabancılar (`security.py`), bir link oturumunun neyi tutabildiği (`link_test`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör, yavaş ve sessiz istemciler, bir adresin bağlantıları ve üye portundaki yabancılar (`security.py`), bir link oturumunun neyi tutabildiği (`link_test`), paylaşılan bir sunucuda tek oyunun zamanı ve kodu (`shares_test`, `rooms.test_room_fairness`), birbirini bekleyen çalıştırmalar (`server_code.check_waits`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
 - **Ürün davranışı olmayan, sadece teste özel kestirmeler**: `give_plan` planı doğrudan PostgreSQL'e yazar; sahte Google sadece `code=good` ve `client_secret=test-secret` kabul eder; `FakeSmtp` her maili tutar.
 
 ## 7. Performans sınırları
@@ -140,7 +141,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
@@ -382,7 +383,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/rooms.py`
 
 - `test_rooms`: Bu bölümdeki en büyük test. `Step(rooms, rooms.test_rooms)` ile çağrılır.
-- `test_room_fairness`: Odalarını dolduran bir oyunun başka bir oyunun odalarını durdurmadığını kanıtlar.
+- `test_room_fairness`: Odalarını dolduran ya da odaları bütün zamanını alan bir oyunun başka bir oyunun odalarını durdurmadığını kanıtlar.
 - `test_limit_races`: Oda, şablon, plugin, loop ve deploy anahtarı limitlerinin çok istek aynı anda geldiğinde de tuttuğunu kanıtlar.
 - `test_fps_example`: FPS örneğini `SDKs/web/examples/fps` içinden yükler (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), arena'yı bir oda şablonu olarak yayımlar (tick 32, en fazla 12 oyuncu, `playersOpen`) ve profile'ı bir eklenti olarak yayımlar, Player Data kurallarını ayarlar (`kills`, ...
 - `test_cubes_example`: Godot demo odası Cube Party için aynı fikir (`SDKs/godot/demo/cubes.luau` ve `cubes.kumi.json`): tick 16, en fazla 16, `emptyClose` 60, `playersOpen` olan bir şablon.
@@ -440,6 +441,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_loops`: Loop'ları kanıtlar: `ansekai.start`, `ansekai.tick(ctx, seconds)` ve `ansekai.stop` içeren, sahibi tarafından başlatılan ve sunucu tarafından bir tick hızında (saniyede 1 ile 60, plana göre sınırlı) çalıştırılan Luau betikleri.
 - `test_physics`: Luau içindeki fizik API'sini kanıtlar: `ansekai.physics.world` (Jolt, 3D) ve `ansekai.physics2d.world` (Box2D, 2D).
 - `test_hostile_arguments`: Ücretsiz bir planda bile bir oyunun, host fonksiyonlarına kötü argümanlar vererek sunucuyu çökertemeyeceğini kanıtlar.
+- `check_waits`: `test_hostile_arguments` çağırır. Başkasının tuttuğu bir satırı bekleyen çalıştırma bir saniye sonra biter, log nedenini söyler ve sonraki çalıştırma sorunsuzdur.
 - `test_plugin_settings`: Plugin başına modül ayarlarını kanıtlar: bir plugin normalde `plugins` modülünün ayarlarını izler, ama `plugin:<pluginId>` modül anahtarı altında kendi ayarlarını alabilir.
 - `test_deploy_keys`: Deploy key'leri kanıtlar: bir oyun sahibinin CLI ya da CI gibi araçlar için yaptığı, tek bir oyuna bağlı, `read`, `write`, `publish`, `delete` kapsamlarına (scope) sahip gizli anahtarlar (ön ek `ansekai_dk_`).
 - `test_cli`: `SDKs/cli/bin/ansekai.mjs` komut satırı aracını (`node` ile çalıştırılır) bu sunucuya karşı kanıtlar.
@@ -590,6 +592,16 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `history_looks_back`: `History(4)` 4 kare tutar (argüman kare sayısıdır; test, 0.25 sn aralıkla 0 ile 2.25 arasındaki karelerden sonra tutulan en eskinin 1.25 olduğunu gösterir).
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsrooms_testcpp--wire-formatı-oda-durumu-replicası-vuruş-kontrolü-geçmişi)
+
+### `shares_test.cpp`
+
+- `a_second_of_threads`: Bir `Allowance`'taki saniyesini alan, geri ödenene kadar bekler, en çok üç saniye; diğerleri beklemez, uzun süre sıra almamış bir adım da yine sıra alır.
+- `code_by_its_bytes`: `CodeCache` en uzun bekleyen kodu bırakır; çalışan kod onu çalıştıranda kalır.
+- `compiled_once`: `plugins::compiled` kaynağı bir kez ister; derlenmeyen kod `nullptr`'dır.
+- `names_of_a_plugin`: 256 rpc olur, bir fazlası yayımlanamaz; daha önce fazlasıyla yayımlanmış sürüm yine çalışır.
+- `ids`: `db::id` bir kimliği küçük harflerle yazar, kimlik olmayan bir metni hiçbir satırda olmayan kimliğe çevirir.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsshares_testcpp--bir-oyunun-sunucudan-aldığı)
 
 ### `thread_pool_test.cpp`
 

@@ -588,9 +588,9 @@ namespace
                         ? database.query("SELECT (extract(epoch FROM at) * 1000)::bigint, values::text FROM metric_server WHERE resolution = $1 AND "
                                          "at >= to_timestamp($2) ORDER BY at",
                                          {resolution, since})
-                        : database.query("SELECT (extract(epoch FROM at) * 1000)::bigint, values::text FROM metric_games WHERE game_id::text = $3 AND "
+                        : database.query("SELECT (extract(epoch FROM at) * 1000)::bigint, values::text FROM metric_games WHERE game_id = $3 AND "
                                          "resolution = $1 AND at >= to_timestamp($2) ORDER BY at",
-                                         {resolution, since, game_id});
+                                         {resolution, since, ansekai::db::id(game_id)});
 
         for (const auto &row : rows)
         {

@@ -160,7 +160,7 @@ Array `{1, 2, 4, 8, 16, 32, 64, 128}`: the allowed tick rates. The plan of the g
 How players reach a room; the template states it like a module's settings. Defaults: `mode = "websocket"` (also `tcp`, `udp`; browsers always take WebSocket), `delivery = "reliable"`, `encryption = "chacha20_poly1305"`, `key_exchange = "tls"`.
 
 #### `struct Options`
-How a room is opened (from code, panel or matching): `lifetime_seconds` (empty means the template's), `data` (JSON text the room code reads as `ansekai.room.data`, default `"null"`), `players` (when not empty only these may join), `region` (empty means the first region the game picked).
+How a room is opened (from code, panel or matching): `lifetime_seconds` (empty means the template's), `data` (JSON text the room code reads as `ansekai.room.data`, default `"null"`), `players` (when not empty only these may join), `region` (empty means the first region the game picked), `give_up` (when the run of code that opens it ends; the wait for a server of the region is no longer than that).
 
 #### `regions_of(database, game_id)`
 Regions where the game opens rooms: the ones it picked as far as its plan allows, or the game's own region. Used by `matching::enter`.
@@ -387,7 +387,7 @@ Gets a string field of JSON, or an empty string if missing or not a string. Used
 Compile `kBridge` / `kReads` once (function-local static) into Luau bytecode shared by all calls.
 
 #### `run_one(database, access, plugin, module, name, arguments)`
-Runs one room call through the bridge in its own transaction. Commits and releases held realtime changes only when the run finished and the answer has no `error`. A `DatabaseError` on commit returns `{"error":"the database refused the changes"}`. If the run did not finish returns `{"error": ...}`. Called by `run_all` as the fallback when a whole run could not commit.
+Runs one room call through the bridge in its own transaction, with `plugins::write_limits`: the room had its answer already, so a call waits four and a half seconds for a row. The run of many calls in `run_all` has the same, the reads those of a plugin run (`plugins::run_limits`). Commits and releases held realtime changes only when the run finished and the answer has no `error`. A `DatabaseError` on commit returns `{"error":"the database refused the changes"}`. If the run did not finish returns `{"error": ...}`. Called by `run_all` as the fallback when a whole run could not commit.
 
 #### `home_batch(request)` — route `/api/network/rooms/batch`
 The big one: what a member that keeps copies for rooms sends the home in one trip. Body fields: `game`, `writes`, `reads`, `changes`, `calls`, `leases`, `renew` (`renew` is an object, the rest are arrays).

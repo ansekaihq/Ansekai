@@ -15,7 +15,7 @@ namespace ansekai::plugins
 namespace ansekai::plugins::physics
 {
     inline constexpr int kMaxWorlds = 4;          // In one machine, 2D and 3D together
-    inline constexpr int kGameWorlds2D = 256;     // 2D worlds of one game in the process: Box2D has 1024 for all of them, one game can't take them all
+    inline constexpr int kGameWorlds2D = 256;     // 2D worlds of one game in the process: Box2D has 4096 for all of them, one game can't take them all
     inline constexpr int kMaxBodies = 4096;       // In one world, a world asks for less with maxBodies
     inline constexpr int kDefaultBodies = 1024;
     inline constexpr double kMaxStepSeconds = 0.25; // A longer step is cut, so one call can't hold the thread

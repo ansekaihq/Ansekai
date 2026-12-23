@@ -160,7 +160,7 @@ En büyük başlık dosyası. config, veritabanı, router, link oturumlarını (
 Oyuncuların bir odaya nasıl eriştiği; şablon bunu bir modülün ayarları gibi belirtir. Varsayılanlar: `mode = "websocket"` (ayrıca `tcp`, `udp`; tarayıcılar her zaman WebSocket alır), `delivery = "reliable"`, `encryption = "chacha20_poly1305"`, `key_exchange = "tls"`.
 
 #### `struct Options`
-Bir odanın nasıl açıldığı (koddan, panelden ya da eşleştirmeden): `lifetime_seconds` (boşsa şablonunkini kullanır), `data` (oda kodunun `ansekai.room.data` olarak okuduğu JSON metni, varsayılan `"null"`), `players` (boş değilse yalnızca bunlar katılabilir), `region` (boşsa oyunun seçtiği ilk bölge).
+Bir odanın nasıl açıldığı (koddan, panelden ya da eşleştirmeden): `lifetime_seconds` (boşsa şablonunkini kullanır), `data` (oda kodunun `ansekai.room.data` olarak okuduğu JSON metni, varsayılan `"null"`), `players` (boş değilse yalnızca bunlar katılabilir), `region` (boşsa oyunun seçtiği ilk bölge), `give_up` (odayı açan kod çalıştırmasının biteceği an; bölgenin sunucusu bundan uzun beklenmez).
 
 #### `regions_of(database, game_id)`
 Oyunun oda açtığı bölgeler: planının izin verdiği ölçüde seçtikleri ya da oyunun kendi bölgesi. `matching::enter` tarafından kullanılır.
@@ -387,7 +387,7 @@ JSON'un bir string alanını alır; yoksa ya da string değilse boş string. Gü
 `kBridge` / `kReads`'i bir kez (fonksiyon-yerel static) tüm çağrıların paylaştığı Luau bytecode'una derler.
 
 #### `run_one(database, access, plugin, module, name, arguments)`
-Bir oda çağrısını köprü üzerinden kendi transaction'ında çalıştırır. Yalnızca run bittiyse ve cevapta `error` yoksa commit eder ve tutulan realtime değişikliklerini serbest bırakır. Commit'te bir `DatabaseError` `{"error":"the database refused the changes"}` döndürür. Run bitmediyse `{"error": ...}` döndürür. Bütün bir run commit edilemediğinde yedek (fallback) olarak `run_all` tarafından çağrılır.
+Bir oda çağrısını köprü üzerinden kendi transaction'ında, `plugins::write_limits` ile çalıştırır: oda cevabını çoktan almıştır, bu yüzden bir çağrı bir satırı dört buçuk saniye bekler. `run_all` içindeki çok çağrılı run da aynısını, okumalar ise bir plugin çalıştırmasınınkini (`plugins::run_limits`) kullanır. Yalnızca run bittiyse ve cevapta `error` yoksa commit eder ve tutulan realtime değişikliklerini serbest bırakır. Commit'te bir `DatabaseError` `{"error":"the database refused the changes"}` döndürür. Run bitmediyse `{"error": ...}` döndürür. Bütün bir run commit edilemediğinde yedek (fallback) olarak `run_all` tarafından çağrılır.
 
 #### `home_batch(request)` — route `/api/network/rooms/batch`
 En büyüğü: odalar için kopya tutan bir üyenin home'a tek gidişte gönderdiği. Gövde alanları: `game`, `writes`, `reads`, `changes`, `calls`, `leases`, `renew` (`renew` bir nesnedir, geri kalanlar dizidir).

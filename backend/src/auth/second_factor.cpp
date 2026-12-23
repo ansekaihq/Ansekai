@@ -287,7 +287,7 @@ namespace
         }
         else if ((code.size() == kRecoveryBytes * 2 || code.size() == kOldRecoverySize) && std::string_view(secret_column) == "totp_secret")
         {
-            auto used = database.query("UPDATE recovery_codes SET used_at = now() WHERE user_id::text = $1 AND code_hash = $2 AND used_at IS NULL RETURNING 1",
+            auto used = database.query("UPDATE recovery_codes SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING 1",
                                        {user_id, ansekai::auth::sha256_hex(code)});
 
             if (!used.empty())
@@ -311,7 +311,7 @@ namespace
     {
         json codes = json::array();
 
-        database.query("DELETE FROM recovery_codes WHERE user_id::text = $1", {user_id});
+        database.query("DELETE FROM recovery_codes WHERE user_id = $1", {user_id});
 
         for (int index = 0; index < kRecoveryCodes; index++)
         {
@@ -326,7 +326,7 @@ namespace
 
     json state_of(Database &database, const std::string &user_id)
     {
-        auto rows = database.query("SELECT totp_secret IS NOT NULL, (SELECT count(*) FROM recovery_codes r WHERE r.user_id = u.id AND r.used_at IS NULL) FROM users u WHERE id::text = $1",
+        auto rows = database.query("SELECT totp_secret IS NOT NULL, (SELECT count(*) FROM recovery_codes r WHERE r.user_id = u.id AND r.used_at IS NULL) FROM users u WHERE id = $1",
                                    {user_id});
 
         return {{"enabled", !rows.empty() && *rows.front()[0] == "t"}, {"recoveryLeft", rows.empty() ? 0 : std::stoi(*rows.front()[1])}};
@@ -412,7 +412,7 @@ namespace
         std::string typed = body.is_object() && body.contains("password") && body["password"].is_string() ? body["password"].get<std::string>() : "";
 
         // An admin without a password has nothing a stolen session lacks, it sets one first
-        if (database.query("SELECT 1 FROM users WHERE id::text = $1 AND password_hash IS NOT NULL", {admin->id}).empty())
+        if (database.query("SELECT 1 FROM users WHERE id = $1 AND password_hash IS NOT NULL", {admin->id}).empty())
         {
             return error_response(409, "password_required");
         }
@@ -426,7 +426,7 @@ namespace
         std::string label = admin->username.empty() ? admin->email : admin->username;
         std::string host = ansekai::site::settings()->node_name.empty() ? "Ansekai" : "Ansekai " + ansekai::site::settings()->node_name;
 
-        database.query("UPDATE users SET totp_pending = $2 WHERE id::text = $1", {admin->id, ansekai::site::secrets::seal(secret)});
+        database.query("UPDATE users SET totp_pending = $2 WHERE id = $1", {admin->id, ansekai::site::secrets::seal(secret)});
 
         auto escape = [](const std::string &text)
         {
@@ -462,8 +462,8 @@ namespace
             return refused(result);
         }
 
-        database.query("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL WHERE id::text = $1", {admin->id});
-        database.query("DELETE FROM sessions WHERE user_id::text = $1 AND token_hash <> $2", {admin->id, ansekai::auth::sha256_hex(request.cookie(kSessionCookie))});
+        database.query("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL WHERE id = $1", {admin->id});
+        database.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", {admin->id, ansekai::auth::sha256_hex(request.cookie(kSessionCookie))});
 
         json codes = new_recovery_codes(database, admin->id);
         json answer = state_of(database, admin->id);
@@ -494,8 +494,8 @@ namespace
 
         if (disable)
         {
-            database.query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id::text = $1", {admin->id});
-            database.query("DELETE FROM recovery_codes WHERE user_id::text = $1", {admin->id});
+            database.query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = $1", {admin->id});
+            database.query("DELETE FROM recovery_codes WHERE user_id = $1", {admin->id});
             ansekai::site::alerts::tell("The second step of the admin " + admin->username + " was turned off", "From the admin side, with a right code.");
 
             return {.body = state_of(database, admin->id).dump()};
@@ -515,7 +515,7 @@ namespace
  */
 bool ansekai::auth::second_factor::required(Database &database, const std::string &user_id)
 {
-    return !database.query("SELECT 1 FROM users WHERE id::text = $1 AND totp_secret IS NOT NULL", {user_id}).empty();
+    return !database.query("SELECT 1 FROM users WHERE id = $1 AND totp_secret IS NOT NULL", {user_id}).empty();
 }
 
 /**

@@ -2,12 +2,13 @@
 
 ## What this part is
 
-Ansekai is a game backend: a server that game clients (Godot, Unity, web, native) talk to, plus a web panel for the people who make the games. The backend is a C++ program. This module, `backend-core`, is the small base layer that the rest of the backend stands on. It has five independent pieces:
+Ansekai is a game backend: a server that game clients (Godot, Unity, web, native) talk to, plus a web panel for the people who make the games. The backend is a C++ program. This module, `backend-core`, is the small base layer that the rest of the backend stands on. It has six independent pieces:
 
 - **Config**: one struct (`Config`) that holds every setting of the server, and the code that fills it from environment variables (`load_config`) and from a `.env` file (`load_env_file`).
 - **Disk helper**: a way for a normal thread to call **Kura** and wait for the answer. Kura is the project's object store (files and blobs on disk). Kura is built on **Tsunagi**, the io_uring network/IO engine, and Tsunagi works with callbacks and a `Loop` (an event loop). A normal thread does not have a loop, so this part gives each thread one and a helper that blocks until the callback fires.
 - **ThreadPool**: a pool of worker threads with a bounded queue, "lanes" (for example one lane per address of a game) and "groups" of lanes (for example one per game), so one busy game or address cannot starve the others.
 - **Places**: a counter of open connections, by address and in total. A connection takes a `Place` when it opens and gives it back when it goes.
+- **Allowance**: the time of shared threads that each key, like a game, may take in a second. Loops and rooms ask it before every step.
 - **Watchdog**: a thread that asks the server's own `/api/health` URL and tells systemd "I am alive". If the server hangs, systemd restarts it.
 
 Some words used here. **main** is the central server of a network of servers; a **node** is another server in the same network. Each server (main or node) runs this same program. A **room** is a live game session on a server. A **plugin** is a Luau script a game developer uploads that the server runs. A **link** is a game client's connection to the server (the `link_*`, `tcp_port`, `udp_port` settings). A **member** is any server in the network. You do not need all of that for this part, but the config comments use these words.
@@ -180,6 +181,14 @@ if (!removed) { /* removed.error() is a kura::Error */ }
 ```
 - Edge cases: the loop passed to `wait_for` must be the same loop the Kura call uses, and must belong to the calling thread, or the callback may run on a loop nobody is waiting on.
 
+### `Ansekai/backend/include/ansekai/core/allowance.hpp` — time of shared threads
+
+#### `class Allowance`
+Time of shared threads that each key may take in a second. The key is a text like a game id. Waiting counts like work here: a thread that waits for the database is a thread nobody else has. Used by `src/loops/loops.cpp` and `src/rooms/rooms.cpp`, one `held_` in each host.
+- `bool left(const std::string &key, int64_t a_second, bool waited = false, Clock::time_point now = Clock::now())`: is there time left for this key at `a_second` microseconds a second. `waited` says that this step had no turn for a while: it has twice the line, so a quiet one of a key gets its turn next to the busy ones. The time is an argument so a test can choose it.
+- `void spend(const std::string &key, int64_t micros)`: a step of this key took a thread for this long.
+- Private: `struct Account` (`taken`, the microseconds not paid back yet, and `at`, when that was last counted), a mutex, `accounts_` and `swept_`.
+
 ### `Ansekai/backend/include/ansekai/core/places.hpp` — places of connections
 
 Declares who may hold how many connections. The servers of the ports that players reach (`src/http/server.cpp`, `src/link/server.cpp`, `src/webtransport/server.cpp`) each keep one `Places`.
@@ -308,6 +317,17 @@ Callers: only `src/main.cpp`, once, at startup.
 #### `tsunagi::Loop &thread_loop()`
 Returns a `thread_local` `tsunagi::Loop` created with `{.entries = 64}` (the io_uring queue size) the first time this thread calls it, and the same loop on every later call from that thread. Why: pool threads and ticker threads have no loop of their own, and Kura needs one to reach the disk. Each thread gets its own, so no locking is needed. The loop is destroyed when the thread ends. A thread that never calls it pays nothing. Callers: `src/storage/storage.cpp`, `src/cache/cache.cpp`.
 
+### `Ansekai/backend/src/core/allowance.cpp` — paying the time back
+
+#### `kMostOwed = 3` and `kForgetAfter = 1 minute`
+A key owes three seconds of its time at most, so one very slow step doesn't stop a game for long. A key nobody asked for in a minute is forgotten.
+
+#### `Allowance::left(key, a_second, waited, now)`
+Under the mutex: pays back what the time since the last ask is worth (`passed * a_second`), keeps `taken` between 0 and `kMostOwed * a_second`, and returns whether `taken` is below one second of the key, or below two for a step that `waited`. So a key can take its whole second at once and waits after that; what a waiting step takes above the line is paid back like the rest, all steps of a key together take no more in the long run. Once a minute it forgets the keys that weren't asked for.
+
+#### `Allowance::spend(key, micros)`
+Adds the time of a step to `taken`. Only `left` makes an account, so a key that was forgotten meanwhile owes nothing.
+
 ### `Ansekai/backend/src/core/places.cpp` — counting the connections
 
 #### `kFewDescriptors = 1024` and `kMostConnections = 500000`
@@ -397,6 +417,8 @@ A hand-written `sd_notify`, so the server does not need libsystemd. Builds a `so
 | `thread_loop` entries | 64 | io_uring queue size of each thread's loop |
 | `wait_for` timer | 1 ms | Keeps the loop awake |
 | `PoolLimits` | queue 256, lane 0, group 0, running 0, lane_running 0 | Defaults; 0 is no limit of its own |
+| `kMostOwed` | 3 | Seconds of its time a key of an `Allowance` owes at most |
+| `kForgetAfter` | 1 min | A key of an `Allowance` nobody asks for is forgotten |
 | `kFewDescriptors` | 1024 | A limit of descriptors up to this is used whole |
 | `kMostConnections` | 500000 | Connections of the process at most, above `kFewDescriptors` 80% of the descriptors; HTTP and the link take half each |
 | `cache_memory` | MB x 1,000,000 | Default 256 MB |

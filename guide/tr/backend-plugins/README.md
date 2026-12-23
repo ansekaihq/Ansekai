@@ -43,6 +43,8 @@ Kimin çağırdığı grep ile kontrol edildi: `main.cpp` `add_routes` ve `run_d
 
 | Dosya | Ne tutar | Nerede |
 |---|---|---|
+| `backend/include/ansekai/plugins/code_cache.hpp` | `CodeCache` ve `compiled`: plugin, loop ve odaların derlenmiş kodu | [bölüm 1](part-1.md#dosyalar) |
+| `backend/src/plugins/code_cache.cpp` | Sunucunun önbelleği (128 MB kod) | [bölüm 4](part-4.md#dosyalar) |
 | `backend/include/ansekai/plugins/history.hpp` | Oda geçmişinin tipleri ve sınıfı (vuruş şekillerinin son karelerinden halka) | [bölüm 1](part-1.md#dosyalar) |
 | `backend/src/plugins/history.cpp` | Geçmiş halkası, şekil matematiği (ışın, süpürme, örtüşme), `ansekai.history` Lua fonksiyonları | [bölüm 1](part-1.md#dosyalar) |
 | `backend/include/ansekai/plugins/physics.hpp` | Fizik yapıştırıcısının arayüzü: `Host`, `open*` fonksiyonları, `Paying`, limitler | [bölüm 1](part-1.md#dosyalar), [bölüm 2](part-2.md#dosyalar) |
@@ -53,17 +55,17 @@ Kimin çağırdığı grep ile kontrol edildi: `main.cpp` `add_routes` ve `run_d
 | `backend/src/plugins/physics2d.cpp` | `ansekai.physics2d` olarak Box2D 2D | [bölüm 2](part-2.md#dosyalar) |
 | `backend/src/plugins/physics_memory.cpp` | İki motorun kullandığı sayan ayırıcı (`Paying`, `allocate`, `release`) | [bölüm 2](part-2.md#dosyalar) |
 | `backend/src/plugins/replica.cpp` | `Replica` verisi ve delta mantığı, `ansekai.room.state` fonksiyonları | [bölüm 2](part-2.md#dosyalar) |
-| `backend/src/plugins/routes.cpp` | Panel route'ları, istemci route'u, `execute`, hook, job, bytecode önbelleği, thread havuzu | [bölüm 3](part-3.md#dosyalar) |
+| `backend/src/plugins/routes.cpp` | Panel route'ları, istemci route'u, `execute`, hook, job, thread havuzu | [bölüm 3](part-3.md#dosyalar) |
 | `backend/src/plugins/vm.cpp` | Sandbox'lı makine, tüm `ansekai` API'si, limitler, `compile`/`inspect`/`run`, `LoopMachine` | [bölüm 4](part-4.md#dosyalar) |
 
 Her bölümde ayrıca "Ayarlar, sabitler ve limitler" ([1](part-1.md#ayarlar-sabitler-ve-limitler), [2](part-2.md#ayarlar-sabitler-ve-sınırlar), [3](part-3.md#ayarlar-sabitler-ve-limitler), [4](part-4.md#ayarlar-sabitler-ve-sınırlar)), "Isıran noktalar" ([1](part-1.md#isıran-noktalar), [2](part-2.md#dikkat-edilecek-noktalar), [3](part-3.md#isıran-şeyler), [4](part-4.md#dikkat-edilmesi-gerekenler)) ve "Nasıl değiştirilir" ([1](part-1.md#nasıl-değiştirilir), [2](part-2.md#nasıl-değiştirilir), [3](part-3.md#nasıl-değiştirilir), [4](part-4.md#nasıl-değiştirilir)) bölümleri var.
 
 Bölümlerin kısa özeti:
 
-- [bölüm 1](part-1.md): beş başlık dosyası ve `history.cpp`.
+- [bölüm 1](part-1.md): altı başlık dosyası ve `history.cpp`.
 - [bölüm 2](part-2.md): `physics.cpp`, `physics2d.cpp`, `physics_memory.cpp`, `replica.cpp`.
 - [bölüm 3](part-3.md): `routes.cpp`.
-- [bölüm 4](part-4.md): `vm.cpp`.
+- [bölüm 4](part-4.md): `vm.cpp` ve `code_cache.cpp`.
 
 ## Temel kavramlar
 
@@ -72,8 +74,8 @@ Bölümlerin kısa özeti:
 - **Kodun tepesi**: hiçbir handler'ın içinde olmayan kod. Handler'ları kaydetmek için bir kez çalışır, veritabanına erişimi yoktur.
 - **Outcome (sonuç)**: bir çalıştırmanın nasıl bittiği: `Done`, `Failed` (script `ansekai.fail` çağırdı), `TimedOut`, `OutOfMemory`, `Crashed`.
 - **Bir çalıştırma, bir transaction**: `execute` yalnızca `Done` ise ve dry run değilse commit eder. Realtime değişiklikleri commit'e kadar tutulur.
-- **Version (sürüm)**: kaynağın yayınlanmış bir kopyası. Bir sürüm hiç değişmez, bu yüzden bytecode'u önbellekte tutulur (önbellek 4096 kayıtta temizlenir).
-- **Lane (şerit)**: oyun kimliği, thread havuzunda şerit olarak kullanılır; böylece tek oyun kuyruğu dolduramaz.
+- **Version (sürüm)**: kaynağın yayınlanmış bir kopyası. Bir sürüm hiç değişmez, bu yüzden bytecode'u plugin, loop ve odaların ortak önbelleğinde numarasıyla tutulur (`plugins::compiled`, 128 MB; en uzun süre kullanılmayan önce gider).
+- **Lane (şerit)**: thread havuzunda bir oyunun hook'ları ya da job'ları; böylece tek oyun kuyruğu dolduramaz ve job'ları hook'larının yerini almaz.
 - **Replica**: oyunculara delta olarak giden oda durum tablosu. Değişiklik numarası (`seq`) ve oyuncu başına `Viewer` vardır.
 - **History**: bir atışın yapıldığı ana vuruş şekillerini geri sarmak için kullanılan sabit kare halkası.
 - **Paying**: fizik ayırıcısına hangi makinenin hesabına yazacağını söyleyen küçük bekçi nesne.

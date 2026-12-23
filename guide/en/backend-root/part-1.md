@@ -105,7 +105,7 @@ Plugins run in Luau. Sets `LUAU_BUILD_CLI` and `LUAU_BUILD_TESTS` OFF so only th
 - After it is made available: if `TSUNAGI_SANITIZE`, the `Jolt` target gets `-fno-sanitize=vptr`. The comment explains that Jolt calls a `SimShapeFilterWrapper` on a plain `ShapeFilter` on purpose; the vptr check would flag that, and a suppression file cannot hide it (it needs a pipe to look at memory and dies without one), so the check stays out of Jolt and in our code.
 
 #### Box2D (FetchContent)
-2D physics, v3.1.1, hash-checked, `EXCLUDE_FROM_ALL`. `BOX2D_AVX2` OFF (SSE2 only, to keep old machines working), `BOX2D_SANITIZE` OFF. Then `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=1024)`: Box2D keeps every world of the whole process in one array and the default 128 would be too few when each loop has a world on a busy server.
+2D physics, v3.1.1, hash-checked, `EXCLUDE_FROM_ALL`. `BOX2D_AVX2` OFF (SSE2 only, to keep old machines working), `BOX2D_SANITIZE` OFF. Then `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=4096)`: Box2D keeps every world of the whole process in one array and the default 128 would be too few when each loop has a world on a busy server.
 
 #### Target `ansekai_core` (static library)
 Holds all sources except main.cpp.
@@ -247,7 +247,7 @@ Step by step:
 | nlohmann_json | 3.12.0 | Hash-pinned download |
 | Luau | 0.746 | Hash-pinned, patched |
 | Jolt | v5.3.0 | Hash-pinned, SSE4.2 max, deterministic |
-| Box2D | v3.1.1 | Hash-pinned, `B2_MAX_WORLDS=1024` |
+| Box2D | v3.1.1 | Hash-pinned, `B2_MAX_WORLDS=4096` |
 | `CROSS_PLATFORM_DETERMINISTIC` | ON | Same physics on every machine |
 | `kTickPeriod` | 5 s | Ticker interval |
 | `kLastWriteTries` | 4 | Tries to write waiting data at stop |

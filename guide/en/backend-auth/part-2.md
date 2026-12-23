@@ -120,7 +120,7 @@ Returns the picture of the signed in account only (404 `not_found` if none). Set
 Declared early because `change_email` and its neighbours come before them in the file. See the definitions below.
 
 #### `password_of(database, user_id)`
-Returns the `password_hash` of the account, or nothing if there is no row or the hash is NULL. A database value is a `std::optional<std::string>` (`db::Value`), so a NULL column comes out as an empty optional. A Google-only account has a NULL hash, so it counts as "no password". The query compares `id::text` with the id string. Callers: `change_email`, `change_email_code`, `me`, `check_password`.
+Returns the `password_hash` of the account, or nothing if there is no row or the hash is NULL. A database value is a `std::optional<std::string>` (`db::Value`), so a NULL column comes out as an empty optional. A Google-only account has a NULL hash, so it counts as "no password". Callers: `change_email`, `change_email_code`, `me`, `check_password`.
 
 #### `change_email(request)` — POST /api/account/email
 Starts an email change. Needs a session. The new email is normalized (empty gives 400 `invalid_email`). If the account has a password, `check_password` must pass (the password proves it is the owner; a stolen session alone is not enough). If it has no password and no email at all (the admin), 409 `password_required`. Then, as in sign up, a taken email answers like a free one (`send_taken` vs `send_code(kEmail, {newEmail, userId})`). An account WITHOUT a password (Google) also gets a second code at its current address, and the answer holds both tickets (`code` and `current`).

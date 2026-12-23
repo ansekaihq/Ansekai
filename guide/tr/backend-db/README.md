@@ -42,7 +42,7 @@ Modülde dört dosya var ve şunları verir:
 
 | Dosya | Ne içerir | Nerede okunur |
 |---|---|---|
-| `include/ansekai/db/database.hpp` | `DatabaseError`, `Value`/`Row`/`Rows`, `Database`, `Transaction`, `line_up`, `configure`, `thread_connection`, `wait_for_database` | [part-1](part-1.md#includeansekaidbdatabasehpp--veritabanının-genel-apisi) |
+| `include/ansekai/db/database.hpp` | `DatabaseError`, `Value`/`Row`/`Rows`, `Database`, `Limits`, `Transaction`, `id`, `line_up`, `configure`, `thread_connection`, `wait_for_database` | [part-1](part-1.md#includeansekaidbdatabasehpp--veritabanının-genel-apisi) |
 | `src/db/database.cpp` | gerçekleştirim: `poll()` ile zaman aşımı, "away" bayrağı, sonuç okuma, thread başına bağlantı | [part-1](part-1.md#srcdbdatabasecpp--gerçekleştirim) |
 | `include/ansekai/db/migrations.hpp` | `run_migrations` bildirimi | [part-1](part-1.md#includeansekaidbmigrationshpp--migration-giriş-noktası) |
 | `src/db/migrations.cpp` | migration çalıştırıcı, advisory lock, `schema_migrations` tablosu | [part-1](part-1.md#srcdbmigrationscpp--migration-çalıştırıcısı) |
@@ -56,6 +56,8 @@ Kaynak dosyalar: [database.hpp](../../../backend/include/ansekai/db/database.hpp
 - **Thread başına bir bağlantı.** `thread_connection()` her thread'e kendi `Database`'ini verir; ilk istenince yapılır. `Database` thread güvenli değildir.
 - **Bloklar.** Sorgu PostgreSQL'i bekler. Tsunagi ağ thread'inde asla kullanma.
 - **Her şey yazıdır.** `Value`, `std::optional<std::string>`'dir; `nullopt` SQL NULL demektir.
+- **Transaction limitleri.** Oyunların kodu `Limits` ile çalışır: PostgreSQL çok uzun süren ya da bir satırı çok uzun bekleyen ifadeyi bitirir, `too_slow()` bunu söyler.
+- **Kimlikler kimlik olarak karşılaştırılır.** `db::id(text)` ile `WHERE id = $1`; indeksi kullanamayan `id::text = $1` asla.
 - **Değerler SQL'den ayrı gider.** `$1`, `$2` ... sayesinde `query()` ile SQL injection olmaz.
 - **Süre sınırı.** Her bekleme, süre sınırlı bir `poll()`'dur. Zaman aşımı bağlantıyı bozuk işaretler.
 - **"Away" bayrağı.** Bir hatadan sonra tüm thread'ler 1 saniye hemen hata alır; her biri tam zaman aşımını beklemez. Çağıranlar `unavailable()` hatasını "sonra dene" diye ele alır.

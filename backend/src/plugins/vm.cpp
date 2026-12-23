@@ -67,6 +67,14 @@ constexpr int kMaxApiCalls = 100;
 constexpr std::size_t kMaxLoopMemory = 16 * 1024 * 1024; // A loop keeps its state, so it gets more
 constexpr int kMaxLoopApiCalls = 50;
 constexpr std::chrono::seconds kMaxLoopTotalTime(1); // One step that only waits must not hold a thread for long
+constexpr std::chrono::milliseconds kRunStatement(3000); // One statement of a plugin, the time of a run is only looked at between them
+constexpr std::chrono::milliseconds kStepStatement(1000);
+constexpr std::chrono::milliseconds kRowWait(1000); // For a row that another run holds
+constexpr std::chrono::seconds kLastWordTime(5);    // A leave and a stop come once, what they save would be lost
+constexpr std::chrono::milliseconds kLastWordWait(4000);
+constexpr std::chrono::milliseconds kWriteWait(4500); // Below the time of a run, a write that got its row later than that is undone anyway
+constexpr const char *kNoHome = "the home of the game didn't answer";
+constexpr const char *kSlowDatabase = "the database took too long";
 constexpr std::size_t kMaxLogs = 20;
 constexpr std::size_t kMaxLogSize = 500;
 constexpr std::size_t kMaxResultSize = 64 * 1024;
@@ -75,6 +83,7 @@ constexpr int kMinEverySeconds = 60;
 constexpr int kMaxEverySeconds = 30 * 24 * 60 * 60;
 constexpr int kMaxRoomMessages = 1000;           // That a room sends in one step
 constexpr std::size_t kMaxRoomBytes = 4u << 20;   // Of them, a broadcast counts once for each player
+constexpr std::size_t kMaxRpcs = 256; // Of one plugin, each is a row and a line in the panel
 constexpr std::size_t kMaxJobs = 64; // Of one plugin, thousands would each take a place in the queue of runs every minute
 constexpr double kMaxSafeInteger = 9007199254740992.0;
 constexpr std::size_t kMaxCodeSize = 64;
@@ -117,6 +126,9 @@ namespace
         Clock::duration waited = Clock::duration::zero(); // Time in the calls to the server
         bool timed_out = false;
         bool database_failed = false;
+        std::string database_problem; // Why, for the logs of the game
+        bool waited_for_data = false; // The database was slow or away
+        bool inspecting = false;      // The code is about to be published, what runs already keeps what it has
         int api_calls = 0;
         int room_messages = 0;        // Sent by a room in one step, its players read them all
         std::size_t room_bytes = 0;
@@ -184,6 +196,12 @@ namespace
             context.timed_out = true;
             luaL_errorL(state, "the plugin ran out of time");
         }
+    }
+
+    // A leave or a stop, it comes once
+    bool last_word(const std::string &phase)
+    {
+        return phase == "leave" || phase == "stop";
     }
 
     bool valid_name(std::string_view name)
@@ -406,17 +424,9 @@ namespace
     // A plugin belongs to one game, a player id from another game must not open a door there
     std::string player_argument(lua_State *state, Context &context, int index)
     {
-        std::string player = text_argument(state, index);
+        std::string player = ansekai::db::id(text_argument(state, index));
 
-        bool found = false;
-
-        // The id comes from the code, PostgreSQL would stop the run with an error on a bad one
-        if (player.size() == 36)
-        {
-            found = !ansekai::db::thread_connection().query("SELECT 1 FROM players WHERE id::text = $1 AND game_id = $2", {player, context.access->game_id}).empty();
-        }
-
-        if (!found)
+        if (ansekai::db::thread_connection().query("SELECT 1 FROM players WHERE id = $1 AND game_id = $2", {player, context.access->game_id}).empty())
         {
             throw ApiError("no such player in this game");
         }
@@ -814,6 +824,7 @@ namespace
         }
 
         opening.region = options.value("region", std::string());
+        opening.give_up = context.give_up;
 
         auto opened = ansekai::rooms::open(ansekai::db::thread_connection(), context.access->game_id, name, opening);
 
@@ -1082,6 +1093,13 @@ namespace
         int results = 0;
         Clock::time_point start = Clock::now();
 
+        // The checks of the machine come between its instructions, a run whose time is up starts no other call
+        if (start > context.give_up)
+        {
+            context.timed_out = true;
+            luaL_errorL(state, "the plugin ran out of time");
+        }
+
         try
         {
             if (context.before_data != nullptr && *context.before_data)
@@ -1096,11 +1114,13 @@ namespace
         {
             problem = error.what();
         }
-        catch (const DatabaseError &)
+        catch (const DatabaseError &error)
         {
             // The transaction is broken now, a pcall in the code must not turn this into a success
             context.database_failed = true;
-            problem = "the database refused this";
+            context.waited_for_data = error.too_slow() || error.unavailable();
+            context.database_problem = error.too_slow() ? std::string(kSlowDatabase) + ", another run may hold the same data" : "the database refused a call";
+            problem = error.too_slow() ? kSlowDatabase : "the database refused this";
         }
 
         context.deadline += Clock::now() - start;
@@ -1114,12 +1134,21 @@ namespace
         return results;
     }
 
+    // Did a call fail because the home of the game or its database was away or slow, that is no bug of the code
+    void hear_home(Context &context, const json &answer)
+    {
+        std::string error = answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>() : kNoHome;
+
+        context.waited_for_data = context.waited_for_data || error == kNoHome || error.starts_with(kSlowDatabase) || error == "busy" || error == "database_unavailable";
+    }
+
     // The values of an answer of the home as results of the call, its error as an error of the call
     int push_answer(lua_State *state, const json &answer)
     {
         if (!answer.is_object() || answer.contains("error"))
         {
-            throw ApiError(answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>() : "the home of the game didn't answer");
+            hear_home(context_of(state), answer);
+            throw ApiError(answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>() : kNoHome);
         }
 
         int results = answer.value("n", 0);
@@ -1245,6 +1274,11 @@ namespace
         if (!valid_name(name))
         {
             luaL_errorL(state, "this rpc name can't be used");
+        }
+
+        if (context.inspecting && static_cast<std::size_t>(std::ranges::count(context.handlers, std::string("rpc"), &ansekai::plugins::Handler::kind)) >= kMaxRpcs)
+        {
+            luaL_errorL(state, "a plugin has at most %d rpcs", static_cast<int>(kMaxRpcs));
         }
 
         context.handlers.push_back({"rpc", name, public_call, 0});
@@ -1706,10 +1740,11 @@ TickResult LoopMachine::step(const Tick &tick)
     context.access = &state_->access;
     context.before_data = &tick.before_data;
     context.deadline = start + tick.budget * kSlowdown;
-    context.give_up = start + kMaxLoopTotalTime * kSlowdown;
+    context.give_up = start + (last_word(tick.phase) ? kLastWordTime : kMaxLoopTotalTime) * kSlowdown;
     context.waited = Clock::duration::zero();
     context.timed_out = false;
     context.database_failed = false;
+    context.waited_for_data = false;
     context.api_calls = 0;
     context.room_messages = 0;
     context.room_bytes = 0;
@@ -1819,7 +1854,8 @@ TickResult LoopMachine::step(const Tick &tick)
 
                 if (!answer.is_object() || answer.contains("error"))
                 {
-                    lua_pushstring(waiting.coroutine, answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>().c_str() : "the home of the game didn't answer");
+                    hear_home(context, answer);
+                    lua_pushstring(waiting.coroutine, answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>().c_str() : kNoHome);
                     resumed = lua_resumeerror(waiting.coroutine, thread);
                 }
                 else
@@ -1873,12 +1909,16 @@ TickResult LoopMachine::step(const Tick &tick)
             double spent = std::chrono::duration<double, std::milli>(Clock::now() - start - context.waited).count();
             double budget = std::chrono::duration<double, std::milli>(tick.budget).count();
 
+            // Its own time was enough, the waits took the rest
+            result.waited_for_data = spent <= budget * kSlowdown;
             result.outcome = Outcome::TimedOut;
-            result.error = std::format("the {} ran out of time: it ran {:.1f} ms of its {:.1f} ms", tick.phase, spent, budget);
+            result.error = result.waited_for_data ? std::format("the {} waited too long: {:.0f} ms for its data", tick.phase, std::chrono::duration<double, std::milli>(context.waited).count())
+                                                  : std::format("the {} ran out of time: it ran {:.1f} ms of its {:.1f} ms", tick.phase, spent, budget);
         }
         else if (context.database_failed)
         {
-            result.error = "the database refused a call";
+            result.error = context.database_problem;
+            result.waited_for_data = context.waited_for_data;
         }
         else if (status == LUA_ERRMEM)
         {
@@ -1888,6 +1928,7 @@ TickResult LoopMachine::step(const Tick &tick)
         else if (status != LUA_OK)
         {
             result.error = failed;
+            result.waited_for_data = context.waited_for_data; // The home of the game was away, a room on another server hears that as an error of its call
         }
         else
         {
@@ -1915,6 +1956,24 @@ TickResult LoopMachine::step(const Tick &tick)
 }
 
 /**
+ * How long the statements of a run and of a step may take
+ */
+ansekai::db::Limits ansekai::plugins::run_limits()
+{
+    return {kRunStatement * kSlowdown, kRowWait * kSlowdown};
+}
+
+ansekai::db::Limits ansekai::plugins::step_limits(const std::string &phase)
+{
+    return last_word(phase) ? db::Limits{kLastWordWait * kSlowdown, kLastWordWait * kSlowdown} : db::Limits{kStepStatement * kSlowdown, kRowWait * kSlowdown};
+}
+
+ansekai::db::Limits ansekai::plugins::write_limits()
+{
+    return {kWriteWait * kSlowdown, kWriteWait * kSlowdown};
+}
+
+/**
  * Turn source into bytecode
  */
 Compiled ansekai::plugins::compile(const std::string &source)
@@ -1938,6 +1997,8 @@ Inspection ansekai::plugins::inspect(const std::string &name, const std::string 
     Context context;
     Machine machine{open_machine(context)};
     Inspection result;
+
+    context.inspecting = true;
 
     // The top of the code may make worlds, they count for the game like in any run
     context.physics->game = game_id;
@@ -2034,7 +2095,7 @@ RunResult ansekai::plugins::run(const Run &request)
             }
             else if (context.database_failed)
             {
-                finish(Outcome::Crashed, "the database refused a call");
+                finish(Outcome::Crashed, context.database_problem);
             }
             else if (status == LUA_ERRMEM)
             {

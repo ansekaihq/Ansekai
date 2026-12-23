@@ -4,9 +4,10 @@
 
 Ansekai is a game backend. A game owner writes small programs in Luau (a fast, sandboxed Lua dialect). Ansekai calls them **plugins** when they answer client calls (rpc), react to events (hook) or run on a timer (job). A **loop** is a plugin that stays alive between steps, and a **room** is one match of a game that is driven by such a loop (a "room template" is its code). **Main** is the central server, a **node** is an extra server that hosts rooms, and the **home** of a game is the server that holds the game's database. **Tsunagi** is the io_uring network engine under all of this. **Kumi** is the visual layer that produces Luau.
 
-This part covers five headers and one source file of the `backend/src/plugins` and `backend/include/ansekai/plugins` folders:
+This part covers six headers and one source file of the `backend/src/plugins` and `backend/include/ansekai/plugins` folders:
 
 - `history.hpp` and `history.cpp`: the "last second of hit shapes" of a room. A shooter game records where each player's hit boxes were on every tick. When a shot arrives late, the code can ask "where were things when that player pulled the trigger?" This is called lag compensation (rewind).
+- `code_cache.hpp`: the compiled code of plugins, loops and rooms, kept by its bytes. The `.cpp` is in a later part.
 - `physics.hpp`: the interface of the Jolt (3D) and Box2D (2D) physics glue. The `.cpp` files are in later parts.
 - `replica.hpp`: the room state table that players see, with delta updates. The `.cpp` is in a later part.
 - `routes.hpp`: the HTTP routes and entry points for plugins. The `.cpp` is in a later part.
@@ -176,11 +177,22 @@ Every function gets the `RoomLink` as upvalue 1.
 #### `void ansekai::plugins::history::open(lua_State *state, RoomLink &room)`
 Creates the table with the nine functions `record`, `forget`, `raycast`, `overlap`, `raycast2d`, `overlap2d`, `at`, `oldest`, `newest`. Each is a C closure whose upvalue is a light userdata pointing to the room. The table is made read-only (`lua_setreadonly`). It leaves the table on the stack; `vm.cpp` then stores it as field `history` of the `ansekai` table, next to `ansekai.room` (so the Lua name is `ansekai.history`, not `ansekai.room.history`).
 
+### `backend/include/ansekai/plugins/code_cache.hpp` — compiled code that is kept
+
+#### `using Bytecode = std::shared_ptr<const std::string>`
+Compiled code that several runs share. A run holds its own pointer, so code that leaves the cache lives until the last run with it ends.
+
+#### `class CodeCache`
+Code under a key that never means anything else, like a published version. `CodeCache(limit)` takes the most bytes it holds; `find(key)` returns the code or nothing and marks it as just used; `keep(key, code)` stores it and lets go what waited longest; `bytes()` is what it holds now. One mutex, any thread. Private: `entries_` (a list, the last used first), `places_` (key to its place in the list; the keys are views into the entries), `limit_`, `bytes_`.
+
+#### `Bytecode compiled(key, source)`
+The bytecode of a key from the one cache of the server; `source` is only asked when it isn't there. Empty when there is no source or it doesn't compile. Users: `plugins/routes.cpp`, `loops/loops.cpp`, `rooms/rooms.cpp`.
+
 ### `backend/include/ansekai/plugins/physics.hpp` — interface of the physics glue
 
 #### Constants
 - `kMaxWorlds = 4`: worlds per machine (2D and 3D together).
-- `kGameWorlds2D = 256`: 2D worlds one game may have in the whole process (Box2D allows 1024 for everyone).
+- `kGameWorlds2D = 256`: 2D worlds one game may have in the whole process (Box2D is built with 4096 for everyone).
 - `kMaxBodies = 4096`: bodies in one world. `kDefaultBodies = 1024`. A world may ask for fewer with `maxBodies`.
 - `kMaxStepSeconds = 0.25`: a longer step is cut so one call cannot hold the thread.
 - `kMaxCollisionSteps = 4`.
@@ -265,7 +277,7 @@ The request for one run: `access` (reference; the module whose game is the only 
 One step of a loop: `phase` (start, tick, stop; a room also has join, leave, message), `player`, `message` (JSON of what a player sent), `seconds` since the last tick, `count`, `rate`, `budget` (microseconds allowed inside the code), `before_data` (callback run before the first call that reaches data, so a step that never does costs no transaction).
 
 #### `struct TickResult`
-`outcome`, `code`, `error`, `logs`, `micros`, `cpu_micros`.
+`outcome`, `code`, `error`, `logs`, `micros`, `cpu_micros`, `waited_for_data` (it failed because the database or the home of the game was slow or away, or another run held the data; loops and rooms don't count that against the code).
 
 #### `class RoomLink`
 Abstract interface of what code of a room can reach in its room. The rooms module implements it (`rooms.cpp`), and `Draft` in `rooms/routes.cpp` (a stand-in used to check a template, where nothing reaches the room). Pure virtuals: `room_id`, `room_data` (JSON the room opened with), `room_players`, `room_send(player, json)` (false if not there), `room_broadcast`, `room_kick`, `room_close(result_json)` (ends the room after this step), `room_time` (seconds since 1970; the SDK learns it from pings), `room_ping(player)` (round trip in seconds, empty before the first answer). Virtuals with defaults: `room_history()` (null), `room_state()` (null), `room_world()` (null), `room_object_holder(id)` (empty string), `room_object_reclaim(index)` (nothing), `room_synced(owner)` (empty JSON array), `remote()` (false), `call_home(...)` (returns `{"error": "this room has no home to call"}`).
@@ -275,13 +287,16 @@ Nested `struct HomeAnswer { json value; std::shared_future<json> later; }`: when
 A machine that stays between ticks, so variables survive. One thread at a time, but it may change threads between steps. Constructor `(GameAccess access, std::string name, const std::string &bytecode, RoomLink *room = nullptr)` loads the code and runs its top. A room gives its link. `error()` is the load error. `has(phase)` says whether the code offers a phase. `step(tick)` runs a step; a phase the code lacks does nothing. `memory()` returns bytes held. Non-copyable. State is hidden behind a `unique_ptr<State>` (pimpl). Users: `loops/loops.cpp` and `rooms/rooms.cpp`.
 
 #### `Compiled compile(const std::string &source)`
-Source to bytecode. Bytecode must come only from here, because Luau does not verify bytecode. Callers: `plugins/routes.cpp`, `loops/loops.cpp`.
+Source to bytecode. Bytecode must come only from here, because Luau does not verify bytecode. Callers: `code_cache.cpp`, and the checks of code in `plugins/routes.cpp`, `loops/loops.cpp` and `rooms/routes.cpp`.
 
 #### `Inspection inspect(name, bytecode, game_id)`
 Runs the top of the code to find what it offers. It cannot touch data.
 
 #### `RunResult run(const Run&)`
 Runs one handler in a fresh machine; nothing stays and nothing reaches another run. Called in `plugins/routes.cpp`.
+
+#### `db::Limits run_limits()` / `step_limits(phase)` / `write_limits()`
+What the caller gives the `db::Transaction` of a run, or of a step of a loop or a room: how long one statement may take and how long it may wait for a row that another run holds. A run has three seconds for a statement, a step one; both wait one second for a row. A `leave` and a `stop` come once and save the last words of a player or a room, they have four. `write_limits` is for the writes of a room on another server, which had its answer already: four and a half. The machine only looks at the time between calls, so these end the call itself.
 
 ## Settings, constants and limits
 

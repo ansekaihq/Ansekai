@@ -22,8 +22,8 @@ Terms used below. **main** = the main server. **node** = an extra regional serve
                                     timer thread  Host::schedule()   (one jthread, a time-sorted queue)
                                                         | when a tick is due
                                                         v
-                                    ThreadPool (4 threads)  Host::work()
-                                                        |
+                                    ThreadPool (4 threads, 2 for one game)  Host::work_in_turn() -> Host::work()
+                                                        |  (the game has time left on the threads, or the tick is skipped)
                        first time: build LoopMachine, run phase "start"
                        later:      budget ok? -> phase "tick"   ;   stopping? -> phase "stop"
                                                         v
@@ -32,7 +32,7 @@ Terms used below. **main** = the main server. **node** = an extra regional serve
                      commit if Done, else roll back; meter usage; collect logs; count strikes)
 ```
 
-Order of one tick: the timer takes the earliest entry from `queue_`, marks the instance `busy`, submits `work()` to the pool, and puts the instance back into the queue for the next time (`due + period`). If the instance is still `busy` from the last tick, the tick is skipped and counted. In `work()`, the first call builds the Luau machine and runs the "start" phase. After that every call runs "tick" unless the game's budget is used up for this second (skipped), or the instance is stopping (runs "stop", then ends).
+Order of one tick: the timer takes the earliest entry from `queue_`, marks the instance `busy`, submits `work_in_turn()` to the pool in the lane of its game, and puts the instance back into the queue for the next time (`due + period`). If the instance is still `busy` from the last tick, the tick is skipped and counted. In `work()`, the first call builds the Luau machine and runs the "start" phase. After that every call runs "tick" unless the game's budget is used up for this second (skipped), or the instance is stopping (runs "stop", then ends).
 
 Every tick of the periodic task in `main.cpp` (steps named "memory" and "loop logs") it calls `meter_memory()` and `flush_logs()`. On start-up `main.cpp` calls `resume()`, and on shutdown paths other modules call `stop_game`, `stop_games_of` and `apply_plan`.
 
@@ -78,7 +78,7 @@ Writes the waiting log lines. Called from `main.cpp` twice: in the periodic "loo
 The file starts with includes and `using` lines, then constants, then an anonymous namespace (everything private), then the public functions defined as `ansekai::loops::...`.
 
 #### Constants (global, before the anonymous namespace)
-See the table in "Settings, constants and limits" below. Names: `kMaxSourceSize`, `kMaxNameSize`, `kMaxLoopsInGame`, `kKeptVersions`, `kMaxTickRate`, `kMaxStrikes`, `kThreads`, `kQueue`, `kMaxWaitingLogs`, `kLogsInSecond`, `kMaxTickBudget`, `kStartBudget`, `kBudgetWindow`, `kStopCheck`, `kStartedMessage`, `kMaxCachedCode`.
+See the table in "Settings, constants and limits" below. Names: `kMaxSourceSize`, `kMaxNameSize`, `kMaxLoopsInGame`, `kKeptVersions`, `kMaxTickRate`, `kMaxStrikes`, `kThreads`, `kQueue`, `kQueueOfGame`, `kThreadsOfGame`, `kLeastHeld`, `kMostHeld`, `kQuietTurn`, `kMaxWaitingLogs`, `kLogsInSecond`, `kMaxTickBudget`, `kStartBudget`, `kBudgetWindow`, `kStopCheck`, `kStartedMessage`.
 
 #### `struct Instance`
 One running loop. Fields:
@@ -109,7 +109,7 @@ Keeps time for all running loops. Real work happens on pool threads. Members: `m
 Function-local static `Host`. First call creates it (and starts the timer thread and the pool). Used by every public function.
 
 #### `Host::Host()`
-Builds the pool with `kThreads` threads and queue size `kQueue`, then starts the timer thread running `schedule`.
+Builds the pool with `kThreads` threads and queue size `kQueue`, where the loops of one game are a lane of `kQueueOfGame` waiting steps and have `kThreadsOfGame` threads at once, then starts the timer thread running `schedule`.
 
 #### `Host::start(shared_ptr<Instance>)`
 Puts a loop into `running_` and schedules its first tick immediately. If a loop with the same id already runs (a new version was published), the old instance gets `stopping = true` and is queued at once so it runs its "stop" phase ("says goodbye"), and the new one replaces it in `running_`. Wakes the timer. Called by `launch`.
@@ -142,7 +142,7 @@ Empties `logs_` and returns the lines (`std::exchange`).
 Appends lines back to the end of `logs_` after a failed write. They go behind any lines that arrived in the meantime, and lines that no longer fit under `kMaxWaitingLogs` are dropped.
 
 #### `Host::schedule(std::stop_token)`
-The timer thread's loop. Under `mutex_`: if the queue is empty it waits for an entry; if the first entry is in the future it waits until then (or until an earlier one arrives). When one is due it is erased; `finished` instances are dropped. Otherwise `busy.exchange(true)`: if already busy the tick is counted in `skipped`; else a job `work(instance)` is submitted to the pool; if the pool refuses (queue full) `busy` is reset and `skipped` counted. Then the next due time is computed as `due + period` (period = 1 / rate seconds) so the rate stays correct over time. If the server fell behind (next is already past) it starts from now: missed ticks are lost on purpose. A `stopping` instance is re-queued after `kStopCheck` (5 ms), so it comes back soon without spinning while its last tick is still running.
+The timer thread's loop. Under `mutex_`: if the queue is empty it waits for an entry; if the first entry is in the future it waits until then (or until an earlier one arrives). When one is due it is erased; `finished` instances are dropped. Otherwise `busy.exchange(true)`: if already busy the tick is counted in `skipped`; else a job `work_in_turn(instance)` is submitted to the pool in the lane of the game; if the pool refuses (queue full) `busy` is reset and `skipped` counted. Then the next due time is computed as `due + period` (period = 1 / rate seconds) so the rate stays correct over time. If the server fell behind (next is already past) it starts from now: missed ticks are lost on purpose. A `stopping` instance is re-queued after `kStopCheck` (5 ms), so it comes back soon without spinning while its last tick is still running.
 
 #### `Host::has_budget(const Instance&)`
 Checks the game's CPU budget. Takes `budget_mutex_`, gets the game's `Budget`. If a full second passed, it rolls the window: the finished window becomes `last_*` (but only if less than two seconds passed, else zeros: a quiet second), and counters reset. Returns `micros < budget_ms * 1000`.
@@ -159,23 +159,27 @@ Final stop after an error. Logs "stopped: reason" as failed, sets `running = fal
 #### `Host::step(instance, phase, seconds)`
 Runs one phase ("start", "tick" or "stop") of the code. Steps:
 1. Fill a `Tick`: phase, seconds, count (ticks so far), rate. The time budget is half a period (`0.5 / rate`) capped at `kMaxTickBudget` (50 ms) for "tick", and `kStartBudget` (100 ms) for the other phases.
-2. `tick.before_data` is a callback the machine calls the first time the code reaches data. It opens a database `Transaction` and a `realtime::HeldChanges` (realtime messages held back until commit). A loop that never touches data pays for no transaction.
+2. `tick.before_data` is a callback the machine calls the first time the code reaches data. It takes the connection of the thread and opens a database `Transaction` with `plugins::step_limits(phase)` (a statement takes one second at most, the wait for a row included; four in "stop", which comes once) and a `realtime::HeldChanges` (realtime messages held back until commit). A loop that never touches data pays for no transaction.
 3. `machine->step(tick)` runs the Luau code.
-4. If the outcome is `Done` and a transaction exists: commit, then release the held realtime changes. If commit throws `DatabaseError`, the outcome becomes `Crashed` ("the database refused the changes"). Anything else: the transaction and the held changes are dropped, which rolls back and discards. The order matters: they are reset before anything else uses the connection.
+4. If the outcome is `Done` and a transaction exists: commit, then release the held realtime changes. If commit throws `DatabaseError`, the outcome becomes `Crashed` ("the database refused the changes"), with `waited_for_data` when the database was slow or away. Anything else: the transaction and the held changes are dropped, which rolls back and discards. The order matters: they are reset before anything else uses the connection.
 5. `crashed` = outcome is neither `Done` nor `Failed` (`Failed` is a clean script `fail`, not a crash).
 6. Spend budget, `usage::meter().add_tick(...)`, and for ticks `metrics::tick(...)` (flagged slow if timed out or over budget).
 7. Store memory; for ticks increase `ticks` and `micros`.
 8. Log rate limit: reset the one-second window; script log lines and the `fail: code` line go through only while `log_lines < kLogsInSecond`.
-9. If not crashed: `strikes = 0`, return. If crashed: `errors++`, log the error (as failed), and call `give_up` when the outcome is `OutOfMemory` or `strikes` reaches `kMaxStrikes` (5).
+9. If not crashed: `strikes = 0`, return. If crashed: `errors++`, log the error (as failed). A step that was lost because the database was slow or away, or another run held the data (`waited_for_data`), ends here: that is no bug of the code and no strike. Else call `give_up` when the outcome is `OutOfMemory` or `strikes` reaches `kMaxStrikes` (5).
+
+#### `Host::work_in_turn(instance)`
+The job of the pool. Asks `held_` (a `core::Allowance`) whether the game still has time on the threads: ten times the code time of the plan in a second (`budget_ms`), between `kLeastHeld` (half a second) and `kMostHeld` (two, all of its threads). A loop that had no turn for `kQuietTurn` (`last_turn`) has twice the line, so it gets one next to the busy ones. Waits for the database count here, they hold a thread as much as work does; `has_budget` only counts code. Without time left the tick is skipped (`skipped++`). A loop that starts or is stopping always gets its turn. Then it runs `work` and tells `held_` how long the thread was held.
 
 #### `Host::work(instance)`
-The job on the pool thread. Creates `usage::cpu::Scope` (counts CPU time of this thread for the game). In a try block:
+One step on the pool thread. Creates `usage::cpu::Scope` (counts CPU time of this thread for the game). In a try block:
 - First time (`!started`): load the game's `plugins` access with `players::find_access_by_id` (if missing, finish quietly), build `LoopMachine(access, name, bytecode)`; if `machine->error()` is set, `give_up` and return. Else record memory, set `metered_at`, log "started", clear `last_error` in the database, run `step(..., "start", 0)`.
 - If `finished` or no machine: clear `busy`, return.
 - If `stopping`: run "stop", make the last memory charge, destroy the machine, set `finished`, log "stopped".
 - Else if no budget: `skipped++`.
 - Else compute `seconds` since `last_tick`, run `step(..., "tick", seconds)`.
-- Any `std::exception`: `give_up`. At the end `busy = false`.
+- A `DatabaseError` of a database that is slow or away: a line in `std::cerr`, and the loop goes on. One that has no machine yet is not `started`, so it tries again at its next tick.
+- Any other `std::exception`: `give_up`. At the end `busy = false`.
 Edge case: a stopping instance that never started still runs its start phase first (because `started` is false) before it stops.
 
 #### `is_uuid(string_view)`
@@ -191,7 +195,7 @@ Reads the owner's plan with one join (`games` to `users`) and returns `auth::Pla
 Clamps `rate` to 1 .. min(plan max tick rate, `kMaxTickRate`).
 
 #### `compile_version(Database&, loop_id, version)`
-Returns compiled bytecode for a saved version. Uses a static mutex and a static cache keyed by (loop id, version). On a miss it reads `loop_versions.source`, compiles with `plugins::compile`, and returns `nullptr` if the row is missing or compilation fails. The cache is cleared completely when it reaches `kMaxCachedCode`. Versions never change once written, which is why caching is safe.
+Returns the bytecode of a published version through `plugins::compiled` under the key `loop <id> <version>`: from the cache the whole server shares, or compiled from `loop_versions.source`. `nullptr` if the row is missing or compilation fails. Versions never change once written, which is why caching is safe.
 
 #### `launch(Database&, loop_id)`
 Starts a loop from its database row: reads game, name, `live_version`, `tick_rate` (only if `live_version IS NOT NULL`), gets the bytecode, builds an `Instance` with rate clamped by the plan and `budget_ms` from the plan, calls `host().start`. Returns false if there is no row, no live version, or compile failed. Callers: `put_live`, `panel_start`, `resume`.
@@ -292,6 +296,10 @@ Takes waiting lines and calls `logs::write(database, "loop", lines)`. If it thro
 | `kMaxStrikes` | 5 | Crashes in a row before the loop is stopped |
 | `kThreads` | 4 | Pool threads for loops (separate from the API) |
 | `kQueue` | 1024 | Pool queue size |
+| `kQueueOfGame` | 128 | Steps of one game that wait in it |
+| `kThreadsOfGame` | 2 | Threads the loops of one game have at once |
+| `kQuietTurn` | 1 s | Without a turn this long a loop has twice the line |
+| `kLeastHeld` / `kMostHeld` | 0.5 s / 2 s | Time of threads the loops of a game hold in a second, waits too; ten times the code time of the plan in between |
 | `kMaxWaitingLogs` | 2000 | Log lines waiting for a flush |
 | `kLogsInSecond` | 20 | Log lines per loop per second |
 | `kMaxTickBudget` | 50 ms | Cap of the time of one tick |
@@ -299,18 +307,17 @@ Takes waiting lines and calls `logs::write(database, "loop", lines)`. If it thro
 | `kBudgetWindow` | 1 s | Window of the per-game budget |
 | `kStopCheck` | 5 ms | Re-check delay of a stopping loop |
 | `kStartedMessage` | "started" | First log line |
-| `kMaxCachedCode` | 4096 | Compiled versions in the cache |
 | plan: `max_loops`, `max_tick_rate`, `loop_budget_ms` | from `auth::Plan` | Running loops, rate and ms per second per game |
 
 ## Things that bite
 
 - `busy` is the only lock around `machine`. Never touch `machine` outside a job that got `busy`. `give_up` resets it from `step`, which runs inside the job, so that is allowed.
-- The budget is per game, shared by all loops of that game. Over budget ticks are skipped, not delayed.
+- The budget is per game, shared by all loops of that game. Over budget ticks are skipped, not delayed. Beside it the game has a time on the threads (`held_`), where waits for the database count too.
 - Missed ticks are never caught up.
 - `stopping` instances go through `schedule` again; the stop phase runs on the pool, so a stopped loop can log "stopped" slightly after the panel call returned.
 - `Host::stop` removes the id from `running_` first, so `stats_of` reports null at once, but `launch` right after may start a second instance before the old one finished its stop phase. `Host::start` handles the same-id case only if the old one is still in `running_`.
 - Compile or code errors from `publish` are 400s, but errors found later (start phase) stop the loop with `last_error` set.
-- A failed commit counts as a crash (a strike).
+- A failed commit counts as a crash (a strike). A statement that passed the limits of the step loses the step, but it is no strike.
 - Logs are lost silently when more than 2000 wait, and over 20 lines per second per loop are dropped.
 - `panel_create` and `panel_save` do not compile; only `publish` and `test` do.
 - `compile_version` caches by (loop, version); never change an existing version row.

@@ -47,7 +47,7 @@ query(sql, values, timeout)
 Transaction nesting:
 
 ```
-depth 0: BEGIN ... COMMIT / ROLLBACK
+depth 0: BEGIN [; SET LOCAL statement_timeout, lock_timeout when it has Limits] ... COMMIT / ROLLBACK
 depth n: SAVEPOINT ansekai_n ... RELEASE SAVEPOINT ansekai_n / ROLLBACK TO SAVEPOINT ansekai_n
 ```
 
@@ -90,6 +90,7 @@ The module writes no other files.
 - Statement errors keep PostgreSQL's SQLSTATE; the connection stays usable.
 - `unavailable()` (state starts with `08`) lets `http/router.cpp` answer 503 `database_unavailable` and lets `main.cpp` retry the last write at shutdown.
 - A timeout drops the connection; no cancel is sent (unclear: no cancel call in this module), so the server may finish the statement.
+- `too_slow()` (states `57014` and `55P03`): a statement passed the `Limits` of its transaction. Only the transaction is over; the runs of plugins and the steps of loops and rooms have such limits (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
 - `Transaction` destructor rolls back and swallows `DatabaseError`.
 - A failed migration rolls back its file, rethrows, and leaves the advisory lock until the connection closes.
 
@@ -110,14 +111,15 @@ The module writes no other files.
 
 ## How it is tested
 
-- There is no unit test file for this module in `backend/tests` (unclear: none found by grep).
+- `backend/tests/shares_test.cpp` `ids` tests `db::id`; the rest of the module has no unit test. `check_waits` in `backend/tests/e2e/server_code.py` holds a row from outside and sees a run end with `too_slow`.
 - `tests/fuzz/machine.hpp` calls `configure()` with a nonexistent socket so database calls fail like an unavailable database.
 - The end-to-end tests in `backend/tests/e2e` run a real server, which runs `wait_for_database` and `run_migrations`. The `deploy/test` run is described elsewhere (see [tests guide](../../../guide/en/backend-tests/README.md)).
 
 ## How to add / change
 
 - **New table or column:** add `backend/migrations/NNN_name.sql` with the next number (three digits; names sort as text). Never edit an old file. No `BEGIN`/`COMMIT` inside.
-- **Atomic work:** `Transaction tx(db); db.query(...); tx.commit();`
+- **Atomic work:** `Transaction tx(db); db.query(...); tx.commit();`, with `Limits` when it runs code of a game.
+- **An id from outside:** `WHERE id = $1` with `db::id(text)`, a text that is no id finds no row.
 - **A new limit of how many:** `Transaction`, `line_up` with a name of the game, count, insert, commit. Slow work before it.
 - **Name already taken:** catch `DatabaseError` and test `unique_violation()`.
 - **New error helper:** add a method to `DatabaseError` in `database.hpp`, define it in `database.cpp`, compare `state_`.

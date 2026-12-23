@@ -100,7 +100,7 @@ Yan etkiler: panel route'u ne yapıyorsa (veritabanı yazmaları vb.). Çağıra
 `"Missing or wrong argument: <what>"` şeklinde bir hata `Result`'ı döndürür. Tüm araçlar doğrulama için bunu kullanır.
 
 #### `bool owns(const Access &access, const std::string &game)`
-Token oyuna erişiyorsa (`oauth::reaches_game`) ve oyun satırı mevcutsa, `owner_id` token'ın kullanıcısına eşitse ve `deleted_at IS NULL` ise true döner. Thread'in veritabanı bağlantısında (`db::thread_connection()`) SQL çalıştırır, parametreler `$1`, `$2` ile geçirilir. Bir route çağırmak yerine veritabanını kendisi okuyan `read_logs` tarafından kullanılır.
+Metin veritabanının yazdığı gibi bir kimlikse (`db::id(game) == game`, tool'un kalanı bu metinle devam eder), token oyuna erişiyorsa (`oauth::reaches_game`) ve oyun satırı mevcutsa, `owner_id` token'ın kullanıcısına eşitse ve `deleted_at IS NULL` ise true döner. Thread'in veritabanı bağlantısında (`db::thread_connection()`) SQL çalıştırır, parametreler `$1`, `$2` ile geçirilir. Bir route çağırmak yerine veritabanını kendisi okuyan `read_logs` tarafından kullanılır.
 
 #### `json object_schema(json properties, std::vector<std::string> required)`
 Bir JSON Schema nesnesi kurar: `type: object`, özellikler (properties), `required` ve `additionalProperties: false`.

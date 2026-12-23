@@ -83,11 +83,11 @@ SIGTERM -> signal thread
 
 ## Performans sınırları
 
-- Ticker aralığı 5 sn. Box2D `B2_MAX_WORLDS=1024`. Jolt: SSE4.2, AVX yok, deterministik. Room'lara durmak için 20 sn verilir; systemd 90 sn bekler. Release derlemede LTO açık.
+- Ticker aralığı 5 sn. Box2D `B2_MAX_WORLDS=4096`. Jolt: SSE4.2, AVX yok, deterministik. Room'lara durmak için 20 sn verilir; systemd 90 sn bekler. Release derlemede LTO açık.
 
 ## Nasıl test edilir
 
-`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
 
 ## Nasıl eklenir veya değiştirilir
 

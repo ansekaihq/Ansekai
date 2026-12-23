@@ -1156,6 +1156,47 @@ end, { public = true })
     check(status == 200 and body.get("result") is True and spent < 2, f"a print stops at the size of a line, got {status} {body} in {spent:.1f} seconds")
     check(rpc("hooks")[0] == 200, "and the server goes on")
 
+    check_waits(owner)
+
+
+def check_waits(owner):
+    """A run that waits for a row someone else holds ends soon and says why, and the threads of the server stay free for the others."""
+    game_id = json.loads(call("GET", "/api/games", cookie=owner)[2])["games"][0]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    source = """
+ansekai.rpc("waits.add", function(ctx, params)
+  local fine, problem = pcall(ansekai.data.increment, params.player, "coins", 1)
+  return { fine = fine, problem = problem }
+end, { public = true })
+ansekai.rpc("waits.nobody", function()
+  local fine, problem = pcall(ansekai.data.get, "nobody", "coins")
+  return { fine = fine, problem = problem }
+end, { public = true })
+"""
+    status, _, text = call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "waits", "source": source}, cookie=owner)
+    check(status == 201, f"create waits, got {status} {text}")
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": json.loads(text)["id"]}, cookie=owner)[0] == 200, "publish waits")
+    player = main_sql(f"INSERT INTO players (game_id) VALUES ('{game_id}') RETURNING id").split("\n")[0]
+
+    def add():
+        started = time.time()
+        status, _, text = call("POST", "/api/plugins/call", {"name": "waits.add", "params": {"player": player}}, extra=key)
+        return status, text, time.time() - started
+
+    check(add()[0] == 200, "a run that finds the row free")
+    status, _, text = call("POST", "/api/plugins/call", {"name": "waits.nobody"}, extra=key)
+    check(status == 200 and "no such player" in text, f"a text that is no id is no player, got {status} {text}")
+
+    holder = subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-c", f"BEGIN; SELECT 1 FROM players WHERE id = '{player}' FOR UPDATE; UPDATE player_data SET key = key WHERE player_id = '{player}'; "
+                                                                     "SELECT pg_sleep(4); COMMIT;"], stdout=subprocess.DEVNULL)
+    time.sleep(0.7)
+    status, text, took = add()
+    check(status == 500 and took < 2.5, f"a run that waits for a row ends after a second and a pcall doesn't hide it, got {status} {text} in {took:.1f} s")
+    holder.wait()
+    check(add()[0] == 200, "the next one finds the database as good as before")
+    logs = json.loads(call("GET", f"/api/game/plugins?id={game_id}", cookie=owner)[2])["logs"]
+    check(any("took too long" in line["message"] for line in logs), f"the log says why, got {logs[:3]}")
+
 
 def test_plugin_settings():
     owner = new_account("plugin.settings@example.com")

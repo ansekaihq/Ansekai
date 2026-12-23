@@ -792,6 +792,40 @@ end)
 
     check(after - before >= 30, f"the calm room keeps ticking while the hog rooms are flooded, {after - before} ticks in 3 seconds at 16 a second")
 
+    # Rooms whose every tick takes most of its time: together they pass what the plan gives the game, so their ticks come late and the log says why
+    make(hog_owner, hog_game, "slow", """
+ansekai.on("join", function(ctx, player) end)
+ansekai.tick(function(ctx, seconds)
+  local started = os.clock()
+  while os.clock() - started < 0.04 do end
+  -- A key that isn't text for the clients is an error of the code, the room goes on
+  local fine = pcall(ansekai.room.state.set, "\\xff", 1)
+  if fine then ansekai.log("a broken key went in") end
+end)
+""", tickRate=8, maxPlayers=4)
+
+    for room in json.loads(call("GET", f"/api/game/rooms?id={hog_game}", cookie=hog_owner)[2])["open"]:
+        call("POST", "/api/game/rooms/close", {"gameId": hog_game, "roomId": room["id"]}, cookie=hog_owner)
+
+    ending = time.time() + 10
+
+    while time.time() < ending and main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{hog_game}' AND open") != "0":
+        time.sleep(0.2)
+
+    slow = [open_room(hog_owner, hog_game, "slow") for _ in range(5)]
+    time.sleep(1)
+    before = ticks()
+    started = time.time()
+    time.sleep(3)
+    after = ticks()
+    passed = time.time() - started
+    check(after - before >= 30, f"the calm room keeps ticking next to slow ones, {after - before} ticks in 3 seconds at 16 a second")
+    answer = json.loads(call("GET", f"/api/game/rooms?id={hog_game}", cookie=hog_owner)[2])
+    messages = [line["message"] for line in answer["logs"]]
+    check(any("more time than the plan" in message for message in messages), f"the log says that the slow rooms take too much, got {messages[:5]}")
+    check(not any("broken key" in message for message in messages), "a key of the state is UTF-8")
+    check({room["id"] for room in answer["open"]} >= set(slow), f"the slow rooms are still open after {passed:.0f} s, got {answer['open']}")
+
 
 def test_fps_example():
     """The FPS of the examples of the Web SDK: its arena and its profile are Kumi graphs, two players in Node walk, shoot and die."""

@@ -2,7 +2,7 @@
 
 ## What this part is
 
-This part is one file: `backend/src/plugins/vm.cpp`. Its public declarations live in `backend/include/ansekai/plugins/vm.hpp`. It is the engine room of plugins. Everything else in the module (routes, loops, rooms) hands it some code and gets a result back.
+This part is `backend/src/plugins/vm.cpp`, and at the end the small `code_cache.cpp` that keeps what it compiles. The public declarations of the machine live in `backend/include/ansekai/plugins/vm.hpp`. It is the engine room of plugins. Everything else in the module (routes, loops, rooms) hands it some code and gets a result back.
 
 Some words first. **Ansekai** is the game backend. A **game** is one customer game. A **plugin** is a small Luau script that a game developer writes to run code on the server. **Luau** is the Lua dialect (made by Roblox) that Ansekai uses. **Bytecode** is the compiled form of the source; Luau does not check bytecode, so bytecode must only ever come from `compile` below. A **handler** is a function the script registers: `rpc` (a client calls it by name), `hook` (runs when something happens, like `player.signed_in`) or `job` (runs every N seconds). A **loop** is a script that keeps its variables between steps and has the phases `start`, `tick` and `stop`. A **room** is a live match (a loop with players); room code also hears `join`, `leave`, `message` and `cheat`. A **home** is the server that owns a game's data. A **remote room** is a room running on a different server than its game's home, so its data calls must travel to the home. **Player Data** is the per-player key/value store (`ansekai.data`). A **sandbox** is a locked Luau machine that cannot reach files, network or other runs. **Kumi** is the visual scripting; its graphs are turned into Luau before they get here.
 
@@ -36,7 +36,7 @@ every ansekai.data / realtime / storage / cache / rooms call:
          adds the waiting time back to the deadline
 ```
 
-Callers (checked by grep): `plugins/routes.cpp` calls `compile`, `inspect` and `run`. `loops/loops.cpp` calls `compile` and builds `LoopMachine`. `rooms/rooms.cpp` and `rooms/routes.cpp` call `compile` and build `LoopMachine` with a `RoomLink`. `rooms/network.cpp` calls `compile` and `run` for two small built-in scripts (a bridge and a reader of calls) used for remote rooms.
+Callers (checked by grep): `plugins/routes.cpp` calls `compile`, `inspect` and `run`. `loops/loops.cpp` calls `compile` and builds `LoopMachine`. `rooms/routes.cpp` calls `compile`; it and `rooms/rooms.cpp` build `LoopMachine` with a `RoomLink`. Published code comes to all of them from `plugins::compiled`. `rooms/network.cpp` calls `compile` and `run` for two small built-in scripts (a bridge and a reader of calls) used for remote rooms.
 
 ## Files
 
@@ -53,6 +53,10 @@ If the build uses ThreadSanitizer or AddressSanitizer (detected with `__has_feat
 - `kMaxMemory` 8 MiB: memory of one plugin run (Luau plus physics together).
 - `kMaxCodeTime` 100 ms: time the code itself may use (waiting for the server does not count, see `api_call`).
 - `kMaxTotalTime` 5 s: hard wall-clock limit of a run, to stop a run that only waits.
+- `kRunStatement` 3 s and `kStepStatement` 1 s: one statement of the database in a run and in a step of a loop or a room. `kRowWait` 1 s: the wait for a row that another run holds. See `run_limits`.
+- `kLastWordTime` 5 s and `kLastWordWait` 4 s: the whole step, and one statement or one row, of a `leave` or a `stop`. They come once, what they save would be lost.
+- `kWriteWait` 4.5 s: a statement or a row of the writes of a room on another server. It is below `kMaxTotalTime`, a write that got its row later than that is undone anyway.
+- `kNoHome` and `kSlowDatabase`: the texts "the home of the game didn't answer" and "the database took too long", by which `hear_home` knows an absent home and a slow database.
 - `kMaxApiCalls` 100: calls into the server API per plugin run.
 - `kMaxLoopMemory` 16 MiB: a loop keeps its state, so it gets more.
 - `kMaxLoopApiCalls` 50: API calls per loop step.
@@ -64,6 +68,7 @@ If the build uses ThreadSanitizer or AddressSanitizer (detected with `__has_feat
 - `kMinEverySeconds` 60 and `kMaxEverySeconds` 30 days: bounds of a job interval.
 - `kMaxRoomMessages` 1000 and `kMaxRoomBytes` 4 MiB: what a room may send in one step (a broadcast counts once per player).
 - `kMaxJobs` 64: jobs per plugin (each one would take a queue slot every minute).
+- `kMaxRpcs` 256: rpcs per plugin, each is a row and a line in the panel. Counted when code is inspected for publishing; a version that is live already keeps what it has.
 - `kMaxSafeInteger` 9007199254740992.0 (2^53): numbers that are whole and below this become integers in JSON.
 - `kMaxCodeSize` 64: longest name or fail code.
 - `kTurnMarker`: a single char whose address is the signal a handler yields while it waits for its turn on Player Data.
@@ -76,7 +81,7 @@ If the build uses ThreadSanitizer or AddressSanitizer (detected with `__has_feat
 A C++ exception (a `std::runtime_error`) for errors meant for the plugin's code. `api_call` catches it and turns it into a Lua error, which the plugin can catch with `pcall`. Thrown all over the helpers below.
 
 #### `struct Context`
-All state of one machine, reached from Lua callbacks through `lua_callbacks(state)->userdata`. Fields in plain words: `access` (the game's access record; null while the top of the code runs, which is why data calls fail there), `loop` (true for loops and rooms), `room` (the `RoomLink`, if any), `before_data` (a callback to run before the first data call, so a step that never touches data opens no transaction), `max_api_calls`, `max_memory`, `memory` (bytes Luau holds now), `peak` (most that Luau plus physics held; used for billing), `deadline` and `give_up` (soft and hard time points), `waited` (time spent inside server calls), `timed_out`, `database_failed`, `api_calls`, `room_messages`, `room_bytes`, `failure` (the code passed to `ansekai.fail`), `handlers` (what the top registered), `references` (Lua registry references of the handler functions, keyed like `rpc:name`, `hook:name`, `job:name`, or `start`, `tick`, `stop`, `join`...), `realtime` and `storage` (access records read lazily once), `logs`, `physics` (a `physics::Host` that owns the worlds and shares the memory budget), and three fields for remote rooms: `yieldable` (the one coroutine allowed to wait for the home), `yielded` (the future it waits for) and `data_turn` (the coroutine currently holding the turn on Player Data).
+All state of one machine, reached from Lua callbacks through `lua_callbacks(state)->userdata`. Fields in plain words: `access` (the game's access record; null while the top of the code runs, which is why data calls fail there), `loop` (true for loops and rooms), `room` (the `RoomLink`, if any), `before_data` (a callback to run before the first data call, so a step that never touches data opens no transaction), `max_api_calls`, `max_memory`, `memory` (bytes Luau holds now), `peak` (most that Luau plus physics held; used for billing), `deadline` and `give_up` (soft and hard time points), `waited` (time spent inside server calls), `timed_out`, `database_failed`, `database_problem` (why, for the logs of the game), `waited_for_data` (the database was slow or away), `inspecting` (the code is about to be published), `api_calls`, `room_messages`, `room_bytes`, `failure` (the code passed to `ansekai.fail`), `handlers` (what the top registered), `references` (Lua registry references of the handler functions, keyed like `rpc:name`, `hook:name`, `job:name`, or `start`, `tick`, `stop`, `join`...), `realtime` and `storage` (access records read lazily once), `logs`, `physics` (a `physics::Host` that owns the worlds and shares the memory budget), and three fields for remote rooms: `yieldable` (the one coroutine allowed to wait for the home), `yielded` (the future it waits for) and `data_turn` (the coroutine currently holding the turn on Player Data).
 
 #### `context_of(state)`
 Returns the `Context` stored in the Luau state's callbacks userdata. Used by every Lua-facing function.
@@ -115,7 +120,7 @@ Reads a string argument (raising a Lua type error if it is not one) and returns 
 Optional version number argument for compare-and-set writes. Missing or nil gives `nullopt`. Otherwise the number must be finite, at least 0 and at most 9e15, else Lua error "a version is a whole number". Used by `data_set` and `realtime_set`.
 
 #### `player_argument(state, context, index)`
-Reads a player id and checks it exists in this game: the text must be 36 characters long and a query `SELECT 1 FROM players WHERE id::text = $1 AND game_id = $2` must find it. Otherwise `ApiError("no such player in this game")`. Why: a plugin must not reach a player of another game, and a malformed id would make PostgreSQL error and break the transaction. Side effect: one database query per call.
+Reads a player id and checks it exists in this game: the query `SELECT 1 FROM players WHERE id = $1 AND game_id = $2` must find it. The text goes through `db::id` and the function returns that: one that isn't an id finds nobody instead of an error of PostgreSQL that breaks the transaction, and one in capital letters goes on in small ones, as leases and rooms know the player. Otherwise `ApiError("no such player in this game")`. Why: a plugin must not reach a player of another game. Side effect: one database query per call.
 
 #### `key_argument(state, index)`
 Reads a key name and checks `data::valid_key`, else `ApiError("invalid_key_name")`.
@@ -193,7 +198,7 @@ Reads a message with `message_argument` and adds to the step counters: one messa
 `ansekai.room.close(result?)`. Ends the room after the step; the result (default `"null"`) goes to the room's record.
 
 #### `rooms_create(state, context)`
-`ansekai.rooms.create(name, options?)`. Options: `lifetime` (integer seconds, else "invalid_lifetime"), `data`, `players` (list of strings, else "players must be a list of ids"), `region`. Calls `rooms::open`; on failure throws its error text. Returns the new room id. Note: player ids here are not checked against the game by this function (that happens inside `rooms::open`: (unclear: not visible in this file)).
+`ansekai.rooms.create(name, options?)`. Options: `lifetime` (integer seconds, else "invalid_lifetime"), `data`, `players` (list of strings, else "players must be a list of ids"), `region`. Gives `rooms::open` the time the run ends at (`give_up`), so the wait for a room on another server isn't longer than the run. Calls `rooms::open`; on failure throws its error text. Returns the new room id. Note: player ids here are not checked against the game by this function (that happens inside `rooms::open`: (unclear: not visible in this file)).
 
 #### `rooms_add(state, context)`
 `ansekai.rooms.add(room, player)`. Checks the player with `player_argument`, then `rooms::add_player`. Returns a boolean.
@@ -241,7 +246,10 @@ Same idea for storage: lazily reads the "storage" access record, calls `storage:
 `ansekai.storage.delete(id)`. Returns true unless the answer had an error; a missing file counts as not-found (false).
 
 #### `api_call<Function>(state)` (template)
-The wrapper of every server call. Steps: fail if `context.access` is null ("data can only be used inside a handler", which happens at the top of the code); count the call and fail beyond `max_api_calls` ("too many calls in one run"); run `before_data` once if set (and clear it); call `Function`. `ApiError` becomes a Lua error with its text. `DatabaseError` sets `database_failed` (so a `pcall` in the code can not hide that the transaction is broken) and gives "the database refused this". Finally it adds the time spent to both `deadline` and `waited`, so waiting for the database is not counted against the code's 100 ms.
+The wrapper of every server call. Steps: fail if `context.access` is null ("data can only be used inside a handler", which happens at the top of the code); count the call and fail beyond `max_api_calls` ("too many calls in one run"); start no call once `give_up` has passed ("the plugin ran out of time", `timed_out`); run `before_data` once if set (and clear it); call `Function`. `ApiError` becomes a Lua error with its text. `DatabaseError` sets `database_failed` (so a `pcall` in the code can not hide that the transaction is broken) and gives "the database refused this", or "the database took too long" when the limits of the transaction ended it; `database_problem` keeps the reason for the logs, `waited_for_data` whether the database was slow or away. Finally it adds the time spent to both `deadline` and `waited`, so waiting for the database is not counted against the code's 100 ms.
+
+#### `hear_home(context, answer)`
+Looks at an error a home answered. When the home didn't answer, was busy or its database was away or took too long, it sets `context.waited_for_data`: a room on another server hears that as an error of its call, but it is no bug of its code. Called by `push_answer` and for each handler that waited.
 
 #### `push_answer(state, answer)`
 Used for answers from the home. The answer is an object with `n` (count) and `values` (map "1", "2"... to values), or contains `error`. An error (or a non-object) throws `ApiError`. Otherwise pushes `n` values (missing or null as nil) and returns `n`.
@@ -259,7 +267,7 @@ Common body of `start`, `tick`, `stop`. Only loops may use it. The argument must
 `ansekai.start(fn)`, `ansekai.tick(fn)`, `ansekai.stop(fn)`: call `add_phase` with their name.
 
 #### `add_rpc(state)`
-`ansekai.rpc(name, fn, options?)`. Plugin only. `options.public` true allows the call without a signed-in player. Name must pass `valid_name`. Pushes a `Handler{"rpc", name, public, 0}` and stores the reference under `rpc:<name>`.
+`ansekai.rpc(name, fn, options?)`. Plugin only. `options.public` true allows the call without a signed-in player. Name must pass `valid_name`; while the code is inspected, `kMaxRpcs` rpcs at most ("a plugin has at most 256 rpcs"). Pushes a `Handler{"rpc", name, public, 0}` and stores the reference under `rpc:<name>`.
 
 #### `add_hook(state)`
 `ansekai.on(event, fn)`. In a room: the event must be `join`, `leave`, `message` or `cheat`, each once, stored under the event name. In a plugin: the event must be in `kHooks`, else "there is no hook with this name"; stored as a `hook` handler and under `hook:<name>`. Loops are refused.
@@ -317,21 +325,41 @@ Bytes now held: Luau's plus physics's. Used by owners to meter memory.
 
 #### `LoopMachine::step(tick)`
 Runs one step. Returns a `TickResult` (outcome, code, error, logs, micros, cpu_micros). A phase the code does not offer returns `Done` and does nothing.
-1. Reset per-step counters of the context (deadline = now + `tick.budget` times slowdown, give-up = now + 1 s, waited, flags, api calls, room counters, failure, logs) and set `access` and `before_data`.
+1. Reset per-step counters of the context (deadline = now + `tick.budget` times slowdown, give-up = now + 1 s, or + 5 s for the last word of a player or a room, `leave` and `stop` (`last_word`), waited, flags, api calls, room counters, failure, logs) and set `access` and `before_data`.
 2. `push_arguments`: pushes the handler and a context table `{room or loop = id/name, tick, rate}`. For `join` or `leave` it adds the player id (2 arguments); for `message` or `cheat` it adds the player and the message parsed from JSON (3 arguments); otherwise it adds `seconds` (2 arguments).
 3. `settle` (a lambda) finishes a resumed coroutine: if it yielded with a pending home future it goes to `waiting`; if it yielded with the turn marker it goes to `turn_waiting`; any other yield is an error ("a handler can't yield, only the calls of the server wait"); an ended handler gives up the data turn; the first error of the step is kept; the registry reference is released.
 4. For a remote room: first resume handlers whose answers are ready (with the answer values, or by `lua_resumeerror` for an error answer); then, while nobody holds the turn, resume up to `kTurnsInStep` handlers from `turn_waiting`; then run this step's handler in its own coroutine (it may yield only if fewer than `kMaxWaitingHandlers` already wait). Otherwise (not remote) it is a plain `lua_pcall`.
-5. Pick the outcome, in this order: `failure` set (Failed, with code), `timed_out` (TimedOut, error text includes ms spent versus budget), `database_failed` (error "the database refused a call", outcome stays the default Crashed), `LUA_ERRMEM` (OutOfMemory), other error (error text, outcome Crashed by default), else Done. `bad_alloc` gives OutOfMemory; other exceptions give an error text.
+5. Pick the outcome, in this order: `failure` set (Failed, with code), `timed_out` (TimedOut; when the code's own time was over its budget the error says the ms it ran and the ms it had, and when it was within it the waits took the rest: `waited_for_data` is set and the error says how long it waited for its data), `database_failed` (error `database_problem`: "the database refused a call", or "the database took too long, another run may hold the same data"; `waited_for_data` goes into the result; outcome stays the default Crashed), `LUA_ERRMEM` (OutOfMemory), other error (error text, outcome Crashed by default; `waited_for_data` when `hear_home` set it), else Done. `bad_alloc` gives OutOfMemory; other exceptions give an error text.
 6. Clear `access` and `before_data`, compute `micros` (time minus waits), `cpu_micros` (thread CPU time via `usage::cpu::thread_micros`) and move the logs out.
 
 #### `ansekai::plugins::compile(source)`
 Calls `Luau::compile`. Luau reports a failure by returning bytecode whose first byte is zero followed by the message; this function turns that into `{"", message}`. On success returns `{bytecode, ""}`. Never throws for bad source. `wrap_data_calls` also uses it to compile `kTurnWrapper`, and `rooms/network.cpp` uses it for its two built-in scripts.
 
 #### `ansekai::plugins::inspect(name, bytecode, game_id)`
-Runs only the top of the code in a fresh machine, with no access (so data calls fail), and returns the handlers it registered. Errors: load error; "the top of the code ran out of time"; "the top of the code ran out of memory" (when memory reaches 8 MiB); and "<name> is there twice" when two handlers have the same kind and name. The `game_id` is given to physics so worlds made at the top count for the game. Caller: `plugins/routes.cpp` when saving or publishing.
+Runs only the top of the code in a fresh machine marked `inspecting`, with no access (so data calls fail), and returns the handlers it registered. Errors: load error; "the top of the code ran out of time"; "the top of the code ran out of memory" (when memory reaches 8 MiB); and "<name> is there twice" when two handlers have the same kind and name. The `game_id` is given to physics so worlds made at the top count for the game. Caller: `plugins/routes.cpp` when saving or publishing.
 
 #### `ansekai::plugins::run(request)`
 Runs one handler in a fresh machine; nothing stays behind. Steps: new `Context` (physics game id set), open machine, load code. If loading failed: TimedOut or Crashed with the error. If the code does not offer `kind:name`: Crashed with "the code doesn't offer <name>". Otherwise sets `access`, calls the handler with two arguments, a context table (`player` if given, `plugin`) and the params as a Lua value, with `lua_pcall` expecting one result. Outcome order: Failed, TimedOut, database failed (Crashed), out of memory, other error (Crashed with the message), else the result is read with `read_json` and, if its dump is over 64 KB, Crashed "the result is too large"; otherwise Done. `bad_alloc` gives OutOfMemory; other exceptions give Crashed. Then fills `micros` (minus waits), `cpu_micros`, `byte_seconds` (peak memory times seconds the run took, for billing) and `logs`.
+
+#### `ansekai::plugins::run_limits()` / `step_limits(phase)` / `write_limits()`
+The `db::Limits` of a run (`kRunStatement`, `kRowWait`), of a step (`kStepStatement`, `kRowWait`; `kLastWordWait` for both in a `leave` or a `stop`) and of the writes of a room on another server (`kWriteWait` for both), times `kSlowdown`. The callers give them to the `Transaction` they open around the machine.
+
+### `backend/src/plugins/code_cache.cpp` — the cache of compiled code
+
+#### Constants
+`kServerCode` 128 MB: compiled code of every game together (a version is a few kilobytes and 320 KB at most). `kEntryCost` 256: what an entry holds next to its code; it counts too, so many tiny versions have a price.
+
+#### `CodeCache::find(key)`
+Under the mutex: looks the key up, moves its entry to the front of the list (`splice`, nothing is copied) and returns the code. `nullptr` when it isn't there.
+
+#### `CodeCache::keep(key, code)`
+Does nothing for code bigger than the whole limit or a key that is there already (two threads may compile the same version at once). Lets go entries from the end of the list until the new one fits, then puts it in front. `places_` is keyed by views into the entries of the list, whose addresses never move.
+
+#### `CodeCache::bytes()`
+The bytes it holds, code, keys and `kEntryCost` together. Used by the test.
+
+#### `ansekai::plugins::compiled(key, source)`
+Holds the one `CodeCache` of the server (function-local static). Asks it first; else calls `source`, compiles and keeps the result. The query and the compile run outside the lock. Code that doesn't compile is not kept. Keys: `plugin <id> <version>`, `loop <id> <version>`, `room <template> <version>`, and `source <sha256>` for the code another server sent with a room.
 
 ## Settings, constants and limits
 
@@ -343,6 +371,10 @@ Runs one handler in a fresh machine; nothing stays behind. Steps: new `Context` 
 | `kMaxCodeTime` | 100 ms | code time of a plugin run, and of the top of any code |
 | `kMaxTotalTime` | 5 s | wall-clock cap of a plugin run |
 | `kMaxLoopTotalTime` | 1 s | wall-clock cap of one loop step |
+| `kRunStatement` / `kStepStatement` | 3 s / 1 s | one database statement of a run, of a step |
+| `kRowWait` | 1 s | wait for a row another run holds |
+| `kLastWordTime` / `kLastWordWait` | 5 s / 4 s | a `leave` or a `stop`, one statement or row of it |
+| `kWriteWait` | 4.5 s | a statement or row of the writes of a remote room |
 | `kMaxApiCalls` | 100 | server calls per plugin run |
 | `kMaxLoopApiCalls` | 50 | server calls per loop step |
 | `kMaxLogs` / `kMaxLogSize` | 20 / 500 bytes | log lines and their length |
@@ -350,6 +382,8 @@ Runs one handler in a fresh machine; nothing stays behind. Steps: new `Context` 
 | `kMaxDepth` | 32 | table nesting when reading |
 | `kMinEverySeconds` / `kMaxEverySeconds` | 60 / 30 days | job interval |
 | `kMaxJobs` | 64 | jobs per plugin |
+| `kMaxRpcs` | 256 | rpcs per plugin, counted when it is published |
+| `kServerCode` / `kEntryCost` | 128 MB / 256 bytes | compiled code of the server, cost of one entry |
 | `kMaxRoomMessages` / `kMaxRoomBytes` | 1000 / 4 MiB | room sends per step |
 | `kMaxSafeInteger` | 2^53 | limit for whole numbers read as integers |
 | `kMaxCodeSize` | 64 | length of names and fail codes |
@@ -370,7 +404,7 @@ Runs one handler in a fresh machine; nothing stays behind. Steps: new `Context` 
 - In remote rooms, only the one coroutine in `context.yieldable` may yield. Plugin code that yields on its own gets "a handler can't yield...".
 - `data_turn` ordering: the first handler that waits for the home on `data` holds the turn; others wait in `turn_waiting` and are resumed in order, at most `kTurnsInStep` per step.
 - `kTurnWrapper` is compiled once (a function-local static) and used for every remote room machine.
-- `player_argument` needs a database query per call and demands the id to be exactly 36 characters.
+- `player_argument` needs a database query per call.
 - The `add_job` error text states the interval limits backwards (see the entry).
 - `read_json` turns an empty Lua table into an empty array, not an object.
 - Memory counts Luau plus physics together; `allocate` includes `physics->bytes`.

@@ -11,7 +11,7 @@ Words first. **Ansekai** is the game backend. A **plugin** is a Luau script (Lua
  Panel (admin) -->|                               |
  Game client   -->| routes.cpp                    |--compile/inspect/run-->+---------+
  players/routes   | (HTTP, execute, hooks, jobs,  |                        | vm.cpp  |
-  fire()       -->|  bytecode cache, thread pool) |<------RunResult--------| Luau    |
+  fire()       -->|  thread pool), code_cache.cpp |<------RunResult--------| Luau    |
  main.cpp tick -->|                               |                        | sandbox |
   run_due_jobs    +-------------------------------+                        +----+----+
                                                                                 |
@@ -28,6 +28,7 @@ Words first. **Ansekai** is the game backend. A **plugin** is a Luau script (Lua
 ```
 
 - `vm.hpp` is the contract between `routes.cpp`, the other modules and `vm.cpp`. `RoomLink` is the abstract class a room implements so Luau can talk to it (send, broadcast, kick, state, world, history). `LoopMachine` is the machine that is kept alive.
+- `code_cache.cpp` keeps published bytecode for plugins, loops and rooms in one cache (`plugins::compiled`); it calls `compile` when the code isn't there.
 - Direction of knowledge: `vm.cpp` knows the physics, replica and history modules (it calls their `open` functions). They do not know `vm.cpp`; they reach the machine only through a `Host` (physics) or a `RoomLink` (replica, history, room world).
 - Callers (checked by grep): `main.cpp` calls `add_routes` and `run_due_jobs`; `players/routes.cpp` calls `fire`, `call_access`, `lane_of`, `client_call`; `loops/loops.cpp`, `rooms/rooms.cpp`, `rooms/routes.cpp` build `LoopMachine`; `rooms/network.cpp` calls `compile` and `run`.
 
@@ -53,9 +54,9 @@ POST /api/plugins/call
            -> lane_of (header X-Ansekai-Lane) -> check_gate (rate, limits, peer rules)
            -> client_call:
                 find rpc handler in plugin_handlers -> session check (unless public)
-                -> bytecode_of (cache by plugin id + version, else compile from plugin_versions)
+                -> bytecode_of (plugins::compiled by plugin id + version, else compile from plugin_versions)
                 -> execute:
-                     usage::cpu::Scope -> Transaction -> HeldChanges -> plugins::run(...)
+                     usage::cpu::Scope -> Transaction (run_limits) -> HeldChanges -> plugins::run(...)
                      Done and not dry? -> commit, release held realtime changes
                      else rollback (transaction ends without commit)
                      logs + usage meter (not for dry runs)
@@ -65,7 +66,7 @@ POST /api/plugins/call
 ### 2.3 Hooks and jobs
 
 ```
-players/routes.cpp: fire(game, "player.signed_in", player) -> run_later -> pool.submit(lane = game id)
+players/routes.cpp: fire(game, "player.signed_in", player) -> run_later -> pool.submit(lane = kind + game, group = game)
 main.cpp tick "jobs": run_due_jobs -> moves next_run FIRST -> run_later
 pool thread: find access (find_access_by_id) -> bytecode_of -> execute (not dry)
 queue full for the lane -> run lost, log line to the developer at most once a minute per game
@@ -108,9 +109,9 @@ handler calls ansekai.data.get -> turn wrapper (kTurnWrapper, Luau): yields whil
 |---|---|---|
 | Plugin rows: `plugins`, `plugin_versions`, `plugin_handlers`, `live_version`, job `next_run` | Database (via `db::Database`) | permanent |
 | Plugin logs and usage | Database logs and `usage` meter | by those modules |
-| Bytecode cache (`bytecode_of`) | Process memory: static map under a static mutex, key = (plugin id, version), cleared when it holds `kMaxCachedCode` (4096) entries | process |
+| Compiled code (`plugins::compiled`) | Process memory: one `CodeCache` for plugins, loops and rooms, 128 MB; what wasn't used for the longest time goes first | process |
 | "Queue full" told-times (`run_later`) | Process memory, static mutex and map by game | process |
-| Background thread pool (`background()`) | Process, function-local static `core::ThreadPool` (4 threads, queue 1024, 256 per lane) | process |
+| Background thread pool (`background()`) | Process, function-local static `core::ThreadPool` (8 threads, queue 8192, 256 per lane, 2 threads per game) | process |
 | One-shot machine (Luau state, `Context`) | Heap, owned by `Machine` guard | one `run` |
 | `LoopMachine` state (Luau state, `waiting`, `turn_waiting`) | Heap, owned by the room or loop | life of the room or loop |
 | Physics worlds and bodies (Jolt, Box2D) | Heap, counted by the allocator into `Host.bytes`; handles are Luau userdata | life of the machine (or until `world` is dropped) |
@@ -121,10 +122,10 @@ handler calls ansekai.data.get -> turn wrapper (kTurnWrapper, Luau): yields whil
 
 ## 4. Threads and locks
 
-- HTTP handlers (`http_call`, panel routes, `client_call`) run on the server's request threads. `execute` takes the thread's own database connection (`db::thread_connection`), so each run has its own transaction.
-- Hooks and jobs run on the pool threads of `background()`. The lane is the game id; a lane takes at most a quarter of the queue.
+- HTTP handlers (`http_call`, panel routes, `client_call`) run on the server's request threads. `execute` takes the thread's own database connection (`db::thread_connection`), so each run has its own transaction. `run_limits` ends a statement that takes too long or waits too long for a row; loops and rooms use `step_limits`, the writes of remote rooms `write_limits`.
+- Hooks and jobs run on the pool threads of `background()`. The lane is the hooks of a game or its jobs, 256 waiting each; a game has 2 threads at once.
 - Rooms and loops call `LoopMachine::step` from their own driver. `LoopMachine` belongs to one thread at a time; never call `step` from two threads together. Which thread drives a room is decided in `rooms/rooms.cpp` (unclear: not read in this module's files).
-- Locks in this module: `bytecode_of` static mutex (held only for lookup and insert, not during compile or the database query, so two threads may compile the same version once each); `run_later` told-times mutex; `worlds_mutex` in `physics2d.cpp` (covers create and destroy of Box2D worlds and the per-game count).
+- Locks in this module: the mutex of `CodeCache` (held only for lookup and insert, not during compile or the database query, so two threads may compile the same version once each); `run_later` told-times mutex; `worlds_mutex` in `physics2d.cpp` (covers create and destroy of Box2D worlds and the per-game count).
 - `thread_local Host *current` in `physics_memory.cpp`: `Paying` sets it so the allocator knows whom to charge. The charge is an `std::atomic<int64_t>` owner counter written into a header in front of every block, so a block freed later, from another call or a destructor, is still subtracted from the right owner.
 - Physics is single-threaded inside the step of the code that asks for it (see the comment in `CMakeLists.txt`).
 - No callbacks are made under the module's own locks.
@@ -155,7 +156,7 @@ What it checks:
 - Source size (`kMaxSourceSize` 64 KiB), name length, plugin count per game (50).
 - Client route: JSON object body, session for non-public rpc, gate (rate, limits, peer rules) after `call_access`. Do not move the gate before `call_access`.
 - Inside the sandbox: `luaL_sandbox`, `debug` removed, `ansekai` subtables set read-only by hand, the top of the code has no database access, time/memory/API-call/log/message limits, table depth 32, result 64 KiB, JSON values read under a budget.
-- Player ids must be exactly 36 characters and are checked against the database (`player_argument`); keys, names and fail codes are validated.
+- Player ids go through `db::id` and are checked against the database (`player_argument`); keys, names and fail codes are validated.
 - Physics: option values must be finite and in range, raw reads (`lua_rawgetfield`) so metatables cannot run code mid-call, handles are checked live before use, memory is charged to the machine.
 - Panel responses may carry full error text (it is the owner); client responses never do.
 
@@ -165,17 +166,19 @@ What it checks:
 |---|---|
 | Memory of one run / loop machine | 8 MiB / 16 MiB (Luau plus physics together) |
 | Code time of a run | 100 ms (server-call waiting time is added back), wall clock 5 s |
-| Loop step wall clock | 1 s |
+| Loop step wall clock | 1 s, 5 s for a `leave` or a `stop` |
+| Database statement of a run / of a step | 3 s / 1 s, 1 s of it for a row that another run holds; 4 s in a `leave` or a `stop`, 4.5 s for the writes of a remote room |
 | Server API calls | 100 per run, 50 per loop step |
 | Logs | 20 lines, 500 bytes each |
 | Result / table depth | 64 KiB / 32 |
 | Job interval, jobs per plugin | 60 s to 30 days, 64 |
+| Rpcs per plugin | 256, counted when it is published |
 | Room sends per step | 1000 messages, 4 MiB |
-| Pool | 4 threads, queue 1024, 256 per game |
+| Pool | 8 threads, queue 8192, 256 hooks and 256 jobs per game, 2 threads per game |
 | Physics | 4 worlds per machine, 4096 bodies per world, step cut at 0.25 s, 1024 contacts per step, 256 2D worlds per game in the process |
-| Replica | key 200 B, value 16 KiB, 10000 keys, 2 MiB total, 512 removals remembered |
+| Replica | key 200 B of UTF-8, value 16 KiB, 10000 keys, 2 MiB total, 512 removals remembered |
 | History | 128 bodies, 8 parts, 32 part names, 1 s kept |
-| Bytecode cache | 4096 entries |
+| Compiled code | 128 MB for plugins, loops and rooms together |
 | Slowdown | `kSlowdown` is 1 and 10 with a sanitizer, multiplies every time limit |
 
 Costs worth knowing: every `Paying` object sets a thread-local; `player_argument` costs a database query per call; the history ring allocates all frames at start (`rate * kKeptSeconds + 1`); `History::memory` counts capacity, so it only grows.

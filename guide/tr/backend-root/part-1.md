@@ -105,7 +105,7 @@ Loop'lar ve eklentiler için 3B fizik; onu isteyen kodun adımı içinde tek iş
 - Kullanıma sunulduktan sonra: `TSUNAGI_SANITIZE` açıksa `Jolt` hedefine `-fno-sanitize=vptr` eklenir. Yorum şunu açıklar: Jolt, düz bir `ShapeFilter` üzerinde bir `SimShapeFilterWrapper` çağırmayı bilerek yapar; vptr denetimi bunu işaretler ve bir bastırma dosyası (suppression file) bunu gizleyemez (belleğe bakmak için bir pipe ister ve onsuz ölür), bu yüzden denetim Jolt'un dışında, bizim kodumuzda kalır.
 
 #### Box2D (FetchContent)
-2B fizik, v3.1.1, özet doğrulamalı, `EXCLUDE_FROM_ALL`. `BOX2D_AVX2` OFF (yalnızca SSE2, eski makineler çalışsın diye), `BOX2D_SANITIZE` OFF. Sonra `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=1024)`: Box2D tüm sürecin her dünyasını (world) tek bir dizide tutar ve yoğun bir sunucuda her loop'un bir dünyası olduğunda varsayılan 128 çok az kalır.
+2B fizik, v3.1.1, özet doğrulamalı, `EXCLUDE_FROM_ALL`. `BOX2D_AVX2` OFF (yalnızca SSE2, eski makineler çalışsın diye), `BOX2D_SANITIZE` OFF. Sonra `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=4096)`: Box2D tüm sürecin her dünyasını (world) tek bir dizide tutar ve yoğun bir sunucuda her loop'un bir dünyası olduğunda varsayılan 128 çok az kalır.
 
 #### Hedef `ansekai_core` (statik kütüphane)
 main.cpp dışındaki tüm kaynakları tutar.
@@ -247,7 +247,7 @@ Adım adım:
 | nlohmann_json | 3.12.0 | Özetle sabitlenmiş indirme |
 | Luau | 0.746 | Özetle sabitlenmiş, yamalı |
 | Jolt | v5.3.0 | Özetle sabitlenmiş, en çok SSE4.2, deterministik |
-| Box2D | v3.1.1 | Özetle sabitlenmiş, `B2_MAX_WORLDS=1024` |
+| Box2D | v3.1.1 | Özetle sabitlenmiş, `B2_MAX_WORLDS=4096` |
 | `CROSS_PLATFORM_DETERMINISTIC` | ON | Her makinede aynı fizik |
 | `kTickPeriod` | 5 sn | Ticker aralığı |
 | `kLastWriteTries` | 4 | Durma sırasında bekleyen veriyi yazma denemesi |

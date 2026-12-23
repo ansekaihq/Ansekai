@@ -2,7 +2,7 @@
 
 ## Bu bölüm nedir
 
-Bu bölüm tek bir dosyadır: `backend/src/plugins/vm.cpp`. Herkese açık bildirimleri `backend/include/ansekai/plugins/vm.hpp` içinde durur. Plugin'lerin makine dairesidir. Modülün geri kalanı (route'lar, loop'lar, room'lar) buraya bir kod verir ve karşılığında bir sonuç alır.
+Bu bölüm `backend/src/plugins/vm.cpp` dosyasıdır, sonunda da onun derlediğini tutan küçük `code_cache.cpp` var. Makinenin herkese açık bildirimleri `backend/include/ansekai/plugins/vm.hpp` içinde durur. Plugin'lerin makine dairesidir. Modülün geri kalanı (route'lar, loop'lar, room'lar) buraya bir kod verir ve karşılığında bir sonuç alır.
 
 Önce birkaç terim. **Ansekai** oyun backend'idir. **Game** (oyun), bir müşterinin oyunudur. **Plugin**, bir oyun geliştiricisinin sunucuda kod çalıştırmak için yazdığı küçük bir Luau betiğidir. **Luau**, Ansekai'nin kullandığı Lua lehçesidir (Roblox tarafından yapılmıştır). **Bytecode** (bayt kodu), kaynak kodun derlenmiş halidir; Luau bytecode'u doğrulamaz, bu yüzden bytecode yalnızca aşağıdaki `compile` fonksiyonundan gelmelidir. **Handler** (işleyici), betiğin kaydettiği bir fonksiyondur: `rpc` (bir istemci onu adıyla çağırır), `hook` (`player.signed_in` gibi bir şey olduğunda çalışır) veya `job` (her N saniyede bir çalışır). **Loop** (döngü), adımlar arasında değişkenlerini koruyan ve `start`, `tick`, `stop` evrelerine (phase) sahip olan bir betiktir. **Room** (oda), canlı bir maçtır (oyunculu bir loop); oda kodu ayrıca `join`, `leave`, `message` ve `cheat` olaylarını da dinler. **Home** (ana sunucu), bir oyunun verisine sahip olan sunucudur. **Remote room** (uzak oda), oyunun home sunucusundan farklı bir sunucuda çalışan bir odadır, bu yüzden veri çağrıları home'a kadar gitmek zorundadır. **Player Data** (oyuncu verisi), oyuncu başına anahtar/değer deposudur (`ansekai.data`). **Sandbox** (korumalı alan), dosyalara, ağa ve diğer çalıştırmalara erişemeyen kilitli bir Luau makinesidir. **Kumi** görsel betiklemedir; grafikleri buraya gelmeden önce Luau'ya çevrilir.
 
@@ -36,7 +36,7 @@ every ansekai.data / realtime / storage / cache / rooms call:
          adds the waiting time back to the deadline
 ```
 
-Çağıranlar (grep ile kontrol edildi): `plugins/routes.cpp` `compile`, `inspect` ve `run` çağırır. `loops/loops.cpp` `compile` çağırır ve `LoopMachine` oluşturur. `rooms/rooms.cpp` ve `rooms/routes.cpp` `compile` çağırır ve `RoomLink` ile `LoopMachine` oluşturur. `rooms/network.cpp`, uzak odalar için kullanılan iki küçük yerleşik betik (bir köprü ve çağrıları okuyan bir betik) için `compile` ve `run` çağırır.
+Çağıranlar (grep ile kontrol edildi): `plugins/routes.cpp` `compile`, `inspect` ve `run` çağırır. `loops/loops.cpp` `compile` çağırır ve `LoopMachine` oluşturur. `rooms/routes.cpp` `compile` çağırır; o ve `rooms/rooms.cpp` `RoomLink` ile `LoopMachine` oluşturur. Yayımlanmış kod hepsine `plugins::compiled`'dan gelir. `rooms/network.cpp`, uzak odalar için kullanılan iki küçük yerleşik betik (bir köprü ve çağrıları okuyan bir betik) için `compile` ve `run` çağırır.
 
 ## Dosyalar
 
@@ -53,6 +53,10 @@ Derleme ThreadSanitizer veya AddressSanitizer kullanıyorsa (`__has_feature` ile
 - `kMaxMemory` 8 MiB: bir plugin çalıştırmasının belleği (Luau ve physics birlikte).
 - `kMaxCodeTime` 100 ms: kodun kendisinin kullanabileceği süre (sunucuyu beklemek sayılmaz, bkz. `api_call`).
 - `kMaxTotalTime` 5 s: bir çalıştırmanın katı duvar saati sınırı; yalnızca bekleyen bir çalıştırmayı durdurmak içindir.
+- `kRunStatement` 3 s ve `kStepStatement` 1 s: bir çalıştırmada ve bir loop ya da oda adımında tek bir veritabanı ifadesi. `kRowWait` 1 s: başka bir çalıştırmanın tuttuğu bir satırı bekleme. Bkz. `run_limits`.
+- `kLastWordTime` 5 s ve `kLastWordWait` 4 s: bir `leave` ya da `stop` adımının tamamı ve onun tek bir ifadesi ya da satırı. Bir kez gelirler, sakladıkları yoksa kaybolurdu.
+- `kWriteWait` 4,5 s: başka sunucudaki bir odanın yazmalarının bir ifadesi ya da satırı. `kMaxTotalTime`'ın altındadır, satırını bundan geç alan bir yazma zaten geri alınır.
+- `kNoHome` ve `kSlowDatabase`: "the home of the game didn't answer" ve "the database took too long" metinleri; `hear_home` cevap vermeyen bir home'u ve yavaş bir veritabanını bunlardan tanır.
 - `kMaxApiCalls` 100: plugin çalıştırması başına sunucu API'sine yapılan çağrı sayısı.
 - `kMaxLoopMemory` 16 MiB: bir loop durumunu korur, bu yüzden daha fazla bellek alır.
 - `kMaxLoopApiCalls` 50: loop adımı başına API çağrısı.
@@ -64,6 +68,7 @@ Derleme ThreadSanitizer veya AddressSanitizer kullanıyorsa (`__has_feature` ile
 - `kMinEverySeconds` 60 ve `kMaxEverySeconds` 30 gün: bir job aralığının sınırları.
 - `kMaxRoomMessages` 1000 ve `kMaxRoomBytes` 4 MiB: bir odanın tek adımda gönderebileceği miktar (bir yayın, oyuncu başına bir kez sayılır).
 - `kMaxJobs` 64: plugin başına job sayısı (her biri her dakika bir kuyruk yeri alır).
+- `kMaxRpcs` 256: plugin başına rpc sayısı, her biri bir satır ve panelde bir satırdır. Kod yayımlanmak için incelenirken sayılır; zaten canlı olan bir sürümde olan kalır.
 - `kMaxSafeInteger` 9007199254740992.0 (2^53): tam sayı olan ve bunun altındaki sayılar JSON'da integer olur.
 - `kMaxCodeSize` 64: en uzun ad veya fail kodu.
 - `kTurnMarker`: tek karakterlik bir değer; adresi, bir handler Player Data üzerindeki sırasını beklerken yield ettiği işarettir.
@@ -76,7 +81,7 @@ Derleme ThreadSanitizer veya AddressSanitizer kullanıyorsa (`__has_feature` ile
 Plugin'in koduna yönelik hatalar için bir C++ istisnasıdır (bir `std::runtime_error`). `api_call` onu yakalar ve plugin'in `pcall` ile yakalayabileceği bir Lua hatasına çevirir. Aşağıdaki yardımcılarda her yerde fırlatılır.
 
 #### `struct Context`
-Bir makinenin tüm durumudur; Lua callback'lerinden `lua_callbacks(state)->userdata` ile erişilir. Alanlar sade sözlerle: `access` (oyunun erişim kaydı; kodun üst kısmı çalışırken null'dır, veri çağrılarının orada başarısız olmasının nedeni budur), `loop` (loop'lar ve room'lar için true), `room` (varsa `RoomLink`), `before_data` (ilk veri çağrısından önce çalışacak bir callback; böylece veriye hiç dokunmayan bir adım transaction açmaz), `max_api_calls`, `max_memory`, `memory` (Luau'nun şu an tuttuğu bayt), `peak` (Luau ile physics'in tuttuğu en yüksek değer; faturalama için kullanılır), `deadline` ve `give_up` (yumuşak ve sert zaman noktaları), `waited` (sunucu çağrılarında geçen süre), `timed_out`, `database_failed`, `api_calls`, `room_messages`, `room_bytes`, `failure` (`ansekai.fail`'e verilen kod), `handlers` (üst kısmın kaydettikleri), `references` (handler fonksiyonlarının Lua registry referansları; `rpc:name`, `hook:name`, `job:name` veya `start`, `tick`, `stop`, `join`... gibi anahtarlarla), `realtime` ve `storage` (bir kez tembel (lazy) okunan erişim kayıtları), `logs`, `physics` (dünyaları barındıran ve bellek bütçesini paylaşan bir `physics::Host`) ve uzak odalar için üç alan: `yieldable` (home'u beklemesine izin verilen tek coroutine), `yielded` (beklediği future) ve `data_turn` (Player Data üzerindeki sırayı şu an elinde tutan coroutine).
+Bir makinenin tüm durumudur; Lua callback'lerinden `lua_callbacks(state)->userdata` ile erişilir. Alanlar sade sözlerle: `access` (oyunun erişim kaydı; kodun üst kısmı çalışırken null'dır, veri çağrılarının orada başarısız olmasının nedeni budur), `loop` (loop'lar ve room'lar için true), `room` (varsa `RoomLink`), `before_data` (ilk veri çağrısından önce çalışacak bir callback; böylece veriye hiç dokunmayan bir adım transaction açmaz), `max_api_calls`, `max_memory`, `memory` (Luau'nun şu an tuttuğu bayt), `peak` (Luau ile physics'in tuttuğu en yüksek değer; faturalama için kullanılır), `deadline` ve `give_up` (yumuşak ve sert zaman noktaları), `waited` (sunucu çağrılarında geçen süre), `timed_out`, `database_failed`, `database_problem` (nedeni, oyunun logları için), `waited_for_data` (veritabanı yavaştı ya da uzaktaydı), `inspecting` (kod yayımlanmak üzere), `api_calls`, `room_messages`, `room_bytes`, `failure` (`ansekai.fail`'e verilen kod), `handlers` (üst kısmın kaydettikleri), `references` (handler fonksiyonlarının Lua registry referansları; `rpc:name`, `hook:name`, `job:name` veya `start`, `tick`, `stop`, `join`... gibi anahtarlarla), `realtime` ve `storage` (bir kez tembel (lazy) okunan erişim kayıtları), `logs`, `physics` (dünyaları barındıran ve bellek bütçesini paylaşan bir `physics::Host`) ve uzak odalar için üç alan: `yieldable` (home'u beklemesine izin verilen tek coroutine), `yielded` (beklediği future) ve `data_turn` (Player Data üzerindeki sırayı şu an elinde tutan coroutine).
 
 #### `context_of(state)`
 Luau state'inin callback userdata'sında saklanan `Context`'i döndürür. Lua'ya bakan her fonksiyon tarafından kullanılır.
@@ -115,7 +120,7 @@ Bir string argümanı okur (string değilse Lua tip hatası fırlatır) ve baytl
 Karşılaştır-ve-ayarla (compare-and-set) yazmaları için isteğe bağlı sürüm numarası argümanı. Eksik veya nil ise `nullopt` verir. Aksi halde sayı sonlu olmalı, en az 0 ve en fazla 9e15 olmalıdır; yoksa "a version is a whole number" Lua hatası fırlatılır. `data_set` ve `realtime_set` tarafından kullanılır.
 
 #### `player_argument(state, context, index)`
-Bir oyuncu kimliğini okur ve bu oyunda var olduğunu kontrol eder: metin 36 karakter uzunluğunda olmalı ve `SELECT 1 FROM players WHERE id::text = $1 AND game_id = $2` sorgusu onu bulmalıdır. Aksi halde `ApiError("no such player in this game")`. Neden: bir plugin başka bir oyunun oyuncusuna erişmemelidir ve bozuk biçimli bir kimlik PostgreSQL'in hata vermesine ve transaction'ın bozulmasına yol açardı. Yan etki: çağrı başına bir veritabanı sorgusu.
+Bir oyuncu kimliğini okur ve bu oyunda var olduğunu kontrol eder: `SELECT 1 FROM players WHERE id = $1 AND game_id = $2` sorgusu onu bulmalıdır. Metin `db::id`'den geçer ve fonksiyon onu döndürür: kimlik olmayan bir metin, transaction'ı bozan bir PostgreSQL hatası yerine kimseyi bulmaz; büyük harfli bir kimlik, lease'lerin ve odaların oyuncuyu bildiği gibi küçük harflerle devam eder. Aksi halde `ApiError("no such player in this game")`. Neden: bir plugin başka bir oyunun oyuncusuna erişmemelidir. Yan etki: çağrı başına bir veritabanı sorgusu.
 
 #### `key_argument(state, index)`
 Bir anahtar adı okur ve `data::valid_key` ile kontrol eder, aksi halde `ApiError("invalid_key_name")`.
@@ -193,7 +198,7 @@ Bir mesajı `message_argument` ile okur ve adım sayaçlarına ekler: bir mesaj 
 `ansekai.room.close(result?)`. Odayı adımdan sonra sonlandırır; sonuç (varsayılan `"null"`) odanın kaydına gider.
 
 #### `rooms_create(state, context)`
-`ansekai.rooms.create(name, options?)`. Seçenekler: `lifetime` (tam sayı saniye, aksi halde "invalid_lifetime"), `data`, `players` (string listesi, aksi halde "players must be a list of ids"), `region`. `rooms::open` çağırır; başarısızlıkta onun hata metnini fırlatır. Yeni oda kimliğini döndürür. Not: buradaki oyuncu kimlikleri bu fonksiyon tarafından oyuna karşı kontrol edilmez (bu `rooms::open` içinde olur: (belirsiz: bu dosyada görünmüyor)).
+`ansekai.rooms.create(name, options?)`. Seçenekler: `lifetime` (tam sayı saniye, aksi halde "invalid_lifetime"), `data`, `players` (string listesi, aksi halde "players must be a list of ids"), `region`. `rooms::open`'a çalıştırmanın biteceği zamanı verir (`give_up`); böylece başka bir sunucudaki oda, çalıştırmadan uzun beklenmez. `rooms::open` çağırır; başarısızlıkta onun hata metnini fırlatır. Yeni oda kimliğini döndürür. Not: buradaki oyuncu kimlikleri bu fonksiyon tarafından oyuna karşı kontrol edilmez (bu `rooms::open` içinde olur: (belirsiz: bu dosyada görünmüyor)).
 
 #### `rooms_add(state, context)`
 `ansekai.rooms.add(room, player)`. Oyuncuyu `player_argument` ile kontrol eder, sonra `rooms::add_player` çağırır. Bir boolean döndürür.
@@ -241,7 +246,10 @@ Storage için aynı fikir: "storage" erişim kaydını tembel okur, `storage::se
 `ansekai.storage.delete(id)`. Cevapta hata yoksa true döndürür; eksik bir dosya bulunamadı sayılır (false).
 
 #### `api_call<Function>(state)` (şablon)
-Her sunucu çağrısının sarmalayıcısıdır. Adımlar: `context.access` null ise başarısız olur ("data can only be used inside a handler"; kodun üst kısmında olan budur); çağrıyı sayar ve `max_api_calls` aşılırsa başarısız olur ("too many calls in one run"); ayarlıysa `before_data`'yı bir kez çalıştırır (ve temizler); `Function`'ı çağırır. `ApiError` metniyle bir Lua hatasına dönüşür. `DatabaseError`, `database_failed` işaretini koyar (böylece koddaki bir `pcall` transaction'ın bozulduğunu gizleyemez) ve "the database refused this" mesajını verir. Son olarak harcanan süreyi hem `deadline`'a hem `waited`'a ekler, böylece veritabanını beklemek kodun 100 ms'sine sayılmaz.
+Her sunucu çağrısının sarmalayıcısıdır. Adımlar: `context.access` null ise başarısız olur ("data can only be used inside a handler"; kodun üst kısmında olan budur); çağrıyı sayar ve `max_api_calls` aşılırsa başarısız olur ("too many calls in one run"); `give_up` geçtiyse yeni çağrı başlatmaz ("the plugin ran out of time", `timed_out`); ayarlıysa `before_data`'yı bir kez çalıştırır (ve temizler); `Function`'ı çağırır. `ApiError` metniyle bir Lua hatasına dönüşür. `DatabaseError`, `database_failed` işaretini koyar (böylece koddaki bir `pcall` transaction'ın bozulduğunu gizleyemez) ve "the database refused this" mesajını, transaction'ın limitleri bitirdiyse "the database took too long" mesajını verir; `database_problem` nedeni loglar için saklar, `waited_for_data` veritabanının yavaş ya da uzakta olup olmadığını. Son olarak harcanan süreyi hem `deadline`'a hem `waited`'a ekler, böylece veritabanını beklemek kodun 100 ms'sine sayılmaz.
+
+#### `hear_home(context, answer)`
+Home'un cevapladığı bir hataya bakar. Home cevap vermediyse, meşgulse ya da veritabanı yoksa veya çok uzun sürdüyse `context.waited_for_data`'yı ayarlar: başka sunucudaki bir oda bunu çağrısının hatası olarak duyar, ama bu kodunun hatası değildir. `push_answer` ve bekleyen her handler için çağrılır.
 
 #### `push_answer(state, answer)`
 Home'dan gelen cevaplar için kullanılır. Cevap, `n` (sayı) ve `values` ("1", "2"... değerlere eşleyen harita) içeren bir nesnedir veya `error` içerir. Bir hata (veya nesne olmayan bir şey) `ApiError` fırlatır. Aksi halde `n` değeri iter (eksik veya null nil olarak) ve `n` döndürür.
@@ -259,7 +267,7 @@ Kod bir loop ise Lua hatası fırlatır ("a loop can't use this, it only has sta
 `ansekai.start(fn)`, `ansekai.tick(fn)`, `ansekai.stop(fn)`: kendi adlarıyla `add_phase` çağırırlar.
 
 #### `add_rpc(state)`
-`ansekai.rpc(name, fn, options?)`. Yalnızca plugin. `options.public` true ise çağrıya oturum açmış oyuncu olmadan izin verir. Ad `valid_name` kontrolünü geçmelidir. Bir `Handler{"rpc", name, public, 0}` iter ve referansı `rpc:<name>` altında saklar.
+`ansekai.rpc(name, fn, options?)`. Yalnızca plugin. `options.public` true ise çağrıya oturum açmış oyuncu olmadan izin verir. Ad `valid_name` kontrolünü geçmelidir; kod incelenirken en çok `kMaxRpcs` rpc ("a plugin has at most 256 rpcs"). Bir `Handler{"rpc", name, public, 0}` iter ve referansı `rpc:<name>` altında saklar.
 
 #### `add_hook(state)`
 `ansekai.on(event, fn)`. Bir odada: olay `join`, `leave`, `message` veya `cheat` olmalı, her biri bir kez, olay adı altında saklanır. Bir plugin'de: olay `kHooks` içinde olmalı, aksi halde "there is no hook with this name"; bir `hook` handler'ı olarak ve `hook:<name>` altında saklanır. Loop'lar reddedilir.
@@ -317,21 +325,41 @@ Kod o evreyi kaydettiyse true (`references` içine bakar). Yapıcı tarafından 
 
 #### `LoopMachine::step(tick)`
 Bir adım çalıştırır. Bir `TickResult` döndürür (outcome, code, error, logs, micros, cpu_micros). Kodun sunmadığı bir evre `Done` döndürür ve hiçbir şey yapmaz.
-1. Context'in adım başına sayaçlarını sıfırlar (deadline = şimdi + `tick.budget` çarpı slowdown, give-up = şimdi + 1 s, waited, bayraklar, api çağrıları, oda sayaçları, failure, logs) ve `access` ile `before_data`'yı ayarlar.
+1. Context'in adım başına sayaçlarını sıfırlar (deadline = şimdi + `tick.budget` çarpı slowdown, give-up = şimdi + 1 s, bir oyuncunun ya da odanın son sözü olan `leave` ve `stop` için + 5 s (`last_word`), waited, bayraklar, api çağrıları, oda sayaçları, failure, logs) ve `access` ile `before_data`'yı ayarlar.
 2. `push_arguments`: handler'ı ve `{room veya loop = id/ad, tick, rate}` biçiminde bir context tablosu iter. `join` veya `leave` için oyuncu kimliğini ekler (2 argüman); `message` veya `cheat` için oyuncuyu ve JSON'dan ayrıştırılmış mesajı ekler (3 argüman); aksi halde `seconds` ekler (2 argüman).
 3. `settle` (bir lambda), devam ettirilmiş bir coroutine'i bitirir: bekleyen bir home future'ıyla yield ettiyse `waiting`'e gider; sıra işaretiyle yield ettiyse `turn_waiting`'e gider; başka herhangi bir yield hatadır ("a handler can't yield, only the calls of the server wait"); biten bir handler veri sırasını bırakır; adımın ilk hatası saklanır; registry referansı serbest bırakılır.
 4. Uzak bir oda için: önce cevapları hazır olan handler'ları devam ettirir (cevap değerleriyle veya bir hata cevabı için `lua_resumeerror` ile); sonra, sırayı kimse tutmadığı sürece `turn_waiting` içinden en fazla `kTurnsInStep` handler'ı devam ettirir; sonra bu adımın handler'ını kendi coroutine'inde çalıştırır (yalnızca zaten bekleyen handler sayısı `kMaxWaitingHandlers`'tan azsa yield edebilir). Aksi halde (uzak değilse) düz bir `lua_pcall`'dır.
-5. Sonucu şu sırayla seçer: `failure` ayarlı (Failed, kodla), `timed_out` (TimedOut, hata metni harcanan ms ile bütçeyi içerir), `database_failed` (hata "the database refused a call", sonuç varsayılan Crashed kalır), `LUA_ERRMEM` (OutOfMemory), diğer hata (hata metni, sonuç varsayılan olarak Crashed), aksi halde Done. `bad_alloc` OutOfMemory verir; diğer istisnalar bir hata metni verir.
+5. Sonucu şu sırayla seçer: `failure` ayarlı (Failed, kodla), `timed_out` (TimedOut; kodun kendi süresi bütçesini aştıysa hata çalıştığı ve sahip olduğu ms'yi söyler, aşmadıysa kalanı beklemeler almıştır: `waited_for_data` ayarlanır ve hata verisini ne kadar beklediğini söyler), `database_failed` (hata `database_problem`: "the database refused a call" ya da "the database took too long, another run may hold the same data"; `waited_for_data` sonuca geçer; sonuç varsayılan Crashed kalır), `LUA_ERRMEM` (OutOfMemory), diğer hata (hata metni, sonuç varsayılan olarak Crashed; `hear_home` ayarladıysa `waited_for_data`), aksi halde Done. `bad_alloc` OutOfMemory verir; diğer istisnalar bir hata metni verir.
 6. `access` ve `before_data`'yı temizler, `micros` (süre eksi beklemeler), `cpu_micros` (`usage::cpu::thread_micros` ile thread CPU süresi) hesaplar ve logları dışarı taşır.
 
 #### `ansekai::plugins::compile(source)`
 `Luau::compile` çağırır. Luau bir hatayı, ilk baytı sıfır olan ve mesajın izlediği bytecode döndürerek bildirir; bu fonksiyon bunu `{"", message}`'a çevirir. Başarıda `{bytecode, ""}` döndürür. Hatalı kaynak için asla fırlatmaz. `wrap_data_calls` da `kTurnWrapper`'ı derlemek için bunu kullanır ve `rooms/network.cpp` iki yerleşik betiği için kullanır.
 
 #### `ansekai::plugins::inspect(name, bytecode, game_id)`
-Kodun yalnızca üst kısmını, erişimsiz (veri çağrıları başarısız olur) yeni bir makinede çalıştırır ve kaydettiği handler'ları döndürür. Hatalar: yükleme hatası; "the top of the code ran out of time"; "the top of the code ran out of memory" (bellek 8 MiB'a ulaştığında); ve iki handler'ın türü ve adı aynıysa "<name> is there twice". `game_id`, üst kısımda yapılan dünyaların oyun için sayılması amacıyla physics'e verilir. Çağıran: kaydederken veya yayınlarken `plugins/routes.cpp`.
+Kodun yalnızca üst kısmını, `inspecting` işaretli, erişimsiz (veri çağrıları başarısız olur) yeni bir makinede çalıştırır ve kaydettiği handler'ları döndürür. Hatalar: yükleme hatası; "the top of the code ran out of time"; "the top of the code ran out of memory" (bellek 8 MiB'a ulaştığında); ve iki handler'ın türü ve adı aynıysa "<name> is there twice". `game_id`, üst kısımda yapılan dünyaların oyun için sayılması amacıyla physics'e verilir. Çağıran: kaydederken veya yayınlarken `plugins/routes.cpp`.
 
 #### `ansekai::plugins::run(request)`
 Tek bir handler'ı yeni bir makinede çalıştırır; geride hiçbir şey kalmaz. Adımlar: yeni `Context` (physics oyun kimliği ayarlı), makineyi aç, kodu yükle. Yükleme başarısız olduysa: hatayla TimedOut veya Crashed. Kod `kind:name` sunmuyorsa: "the code doesn't offer <name>" ile Crashed. Aksi halde `access`'i ayarlar, handler'ı iki argümanla çağırır: bir context tablosu (verilmişse `player`, `plugin`) ve Lua değeri olarak params; `lua_pcall` ile ve bir sonuç bekleyerek. Sonuç sırası: Failed, TimedOut, veritabanı hatası (Crashed), bellek yetersizliği, diğer hata (mesajla Crashed), aksi halde sonuç `read_json` ile okunur ve dökümü 64 KB'ı aşıyorsa Crashed "the result is too large"; değilse Done. `bad_alloc` OutOfMemory verir; diğer istisnalar Crashed verir. Sonra `micros` (beklemeler çıkarılmış), `cpu_micros`, `byte_seconds` (en yüksek bellek çarpı çalıştırmanın sürdüğü saniye; faturalama için) ve `logs` doldurulur.
+
+#### `ansekai::plugins::run_limits()` / `step_limits(phase)` / `write_limits()`
+Bir çalıştırmanın (`kRunStatement`, `kRowWait`), bir adımın (`kStepStatement`, `kRowWait`; `leave` ya da `stop` içinde ikisi de `kLastWordWait`) ve başka sunucudaki bir odanın yazmalarının (ikisi de `kWriteWait`) `db::Limits`'i, çarpı `kSlowdown`. Çağıranlar bunları makinenin çevresinde açtıkları `Transaction`'a verir.
+
+### `backend/src/plugins/code_cache.cpp` — derlenmiş kod önbelleği
+
+#### Sabitler
+`kServerCode` 128 MB: bütün oyunların derlenmiş kodu birlikte (bir sürüm birkaç kilobayttır, en çok 320 KB). `kEntryCost` 256: bir kaydın kodunun yanında tuttuğu; o da sayılır, böylece çok sayıda minik sürümün bir bedeli olur.
+
+#### `CodeCache::find(key)`
+Mutex altında: anahtarı arar, kaydını listenin başına taşır (`splice`, hiçbir şey kopyalanmaz) ve kodu döndürür. Yoksa `nullptr`.
+
+#### `CodeCache::keep(key, code)`
+Bütün limitten büyük kod ya da zaten orada olan bir anahtar için hiçbir şey yapmaz (iki thread aynı sürümü aynı anda derleyebilir). Yenisi sığana kadar listenin sonundan kayıt bırakır, sonra onu başa koyar. `places_`'in anahtarları, adresleri hiç değişmeyen liste kayıtlarının içine bakan view'lardır.
+
+#### `CodeCache::bytes()`
+Tuttuğu baytlar; kod, anahtarlar ve `kEntryCost` birlikte. Test kullanır.
+
+#### `ansekai::plugins::compiled(key, source)`
+Sunucunun tek `CodeCache`'ini tutar (fonksiyon içi static). Önce ona sorar; yoksa `source`'u çağırır, derler ve sonucu saklar. Sorgu ve derleme kilidin dışında çalışır. Derlenmeyen kod saklanmaz. Anahtarlar: `plugin <id> <sürüm>`, `loop <id> <sürüm>`, `room <şablon> <sürüm>` ve başka bir sunucunun odayla gönderdiği kod için `source <sha256>`.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -343,6 +371,10 @@ Tek bir handler'ı yeni bir makinede çalıştırır; geride hiçbir şey kalmaz
 | `kMaxCodeTime` | 100 ms | bir plugin çalıştırmasının ve her kodun üst kısmının kod süresi |
 | `kMaxTotalTime` | 5 s | bir plugin çalıştırmasının duvar saati üst sınırı |
 | `kMaxLoopTotalTime` | 1 s | tek bir loop adımının duvar saati üst sınırı |
+| `kRunStatement` / `kStepStatement` | 3 s / 1 s | bir çalıştırmanın, bir adımın tek veritabanı ifadesi |
+| `kRowWait` | 1 s | başka bir çalıştırmanın tuttuğu satırı bekleme |
+| `kLastWordTime` / `kLastWordWait` | 5 s / 4 s | bir `leave` ya da `stop`, onun tek ifadesi ya da satırı |
+| `kWriteWait` | 4,5 s | uzak bir odanın yazmalarının bir ifadesi ya da satırı |
 | `kMaxApiCalls` | 100 | plugin çalıştırması başına sunucu çağrısı |
 | `kMaxLoopApiCalls` | 50 | loop adımı başına sunucu çağrısı |
 | `kMaxLogs` / `kMaxLogSize` | 20 / 500 bayt | log satırları ve uzunlukları |
@@ -350,6 +382,8 @@ Tek bir handler'ı yeni bir makinede çalıştırır; geride hiçbir şey kalmaz
 | `kMaxDepth` | 32 | okurken tablo iç içeliği |
 | `kMinEverySeconds` / `kMaxEverySeconds` | 60 / 30 gün | job aralığı |
 | `kMaxJobs` | 64 | plugin başına job |
+| `kMaxRpcs` | 256 | plugin başına rpc, yayımlanırken sayılır |
+| `kServerCode` / `kEntryCost` | 128 MB / 256 bayt | sunucunun derlenmiş kodu, bir kaydın bedeli |
 | `kMaxRoomMessages` / `kMaxRoomBytes` | 1000 / 4 MiB | adım başına oda gönderimi |
 | `kMaxSafeInteger` | 2^53 | integer olarak okunan tam sayılar için sınır |
 | `kMaxCodeSize` | 64 | ad ve fail kodu uzunluğu |
@@ -370,7 +404,7 @@ Tek bir handler'ı yeni bir makinede çalıştırır; geride hiçbir şey kalmaz
 - Uzak odalarda yalnızca `context.yieldable` içindeki tek coroutine yield edebilir. Kendi başına yield eden plugin kodu "a handler can't yield..." hatasını alır.
 - `data_turn` sıralaması: home'u `data` üzerinde bekleyen ilk handler sırayı tutar; diğerleri `turn_waiting` içinde bekler ve sırayla, adım başına en fazla `kTurnsInStep` olacak şekilde devam ettirilir.
 - `kTurnWrapper` bir kez derlenir (fonksiyon yerel bir static) ve her uzak oda makinesi için kullanılır.
-- `player_argument` çağrı başına bir veritabanı sorgusu gerektirir ve kimliğin tam olarak 36 karakter olmasını ister.
+- `player_argument` çağrı başına bir veritabanı sorgusu gerektirir.
 - `add_job` hata metni aralık sınırlarını tersine söyler (bkz. ilgili girdi).
 - `read_json` boş bir Lua tablosunu nesneye değil, boş bir diziye çevirir.
 - Bellek, Luau ile physics'i birlikte sayar; `allocate`, `physics->bytes` değerini içerir.

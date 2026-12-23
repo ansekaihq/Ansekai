@@ -120,7 +120,7 @@ Yalnızca giriş yapmış hesabın resmini döndürür (yoksa 404 `not_found`). 
 `change_email` ve komşuları dosyada bunlardan önce geldiği için erken bildirilirler. Aşağıdaki tanımlara bakın.
 
 #### `password_of(database, user_id)`
-Hesabın `password_hash` değerini döndürür; satır yoksa veya özet NULL ise hiçbir şey döndürmez. Bir veritabanı değeri `std::optional<std::string>`'dir (`db::Value`), bu yüzden NULL bir sütun boş bir optional olarak çıkar. Yalnızca Google ile açılmış bir hesabın özeti NULL'dur, bu yüzden "şifresiz" sayılır. Sorgu `id::text` değerini kimlik metniyle karşılaştırır. Çağıranlar: `change_email`, `change_email_code`, `me`, `check_password`.
+Hesabın `password_hash` değerini döndürür; satır yoksa veya özet NULL ise hiçbir şey döndürmez. Bir veritabanı değeri `std::optional<std::string>`'dir (`db::Value`), bu yüzden NULL bir sütun boş bir optional olarak çıkar. Yalnızca Google ile açılmış bir hesabın özeti NULL'dur, bu yüzden "şifresiz" sayılır. Çağıranlar: `change_email`, `change_email_code`, `me`, `check_password`.
 
 #### `change_email(request)` — POST /api/account/email
 Bir e-posta değişikliğini başlatır. Oturum gerekir. Yeni e-posta normalize edilir (boşsa 400 `invalid_email`). Hesabın şifresi varsa `check_password` geçmelidir (şifre sahibin kendisi olduğunu kanıtlar; çalınmış bir oturum tek başına yetmez). Şifresi yoksa ve hiç e-postası da yoksa (admin) 409 `password_required`. Sonra, kayıttaki gibi, alınmış bir e-posta boş biri gibi cevaplanır (`send_taken` ile `send_code(kEmail, {newEmail, userId})`). Şifresiz (Google) bir hesap ayrıca mevcut adresine ikinci bir kod alır ve cevap iki bileti de içerir (`code` ve `current`).

@@ -91,7 +91,7 @@ Also declares `google_login_url` and `google_profile`.
 ### `include/ansekai/auth/plans.hpp` — plan table API
 
 #### `struct Plan`
-One row of limits. Fields in order: `id`; `game_limit` (optional, empty = no limit); `storage_bytes` (cloud saves of all games of the account: Player Data, Realtime Database, files and disk cache); `max_loops` (loops running at once in one game); `max_tick_rate` (ticks per second); `loop_budget_ms` (code time of all loops of a game in one second); `included_runs` (plugin runs per month that cost nothing; going over never stops a game); `max_file_size` (one file; a game may ask for less); `cache_memory` (in-memory cache this server always keeps for the account; more is lent while there is room); `cache_disk` (disk cache, counts against cloud saves); `dollars` (monthly price; usage above it comes on top); `max_room_tick_rate` (rooms tick at 1, 2, 4 ... up to this); `max_rooms` (rooms of one game open at once); `max_room_regions` (regions a game picks for rooms); `included_cents` (usage per month the plan pays for; above it only what the developer allows in overage limits).
+One row of limits. Fields in order: `id`; `game_limit` (optional, empty = no limit); `storage_bytes` (cloud saves of all games of the account: Player Data, Realtime Database, files and disk cache); `max_loops` (loops running at once in one game); `max_tick_rate` (ticks per second); `loop_budget_ms` (code time of all loops of a game in one second); `included_runs` (plugin runs per month that cost nothing; going over never stops a game); `max_file_size` (one file; a game may ask for less); `cache_memory` (in-memory cache this server always keeps for the account; more is lent while there is room); `cache_disk` (disk cache, counts against cloud saves); `dollars` (monthly price; usage above it comes on top); `max_room_tick_rate` (rooms tick at 1, 2, 4 ... up to this); `max_rooms` (rooms of one game open at once); `room_budget_ms` (time of shared threads that all rooms of a game take in one second); `max_room_regions` (regions a game picks for rooms); `included_cents` (usage per month the plan pays for; above it only what the developer allows in overage limits).
 
 #### `kUnlimited`
 The string `"unlimited"`. A server of its own owner can give everyone the unlimited plan (Ansekai is open source).
@@ -132,7 +132,7 @@ INSERT into `users` returning the new row. A unique violation (e-mail taken) ret
 Looks up by `email = name OR username = name`. If no row or the row has no password hash (a Google-only account), it runs `waste_password_check` so the time does not reveal whether the account exists, then returns empty. If the password is wrong, empty. Else the `User`. Note the e-mail is not normalized here, the caller must do it. Caller: `routes.cpp`. Slow on purpose (Argon2id).
 
 #### `find_user(database, user_id)`
-SELECT by `id::text`. Returns empty if none. Callers: `routes.cpp`, `second_factor.cpp`, `oauth.cpp`, `deploy_keys.cpp`.
+SELECT by id, through `db::id`, so a text that is no id is nobody. Returns empty if none. Callers: `routes.cpp`, `second_factor.cpp`, `oauth.cpp`, `deploy_keys.cpp`.
 
 #### `create_admin(database, username, password)`
 Inserts the admin: `display_name` = username, `is_admin` true, plan `live`. Returns empty on a taken username. The returned `User` has an empty e-mail and hold. Caller: `site/site.cpp` (the setup wizard).
@@ -349,12 +349,12 @@ Trades the code at `config.google_token_url` for an `id_token`. Checks `iss` is 
 
 #### `kPlans`
 Three plans (field order as in `Plan`):
-- `solo`: 1 game, 1 GB storage, 1 loop, tick 5, loop budget 50 ms, 1M runs, 50 MB file, 1 MB cache memory, 50 MB cache disk, $0, room tick 8, 5 rooms, 1 region, 200 cents included.
-- `studio`: 5 games, 50 GB, 5 loops, tick 20, 200 ms, 10M runs, 1 GB file, 32 MB cache memory, 500 MB cache disk, $49, room tick 32, 100 rooms, 3 regions, 2000 cents.
-- `live`: unlimited games, 500 GB, 20 loops, tick 60, 1000 ms, 100M runs, 5 GB file, 256 MB cache memory, 5 GB cache disk, $299, room tick 128, 1000 rooms, 10 regions, 7500 cents.
+- `solo`: 1 game, 1 GB storage, 1 loop, tick 5, loop budget 50 ms, 1M runs, 50 MB file, 1 MB cache memory, 50 MB cache disk, $0, room tick 8, 5 rooms, 500 ms room budget, 1 region, 200 cents included.
+- `studio`: 5 games, 50 GB, 5 loops, tick 20, 200 ms, 10M runs, 1 GB file, 32 MB cache memory, 500 MB cache disk, $49, room tick 32, 100 rooms, 2000 ms room budget, 3 regions, 2000 cents.
+- `live`: unlimited games, 500 GB, 20 loops, tick 60, 1000 ms, 100M runs, 5 GB file, 256 MB cache memory, 5 GB cache disk, $299, room tick 128, 1000 rooms, 4000 ms room budget, 10 regions, 7500 cents.
 
 #### `kUnlimitedPlan`
-Huge numbers that only avoid overflow: no game limit, storage 10^6 GB, 100 loops, tick 60, 1000 ms loop budget, 10^6 million runs, 50 GB file, 256 MB cache memory, 1000 GB cache disk, $0, room tick 128, 10000 rooms, 100 regions, 0 cents. Its id is `kUnlimited`.
+Huge numbers that only avoid overflow: no game limit, storage 10^6 GB, 100 loops, tick 60, 1000 ms loop budget, 10^6 million runs, 50 GB file, 256 MB cache memory, 1000 GB cache disk, $0, room tick 128, 10000 rooms, 4000 ms room budget, 100 regions, 0 cents. Its id is `kUnlimited`.
 
 #### `unlimited_for_everyone`
 A global `std::atomic<bool>`, default false.

@@ -9,6 +9,7 @@
 #include "ansekai/kumi/graph.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/players/routes.hpp"
+#include "ansekai/plugins/code_cache.hpp"
 #include "ansekai/plugins/vm.hpp"
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/usage/cpu.hpp"
@@ -18,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cctype>
+#include <format>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -53,9 +55,11 @@ constexpr std::size_t kMaxSourceSize = 64 * 1024;
 constexpr std::size_t kMaxNameSize = 64;
 constexpr int kMaxPlugins = 50;
 constexpr int kKeptVersions = 30;
-constexpr std::size_t kMaxCachedCode = 4096;
-constexpr unsigned kBackgroundThreads = 4;
-constexpr std::size_t kBackgroundQueue = 1024;
+constexpr int kMaxHandlers = 1000; // Rows of one plugin the panel reads, more than a version can have
+constexpr unsigned kBackgroundThreads = 8;
+constexpr std::size_t kBackgroundQueue = 8192;
+constexpr std::size_t kBackgroundLane = 256; // Hooks of one game that wait, and jobs of it next to them
+constexpr unsigned kBackgroundRunning = 2;   // Threads of one game, its runs may wait for the database for seconds
 
 namespace
 {
@@ -102,49 +106,15 @@ namespace
         return params != body.end() && !params->is_null() ? *params : json::object();
     }
 
-    // A published version never changes, so its bytecode never has to be made twice
-    std::shared_ptr<const std::string> bytecode_of(Database &database, const Target &target)
+    // A published version never changes, so its bytecode is kept under its number
+    ansekai::plugins::Bytecode bytecode_of(Database &database, const Target &target)
     {
-        static std::mutex mutex;
-        static std::map<std::pair<std::string, int>, std::shared_ptr<const std::string>> cache;
-
-        std::pair key(target.id, target.version);
-
+        return ansekai::plugins::compiled(std::format("plugin {} {}", target.id, target.version), [&]() -> std::optional<std::string>
         {
-            std::scoped_lock lock(mutex);
+            auto rows = database.query("SELECT source FROM plugin_versions WHERE plugin_id = $1 AND version = $2", {target.id, std::to_string(target.version)});
 
-            if (auto found = cache.find(key); found != cache.end())
-            {
-                return found->second;
-            }
-        }
-
-        auto rows = database.query("SELECT source FROM plugin_versions WHERE plugin_id = $1 AND version = $2", {target.id, std::to_string(target.version)});
-
-        if (rows.empty())
-        {
-            return nullptr;
-        }
-
-        auto compiled = ansekai::plugins::compile(*rows.front()[0]);
-
-        if (!compiled.error.empty())
-        {
-            return nullptr;
-        }
-
-        auto bytecode = std::make_shared<const std::string>(std::move(compiled.bytecode));
-
-        std::scoped_lock lock(mutex);
-
-        if (cache.size() >= kMaxCachedCode)
-        {
-            cache.clear();
-        }
-
-        cache.insert_or_assign(key, bytecode);
-
-        return bytecode;
+            return rows.empty() ? std::nullopt : rows.front()[0];
+        });
     }
 
     // Goes in after the transaction, the logs of a failed run are the ones that matter
@@ -177,7 +147,7 @@ namespace
         RunResult result;
 
         {
-            Transaction transaction(database);
+            Transaction transaction(database, ansekai::plugins::run_limits());
             ansekai::realtime::HeldChanges changes;
 
             result = ansekai::plugins::run({access, plugin, bytecode, std::move(kind), std::move(name), std::move(params), std::move(player)});
@@ -266,8 +236,8 @@ namespace
 
     ansekai::core::ThreadPool &background()
     {
-        // Each game is a lane that takes at most a quarter of the queue: the jobs of one game can't push out the hooks of the sign ins of others
-        static ansekai::core::ThreadPool pool(kBackgroundThreads, kBackgroundQueue, kBackgroundQueue / 4);
+        // The hooks and the jobs of a game are a lane each, a small part of the queue: the jobs of one game push out neither the sign ins of others nor its own
+        static ansekai::core::ThreadPool pool(kBackgroundThreads, {.queue = kBackgroundQueue, .lane = kBackgroundLane, .group = 0, .running = kBackgroundRunning, .lane_running = 0});
 
         return pool;
     }
@@ -281,7 +251,7 @@ namespace
         }
 
         // A full queue loses this run, a flood of sign ins must not grow it forever
-        std::string lane = game_id;
+        ansekai::core::Lane lane{kind + " " + game_id, game_id};
         std::string what = kind + " " + name;
         std::string plugin = target.name;
         bool accepted = background().submit(lane, [game_id = std::move(game_id), target = std::move(target), kind = std::move(kind), name = std::move(name), params = std::move(params), player = std::move(player)]
@@ -313,7 +283,7 @@ namespace
 
             {
                 std::scoped_lock lock(mutex);
-                auto &last = told[lane];
+                auto &last = told[lane.group];
 
                 tell = now - last >= std::chrono::minutes(1);
                 last = tell ? now : last;
@@ -322,7 +292,7 @@ namespace
             if (tell)
             {
                 ansekai::logs::write(ansekai::db::thread_connection(), "plugin",
-                                     {{lane, plugin, true, "the queue of the game was full, the " + what + " didn't run; the jobs and hooks of a game wait behind each other"}});
+                                     {{lane.group, plugin, true, "the queue of the game was full, the " + what + " didn't run; the jobs and hooks of a game wait behind each other"}});
             }
         }
     }
@@ -344,7 +314,7 @@ namespace
     {
         json handlers = json::array();
 
-        for (const Row &row : database.query("SELECT kind, name, public_call, COALESCE(every_seconds, 0) FROM plugin_handlers WHERE plugin_id = $1 ORDER BY kind, name", {plugin_id}))
+        for (const Row &row : database.query("SELECT kind, name, public_call, COALESCE(every_seconds, 0) FROM plugin_handlers WHERE plugin_id = $1 ORDER BY kind, name LIMIT $2", {plugin_id, std::to_string(kMaxHandlers)}))
         {
             handlers.push_back({{"kind", *row[0]}, {"name", *row[1]}, {"public", *row[2] == "t"}, {"everySeconds", std::stoi(*row[3])}});
         }
@@ -380,6 +350,7 @@ namespace
             plugins.push_back(plugin_json(database, row));
         }
 
+        json answer = json::object();
         json logs = json::array();
 
         for (json line : ansekai::logs::recent(database, "plugin", *game))
@@ -389,7 +360,10 @@ namespace
             logs.push_back(std::move(line));
         }
 
-        return {.body = json{{"plugins", plugins}, {"logs", logs}}.dump()};
+        answer["plugins"] = std::move(plugins);
+        answer["logs"] = std::move(logs);
+
+        return {.body = answer.dump()};
     }
 
     Response panel_detail(const Request &request)

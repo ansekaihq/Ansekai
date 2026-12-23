@@ -35,9 +35,11 @@ Callers outside the file: `src/main.cpp` calls `add_routes` at startup and `run_
 - `kMaxNameSize` = 64. Longest plugin name.
 - `kMaxPlugins` = 50. Plugins per game.
 - `kKeptVersions` = 30. Old versions older than this many behind the newest are deleted on publish.
-- `kMaxCachedCode` = 4096. Entries in the bytecode cache before it is wiped.
-- `kBackgroundThreads` = 4. Threads of the background pool.
-- `kBackgroundQueue` = 1024. Queue size of the pool; each game (lane) may hold a quarter of it (256).
+- `kMaxHandlers` = 1000. Handlers of one plugin the panel reads, more than a version can have.
+- `kBackgroundThreads` = 8. Threads of the background pool.
+- `kBackgroundQueue` = 8192. Queue size of the pool.
+- `kBackgroundLane` = 256. Hooks of one game that wait, and as many jobs of it next to them.
+- `kBackgroundRunning` = 2. Threads that run hooks and jobs of one game at once.
 
 #### `struct Target` (anonymous namespace)
 Says which plugin a call lands in: `id`, `name`, `version` (which code), `public_call` (true if the rpc may be called without signing in). Built in `client_call`, `fire`, `run_due_jobs`.
@@ -52,13 +54,13 @@ Reads a string field from JSON. Returns `""` if the field is missing or not a st
 Returns `body["params"]`, or an empty JSON object if missing or null. These are the arguments handed to the plugin.
 
 #### `bytecode_of(database, target)`
-Returns the compiled bytecode of one published version as a shared pointer, or `nullptr` if the version row is missing or the source does not compile. It keeps a static cache keyed by (plugin id, version) guarded by a mutex. Reason: a published version never changes, so it is compiled once. The database query and compile happen outside the lock; the lock is taken again only to insert. When the cache reaches `kMaxCachedCode` entries it is cleared completely (simple, not LRU). Two threads may compile the same version at once; that is harmless. Callers: `client_call`, the lambda in `run_later`.
+Returns the compiled bytecode of one published version as a shared pointer, or `nullptr` if the version row is missing or the source does not compile. It asks `plugins::compiled` under the key `plugin <id> <version>`, which reads `plugin_versions.source` only when the cache of the server doesn't have it. Reason: a published version never changes, so it is compiled once. Callers: `client_call`, the lambda in `run_later`.
 
 #### `write_logs(database, game_id, plugin, result)`
 Writes the run's log lines into the `plugin` log table via `ansekai::logs::write`. Each `result.logs` line is a normal line. If the outcome is neither `Done` nor `Failed` (so timeout, out of memory or crash) it adds one extra line flagged as an error with `result.error`. A `Failed` outcome (the plugin raised a deliberate error code) is not an error line. It runs after the transaction is closed, so logs of a rolled-back run are still kept. Nothing is written if there are no lines.
 
 #### `execute(access, plugin, bytecode, kind, name, params, player, dry)`
-Runs one handler and returns a `RunResult`. Steps: start a CPU meter scope for the game (`usage::cpu::Scope`, needed because jobs and hooks have no HTTP request around them); get the thread's database connection; open a `Transaction`; create `realtime::HeldChanges`; call `plugins::run`. If outcome is `Done` and not `dry`, commit and release the held changes. If commit throws `DatabaseError`, the outcome becomes `Crashed` with error "the database refused the changes". If the transaction object leaves scope without commit, it rolls back (so Failed, TimedOut, etc. and dry runs write nothing). When not dry: write logs and add a run to the usage meter (flag "bad" if outcome is not Done or Failed, plus micros, cpu micros and byte-seconds). Dry runs are not logged or metered. Callers: `client_call`, `run_later`'s job, `panel_test` (dry = true).
+Runs one handler and returns a `RunResult`. Steps: start a CPU meter scope for the game (`usage::cpu::Scope`, needed because jobs and hooks have no HTTP request around them); get the thread's database connection; open a `Transaction` with `plugins::run_limits()` (three seconds for a statement, one for a row that another run holds); create `realtime::HeldChanges`; call `plugins::run`. If outcome is `Done` and not `dry`, commit and release the held changes. If commit throws `DatabaseError`, the outcome becomes `Crashed` with error "the database refused the changes". If the transaction object leaves scope without commit, it rolls back (so Failed, TimedOut, etc. and dry runs write nothing). When not dry: write logs and add a run to the usage meter (flag "bad" if outcome is not Done or Failed, plus micros, cpu micros and byte-seconds). Dry runs are not logged or metered. Callers: `client_call`, `run_later`'s job, `panel_test` (dry = true).
 
 #### `answer_of(result)`
 Turns a `RunResult` into an HTTP response. `Done` gives 200 with `{"result": value}`. `Failed` gives 422 with the plugin's own error code. `TimedOut` gives 500 `plugin_timeout`. `OutOfMemory` gives 500 `plugin_out_of_memory`. Anything else (`Crashed`, which in `vm.hpp` means an error in the code) gives 500 `plugin_error` with no detail: only the owner reads the reason, in the logs.
@@ -67,16 +69,16 @@ Turns a `RunResult` into an HTTP response. `Done` gives 200 with `{"result": val
 Handler of `POST /api/plugins/call`. Parses the JSON body (400 `invalid_request` if not JSON content type or not an object). Gets game access with `players::request_access(request, "plugins")` (401 `invalid_key` if none). Then `call_access` picks the settings the rpc follows, `lane_of` gives the lane name. The inner lambda `answer` adds the header `X-Ansekai-Lane` when the lane is not empty and runs `players::name_protocol`. Then `players::check_gate` (rate, limits, peer rules) may stop the call; otherwise `client_call` with method `"plugins.call"` and the player's token.
 
 #### `background()`
-Returns the static `core::ThreadPool` with `kBackgroundThreads` threads, queue `kBackgroundQueue` and a per-lane cap of a quarter of the queue. Reason: one game's jobs cannot fill the queue and block other games' sign-in hooks.
+Returns the static `core::ThreadPool` with `kBackgroundThreads` threads and queue `kBackgroundQueue`. A lane holds `kBackgroundLane` waiting runs, and the lanes of one game together run on `kBackgroundRunning` threads. Reason: one game's jobs cannot fill the queue or take every thread and block other games' sign-in hooks.
 
 #### `run_later(game_id, target, kind, name, params, player)`
-Queues a hook or job. First, if the game is over its overage limit (`usage::over_limit`) the run is silently skipped. Otherwise it submits a task to the pool with the game id as the lane. The task, on a pool thread: gets the connection, finds the game's access with `players::find_access_by_id(..., "plugins")`, gets bytecode, and if both exist calls `execute` (not dry). Exceptions are caught and printed to stderr. If `submit` returns false (the game's share of the queue is full) the run is lost, and a log line is written telling the developer, but at most once a minute per game (a static mutex and map of last-told times). Beware: that log write happens on the caller's thread (the sign-in thread or the job tick).
+Queues a hook or job. First, if the game is over its overage limit (`usage::over_limit`) the run is silently skipped. Otherwise it submits a task to the pool; the lane is the kind and the game (`hook <game>` or `job <game>`), the group is the game, so many jobs don't push out the hooks of the same game. The task, on a pool thread: gets the connection, finds the game's access with `players::find_access_by_id(..., "plugins")`, gets bytecode, and if both exist calls `execute` (not dry). Exceptions are caught and printed to stderr. If `submit` returns false (the lane or the queue is full) the run is lost, and a log line is written telling the developer, but at most once a minute per game (a static mutex and map of last-told times). Beware: that log write happens on the caller's thread (the sign-in thread or the job tick).
 
 #### `panel_game(request, game_id)`
 Panel guard. Returns the game id if the logged-in panel user exists, `game_id` is a UUID and the user owns that game (`games::find_game`). Otherwise `nullopt`. Every panel route starts here.
 
 #### `handlers_json(database, plugin_id)`
-Returns a JSON array of the plugin's handlers: `kind`, `name`, `public` (bool), `everySeconds` (0 for non jobs). Ordered by kind then name.
+Returns a JSON array of the plugin's handlers: `kind`, `name`, `public` (bool), `everySeconds` (0 for non jobs). Ordered by kind then name, `kMaxHandlers` at most.
 
 #### `plugin_json(database, row)`
 Builds the JSON of one plugin from a row of `ANSEKAI_PLUGIN_COLUMNS`: `id`, `name`, `enabled`, `updatedAt`, `ownSettings`, `handlers`, and `liveVersion` (integer or null if never published).
@@ -152,9 +154,11 @@ Public. Registers `POST /api/plugins/call` via `players::add_client_route`, and 
 | `kMaxNameSize` | 64 | Max plugin name length |
 | `kMaxPlugins` | 50 | Plugins per game |
 | `kKeptVersions` | 30 | Versions kept behind the newest |
-| `kMaxCachedCode` | 4096 | Bytecode cache entries |
-| `kBackgroundThreads` | 4 | Hook and job threads |
-| `kBackgroundQueue` | 1024 | Pool queue (256 per game lane) |
+| `kMaxHandlers` | 1000 | Handlers of a plugin the panel reads |
+| `kBackgroundThreads` | 8 | Hook and job threads |
+| `kBackgroundQueue` | 8192 | Pool queue |
+| `kBackgroundLane` | 256 | Waiting hooks of a game, and waiting jobs of it |
+| `kBackgroundRunning` | 2 | Threads of one game at once |
 | "full queue" log | once per minute per game | Notice to the developer |
 | Module key `plugins` | module | Default settings; `plugin:<id>` for own settings |
 | Header `X-Ansekai-Lane` | lane name | Tells the client a call has its own road |
@@ -165,7 +169,7 @@ Public. Registers `POST /api/plugins/call` via `players::add_client_route`, and 
 - Realtime changes are held until commit, so keep `HeldChanges` and `Transaction` in that order inside `execute`.
 - The bytecode cache has no invalidation; this is safe only because a version never changes. Rollback reuses an old version number, which is also immutable.
 - `put_live` deletes and rebuilds all handlers. Job turns are preserved by name only; renaming a job restarts its timer.
-- Hooks and jobs are dropped when the game is over its limit or its queue share is full. Nothing retries.
+- Hooks and jobs are dropped when the game is over its limit or its lane is full. Nothing retries.
 - `run_due_jobs` moves `next_run` first: a failing job is not retried until its next turn.
 - Panel responses carry full error text; client responses never do.
 - Order of checks in `http_call`: access, then `call_access`, then the gate, then the call. Do not move the gate before `call_access`.

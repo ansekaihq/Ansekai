@@ -279,7 +279,7 @@ O oyuncunun eşitlenen ilk nesnesinin konumu, ya da nil.
 `kWorldTag` 43, `kBodyTag` 44, `kMaxSize` 10000, `kSubSteps` 4 (Box2D alt adımları), `kMaxContacts` 1024, `kMinPairs` 64, `kSensorOverlaps` 65536 (sensör örtüşmeleri çift sınırının dışındadır, bu yüzden sensörler, sensör sayısı çarpı cisim sayısı bunun altında kalacak şekilde sınırlanır), `kMinSensors` 4, `kPi`.
 
 #### `worlds_mutex`, `worlds_of_game`
-Box2D tüm dünyalarını süreç genelinde tek bir dizide tutar, bu yüzden birini oluşturmak ve yok etmek yarışmamalıdır (mutex). `worlds_of_game`, oyun kimliği başına 2D dünyaları sayar; böylece tek bir oyun tüm yuvaları alamaz (sınır `kGameWorlds2D`, 256; Box2D'nin tüm oyunlar için 1024'ü vardır).
+Box2D tüm dünyalarını süreç genelinde tek bir dizide tutar, bu yüzden birini oluşturmak ve yok etmek yarışmamalıdır (mutex). `worlds_of_game`, oyun kimliği başına 2D dünyaları sayar; böylece tek bir oyun tüm yuvaları alamaz (sınır `kGameWorlds2D`, 256; Box2D'nin tüm oyunlar için 4096'sı vardır).
 
 #### `struct World`
 Alanlar: host, game, Box2D `b2WorldId`, `bodies`, `max_bodies`, `max_pairs` (2x cisim, en az 64), `sensors`, `max_sensors` (`kSensorOverlaps / limit`, en az 4), `pairs_left`, `last_contacts`. Yıkıcı mutex'i kilitler, Box2D dünyasını yok eder, oyunun sayısını azaltır (0 olunca siler), ardından `host->worlds--` yapar.
@@ -394,7 +394,7 @@ Yalnızca güvenilmez oyuncular için ve yalnızca `viewer.base < seq <= seq_` i
 Odanın `Replica`'sını 1 numaralı upvalue'dan (bir `RoomLink`) `room_state()` üzerinden alır.
 
 #### `read_key(state, index)`
-Anahtar 1 ile 200 karakter arası bir metin olmalıdır; değilse hata.
+Anahtar 1 ile 200 bayt arası UTF-8 bir metin olmalıdır, istemciler anahtarları metin olarak okur; değilse hata.
 
 #### `is_list(state, index, length)`
 Tablonun ham uzunluğu girdi sayısına eşitse true (yani anahtarlar 1..n). Tabloyu `lua_next` ile gezer.
@@ -425,7 +425,7 @@ Anahtar adlarının sıralı bir listesini döndürür.
 | Ad | Değer | Anlamı |
 |---|---|---|
 | `kMaxWorlds` | 4 | Machine başına dünya, 2D ve 3D birlikte |
-| `kGameWorlds2D` | 256 | Bir oyunun süreçte tutabileceği 2D dünya (Box2D'de toplam 1024 var) |
+| `kGameWorlds2D` | 256 | Bir oyunun süreçte tutabileceği 2D dünya (Box2D'de toplam 4096 var) |
 | `kMaxBodies` | 4096 | Dünya başına cisim (`maxBodies` seçeneği) |
 | `kDefaultBodies` | 1024 | Varsayılan `maxBodies` |
 | `kMaxStepSeconds` | 0.25 | En uzun adım; daha uzunu kesilir |

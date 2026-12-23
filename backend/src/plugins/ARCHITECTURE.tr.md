@@ -11,7 +11,7 @@
  Panel (yönetim)->|                               |
  Oyun istemcisi ->| routes.cpp                    |--compile/inspect/run-->+---------+
  players/routes   | (HTTP, execute, hook, job,    |                        | vm.cpp  |
-  fire()       -->|  bytecode önbelleği, havuz)   |<------RunResult--------| Luau    |
+  fire()       -->|  havuz), code_cache.cpp       |<------RunResult--------| Luau    |
  main.cpp tick -->|                               |                        | sandbox |
   run_due_jobs    +-------------------------------+                        +----+----+
                                                                                 |
@@ -28,6 +28,7 @@
 ```
 
 - `vm.hpp`, `routes.cpp`, diğer modüller ve `vm.cpp` arasındaki sözleşmedir. `RoomLink`, bir odanın uyguladığı soyut sınıftır; Luau bununla odayla konuşur (send, broadcast, kick, state, world, history). `LoopMachine` canlı tutulan makinedir.
+- `code_cache.cpp` yayımlanmış bytecode'u plugin, loop ve odalar için tek önbellekte tutar (`plugins::compiled`); kod orada yoksa `compile` çağırır.
 - Bilgi yönü: `vm.cpp` physics, replica ve history modüllerini bilir (onların `open` fonksiyonlarını çağırır). Onlar `vm.cpp`'yi bilmez; makineye yalnızca bir `Host` (physics) ya da `RoomLink` (replica, history, oda world'ü) üzerinden ulaşırlar.
 - Çağıranlar (grep ile kontrol edildi): `main.cpp` `add_routes` ve `run_due_jobs` çağırır; `players/routes.cpp` `fire`, `call_access`, `lane_of`, `client_call` çağırır; `loops/loops.cpp`, `rooms/rooms.cpp`, `rooms/routes.cpp` `LoopMachine` kurar; `rooms/network.cpp` `compile` ve `run` çağırır.
 
@@ -53,9 +54,9 @@ POST /api/plugins/call
            -> lane_of (X-Ansekai-Lane başlığı) -> check_gate (hız, limit, peer kuralları)
            -> client_call:
                 plugin_handlers'ta rpc handler'ı bul -> oturum kontrolü (public değilse)
-                -> bytecode_of (plugin id + sürüm anahtarlı önbellek, yoksa plugin_versions'dan derle)
+                -> bytecode_of (plugin id + sürüm anahtarıyla plugins::compiled, yoksa plugin_versions'dan derle)
                 -> execute:
-                     usage::cpu::Scope -> Transaction -> HeldChanges -> plugins::run(...)
+                     usage::cpu::Scope -> Transaction (run_limits) -> HeldChanges -> plugins::run(...)
                      Done ve dry değil mi? -> commit, tutulan realtime değişikliklerini bırak
                      değilse geri al (transaction commit'siz biter)
                      log + kullanım sayacı (dry run'larda yok)
@@ -65,7 +66,7 @@ POST /api/plugins/call
 ### 2.3 Hook ve job'lar
 
 ```
-players/routes.cpp: fire(game, "player.signed_in", player) -> run_later -> havuz.submit(lane = oyun id)
+players/routes.cpp: fire(game, "player.signed_in", player) -> run_later -> havuz.submit(şerit = tür + oyun, grup = oyun)
 main.cpp tick "jobs": run_due_jobs -> next_run'ı ÖNCE ilerletir -> run_later
 havuz thread'i: access bul (find_access_by_id) -> bytecode_of -> execute (dry değil)
 şerit kuyruğu dolu -> çalıştırma kaybolur, geliştiriciye dakikada en fazla bir log satırı
@@ -108,9 +109,9 @@ handler ansekai.data.get çağırır -> sıra sarmalayıcısı (kTurnWrapper, Lu
 |---|---|---|
 | Plugin satırları: `plugins`, `plugin_versions`, `plugin_handlers`, `live_version`, job `next_run` | Veritabanı (`db::Database` ile) | kalıcı |
 | Plugin logları ve kullanım | Veritabanı logları ve `usage` sayacı | o modüllere bağlı |
-| Bytecode önbelleği (`bytecode_of`) | Süreç belleği: static mutex altında static map, anahtar = (plugin id, sürüm), `kMaxCachedCode` (4096) kayda ulaşınca temizlenir | süreç |
+| Derlenmiş kod (`plugins::compiled`) | Süreç belleği: plugin, loop ve odalar için tek `CodeCache`, 128 MB; en uzun süre kullanılmayan önce gider | süreç |
 | "Kuyruk doluydu" söylenme zamanları (`run_later`) | Süreç belleği, static mutex ve oyuna göre map | süreç |
-| Arka plan thread havuzu (`background()`) | Süreç, fonksiyon içi static `core::ThreadPool` (4 thread, kuyruk 1024, şerit başına 256) | süreç |
+| Arka plan thread havuzu (`background()`) | Süreç, fonksiyon içi static `core::ThreadPool` (8 thread, kuyruk 8192, şerit başına 256, oyun başına 2 thread) | süreç |
 | Tek seferlik makine (Luau state, `Context`) | Heap, `Machine` bekçisine ait | bir `run` |
 | `LoopMachine` durumu (Luau state, `waiting`, `turn_waiting`) | Heap, odaya ya da loop'a ait | odanın ya da loop'un ömrü |
 | Fizik world ve body'leri (Jolt, Box2D) | Heap, ayırıcı tarafından `Host.bytes`'a sayılır; tutamaçlar Luau userdata | makinenin ömrü (ya da world bırakılana kadar) |
@@ -121,10 +122,10 @@ handler ansekai.data.get çağırır -> sıra sarmalayıcısı (kTurnWrapper, Lu
 
 ## 4. Thread'ler ve kilitler
 
-- HTTP handler'ları (`http_call`, panel route'ları, `client_call`) sunucunun istek thread'lerinde çalışır. `execute` thread'in kendi veritabanı bağlantısını alır (`db::thread_connection`); yani her çalıştırmanın kendi transaction'ı vardır.
-- Hook ve job'lar `background()` havuzunun thread'lerinde çalışır. Şerit oyun kimliğidir; bir şerit kuyruğun en çok dörtte birini alır.
+- HTTP handler'ları (`http_call`, panel route'ları, `client_call`) sunucunun istek thread'lerinde çalışır. `execute` thread'in kendi veritabanı bağlantısını alır (`db::thread_connection`); yani her çalıştırmanın kendi transaction'ı vardır. Çok uzun süren ya da bir satırı çok bekleyen ifadeyi `run_limits` bitirir; loop'lar ve odalar `step_limits`, uzak odaların yazmaları `write_limits` kullanır.
+- Hook ve job'lar `background()` havuzunun thread'lerinde çalışır. Şerit bir oyunun hook'ları ya da job'larıdır, her biri 256 bekleyen; bir oyun aynı anda 2 thread alır.
 - Odalar ve loop'lar `LoopMachine::step`'i kendi sürücülerinden çağırır. `LoopMachine` aynı anda tek thread'e aittir; `step`'i iki thread'den birden çağırma. Bir odayı hangi thread'in sürdüğü `rooms/rooms.cpp`'de belirlenir (belirsiz: bu modülün dosyalarında okunmadı).
-- Bu modüldeki kilitler: `bytecode_of`'un static mutex'i (yalnızca arama ve ekleme sırasında tutulur, derleme ve veritabanı sorgusu sırasında tutulmaz; yani iki thread aynı sürümü birer kez derleyebilir); `run_later`'ın söylenme-zamanı mutex'i; `physics2d.cpp`'deki `worlds_mutex` (Box2D world'lerinin oluşturulması, yok edilmesi ve oyun başına sayı).
+- Bu modüldeki kilitler: `CodeCache`'in mutex'i (yalnızca arama ve ekleme sırasında tutulur, derleme ve veritabanı sorgusu sırasında tutulmaz; yani iki thread aynı sürümü birer kez derleyebilir); `run_later`'ın söylenme-zamanı mutex'i; `physics2d.cpp`'deki `worlds_mutex` (Box2D world'lerinin oluşturulması, yok edilmesi ve oyun başına sayı).
 - `physics_memory.cpp`'deki `thread_local Host *current`: `Paying` bunu ayarlar, böylece ayırıcı kimin hesabına yazacağını bilir. Sayım, her bloğun önündeki bir başlığa yazılan `std::atomic<int64_t>` sahip sayacıdır; bu yüzden bir blok sonra, başka bir çağrıdan ya da yıkıcıdan serbest bırakılsa da doğru sahipten düşülür.
 - Fizik, onu isteyen kodun adımı içinde tek thread'lidir (`CMakeLists.txt`'deki yoruma bak).
 - Modülün kendi kilitleri altında callback çağrılmaz.
@@ -155,7 +156,7 @@ Neyi kontrol eder:
 - Kaynak boyutu (`kMaxSourceSize` 64 KiB), isim uzunluğu, oyun başına plugin sayısı (50).
 - İstemci route'u: JSON nesne gövdesi, public olmayan rpc için oturum, `call_access`'ten sonra gate (hız, limit, peer kuralları). Gate'i `call_access`'in önüne alma.
 - Sandbox içinde: `luaL_sandbox`, `debug` kaldırılmış, `ansekai` alt tabloları elle salt okunur yapılmış, kodun tepesinin veritabanı erişimi yok, süre/bellek/API çağrısı/log/mesaj limitleri, tablo derinliği 32, sonuç 64 KiB, JSON değerleri bütçeyle okunur.
-- Oyuncu kimliği tam 36 karakter olmalı ve veritabanında kontrol edilir (`player_argument`); anahtarlar, isimler ve fail kodları doğrulanır.
+- Oyuncu kimlikleri `db::id`'den geçer ve veritabanında kontrol edilir (`player_argument`); anahtarlar, isimler ve fail kodları doğrulanır.
 - Fizik: seçenek değerleri sonlu ve aralıkta olmalı, metatable çağrı ortasında kod çalıştıramasın diye ham okumalar (`lua_rawgetfield`), tutamaçlar kullanılmadan önce canlı mı diye bakılır, bellek makinenin hesabına yazılır.
 - Panel cevapları tam hata metni taşıyabilir (okuyan sahibi); istemci cevapları asla taşımaz.
 
@@ -165,17 +166,19 @@ Neyi kontrol eder:
 |---|---|
 | Bir çalıştırmanın / loop makinesinin belleği | 8 MiB / 16 MiB (Luau ve fizik birlikte) |
 | Bir çalıştırmanın kod süresi | 100 ms (sunucu çağrısı bekleme süresi geri eklenir), duvar saati 5 s |
-| Loop adımı duvar saati | 1 s |
+| Loop adımı duvar saati | 1 s, `leave` ya da `stop` için 5 s |
+| Bir çalıştırmanın / adımın veritabanı ifadesi | 3 s / 1 s, başka bir çalıştırmanın tuttuğu satır için 1 s; `leave` ya da `stop` içinde 4 s, uzak bir odanın yazmaları için 4,5 s |
 | Sunucu API çağrıları | çalıştırma başına 100, loop adımı başına 50 |
 | Loglar | 20 satır, her biri 500 bayt |
 | Sonuç / tablo derinliği | 64 KiB / 32 |
 | Job aralığı, plugin başına job | 60 sn ile 30 gün, 64 |
+| Plugin başına rpc | 256, yayımlanırken sayılır |
 | Adım başına oda gönderimi | 1000 mesaj, 4 MiB |
-| Havuz | 4 thread, kuyruk 1024, oyun başına 256 |
+| Havuz | 8 thread, kuyruk 8192, oyun başına 256 hook ve 256 job, oyun başına 2 thread |
 | Fizik | makine başına 4 world, world başına 4096 body, adım 0.25 sn'de kesilir, adım başına 1024 temas, süreçte oyun başına 256 2D world |
-| Replica | anahtar 200 B, değer 16 KiB, 10000 anahtar, toplam 2 MiB, 512 silinen hatırlanır |
+| Replica | anahtar 200 B UTF-8, değer 16 KiB, 10000 anahtar, toplam 2 MiB, 512 silinen hatırlanır |
 | History | 128 body, 8 parça, 32 parça adı, 1 sn tutulur |
-| Bytecode önbelleği | 4096 kayıt |
+| Derlenmiş kod | plugin, loop ve odalar için birlikte 128 MB |
 | Yavaşlatma | `kSlowdown` 1'dir, sanitizer'la 10'dur; her süre limitini çarpar |
 
 Bilmeye değer maliyetler: her `Paying` nesnesi bir thread-local ayarlar; `player_argument` çağrı başına bir veritabanı sorgusu yapar; geçmiş halkası tüm kareleri başta ayırır (`rate * kKeptSeconds + 1`); `History::memory` kapasiteyi sayar, yani yalnızca büyür.

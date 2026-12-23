@@ -181,8 +181,9 @@ namespace
     // The game of the user that this access reaches, for the tools that read the database themselves
     bool owns(const Access &access, const std::string &game)
     {
-        return ansekai::oauth::reaches_game(access, game) &&
-               !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id::text = $1 AND owner_id::text = $2 AND deleted_at IS NULL", {game, access.user.id}).empty();
+        // The rest of the tool goes on with the text as it came, so only the way the database writes an id is one
+        return ansekai::db::id(game) == game && ansekai::oauth::reaches_game(access, game) &&
+               !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {game, access.user.id}).empty();
     }
 
     json object_schema(json properties, std::vector<std::string> required)
@@ -330,7 +331,7 @@ namespace
                              json games = json::array();
 
                              for (const Row &row : ansekai::db::thread_connection().query(
-                                      "SELECT id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM games WHERE owner_id::text = $1 AND deleted_at IS NULL ORDER BY created_at",
+                                      "SELECT id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM games WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY created_at",
                                       {access.user.id}))
                              {
                                  if (ansekai::oauth::reaches_game(access, *row[0]))

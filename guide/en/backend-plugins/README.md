@@ -43,6 +43,8 @@ Who calls it was checked with grep: `main.cpp` calls `add_routes` and `run_due_j
 
 | File | What it holds | Where |
 |---|---|---|
+| `backend/include/ansekai/plugins/code_cache.hpp` | `CodeCache` and `compiled`: the compiled code of plugins, loops and rooms | [part 1](part-1.md#files) |
+| `backend/src/plugins/code_cache.cpp` | The cache of the server (128 MB of code) | [part 4](part-4.md#files) |
 | `backend/include/ansekai/plugins/history.hpp` | Types and class of the room history (ring of recent frames of hit shapes) | [part 1](part-1.md#files) |
 | `backend/src/plugins/history.cpp` | History ring, shape math (ray, sweep, overlap), the `ansekai.history` Lua functions | [part 1](part-1.md#files) |
 | `backend/include/ansekai/plugins/physics.hpp` | Interface of the physics glue: `Host`, `open*` functions, `Paying`, limits | [part 1](part-1.md#files), [part 2](part-2.md#files) |
@@ -53,17 +55,17 @@ Who calls it was checked with grep: `main.cpp` calls `add_routes` and `run_due_j
 | `backend/src/plugins/physics2d.cpp` | Box2D 2D as `ansekai.physics2d` | [part 2](part-2.md#files) |
 | `backend/src/plugins/physics_memory.cpp` | Counted allocator used by both engines (`Paying`, `allocate`, `release`) | [part 2](part-2.md#files) |
 | `backend/src/plugins/replica.cpp` | `Replica` data and delta logic, `ansekai.room.state` functions | [part 2](part-2.md#files) |
-| `backend/src/plugins/routes.cpp` | Panel routes, client route, `execute`, hooks, jobs, bytecode cache, thread pool | [part 3](part-3.md#files) |
+| `backend/src/plugins/routes.cpp` | Panel routes, client route, `execute`, hooks, jobs, thread pool | [part 3](part-3.md#files) |
 | `backend/src/plugins/vm.cpp` | Sandboxed machine, the whole `ansekai` API, limits, `compile`/`inspect`/`run`, `LoopMachine` | [part 4](part-4.md#files) |
 
 Each part also has the sections "Settings, constants and limits" ([1](part-1.md#settings-constants-and-limits), [2](part-2.md#settings-constants-and-limits), [3](part-3.md#settings-constants-and-limits), [4](part-4.md#settings-constants-and-limits)), "Things that bite" ([1](part-1.md#things-that-bite), [2](part-2.md#things-that-bite), [3](part-3.md#things-that-bite), [4](part-4.md#things-that-bite)) and "How to change it" ([1](part-1.md#how-to-change-it), [2](part-2.md#how-to-change-it), [3](part-3.md#how-to-change-it), [4](part-4.md#how-to-change-it)).
 
 The parts in short:
 
-- [part 1](part-1.md): the five headers and `history.cpp`.
+- [part 1](part-1.md): the six headers and `history.cpp`.
 - [part 2](part-2.md): `physics.cpp`, `physics2d.cpp`, `physics_memory.cpp`, `replica.cpp`.
 - [part 3](part-3.md): `routes.cpp`.
-- [part 4](part-4.md): `vm.cpp`.
+- [part 4](part-4.md): `vm.cpp` and `code_cache.cpp`.
 
 ## Key concepts
 
@@ -72,8 +74,8 @@ The parts in short:
 - **Top of the code**: the code outside any handler. It runs once to register handlers, with no database access.
 - **Outcome**: how a run ended: `Done`, `Failed` (the script called `ansekai.fail`), `TimedOut`, `OutOfMemory`, `Crashed`.
 - **One run, one transaction**: `execute` commits only on `Done` and not on a dry run. Realtime changes are held until the commit.
-- **Version**: a published copy of the source. A version never changes, so its bytecode is cached forever (until the cache is cleared at 4096 entries).
-- **Lane**: the game id used as a thread pool lane so one game cannot fill the queue.
+- **Version**: a published copy of the source. A version never changes, so its bytecode is kept under its number in one cache for plugins, loops and rooms (`plugins::compiled`, 128 MB; what wasn't used for the longest time goes first).
+- **Lane**: the hooks of a game, or its jobs, in the thread pool, so one game cannot fill the queue and its jobs do not push out its hooks.
 - **Replica**: the room state table sent to players as deltas, with a change number (`seq`) and a per-player `Viewer`.
 - **History**: a fixed ring of frames used to rewind hit shapes to the time a shot was fired.
 - **Paying**: a small guard that tells the physics allocator which machine to charge.

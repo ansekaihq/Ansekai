@@ -37,10 +37,10 @@ Every e2e test function talks to the server through helpers in `harness.py` (not
 
 ### `Ansekai/backend/tests/CMakeLists.txt` — registers the unit tests and the e2e test with CTest
 
-One small file. It defines a CMake function and uses it nine times, then adds the e2e test.
+One small file. It defines a CMake function and uses it ten times, then adds the e2e test.
 
 #### `ansekai_add_test(name source)` (CMake function)
-Makes an executable from `source`, links it with `ansekai_core` (the library that holds the server code), compiles it with `-Wall -Wextra`, and registers it with `add_test` so `ctest` runs it. Called for: `http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`. Only `auth_test` and `billing_test` are in this part.
+Makes an executable from `source`, links it with `ansekai_core` (the library that holds the server code), compiles it with `-Wall -Wextra`, and registers it with `add_test` so `ctest` runs it. Called for: `http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`. Only `auth_test` and `billing_test` are in this part.
 
 #### The `e2e` test registration
 Finds the Python 3 interpreter (`find_package(Python3 ... REQUIRED)`; configure fails without it) and registers a test called `e2e` that runs `python3 <tests dir>/e2e $<TARGET_FILE:ansekai>`. Python runs a folder by running its `__main__.py`, which is why the folder path alone works. The generator expression passes the built `ansekai` binary path as the first argument. Timeout is 900 seconds (`TIMEOUT 900`). A comment says it needs a local PostgreSQL that trusts the `postgres` user (no password).

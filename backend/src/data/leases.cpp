@@ -82,7 +82,7 @@ namespace
     {
         if (database.transaction_depth > 0)
         {
-            database.query("SELECT 1 FROM players WHERE id::text = $1 FOR UPDATE", {player_id});
+            database.query("SELECT 1 FROM players WHERE id = $1 FOR UPDATE", {ansekai::db::id(player_id)});
         }
     }
 
@@ -244,7 +244,7 @@ std::optional<json> ansekai::data::leases::forward(Database &database, const std
  */
 std::optional<json> ansekai::data::leases::grant(Database &database, const std::string &game_id, const std::string &player_id, const std::string &member)
 {
-    if (player_id.size() != 36 || database.query("SELECT 1 FROM players WHERE id::text = $1 AND game_id::text = $2", {player_id, game_id}).empty())
+    if (database.query("SELECT 1 FROM players WHERE id = $1 AND game_id = $2", {ansekai::db::id(player_id), ansekai::db::id(game_id)}).empty())
     {
         return std::nullopt;
     }
@@ -277,7 +277,7 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
     // Code of the home that is in the middle of a transaction on this player holds the row, the lease waits for it to end
     Transaction transaction(database);
 
-    database.query("SELECT 1 FROM players WHERE id::text = $1 FOR UPDATE", {player_id});
+    database.query("SELECT 1 FROM players WHERE id = $1 FOR UPDATE", {ansekai::db::id(player_id)});
 
     {
         std::scoped_lock lock(mutex);
@@ -319,7 +319,7 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
     json entries = json::array();
 
     // What the account may still save, the member keeps the writes it holds under it; other servers write meanwhile, so it is a guess
-    auto owner = database.query("SELECT u.id, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id::text = $1", {game_id});
+    auto owner = database.query("SELECT u.id, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {ansekai::db::id(game_id)});
     int64_t space = owner.empty() ? 0
                                   : std::max<int64_t>(ansekai::usage::account_limit(database, *owner.front()[0], *owner.front()[1]) -
                                                           ansekai::usage::account_totals(database, *owner.front()[0]).total(),

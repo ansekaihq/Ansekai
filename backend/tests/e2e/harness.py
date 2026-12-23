@@ -366,7 +366,8 @@ def check(condition, name):
 
 
 def wait_for_server(port=PORT):
-    for _ in range(100):
+    # Every migration runs on an empty database first, a busy machine needs a while for them
+    for _ in range(400):
         try:
             socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
             return

@@ -129,7 +129,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto rows = database.query("SELECT " ANSEKAI_REQUEST_ROW " FROM plan_requests r WHERE r.user_id::text = $1 ORDER BY r.created_at DESC LIMIT 1", {user->id});
+        auto rows = database.query("SELECT " ANSEKAI_REQUEST_ROW " FROM plan_requests r WHERE r.user_id = $1 ORDER BY r.created_at DESC LIMIT 1", {user->id});
 
         return {.body = json{{"open", ansekai::site::settings()->plan_requests}, {"request", rows.empty() ? json(nullptr) : request_json(rows.front())}}.dump()};
     }

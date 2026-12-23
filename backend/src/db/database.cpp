@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <exception>
 #include <format>
@@ -27,6 +28,8 @@ using Value = ansekai::db::Value;
  * Constants
  */
 constexpr const char *kUniqueViolation = "23505";
+constexpr const char *kStatementTimeout = "57014"; // query_canceled
+constexpr const char *kLockTimeout = "55P03";      // lock_not_available
 constexpr const char *kUnavailable = "08006"; // connection_failure, also when PostgreSQL stopped answering
 constexpr std::chrono::seconds kAwayFor(1); // After a failure every thread is told at once for this long, then one tries again
 
@@ -89,6 +92,11 @@ bool DatabaseError::unique_violation() const
 bool DatabaseError::unavailable() const
 {
     return state_.starts_with("08");
+}
+
+bool DatabaseError::too_slow() const
+{
+    return state_ == kStatementTimeout || state_ == kLockTimeout;
 }
 
 Database::Database(const std::string &url)
@@ -353,6 +361,32 @@ void Database::execute(std::string_view sql, std::chrono::milliseconds timeout)
 }
 
 /**
+ * The text of an id for a comparison
+ */
+std::string ansekai::db::id(std::string_view text)
+{
+    bool good = text.size() == 36;
+
+    for (std::size_t index = 0; good && index < text.size(); index++)
+    {
+        bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+
+        good = dash ? text[index] == '-' : std::isxdigit(static_cast<unsigned char>(text[index])) != 0;
+    }
+
+    if (!good)
+    {
+        return "00000000-0000-0000-0000-000000000000";
+    }
+
+    std::string id(text);
+
+    std::ranges::transform(id, id.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+
+    return id;
+}
+
+/**
  * Wait in line under a name
  */
 void ansekai::db::line_up(Database &database, const std::string &name)
@@ -372,9 +406,18 @@ void ansekai::db::configure(std::string url, std::chrono::milliseconds timeout)
 /**
  * Begin
  */
-Transaction::Transaction(Database &database) : database_(database), depth_(database.transaction_depth)
+Transaction::Transaction(Database &database, Limits limits) : database_(database), depth_(database.transaction_depth)
 {
-    database_.execute(depth_ == 0 ? "BEGIN" : std::format("SAVEPOINT ansekai_{}", depth_));
+    if (depth_ == 0 && limits.statement.count() + limits.lock.count() > 0)
+    {
+        // Set for this transaction alone, they go with it
+        database_.execute(std::format("BEGIN; SET LOCAL statement_timeout = {}; SET LOCAL lock_timeout = {}", limits.statement.count(), limits.lock.count()));
+    }
+    else
+    {
+        database_.execute(depth_ == 0 ? "BEGIN" : std::format("SAVEPOINT ansekai_{}", depth_));
+    }
+
     database_.transaction_depth++;
 }
 

@@ -927,7 +927,7 @@ void ansekai::mail::send(Database &database, const std::string &to, const char *
  */
 void ansekai::mail::send_to_user(Database &database, const std::string &user_id, const char *template_name, const json &values)
 {
-    auto rows = database.query("SELECT COALESCE(email, ''), display_name FROM users WHERE id::text = $1", {user_id});
+    auto rows = database.query("SELECT COALESCE(email, ''), display_name FROM users WHERE id = $1", {user_id});
 
     if (rows.empty() || rows.front()[0]->empty())
     {

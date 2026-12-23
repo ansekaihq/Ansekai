@@ -10,11 +10,12 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-9 unit programs            e2e runner  <--------------+
+10 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
  billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
+ shares_test,                |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
@@ -125,7 +126,7 @@ Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_SLOT` (a numbe
 The tests are the place where the boundaries of the product are checked, not a boundary themselves. What the tests trust and what they check:
 
 - **Trusted by the tests**: the local machine, PostgreSQL user `postgres` without a password (`ADMIN` args), a self-made one-day TLS certificate (`tls_context` has verification off), `ANSEKAI_INSECURE_NETWORK=true` (every test server speaks plain HTTP between members), the fake frontend secret `test-frontend-secret`.
-- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor, slow and silent clients, connections of one address and strangers on the port of members (`security.py`), what a session of the link may keep (`link_test`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor, slow and silent clients, connections of one address and strangers on the port of members (`security.py`), what a session of the link may keep (`link_test`), the time and the code of one game on a shared server (`shares_test`, `rooms.test_room_fairness`), runs that wait for each other (`server_code.check_waits`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
 - **Test-only shortcuts that are not product behavior**: `give_plan` writes the plan straight into PostgreSQL; fake Google accepts only `code=good` and `client_secret=test-secret`; `FakeSmtp` keeps every mail.
 
 ## 7. Performance limits
@@ -140,7 +141,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
@@ -382,7 +383,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/rooms.py`
 
 - `test_rooms`: The biggest test in this part. Called by `Step(rooms, rooms.test_rooms)`.
-- `test_room_fairness`: Proves that one game flooding its rooms does not stop the rooms of another game.
+- `test_room_fairness`: Proves that one game flooding its rooms, or with rooms that take all of its time, does not stop the rooms of another game.
 - `test_limit_races`: Proves that the limits of rooms, templates, plugins, loops and deploy keys hold when many requests come at once.
 - `test_fps_example`: Loads the FPS example from `SDKs/web/examples/fps` (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), publishes the arena as a room template (tick 32, max 12 players, `playersOpen`) and the profile as a plugin, sets Player Data rules (`kills`, `deaths`, `wins` are `server` ...
 - `test_cubes_example`: Same idea for Cube Party, the Godot demo room (`SDKs/godot/demo/cubes.luau` and `cubes.kumi.json`): a template with tick 16, max 16, `emptyClose` 60, `playersOpen`.
@@ -440,6 +441,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_loops`: Proves loops: Luau scripts with `ansekai.start`, `ansekai.tick(ctx, seconds)` and `ansekai.stop`, started by the owner and run by the server at a tick rate (1 to 60 per second, limited by plan).
 - `test_physics`: Proves the physics API inside Luau: `ansekai.physics.world` (Jolt, 3D) and `ansekai.physics2d.world` (Box2D, 2D).
 - `test_hostile_arguments`: Proves that a game, even on a free plan, cannot crash the server by passing nasty arguments to host functions.
+- `check_waits`: Called by `test_hostile_arguments`. A run that waits for a row someone else holds ends after a second, the log says why, and the next run is fine.
 - `test_plugin_settings`: Proves per-plugin module settings: a plugin normally follows the settings of the `plugins` module, but can get its own settings under module key `plugin:<pluginId>`.
 - `test_deploy_keys`: Proves deploy keys: secret keys (prefix `ansekai_dk_`) a game owner makes for tools such as the CLI or CI, tied to one game, with scopes `read`, `write`, `publish`, `delete`.
 - `test_cli`: Proves the command line tool `SDKs/cli/bin/ansekai.mjs` (run with `node`) against this server.
@@ -590,6 +592,16 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `history_looks_back`: `History(4)` keeps 4 frames (the argument is the frame count; the test shows the oldest kept is 1.25 after frames 0 to 2.25 at 0.25 s).
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsrooms_testcpp--wire-format-room-state-replica-hit-check-history)
+
+### `shares_test.cpp`
+
+- `a_second_of_threads`: Who took its second of an `Allowance` waits until it is paid back, three seconds at most; the others don't, and a step that had no turn for long still gets one.
+- `code_by_its_bytes`: The `CodeCache` lets go the code that waited longest; code that runs stays with who runs it.
+- `compiled_once`: `plugins::compiled` asks for the source once; code that doesn't compile is `nullptr`.
+- `names_of_a_plugin`: 256 rpcs are fine, one more can't be published; a version published with more before still runs.
+- `ids`: `db::id` writes an id in small letters and turns a text that is none into the one no row has.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsshares_testcpp--what-a-game-takes-of-the-server)
 
 ### `thread_pool_test.cpp`
 

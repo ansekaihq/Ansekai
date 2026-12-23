@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ansekai/db/database.hpp"
 #include "ansekai/players/players.hpp"
 
 #include <nlohmann/json.hpp>
@@ -82,6 +83,14 @@ namespace ansekai::plugins
         int64_t byte_seconds = 0; // The most memory of the run, held for as long as the run took
     };
 
+    // How long a statement of a plugin run, and one of a step of a loop or a room, may take and wait for a row: the transaction around them takes these.
+    // The last words of a player or a room, its leave and stop, come once and have longer
+    db::Limits run_limits();
+    db::Limits step_limits(const std::string &phase);
+
+    // The same for the writes of a room on another server: the room had its answer already, so they wait as long as they can
+    db::Limits write_limits();
+
     // One step of a loop
     struct Tick
     {
@@ -103,6 +112,7 @@ namespace ansekai::plugins
         std::vector<std::string> logs;
         int64_t micros = 0;
         int64_t cpu_micros = 0; // Time the thread really ran, this is billed
+        bool waited_for_data = false; // It failed because the database was slow or away or another run held the data, that is no bug of the code
     };
 
     // What the code of a room reaches of its room, the rooms module gives this to the machine

@@ -116,6 +116,9 @@ Check groups:
 4. 70 jobs in one plugin: publish is 400 with "at most 64 jobs" (otherwise each job takes a place in the run queue every minute and starves other games' hooks).
 5. `numbers`: `moveTo` with a time of 1e-300 is refused ("between 1/240 and 3600"); `ansekai.realtime.set` with a version of NaN or 1e300 is refused ("a version is a whole number"); `ansekai.storage.url(id, NaN)` is refused ("expiresIn is between").
 
+#### `check_waits(owner)`
+Called at the end of `test_hostile_arguments`. A run that waits for a row someone else holds must end soon, say why, and leave the database usable. A plugin with `waits.add` (increments a player's `coins` inside a `pcall`) and `waits.nobody` (reads the data of "nobody"). The text that is no id is "no such player" and the run is fine. Then `psql` holds the row of the player for four seconds: the call answers 500 in under 2.5 seconds although the code caught the error. When the row is free the next call is 200, and the log of the game has a line with "took too long".
+
 #### `test_plugin_settings()`
 Proves per-plugin module settings: a plugin normally follows the settings of the `plugins` module, but can get its own settings under module key `plugin:<pluginId>`. Inner helpers: `install(name, rpc)` (a public plugin with one RPC returning its own name), `rpc(name)` (returns status, headers, JSON), `module(name, cookie, **settings)` (POST `/api/game/module`, returns status), `own(plugin, value, cookie)` (POST `/api/game/plugins/settings` with `own`), `detail(plugin)`.
 

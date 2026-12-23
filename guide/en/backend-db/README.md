@@ -42,7 +42,7 @@ The module has four files and gives you:
 
 | File | What it holds | Where to read |
 |---|---|---|
-| `include/ansekai/db/database.hpp` | `DatabaseError`, `Value`/`Row`/`Rows`, `Database`, `Transaction`, `line_up`, `configure`, `thread_connection`, `wait_for_database` | [part-1](part-1.md#includeansekaidbdatabasehpp--public-api-of-the-database) |
+| `include/ansekai/db/database.hpp` | `DatabaseError`, `Value`/`Row`/`Rows`, `Database`, `Limits`, `Transaction`, `id`, `line_up`, `configure`, `thread_connection`, `wait_for_database` | [part-1](part-1.md#includeansekaidbdatabasehpp--public-api-of-the-database) |
 | `src/db/database.cpp` | the implementation: timeouts with `poll()`, the "away" flag, result reading, per-thread connection | [part-1](part-1.md#srcdbdatabasecpp--the-implementation) |
 | `include/ansekai/db/migrations.hpp` | declares `run_migrations` | [part-1](part-1.md#includeansekaidbmigrationshpp--migration-entry-point) |
 | `src/db/migrations.cpp` | the migration runner, advisory lock, `schema_migrations` table | [part-1](part-1.md#srcdbmigrationscpp--the-migration-runner) |
@@ -56,6 +56,8 @@ Source files: [database.hpp](../../../backend/include/ansekai/db/database.hpp), 
 - **One connection per thread.** `thread_connection()` gives each thread its own `Database`, made the first time it is asked. `Database` is not thread safe.
 - **It blocks.** A query waits for PostgreSQL. Never use it on a Tsunagi network thread.
 - **Everything is text.** A `Value` is `std::optional<std::string>`; `nullopt` is SQL NULL.
+- **Limits of a transaction.** Code of games runs with `Limits`: PostgreSQL ends a statement that takes too long or waits too long for a row, `too_slow()` says so.
+- **Ids are compared as ids.** `WHERE id = $1` with `db::id(text)`, never `id::text = $1`, which can't use the index.
 - **Values travel apart from SQL.** `$1`, `$2` ... mean no SQL injection through `query()`.
 - **Deadlines.** Every wait is a `poll()` with a deadline. A timeout marks the connection broken.
 - **The "away" flag.** After a failure all threads fail fast for 1 second instead of each waiting a full timeout. Callers treat `unavailable()` as "try later".

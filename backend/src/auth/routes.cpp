@@ -478,7 +478,7 @@ namespace
     // The password of an account, empty for one that signs in with Google alone
     std::optional<std::string> password_of(ansekai::db::Database &database, const std::string &user_id)
     {
-        auto rows = database.query("SELECT password_hash FROM users WHERE id::text = $1", {user_id});
+        auto rows = database.query("SELECT password_hash FROM users WHERE id = $1", {user_id});
 
         return rows.empty() ? std::nullopt : rows.front()[0];
     }
@@ -596,8 +596,8 @@ namespace
 
             // The browsers that knew the account under its old address wait with strangers again, and every other session and token ends,
             // like after a new password: a stolen one doesn't outlive the move
-            database.query("DELETE FROM login_devices WHERE user_id::text = $1", {user->id});
-            database.query("DELETE FROM sessions WHERE user_id::text = $1 AND token_hash <> $2", {user->id, ansekai::auth::sha256_hex(request.cookie(kSessionCookie))});
+            database.query("DELETE FROM login_devices WHERE user_id = $1", {user->id});
+            database.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", {user->id, ansekai::auth::sha256_hex(request.cookie(kSessionCookie))});
         }
         catch (const ansekai::db::DatabaseError &error)
         {
@@ -829,9 +829,9 @@ namespace
         // Whoever had the old password is out of every session
         const std::string &id = result.ticket.user_id;
 
-        database.query("UPDATE users SET password_hash = $2 WHERE id::text = $1", {id, ansekai::auth::hash_password(password)});
-        database.query("DELETE FROM sessions WHERE user_id::text = $1", {id});
-        database.query("DELETE FROM login_devices WHERE user_id::text = $1", {id});
+        database.query("UPDATE users SET password_hash = $2 WHERE id = $1", {id, ansekai::auth::hash_password(password)});
+        database.query("DELETE FROM sessions WHERE user_id = $1", {id});
+        database.query("DELETE FROM login_devices WHERE user_id = $1", {id});
         ansekai::oauth::end_all(id);
         ansekai::mail::send_to_user(database, id, ansekai::mail::templates::kPasswordChanged);
 
@@ -1176,7 +1176,7 @@ std::optional<Response> ansekai::auth::refuse_held(const Request &request)
         // The same game every other check sees, a request that names two never gets here
         std::string game = ansekai::network::homes::request_game(request);
 
-        if (game.size() == 36 && !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id::text = $1 AND owner_id = $2 AND locked_at IS NOT NULL AND deleted_at IS NULL", {game, user->id}).empty())
+        if (game.size() == 36 && !ansekai::db::thread_connection().query("SELECT 1 FROM games WHERE id = $1 AND owner_id = $2 AND locked_at IS NOT NULL AND deleted_at IS NULL", {ansekai::db::id(game), user->id}).empty())
         {
             return Response{.status = 423, .body = json{{"error", "game_locked"}}.dump()};
         }

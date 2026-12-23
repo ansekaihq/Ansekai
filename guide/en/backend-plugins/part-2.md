@@ -279,7 +279,7 @@ Same shape as the 3D file, so only differences are explained. Vectors are 2D (`z
 `kWorldTag` 43, `kBodyTag` 44, `kMaxSize` 10000, `kSubSteps` 4 (Box2D sub-steps), `kMaxContacts` 1024, `kMinPairs` 64, `kSensorOverlaps` 65536 (sensor overlaps are outside the pair limit, so sensors are limited so that sensors times bodies stays below it), `kMinSensors` 4, `kPi`.
 
 #### `worlds_mutex`, `worlds_of_game`
-Box2D keeps all its worlds in one process-wide array, so creating and destroying one must not race (mutex). `worlds_of_game` counts 2D worlds per game id so one game cannot take every slot (limit `kGameWorlds2D`, 256; Box2D has 1024 for all games).
+Box2D keeps all its worlds in one process-wide array, so creating and destroying one must not race (mutex). `worlds_of_game` counts 2D worlds per game id so one game cannot take every slot (limit `kGameWorlds2D`, 256; Box2D has 4096 for all games).
 
 #### `struct World`
 Fields: host, game, Box2D `b2WorldId`, `bodies`, `max_bodies`, `max_pairs` (2x bodies, min 64), `sensors`, `max_sensors` (`kSensorOverlaps / limit`, min 4), `pairs_left`, `last_contacts`. The destructor locks the mutex, destroys the Box2D world, decrements the game's count (erasing it at 0), then `host->worlds--`.
@@ -394,7 +394,7 @@ Only for unreliable viewers, and only when `viewer.base < seq <= seq_`. Sets `ba
 Gets the room's `Replica` from upvalue 1 (a `RoomLink`) via `room_state()`.
 
 #### `read_key(state, index)`
-Key must be text of 1 to 200 characters; else error.
+Key must be text of 1 to 200 bytes in UTF-8, the clients read the keys as text; else error.
 
 #### `is_list(state, index, length)`
 True when the table's raw length equals its number of entries (so keys are 1..n). Walks the table with `lua_next`.
@@ -425,7 +425,7 @@ Pushes a read-only table with `set`, `get`, `delete`, `keys`, each a closure hol
 | Name | Value | Meaning |
 |---|---|---|
 | `kMaxWorlds` | 4 | Worlds per machine, 2D and 3D together |
-| `kGameWorlds2D` | 256 | 2D worlds one game may hold in the process (Box2D has 1024 in all) |
+| `kGameWorlds2D` | 256 | 2D worlds one game may hold in the process (Box2D has 4096 in all) |
 | `kMaxBodies` | 4096 | Bodies per world (`maxBodies` option) |
 | `kDefaultBodies` | 1024 | Default `maxBodies` |
 | `kMaxStepSeconds` | 0.25 | Longest step; longer is cut |

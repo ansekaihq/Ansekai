@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 169 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
+# backend-migrations — part 2: migrations 128 to 170 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 169, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 170, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -211,6 +211,10 @@ Docs. `worlds`: totals of vertices, hull points and samples, memory of the shape
 
 Docs. `configuration`: `ANSEKAI_ADDRESS_LIMIT` and `ANSEKAI_SOCKET_QUIET`. `connections`: a section "How long a connection lives" (the ping of a WebSocket that says nothing, a client that reads nothing, an upload that stops, 256 connections of one address on each port).
 
+### `170_shares_docs.sql` — the time a game has on the server
+
+Docs. `plugins`: 256 rpcs and 64 timers of a plugin, how long a run and one of its calls may take. `loops`: the waits of all loops of a game, ten times their code time in a second. `rooms`: the time all rooms of a game share on a server, and that their ticks come late when they take more.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -235,7 +239,7 @@ Docs. `configuration`: `ANSEKAI_ADDRESS_LIMIT` and `ANSEKAI_SOCKET_QUIET`. `conn
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `170_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `171_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).

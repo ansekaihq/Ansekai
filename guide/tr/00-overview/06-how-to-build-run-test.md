@@ -99,7 +99,7 @@ ANSEKAI_FRONTEND_SECRET=... npm run dev     # http://localhost:3000 üzerinde a�
 ctest --test-dir backend/build --output-on-failure
 ```
 
-Bu dokuz birim programı (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`) ve `e2e`'yi çalıştırır (`backend/tests/CMakeLists.txt`).
+Bu on birim programı (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`) ve `e2e`'yi çalıştırır (`backend/tests/CMakeLists.txt`).
 
 **e2e** testi `ansekai_test` adında bir veritabanı oluşturur ve siler, gerçek `ansekai`'yi, sahte bir Google'ı ve sahte bir mail sunucusunu başlatır ve gerçek istemcileri oynatır. Sadece bir kısmını çalıştırabilirsin (`backend/tests/e2e/__main__.py`):
 

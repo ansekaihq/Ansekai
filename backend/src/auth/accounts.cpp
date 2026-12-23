@@ -114,8 +114,8 @@ std::optional<User> ansekai::auth::verify_login(Database &database, const std::s
  */
 std::optional<User> ansekai::auth::find_user(Database &database, const std::string &user_id)
 {
-    auto rows = database.query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANSEKAI_HOLD("") " FROM users WHERE id::text = $1",
-                               {user_id});
+    auto rows = database.query("SELECT id, COALESCE(email, ''), display_name, plan, COALESCE(username, ''), is_admin, " ANSEKAI_HOLD("") " FROM users WHERE id = $1",
+                               {ansekai::db::id(user_id)});
 
     return rows.empty() ? std::nullopt : std::optional<User>(user_from(rows.front()));
 }

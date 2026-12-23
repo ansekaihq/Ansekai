@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/plans.hpp"
+#include "ansekai/core/allowance.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/link/sessions.hpp"
@@ -9,6 +10,7 @@
 #include "ansekai/network/updating.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
+#include "ansekai/plugins/code_cache.hpp"
 #include "ansekai/plugins/history.hpp"
 #include "ansekai/plugins/replica.hpp"
 #include "ansekai/plugins/vm.hpp"
@@ -64,9 +66,10 @@ using json = nlohmann::json;
 /**
  * Constants
  */
-constexpr unsigned kThreads = 4; // Their own threads, like loops, a busy room can't slow down the API
+constexpr unsigned kThreads = 8; // Their own threads, like loops, a busy room can't slow down the API
+constexpr unsigned kThreadsOfGame = 4; // The rooms of one game run on half of them at most
 constexpr std::chrono::seconds kPlaceHeld(90); // A new room keeps its place while its row waits for the commit of who opened it, a room elsewhere may take a minute to start
-constexpr std::size_t kQueue = 4096; // One game takes a quarter of it, the rooms of the others still find room
+constexpr std::size_t kQueue = 4096; // One game takes a quarter of it and one home half, the rooms of the others still find room
 constexpr std::size_t kMaxRemoteRooms = 10000;       // Rooms this server runs for other homes
 constexpr std::size_t kMaxRemoteRoomsOfHome = 5000;  // Of one home among them
 constexpr std::size_t kMaxEvents = 1024;        // Waiting in one room, a flood of messages is dropped above this
@@ -89,7 +92,10 @@ constexpr std::chrono::seconds kSilentFor(10); // A player that answered pings a
 constexpr double kMaxPing = 5.0;        // Seconds, an answer later than this tells nothing
 constexpr double kPingSmoothing = 0.2;  // How much a new answer moves the ping
 
-constexpr std::size_t kMaxCachedCode = 1024; // Templates and sources of remote rooms kept compiled, each cache starts again past it
+constexpr int kRemoteBudget = 2000;       // Milliseconds of threads a second for the rooms of a game whose home doesn't tell what its plan has,
+constexpr int kMostBudget = 4000;         // and the most a home can ask for, all threads of a game
+constexpr std::chrono::minutes kTellSlowEvery(1);
+constexpr std::chrono::seconds kQuietTurn(1); // A room that had no turn this long gets one next to the busy ones of its game
 
 namespace
 {
@@ -193,6 +199,8 @@ namespace
         std::string data = "null";
         int rate = 1;
         int max_players = 16;
+        int budget_ms = kRemoteBudget; // Time of the shared threads that all rooms of its game have in a second
+        Clock::time_point last_turn = Clock::now();
         std::optional<std::chrono::seconds> empty_close;
         ansekai::rooms::Connection connection;
         Clock::time_point closes_at;
@@ -831,7 +839,7 @@ namespace
     class Host
     {
     public:
-        Host() : pool_(kThreads, kQueue, kQueue / 4), timer_([this](std::stop_token stop) { schedule(stop); })
+        Host() : pool_(kThreads, {.queue = kQueue, .lane = kQueue / 4, .group = kQueue / 2, .running = 0, .lane_running = kThreadsOfGame}), timer_([this](std::stop_token stop) { schedule(stop); })
         {
         }
 
@@ -1053,6 +1061,34 @@ namespace
 
         void run_own(const std::shared_ptr<Room> &room, std::stop_token stop);
         void schedule(std::stop_token stop);
+        void work_in_turn(const std::shared_ptr<Room> &room, const std::string &game);
+
+        // Is there something a room ends for: it was closed, its time is up or the server takes a new release
+        static bool ends_now(Room &room)
+        {
+            std::scoped_lock lock(room.mutex);
+
+            if (room.closing || Clock::now() >= room.closes_at)
+            {
+                return true;
+            }
+
+            auto updating = ansekai::network::updating::state();
+
+            return updating.active && (room.connected.empty() || wall_seconds() * 1000 >= static_cast<double>(updating.deadline));
+        }
+
+        // The log says once a minute for all rooms of a game that they take too long
+        bool tells_slow(const std::string &game)
+        {
+            std::scoped_lock lock(log_mutex_);
+            auto now = Clock::now();
+
+            std::erase_if(slow_told_, [now](const auto &entry) { return now - entry.second > kTellSlowEvery; });
+
+            return slow_told_.emplace(game, now).second;
+        }
+
         void work(const std::shared_ptr<Room> &room);
         void step(const std::shared_ptr<Room> &room, const Tick &tick);
         void finish(const std::shared_ptr<Room> &room, const std::string &reason, const std::string &result);
@@ -1064,9 +1100,11 @@ namespace
         std::unordered_map<std::string, Ticket> tickets_;
 
         std::mutex log_mutex_;
+        std::unordered_map<std::string, Clock::time_point> slow_told_;
         std::vector<ansekai::logs::Line> logs_;
         std::vector<ansekai::logs::Line> cheats_; // Reports of cheats of the rooms of this server for the panel, under the log mutex
 
+        ansekai::core::Allowance held_; // Shared threads the rooms of a game hold, work and waits together
         ansekai::core::ThreadPool pool_;
         std::vector<Own> own_;
         std::size_t max_own_ = std::max(2u, std::thread::hardware_concurrency()); // More would fight for the cores, the rest share the pool
@@ -1119,10 +1157,10 @@ namespace
             }
 
             // Each game is a lane of the pool: the threads take the rooms of the games in turn, the rooms of one game wait behind each other.
-            // The game of a remote room is what its home says, a home is one lane however many games it names
-            const std::string &lane = room->remote_room ? room->home : room->game_id;
+            // The game of a remote room is what its home says, so all it names share the part of the queue one home has
+            ansekai::core::Lane lane{room->remote_room ? "home " + room->home + " " + room->game_id : room->game_id, room->remote_room ? "home " + room->home : room->game_id};
 
-            if (!room->busy.exchange(true) && !pool_.submit((room->remote_room ? "home " : "") + lane, [this, room] { work(room); }))
+            if (!room->busy.exchange(true) && !pool_.submit(lane, [this, room, game = lane.name] { work_in_turn(room, game); }))
             {
                 room->busy = false;
             }
@@ -1172,14 +1210,13 @@ namespace
     // One step is one transaction, like a step of a loop
     void Host::step(const std::shared_ptr<Room> &room, const Tick &tick)
     {
-        auto &database = ansekai::db::thread_connection();
         std::optional<Transaction> transaction;
         std::optional<ansekai::realtime::HeldChanges> changes;
         Tick running = tick;
 
         running.before_data = [&]
         {
-            transaction.emplace(database);
+            transaction.emplace(ansekai::db::thread_connection(), ansekai::plugins::step_limits(tick.phase));
             changes.emplace();
         };
 
@@ -1192,10 +1229,11 @@ namespace
                 transaction->commit();
                 changes->release();
             }
-            catch (const DatabaseError &)
+            catch (const DatabaseError &error)
             {
                 result.outcome = Outcome::Crashed;
                 result.error = "the database refused the changes";
+                result.waited_for_data = error.too_slow() || error.unavailable();
             }
         }
 
@@ -1253,6 +1291,12 @@ namespace
         if (room->log_lines++ < kLogsInSecond)
         {
             log(*room, true, result.error);
+        }
+
+        // A database that is slow or away, or data another run holds, is no bug of the code: the step is lost and the room goes on
+        if (result.waited_for_data)
+        {
+            return;
         }
 
         if (result.outcome == Outcome::OutOfMemory || ++room->strikes >= kMaxStrikes)
@@ -1334,6 +1378,28 @@ namespace
         {
             std::cerr << "room close failed: " << error.what() << std::endl;
         }
+    }
+
+    // A step on a shared thread, as far as the rooms of the game still have time there; a room that opens or ends always gets its turn, and one that
+    // had none for a while goes before the busy ones. What its players sent waits in the room
+    void Host::work_in_turn(const std::shared_ptr<Room> &room, const std::string &game)
+    {
+        if (!held_.left(game, int64_t{room->budget_ms} * 1000, Clock::now() - room->last_turn > kQuietTurn) && room->started && !ends_now(*room))
+        {
+            if (tells_slow(game))
+            {
+                log(*room, true, "the rooms of the game take more time than the plan gives them in a second, their ticks come late");
+            }
+
+            room->busy = false;
+            return;
+        }
+
+        Clock::time_point from = Clock::now();
+
+        room->last_turn = from;
+        work(room);
+        held_.spend(game, std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - from).count());
     }
 
     void Host::work(const std::shared_ptr<Room> &room)
@@ -1459,7 +1525,15 @@ namespace
             // The count of the record only changes with the players
             if (playing > 0 && !room->remote_room)
             {
-                ansekai::db::thread_connection().query("UPDATE rooms SET players = $2 WHERE id = $1", {room->id, std::to_string(room->room_players().size())});
+                // The next player that comes or goes writes it again, a database that is away ends no room
+                try
+                {
+                    ansekai::db::thread_connection().query("UPDATE rooms SET players = $2 WHERE id = $1", {room->id, std::to_string(room->room_players().size())});
+                }
+                catch (const DatabaseError &error)
+                {
+                    std::cerr << "the players of a room weren't counted: " << error.what() << std::endl;
+                }
             }
 
             std::string reason;
@@ -1545,47 +1619,14 @@ namespace
         room->busy = false;
     }
 
-    std::shared_ptr<const std::string> compiled(Database &database, const std::string &template_id, int version)
+    ansekai::plugins::Bytecode compiled(Database &database, const std::string &template_id, int version)
     {
-        static std::mutex mutex;
-        static std::map<std::pair<std::string, int>, std::shared_ptr<const std::string>> cache;
-
-        std::pair key(template_id, version);
-
+        return ansekai::plugins::compiled(std::format("room {} {}", template_id, version), [&]() -> std::optional<std::string>
         {
-            std::scoped_lock lock(mutex);
+            auto rows = database.query("SELECT source FROM room_template_versions WHERE template_id = $1 AND version = $2", {template_id, std::to_string(version)});
 
-            if (auto found = cache.find(key); found != cache.end())
-            {
-                return found->second;
-            }
-        }
-
-        auto rows = database.query("SELECT source FROM room_template_versions WHERE template_id = $1 AND version = $2", {template_id, std::to_string(version)});
-
-        if (rows.empty())
-        {
-            return nullptr;
-        }
-
-        auto code = ansekai::plugins::compile(*rows.front()[0]);
-
-        if (!code.error.empty())
-        {
-            return nullptr;
-        }
-
-        auto bytecode = std::make_shared<const std::string>(std::move(code.bytecode));
-        std::scoped_lock lock(mutex);
-
-        if (cache.size() >= kMaxCachedCode)
-        {
-            cache.clear();
-        }
-
-        cache.insert_or_assign(key, bytecode);
-
-        return bytecode;
+            return rows.empty() ? std::nullopt : rows.front()[0];
+        });
     }
 
     bool is_uuid(std::string_view text)
@@ -1781,8 +1822,13 @@ namespace
 /**
  * Open a room from a template
  */
-std::expected<std::string, std::string> ansekai::rooms::open(Database &database, const std::string &game_id, const std::string &template_name, const Options &options)
+std::expected<std::string, std::string> ansekai::rooms::open(Database &database, const std::string &game_id, const std::string &template_name, const Options &given)
 {
+    // The ids of the players as the database writes them, the room knows them by that
+    Options options = given;
+
+    std::ranges::transform(options.players, options.players.begin(), [](const std::string &player) { return ansekai::db::id(player); });
+
     auto rows = database.query("SELECT t.id, t.live_version, t.tick_rate, t.max_players, t.empty_close, t.lifetime, u.plan, t.mode, t.delivery, t.encryption, t.key_exchange, "
                                "v.world_hash, t.kick_suspicion, t.interest_radius FROM room_templates t JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id "
                                "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version WHERE t.game_id = $1 AND t.name = $2",
@@ -1907,6 +1953,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
                      {"source", source},
                      {"region", region},
                      {"tickRate", rate},
+                     {"budgetMs", plan.room_budget_ms},
                      {"maxPlayers", std::stoi(*row[3])},
                      {"emptyClose", row[4] ? json(std::stoll(*row[4])) : json(nullptr)},
                      {"lifetime", lifetime},
@@ -1930,8 +1977,15 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
             spec["interestRadius"] = std::stod(*row[13]);
         }
 
-        // A big world takes a while to fetch and build there
-        auto started = ansekai::rooms::network::call(node, "/api/network/rooms/start", spec, world_hash.empty() ? std::chrono::seconds(10) : std::chrono::seconds(60));
+        // A big world takes a while to fetch and build there, a run of the code that opens the room has only the time it has left
+        std::chrono::milliseconds patience = world_hash.empty() ? std::chrono::seconds(10) : std::chrono::seconds(60);
+
+        if (options.give_up)
+        {
+            patience = std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(*options.give_up - Clock::now()), std::chrono::milliseconds(500), patience);
+        }
+
+        auto started = ansekai::rooms::network::call(node, "/api/network/rooms/start", spec, patience);
 
         if (!started)
         {
@@ -1955,6 +2009,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     room->sync.set_interest(row[13] ? std::stof(*row[13]) : 0);
     room->data = options.data;
     room->rate = rate;
+    room->budget_ms = plan.room_budget_ms;
     room->max_players = std::stoi(*row[3]);
     room->connection = connection;
     room->access = *access;
@@ -1982,40 +2037,13 @@ std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, 
         return std::unexpected("server_full");
     }
 
-    static std::mutex mutex;
-    static std::map<std::string, std::shared_ptr<const std::string>> cache; // By the hash of the source, every room of a template shares it
-
+    // By the hash of the source, every room of a template shares it
     std::string source = spec.value("source", std::string());
-    std::string hash = ansekai::auth::sha256_hex(source);
-    std::shared_ptr<const std::string> bytecode;
-
-    {
-        std::scoped_lock lock(mutex);
-
-        if (auto found = cache.find(hash); found != cache.end())
-        {
-            bytecode = found->second;
-        }
-    }
+    auto bytecode = ansekai::plugins::compiled("source " + ansekai::auth::sha256_hex(source), [&] { return std::optional(source); });
 
     if (!bytecode)
     {
-        auto code = ansekai::plugins::compile(source);
-
-        if (!code.error.empty())
-        {
-            return std::unexpected("template_not_published");
-        }
-
-        bytecode = std::make_shared<const std::string>(std::move(code.bytecode));
-        std::scoped_lock lock(mutex);
-
-        if (cache.size() >= kMaxCachedCode)
-        {
-            cache.clear();
-        }
-
-        cache.insert_or_assign(hash, bytecode);
+        return std::unexpected("template_not_published");
     }
 
     const json &connection = spec.contains("connection") && spec["connection"].is_object() ? spec["connection"] : json::object();
@@ -2028,6 +2056,7 @@ std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, 
     room->bytecode = std::move(bytecode);
     room->data = spec.contains("data") ? spec["data"].dump() : "null";
     room->rate = std::clamp(spec.value("tickRate", 1), 1, kTickRates.back());
+    room->budget_ms = std::clamp(spec.value("budgetMs", kRemoteBudget), 100, kMostBudget);
     room->max_players = std::clamp(spec.value("maxPlayers", 16), 1, kMaxPlayers);
     room->connection = {connection.value("mode", std::string("websocket")), connection.value("delivery", std::string("reliable")),
                         connection.value("encryption", std::string("chacha20_poly1305")), connection.value("keyExchange", std::string("tls"))};

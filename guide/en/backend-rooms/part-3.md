@@ -53,7 +53,8 @@ every later message   -> socket_message / session_message / link_message  -> ans
 Running a room, each time it is due:
 
 ```
-timer thread (Host::schedule) -> pool_.submit(lane, work(room))     (or run_own thread)
+timer thread (Host::schedule) -> pool_.submit(lane, work_in_turn(room))     (or run_own thread)
+work_in_turn(room): the rooms of the game have time left on the threads? work(room), else this turn is skipped
 work(room):
    first time: build world, history, LoopMachine, run "start"
    take_inbox(), drop expired/silent players, take up to 256 events
@@ -92,7 +93,7 @@ Anything called "under the mutex" below means `Room::mutex`, the one lock of the
 
 #### Constants (the top of the file)
 
-All of them are listed with values in the table near the end. Short notes in source order: `kThreads` and `kQueue` size the thread pool; `kMaxRemoteRooms` and `kMaxRemoteRoomsOfHome` cap rooms this server runs for other homes; `kMaxEvents`, `kEventsInStep`, `kEventsTime` limit how many player events a room takes; `kMaxStrikes` is how many crashes in a row kill a room; `kMaxTickBudget`, `kEventBudget`, `kStartBudget` are the time budgets of Luau steps; `kQuietCheck` is how often a tickless room looks at its players; `kTicketLife` is the life of a socket ticket; `kMaxWaitingLogs` and `kLogsInSecond` limit log lines; `kOwnThreadRate` and `kSpin` are for rooms with their own thread; `kPingEvery`, `kPingsKept`, `kSilentFor`, `kMaxPing`, `kPingSmoothing` are the ping system; `kSyncFullEvery` is how often sync sends a full snapshot; `kMaxCachedCode` caps compiled-code caches.
+All of them are listed with values in the table near the end. Short notes in source order: `kThreads` and `kQueue` size the thread pool, `kThreadsOfGame` is what one game has of it at once; `kMaxRemoteRooms` and `kMaxRemoteRoomsOfHome` cap rooms this server runs for other homes; `kMaxEvents`, `kEventsInStep`, `kEventsTime` limit how many player events a room takes; `kMaxStrikes` is how many crashes in a row kill a room; `kMaxTickBudget`, `kEventBudget`, `kStartBudget` are the time budgets of Luau steps; `kQuietCheck` is how often a tickless room looks at its players; `kTicketLife` is the life of a socket ticket; `kMaxWaitingLogs` and `kLogsInSecond` limit log lines; `kOwnThreadRate` and `kSpin` are for rooms with their own thread; `kPingEvery`, `kPingsKept`, `kSilentFor`, `kMaxPing`, `kPingSmoothing` are the ping system; `kSyncFullEvery` is how often sync sends a full snapshot; `kRemoteBudget` and `kMostBudget` are the time on the threads of remote rooms, `kTellSlowEvery` how often the log says that a game takes more than its time, `kQuietTurn` how long a room may be without a turn before it goes in front.
 
 #### Anonymous namespace, part 1
 
@@ -120,11 +121,11 @@ An input, an ack or a pong that arrived on a network thread. Fields: `type` ("me
 ##### `class Room` (final, implements `plugins::RoomLink`)
 One running room. It is both the data of the room and the object the Luau code talks to (`RoomLink` is the interface the Luau VM uses: `room.send`, `room.broadcast`, `room.kick`, ...). Held by `shared_ptr` in `Host`, in the timer queue and in jobs.
 
-Public data (source order). Plain settings: `id`, `game_id`, `template_name`, `region`, `bytecode` (shared compiled Luau), `data` (JSON text the code reads as `ansekai.room.data`, default "null"), `rate` (ticks per second), `max_players` (default 16), `empty_close` (optional seconds after which an empty room closes), `connection` (how players talk to it), `closes_at` (lifetime end), `access` (the `GameAccess` of its game).
+Public data (source order). Plain settings: `id`, `game_id`, `template_name`, `region`, `bytecode` (shared compiled Luau), `data` (JSON text the code reads as `ansekai.room.data`, default "null"), `rate` (ticks per second), `max_players` (default 16), `empty_close` (optional seconds after which an empty room closes), `connection` (how players talk to it), `closes_at` (lifetime end), `budget_ms` (time of the shared threads that all rooms of its game have in a second), `access` (the `GameAccess` of its game).
 
 Remote-room data: `remote_room`, `home`, and atomic counters `beat_ticks`, `beat_errors`, `beat_micros`, `beat_cpu_micros`, `beat_byte_seconds`, `beat_late`, `beat_sent`, `beat_received`. These collect usage for the home, which reads and zeroes them with `exchange(0)` in `collect_beats`. `sent_bytes` and `received_bytes` are the same count for every room here and are taken by `take_bytes` for the graphs of this server. `beat_logs` and `beat_cheats` are line lists under the mutex. `waited_calls` and `waited_micros` count calls that waited for the home.
 
-Job-only data (only the job that holds `busy` touches it): `world_shapes` (the shared built world), `world` (a `RoomWorld`, declared before `machine` on purpose, so the machine that references it is destroyed first), `machine` (the `LoopMachine` that runs Luau), `started`, `strikes`, `ticks`, `last_tick`, `log_window`, `log_lines`, `history`, `pinged_at`, `replica`, `cheat_logged`.
+Job-only data (only the job that holds `busy` touches it): `world_shapes` (the shared built world), `world` (a `RoomWorld`, declared before `machine` on purpose, so the machine that references it is destroyed first), `machine` (the `LoopMachine` that runs Luau), `started`, `strikes`, `ticks`, `last_tick`, `log_window`, `log_lines`, `history`, `pinged_at`, `replica`, `cheat_logged`, `last_turn` (when it last had a turn on a shared thread).
 
 Flags: `busy` (a job is running this room right now), `finished` (the room is over), `quiet` (the code has no tick, set by the job and read by the scheduler), `memory` and `metered_at` (for memory billing).
 
@@ -213,7 +214,7 @@ Takes and zeroes `waited_calls` and `waited_micros`; if there were calls, adds a
 Map from home name to a list of JSON "end records" of remote rooms that finished here. `collect_beats` empties it; `return_beat` refills it.
 
 ##### `class Host`
-The scheduler. One global instance through `host()`. Members: `pool_` (a `core::ThreadPool` of `kThreads` threads, queue size `kQueue`, per-lane limit `kQueue/4`), `timer_` (a `jthread` running `schedule`), `queue_` (a multimap from due time to room), `rooms_` (id to room), `tickets_`, the log lists and their mutex, `own_` (rooms with their own thread), `max_own_` (= max(2, hardware threads)).
+The scheduler. One global instance through `host()`. Members: `pool_` (a `core::ThreadPool` of `kThreads` threads, queue size `kQueue`, per-lane limit `kQueue/4`, per-group limit `kQueue/2`, `kThreadsOfGame` threads for one lane), `held_` (a `core::Allowance`: the time the rooms of a game hold the threads), `slow_told_` (when the log last said that the rooms of a game take more, under `log_mutex_`), `timer_` (a `jthread` running `schedule`), `queue_` (a multimap from due time to room), `rooms_` (id to room), `tickets_`, the log lists and their mutex, `own_` (rooms with their own thread), `max_own_` (= max(2, hardware threads)).
 
 - `Host()` builds the pool and starts the timer thread.
 - `start(room)`: under `mutex_`, registers the room in `rooms_`; erases finished `Own` entries (this joins their threads); if `room->rate >= kOwnThreadRate` and there are fewer than `max_own_` own threads, starts an own thread running `run_own`; otherwise puts the room in the queue due now and wakes the timer. Called by `open` and `start_remote`.
@@ -229,7 +230,9 @@ The scheduler. One global instance through `host()`. Members: `pool_` (a `core::
 - `log(room, failed, message)`: remote room: into `beat_logs`; local: into `logs_`. Both drop lines past `kMaxWaitingLogs` (2000).
 - `counts()`: copies the rooms under the lock, then counts rooms and players per game. Used by `counts_here`.
 - private `struct Own { room, thread }`: a room and its dedicated `jthread`.
-- private declarations of `run_own`, `schedule`, `work`, `step`, `finish`, defined below.
+- private `ends_now(room)`: is there something the room ends for: it was closed, its lifetime is over, or the server takes a new release and the deadline passed or nobody is in the room.
+- private `tells_slow(game)`: true once in `kTellSlowEvery` for all rooms of a game together; forgets the games it told longer ago.
+- private declarations of `run_own`, `schedule`, `work_in_turn`, `work`, `step`, `finish`, defined below.
 
 ##### `host()`
 Function-local static `Host`. Built on first use (the timer thread starts then).
@@ -238,22 +241,25 @@ Function-local static `Host`. Built on first use (the timer thread starts then).
 Time between two runs: `1 / rate` seconds; for a `quiet` room (no tick) at most `kQuietCheck` (250 ms), so a tickless room still hears its players often.
 
 ##### `Host::schedule(stop)`
-The timer thread. Loops under `mutex_`: waits if the queue is empty; waits until the first due time (and wakes if an earlier one is inserted); when due, takes the room out. Finished rooms are dropped. Otherwise it submits `work(room)` to the pool, but only if `busy` was not already set (the room is not running); the "lane" is the game id for local rooms and the home name for remote rooms (rooms of one lane wait behind each other, lanes take turns on the threads). If the pool refuses (queue full) `busy` is reset and that tick is skipped. Then it re-queues the room at `due + period`; if that is already in the past (server behind), at `now + period`. Late ticks are dropped, never replayed.
+The timer thread. Loops under `mutex_`: waits if the queue is empty; waits until the first due time (and wakes if an earlier one is inserted); when due, takes the room out. Finished rooms are dropped. Otherwise it submits `work_in_turn(room, lane)` to the pool, but only if `busy` was not already set (the room is not running); the "lane" is the game id for local rooms and `home <home> <game>` for remote rooms, whose group is the home (a lane has `kThreadsOfGame` threads at once, lanes take turns, and one home can't fill the queue with many games). If the pool refuses (queue full) `busy` is reset and that tick is skipped. Then it re-queues the room at `due + period`; if that is already in the past (server behind), at `now + period`. Late ticks are dropped, never replayed.
 
 ##### `Host::run_own(room, stop)`
-The loop of a room with its own thread: sleeps until `kSpin` (300 microseconds) before the due time, then spin-waits with `yield()` for the rest (sleep alone wakes up to a millisecond late), runs `work` if not busy, advances `next` by the period, and does not catch up when late. Ends when stopped or `finished`.
+The loop of a room with its own thread: sleeps until `kSpin` (300 microseconds) before the due time, then spin-waits with `yield()` for the rest (sleep alone wakes up to a millisecond late), runs `work` if not busy (its time isn't counted in `held_`, the thread is its own), advances `next` by the period, and does not catch up when late. Ends when stopped or `finished`.
 
 ##### `Host::step(room, tick)`
-One Luau step is one database transaction. Gets the thread's DB connection; the `Tick.before_data` callback opens the `Transaction` and a `HeldChanges` (realtime changes are held back) only when the code first touches data. After `machine->step`, if the result was `Done` and a transaction exists it commits and releases the held changes; a `DatabaseError` turns the result into `Crashed` ("the database refused the changes"). Then:
+One Luau step is one database transaction. The `Tick.before_data` callback takes the thread's DB connection and opens the `Transaction` with `plugins::step_limits(phase)` (a statement takes one second at most, the wait for a row included; four in "leave" and "stop", which come once) and a `HeldChanges` (realtime changes are held back) only when the code first touches data. After `machine->step`, if the result was `Done` and a transaction exists it commits and releases the held changes; a `DatabaseError` turns the result into `Crashed` ("the database refused the changes"), with `waited_for_data` when the database was slow or away. A step that never reaches data doesn't notice that the database is away. Then:
 
 - `crashed` = outcome is neither Done nor Failed. `late` = a "tick" phase that timed out or took longer than its budget.
 - Counts usage: remote room into its `beat_*` counters; local room `usage::meter().add_tick(...)`. For "tick" phases also `metrics::tick` (with an empty game id for remote rooms, so only this server's graph counts it).
 - Refreshes `room->memory` (machine + history + replica + world).
 - Log rate limit: a window of one second; at most `kLogsInSecond` (20) lines per second per room. Code logs, a "fail: <code>" line, and the error line are all counted in this limit.
-- Not crashed: `strikes = 0`. Crashed: `OutOfMemory` closes the room at once; others close it after `kMaxStrikes` in a row. The close sets `closing` and reason "error: <text>"; the real end is in the next `work`.
+- Not crashed: `strikes = 0`. A step that was lost because the database or the home of the game was slow or away, or another run held the data (`waited_for_data`): logged, no strike, the room goes on. Crashed: `OutOfMemory` closes the room at once; others close it after `kMaxStrikes` in a row. The close sets `closing` and reason "error: <text>"; the real end is in the next `work`.
 
 ##### `Host::finish(room, reason, result)`
 Ends a room. Sends `room.closed` (reason and result) to every player in the right format, schedules the session drops, does the last memory count, destroys the machine (`machine.reset()`), sets `finished`, erases it from `rooms_`, logs "closed: <reason>". For a remote room: builds an "end" JSON with id, reason, result, the leftover logs and cheats and the usage counters, and appends it to `ends[home]` (the home hears it with the next beat) and returns. For a local room: `UPDATE rooms SET open = false, closed_at = now(), close_reason, result, players = 0`; a failure is only printed to stderr. Note: `closed` JSON uses `json::parse(result, nullptr, false)`, so an invalid result text becomes "discarded"/null (unclear: how a discarded value dumps; `room_close` input should be valid JSON).
+
+##### `Host::work_in_turn(room, game)`
+The job of the pool. Asks `held_` whether the rooms of the game still have time on the shared threads: `budget_ms` of thread time in a second, work and waits for the database together. Without time left this turn is skipped and the tick comes late; the log of the game says so (`tells_slow`). A room that had no turn for `kQuietTurn` (`last_turn`) has twice the line, so it goes before the busy ones, and one that starts or ends (`ends_now`) always gets its turn. Else it runs `work` and tells `held_` how long the thread was held.
 
 ##### `Host::work(room)`
 The job of one step of a room. Wrapped in a CPU meter scope `usage::cpu::Scope(game_id)`, and in `try/catch`: any exception ends the room as "error: <what>".
@@ -261,7 +267,7 @@ The job of one step of a room. Wrapped in a CPU meter scope `usage::cpu::Scope(g
 1. First run: builds the `RoomWorld` from `world_shapes` (and adds its moving objects to sync as server objects), the `History` (with the rate), the `LoopMachine` from the bytecode. If the machine has an error: logs it, finishes the room with "error: ...", returns. Otherwise sets `quiet = !has("tick")`, sets memory, starts the meter, logs "opened", and runs the "start" step with `kStartBudget`.
 2. Under the mutex: `take_inbox`; walk `connected`: a player whose channel expired, or who answered pings before but is silent for `kSilentFor` (10 s) ("lost"), gets removed with a "leave" event and all its state forgotten; lost players are collected in `silent` and their sessions dropped. Takes up to `kEventsInStep` (256) events from the queue. If someone is connected, resets `empty_since`.
 3. Runs the events one by one (only if the code has that hook), each with `kEventBudget`, but stops after `kEventsTime` (20 ms) (the first one always runs). Events that did not fit go back to the front of the queue in order. This stops a flood from holding a pool thread.
-4. If any join or leave ran and the room is local, updates `rooms.players` in the database.
+4. If any join or leave ran and the room is local, updates `rooms.players` in the database. A database that fails here only gets a line in stderr, the next player that comes or goes writes the count again.
 5. Decides if it must close, in this order: `closing` set (reason as set), lifetime reached ("lifetime"), empty too long ("empty"), server updating and the deadline passed or the room has been empty for the update's `empty_close` ("update"). If so: runs "stop" (budget `kStartBudget`) if the code has it, `finish`, returns.
 6. Pings the players if `kPingEvery` has passed.
 7. `history->begin(now)` starts a frame. If the code has "tick": computes the seconds since the last tick and runs it with a budget of half a tick period, at most `kMaxTickBudget` (50 ms).
@@ -272,7 +278,7 @@ The job of one step of a room. Wrapped in a CPU meter scope `usage::cpu::Scope(g
 #### Anonymous namespace, part 1 (end)
 
 ##### `compiled(database, template_id, version)`
-Returns the compiled Luau bytecode of one version of a template (null on failure). Static cache keyed by (template id, version) under a static mutex. On a miss it reads `room_template_versions.source`, compiles (`plugins::compile`), caches. When the cache reaches `kMaxCachedCode` it is cleared. The key includes the version, so republishing never serves old code. Null means: no such version or it does not compile.
+Returns the compiled Luau bytecode of one version of a template (null on failure) through `plugins::compiled` under the key `room <template> <version>`; `room_template_versions.source` is only read when the cache of the server doesn't have it. The key includes the version, so republishing never serves old code. Null means: no such version or it does not compile.
 
 ##### `is_uuid(text)`
 True for the 36-character UUID shape (hex digits and dashes at positions 8, 13, 18, 23). Used for the ids in `open` and `start_remote`.
@@ -304,19 +310,19 @@ Opens a room and returns its id or an error code (string). Steps:
 2. Region: `options.region` or the first of `regions_of`; if not among them: `region_not_allowed`.
 3. Open-room limit: `plan.max_rooms`, times the number of regions for a game with extra regions. Counts rows `open` in `rooms` for the game. Error `too_many_rooms`. Asked here so that nothing slow starts for a room that has no place, and again in step 9.
 4. Lifetime: `options.lifetime_seconds` or the template's; must be 10..`kMaxLifetimeSeconds` (24 h), else `invalid_lifetime`.
-5. Every player in `options.players` must be a UUID and exist in the game's `players`: else `player_not_found`.
+5. The ids in `options.players` go through `db::id` first, the room knows its players by them. Every one must exist in the game's `players`: else `player_not_found`.
 6. `place(...)`; errors pass through.
 7. If this server runs it: compile through `compiled` (null gives `template_not_published`); load the world with `worlds::shared(game, hash)` (failure gives `world_unavailable`, also when the worlds of the open rooms of the game take 256 MB on this server; the reason is in the log).
 8. Rate = min(template rate, `plan.max_room_tick_rate`).
 9. `take_place(...)` counts again and gives the id (none: `too_many_rooms`), so many opens at once can't go over the plan. INSERT the room row with that id and `closes_at = now() + lifetime`, and the invited players into `room_players`.
 10. Look up the plugin access of the game (`players::find_access_by_id(..., "plugins")`); none gives `template_not_found`. (The row is already inserted at this point, and it is not closed on this error. Unclear if that leaves an orphan open record; the code does not close it.)
-11. If another node: reads the source and sends a spec JSON (id, game, template, source, region, tickRate, maxPlayers, emptyClose, lifetime, data, players, connection, and optionally world hash, kickSuspicion, interestRadius) to `/api/network/rooms/start` with a timeout of 10 s (60 s with a world, because the other server fetches and builds it). On failure it closes the row with reason "the server of the region refused it" and returns the other server's error text or `region_unavailable`. The bytecode never travels; the other server compiles the source itself.
-12. Local: build the `Room`, fill it (including `sync.set_interest`), `host().start`.
+11. If another node: reads the source and sends a spec JSON (id, game, template, source, region, tickRate, maxPlayers, emptyClose, lifetime, data, players, `budgetMs` (`plan.room_budget_ms`), connection, and optionally world hash, kickSuspicion, interestRadius) to `/api/network/rooms/start` with a timeout of 10 s (60 s with a world, because the other server fetches and builds it). When a run of code opens the room (`options.give_up`), the wait ends with the run, but it is half a second at least. On failure it closes the row with reason "the server of the region refused it" and returns the other server's error text or `region_unavailable`. The bytecode never travels; the other server compiles the source itself.
+12. Local: build the `Room`, fill it (including `sync.set_interest` and `budget_ms` of the plan), `host().start`.
 
 Side effects: database writes; maybe a network call. Callers: `routes.cpp` (panel and client), `matching.cpp`, Luau `rooms.open` in `vm.cpp`.
 
 ##### `start_remote(spec, home)`
-The other side of `open`, run on the server that gets the room. Limits first: `server_full` if this home already has `kMaxRemoteRoomsOfHome` rooms here or all homes have `kMaxRemoteRooms`. Then compiles the source (cache by SHA-256 of the source, up to `kMaxCachedCode` entries, then cleared), error `template_not_published` if it does not compile. Builds the `Room` with every field read defensively from the JSON (rate clamped 1..128, players 1..1000, lifetime 10..24 h, defaults for the connection). Sets `remote_room = true` and `home`. `kickSuspicion` is accepted only between 0 and 1 (exclusive), `interestRadius` between 1 and 10000. Validates: id and game must be UUIDs and the room id must not already exist here, else `invalid_request`. The world hash must be 64 hex characters (else `invalid_request`); the world is fetched from the home by `network::fetch_world` only if not already cached (failure gives `world_unavailable`). It builds a small `access` (game, module "plugins", connection fields) because every data call goes to the home. Adds `emptyClose` and the allowed players, then `host().start`. Caller: `network.cpp` handler of `/api/network/rooms/start`. Note: the id and the game id are checked only after other work (compile, etc.); the check of an existing room is not atomic with `start`, so two simultaneous starts with one id are possible in theory.
+The other side of `open`, run on the server that gets the room. Limits first: `server_full` if this home already has `kMaxRemoteRoomsOfHome` rooms here or all homes have `kMaxRemoteRooms`. Then compiles the source through `plugins::compiled` (key `source <SHA-256 of the source>`), error `template_not_published` if it does not compile. Builds the `Room` with every field read defensively from the JSON (rate clamped 1..128, players 1..1000, lifetime 10..24 h, `budgetMs` 100..`kMostBudget` and `kRemoteBudget` when the home doesn't say it, defaults for the connection). Sets `remote_room = true` and `home`. `kickSuspicion` is accepted only between 0 and 1 (exclusive), `interestRadius` between 1 and 10000. Validates: id and game must be UUIDs and the room id must not already exist here, else `invalid_request`. The world hash must be 64 hex characters (else `invalid_request`); the world is fetched from the home by `network::fetch_world` only if not already cached (failure gives `world_unavailable`). It builds a small `access` (game, module "plugins", connection fields) because every data call goes to the home. Adds `emptyClose` and the allowed players, then `host().start`. Caller: `network.cpp` handler of `/api/network/rooms/start`. Note: the id and the game id are checked only after other work (compile, etc.); the check of an existing room is not atomic with `start`, so two simultaneous starts with one id are possible in theory.
 
 ##### `close_here(room_id, reason)`
 If the room runs here, calls `close(room->game_id, room_id, reason)`. Called by the network handlers when a home asks.
@@ -439,8 +445,9 @@ Stores the session table pointer. Called when routes are added (`routes.cpp`).
 
 | Name | Value | Meaning |
 |---|---|---|
-| `kThreads` | 4 | Pool threads for rooms (own threads, apart from the API) |
-| `kQueue` | 4096 | Pool queue size; one lane (game or home) may use a quarter |
+| `kThreads` | 8 | Pool threads for rooms (own threads, apart from the API) |
+| `kThreadsOfGame` | 4 | Of them, the most one game has at once |
+| `kQueue` | 4096 | Pool queue size; one game may use a quarter, the games of one home half |
 | `kMaxRemoteRooms` | 10000 | Rooms this server runs for other homes, all together |
 | `kMaxRemoteRoomsOfHome` | 5000 | Same, for one home |
 | `kMaxEvents` | 1024 | Events waiting in a room; above this messages are dropped / refused with `room_busy` |
@@ -464,7 +471,11 @@ Stores the session table pointer. Called when routes are added (`routes.cpp`).
 | `kSilentFor` | 10 s | A player that answered pings then stayed silent this long loses its seat |
 | `kMaxPing` | 5.0 s | A pong later than this is ignored |
 | `kPingSmoothing` | 0.2 | Weight of a new ping sample |
-| `kMaxCachedCode` | 1024 | Compiled-code caches (per cache), cleared when full |
+| `room_budget_ms` (plan) | 500 / 2000 / 4000 ms | Time of the shared threads the rooms of a game have in a second on a server |
+| `kRemoteBudget` | 2000 ms | The same for a remote room whose home doesn't say it |
+| `kMostBudget` | 4000 ms | The most a home can ask for, all threads of a game |
+| `kQuietTurn` | 1 s | Without a turn this long a room has twice the line |
+| `kTellSlowEvery` | 1 min | How often the log says that a game takes more |
 | drop delay | 1 s | A TCP/UDP session is removed one second after the room tells its player goodbye |
 | `kTickRates` (header) | 1,2,4,8,16,32,64,128 | Allowed tick rates (the plan lowers the maximum) |
 | `kMaxPlayers` (header) | 1000 | Most players of a room |
@@ -480,7 +491,7 @@ Stores the session table pointer. Called when routes are added (`routes.cpp`).
 - **Locks.** `Room::mutex` guards most of the state. `inbox_mutex` guards only `inbox` and `greeted`. Sending to a channel is done after releasing the room lock (collect first, send later); keep it so. `take_inbox` and `take_pong` need the caller to hold `mutex` (no check). `greet` takes `inbox_mutex` while the caller may hold `mutex`: always take them in that order (mutex then inbox_mutex), never the reverse.
 - **`busy` means one job at a time.** `work` assumes only one thread touches the "job-only" members (`machine`, `world`, `history`, `replica`). Do not touch them from other threads. `quiet` is atomic only because the scheduler reads it.
 - **Member order in `Room`.** `world` is declared before `machine` so the machine (which uses the world) is destroyed first.
-- **Late ticks are dropped.** There is no catch-up in `schedule` or `run_own`. A slow room loses ticks.
+- **Late ticks are dropped.** There is no catch-up in `schedule` or `run_own`. A slow room loses ticks, and so do the other rooms of its game when they together take more than `budget_ms`.
 - **A step is one transaction.** Data changes of Luau only become visible (and realtime changes only go out) at the commit after the step.
 - **Kicked players.** The comment on `kicked` says "they can join again", but in this file nothing ever removes a player from `kicked`: `answer` returns 403 `kicked` for that player for the life of the room, and `socket_closed` stays true (unclear if a rejoin is handled somewhere else; I found no such code here).
 - **Close is two steps.** `close`, `room_close`, a crash or `stop_all` only set `closing`; the room really ends in its next `work`. A room that never runs again (for example the pool refuses jobs) never ends.
